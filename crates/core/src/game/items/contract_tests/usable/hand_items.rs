@@ -6,7 +6,7 @@ use crate::animation::character::slot_of_inventory_slot;
 use crate::game::effects::{GHOST_ABILITY, STEALTH_ABILITY};
 
 /// The abilities of the effects an item carries.
-fn effect_abilities(g: &Game, item: u32) -> Vec<i32> {
+fn effect_abilities(g: &Bench, item: u32) -> Vec<i32> {
     g.w.get(item).unwrap().effects.iter().map(|e| e.ability).collect()
 }
 
@@ -47,11 +47,11 @@ fn a_ghosts_hand_item_gets_the_ghost_effect_and_other_gear_not() {
         ghosted,
     } in GHOSTS
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         g.w.get_mut(c).unwrap().state.insert("ghost", 1);
         let item = g.loose(resref);
-        assert!(g.equip(c, item, slot, -1), "{case}");
+        assert!(g.equip_item(c, item, slot, -1), "{case}");
         assert_eq!(effect_abilities(&g, item).contains(&GHOST_ABILITY), ghosted, "{case}");
     }
 }
@@ -85,14 +85,14 @@ const STEALTH_ROWS: [Stealth; 2] = [
 #[test]
 fn a_stealthed_party_members_hand_item_gets_the_stealth_effect() {
     for Stealth { case, wearer, marked } in STEALTH_ROWS {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = match wearer {
             Wearer::Hero => g.w.hero(),
             Wearer::Stranger => g.stranger(),
         };
         g.w.get_mut(c).unwrap().state.insert("stealth", 1);
         let sword = g.loose("sword");
-        assert!(g.equip(c, sword, MAIN, -1), "{case}");
+        assert!(g.equip_item(c, sword, MAIN, -1), "{case}");
         assert_eq!(effect_abilities(&g, sword).contains(&STEALTH_ABILITY), marked, "{case}");
     }
 }
@@ -102,7 +102,7 @@ fn a_stealthed_party_members_hand_item_gets_the_stealth_effect() {
 /// `BuildModel` 0x006BDC70 at 0x006BDD7E]
 #[test]
 fn a_hand_items_effect_is_added_after_the_models_rebuild_and_starts_once() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     // A combat humanoid whose model kind is not the row 0's.
     g.data.strings.insert(
         (crate::TABLE_APPEARANCE, "combatmodeltree".into(), OTHER_HUMANOID),
@@ -114,7 +114,7 @@ fn a_hand_items_effect_is_added_after_the_models_rebuild_and_starts_once() {
     creature.active = true;
     creature.state.insert("ghost", 1);
     let sword = g.loose("sword");
-    assert!(g.equip(c, sword, MAIN, -1));
+    assert!(g.equip_item(c, sword, MAIN, -1));
     let ghosts: Vec<i32> =
         g.w.get(sword)
             .unwrap()
@@ -150,7 +150,7 @@ const LOADED: [Loaded; 2] = [loaded("the active set", 0, 1), loaded("a stowed se
 #[test]
 fn a_loads_on_equip_gives_a_ghosts_hand_item_the_ghost_effect() {
     for Loaded { case, set, ghosts } in LOADED {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         g.w.get_mut(c).unwrap().state.insert("ghost", 1);
         let saved = SavedItem {
@@ -174,10 +174,10 @@ fn a_loads_on_equip_gives_a_ghosts_hand_item_the_ghost_effect() {
 /// `CAppearance::SetSlotFromItem` 0x00748DA0]
 #[test]
 fn an_equip_writes_the_appearance_slot_from_the_item() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let sword = g.loose("sword");
-    assert!(g.equip(c, sword, MAIN, -1));
+    assert!(g.equip_item(c, sword, MAIN, -1));
     let base_item = g.data(sword).base_item;
     let looks = &g.w.get(c).unwrap().creature.slot_looks;
     assert_eq!(looks.get_slot_base_item(slot_of_inventory_slot(MAIN)), base_item as u16);

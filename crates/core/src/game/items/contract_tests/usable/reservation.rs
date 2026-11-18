@@ -126,7 +126,7 @@ fn a_creature_reserving_twice_holds_one_place() {
     assert!(reserve_for_use(&mut g.w, hero, item));
     assert_eq!(g.data(item).reservations, [hero]);
     let other = g.stranger();
-    assert!(can_use(&mut g, &sheets(), &mut Conditions::default(), other, item));
+    assert!(can_use(&mut g, &sheets(), other, item));
 }
 
 /// When an item that is not the creature's own is pending for a use, the item shall fail the use and hold no place.

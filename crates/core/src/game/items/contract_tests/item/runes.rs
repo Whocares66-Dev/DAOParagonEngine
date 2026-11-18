@@ -62,7 +62,7 @@ enum Holder {
 fn a_material_set_by_a_script_is_held_whoever_holds_the_item() {
     for (holder, material) in [(Holder::No, 7), (Holder::Chest, 8), (Holder::Carrier, 9)] {
         let mut b = bench();
-        let c = b.wearer();
+        let c = b.stranger();
         let item = b.item_of(LONGSWORD);
         let place = match holder {
             Holder::No => OBJECT_INVALID,
@@ -91,8 +91,8 @@ fn an_items_material_and_progression_are_answered_as_they_stand() {
     const CHANGED: i32 = 7;
     const SET_TO: i32 = 82;
     let mut b = bench();
-    let c = b.wearer();
-    let boots = b.create("scaling_boots", c);
+    let c = b.stranger();
+    let boots = b.create("scaling_boots", c, 1);
     assert_eq!(b.call(c, GET_ITEM_MATERIAL_TYPE, &[O(boots)]), [I(LEATHER)]);
     assert_eq!(b.call(c, GET_ITEM_MATERIAL_PROGRESSION, &[O(boots)]), [I(PROGRESSION)]);
     b.call(c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(SET_TO)]);
@@ -109,8 +109,8 @@ fn a_material_set_on_an_unworn_item_changes_no_stats() {
     let mut b = bench();
     b.data.ints.insert((MATERIAL_TYPES, "material".into(), DOUBLING), 3);
     b.data.floats.insert((MATERIAL_RULES, "armor".into(), 3), 2.0);
-    let c = b.wearer();
-    let boots = b.create("boots", c);
+    let c = b.stranger();
+    let boots = b.create("boots", c, 1);
     let armour = |b: &Bench| b.w.get(c).unwrap().properties.value(ARMOUR_PROPERTY, MODIFIER);
     let before = armour(&b);
     b.call(c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(DOUBLING)]);
@@ -173,9 +173,9 @@ fn a_material_is_not_set_on_an_item_with_a_rune_attached() {
     ];
     for Slotted { case, slots, material } in cases {
         let mut b = bench();
-        let c = b.wearer();
+        let c = b.stranger();
         let rune = b.item_of(RUNE_BASE);
-        let boots = b.create("scaling_boots", c);
+        let boots = b.create("scaling_boots", c, 1);
         b.data(boots).runes = slots(rune);
         assert!(
             b.call(c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(NEW_MATERIAL)])
@@ -346,8 +346,8 @@ fn modify_creators(b: &Bench, c: u32) -> Vec<u32> {
 #[test]
 fn a_runes_effects_belong_to_the_item_it_is_in() {
     let mut b = bench();
-    let c = b.wearer();
-    let [robe, rune, unworn_robe, other_rune] = [(); 4].map(|()| b.create("wise_robe", c));
+    let c = b.stranger();
+    let [robe, rune, unworn_robe, other_rune] = [(); 4].map(|()| b.create("wise_robe", c, 1));
     b.data(robe).runes = vec![OBJECT_INVALID];
     b.data(unworn_robe).runes = vec![OBJECT_INVALID];
     assert!(b.with(|f| attach_rune(f, unworn_robe, other_rune, 0)));
@@ -395,7 +395,7 @@ impl Arrange {
             Arrange::Empty => {}
             Arrange::Absent => b.data(sword).runes = vec![ABSENT_ID, OBJECT_INVALID],
             Arrange::Creature => {
-                let c = b.wearer();
+                let c = b.stranger();
                 b.data(sword).runes = vec![c, OBJECT_INVALID];
             }
             Arrange::PartyGone => {
@@ -759,8 +759,8 @@ fn a_cost_is_counted_again_by_a_material_and_not_by_a_property_or_a_stack() {
             ..Default::default()
         },
     );
-    let c = b.wearer();
-    let item = b.item("priced");
+    let c = b.stranger();
+    let item = b.loose("priced");
     b.with(|f| f.put_in(c, item));
     let counted = 150 + 2 * PRICED_ONE_COST;
     assert_eq!(value(&mut b, c, item), [I(counted)]);
@@ -781,7 +781,7 @@ fn a_cost_is_counted_again_by_a_material_and_not_by_a_property_or_a_stack() {
 fn a_cost_is_counted_again_by_a_rune_attached_or_detached() {
     let mut b = bench();
     rune_tables(&mut b);
-    let (hero, c) = (b.w.hero(), b.wearer());
+    let (hero, c) = (b.w.hero(), b.stranger());
     let (sword, rune) = sword_with_two_slots(&mut b);
     let d = b.data(sword);
     (d.material, d.base_cost) = (LEATHER, SWORD_COST);

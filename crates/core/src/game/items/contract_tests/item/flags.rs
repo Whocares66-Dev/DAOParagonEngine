@@ -81,8 +81,8 @@ fn a_flag_set_by_a_script_holds_whether_the_value_is_not_zero() {
     } in cases
     {
         let mut b = bench();
-        let c = b.wearer();
-        let sword = b.item("sword");
+        let c = b.stranger();
+        let sword = b.loose("sword");
         let (on, off) = (want, !want);
         b.call(c, set, &[O(sword), I(i32::from(off))]);
         assert_eq!(field(b.data(sword)), off, "{case}");
@@ -138,7 +138,7 @@ fn a_getter_given_what_is_no_item_answers_nothing() {
         }),
     ];
     let mut b = bench();
-    let c = b.wearer();
+    let c = b.stranger();
     let area = b.area;
     for Getter {
         case,
@@ -200,8 +200,8 @@ fn a_getter_pops_the_object_and_pushes_the_answer_over_what_lies_under_it() {
         }),
     ];
     let mut b = bench();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     let arrows = create(&mut b, "arrows", c, ARROWS_HELD, "");
     let [O(arrows)] = arrows[..] else { panic!("{arrows:?}") };
     let d = b.data(sword);
@@ -263,8 +263,8 @@ fn a_setter_given_what_is_no_item_changes_nothing() {
         Setter::new("heraldry", SET_ITEM_HERALDRY, &[4], &[]),
     ];
     let mut b = bench();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     let before = b.data(sword).clone();
     let queued = b.w.pending_events().len();
     for Setter {
@@ -292,8 +292,8 @@ fn a_setter_given_what_is_no_item_changes_nothing() {
 fn an_ability_set_by_a_script_is_held_as_given() {
     const POWER: i32 = 8;
     let mut b = bench();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     for value in [300, 0, -5] {
         assert_eq!(
             b.call(c, SET_ITEM_ABILITY_ID, &[O(sword), I(value), I(POWER)]),
@@ -329,25 +329,13 @@ fn an_item_command_short_of_its_int_fails_and_touches_nothing() {
     ];
     for Short { case, command, given } in cases {
         let mut b = bench();
-        let c = b.wearer();
-        let boots = b.create("boots", c);
+        let c = b.stranger();
+        let boots = b.create("boots", c, 1);
         let before = b.data(boots).clone();
-        let ops: Vec<crate::scripting::machine::Op> = given
-            .into_iter()
-            .map(|g| crate::scripting::machine::Op::Const(g(boots)))
-            .chain([
-                crate::scripting::machine::Op::Action { command, args: 2 },
-                crate::scripting::machine::Op::Retn,
-            ])
-            .collect();
-        let script = Arc::new(crate::scripting::machine::Script::assemble("short", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
-        machine.caller = c;
-        assert!(b.with(|f| machine.run(&script, f)).is_err(), "{case}");
-        assert!(
-            !machine.stack().iter().any(|v| matches!(v, F(_))),
-            "{case}: no float pushed"
-        );
+        let cells = given.into_iter().map(|g| g(boots)).collect();
+        let (ran, stack) = b.run_command(cells, c, command, 2);
+        assert!(ran.is_err(), "{case}");
+        assert!(!stack.iter().any(|v| matches!(v, F(_))), "{case}: no float pushed");
         assert_eq!(b.data(boots).clone(), before, "{case}");
         assert!(b.w.get(boots).unwrap().effects.is_empty(), "{case}");
         assert!(b.w.visuals.shown().is_empty(), "{case}");
@@ -365,7 +353,7 @@ type Chest = [u32; 3];
 fn chest_of_swords(b: &mut Bench) -> (u32, Chest) {
     let chest = placeable(b, "chest");
     let items = [(); 3].map(|()| {
-        let item = b.item("sword");
+        let item = b.loose("sword");
         b.data(item).owner = chest;
         b.w.get_mut(chest).unwrap().inventory.push(item);
         item
@@ -504,9 +492,9 @@ fn an_attribute_set_on_a_worn_or_unheld_item_changes_the_item_alone() {
     ];
     for InPlace { case, command, ints } in cases {
         let mut b = bench();
-        let c = b.wearer();
-        let loose = b.item("sword");
-        let worn = b.create("sword", c);
+        let c = b.stranger();
+        let loose = b.loose("sword");
+        let worn = b.create("sword", c, 1);
         assert!(b.equip(c, worn, MAIN, ACTIVE));
         let effects = b.w.get(c).unwrap().effects.len();
         let queued = b.w.pending_events().len();
@@ -533,8 +521,8 @@ fn an_attribute_set_on_a_worn_or_unheld_item_changes_the_item_alone() {
 #[test]
 fn a_worn_item_set_damaged_by_a_script_is_left_as_it_is() {
     let mut b = bench();
-    let c = b.wearer();
-    let sword = b.create("sword", c);
+    let c = b.stranger();
+    let sword = b.create("sword", c, 1);
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.call(c, SET_ITEM_DAMAGED, &[O(sword), I(1)]);
     assert!(!b.data(sword).damaged);
@@ -563,7 +551,7 @@ fn a_repair_message_mends_the_item_and_clicks() {
     ];
     for Repair { case, damaged } in cases {
         let mut b = bench();
-        let sword = b.item("sword");
+        let sword = b.loose("sword");
         b.data(sword).damaged = damaged;
         let moved = b.with(|f| repair_item_gui(f, sword));
         assert!(!b.data(sword).damaged, "{case}");
@@ -631,8 +619,8 @@ fn a_stack_size_set_by_a_script_is_held_within_the_stack_size() {
     } in cases
     {
         let mut b = bench();
-        let c = b.wearer();
-        let item = b.item(resref);
+        let c = b.stranger();
+        let item = b.loose(resref);
         (b.data(item).made, b.data(item).stack) = (made, stack);
         b.call(c, SET_ITEM_STACK_SIZE, &[O(item), I(asked)]);
         assert_eq!(b.data(item).stack, ends_with, "{case}");
@@ -647,9 +635,9 @@ fn a_stack_size_set_by_a_script_is_held_within_the_stack_size() {
 fn a_stack_size_of_zero_or_less_takes_the_item_out_and_queues_its_destruction() {
     for asked in [0, -4] {
         let mut b = bench();
-        let c = b.wearer();
-        let loose = b.item("arrows");
-        let held = b.item("arrows");
+        let c = b.stranger();
+        let loose = b.loose("arrows");
+        let held = b.loose("arrows");
         b.data(held).owner = c;
         b.w.get_mut(c).unwrap().inventory.push(held);
         for item in [loose, held] {
@@ -670,8 +658,8 @@ fn a_stack_size_of_zero_or_less_takes_the_item_out_and_queues_its_destruction() 
 #[test]
 fn an_item_that_cannot_be_destroyed_leaves_its_holder_and_is_kept() {
     let mut b = bench();
-    let c = b.wearer();
-    let held = b.item("arrows");
+    let c = b.stranger();
+    let held = b.loose("arrows");
     b.data(held).owner = c;
     b.w.get_mut(c).unwrap().inventory.push(held);
     b.w.get_mut(held).unwrap().state.insert("destroyable", 0);
@@ -707,8 +695,8 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
     ];
     for Used { case, stack, left } in cases {
         let mut b = bench();
-        let c = b.wearer();
-        let item = b.item("sword");
+        let c = b.stranger();
+        let item = b.loose("sword");
         b.data(item).stack = stack;
         b.with(|f| f.put_in(c, item));
         let before = b.data(item).clone();
@@ -745,8 +733,8 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
 fn a_destroy_event_destroys_an_unheld_item_and_leaves_one_that_cannot_be_destroyed() {
     let mut b = bench();
     let hero = b.w.hero();
-    let unheld = b.item("sword");
-    let kept = b.item("sword");
+    let unheld = b.loose("sword");
+    let kept = b.loose("sword");
     b.with(|f| f.put_in(hero, kept));
     b.w.get_mut(kept).unwrap().state.insert("destroyable", 0);
     b.w.take_due_events_for_test();
@@ -799,7 +787,7 @@ fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_ite
         b.data
             .ints
             .insert((BITM_BASE, "equippableslots".into(), HERALDRY_BASE), mask as i32);
-        let c = b.wearer();
+        let c = b.stranger();
         let item = b.item_of(HERALDRY_BASE);
         b.data(item).owner = c;
         assert!(
@@ -824,8 +812,8 @@ fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_ite
 #[test]
 fn heraldry_set_on_an_item_no_creature_holds_is_kept_by_the_item_alone() {
     let mut b = bench();
-    let c = b.wearer();
-    let item = b.item("boots");
+    let c = b.stranger();
+    let item = b.loose("boots");
     let chest = placeable(&mut b, "chest");
     for (holder, value) in [(OBJECT_INVALID, 9), (chest, 7)] {
         b.data(item).owner = holder;
@@ -863,8 +851,8 @@ fn heraldry_is_the_low_byte_of_the_value_set() {
         },
     ];
     let mut b = bench();
-    let c = b.wearer();
-    let item = b.item("boots");
+    let c = b.stranger();
+    let item = b.loose("boots");
     for Byte { value, read } in cases {
         b.call(c, SET_ITEM_HERALDRY, &[O(item), I(value)]);
         assert_eq!(b.call(c, GET_ITEM_HERALDRY, &[O(item)]), [I(read)], "value {value:#x}");
@@ -896,9 +884,9 @@ fn get_item_sub_items_lists_the_rune_slots_in_order_with_empty_slots_as_invalid(
         },
     ];
     let mut b = bench();
-    let c = b.wearer();
-    let sword = b.item("sword");
-    let arrows = b.item("arrows");
+    let c = b.stranger();
+    let sword = b.loose("sword");
+    let arrows = b.loose("arrows");
     for Slots { case, slots } in cases {
         let want = slots(arrows, c);
         b.data(sword).runes = want.clone();
@@ -917,9 +905,9 @@ fn get_item_sub_items_lists_the_rune_slots_in_order_with_empty_slots_as_invalid(
 #[test]
 fn get_item_visual_effects_ids_lists_the_records_visual_effects_in_order() {
     let mut b = bench();
-    let c = b.wearer();
-    let boots = b.create("boots", c);
-    let plain = b.create("boots", c);
+    let c = b.stranger();
+    let boots = b.create("boots", c, 1);
+    let plain = b.create("boots", c, 1);
     let put = |b: &mut Bench, item: u32, id: i32, kind: i32| {
         b.w.get_mut(item)
             .unwrap()
@@ -955,10 +943,10 @@ fn get_item_visual_effects_ids_lists_the_records_visual_effects_in_order() {
 fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
     let mut b = bench();
     let hero = b.w.hero();
-    let other = b.wearer();
-    let worn = b.item("sword");
-    let packed = b.item("sword");
-    let theirs = b.item("sword");
+    let other = b.stranger();
+    let worn = b.loose("sword");
+    let packed = b.loose("sword");
+    let theirs = b.loose("sword");
     assert!(b.equip(hero, worn, MAIN, ACTIVE));
     b.with(|f| {
         f.put_in(hero, packed);
@@ -1021,8 +1009,8 @@ fn the_stack_getters_answer_the_stack_carried_and_the_maximum_and_one_for_what_d
     } in cases
     {
         let mut b = bench();
-        let c = b.wearer();
-        let item = b.item(resref);
+        let c = b.stranger();
+        let item = b.loose(resref);
         (b.data(item).made, b.data(item).stack) = (made, stack);
         assert_eq!(b.call(c, GET_MAX_ITEM_STACK_SIZE, &[O(item)]), [I(max)], "{case}");
         assert_eq!(b.call(c, GET_ITEM_STACK_SIZE, &[O(item)]), [I(size)], "{case}");
@@ -1034,7 +1022,7 @@ fn the_stack_getters_answer_the_stack_carried_and_the_maximum_and_one_for_what_d
 #[test]
 fn get_base_item_type_answers_the_items_base_item_whatever_the_row() {
     let mut b = bench();
-    let c = b.wearer();
+    let c = b.stranger();
     for base in [1, LONGSWORD, ARROWS_BASE, 310, 0] {
         let item = b.item_of(base);
         assert_eq!(b.call(c, GET_BASE_ITEM_TYPE, &[O(item)]), [I(base)]);

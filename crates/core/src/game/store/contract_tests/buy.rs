@@ -60,20 +60,20 @@ fn a_purchase_gives_the_count_for_its_price() {
     {
         let mut s = scene(stock_of(stock, |d| d.money = Some(500)));
         let (store, hero) = (s.store, s.hero);
-        let item = s.world.backpack(store)[0];
-        assert_eq!(s.with(|f| buy(f, store, hero, item, count)), Ok(price), "{case}");
+        let item = s.b.w.backpack(store)[0];
+        assert_eq!(s.b.with(|f| buy(f, store, hero, item, count)), Ok(price), "{case}");
         assert_eq!((s.purse(), s.gold()), (PURSE - price, 500 + price), "{case}");
-        let bought = s.world.backpack(hero)[0];
+        let bought = s.b.w.backpack(hero)[0];
         assert_eq!(stack(&s, bought), got, "{case}");
         match left {
             Some(n) => assert_eq!((stack(&s, item), bought != item), (n, true), "{case}"),
-            None => assert_eq!((s.world.backpack(store), bought), (&[][..], item), "{case}"),
+            None => assert_eq!((s.b.w.backpack(store), bought), (&[][..], item), "{case}"),
         }
     }
     let mut s = scene(stock_of(&[("sword", 1, false)], |d| d.money = Some(-1)));
     let (store, hero) = (s.store, s.hero);
-    let sword = s.world.backpack(store)[0];
-    assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(SWORD_CHARGED));
+    let sword = s.b.w.backpack(store)[0];
+    assert_eq!(s.b.with(|f| buy(f, store, hero, sword, 1)), Ok(SWORD_CHARGED));
     assert_eq!(
         (s.gold(), s.purse()),
         (-1, PURSE - SWORD_CHARGED),
@@ -81,10 +81,10 @@ fn a_purchase_gives_the_count_for_its_price() {
     );
     let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
     let (store, hero) = (s.store, s.hero);
-    s.world.set_money(hero, SWORD_CHARGED);
-    let sword = s.world.backpack(store)[0];
+    s.b.w.set_money(hero, SWORD_CHARGED);
+    let sword = s.b.w.backpack(store)[0];
     assert_eq!(
-        s.with(|f| buy(f, store, hero, sword, 1)),
+        s.b.with(|f| buy(f, store, hero, sword, 1)),
         Ok(SWORD_CHARGED),
         "a price equal to the purse"
     );
@@ -97,14 +97,11 @@ fn a_purchase_gives_the_count_for_its_price() {
 fn a_part_bought_keeps_the_stacks_properties() {
     let mut s = scene(stock_of(&[("arrows", 20, false)], |_| {}));
     let (store, hero) = (s.store, s.hero);
-    let arrows = s.world.backpack(store)[0];
-    s.world.get_mut(arrows).unwrap().item.as_mut().unwrap().props.properties = vec![5];
-    assert!(s.with(|f| buy(f, store, hero, arrows, 8)).is_ok());
-    let bought = s.world.backpack(hero)[0];
-    assert_eq!(
-        s.world.get(bought).unwrap().item.as_ref().unwrap().props.properties,
-        [5]
-    );
+    let arrows = s.b.w.backpack(store)[0];
+    s.b.w.get_mut(arrows).unwrap().item.as_mut().unwrap().props.properties = vec![5];
+    assert!(s.b.with(|f| buy(f, store, hero, arrows, 8)).is_ok());
+    let bought = s.b.w.backpack(hero)[0];
+    assert_eq!(s.b.w.get(bought).unwrap().item.as_ref().unwrap().props.properties, [5]);
 }
 
 /// When the store gives an item, the store shall immediately mark it Bought, or Unmarked if it was marked Sold.
@@ -116,10 +113,13 @@ fn a_bought_item_is_marked_bought_unless_it_was_sold_in_this_visit() {
         for (lot, count) in [("a part", 8), ("the item itself", 20)] {
             let mut s = scene(stock_of(&[("arrows", 20, false)], |_| {}));
             let (store, hero) = (s.store, s.hero);
-            let arrows = s.world.backpack(store)[0];
-            set_mark(&mut s.world, arrows, was);
-            assert!(s.with(|f| buy(f, store, hero, arrows, count)).is_ok(), "{lot}, {was:?}");
-            assert_eq!(mark(&s, s.world.backpack(hero)[0]), now, "{lot}, {was:?}");
+            let arrows = s.b.w.backpack(store)[0];
+            set_mark(&mut s.b.w, arrows, was);
+            assert!(
+                s.b.with(|f| buy(f, store, hero, arrows, count)).is_ok(),
+                "{lot}, {was:?}"
+            );
+            assert_eq!(mark(&s, s.b.w.backpack(hero)[0]), now, "{lot}, {was:?}");
         }
     }
 }
@@ -164,12 +164,12 @@ fn an_infinite_item_is_bought_as_a_copy_of_the_count() {
     {
         let mut s = scene(stock_of(&[stocked], |_| {}));
         let (store, hero) = (s.store, s.hero);
-        s.world.set_money(hero, 100_000);
-        let item = s.world.backpack(store)[0];
-        assert_eq!(s.with(|f| buy(f, store, hero, item, count)), Ok(price), "{case}");
+        s.b.w.set_money(hero, 100_000);
+        let item = s.b.w.backpack(store)[0];
+        assert_eq!(s.b.with(|f| buy(f, store, hero, item, count)), Ok(price), "{case}");
         assert_eq!(s.held(hero), [(copy.0.to_owned(), copy.1)], "{case}");
         assert_eq!(s.held(store), [(stocked.0.to_owned(), 1)], "{case}");
-        let bought = s.world.backpack(hero)[0];
+        let bought = s.b.w.backpack(hero)[0];
         assert!(
             bought != item && !s.item_infinite(bought) && s.item_infinite(item),
             "{case}"
@@ -208,16 +208,16 @@ fn a_purchase_above_the_purse_changes_nothing() {
     {
         let mut s = scene(stock_of(&[stocked], |d| d.money = Some(500)));
         let (store, hero) = (s.store, s.hero);
-        s.world.set_money(hero, purse);
-        let stock = s.world.backpack(store).to_vec();
+        s.b.w.set_money(hero, purse);
+        let stock = s.b.w.backpack(store).to_vec();
         assert_eq!(
-            s.with(|f| buy(f, store, hero, stock[0], count)),
+            s.b.with(|f| buy(f, store, hero, stock[0], count)),
             Err(Refused::TooDear),
             "{case}"
         );
         assert_eq!((s.purse(), s.gold()), (purse, 500), "{case}");
         assert_eq!(
-            (s.world.backpack(store), stack(&s, stock[0])),
+            (s.b.w.backpack(store), stack(&s, stock[0])),
             (&stock[..], stocked.1),
             "{case}"
         );
@@ -255,14 +255,14 @@ fn a_purchase_the_pack_refuses_leaves_the_stock_as_it_was() {
         let mut s = scene(stock_of(&[stocked], |d| d.money = Some(500)));
         let (store, hero) = (s.store, s.hero);
         fill_pack(&mut s);
-        let item = s.world.backpack(store)[0];
-        set_mark(&mut s.world, item, was);
+        let item = s.b.w.backpack(store)[0];
+        set_mark(&mut s.b.w, item, was);
         assert_eq!(
-            s.with(|f| buy(f, store, hero, item, count)),
+            s.b.with(|f| buy(f, store, hero, item, count)),
             Err(Refused::NoRoom),
             "{case}"
         );
-        assert_eq!(s.world.backpack(store), [item], "{case}");
+        assert_eq!(s.b.w.backpack(store), [item], "{case}");
         assert_eq!(
             (stack(&s, item), mark(&s, item), owner_of(&s, item)),
             (stocked.1, was, store),
@@ -280,11 +280,11 @@ fn a_purchase_the_pack_refuses_leaves_the_stock_as_it_was() {
 fn a_purchases_inventory_events_are_delivered_inside_the_call() {
     let mut s = scene(stock_of(&[("arrows", 20, false), ("potion", 1, true)], |_| {}));
     let (store, hero) = (s.store, s.hero);
-    let [arrows, potion] = [0, 1].map(|i| s.world.backpack(store)[i]);
-    let queued = s.world.pending_events().len();
-    assert!(s.with(|f| buy(f, store, hero, arrows, 8)).is_ok());
-    assert!(s.with(|f| buy(f, store, hero, potion, 1)).is_ok());
-    assert_eq!(s.world.pending_events().len(), queued);
+    let [arrows, potion] = [0, 1].map(|i| s.b.w.backpack(store)[i]);
+    let queued = s.b.w.pending_events().len();
+    assert!(s.b.with(|f| buy(f, store, hero, arrows, 8)).is_ok());
+    assert!(s.b.with(|f| buy(f, store, hero, potion, 1)).is_ok());
+    assert_eq!(s.b.w.pending_events().len(), queued);
 }
 
 /// When the store gives an item to the party, the store shall never raise the party's "items received" alert. [BuyItem:
@@ -293,15 +293,15 @@ fn a_purchases_inventory_events_are_delivered_inside_the_call() {
 fn a_purchase_raises_no_items_received_alert() {
     let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
     let (store, hero) = (s.store, s.hero);
-    crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
+    crate::game::party::membership::set_follower_state(&mut s.b.w, hero, 1);
     give(&mut s, "arrows", hero, 1);
-    assert!(s.world.interface.items_alert, "an add without 0x4 raises it");
-    s.world.interface.items_alert = false;
-    s.world.set_money(hero, PURSE);
+    assert!(s.b.w.interface.items_alert, "an add without 0x4 raises it");
+    s.b.w.interface.items_alert = false;
+    s.b.w.set_money(hero, PURSE);
     let sword = s.world_first(store);
-    assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(SWORD_CHARGED));
-    assert!(s.world.backpack(hero).contains(&sword));
-    assert!(!s.world.interface.items_alert);
+    assert_eq!(s.b.with(|f| buy(f, store, hero, sword, 1)), Ok(SWORD_CHARGED));
+    assert!(s.b.w.backpack(hero).contains(&sword));
+    assert!(!s.b.w.interface.items_alert);
 }
 
 /// After a purchase, done or refused, the store shall leave the inventory's flags as they were before it. [BuyItem: or'd
@@ -315,9 +315,9 @@ fn a_purchase_puts_the_inventory_flags_back() {
             fill_pack(&mut s);
         }
         let sword = s.world_first(store);
-        s.world.inventory_flags = crate::game::items::NO_MERGE;
-        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)).is_ok(), !full);
-        assert_eq!(s.world.inventory_flags, crate::game::items::NO_MERGE, "full {full}");
+        s.b.w.inventory_flags = crate::game::items::NO_MERGE;
+        assert_eq!(s.b.with(|f| buy(f, store, hero, sword, 1)).is_ok(), !full);
+        assert_eq!(s.b.w.inventory_flags, crate::game::items::NO_MERGE, "full {full}");
     }
 }
 
@@ -341,11 +341,11 @@ fn a_buy_message_without_its_creature_or_its_item_changes_nothing() {
     ];
     for Row { case, buyer, item } in cases {
         assert_eq!(
-            s.with(|f| buy(f, store, buyer, item, 2)),
+            s.b.with(|f| buy(f, store, buyer, item, 2)),
             Err(Refused::Missing),
             "{case}"
         );
-        assert_eq!((s.world.backpack(store), s.purse()), (&[sword][..], PURSE), "{case}");
+        assert_eq!((s.b.w.backpack(store), s.purse()), (&[sword][..], PURSE), "{case}");
     }
 }
 
@@ -407,11 +407,11 @@ fn a_count_of_unstackable_items_is_bought_one_at_a_time_from_the_lists_start() {
         let mut s = scene(stock_of(&lot, |_| {}));
         let (store, hero) = (s.store, s.hero);
         let items = grouped(&mut s, groups);
-        assert!(s.with(|f| buy(f, store, hero, items[named], count)).is_ok(), "{case}");
+        assert!(s.b.with(|f| buy(f, store, hero, items[named], count)).is_ok(), "{case}");
         let want: Vec<u32> = bought.iter().map(|i| items[*i]).collect();
-        assert_eq!(sorted(s.world.backpack(hero).to_vec()), sorted(want.clone()), "{case}");
+        assert_eq!(sorted(s.b.w.backpack(hero).to_vec()), sorted(want.clone()), "{case}");
         let left: Vec<u32> = items.iter().copied().filter(|i| !want.contains(i)).collect();
-        assert_eq!(s.world.backpack(store), left, "{case}");
+        assert_eq!(s.b.w.backpack(store), left, "{case}");
     }
 }
 
@@ -425,27 +425,24 @@ fn a_walk_buys_the_rest_from_an_infinite_item() {
     ));
     let (store, hero) = (s.store, s.hero);
     let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
-    assert!(s.with(|f| buy(f, store, hero, items[0], 4)).is_ok());
+    assert!(s.b.with(|f| buy(f, store, hero, items[0], 4)).is_ok());
     let names: Vec<String> = s.held(hero).into_iter().map(|(r, _)| r).collect();
     assert_eq!(names, ["sword", "potion", "potion", "potion"]);
     assert_eq!(
-        s.world.backpack(store),
+        s.b.w.backpack(store),
         [items[1], items[2]],
         "the arrows after it not reached"
     );
     assert_eq!(s.purse(), PURSE - SWORD_CHARGED - 3 * POTION_CHARGED);
     let mut s = scene(stock_of(&[("sword", 1, true)], |_| {}));
     let (store, hero) = (s.store, s.hero);
-    let sword = s.world.backpack(store)[0];
+    let sword = s.b.w.backpack(store)[0];
     assert_eq!(
-        s.with(|f| buy(f, store, hero, sword, 4)),
+        s.b.with(|f| buy(f, store, hero, sword, 4)),
         Ok(4 * SWORD_CHARGED),
         "an infinite sword"
     );
-    assert_eq!(
-        (s.world.backpack(hero).len(), s.world.backpack(store)),
-        (4, &[sword][..])
-    );
+    assert_eq!((s.b.w.backpack(hero).len(), s.b.w.backpack(store)), (4, &[sword][..]));
 }
 
 /// If a purchase in a buy message's walk is refused, then the store shall immediately end the walk refused, those
@@ -485,12 +482,12 @@ fn a_refusal_ends_a_buy_messages_walk() {
         let mut s = scene(stock_of(stock, |_| {}));
         let (store, hero) = (s.store, s.hero);
         let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
-        s.world.set_money(hero, purse);
+        s.b.w.set_money(hero, purse);
         assert_eq!(
-            s.with(|f| buy(f, store, hero, items[0], count)),
+            s.b.with(|f| buy(f, store, hero, items[0], count)),
             Err(Refused::TooDear),
             "{case}"
         );
-        assert_eq!((s.world.backpack(hero).len(), s.purse()), (got, left), "{case}");
+        assert_eq!((s.b.w.backpack(hero).len(), s.purse()), (got, left), "{case}");
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 /// first entry alike to it, else last. [`ListItemLocation::FindLocationFor` 0x007CA5E0, `InsertItem` 0x007CAC30]
 #[test]
 fn an_item_arriving_is_placed_before_its_first_alike_entry_or_last() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let sword = g.create("sword", chest, 1);
     let shield = g.create("shield", chest, 1);
@@ -29,9 +29,9 @@ fn an_item_arriving_is_placed_before_its_first_alike_entry_or_last() {
 /// 0x007CAC30 at 0x007CAC74..0x007CAC81]
 #[test]
 fn a_placed_item_takes_the_stacking_group_of_its_place() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
-    let group = |g: &mut Game, item| g.data(item).props.stacking_group;
+    let group = |g: &mut Bench, item| g.data(item).props.stacking_group;
     let sword = g.create("sword", chest, 1);
     assert_eq!(group(&mut g, sword), 1.0, "an empty list's");
     let shield = g.create("shield", chest, 1);
@@ -45,7 +45,7 @@ fn a_placed_item_takes_the_stacking_group_of_its_place() {
 /// 0x007CA621, `MergeStack` 0x00755D10 at 0x00755CE6]
 #[test]
 fn an_arriving_stack_passes_over_a_full_stack() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, full) = chest_of_arrows(&mut g, ARROWS_STACK);
     let room = g.create("arrows", chest, 5);
     assert_eq!(held(&g, chest), [full, room], "fixture: the full stack first");
@@ -59,7 +59,7 @@ fn an_arriving_stack_passes_over_a_full_stack() {
 /// entry's group plus 1. [`ListItemLocation::FindLocationFor` 0x007CA5E0 at 0x007CA657, `InsertItem` 0x007CAC30]
 #[test]
 fn an_arriving_stack_no_entry_takes_is_placed_last() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, full) = chest_of_arrows(&mut g, ARROWS_STACK);
     let shield = g.create("shield", chest, 1);
     let arriving = loose_stack(&mut g, "arrows", 2);
@@ -73,7 +73,7 @@ fn an_arriving_stack_no_entry_takes_is_placed_last() {
 /// before the stack it could have joined, both stacks as they were. [`ItemLocation::Add` 0x00762240 at 0x0076231D]
 #[test]
 fn an_item_arriving_under_the_no_merge_flag_is_its_own_entry() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, held_stack) = chest_of_arrows(&mut g, 3);
     let arriving = loose_stack(&mut g, "arrows", 4);
     assert!(moved(&mut g, arriving, chest, NO_MERGE));
@@ -127,7 +127,7 @@ fn a_list_at_its_limit_refuses_an_item_needing_a_new_entry() {
         taken,
     } in ROOM
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (from, to) = (g.chest(), g.chest());
         g.create("sword", to, 1);
         g.create("robe", to, 1);
@@ -143,7 +143,7 @@ fn a_list_at_its_limit_refuses_an_item_needing_a_new_entry() {
 /// the limit, a plot item neither counting nor refused. [`Inventory::CanAdd` 0x0073F600]
 #[test]
 fn a_plot_item_does_not_fill_a_creatures_backpack() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     g.w.set_max_slots(c, 1);
     let plot = g.loose("robe");
@@ -165,7 +165,7 @@ fn a_plot_item_does_not_fill_a_creatures_backpack() {
 /// items, whatever order they arrived in. [`Inventory::CreateIterator` 0x00740530 at 0x00740566, 0x00740582]
 #[test]
 fn a_creatures_backpack_is_listed_before_its_plot_items() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let plot = g.create("sword", c, 1);
     g.data(plot).plot = true;
@@ -182,7 +182,7 @@ fn a_creatures_backpack_is_listed_before_its_plot_items() {
 /// `Inventory::FindLocationFor` 0x0073F710]
 #[test]
 fn a_stack_merges_only_within_the_creatures_own_list() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let plot = loose_stack(&mut g, "arrows", 3);
     g.data(plot).plot = true;
@@ -234,7 +234,7 @@ fn the_rest_of_a_partial_merge_needs_room_or_the_flag_0x10() {
         entries,
     } in PARTIAL
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (chest, held_stack) = chest_of_arrows(&mut g, ARROWS_STACK - 2);
         g.w.set_max_slots(chest, 1);
         let arriving = loose_stack(&mut g, "arrows", 5);
@@ -252,7 +252,7 @@ fn the_rest_of_a_partial_merge_needs_room_or_the_flag_0x10() {
 /// list keeping its entry. [`ListItemLocation::CanAdd` 0x007CA890 at 0x007CA8DD..0x007CA902]
 #[test]
 fn a_full_list_takes_a_stack_that_merges_whole() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, held_stack) = chest_of_arrows(&mut g, ARROWS_STACK - 5);
     g.w.set_max_slots(chest, 1);
     let arriving = loose_stack(&mut g, "arrows", 5);
@@ -265,7 +265,7 @@ fn a_full_list_takes_a_stack_that_merges_whole() {
 /// another tag included. [`ListItemLocation::CanAdd` 0x007CA890 at 0x007CA900]
 #[test]
 fn a_full_list_refuses_a_stack_no_entry_takes() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, _) = chest_of_arrows(&mut g, 3);
     g.w.set_max_slots(chest, 1);
     let unlike = loose_stack(&mut g, "arrows", 2);
@@ -277,7 +277,7 @@ fn a_full_list_refuses_a_stack_no_entry_takes() {
 /// moving and no one told, even into a list with no room. [`MoveItemTo` 0x00762990 at 0x00762A26, 0x00762A79]
 #[test]
 fn a_move_into_the_list_the_item_is_in_is_done_and_moves_nothing() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let sword = g.create("sword", chest, 1);
     g.w.set_max_slots(chest, 0);
@@ -291,10 +291,10 @@ fn a_move_into_the_list_the_item_is_in_is_done_and_moves_nothing() {
 /// it in the backpack. [`MoveItemTo` 0x00762990: the item's location, not its holder, is tested at 0x00762A26]
 #[test]
 fn a_worn_item_moved_into_its_wearers_backpack_leaves_its_slot() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let sword = g.loose("sword");
-    assert!(g.equip(c, sword, MAIN, -1));
+    assert!(g.equip_item(c, sword, MAIN, -1));
     assert!(moved(&mut g, sword, c, 0));
     assert_eq!(g.slot(c, MAIN), None);
     assert!(g.w.backpack(c).contains(&sword));
@@ -305,7 +305,7 @@ fn a_worn_item_moved_into_its_wearers_backpack_leaves_its_slot() {
 /// 0x00762A20]
 #[test]
 fn a_move_of_nothing_or_to_nowhere_is_refused() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (from, to) = (g.chest(), g.chest());
     let sword = g.create("sword", from, 1);
     let removed = queued(&g, REMOVED);
@@ -326,7 +326,7 @@ fn a_move_of_nothing_or_to_nowhere_is_refused() {
 /// remove]
 #[test]
 fn a_refused_move_leaves_the_item_and_tells_no_one() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (from, to) = (g.chest(), g.chest());
     let sword = g.create("sword", from, 1);
     g.w.set_max_slots(to, 0);
@@ -341,7 +341,7 @@ fn a_refused_move_leaves_the_item_and_tells_no_one() {
 /// holder INVENTORY_REMOVED and the second INVENTORY_ADDED. [`MoveItemTo` 0x00762990 at 0x00762ABA..0x00762AEE]
 #[test]
 fn a_move_takes_the_whole_stack_and_tells_both_holders() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (from, arrows) = chest_of_arrows(&mut g, 5);
     let to = g.chest();
     assert!(moved(&mut g, arrows, to, 0));
@@ -355,7 +355,7 @@ fn a_move_takes_the_whole_stack_and_tells_both_holders() {
 /// INVENTORY_ADDED, with no removal. [`MoveItemTo` 0x00762990 at 0x00762A93]
 #[test]
 fn an_item_held_by_no_one_is_moved_in_without_a_removal() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let loose = g.loose("sword");
     assert!(moved(&mut g, loose, chest, 0));
@@ -371,7 +371,7 @@ fn an_item_held_by_no_one_is_moved_in_without_a_removal() {
 #[test]
 fn an_attribute_set_by_a_script_places_the_item_again_beside_its_first_alike_entry_silently() {
     for kind in ["a chest", "the party"] {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let holder = if kind == "the party" { g.w.party() } else { g.chest() };
         let (x, y) = (g.create("sword", holder, 1), g.create("shield", holder, 1));
         let z = g.create("sword", holder, 1);
@@ -393,7 +393,7 @@ fn an_attribute_set_by_a_script_places_the_item_again_beside_its_first_alike_ent
 /// `ItemLocation::Add` 0x00762240 under the flags 0x46, which do not hold NO_MERGE]
 #[test]
 fn a_re_added_stack_merges_onto_the_entry_that_now_takes_it() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, a) = chest_of_arrows(&mut g, 3);
     let b = loose_stack(&mut g, "arrows", 4);
     g.data(b).ability = 7;

@@ -15,7 +15,7 @@ use crate::scripting::commands::names::LOAD_ITEMS_FROM_TEMPLATE;
 #[test]
 fn create_item_on_object_with_no_template_makes_nothing() {
     let mut b = bench();
-    let c = b.wearer();
+    let c = b.stranger();
     let chest = placeable(&mut b, "chest");
     let before = b.w.ids().len();
     for holder in [c, chest] {
@@ -101,7 +101,7 @@ fn every_item_made_after_the_first_is_a_copy_without_the_templates_variables() {
 #[test]
 fn create_item_on_object_gives_every_item_it_makes_the_tag() {
     let mut b = bench();
-    let c = b.wearer();
+    let c = b.stranger();
     create(&mut b, "sword", c, 3, "named");
     create(&mut b, "quiver", c, 150, "named");
     let held = b.w.backpack(c).to_vec();
@@ -138,7 +138,7 @@ fn create_item_on_object_registers_the_item_under_its_tag_as_the_newest() {
     ];
     for Tagged { case, given, ends_as } in cases {
         let mut b = bench();
-        let c = b.wearer();
+        let c = b.stranger();
         let older = placeable(&mut b, ends_as);
         let made = create(&mut b, "sword", c, 1, given);
         let [O(item)] = made[..] else { panic!("{made:?}") };
@@ -158,7 +158,7 @@ fn create_item_on_object_registers_the_item_under_its_tag_as_the_newest() {
 #[test]
 fn create_item_on_object_answers_the_last_item_made() {
     let mut b = bench();
-    let c = b.wearer();
+    let c = b.stranger();
     let made = create(&mut b, "quiver", c, 150, "");
     let [O(last)] = made[..] else { panic!("{made:?}") };
     assert_eq!(stacks(&b, &[last]), [51]);
@@ -191,7 +191,7 @@ fn an_item_made_from_a_template_holds_the_templates_fields() {
             ..Default::default()
         },
     );
-    let item = b.item("full");
+    let item = b.loose("full");
     let i = b.data(item).clone();
     assert_eq!(
         (i.base_item, i.variation, i.material, i.material_progress, i.heraldry),
@@ -214,13 +214,13 @@ fn an_item_made_from_a_template_is_counted_and_sized_for_runes_by_its_material()
         t
     };
     b.data.items.insert("runic".into(), runic);
-    let plain = b.item("plain");
+    let plain = b.loose("plain");
     assert_eq!(
         (b.data(plain).base_cost, b.data(plain).value),
         (PLAIN_COST, PLAIN_VALUE)
     );
     assert!(b.data(plain).runes.is_empty(), "no slot without ITEM_RUNE_ENABLED");
-    let runic = b.item("runic");
+    let runic = b.loose("runic");
     assert_eq!(b.data(runic).runes, [OBJECT_INVALID; PLAIN_RUNE_SLOTS]);
 }
 
@@ -263,7 +263,7 @@ fn an_item_made_from_a_template_holds_its_properties_but_the_ones_it_passes_over
     {
         let mut b = bench();
         b.data.items.get_mut("bare").unwrap().properties = list.to_vec();
-        let item = b.item("bare");
+        let item = b.loose("bare");
         let d = b.data(item);
         assert_eq!((&d.props.properties[..], &d.props.powers[..]), (ids, powers), "{case}");
     }
@@ -276,7 +276,7 @@ fn an_item_made_from_a_template_holds_a_negative_ability_as_no_ability() {
     for (read, kept) in [(-1, NO_ITEM_ABILITY), (-7, NO_ITEM_ABILITY), (0, 0), (300, 300)] {
         let mut b = bench();
         b.data.items.get_mut("bare").unwrap().ability = read;
-        let item = b.item("bare");
+        let item = b.loose("bare");
         assert_eq!(b.data(item).ability, kept, "AbilityID {read}");
     }
 }
@@ -311,7 +311,7 @@ fn a_template_is_found_with_or_without_its_extension_and_its_empty_tag_stays_emp
             ..b.data.items["bare"].clone()
         };
         b.data.items.insert("untagged".into(), untagged);
-        let item = b.item(name);
+        let item = b.loose(name);
         let o = b.w.get(item).unwrap();
         assert_eq!((&*o.tag, &*o.resref), (tag, name.trim_end_matches(".uti")), "{case}");
     }
@@ -324,7 +324,7 @@ fn a_template_is_found_with_or_without_its_extension_and_its_empty_tag_stays_emp
 fn an_item_made_from_a_template_starts_with_the_defaults_of_a_new_item() {
     let mut b = bench();
     b.data.items.get_mut("bare").unwrap().properties = vec![(1, 2)];
-    let item = b.item("bare");
+    let item = b.loose("bare");
     let i = b.data(item).clone();
     assert_eq!(i.owner, OBJECT_INVALID);
     assert!(!i.newly_acquired && !i.made && !i.damaged && !i.props.infinite);
@@ -373,7 +373,7 @@ fn load_items_from_template_puts_the_templates_items_on_the_creature_given() {
     } in cases
     {
         let mut b = bench();
-        let (c, caller) = (b.wearer(), b.wearer());
+        let (c, caller) = (b.stranger(), b.stranger());
         let args = [O(c), S(Arc::from("mage")), I(replace)];
         assert!(b.call(caller, LOAD_ITEMS_FROM_TEMPLATE, &args).is_empty(), "{case}");
         let slots: Vec<i32> = b.w.get(c).unwrap().equipped.keys().copied().collect();
@@ -390,8 +390,8 @@ fn load_items_from_template_puts_the_templates_items_on_the_creature_given() {
 #[test]
 fn load_items_from_template_replaces_what_the_creature_wears() {
     let mut b = bench();
-    let c = b.wearer();
-    let old = b.create("sword", c);
+    let c = b.stranger();
+    let old = b.create("sword", c, 1);
     assert!(b.equip(c, old, MAIN, ACTIVE));
     let load = |b: &mut Bench, replace| b.call(c, LOAD_ITEMS_FROM_TEMPLATE, &[O(c), S(Arc::from("mage")), I(replace)]);
     load(&mut b, 0);
@@ -400,12 +400,12 @@ fn load_items_from_template_replaces_what_the_creature_wears() {
     assert_eq!(b.w.get(robe).unwrap().resref, "robe");
     assert!(!b.data(robe).droppable);
     assert!(b.w.backpack(c).is_empty());
-    assert!((crate::game::items::tests::armour(&b.w, c) - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
+    assert!((crate::game::items::contract_tests::armour(&b.w, c) - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
     load(&mut b, 1);
     assert!(b.w.get(robe).is_none(), "the robe worn is destroyed");
     assert_eq!((b.w.get(c).unwrap().equipped.len(), b.w.backpack(c).len()), (2, 1));
     let held: Vec<u32> = b.w.get(c).unwrap().equipped.values().copied().collect();
-    assert!((crate::game::items::tests::armour(&b.w, c) - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
+    assert!((crate::game::items::contract_tests::armour(&b.w, c) - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
     b.w.destroy(c);
     assert!(held.iter().all(|i| b.w.get(*i).is_none()));
 }
@@ -415,7 +415,7 @@ fn load_items_from_template_replaces_what_the_creature_wears() {
 #[test]
 fn load_items_from_template_given_no_creature_gives_nothing() {
     let mut b = bench();
-    let c = b.wearer();
+    let c = b.stranger();
     let chest = placeable(&mut b, "chest");
     let kept = create(&mut b, "boots", chest, 1, "");
     let [O(kept)] = kept[..] else { panic!("{kept:?}") };
@@ -514,7 +514,7 @@ fn a_template_item_its_creature_cannot_use_is_carried_and_not_worn() {
         b.data
             .floats
             .insert((BITM_BASE, "reqprop1val".into(), HEAVY_BASE), REQUIRED_VALUE);
-        let c = if member { b.w.hero() } else { b.wearer() };
+        let c = if member { b.w.hero() } else { b.stranger() };
         b.w.get_mut(c)
             .unwrap()
             .properties
@@ -544,7 +544,7 @@ fn a_placeable_loaded_from_its_template_holds_the_templates_items() {
         ("sword", 3, true, chest)
     );
     assert_eq!(b.w.get(held[1]).unwrap().resref, "robe");
-    let c = b.wearer();
+    let c = b.stranger();
     b.with(|f| crate::game::items::give_placeable_items(f, c, "chest"));
     assert!(b.w.backpack(c).is_empty());
 }
@@ -677,9 +677,9 @@ fn an_entrys_stack_is_set_before_the_add_merges_it() {
 /// `CCItem::ReadEntryFields` 0x00753710]
 #[test]
 fn a_store_stocks_its_templates_entries_as_an_item_list_does() {
-    let data = stock_of(&[]);
     let mut w = World::default();
     let store = w.add(ObjectType::Store, "store", "store", w.module(), Vec3::ZERO);
+    let module = w.module();
     let template = StoreTemplate {
         items: vec![StoreStock {
             resref: "quiver".into(),
@@ -688,15 +688,17 @@ fn a_store_stocks_its_templates_entries_as_an_item_list_does() {
         }],
         ..Default::default()
     };
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&data);
+    let mut b = Bench::over(w, module, stock_of(&[]));
     let area_fields = Default::default();
-    crate::game::store::load::load(
-        &mut f,
-        store,
-        Some(&template),
-        crate::game::store::load::Source::Area(&area_fields),
-    );
+    b.with(|f| {
+        crate::game::store::load::load(
+            f,
+            store,
+            Some(&template),
+            crate::game::store::load::Source::Area(&area_fields),
+        )
+    });
+    let w = &b.w;
     let held = w.get(store).unwrap().inventory.clone();
     assert_eq!(held.len(), 1);
     let i = w.get(held[0]).unwrap().item.as_ref().unwrap();

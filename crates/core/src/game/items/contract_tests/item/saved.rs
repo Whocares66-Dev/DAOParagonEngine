@@ -394,7 +394,7 @@ fn a_loaded_item_holds_the_saved_flags_over_the_templates() {
             ..b.data.items["bare"].clone()
         },
     );
-    let c = b.wearer();
+    let c = b.stranger();
     for on in [true, false] {
         let item = SavedItem {
             droppable: on,
@@ -436,7 +436,7 @@ fn a_loaded_item_holds_the_saved_stack_recipe_and_cost() {
             ..b.data.items["bare"].clone()
         },
     );
-    let c = b.wearer();
+    let c = b.stranger();
     let item = SavedItem {
         stack: 34,
         value: 1320,
@@ -481,7 +481,7 @@ fn a_loaded_item_holds_a_saved_base_cost_over_the_templates_zero_included() {
         },
     ];
     let mut b = bench();
-    let c = b.wearer();
+    let c = b.stranger();
     for BaseCost {
         case,
         saved: field,
@@ -529,7 +529,7 @@ fn a_loaded_item_holds_the_saved_heraldry_byte_where_the_save_has_it() {
             ..b.data.items["bare"].clone()
         },
     );
-    let c = b.wearer();
+    let c = b.stranger();
     for Heraldry {
         case,
         saved: field,
@@ -560,7 +560,7 @@ fn a_loaded_item_holds_the_saved_ability_as_it_is() {
             ..b.data.items["bare"].clone()
         },
     );
-    let c = b.wearer();
+    let c = b.stranger();
     for ability in [7, 0, -1] {
         let id = restored(
             &mut b,
@@ -587,7 +587,7 @@ fn a_loaded_items_property_lists_and_visuals_are_restored_together() {
             ..b.data.items["bare"].clone()
         },
     );
-    let c = b.wearer();
+    let c = b.stranger();
     let item = SavedItem {
         props: ItemProps {
             properties: vec![10, 11, 10],
@@ -646,7 +646,7 @@ fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_t
             ..b.data.items["bare"].clone()
         },
     );
-    let c = b.wearer();
+    let c = b.stranger();
     let item = |material, subitems: &[&str]| SavedItem {
         material,
         subitems: subitems.iter().map(|s| s.to_string()).collect(),
@@ -683,7 +683,7 @@ fn a_loaded_item_is_the_object_of_its_saved_id_under_its_saved_tag() {
             ..b.data.items["bare"].clone()
         },
     );
-    let c = b.wearer();
+    let c = b.stranger();
     let mut locals = Locals::default();
     locals.ints.insert("COUNTER".into(), 5);
     let item = SavedItem {

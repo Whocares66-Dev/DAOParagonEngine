@@ -23,9 +23,9 @@ impl Told {
     }
 }
 
-/// When an item goes into a slot of the active set, the creature shall immediately raise EQUIP with the item as
-/// object 0, the slot as int 0 and bit 7 of the global inventory flags as int 1. [`OnItemEquipped` 0x006C16E0, 0x006C18D2 to
-/// 0x006C196F] Open item E1 (the event's creator) is not asserted here.
+/// When an item goes into a slot of the active set, the creature shall immediately raise EQUIP with itself as the
+/// creator, the item as object 0, the slot as int 0 and bit 7 of the global inventory flags as int 1. [`OnItemEquipped`
+/// 0x006C16E0, 0x006C18D2 to 0x006C196F, the creator at +0x24 of the event]
 #[test]
 fn an_equip_tells_the_creature_the_slot_and_the_interface_bit() {
     for r in [
@@ -33,30 +33,30 @@ fn an_equip_tells_the_creature_the_slot_and_the_interface_bit() {
         Told::new("an equip with bit 7 set", EQUIP_EVENT_FLAG, MAIN, 1),
     ] {
         let mut b = Bench::new();
-        let c = b.wearer();
-        let sword = b.item("sword");
+        let c = b.stranger();
+        let sword = b.loose("sword");
         b.w.inventory_flags |= r.flags;
         assert!(b.equip(c, sword, r.slot, ACTIVE), "{}", r.case);
         let heard = b.heard();
         let equips: Vec<_> = heard.iter().filter(|h| h.event == EQUIP).collect();
         assert_eq!(equips.len(), 1, "{}", r.case);
         assert_eq!(
-            (equips[0].int0, equips[0].int1, equips[0].object),
-            (r.slot, r.interface, sword),
+            (equips[0].creator, equips[0].int0, equips[0].int1, equips[0].object),
+            (c, r.slot, r.interface, sword),
             "{}",
             r.case
         );
     }
 }
 
-/// When an item comes off a slot of the active set, the creature shall immediately raise UNEQUIP with the item as
-/// object 0 and the slot as int 0, int 1 left 0 whatever the global flags hold. [`OnItemUnequipped` 0x006C19F0, 0x006C1B2D to
-/// 0x006C1B7D] Open item E1 (the event's creator) is not asserted here.
+/// When an item comes off a slot of the active set, the creature shall immediately raise UNEQUIP with itself as the
+/// creator, the item as object 0 and the slot as int 0, int 1 left 0 whatever the global flags hold. [`OnItemUnequipped`
+/// 0x006C19F0, 0x006C1B2D to 0x006C1B7D]
 #[test]
 fn an_unequip_tells_the_creature_the_slot_alone() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     assert!(b.equip(c, sword, OFF_HAND, ACTIVE));
     b.heard();
     b.w.inventory_flags |= EQUIP_EVENT_FLAG;
@@ -65,8 +65,13 @@ fn an_unequip_tells_the_creature_the_slot_alone() {
     let unequips: Vec<_> = heard.iter().filter(|h| h.event == UNEQUIP).collect();
     assert_eq!(unequips.len(), 1);
     assert_eq!(
-        (unequips[0].int0, unequips[0].int1, unequips[0].object),
-        (OFF_HAND, 0, sword)
+        (
+            unequips[0].creator,
+            unequips[0].int0,
+            unequips[0].int1,
+            unequips[0].object
+        ),
+        (c, OFF_HAND, 0, sword)
     );
 }
 
@@ -102,11 +107,11 @@ fn no_event_is_raised_switched_off_or_for_made_ammunition() {
         Silent::new("UNEQUIP of made ammunition", UNEQUIP, MadeAmmunition),
     ] {
         let mut b = Bench::new();
-        let c = b.wearer();
+        let c = b.stranger();
         let (item, slot) = match r.how {
-            SwitchedOff => (b.item("sword"), MAIN),
+            SwitchedOff => (b.loose("sword"), MAIN),
             MadeAmmunition => {
-                let arrows = b.item("arrows");
+                let arrows = b.loose("arrows");
                 b.data(arrows).made = true;
                 (arrows, AMMO)
             }
@@ -132,8 +137,8 @@ fn no_event_is_raised_switched_off_or_for_made_ammunition() {
 #[test]
 fn a_two_hander_unequips_the_off_hand_before_its_equip() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let [shield, great] = [b.item("shield"), b.item("greatsword")];
+    let c = b.stranger();
+    let [shield, great] = [b.loose("shield"), b.loose("greatsword")];
     assert!(b.equip(c, shield, OFF_HAND, ACTIVE));
     b.heard();
     assert!(b.equip(c, great, MAIN, ACTIVE));
@@ -164,8 +169,8 @@ fn an_off_hand_item_unequips_a_two_handed_main_hand_only() {
         MainHand::new("a one-hander", "sword", KEPT),
     ] {
         let mut b = Bench::new();
-        let c = b.wearer();
-        let (held, off) = (b.item(r.main), b.item("shield"));
+        let c = b.stranger();
+        let (held, off) = (b.loose(r.main), b.loose("shield"));
         assert!(b.equip(c, held, MAIN, ACTIVE));
         assert!(b.equip(c, off, OFF_HAND, ACTIVE), "{}", r.case);
         assert_eq!(b.slot(c, MAIN).is_none(), !r.kept, "{}", r.case);
@@ -179,8 +184,8 @@ fn an_off_hand_item_unequips_a_two_handed_main_hand_only() {
 #[test]
 fn a_stowed_sets_two_hander_unequips_nothing() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let [worn, stowed, great] = [b.item("shield"), b.item("shield"), b.item("greatsword")];
+    let c = b.stranger();
+    let [worn, stowed, great] = [b.loose("shield"), b.loose("shield"), b.loose("greatsword")];
     assert!(b.equip(c, worn, OFF_HAND, ACTIVE) && b.equip(c, stowed, OFF_HAND, SET_1));
     b.heard();
     assert!(b.equip(c, great, MAIN, SET_1));

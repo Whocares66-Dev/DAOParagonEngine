@@ -63,7 +63,7 @@ fn a_change_of_appearance_files_the_creature_under_lod_class_1() {
         case, change, filed, ..
     } in APPEARANCES
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, sword) = built(&mut g);
         g.w.get_mut(c).unwrap().lod_class = LOD_CLASS_PARTY;
         make_change(&mut g, c, sword, change);
@@ -80,7 +80,7 @@ fn a_change_of_row_or_gender_lets_the_stuck_projectiles_go() {
         case, change, unstuck, ..
     } in APPEARANCES
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, sword) = built(&mut g);
         make_change(&mut g, c, sword, change);
         assert_eq!(g.w.unstuck.contains(&c), unstuck, "{case}");
@@ -121,7 +121,7 @@ const STEPS: [Step; 4] = [
 /// 0x006C1551, 0x006C1575]
 #[test]
 fn an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (c, sword) = built(&mut g);
     let boots = g.create("boots", c, 1);
     shown_visual(&mut g.w, c, VISUAL_ROW);
@@ -170,7 +170,7 @@ enum Mode {
 }
 
 impl Mode {
-    fn enter(self, g: &mut Game) {
+    fn enter(self, g: &mut Bench) {
         if let Mode::Loading = self {
             g.w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         }
@@ -202,7 +202,7 @@ const VISUALS: [Visuals; 2] = [
 #[test]
 fn a_change_of_appearance_stops_the_creatures_effect_visuals() {
     for Visuals { case, mode, .. } in VISUALS {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, _) = built(&mut g);
         shown_visual(&mut g.w, c, VISUAL_ROW);
         g.w.visuals.forget_shown();
@@ -221,7 +221,7 @@ fn a_change_of_appearance_stops_the_creatures_effect_visuals() {
 #[test]
 fn the_rebuild_after_a_change_makes_the_visuals_again_except_while_loading() {
     for Visuals { case, mode, made } in VISUALS {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, _) = built(&mut g);
         shown_visual(&mut g.w, c, VISUAL_ROW);
         g.w.visuals.forget_shown();
@@ -242,7 +242,7 @@ fn the_rebuild_after_a_change_makes_the_visuals_again_except_while_loading() {
 #[test]
 fn a_changed_rebuild_applies_the_items_effects_again_except_while_loading() {
     for Visuals { case, mode, made } in VISUALS {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, sword) = built(&mut g);
         g.w.get_mut(c).unwrap().appearance = DRAGON;
         g.with(|f| {
@@ -291,7 +291,7 @@ fn a_changed_appearance_takes_the_default_sound_set_again_and_an_unchanged_one_d
         sound_set: want,
     } in SOUNDS
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, sword) = built(&mut g);
         set_sound_set(&mut g.w, c, SCRIPTED_SOUND_SET, false);
         g.w.get_mut(c).unwrap().creature.original_appearance = Some(HUMANOID);
@@ -326,7 +326,7 @@ fn a_changed_appearance_at_another_row_takes_that_rows_default_sound_set() {
         sound_set: want,
     } in ROWS
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         g.data.strings.insert(
             (crate::TABLE_APPEARANCE, "default_sound_set".into(), OTHER_ROW),
             OTHER_SOUND_SET.into(),
@@ -350,7 +350,7 @@ fn a_changed_appearance_at_another_row_takes_that_rows_default_sound_set() {
 /// 0x006BDD57, 0x006BDD7E]
 #[test]
 fn a_heraldry_change_applies_the_hand_items_effects_again() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     g.data.strings.insert(
         (crate::TABLE_APPEARANCE, "combatmodeltree".into(), OTHER_HUMANOID),
         "combat_humanoid.anb".into(),
@@ -369,7 +369,7 @@ fn a_heraldry_change_applies_the_hand_items_effects_again() {
 /// are drawn, forced. [`SetItemMaterialType` 0x00756540 at 0x00756634]
 #[test]
 fn a_new_material_rechecks_the_weapons_drawn_for_an_appearance_slot() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (c, sword) = built(&mut g);
     g.w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
     assert!(!g.w.get(c).unwrap().creature.combat.main_hand_drawn());
@@ -382,7 +382,7 @@ fn a_new_material_rechecks_the_weapons_drawn_for_an_appearance_slot() {
 /// `SlotOfInventorySlot` 0x007480D0]
 #[test]
 fn a_new_material_is_held_in_the_appearance_slot_of_the_items_slot() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (c, sword) = built(&mut g);
     g.call(c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(MATERIAL)]);
     let looks = &g.w.get(c).unwrap().creature.slot_looks;
@@ -399,7 +399,7 @@ const OTHER_MATERIAL: i32 = 5;
 /// `CAppearance::SlotOfInventorySlot` 0x007480D0]
 #[test]
 fn a_new_material_of_an_item_with_no_appearance_slot_leaves_the_appearance() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (c, _) = built(&mut g);
     let worn = g.loose("sword");
     g.data(worn).owner = c;

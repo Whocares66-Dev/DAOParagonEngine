@@ -33,7 +33,7 @@ pub(crate) mod stacking;
 pub(crate) mod worth;
 
 #[cfg(test)]
-mod contract_tests;
+pub(crate) mod contract_tests;
 pub mod list_item_location;
 pub mod money;
 #[cfg(test)]

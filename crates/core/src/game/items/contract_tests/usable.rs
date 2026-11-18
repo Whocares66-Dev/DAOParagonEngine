@@ -15,8 +15,8 @@ use super::*;
 use crate::game::items::ItemTemplate;
 use crate::game::items::equipment::build_model;
 use crate::scripting::commands::names::{
-    CAN_USE_ITEM, GET_EVENT_CREATOR, GET_EVENT_TARGET, SET_APPEARANCE_TYPE, SET_CAN_USE_ITEM, SET_CREATURE_GENDER,
-    SET_CREATURE_RACIAL_TYPE, SET_ITEM_HERALDRY, SET_ITEM_MATERIAL_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
+    CAN_USE_ITEM, SET_APPEARANCE_TYPE, SET_CAN_USE_ITEM, SET_CREATURE_GENDER, SET_CREATURE_RACIAL_TYPE,
+    SET_ITEM_HERALDRY, SET_ITEM_MATERIAL_TYPE, SET_LOCAL_INT,
 };
 use crate::world::game::Data;
 
@@ -68,14 +68,14 @@ const USABLE: bool = true;
 const REFUSED: bool = false;
 
 /// A world with the item tables and a template "plain" (base item [`PLAIN_BASE`]) added.
-fn usable_game() -> Game {
-    let mut g = Game::new();
+fn usable_game() -> Bench {
+    let mut g = Bench::new();
     add_template(&mut g, "plain", PLAIN_BASE);
     g
 }
 
 /// The template `resref` of base item `base`: one in a stack, no ability, its tag the resref.
-fn add_template(g: &mut Game, resref: &str, base: i32) {
+fn add_template(g: &mut Bench, resref: &str, base: i32) {
     let template = ItemTemplate {
         base_item: base,
         stack: 1,
@@ -87,7 +87,7 @@ fn add_template(g: &mut Game, resref: &str, base: i32) {
 }
 
 /// bitm_base's cell `column` of row `base`, an int.
-fn base_int(g: &mut Game, column: &str, base: i32, value: i32) {
+fn base_int(g: &mut Bench, column: &str, base: i32, value: i32) {
     g.data.ints.insert(
         (crate::game::items::BITM_BASE, column.to_ascii_lowercase(), base),
         value,
@@ -95,27 +95,9 @@ fn base_int(g: &mut Game, column: &str, base: i32, value: i32) {
 }
 
 /// `who`'s total of `property` (a creature's attribute), as a creature with nothing else on it has it.
-fn set_total(g: &mut Game, who: u32, property: i32, value: f32) {
+fn set_total(g: &mut Bench, who: u32, property: i32, value: f32) {
     let properties = &mut g.w.get_mut(who).unwrap().properties;
     properties.store(property, crate::world::properties::BASE, value);
-}
-
-/// The scripts a restriction names, by name; any other name is not there to load.
-#[derive(Default)]
-struct Conditions(HashMap<String, Arc<Script>>);
-
-impl Conditions {
-    fn with(mut self, name: &str, mut ops: Vec<Op>) -> Self {
-        ops.push(Op::Retn);
-        self.0.insert(name.into(), Arc::new(Script::assemble(name, ops)));
-        self
-    }
-}
-
-impl Scripts for Conditions {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
 }
 
 /// SetCanUseItem(creature, value), as a script's ops.
@@ -128,46 +110,6 @@ fn sets_can_use(creature: u32, value: i32) -> Vec<Op> {
             args: 2,
         },
     ]
-}
-
-/// A script's ops that keep the event it runs on in the locals of `on`: "kind", "creator" and "target", "object0" and
-/// "object1", and "int0".
-fn notes_event(on: u32) -> Vec<Op> {
-    let event = || Op::Action {
-        command: GET_CURRENT_EVENT,
-        args: 0,
-    };
-    let keep = |command: u16, name: &str| [Op::Const(s(name)), Op::Const(O(on)), Op::Action { command, args: 3 }];
-    let mut ops = Vec::new();
-    for (get, set, name) in [
-        (GET_EVENT_TYPE, SET_LOCAL_INT, "kind"),
-        (GET_EVENT_CREATOR, SET_LOCAL_OBJECT, "creator"),
-        (GET_EVENT_TARGET, SET_LOCAL_OBJECT, "target"),
-    ] {
-        ops.extend([event(), Op::Action { command: get, args: 1 }]);
-        ops.extend(keep(set, name));
-    }
-    for (index, name) in [(0, "object0"), (1, "object1")] {
-        ops.extend([
-            Op::Const(I(index)),
-            event(),
-            Op::Action {
-                command: GET_EVENT_OBJECT,
-                args: 2,
-            },
-        ]);
-        ops.extend(keep(SET_LOCAL_OBJECT, name));
-    }
-    ops.extend([
-        Op::Const(I(0)),
-        event(),
-        Op::Action {
-            command: GET_EVENT_INTEGER,
-            args: 2,
-        },
-    ]);
-    ops.extend(keep(SET_LOCAL_INT, "int0"));
-    ops
 }
 
 /// The tables of the requirement tests, as plain cells: by column name and by hashed column, the rows of the tables
@@ -306,52 +248,31 @@ fn sheets() -> Sheets {
     s
 }
 
-/// CanUseItem run as a script command with the creature cell on top and the item cell under it, `below` pushed first:
-/// what it left on the stack. The run is over `sheets` with the scripts `conditions`.
-fn can_use_command(
-    g: &mut Game,
-    sheets: &Sheets,
-    conditions: &mut Conditions,
-    below: Option<Value>,
-    cells: [Value; 2],
-) -> Vec<Value> {
-    let [creature_cell, item_cell] = cells;
-    let mut ops: Vec<Op> = below.into_iter().map(Op::Const).collect();
-    ops.extend([
-        Op::Const(item_cell),
-        Op::Const(creature_cell),
-        Op::Action {
-            command: CAN_USE_ITEM,
-            args: 2,
-        },
-        Op::Retn,
-    ]);
-    let script = Arc::new(Script::assemble("contract", ops));
-    let mut machine = Machine::default();
-    let mut f = crate::scripting::delivery::functions(&mut g.w);
-    f.game.tables = Some(sheets);
-    f.game.scripts = Some(conditions);
-    machine.run(&script, &mut f).unwrap();
-    machine.stack().to_vec()
+/// CanUseItem run as a script command over `sheets` with the creature cell on top and the item cell under it, `below`
+/// pushed first: what it left on the stack.
+fn can_use_command(g: &mut Bench, sheets: &Sheets, below: Option<Value>, cells: [Value; 2]) -> Vec<Value> {
+    let cells = below.into_iter().chain(cells.into_iter().rev()).collect();
+    g.run_command_over(Some(sheets), cells, OBJECT_INVALID, CAN_USE_ITEM, 2)
+        .1
 }
 
 /// Whether the script command CanUseItem answers 1 for the creature and the item.
-fn can_use(g: &mut Game, sheets: &Sheets, conditions: &mut Conditions, creature: u32, item: u32) -> bool {
-    can_use_command(g, sheets, conditions, None, [O(creature), O(item)]) == [I(1)]
+fn can_use(g: &mut Bench, sheets: &Sheets, creature: u32, item: u32) -> bool {
+    can_use_command(g, sheets, None, [O(creature), O(item)]) == [I(1)]
 }
 
 /// A creature outside the party and an item of `resref` that no one holds.
-fn stranger_and_item(g: &mut Game, resref: &str) -> (u32, u32) {
+fn stranger_and_item(g: &mut Bench, resref: &str) -> (u32, u32) {
     (g.stranger(), g.loose(resref))
 }
 
 /// A creature outside the party with a sword in its main hand, made as a script does, active, its own sound set its default:
 /// the creature and the sword.
-fn built(g: &mut Game) -> (u32, u32) {
+fn built(g: &mut Bench) -> (u32, u32) {
     let c = g.stranger();
     g.w.get_mut(c).unwrap().active = true;
     let sword = g.create("sword", c, 1);
-    assert!(g.equip(c, sword, MAIN, -1));
+    assert!(g.equip_item(c, sword, MAIN, -1));
     crate::world::creature::set_sound_set::set_sound_set(&mut g.w, c, "ss_own", true);
     (c, sword)
 }
@@ -384,7 +305,7 @@ enum Change {
 }
 
 /// `change` made to the creature `c` wearing `sword`.
-fn make_change(g: &mut Game, c: u32, sword: u32, change: Change) {
+fn make_change(g: &mut Bench, c: u32, sword: u32, change: Change) {
     let spare = g.loose("sword");
     match change {
         Change::AppearanceRow(row) => _ = g.call(c, SET_APPEARANCE_TYPE, &[O(c), I(row), I(0)]),
@@ -399,6 +320,6 @@ fn make_change(g: &mut Game, c: u32, sword: u32, change: Change) {
 }
 
 /// The weapon style the creature `c` has now.
-fn weapon_style_of(g: &mut Game, c: u32) -> i32 {
+fn weapon_style_of(g: &mut Bench, c: u32) -> i32 {
     g.with(|f| f.weapon_style(c))
 }

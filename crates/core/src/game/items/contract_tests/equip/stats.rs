@@ -7,7 +7,7 @@ use super::{
     LEATHER, LEATHER_BOOTS_ARMOUR, MAIN, NO_AREA, OFF_HAND, OWN_TARGET, SET_1, SHIELD_DEFENCE, TARGET_LEVEL, UNCHANGED,
     boots_worn, columned, modifier, scale, scaling_boots, set_area_id, stat_define,
 };
-use crate::game::items::tests::Tables;
+use crate::game::items::contract_tests::Tables;
 use crate::game::items::{BITM_BASE, ITEM_STATS, MATERIAL_RULES, MATERIAL_TYPES, TABLE_AREA_DATA, TS_MATERIAL};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{SCALE_EQUIPPED_ITEMS, SET_ITEM_MATERIAL_TYPE, UNEQUIP_ITEM};
@@ -185,12 +185,12 @@ fn a_stat_that_takes_the_wearers_health_to_0_kills_it() {
         },
     );
     b.w.set_property_rows(rows);
-    let c = b.wearer();
+    let c = b.stranger();
     b.with(|f| {
         f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
         f.set_property(c, crate::game::combat::HEALTH, CURRENT, 50.0);
     });
-    let boots = b.create("boots", c);
+    let boots = b.create("boots", c, 1);
     assert!(b.equip(c, boots, BOOTS, ACTIVE));
     let deaths =
         b.w.get(c)
@@ -208,8 +208,8 @@ fn a_stat_that_takes_the_wearers_health_to_0_kills_it() {
 #[test]
 fn a_worn_item_has_its_wearer_and_its_stats_until_it_comes_off() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let shield = b.item("shield");
+    let c = b.stranger();
+    let shield = b.loose("shield");
     b.data(shield).material = LEATHER;
     assert!(b.equip(c, shield, OFF_HAND, ACTIVE));
     assert_eq!(
@@ -234,8 +234,8 @@ fn a_worn_item_has_its_wearer_and_its_stats_until_it_comes_off() {
 #[test]
 fn only_an_item_of_the_active_set_has_a_wearer() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let [active, stowed] = [b.item("sword"), b.item("sword")];
+    let c = b.stranger();
+    let [active, stowed] = [b.loose("sword"), b.loose("sword")];
     assert!(b.equip(c, active, MAIN, super::SET_0) && b.equip(c, stowed, MAIN, SET_1));
     assert_eq!(
         (
@@ -252,9 +252,9 @@ fn only_an_item_of_the_active_set_has_a_wearer() {
 #[test]
 fn an_item_taken_off_takes_the_effects_it_created_and_nothing_else() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let robe = b.create("wise_robe", c);
-    let shield = b.item("shield");
+    let c = b.stranger();
+    let robe = b.create("wise_robe", c, 1);
+    let shield = b.loose("shield");
     b.data(shield).material = LEATHER;
     let created = |b: &Bench, item: u32| {
         let o = b.w.get(c).unwrap();
@@ -279,9 +279,9 @@ fn an_item_taken_off_takes_the_effects_it_created_and_nothing_else() {
 fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
     use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
     let mut b = Bench::new();
-    let c = b.wearer();
+    let c = b.stranger();
     let bag = b.w.add(ObjectType::Placeable, "bag", "bag", b.w.module(), Vec3::ZERO);
-    let sword = b.item("sword");
+    let sword = b.loose("sword");
     let look = |b: &Bench| {
         b.w.get(c)
             .unwrap()
@@ -294,7 +294,7 @@ fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.w.set_dead_for_test(c, true);
     b.w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-    let loot = b.item("sword");
+    let loot = b.loose("sword");
     b.with(|f| f.put_in(bag, loot));
     assert!(b.unequip(c, sword));
     assert_eq!(look(&b), super::LONGSWORD as u16, "the slot keeps the sword's look");
@@ -307,9 +307,9 @@ fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
 fn an_unequip_sheathes_a_drawn_weapon_unless_a_lootable_corpse() {
     use crate::world::properties::TreeOrder;
     let mut b = Bench::new();
-    let c = b.wearer();
+    let c = b.stranger();
     let bag = b.w.add(ObjectType::Placeable, "bag", "bag", b.w.module(), Vec3::ZERO);
-    let sword = b.item("sword");
+    let sword = b.loose("sword");
     let draw = |b: &mut Bench| {
         let o = b.w.get_mut(c).unwrap();
         crate::world::creature::drawn_weapons::equip_animation_event(o, 3);
@@ -329,7 +329,7 @@ fn an_unequip_sheathes_a_drawn_weapon_unless_a_lootable_corpse() {
     draw(&mut b);
     b.w.set_dead_for_test(c, true);
     b.w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-    let loot = b.item("sword");
+    let loot = b.loose("sword");
     b.with(|f| f.put_in(bag, loot));
     assert!(b.unequip(c, sword));
     let o = b.w.get(c).unwrap();
@@ -341,15 +341,15 @@ fn an_unequip_sheathes_a_drawn_weapon_unless_a_lootable_corpse() {
 #[test]
 fn an_ammunition_equip_keeps_a_drawn_hand() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let staff = b.item("staff");
+    let c = b.stranger();
+    let staff = b.loose("staff");
     assert!(b.equip(c, staff, MAIN, ACTIVE));
     let bolt = b.slot(c, AMMO).unwrap();
     crate::world::creature::drawn_weapons::equip_animation_event(b.w.get_mut(c).unwrap(), 3);
     assert!(b.unequip(c, bolt), "the made bolt destroyed, the slot emptied");
     b.with(|f| f.shot_fired(c));
     assert_eq!(b.slot(c, AMMO), None, "nothing is made with the slot empty");
-    let real = b.item("staff_bolt");
+    let real = b.loose("staff_bolt");
     assert!(b.equip(c, real, AMMO, ACTIVE));
     b.with(|f| f.shot_fired(c));
     assert!(
@@ -502,9 +502,9 @@ fn a_creature_is_scaled_unless_a_combatant_or_a_party_member() {
         let c = if matches!(r.kind, Kind::Member) {
             b.w.hero()
         } else {
-            b.wearer()
+            b.stranger()
         };
-        let boots = b.create("scaling_boots", c);
+        let boots = b.create("scaling_boots", c, 1);
         assert!(b.equip(c, boots, BOOTS, ACTIVE), "{}", r.case);
         set_area_id(&mut b, c, AREA_54);
         if matches!(r.kind, Kind::Combatant) {
@@ -531,7 +531,7 @@ fn a_scale_marks_the_creature_even_where_nothing_changes() {
     for level in [-1, 0, 24, 40, -3, 2] {
         let mut b = Bench::new();
         b.data = columned();
-        let c = b.wearer();
+        let c = b.stranger();
         scale(&mut b, c, level);
         assert!(b.w.get(c).unwrap().creature.items_scaled, "level {level}");
     }
@@ -545,15 +545,15 @@ fn a_scale_reaches_only_the_listed_slots_of_the_active_set() {
     const SCALED_SLOTS: [i32; 12] = [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13];
     let mut b = Bench::new();
     b.data = columned();
-    let c = b.wearer();
+    let c = b.stranger();
     let mut items = Vec::new();
     for slot in 0..16 {
-        let boots = b.create("scaling_boots", c);
+        let boots = b.create("scaling_boots", c, 1);
         b.w.get_mut(c).unwrap().inventory.retain(|&i| i != boots);
         b.w.get_mut(c).unwrap().equipped.insert(slot, boots);
         items.push((slot, boots));
     }
-    let stowed = b.create("scaling_boots", c);
+    let stowed = b.create("scaling_boots", c, 1);
     b.w.get_mut(c).unwrap().inventory.retain(|&i| i != stowed);
     b.w.get_mut(c).unwrap().weapon_sets.insert((SET_1, MAIN), stowed);
     scale(&mut b, c, 2);
@@ -649,7 +649,7 @@ fn a_scale_gives_each_qualifying_item_its_own_progression_cell() {
 fn a_scale_sets_the_material_even_where_it_is_the_same() {
     let mut b = Bench::new();
     let (c, boots) = scaling_boots(&mut b, BOOTS);
-    let before = crate::game::items::tests::armour(&b.w, c);
+    let before = crate::game::items::contract_tests::armour(&b.w, c);
     let look = crate::animation::character::slot_of_inventory_slot(BOOTS);
     b.w.get_mut(c)
         .unwrap()
@@ -666,7 +666,7 @@ fn a_scale_sets_the_material_even_where_it_is_the_same() {
         b.w.get(c).unwrap().creature.slot_looks.get_slot_material_type(look),
         BOOTS_MADE_OF
     );
-    assert!((crate::game::items::tests::armour(&b.w, c) - before).abs() < 1e-6);
+    assert!((crate::game::items::contract_tests::armour(&b.w, c) - before).abs() < 1e-6);
 }
 
 /// When a script calls ScaleEquippedItems, the item script commands shall take the object then the level, push nothing, and

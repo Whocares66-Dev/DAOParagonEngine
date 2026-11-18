@@ -7,15 +7,15 @@ use StoreMark::{Bought, Sold, Unmarked};
 /// A scene with the party (`GetParty()`+0x20C, whose backpack the close walks) made.
 fn party_scene(stock: &[(&str, i32, bool)]) -> (Scene, u32) {
     let mut s = scene(stock_of(stock, |d| d.money = Some(500)));
-    s.world.create_party();
-    let party = s.world.party();
+    s.b.w.create_party();
+    let party = s.b.w.party();
     (s, party)
 }
 
 /// The screen closed over the store it shows.
 fn close_bound(s: &mut Scene) {
-    s.world.interface.store = Some(s.store);
-    s.with(close);
+    s.b.w.interface.store = Some(s.store);
+    s.b.with(close);
 }
 
 /// When a script opens a store, the store shall immediately be the one the interface shows. [OPENSTORE 0x0065A8B0,
@@ -24,10 +24,10 @@ fn close_bound(s: &mut Scene) {
 fn opening_a_store_binds_it_to_the_screen() {
     let mut s = scene(stock_of(&[], |_| {}));
     let (store, hero) = (s.store, s.hero);
-    assert!(!open(&mut s.world, hero), "a creature is no store");
-    assert_eq!(s.world.interface.store, None);
-    assert!(open(&mut s.world, store));
-    assert_eq!(s.world.interface.store, Some(store));
+    assert!(!open(&mut s.b.w, hero), "a creature is no store");
+    assert_eq!(s.b.w.interface.store, None);
+    assert!(open(&mut s.b.w, store));
+    assert_eq!(s.b.w.interface.store, Some(store));
 }
 
 /// When an item is bought and sold back, or sold and bought back, in one visit, the store shall immediately trade it at
@@ -63,14 +63,14 @@ fn a_trade_undone_in_the_same_visit_returns_the_purse() {
         let mut s = scene(stock_of(&[(resref, n, false)], |d| d.money = Some(500)));
         let (store, hero) = (s.store, s.hero);
         let item = if buy_first {
-            let shelf = s.world.backpack(store)[0];
-            let price = s.with(|f| buy(f, store, hero, shelf, n)).unwrap();
-            assert_eq!(s.with(|f| sell(f, store, hero, shelf, n)), Ok(price), "{case}");
+            let shelf = s.b.w.backpack(store)[0];
+            let price = s.b.with(|f| buy(f, store, hero, shelf, n)).unwrap();
+            assert_eq!(s.b.with(|f| sell(f, store, hero, shelf, n)), Ok(price), "{case}");
             shelf
         } else {
             let own = give(&mut s, resref, hero, n);
-            let price = s.with(|f| sell(f, store, hero, own, n)).unwrap();
-            assert_eq!(s.with(|f| buy(f, store, hero, own, n)), Ok(price), "{case}");
+            let price = s.b.with(|f| sell(f, store, hero, own, n)).unwrap();
+            assert_eq!(s.b.with(|f| buy(f, store, hero, own, n)), Ok(price), "{case}");
             own
         };
         assert_eq!((s.purse(), s.gold(), mark(&s, item)), (PURSE, 500, Unmarked), "{case}");
@@ -83,17 +83,13 @@ fn a_trade_undone_in_the_same_visit_returns_the_purse() {
 fn a_marked_item_is_an_entry_apart_from_its_like() {
     let mut s = scene(stock_of(&[("arrows", 10, false)], |d| d.money = Some(500)));
     let (store, hero) = (s.store, s.hero);
-    let shelf = s.world.backpack(store)[0];
+    let shelf = s.b.w.backpack(store)[0];
     let own = give(&mut s, "arrows", hero, 5);
-    assert!(s.with(|f| sell(f, store, hero, own, 5)).is_ok());
-    assert_eq!(s.world.backpack(store), [shelf, own], "sold arrows beside the store's");
-    assert!(s.with(|f| buy(f, store, hero, shelf, 4)).is_ok());
+    assert!(s.b.with(|f| sell(f, store, hero, own, 5)).is_ok());
+    assert_eq!(s.b.w.backpack(store), [shelf, own], "sold arrows beside the store's");
+    assert!(s.b.with(|f| buy(f, store, hero, shelf, 4)).is_ok());
     give(&mut s, "arrows", hero, 1);
-    assert_eq!(
-        s.world.backpack(hero).len(),
-        2,
-        "the hero's own arrows beside the bought"
-    );
+    assert_eq!(s.b.w.backpack(hero).len(), 2, "the hero's own arrows beside the bought");
 }
 
 /// When the screen closes, the store shall immediately unmark every item of its stock and of the party's backpack.
@@ -101,20 +97,20 @@ fn a_marked_item_is_an_entry_apart_from_its_like() {
 #[test]
 fn closing_the_screen_unmarks_the_stock_and_the_partys_backpack() {
     let (mut s, party) = party_scene(&[("sword", 1, false), ("potion", 1, false), ("arrows", 3, false)]);
-    let stock = s.world.backpack(s.store).to_vec();
+    let stock = s.b.w.backpack(s.store).to_vec();
     for (i, m) in stock.iter().zip([Unmarked, Bought, Sold]) {
-        set_mark(&mut s.world, *i, m);
+        set_mark(&mut s.b.w, *i, m);
     }
     let pack: Vec<u32> = ["sword", "potion", "arrows"]
         .iter()
         .map(|r| make(&mut s, r, party, 1))
         .collect();
     for (i, m) in pack.iter().zip([Bought, Sold, Unmarked]) {
-        set_mark(&mut s.world, *i, m);
+        set_mark(&mut s.b.w, *i, m);
     }
     close_bound(&mut s);
     let store = s.store;
-    for i in s.world.backpack(store).iter().chain(s.world.backpack(party)) {
+    for i in s.b.w.backpack(store).iter().chain(s.b.w.backpack(party)) {
         assert_eq!(mark(&s, *i), Unmarked);
     }
 }
@@ -211,12 +207,12 @@ fn closing_the_screen_merges_what_was_traded_into_its_like() {
         } in extra
         {
             let item = make(&mut s, "arrows", if *to_party { party_id } else { store }, *n);
-            set_mark(&mut s.world, item, *m);
+            set_mark(&mut s.b.w, item, *m);
             if matches!((*to_party, *m), (true, Bought) | (false, Sold)) {
                 moved.push(item);
             }
         }
-        s.world.set_max_slots(party_id, room);
+        s.b.w.set_max_slots(party_id, room);
         close_bound(&mut s);
         let stacks = |who| sorted_stacks(&s, who);
         assert_eq!(
@@ -225,9 +221,9 @@ fn closing_the_screen_merges_what_was_traded_into_its_like() {
             "{case}"
         );
         for who in [store, party_id] {
-            if s.world.backpack(who).len() == 1 {
+            if s.b.w.backpack(who).len() == 1 {
                 assert!(
-                    !moved.contains(&s.world.backpack(who)[0]),
+                    !moved.contains(&s.b.w.backpack(who)[0]),
                     "{case}: merged onto the untraded entry"
                 );
             }
@@ -253,16 +249,16 @@ fn closing_the_screen_raises_no_inventory_event() {
     let (mut s, party) = party_scene(&[("arrows", 10, false)]);
     let store = s.store;
     let sold = make(&mut s, "arrows", store, 4);
-    set_mark(&mut s.world, sold, Sold);
+    set_mark(&mut s.b.w, sold, Sold);
     let bought = make(&mut s, "arrows", party, 5);
-    set_mark(&mut s.world, bought, Bought);
-    s.world.inventory_flags = 0x1;
-    s.world.interface.items_alert = false;
-    let events = s.world.pending_events().len();
+    set_mark(&mut s.b.w, bought, Bought);
+    s.b.w.inventory_flags = 0x1;
+    s.b.w.interface.items_alert = false;
+    let events = s.b.w.pending_events().len();
     close_bound(&mut s);
-    assert_eq!(s.world.pending_events().len(), events);
-    assert_eq!(s.world.inventory_flags, 0x1);
-    assert!(!s.world.interface.items_alert, "no notice");
+    assert_eq!(s.b.w.pending_events().len(), events);
+    assert_eq!(s.b.w.inventory_flags, 0x1);
+    assert!(!s.b.w.interface.items_alert, "no notice");
 }
 
 /// When the screen closes, the store shall immediately be shown no more, itself kept; with none shown, nothing changes.
@@ -271,15 +267,15 @@ fn closing_the_screen_raises_no_inventory_event() {
 fn closing_the_screen_lets_the_store_go() {
     let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
     let sword = s.world_first(s.store);
-    set_mark(&mut s.world, sword, Sold);
-    s.with(close);
+    set_mark(&mut s.b.w, sword, Sold);
+    s.b.with(close);
     assert_eq!(
-        (s.world.interface.store, mark(&s, sword)),
+        (s.b.w.interface.store, mark(&s, sword)),
         (None, Sold),
         "nothing shown: no message"
     );
     close_bound(&mut s);
-    assert_eq!(s.world.interface.store, None);
-    assert!(s.world.get(s.store).is_some(), "let go, not destroyed");
+    assert_eq!(s.b.w.interface.store, None);
+    assert!(s.b.w.get(s.store).is_some(), "let go, not destroyed");
     assert_eq!(mark(&s, sword), Unmarked);
 }

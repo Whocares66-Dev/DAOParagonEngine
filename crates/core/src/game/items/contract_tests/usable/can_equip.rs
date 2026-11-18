@@ -28,7 +28,7 @@ const REMOVABLE: bool = false;
 
 /// A world whose tables have the base items above as templates ("heavy", "light", "two_hander", "heavy_zero",
 /// "heavy_unknown", "heavy_ranged", "heavy_no_slots") and ability 3036 an ability of the type `talent_type` where one is given.
-fn can_equip_game(talent_type: Option<i32>) -> Game {
+fn can_equip_game(talent_type: Option<i32>) -> Bench {
     let mut g = usable_game();
     for (resref, base, slots, heavy) in [
         ("heavy", HEAVY_BASE, Some(3), Some(1)),
@@ -59,7 +59,7 @@ fn can_equip_game(talent_type: Option<i32>) -> Game {
 }
 
 /// A creature of the party's pool that has not the talent that lets it hold a heavy one-hander in the off hand.
-fn pool_member(g: &mut Game) -> u32 {
+fn pool_member(g: &mut Bench) -> u32 {
     let hero = g.w.hero();
     let member = g.stranger();
     g.call(hero, SET_FOLLOWER_STATE, &[O(member), I(1)]);
@@ -67,7 +67,7 @@ fn pool_member(g: &mut Game) -> u32 {
 }
 
 /// What `CanEquipItemInSlot` answers for `item` in `slot` of `c`.
-fn reason(g: &mut Game, c: u32, item: u32, slot: i32) -> u8 {
+fn reason(g: &mut Bench, c: u32, item: u32, slot: i32) -> u8 {
     g.with(|f| f.can_equip_item_in_slot(c, item, slot))
 }
 
@@ -164,7 +164,7 @@ fn an_irremovable_occupant_refuses_before_the_use_test() {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let occupant = g.loose("light");
-        assert!(g.equip(c, occupant, MAIN, -1));
+        assert!(g.equip_item(c, occupant, MAIN, -1));
         g.data(occupant).irremovable = irremovable;
         let item = g.loose("light");
         g.data(item).damaged = damaged;
@@ -209,7 +209,7 @@ fn a_two_hander_is_barred_by_an_irremovable_off_hand() {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let off = g.loose("light");
-        assert!(g.equip(c, off, OFF_HAND, -1));
+        assert!(g.equip_item(c, off, OFF_HAND, -1));
         g.data(off).irremovable = irremovable;
         let item = g.loose(resref);
         assert_eq!(reason(&mut g, c, item, MAIN), want, "{case}");
@@ -384,7 +384,7 @@ fn an_equip_goes_through_only_on_the_answer_1() {
         let c = g.stranger();
         let item = g.loose(resref);
         g.data(item).damaged = damaged;
-        assert_eq!(g.equip(c, item, OFF_HAND, -1), equipped, "{case}");
+        assert_eq!(g.equip_item(c, item, OFF_HAND, -1), equipped, "{case}");
         assert_eq!(g.slot(c, OFF_HAND), equipped.then_some(item), "{case}");
     }
 }
@@ -398,8 +398,8 @@ fn an_unusable_item_leaves_the_slots_occupant() {
     let held = g.loose("light");
     let broken = g.loose("light");
     g.data(broken).damaged = true;
-    assert!(g.equip(c, held, MAIN, -1));
-    assert!(!g.equip(c, broken, MAIN, -1));
+    assert!(g.equip_item(c, held, MAIN, -1));
+    assert!(!g.equip_item(c, broken, MAIN, -1));
     assert_eq!(g.slot(c, MAIN), Some(held));
 }
 
@@ -411,7 +411,7 @@ fn an_equip_under_the_bypass_flag_does_not_ask_the_slot() {
     let c = pool_member(&mut g);
     let heavy = g.loose("heavy");
     assert!(
-        !g.equip(c, heavy, OFF_HAND, -1),
+        !g.equip_item(c, heavy, OFF_HAND, -1),
         "refused: the pool member lacks the ability"
     );
     assert!(g.with(|f| f.with_flags(NO_WRAPPER_CHECK, |f| f.equip(c, heavy, OFF_HAND, -1))));
@@ -502,8 +502,8 @@ fn an_off_hand_item_puts_out_a_two_handed_main_hand_only() {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let (main_item, off_item) = (g.loose(main), g.loose(off));
-        assert!(g.equip(c, main_item, MAIN, -1));
-        assert!(g.equip(c, off_item, OFF_HAND, -1));
+        assert!(g.equip_item(c, main_item, MAIN, -1));
+        assert!(g.equip_item(c, off_item, OFF_HAND, -1));
         assert_eq!(g.slot(c, MAIN), keeps.then_some(main_item), "{case}");
         assert_eq!(g.slot(c, OFF_HAND), Some(off_item), "{case}");
         assert_eq!(g.w.backpack(c).contains(&main_item), !keeps, "{case}");

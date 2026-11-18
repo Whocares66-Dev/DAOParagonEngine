@@ -54,12 +54,12 @@ fn a_creatures_weapon_style_follows_its_hands() {
         record,
     } in HANDS
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         for (resref, slot) in [(main, MAIN), (off, OFF_HAND)] {
             if let Some(resref) = resref {
                 let item = g.loose(resref);
-                assert!(g.equip(c, item, slot, -1), "{case}");
+                assert!(g.equip_item(c, item, slot, -1), "{case}");
             }
         }
         assert_eq!(g.call(c, GET_WEAPON_STYLE, &[O(c)]), [I(style)], "{case}");
@@ -77,14 +77,14 @@ fn a_creatures_weapon_style_follows_its_hands() {
 /// it had. [`CCCreature::RefreshWeaponStyleTrees` 0x006B8D40]
 #[test]
 fn a_creature_that_is_no_humanoid_keeps_its_style() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let great = g.loose("greatsword");
-    assert!(g.equip(c, great, MAIN, -1));
+    assert!(g.equip_item(c, great, MAIN, -1));
     assert_eq!(weapon_style_of(&mut g, c), 3);
     g.w.get_mut(c).unwrap().appearance = DRAGON;
     let sword = g.loose("sword");
-    assert!(g.equip(c, sword, MAIN, -1));
+    assert!(g.equip_item(c, sword, MAIN, -1));
     assert_eq!(weapon_style_of(&mut g, c), 3);
 }
 
@@ -116,7 +116,7 @@ const RESTORED: [Restored; 3] = [
 /// `CCCreature::OnItemEquipped` 0x006C16E0]
 #[test]
 fn a_load_works_the_style_out_as_the_on_equip_of_the_active_sets_items() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let saved = SavedItem {
         resref: "sword".into(),
@@ -168,12 +168,12 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_style_through_an_unequip() {
         style,
     } in CORPSES
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         let bag = g.chest();
         let sword = g.loose("sword");
         g.data(sword).droppable = false;
-        assert!(g.equip(c, sword, MAIN, -1));
+        assert!(g.equip_item(c, sword, MAIN, -1));
         assert_eq!(weapon_style_of(&mut g, c), 1, "{case}: fixture");
         g.w.set_dead_for_test(c, dead);
         g.w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
@@ -230,7 +230,7 @@ fn only_a_changed_appearance_works_the_style_out_again() {
         chosen,
     } in RESTYLES
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         g.data.strings.insert(
             (crate::TABLE_APPEARANCE, "combatmodeltree".into(), OTHER_HUMANOID),
             "combat_humanoid.anb".into(),

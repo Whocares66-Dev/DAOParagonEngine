@@ -33,7 +33,7 @@ const ABILITY: i32 = 20;
 const STORED_SET: i32 = 1;
 
 /// The inventory events queued for `kind` (`ADDED` or `REMOVED`): (to whom, object 0, int 0), in the queue's order.
-fn queued(g: &Game, kind: i32) -> Vec<(u32, u32, i32)> {
+fn queued(g: &Bench, kind: i32) -> Vec<(u32, u32, i32)> {
     g.w.pending_events()
         .into_iter()
         .filter(|(_, q)| q.event.kind == kind)
@@ -42,7 +42,7 @@ fn queued(g: &Game, kind: i32) -> Vec<(u32, u32, i32)> {
 }
 
 /// The queued INVENTORY_ADDED or INVENTORY_REMOVED events of `kind`: (to whom, creator, object 0, int 0).
-fn raised(g: &Game, kind: i32) -> Vec<(u32, u32, u32, i32)> {
+fn raised(g: &Bench, kind: i32) -> Vec<(u32, u32, u32, i32)> {
     g.w.pending_events()
         .into_iter()
         .filter(|(_, q)| q.event.kind == kind)
@@ -51,50 +51,50 @@ fn raised(g: &Game, kind: i32) -> Vec<(u32, u32, u32, i32)> {
 }
 
 /// What `o` holds in its one list, in order.
-fn held(g: &Game, o: u32) -> Vec<u32> {
+fn held(g: &Bench, o: u32) -> Vec<u32> {
     g.w.get(o).unwrap().inventory.clone()
 }
 
 /// An item of `resref` that no one holds, its stack `stack`.
-fn loose_stack(g: &mut Game, resref: &str, stack: i32) -> u32 {
+fn loose_stack(g: &mut Bench, resref: &str, stack: i32) -> u32 {
     let item = g.loose(resref);
     g.data(item).stack = stack;
     item
 }
 
 /// An item that no one holds, of `ability`.
-fn with_ability(g: &mut Game, ability: i32) -> u32 {
+fn with_ability(g: &mut Bench, ability: i32) -> u32 {
     let item = g.loose("sword");
     g.data(item).ability = ability;
     item
 }
 
 /// `item` added to `to` as a mover does, under the global item flags `bits`: whether the move was done.
-fn moved(g: &mut Game, item: u32, to: u32, bits: u32) -> bool {
+fn moved(g: &mut Bench, item: u32, to: u32, bits: u32) -> bool {
     g.with(|f| f.with_flags(bits, |f| f.move_into(item, to)))
 }
 
 /// A chest holding one stack of arrows of `stack` (made by CreateItemOnObject), and the stack.
-fn chest_of_arrows(g: &mut Game, stack: i32) -> (u32, u32) {
+fn chest_of_arrows(g: &mut Bench, stack: i32) -> (u32, u32) {
     let chest = g.chest();
     let arrows = g.create("arrows", chest, stack);
     (chest, arrows)
 }
 
 /// An item of `resref` that no one holds, put in `to` with no event or room test.
-fn put(g: &mut Game, resref: &str, stack: i32, to: u32) -> u32 {
+fn put(g: &mut Bench, resref: &str, stack: i32, to: u32) -> u32 {
     let item = loose_stack(g, resref, stack);
     assert!(moved(g, item, to, NO_CAN_ADD | NO_EVENTS | NO_MERGE));
     item
 }
 
 /// The controlled creature (the hero).
-fn controlled(g: &Game) -> u32 {
+fn controlled(g: &Bench) -> u32 {
     crate::game::party::selection::controlled(&g.w)
 }
 
 /// A holder of each kind that keeps items: a creature outside the party, the party, a placeable and a store.
-fn holders(g: &mut Game) -> [(ObjectType, u32); 4] {
+fn holders(g: &mut Bench) -> [(ObjectType, u32); 4] {
     let stranger = g.stranger();
     let party = g.w.party();
     let chest = g.chest();
@@ -108,22 +108,20 @@ fn holders(g: &mut Game) -> [(ObjectType, u32); 4] {
 }
 
 /// What CountItemsByTag(`of`, `tag`) answers.
-fn count(g: &mut Game, caller: u32, of: u32, tag: &str) -> Vec<Value> {
+fn count(g: &mut Bench, caller: u32, of: u32, tag: &str) -> Vec<Value> {
     g.call(caller, COUNT_ITEMS_BY_TAG, &[O(of), s(tag)])
 }
 
-/// "rec": prints whether its owner has `ABILITY`.
-struct Recorder(std::sync::Arc<crate::scripting::machine::Script>);
-
-impl crate::scripting::events::Scripts for Recorder {
-    fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-        (name == "rec").then(|| self.0.clone())
-    }
-}
-
-fn ability_recorder() -> Recorder {
-    use crate::scripting::machine::{Op, Script};
-    let print = [
+/// "has_ability"'s ops: prints whether its object has `ABILITY`.
+fn has_ability_ops() -> Vec<Op> {
+    vec![
+        Op::Const(I(0)),
+        Op::Const(I(ABILITY)),
+        Op::SelfObject,
+        Op::Action {
+            command: HAS_ABILITY,
+            args: 2,
+        },
         Op::Action {
             command: INT_TO_STRING,
             args: 1,
@@ -132,24 +130,12 @@ fn ability_recorder() -> Recorder {
             command: PRINT_STRING,
             args: 2,
         },
-    ];
-    let mut ops = vec![
-        Op::Const(I(0)),
-        Op::Const(I(ABILITY)),
-        Op::SelfObject,
-        Op::Action {
-            command: HAS_ABILITY,
-            args: 2,
-        },
-    ];
-    ops.extend(print);
-    ops.push(Op::Retn);
-    Recorder(std::sync::Arc::new(Script::assemble("rec", ops)))
+    ]
 }
 
 /// The hero's backpack holding a sword and a shield, a plot robe beside them, boots worn, and a chest.
 struct Party {
-    g: Game,
+    g: Bench,
     hero: u32,
     chest: u32,
     sword: u32,
@@ -159,14 +145,14 @@ struct Party {
 }
 
 fn party_scene() -> Party {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let hero = g.w.hero();
     let chest = g.chest();
     let (sword, shield) = (g.create("sword", hero, 1), g.create("shield", hero, 1));
     let plot = g.create("robe", hero, 1);
     g.data(plot).plot = true;
     let boots = g.loose("boots");
-    assert!(g.equip(hero, boots, BOOTS, -1));
+    assert!(g.equip_item(hero, boots, BOOTS, -1));
     Party {
         g,
         hero,
@@ -180,7 +166,7 @@ fn party_scene() -> Party {
 
 /// A follower wearing a sword in the active set and a shield in set 1, carrying a robe, and a chest.
 struct Follower {
-    g: Game,
+    g: Bench,
     c: u32,
     chest: u32,
     worn: u32,
@@ -189,11 +175,11 @@ struct Follower {
 }
 
 fn follower_scene() -> Follower {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (c, chest) = (g.stranger(), g.chest());
     let (worn, stored) = (g.loose("sword"), g.loose("shield"));
-    assert!(g.equip(c, worn, MAIN, -1));
-    assert!(g.equip(c, stored, OFF_HAND, STORED_SET));
+    assert!(g.equip_item(c, worn, MAIN, -1));
+    assert!(g.equip_item(c, stored, OFF_HAND, STORED_SET));
     let carried = g.create("robe", c, 1);
     Follower {
         g,
@@ -210,6 +196,6 @@ fn sorted(mut v: Vec<u32>) -> Vec<u32> {
     v
 }
 
-fn note(g: &Game, item: u32) -> Option<StoredItem> {
+fn note(g: &Bench, item: u32) -> Option<StoredItem> {
     g.w.party_state.stored_items.get(&item).copied()
 }

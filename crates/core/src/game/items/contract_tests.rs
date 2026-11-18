@@ -8,8 +8,8 @@
 //! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
 //! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
 //! returns), `at the next update`, `within N updates`, `for`, `until`, `before`, `after`, `never`, `in this order`.
-//! Several cases of one requirement are one test with a table of named rows. The fixtures of each group are one
-//! Fixtures section at the top of its root file.
+//! Several cases of one requirement are one test with a table of named rows. A group's constants and named situations
+//! are one Fixtures section at the top of its root file; the set-up is this file's alone (below).
 //!
 //! The components, a closed list, each the exe's owner of the rule: the inventory (`Inventory`, `Backpack`, `Money`),
 //! the item location (`ItemLocation`, `ListItemLocation`), the equipment (`Equipment`), the creature (`CCCreature`'s
@@ -18,8 +18,19 @@
 //! pops, pushes and answers). A requirement whose rule is another area's module (the party's `CCParty`, the
 //! interface's, the tutorial's, the quickbar's) says it is lodged here and moves whole at that area's rollout.
 //!
-//! The scripts' recorder ("rec") prints, for each event its object runs: the event's number, its ints 0 and 1, its
-//! object 0, and the object's active weapon set, as five lines.
+//! # The helpers
+//!
+//! One set-up for the whole area, the store's and crafting's requirements and the store commands' tests too: a
+//! [`Bench`] holds a world, its tables and its scripts by name ([`Named`]). [`Bench::new`] is the items' world (the hero
+//! in the party, its area, the item tables [`Tables`]); [`Bench::over`] is a world and tables of a test's own (the
+//! loot's, the store's [`scene`], crafting's). A script command is called through [`Bench::call`] or
+//! [`Bench::call_over`] (a cell under its arguments), and through [`Bench::run_command`] or
+//! [`Bench::run_command_over`] where the cells or the tables are the test's own; a rule through [`Bench::with`] (or
+//! [`Bench::with_tables`], [`Bench::with_printed`]). What the scripts printed is read through [`Bench::printed`]; what
+//! the recorder heard through [`Bench::heard`].
+//!
+//! The scripts' recorder ("rec", every bench's) prints, for each event its object runs: the event's number, its ints 0
+//! and 1, its creator, its target, its objects 0 and 1, and the object's active weapon set, as eight lines.
 //!
 //! # Open list
 //!
@@ -95,11 +106,6 @@
 //!
 //! Equipping:
 //!
-//! E1. The creator of EQUIP and UNEQUIP. The old test asserted the event's creator is the creature (`OnItemEquipped`
-//!     0x006C18D2 to 0x006C196F: +0x24 of the event). The area's recorder ("rec", items/contract_tests.rs) prints the
-//!     event's type, ints 0 and 1, object 0 and the active set, not the creator, so the requirement tests assert the
-//!     item, the slot and int 1 only. Needs a recorder that prints GetEventCreator, which is the head's (the
-//!     coordinating worker's) to extend.
 //! E2. The ability projectile's Flags bit 0 (old `the_ammunition_slot_is_the_engines_and_gives_the_projectile`, its
 //!     last assert: an ability with Flags bit 0 flies the weapon's projectile, another its own, `ability_projectile`).
 //!     It reads the abilities' row type (`AbilityRow`) and belongs with the abilities' contract, not the equipment's;
@@ -133,9 +139,6 @@
 //!     with no `itemprps` table (0x006ACFAF) and for an index past the item's property list (0x006ACFDB); Paragon
 //!     passes the property's id, not an index, so neither case can be asked. Not a requirement until the call is
 //!     reshaped.
-//! U5. The restrictions' event: the area's recorder ("rec") prints no creator and no object 1, so the usable group
-//!     writes its own scripts that keep the event in the creature's locals (`notes_event`,
-//!     items/contract_tests/usable.rs). When the head's recorder prints GetEventCreator and object 1 these can use it.
 //! U6. Requirements written from the production code's documents, not from an old test:
 //!     `a_use_of_an_item_that_is_not_the_creatures_own_fails` (`UseAbilityPending` 0x007A8600 at
 //!     0x007A8715..0x007A8790, as `reserve_for_use` documents it). It has no old test and no measurement in the running
@@ -186,23 +189,31 @@
 //!     property's visual off (the effect is protected, duration type 4), so no script, player or save reaches that
 //!     half; it is the effects area's (`SEffectsHolder::RemoveEffect`) and is not stated here.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::saved::{Holding, SavedItem, restore_item};
-use super::tests::{Tables, r, s};
-use super::{DELIVER_NOW, NO_EVENTS, NO_NEW_MARK};
+use super::{
+    BITM_BASE, DELIVER_NOW, ITEM_STAT_DEFINES, ITEM_STATS, ItemData, ItemTemplate, MATERIAL_RULES, MATERIAL_TYPES,
+    NO_EVENTS, NO_NEW_MARK, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, TemplateItem, TemplateItems,
+};
+use crate::game::store::load as store_load;
+use crate::game::store::{StoreFields, StoreStock, StoreTemplate};
+use crate::gui::quickbar::{QuickSlot, Quickbar};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
-    ADD_ITEM_PROPERTY, CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_ACTIVE_WEAPON_SET, GET_CURRENT_EVENT, GET_EVENT_INTEGER,
-    GET_EVENT_OBJECT, GET_EVENT_TYPE, GET_MAX_INVENTORY_SIZE, PRINT_INTEGER, PRINT_OBJECT, SET_CREATURE_MONEY,
-    SET_FOLLOWER_STATE, SET_MAX_INVENTORY_SIZE, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
+    ADD_ITEM_PROPERTY, CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_ACTIVE_WEAPON_SET, GET_CURRENT_EVENT, GET_EVENT_CREATOR,
+    GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TARGET, GET_EVENT_TYPE, GET_MAX_INVENTORY_SIZE, PRINT_INTEGER,
+    PRINT_OBJECT, SET_CREATURE_MONEY, SET_FOLLOWER_STATE, SET_LOCAL_INT, SET_MAX_INVENTORY_SIZE, SWITCH_WEAPON_SET,
+    UNEQUIP_ITEM,
 };
 use crate::scripting::events::Scripts;
 use crate::scripting::machine::{Machine, Op, Script};
-use crate::scripting::value::Value::{Int as I, Object as O};
+use crate::scripting::value::Value::{Int as I, Object as O, String as S};
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// The equipment slots the tests use (script.ldf's `INVENTORY_SLOT_*`).
@@ -218,112 +229,440 @@ const REMOVED: i32 = 7;
 const DEFAULT_BACKPACK: i32 = 96;
 /// A recipe the "recipe" template teaches.
 const RECIPE: i32 = 7;
+/// The base items of the templates the bench adds beside the item tables' own: a crossbow and its bolts, a staff and its
+/// bolt (bitm_base rows of [`Tables::new`]).
+const CROSSBOW: i32 = 20;
+pub(crate) const BOLTS: i32 = 28;
+const STAFF: i32 = 21;
+const STAFF_BOLT: i32 = 101;
+/// An item ability of abi_base whose `abilitytype` the bench's tables give as 4 (an item's use).
+const POTION_ABILITY: i32 = 500;
 
-/// "rec": prints the event's number, ints 0 and 1, object 0, and OBJECT_SELF's active weapon set.
-struct Recorder(Arc<Script>);
+// The tables: bitm_base and the item stat tables as the game's rows have them (cut down), and the templates.
 
-impl Scripts for Recorder {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        (name == "rec").then(|| self.0.clone())
+/// The tables and templates a few items need: bitm_base, itemstatdefines, itemstats,
+/// materialtypes and materialrules as the game's rows have them (cut down), robes, light
+/// boots of material type 60 (leather, Material 2 here), a longsword, a greatsword, a kite
+/// shield and arrows; the template "mage" equips the robe (4) and boots (6) and carries a
+/// sword in its backpack.
+#[derive(Default)]
+pub(crate) struct Tables {
+    pub(crate) ints: HashMap<(i32, String, i32), i32>,
+    pub(crate) floats: HashMap<(i32, String, i32), f32>,
+    pub(crate) strings: HashMap<(i32, String, i32), String>,
+    pub(crate) items: HashMap<String, ItemTemplate>,
+    pub(crate) creatures: HashMap<String, TemplateItems>,
+    placeables: HashMap<String, Vec<TemplateItem>>,
+}
+
+impl Tables {
+    pub(crate) fn new() -> Self {
+        let mut t = Tables::default();
+        let mut int = |table, column: &str, row, v| _ = t.ints.insert((table, column.to_ascii_lowercase(), row), v);
+        // bitm_base: EquippableSlots, Type, StackSize, Ammo.
+        for (base, slots, kind, stack, ammo) in [
+            (38, 16, 4, 1, 0),  // clothing
+            (1, 64, 4, 1, 0),   // light boots
+            (2, 3, 2, 1, 0),    // longsword
+            (5, 1, 2, 1, 0),    // greatsword
+            (6, 2, 3, 1, 0),    // kite shield
+            (19, 1, 6, 1, 27),  // shortbow
+            (27, 4, 7, 99, 0),  // arrows
+            (20, 1, 6, 1, 28),  // crossbow
+            (28, 4, 7, 99, 0),  // bolts
+            (21, 1, 5, 1, 101), // staff
+            (101, 4, 7, 1, 0),  // the staff's bolt
+        ] {
+            int(BITM_BASE, "EquippableSlots", base, slots);
+            int(BITM_BASE, "Type", base, kind);
+            int(BITM_BASE, "StackSize", base, stack);
+            int(BITM_BASE, "Ammo", base, ammo);
+        }
+        // bitm_base: WeaponWield (a longsword 2, a greatsword 3), BaseDamage.
+        // A bow's projectile is its ammunition's (the core table's bows have none of their own).
+        int(BITM_BASE, "Projectile", 27, 1);
+        int(BITM_BASE, "Projectile", 28, 2);
+        int(BITM_BASE, "Projectile", 101, 6);
+        // A bow's own Projectile is never read (the engine's is the ammunition's).
+        int(BITM_BASE, "Projectile", 19, 9);
+        int(BITM_BASE, "WeaponWield", 2, 2);
+        int(BITM_BASE, "WeaponWield", 5, 3);
+        int(BITM_BASE, "BaseDamage", 2, 7);
+        int(MATERIAL_TYPES, "Material", 60, 2);
+        // apr_base's CombatModelTree: appearance 0 a humanoid's (as 1 to 3 have it), 4 a
+        // dragon's.
+        t.strings.insert(
+            (TABLE_APPEARANCE, "combatmodeltree".into(), 0),
+            "combat_humanoid.anb".into(),
+        );
+        t.strings.insert(
+            (TABLE_APPEARANCE, "combatmodeltree".into(), 4),
+            "c_dragona_cbt.anb".into(),
+        );
+        int(MATERIAL_TYPES, "Material", 82, 0);
+        // TS_Material: progression 45 (all leather, cut down) is material type 82 at column 1,
+        // 60 at columns 2, 3 and 8.
+        int(TS_MATERIAL, "Material1", 45, 82);
+        int(TS_MATERIAL, "Material2", 45, 60);
+        int(TS_MATERIAL, "Material3", 45, 60);
+        // bitm_base's ShowMaterial: boots show theirs; areadata 54's TargetLevel 7.
+        int(BITM_BASE, "ShowMaterial", 1, 1);
+        int(TABLE_AREA_DATA, "TargetLevel", 54, 7);
+        int(TS_MATERIAL, "Material8", 45, 60);
+        for (id, label, property) in [(1, "Armor", 11), (2, "Damage", 0), (3, "Defense", 10)] {
+            int(ITEM_STAT_DEFINES, "CreatureProp", id, property);
+            t.strings.insert((ITEM_STAT_DEFINES, "label".into(), id), label.into());
+        }
+        let mut float = |table, column: &str, row, v| _ = t.floats.insert((table, column.to_ascii_lowercase(), row), v);
+        float(BITM_BASE, "CombatRating", 2, 2.0);
+        float(ITEM_STATS, "Armor", 1, 0.75);
+        float(ITEM_STATS, "Damage", 2, 7.0);
+        float(ITEM_STATS, "Defense", 6, 5.0);
+        float(MATERIAL_RULES, "Armor", 2, 1.2);
+        float(MATERIAL_RULES, "Damage", 2, 1.1);
+        float(MATERIAL_RULES, "Defense", 2, 0.0);
+        float(BITM_BASE, "CombatRating", 2, 2.0);
+        // A shortbow's Range, and a melee weapon's (a greatsword, which does not make it ranged).
+        float(BITM_BASE, "Range", 19, 45.0);
+        float(BITM_BASE, "Range", 5, 90.0);
+        // itemprps: 1002 Increase Willpower (passive, modify property 3, 1 per power), 4001 +Fire damage (on hit).
+        for (row, ip, effect, int0, float0) in [(1002, 1, 1012, 3, 1.0), (4001, 2, 1013, 2, 1.0)] {
+            int(107, "IPType", row, ip);
+            int(107, "Effect", row, effect);
+            int(107, "Int0", row, int0);
+            float(107, "Float0", row, float0);
+        }
+        for row in [1002, 4001] {
+            t.strings.insert((107, "scalingvector".into(), row), "Float0".into());
+        }
+        let item = |base, material, tag: &str| ItemTemplate {
+            base_item: base,
+            material,
+            stack: 1,
+            tag: tag.into(),
+            ability: -1,
+            ..Default::default()
+        };
+        for (resref, base, material) in [
+            ("robe", 38, 82),
+            ("boots", 1, 60),
+            ("sword", 2, 60),
+            ("greatsword", 5, 60),
+            ("shield", 6, 60),
+            ("arrows", 27, 0),
+        ] {
+            t.items.insert(resref.into(), item(base, material, resref));
+        }
+        // A robe with +2 Willpower and a fire brand; a duplicate property is dropped and one with power 0 kept (the template load, `CCItem::ReadFields` 0x007572D0, drops only -1s and an id the item has).
+        t.items.insert(
+            "wise_robe".into(),
+            ItemTemplate {
+                properties: vec![(1002, 2), (4001, 1), (1002, 5), (1003, 0)],
+                ..item(38, 82, "wise_robe")
+            },
+        );
+        // Boots that scale (MaterialProgress 45), and a shortbow.
+        let mut scaling = item(1, 60, "scaling_boots");
+        scaling.material_progress = 45;
+        t.items.insert("scaling_boots".into(), scaling);
+        t.items.insert("bow".into(), item(19, 0, "bow"));
+        let entry = |resref: &str, slot| TemplateItem {
+            resref: resref.into(),
+            stack: Some(1),
+            slot,
+            set: -1,
+            droppable: Some(false),
+            stealable: Some(false),
+            infinite: None,
+        };
+        t.creatures.insert(
+            "mage".into(),
+            TemplateItems {
+                equipped: vec![entry("robe", 4), entry("boots", 6)],
+                backpack: vec![entry("sword", 255)],
+            },
+        );
+        t.placeables.insert(
+            "chest".into(),
+            vec![
+                TemplateItem {
+                    stack: Some(3),
+                    droppable: Some(true),
+                    ..entry("sword", 255)
+                },
+                entry("robe", 255),
+                entry("nothing", 255),
+            ],
+        );
+        t
     }
 }
 
-fn recorder() -> Recorder {
+impl Data for Tables {
+    /// Every placeable's state offers a primary action (a body bag's use).
+    fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+        Some([3, 0, 0, 0, 0, 0, 0])
+    }
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+        self.ints.get(&(table, column.to_ascii_lowercase(), row)).copied()
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<f32> {
+        self.floats.get(&(table, column.to_ascii_lowercase(), row)).copied()
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<String> {
+        self.strings.get(&(table, column.to_ascii_lowercase(), row)).cloned()
+    }
+    /// A variation worksheet exists where one of its cells was given; the equipment layout is read as absent.
+    fn m2da_rows(&self, table: i32, _file: &str) -> Option<i32> {
+        let count = self
+            .ints
+            .keys()
+            .filter(|k| k.0 == table && k.1 == "defaultammovariation")
+            .count();
+        (count > 0).then_some(count as i32)
+    }
+    /// globals.gda: row 18 (`ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`) of the `Value` column (hash 0x3FC13DE1) holds 10000,
+    /// which `CCItem::IgnoresRequirements` (0x00755E50) reads; no other cell.
+    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+        use crate::game::items::can_use::{GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW};
+        ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW))
+            .then_some(10_000.0)
+    }
+    fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+        self.items.get(resref).cloned()
+    }
+    fn creature_items(&self, resref: &str) -> Option<TemplateItems> {
+        self.creatures.get(resref).cloned()
+    }
+    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+        (resref == "mage.utc").then(|| crate::world::game::ObjectTemplate {
+            tag: "a_mage".into(),
+            script: String::new(),
+            locals: Default::default(),
+            state: Vec::new(),
+            abilities: Vec::new(),
+            perception_range: None,
+            appearance: 12,
+            dialog: String::new(),
+            sound_set: String::new(),
+            head_morph: String::new(),
+        })
+    }
+    fn placeable_items(&self, resref: &str) -> Vec<TemplateItem> {
+        self.placeables.get(resref).cloned().unwrap_or_default()
+    }
+}
+
+/// A resource cell: what the exe's `StackPopResource` (0x00A2F5F0) takes where a command wants a resource.
+pub(crate) fn r(text: &str) -> Value {
+    Value::Resource(Arc::from(text))
+}
+
+/// A string cell.
+pub(crate) fn s(text: &str) -> Value {
+    Value::String(Arc::from(text))
+}
+
+/// The creature's armour total (property 11).
+pub(crate) fn armour(w: &World, c: u32) -> f32 {
+    crate::game::combat::property(w.get(c).unwrap(), 11, crate::world::properties::TOTAL)
+}
+
+// The scripts: by name, "rec" (the recorder) and "genev_tutorial" in every bench, and those a test adds.
+
+/// The scripts of a bench, by name; any other name is not there to load.
+#[derive(Default)]
+pub(crate) struct Named(HashMap<String, Arc<Script>>);
+
+impl Named {
+    /// The script `name` of `ops`, a return added where they lack one.
+    pub(crate) fn add(&mut self, name: &str, mut ops: Vec<Op>) {
+        if !matches!(ops.last(), Some(Op::Retn)) {
+            ops.push(Op::Retn);
+        }
+        self.0.insert(name.into(), Arc::new(Script::assemble(name, ops)));
+    }
+}
+
+impl Scripts for Named {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.get(name).cloned()
+    }
+}
+
+/// "rec"'s ops without their return: prints the event's number, ints 0 and 1, its creator, its target, objects 0 and 1,
+/// and OBJECT_SELF's active weapon set, one line each ([`heard`] reads them).
+pub(crate) fn recorder_ops() -> Vec<Op> {
     let current = || Op::Action {
         command: GET_CURRENT_EVENT,
         args: 0,
     };
-    let print_int = |mut get: Vec<Op>| {
+    let print = |command: u16, mut get: Vec<Op>| {
         let mut ops = vec![Op::Const(I(0))];
         ops.append(&mut get);
-        ops.push(Op::Action {
-            command: PRINT_INTEGER,
-            args: 2,
-        });
+        ops.push(Op::Action { command, args: 2 });
         ops
     };
-    let mut ops = print_int(vec![
-        current(),
+    let of_event = |command: u16| vec![current(), Op::Action { command, args: 1 }];
+    let mut ops = print(PRINT_INTEGER, of_event(GET_EVENT_TYPE));
+    for index in [0, 1] {
+        ops.extend(print(
+            PRINT_INTEGER,
+            vec![
+                Op::Const(I(index)),
+                current(),
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+            ],
+        ));
+    }
+    ops.extend(print(PRINT_OBJECT, of_event(GET_EVENT_CREATOR)));
+    ops.extend(print(PRINT_OBJECT, of_event(GET_EVENT_TARGET)));
+    for index in [0, 1] {
+        ops.extend(print(
+            PRINT_OBJECT,
+            vec![
+                Op::Const(I(index)),
+                current(),
+                Op::Action {
+                    command: GET_EVENT_OBJECT,
+                    args: 2,
+                },
+            ],
+        ));
+    }
+    ops.extend(print(
+        PRINT_INTEGER,
+        vec![
+            Op::SelfObject,
+            Op::Action {
+                command: GET_ACTIVE_WEAPON_SET,
+                args: 1,
+            },
+        ],
+    ));
+    ops
+}
+
+/// "genev_tutorial"'s ops: keeps the type of the event it is run for in the module's local "kind", as the tutorial's
+/// script does (`TutorialControl::SendEvent` 0x00693290 runs it).
+fn tutorial_ops(module: u32) -> Vec<Op> {
+    vec![
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
         Op::Action {
             command: GET_EVENT_TYPE,
             args: 1,
         },
-    ]);
-    for index in [0, 1] {
-        ops.extend(print_int(vec![
-            Op::Const(I(index)),
-            current(),
-            Op::Action {
-                command: GET_EVENT_INTEGER,
-                args: 2,
-            },
-        ]));
-    }
-    ops.extend([
-        Op::Const(I(0)),
-        Op::Const(I(0)),
-        current(),
+        Op::Const(S(Arc::from("kind"))),
+        Op::Const(O(module)),
         Op::Action {
-            command: GET_EVENT_OBJECT,
-            args: 2,
+            command: SET_LOCAL_INT,
+            args: 3,
         },
-        Op::Action {
-            command: PRINT_OBJECT,
-            args: 2,
-        },
-    ]);
-    ops.extend(print_int(vec![
-        Op::SelfObject,
-        Op::Action {
-            command: GET_ACTIVE_WEAPON_SET,
-            args: 1,
-        },
-    ]));
-    ops.push(Op::Retn);
-    Recorder(Arc::new(Script::assemble("rec", ops)))
+    ]
 }
 
 /// One event as "rec" printed it.
 #[derive(Debug, PartialEq)]
-struct Heard {
-    event: i32,
-    int0: i32,
-    int1: i32,
-    object: u32,
-    active_set: i32,
+pub(crate) struct Heard {
+    pub(crate) event: i32,
+    pub(crate) int0: i32,
+    pub(crate) int1: i32,
+    pub(crate) creator: u32,
+    pub(crate) target: u32,
+    pub(crate) object: u32,
+    pub(crate) object1: u32,
+    pub(crate) active_set: i32,
 }
 
-/// The events "rec" printed, in order.
-fn heard(log: &[String]) -> Vec<Heard> {
+/// The lines "rec" prints for one event.
+const HEARD_LINES: usize = 8;
+
+/// The events "rec" printed, in order (the runner's own "event ..." lines left out).
+pub(crate) fn heard(log: &[String]) -> Vec<Heard> {
     let lines: Vec<&String> = log.iter().filter(|l| !l.starts_with("event ")).collect();
+    let object = |l: &str| u32::from_str_radix(l, 16).unwrap();
     lines
-        .chunks(5)
+        .chunks(HEARD_LINES)
         .map(|c| Heard {
             event: c[0].parse().unwrap(),
             int0: c[1].parse().unwrap(),
             int1: c[2].parse().unwrap(),
-            object: u32::from_str_radix(c[3], 16).unwrap(),
-            active_set: c[4].parse().unwrap(),
+            creator: object(c[3]),
+            target: object(c[4]),
+            object: object(c[5]),
+            object1: object(c[6]),
+            active_set: c[7].parse().unwrap(),
         })
         .collect()
 }
 
-/// A world with the item tables and the recorder at hand: the hero (in the party, controlled), its area, and the tables
-/// with a copper template, a recipe template and a priced sword.
-struct Game {
-    w: World,
-    area: u32,
-    data: Tables,
-    scripts: Recorder,
-    /// What the scripts printed since the last [`Game::take_log`].
+/// A rule run over `w` with `tables` and `scripts`, what the scripts printed appended to `log`: its answer.
+fn rule_over<R>(
+    w: &mut World,
+    tables: Option<&dyn Data>,
+    scripts: &mut Named,
+    log: &mut Vec<String>,
+    body: impl FnOnce(&mut Functions<'_>) -> R,
+) -> R {
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = tables;
+    f.game.scripts = Some(scripts);
+    let out = body(&mut f);
+    log.append(&mut f.game.take_printed());
+    out
+}
+
+/// A script of `cells` pushed in order and `command` popping `pops` of them, run by `caller` as [`rule_over`] runs a
+/// rule: whether the command ran, and what is left of the stack.
+fn command_over(
+    w: &mut World,
+    tables: Option<&dyn Data>,
+    scripts: &mut Named,
+    log: &mut Vec<String>,
+    cells: Vec<Value>,
+    caller: u32,
+    command: u16,
+    pops: u8,
+) -> (Result<(), String>, Vec<Value>) {
+    let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+    ops.push(Op::Action { command, args: pops });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("contract", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let ran = rule_over(w, tables, scripts, log, |f| machine.run(&script, f));
+    (ran.map_err(|e| e.to_string()), machine.stack().to_vec())
+}
+
+// The bench: the one set-up of the area's requirements.
+
+/// A world, its tables and its scripts: the one set-up every requirement of the items and trade area builds. A script
+/// command is called through [`Bench::call`] (or [`Bench::call_over`], a cell under its arguments), a rule through
+/// [`Bench::with`] (or [`Bench::with_tables`], other tables than the bench's), and what the scripts printed is read through
+/// [`Bench::printed`] or, for "rec", [`Bench::heard`].
+pub(crate) struct Bench<T = Tables> {
+    pub(crate) w: World,
+    pub(crate) area: u32,
+    pub(crate) data: T,
+    pub(crate) scripts: Named,
+    /// What the scripts printed since the last [`Bench::printed`].
     log: Vec<String>,
 }
 
-impl Game {
-    fn new() -> Self {
+impl Bench {
+    /// The hero (in the party, controlled, inactive) and its area (`test_support::world`), the item tables
+    /// ([`Tables::new`]) with the templates the groups make beside theirs: copper, a recipe item, a crossbow and its
+    /// bolts, a staff and its bolt; abi_base's `abilitytype` of [`POTION_ABILITY`].
+    pub(crate) fn new() -> Self {
         let (w, area) = crate::test_support::world();
         let mut data = Tables::new();
-        let template = |base, stack, tag: &str| super::ItemTemplate {
+        let template = |base, stack, tag: &str| ItemTemplate {
             base_item: base,
             stack,
             tag: tag.into(),
@@ -334,59 +673,171 @@ impl Game {
             .insert("copper".into(), template(super::loot::COPPER, 25, "copper"));
         data.items.insert(
             "recipe".into(),
-            super::ItemTemplate {
+            ItemTemplate {
                 crafting_recipe: RECIPE,
                 ..template(crate::game::crafting::BASE_ITEM_RECIPE, 1, "recipe")
             },
         );
-        Game {
+        for (resref, base) in [
+            ("crossbow", CROSSBOW),
+            ("bolts", BOLTS),
+            ("staff", STAFF),
+            ("staff_bolt", STAFF_BOLT),
+        ] {
+            data.items.insert(resref.into(), template(base, 1, resref));
+        }
+        data.ints.insert((1, "abilitytype".into(), POTION_ABILITY), 4);
+        Bench::over(w, area, data)
+    }
+}
+
+impl<T: Data> Bench<T> {
+    /// A bench over a world and tables of a test's own, with the scripts "rec" and "genev_tutorial".
+    pub(crate) fn over(w: World, area: u32, data: T) -> Self {
+        let mut scripts = Named::default();
+        scripts.add("rec", recorder_ops());
+        scripts.add("genev_tutorial", tutorial_ops(w.module()));
+        Bench {
             w,
             area,
             data,
-            scripts: recorder(),
+            scripts,
             log: Vec::new(),
         }
     }
 
-    /// A creature outside the party, its script "rec".
-    fn stranger(&mut self) -> u32 {
+    /// A rule run with the bench's tables and scripts, as a script command runs it: its answer.
+    pub(crate) fn with<R>(&mut self, body: impl FnOnce(&mut Functions<'_>) -> R) -> R {
+        let Bench {
+            w, data, scripts, log, ..
+        } = self;
+        rule_over(w, Some(data), scripts, log, body)
+    }
+
+    /// [`Bench::with`], and what the scripts printed inside this call alone (the log left as it was).
+    pub(crate) fn with_printed<R>(&mut self, body: impl FnOnce(&mut Functions<'_>) -> R) -> (R, Vec<String>) {
+        let Bench { w, data, scripts, .. } = self;
+        let mut printed = Vec::new();
+        let answer = rule_over(w, Some(data), scripts, &mut printed, body);
+        (answer, printed)
+    }
+
+    /// [`Bench::with`] over other tables than the bench's (none, where the test's rule runs with none).
+    pub(crate) fn with_tables<R>(
+        &mut self,
+        tables: Option<&dyn Data>,
+        body: impl FnOnce(&mut Functions<'_>) -> R,
+    ) -> R {
+        rule_over(&mut self.w, tables, &mut self.scripts, &mut self.log, body)
+    }
+
+    /// A script command run by `caller`, its arguments pushed last to first so that it pops them in order: what is left
+    /// of the stack.
+    pub(crate) fn call(&mut self, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+        self.call_over(None, caller, command, args)
+    }
+
+    /// [`Bench::call`] with a cell `below` its arguments on the stack when given.
+    pub(crate) fn call_over(&mut self, below: Option<Value>, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+        let cells = below.into_iter().chain(args.iter().rev().cloned()).collect();
+        let ran = self.run_command(cells, caller, command, args.len() as u8);
+        ran.0.unwrap();
+        ran.1
+    }
+
+    /// The general form of [`Bench::call`]: `cells` pushed in order (the last on top), then `command` popping `pops`,
+    /// run by `caller`: whether the command ran, and what is left of the stack.
+    pub(crate) fn run_command(
+        &mut self,
+        cells: Vec<Value>,
+        caller: u32,
+        command: u16,
+        pops: u8,
+    ) -> (Result<(), String>, Vec<Value>) {
+        let Bench {
+            w, data, scripts, log, ..
+        } = self;
+        command_over(w, Some(data), scripts, log, cells, caller, command, pops)
+    }
+
+    /// [`Bench::run_command`] over other tables than the bench's (none, where the test's command runs with none).
+    pub(crate) fn run_command_over(
+        &mut self,
+        tables: Option<&dyn Data>,
+        cells: Vec<Value>,
+        caller: u32,
+        command: u16,
+        pops: u8,
+    ) -> (Result<(), String>, Vec<Value>) {
+        command_over(
+            &mut self.w,
+            tables,
+            &mut self.scripts,
+            &mut self.log,
+            cells,
+            caller,
+            command,
+            pops,
+        )
+    }
+
+    /// What the scripts printed since the last read, in order.
+    pub(crate) fn printed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+
+    /// The events "rec" printed since the last read, in order.
+    pub(crate) fn heard(&mut self) -> Vec<Heard> {
+        heard(&self.printed())
+    }
+
+    /// The (event, slot, item) of the EQUIP and UNEQUIP events "rec" printed since the last read.
+    pub(crate) fn told(&mut self) -> Vec<(i32, i32, u32)> {
+        const EQUIP: i32 = 11;
+        const UNEQUIP: i32 = 12;
+        self.heard()
+            .into_iter()
+            .filter(|h| [EQUIP, UNEQUIP].contains(&h.event))
+            .map(|h| (h.event, h.int0, h.object))
+            .collect()
+    }
+
+    // The set-ups.
+
+    /// A creature outside the party in the bench's area, its script "rec".
+    pub(crate) fn stranger(&mut self) -> u32 {
         let c = crate::test_support::creature(&mut self.w, self.area, 0, Vec3::ZERO);
         self.w.get_mut(c).unwrap().script = "rec".into();
         c
     }
 
-    fn chest(&mut self) -> u32 {
+    /// A placeable "chest" in the bench's area, no items in it.
+    pub(crate) fn chest(&mut self) -> u32 {
         self.w
             .add(ObjectType::Placeable, "chest", "chest", self.area, Vec3::ZERO)
     }
 
-    /// `body` with the tables and the scripts, as a script command runs.
-    fn with<T>(&mut self, body: impl FnOnce(&mut Functions<'_>) -> T) -> T {
-        let mut f = crate::scripting::delivery::functions(&mut self.w);
-        f.game.tables = Some(&self.data);
-        f.game.scripts = Some(&mut self.scripts);
-        let out = body(&mut f);
-        self.log.append(&mut f.game.take_printed());
-        out
+    /// An item made from its template, in no place.
+    pub(crate) fn loose(&mut self, resref: &str) -> u32 {
+        self.with(|f| f.make_item(resref)).unwrap()
     }
 
-    /// A script command run by `caller`: what it left on the stack.
-    fn call(&mut self, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command,
-            args: args.len() as u8,
+    /// An item of a base item row the tables have no template for, in no place.
+    pub(crate) fn item_of(&mut self, base: i32) -> u32 {
+        let item = self.w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate {
+            base_item: base,
+            stack: 1,
+            ability: -1,
+            ..Default::default()
         });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("contract", ops));
-        let mut machine = Machine::default();
-        machine.caller = caller;
-        self.with(|f| machine.run(&script, f).unwrap());
-        machine.stack().to_vec()
+        data.ability = crate::game::items::can_use::NO_ITEM_ABILITY;
+        self.w.get_mut(item).unwrap().item = Some(data);
+        item
     }
 
-    /// CreateItemOnObject(resref, on, count): the last item made.
-    fn create(&mut self, resref: &str, on: u32, count: i32) -> u32 {
+    /// CreateItemOnObject(resref, on, count), run by `on`: the last item made.
+    pub(crate) fn create(&mut self, resref: &str, on: u32, count: i32) -> u32 {
         let made = self.call(
             on,
             CREATE_ITEM_ON_OBJECT,
@@ -396,34 +847,247 @@ impl Game {
         item
     }
 
-    /// An item made from its template, in no place.
-    fn loose(&mut self, resref: &str) -> u32 {
-        self.with(|f| f.make_item(resref)).unwrap()
+    /// The creature's equip of `item` into `slot` of `set` (`CCCreature::Equip`): whether it went in.
+    pub(crate) fn equip(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> bool {
+        self.with(|f| f.equip(creature, item, slot, set))
     }
 
-    /// EquipItem(creature, item, slot, set): its answer.
-    fn equip(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> bool {
+    /// The script command EquipItem(creature, item, slot, set): its answer.
+    pub(crate) fn equip_item(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> bool {
         self.call(creature, EQUIP_ITEM, &[O(creature), O(item), I(slot), I(set)]) == [I(1)]
     }
 
-    fn take_log(&mut self) -> Vec<Heard> {
-        heard(&std::mem::take(&mut self.log))
+    /// The creature's unequip of `item` (`CCCreature::Unequip`): whether it came off.
+    pub(crate) fn unequip(&mut self, creature: u32, item: u32) -> bool {
+        self.with(|f| f.unequip(creature, item))
     }
 
-    fn data(&mut self, item: u32) -> &mut super::ItemData {
+    /// The creature switched to the weapon set `set`.
+    pub(crate) fn switch_to(&mut self, creature: u32, set: i32) {
+        self.with(|f| f.switch_weapon_set(creature, set));
+    }
+
+    /// The backpack of `creature` made full: room for one entry, and that one taken by an item nothing stacks onto.
+    pub(crate) fn fill_pack(&mut self, creature: u32) {
+        self.call(creature, SET_MAX_INVENTORY_SIZE, &[I(1), O(creature)]);
+        let filler = self.item_of(BOLTS);
+        let o = self.w.get_mut(filler).unwrap();
+        o.tag = "filler".into();
+        o.resref = "filler".into();
+        self.data(filler).owner = creature;
+        let pack = self.w.pack_of(creature);
+        self.w.get_mut(pack).unwrap().inventory.push(filler);
+    }
+
+    /// The hero in a training mode whose step waits for the tutorial event `kind` (and the one slot `slot`).
+    pub(crate) fn training(&mut self, kind: i32, slot: Option<u64>) -> u32 {
+        let hero = self.w.hero();
+        crate::game::party::selection::set_selection(&mut self.w, hero, false);
+        self.w.interface.training_mode = 2;
+        self.w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+            step: 1,
+            kind,
+            event: slot,
+        });
+        hero
+    }
+
+    /// The hero's quickbar given enough item slots that one `UpdateQuickbarUsable` step each never wraps its cursor.
+    pub(crate) fn quickbar(&mut self) -> u32 {
+        /// The item slots given: more than one step's.
+        const QUICKBAR_SLOTS: i32 = 8;
+        let hero = self.w.hero();
+        crate::game::party::selection::set_selection(&mut self.w, hero, false);
+        let mut bar = Quickbar::default();
+        for n in 0..QUICKBAR_SLOTS {
+            bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
+        }
+        self.w.interface.quickbars.insert(hero, bar);
+        self.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
+        hero
+    }
+
+    // The readers.
+
+    /// The item's own record, to read or to set.
+    pub(crate) fn data(&mut self, item: u32) -> &mut ItemData {
         self.w.get_mut(item).unwrap().item.as_mut().unwrap()
     }
 
-    fn stack(&self, item: u32) -> i32 {
+    /// The item's stack.
+    pub(crate) fn stack(&self, item: u32) -> i32 {
         self.w.get(item).unwrap().item.as_ref().unwrap().stack
     }
 
-    fn gone(&self, item: u32) -> bool {
+    /// Who holds the item (its owner field).
+    pub(crate) fn owner(&self, item: u32) -> u32 {
+        self.w.get(item).unwrap().item.as_ref().unwrap().owner
+    }
+
+    /// What `o` holds in its one list, in order.
+    pub(crate) fn held(&self, o: u32) -> Vec<u32> {
+        self.w.get(o).unwrap().inventory.clone()
+    }
+
+    /// The money `o` holds (a creature's or a store's purse; 0 where it has none).
+    pub(crate) fn money(&self, o: u32) -> i32 {
+        self.w.get(o).unwrap().state.get("money").copied().unwrap_or(0)
+    }
+
+    /// Whether the item is gone: destroyed, or its destruction pending.
+    pub(crate) fn gone(&self, item: u32) -> bool {
         self.w.get(item).is_none_or(|o| o.destroy_pending)
     }
 
-    fn slot(&self, creature: u32, slot: i32) -> Option<u32> {
+    /// Whether the item is ammunition a launcher made.
+    pub(crate) fn is_made(&self, item: u32) -> bool {
+        self.w.get(item).and_then(|o| o.item.as_ref()).is_some_and(|i| i.made)
+    }
+
+    /// What a creature wears in a live slot (the active set's).
+    pub(crate) fn slot(&self, creature: u32, slot: i32) -> Option<u32> {
         self.w.get(creature).unwrap().equipped.get(&slot).copied()
+    }
+
+    /// What a creature has stored in a slot of a set that is not the active one.
+    pub(crate) fn stowed(&self, creature: u32, set: i32, slot: i32) -> Option<u32> {
+        self.w.get(creature).unwrap().weapon_sets.get(&(set, slot)).copied()
+    }
+
+    /// Whether the item is in the creature's backpack.
+    pub(crate) fn in_pack(&self, creature: u32, item: u32) -> bool {
+        self.w.backpack(creature).contains(&item)
+    }
+
+    /// The type of the last event the tutorial's script ran for, if it ran.
+    pub(crate) fn tutorial_heard(&self) -> Option<i32> {
+        self.w.get(self.w.module()).unwrap().locals.ints.get("kind").copied()
+    }
+
+    /// Where the quickbar's usable walk of the creature stands.
+    pub(crate) fn quickbar_cursor(&self, creature: u32) -> i64 {
+        self.w
+            .interface
+            .quickbar_cursor
+            .get(&creature)
+            .copied()
+            .unwrap_or_default() as i64
+    }
+}
+
+// The store's bench: a hero with a purse and a store loaded from a template, over the store's tables.
+
+/// The store's tables: bitm_base StackSize (row 27 arrows 99, the rest 1); the templates "sword" (cost 7), "arrows" (11)
+/// and "potion" (100).
+pub(crate) struct StoreTables;
+
+impl Data for StoreTables {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == BITM_BASE && column.eq_ignore_ascii_case("StackSize")).then_some(if row == 27 { 99 } else { 1 })
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+        let (base, value) = match resref {
+            "sword" => (2, 7),
+            "arrows" => (27, 11),
+            "potion" => (30, 100),
+            _ => return None,
+        };
+        Some(ItemTemplate {
+            base_item: base,
+            stack: 1,
+            cost: value,
+            tag: resref.into(),
+            ability: -1,
+            ..Default::default()
+        })
+    }
+}
+
+/// A hero with 1,000 in its purse and a store loaded from its template, on a bench of [`StoreTables`].
+pub(crate) struct Scene {
+    pub(crate) b: Bench<StoreTables>,
+    pub(crate) hero: u32,
+    pub(crate) store: u32,
+}
+
+/// The store's scene, the store loaded from `template` (the area's own fields left at their defaults).
+pub(crate) fn scene(template: StoreTemplate) -> Scene {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+    let store = world.add(ObjectType::Store, "store", "store", area, Vec3::ZERO);
+    world.get_mut(hero).unwrap().state.insert("money", 1000);
+    let mut b = Bench::over(world, area, StoreTables);
+    b.with(|f| {
+        store_load::load(
+            f,
+            store,
+            Some(&template),
+            store_load::Source::Area(&StoreFields::default()),
+        )
+    });
+    Scene { b, hero, store }
+}
+
+impl Scene {
+    /// The hero's purse.
+    pub(crate) fn purse(&self) -> i32 {
+        self.b.w.money(self.hero)
+    }
+
+    /// What `who`'s backpack holds, in order: each item's template and stack (1 for one of no stack).
+    pub(crate) fn held(&self, who: u32) -> Vec<(String, i32)> {
+        self.b
+            .w
+            .backpack(who)
+            .iter()
+            .map(|i| {
+                let o = self.b.w.get(*i).unwrap();
+                (o.resref.clone(), o.item.as_ref().map_or(1, |d| d.stack.max(1)))
+            })
+            .collect()
+    }
+
+    /// The first item of `who`'s backpack.
+    pub(crate) fn world_first(&self, who: u32) -> u32 {
+        self.b.w.backpack(who)[0]
+    }
+
+    /// The store's money.
+    pub(crate) fn gold(&self) -> i32 {
+        crate::game::store::get(&self.b.w, self.store).unwrap().money()
+    }
+
+    /// Whether the item's stack is infinite.
+    pub(crate) fn item_infinite(&self, item: u32) -> bool {
+        self.b.w.get(item).unwrap().item.as_ref().unwrap().props.infinite
+    }
+}
+
+/// A template of the given stock (template, stack, endless) selling at 150 percent and buying at 25, `tweak` over it.
+pub(crate) fn stock_of(items: &[(&str, i32, bool)], tweak: impl FnOnce(&mut StoreFields)) -> StoreTemplate {
+    let mut fields = StoreFields {
+        markup: Some(150),
+        markdown: Some(25),
+        ..Default::default()
+    };
+    tweak(&mut fields);
+    StoreTemplate {
+        fields,
+        items: items
+            .iter()
+            .map(|(r, s, i)| StoreStock {
+                resref: (*r).into(),
+                stack: Some(*s),
+                infinite: *i,
+            })
+            .collect(),
     }
 }
 

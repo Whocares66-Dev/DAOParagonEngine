@@ -105,7 +105,7 @@ fn an_items_stat_is_its_base_items_cell_times_its_materials_factor() {
     {
         let mut b = bench();
         tweak.apply(&mut b.data);
-        let c = b.wearer();
+        let c = b.stranger();
         let item = b.item_of(STAT_BASE);
         b.data(item).material = material;
         assert_eq!(b.call(c, GET_ITEM_STAT, &[O(item), I(STAT)]), [F(want)], "{case}");
@@ -149,8 +149,8 @@ fn get_item_stat_answers_the_cell_times_leathers_factor() {
     } in cases
     {
         let mut b = bench();
-        let c = b.wearer();
-        let item = b.create(resref, c);
+        let c = b.stranger();
+        let item = b.create(resref, c, 1);
         assert_eq!(b.call(c, GET_ITEM_STAT, &[O(item), I(stat)]), [F(want)], "{case}");
     }
 }
@@ -160,8 +160,8 @@ fn get_item_stat_answers_the_cell_times_leathers_factor() {
 #[test]
 fn get_item_stat_pops_the_object_then_the_stat_and_pushes_one_float() {
     let mut b = bench();
-    let c = b.wearer();
-    let boots = b.create("boots", c);
+    let c = b.stranger();
+    let boots = b.create("boots", c, 1);
     assert_eq!(
         b.call_over(Some(I(42)), c, GET_ITEM_STAT, &[O(boots), I(1)]),
         [I(42), F(0.75 * 1.2)]
@@ -202,8 +202,8 @@ fn a_movie_asking_an_items_stat_is_answered_as_the_script_command_answers() {
         Movie::new("text that names no object", Asked::Garbage, None),
     ];
     let mut b = bench();
-    let c = b.wearer();
-    let boots = b.create("boots", c);
+    let c = b.stranger();
+    let boots = b.create("boots", c, 1);
     for Movie { case, asked, want } in cases {
         let text = match asked {
             Asked::Item => format!("{boots} 1"),

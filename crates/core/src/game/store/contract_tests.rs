@@ -11,7 +11,7 @@
 use super::trade::{buy, sell};
 use super::visit::{close, open};
 use super::*;
-use crate::scripting::commands::items::store_tests_support::tests::{Scene, scene, stock_of};
+use crate::game::items::contract_tests::{Scene, scene, stock_of};
 
 mod buy;
 mod prices;
@@ -19,38 +19,38 @@ mod records;
 mod sell;
 mod visit;
 
-/// The sword's cost (store_tests_support's `Tables`): 7, it stacks with nothing; the arrows cost 11 and stack to 99; the
+/// The sword's cost (the items bench's `StoreTables`): 7, it stacks with nothing; the arrows cost 11 and stack to 99; the
 /// potion costs 100.
 const SWORD_COST: i32 = 7;
-/// The template's percentages unless a test sets them (store_tests_support's `stock_of`): MarkUp 150, MarkDown 25. So the
+/// The template's percentages unless a test sets them (the items bench's `stock_of`): MarkUp 150, MarkDown 25. So the
 /// store charges 10 for a sword, 16 an arrow and 150 a potion, and pays 1 for a sword and 2 an arrow.
 const SWORD_CHARGED: i32 = 10;
 const ARROW_CHARGED: i32 = 16;
 const POTION_CHARGED: i32 = 150;
-/// The hero's purse in every scene (store_tests_support's `scene`).
+/// The hero's purse in every scene (the items bench's `scene`).
 const PURSE: i32 = 1000;
 /// The size of a backpack, so a pack of this many swords is full.
 const FULL: usize = crate::game::items::loot::BACKPACK_MAX;
 
 fn mark(s: &Scene, item: u32) -> StoreMark {
-    mark_of(&s.world, item)
+    mark_of(&s.b.w, item)
 }
 
 /// An item's stack, 1 for one of no stack.
 fn stack(s: &Scene, item: u32) -> i32 {
-    s.world
+    s.b.w
         .get(item)
         .and_then(|o| o.item.as_ref())
         .map_or(1, |i| i.stack.max(1))
 }
 
 fn owner_of(s: &Scene, item: u32) -> u32 {
-    s.world.get(item).unwrap().item.as_ref().unwrap().owner
+    s.b.w.get(item).unwrap().item.as_ref().unwrap().owner
 }
 
 /// A separate stack made in `to`, under the no-merge flag, so it joins no stack already there.
 fn make(s: &mut Scene, resref: &str, to: u32, n: i32) -> u32 {
-    s.with(|f| {
+    s.b.with(|f| {
         f.with_flags(crate::game::items::NO_MERGE, |f| {
             f.create_items(resref, to, n, "", true)
         })
@@ -59,7 +59,7 @@ fn make(s: &mut Scene, resref: &str, to: u32, n: i32) -> u32 {
 
 /// `n` items of `resref` made in `who`'s backpack.
 fn give(s: &mut Scene, resref: &str, who: u32, n: i32) -> u32 {
-    s.with(|f| f.create_items(resref, who, n, "", true))
+    s.b.with(|f| f.create_items(resref, who, n, "", true))
 }
 
 /// The hero's backpack filled with swords.
@@ -72,9 +72,9 @@ fn fill_pack(s: &mut Scene) {
 
 /// The stock given stacking groups (+0x600), in list order.
 fn grouped(s: &mut Scene, groups: &[f32]) -> Vec<u32> {
-    let items = s.world.backpack(s.store).to_vec();
+    let items = s.b.w.backpack(s.store).to_vec();
     for (i, g) in items.iter().zip(groups) {
-        s.world.get_mut(*i).unwrap().item.as_mut().unwrap().props.stacking_group = *g;
+        s.b.w.get_mut(*i).unwrap().item.as_mut().unwrap().props.stacking_group = *g;
     }
     items
 }
@@ -85,7 +85,7 @@ fn swords(s: &mut Scene, who: u32, groups: &[f32]) -> Vec<u32> {
         .iter()
         .map(|g| {
             let sword = give(s, "sword", who, 1);
-            s.world
+            s.b.w
                 .get_mut(sword)
                 .unwrap()
                 .item

@@ -5,17 +5,17 @@
 //! 0x00756540, `AttachRuneToItemMessage` 0x00759B00, `RecalculateCost` 0x00755430), its properties and their visuals
 //! (`ApplyProperty` 0x00759190, `RemoveProperty` 0x007562E0, `BuildOnHitEvents` 0x00757FC0, `ApplyPropertyVfx` 0x00758FD0),
 //! and its save and load (`SaveToStruct` 0x00754020, `LoadFromStruct` 0x00758340, `Inventory::Load` 0x00740790). One
-//! mechanism a file; each builds its world through [`Bench`] (the equip group's bench) and every fixture is in the
+//! mechanism a file; each builds its world through [`Bench`] (the area's one set-up, items/contract_tests.rs) and every fixture is in the
 //! `// Fixtures` section below.
 //!
 //! The components (a closed list), what is lodged here and the open list are the head's (items/contract_tests.rs);
-//! a test that states Paragon's own side of an open item names it by its number there (E1, I2, ...).
+//! a test that states Paragon's own side of an open item names it by its number there (E2, I2, ...).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::equip::Bench;
-use crate::game::items::tests::Tables;
+use super::Bench;
+use super::Tables;
 use crate::game::items::{
     BITM_BASE, ITEM_PROPERTIES, ItemData, ItemTemplate, MATERIAL_RULES, MATERIAL_TYPES, TemplateItem,
 };
@@ -196,12 +196,12 @@ fn listed(resref: &str) -> TemplateItem {
 
 /// The items a placeable holds after its template's list of `entries` is loaded, in its inventory's order.
 fn loaded_from_list(entries: &[TemplateItem]) -> Vec<ItemData> {
-    let data = stock_of(entries);
     let mut w = World::default();
     let chest = w.add(ObjectType::Placeable, "box", "box", OBJECT_INVALID, Vec3::ZERO);
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&data);
-    crate::game::items::give_placeable_items(&mut f, chest, "box");
+    let module = w.module();
+    let mut b = Bench::over(w, module, stock_of(entries));
+    b.with(|f| crate::game::items::give_placeable_items(f, chest, "box"));
+    let w = &b.w;
     w.get(chest)
         .unwrap()
         .inventory

@@ -26,13 +26,7 @@ fn can_use_item_pushes_whether_the_creature_can_use_the_item() {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
         g.data(item).damaged = damaged;
-        let stack = can_use_command(
-            &mut g,
-            &sheets(),
-            &mut Conditions::default(),
-            Some(I(UNDER)),
-            [O(c), O(item)],
-        );
+        let stack = can_use_command(&mut g, &sheets(), Some(I(UNDER)), [O(c), O(item)]);
         assert_eq!(stack, [I(UNDER), I(answer)], "{case}");
     }
 }
@@ -88,7 +82,7 @@ fn can_use_item_with_an_object_that_does_not_fit_pushes_0_and_runs_no_restrictio
         },
     ];
     ops.extend(sets_can_use(c, 1));
-    let mut conditions = Conditions::default().with("cond_500", ops);
+    g.scripts.add("cond_500", ops);
     for Misfit { case, first, second } in MISFITS {
         let object = |cell| match cell {
             Cell::Creature => c,
@@ -98,7 +92,7 @@ fn can_use_item_with_an_object_that_does_not_fit_pushes_0_and_runs_no_restrictio
             Cell::Missing => OBJECT_INVALID,
         };
         let cells = [O(object(first)), O(object(second))];
-        let stack = can_use_command(&mut g, &sheets(), &mut conditions, None, cells);
+        let stack = can_use_command(&mut g, &sheets(), None, cells);
         assert_eq!(stack, [I(0)], "{case}");
     }
     assert_eq!(g.w.get(item).unwrap().locals.ints.get("ran"), None, "no script ran");
@@ -177,7 +171,7 @@ fn a_locked_quickbar_keeps_a_creature_from_an_item_with_an_ability() {
             Bar::Missing => {}
         }
         g.data(item).ability = ability;
-        let answer = can_use(&mut g, &sheets(), &mut Conditions::default(), c, item);
+        let answer = can_use(&mut g, &sheets(), c, item);
         assert_eq!(answer, usable, "{case}");
     }
 }
@@ -229,7 +223,7 @@ fn an_item_needs_a_slot_the_creatures_layout_has() {
         sheets
             .ints
             .insert((crate::game::items::BITM_BASE, "EquippableSlots", PLAIN_BASE), slots);
-        let answer = can_use(&mut g, &sheets, &mut Conditions::default(), c, item);
+        let answer = can_use(&mut g, &sheets, c, item);
         assert_eq!(answer, usable, "{case}");
     }
 }
@@ -294,7 +288,7 @@ fn a_stack_used_in_full_by_others_is_free_only_to_a_creature_holding_a_place() {
         }
         g.data(item).stack = stack;
         g.data(item).reservations = list.clone();
-        let answer = can_use(&mut g, &sheets(), &mut Conditions::default(), c, item);
+        let answer = can_use(&mut g, &sheets(), c, item);
         assert_eq!(answer, usable, "{case}");
         assert_eq!(g.data(item).reservations, list, "{case}: asking reserves nothing");
     }
@@ -318,8 +312,8 @@ fn an_item_that_passes_every_step_is_used() {
         (crate::game::items::BITM_BASE, "EquippableSlots", DEMANDING_BASE),
         ARMOUR_SLOT_BIT,
     );
-    let mut conditions = Conditions::default().with("cond_500", sets_can_use(hero, 1));
-    assert!(can_use(&mut g, &sheets, &mut conditions, hero, item));
+    g.scripts.add("cond_500", sets_can_use(hero, 1));
+    assert!(can_use(&mut g, &sheets, hero, item));
 }
 
 /// A pair of ids as the interface's movie sends them, the item's state and what the movie gets back.

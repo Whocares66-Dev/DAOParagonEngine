@@ -62,32 +62,36 @@ fn a_restriction_refuses_a_creature_when_its_script_leaves_0() {
         g.data(item).props.properties = vec![RESTRICTION_PROPERTY];
         g.call(c, SET_CAN_USE_ITEM, &[O(c), I(STALE_FLAG)]);
         let mut sheets = sheets();
-        let mut conditions = Conditions::default();
         match condition {
-            Condition::Sets(value) => conditions = conditions.with("cond_500", sets_can_use(c, value)),
-            Condition::SetsNothing => conditions = conditions.with("cond_500", vec![]),
+            Condition::Sets(value) => g.scripts.add("cond_500", sets_can_use(c, value)),
+            Condition::SetsNothing => g.scripts.add("cond_500", vec![]),
             Condition::NoScriptNamed => _ = sheets.strings.remove(&CONDITION_SCRIPT_CELL),
             Condition::ScriptNotThere => {}
             Condition::EventSwitchedOff => {
-                conditions = conditions.with("cond_500", sets_can_use(c, 1));
+                g.scripts.add("cond_500", sets_can_use(c, 1));
                 g.w.get_mut(c).unwrap().disabled_events.insert(EVENT_RESTRICTION);
             }
         }
-        assert_eq!(can_use(&mut g, &sheets, &mut conditions, c, item), usable, "{case}");
+        assert_eq!(can_use(&mut g, &sheets, c, item), usable, "{case}");
     }
 }
 
-/// A creature outside the party asked about a sword holding the restriction, whose script notes the event it runs on in the
-/// creature's locals and allows the use: the creature and the item, after the question.
-fn noted_restriction() -> (Game, u32, u32) {
+/// A creature outside the party asked about a sword holding the restriction, whose script is "rec"'s and then allows the
+/// use: the bench, the creature, the item, and event 70 as the script heard it.
+fn noted_restriction() -> (Bench, u32, u32, Heard) {
     let mut g = usable_game();
     let (c, item) = stranger_and_item(&mut g, "plain");
     g.data(item).props.properties = vec![RESTRICTION_PROPERTY];
-    let mut ops = notes_event(c);
+    let mut ops = recorder_ops();
     ops.extend(sets_can_use(c, 1));
-    let mut conditions = Conditions::default().with("cond_500", ops);
-    assert!(can_use(&mut g, &sheets(), &mut conditions, c, item));
-    (g, c, item)
+    g.scripts.add("cond_500", ops);
+    assert!(can_use(&mut g, &sheets(), c, item));
+    let restriction = g
+        .heard()
+        .into_iter()
+        .find(|h| h.event == EVENT_RESTRICTION)
+        .expect("event 70 heard");
+    (g, c, item, restriction)
 }
 
 /// When CanUseItem is asked of an item holding a restriction, the creature shall immediately run its script with event
@@ -95,12 +99,10 @@ fn noted_restriction() -> (Game, u32, u32) {
 /// 0x006ACF60 at 0x006AD05B..0x006AD0A4, 0x006AD0D3]
 #[test]
 fn a_restrictions_script_runs_with_event_70_naming_the_item_the_creature_and_the_property() {
-    let (g, c, item) = noted_restriction();
-    let locals = &g.w.get(c).unwrap().locals;
-    assert_eq!(locals.ints.get("kind").copied(), Some(EVENT_RESTRICTION));
-    assert_eq!(locals.ints.get("int0").copied(), Some(RESTRICTION_PROPERTY));
-    assert_eq!(locals.objects.get("object0").copied(), Some(item));
-    assert_eq!(locals.objects.get("object1").copied(), Some(c));
+    let (_, c, item, heard) = noted_restriction();
+    assert_eq!(heard.int0, RESTRICTION_PROPERTY);
+    assert_eq!(heard.object, item);
+    assert_eq!(heard.object1, c);
 }
 
 /// When CanUseItem runs an item's restriction script, the creature shall immediately give event 70 the creature as its
@@ -108,10 +110,9 @@ fn a_restrictions_script_runs_with_event_70_naming_the_item_the_creature_and_the
 /// 0x00698675..0x00698685]
 #[test]
 fn a_restrictions_event_has_the_creature_for_creator_and_target() {
-    let (g, c, _) = noted_restriction();
-    let locals = &g.w.get(c).unwrap().locals;
-    assert_eq!(locals.objects.get("creator").copied(), Some(c));
-    assert_eq!(locals.objects.get("target").copied(), Some(c));
+    let (_, c, _, heard) = noted_restriction();
+    assert_eq!(heard.creator, c);
+    assert_eq!(heard.target, c);
 }
 
 /// After a restriction's script has run, the creature shall tell each listener of its event 70 with a listener event
@@ -121,19 +122,17 @@ fn a_restrictions_listeners_are_told_after_its_script() {
     let mut g = usable_game();
     let (c, item) = stranger_and_item(&mut g, "plain");
     let listener = g.stranger();
-    g.w.get_mut(listener).unwrap().script = "hears".into();
     g.w.listen(c, listener, EVENT_RESTRICTION);
     g.data(item).props.properties = vec![RESTRICTION_PROPERTY];
-    let mut conditions = Conditions::default()
-        .with("cond_500", sets_can_use(c, 1))
-        .with("hears", notes_event(listener));
-    assert!(can_use(&mut g, &sheets(), &mut conditions, c, item));
-    let locals = &g.w.get(listener).unwrap().locals;
-    assert_eq!(
-        locals.ints.get("kind").copied(),
-        Some(crate::scripting::events::LISTENER)
-    );
-    assert_eq!(locals.objects.get("creator").copied(), Some(c));
+    g.scripts.add("cond_500", sets_can_use(c, 1));
+    assert!(can_use(&mut g, &sheets(), c, item));
+    let told: Vec<u32> = g
+        .heard()
+        .into_iter()
+        .filter(|h| h.event == crate::scripting::events::LISTENER)
+        .map(|h| h.creator)
+        .collect();
+    assert_eq!(told, [c]);
 }
 
 /// When CanUseItem is asked of an item holding a property that is not a restriction, the creature shall run no script for
@@ -143,20 +142,20 @@ fn a_property_of_another_type_runs_no_script() {
     let mut g = usable_game();
     let (c, item) = stranger_and_item(&mut g, "plain");
     g.data(item).props.properties = vec![NOT_A_RESTRICTION];
-    let mut conditions = Conditions::default().with("cond_502", sets_can_use(c, 0));
+    g.scripts.add("cond_502", sets_can_use(c, 0));
     assert!(
-        can_use(&mut g, &sheets(), &mut conditions, c, item),
+        can_use(&mut g, &sheets(), c, item),
         "a script that would refuse is not run"
     );
 }
 
-/// Whether the interface's question for the restriction [`RESTRICTION_PROPERTY`] is answered true, its script one of `conditions`.
-fn meets(g: &mut Game, conditions: &mut Conditions, c: u32, item: u32) -> bool {
+/// Whether the interface's question for the restriction [`RESTRICTION_PROPERTY`] is answered true, its script the
+/// bench's "cond_500".
+fn meets(g: &mut Bench, c: u32, item: u32) -> bool {
     let sheets = sheets();
-    let mut f = crate::scripting::delivery::functions(&mut g.w);
-    f.game.tables = Some(&sheets);
-    f.game.scripts = Some(conditions);
-    meets_item_property_condition(&mut f, c, item, RESTRICTION_PROPERTY)
+    g.with_tables(Some(&sheets), |f| {
+        meets_item_property_condition(f, c, item, RESTRICTION_PROPERTY)
+    })
 }
 
 /// What a restriction's script leaves and whether the interface's question is answered true.
@@ -185,12 +184,8 @@ fn the_interfaces_question_for_a_restriction_is_true_only_for_1() {
     for Left { case, value, answer } in LEFT {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
-        let mut conditions = Conditions::default().with("cond_500", sets_can_use(c, value));
-        assert_eq!(
-            meets(&mut g, &mut conditions, c, item),
-            answer,
-            "the script leaves {case}"
-        );
+        g.scripts.add("cond_500", sets_can_use(c, value));
+        assert_eq!(meets(&mut g, c, item), answer, "the script leaves {case}");
     }
 }
 
@@ -201,9 +196,10 @@ fn the_interfaces_question_for_a_restriction_is_true_only_for_1() {
 fn the_interfaces_questions_do_not_carry_over() {
     let mut g = usable_game();
     let (c, item) = stranger_and_item(&mut g, "plain");
-    let mut passes = Conditions::default().with("cond_500", sets_can_use(c, 1));
-    let mut silent = Conditions::default().with("cond_500", vec![]);
-    assert!(meets(&mut g, &mut passes, c, item));
-    assert!(!meets(&mut g, &mut silent, c, item));
-    assert!(meets(&mut g, &mut passes, c, item));
+    g.scripts.add("cond_500", sets_can_use(c, 1));
+    assert!(meets(&mut g, c, item));
+    g.scripts.add("cond_500", vec![]);
+    assert!(!meets(&mut g, c, item));
+    g.scripts.add("cond_500", sets_can_use(c, 1));
+    assert!(meets(&mut g, c, item));
 }

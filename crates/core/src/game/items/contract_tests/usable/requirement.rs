@@ -60,11 +60,7 @@ fn a_pool_member_cannot_use_an_item_whose_requirement_it_does_not_meet() {
         let item = g.loose("sword");
         set_total(&mut g, creature, STRENGTH, strength);
         set_total(&mut g, creature, DEXTERITY, dexterity);
-        assert_eq!(
-            can_use(&mut g, &sheets(), &mut Conditions::default(), creature, item),
-            usable,
-            "{case}"
-        );
+        assert_eq!(can_use(&mut g, &sheets(), creature, item), usable, "{case}");
     }
 }
 
@@ -117,11 +113,7 @@ fn a_materials_first_mod_raises_either_requirement() {
         g.data(item).material = material;
         set_total(&mut g, hero, STRENGTH, strength);
         set_total(&mut g, hero, DEXTERITY, dexterity);
-        assert_eq!(
-            can_use(&mut g, &sheets(), &mut Conditions::default(), hero, item),
-            usable,
-            "{case}"
-        );
+        assert_eq!(can_use(&mut g, &sheets(), hero, item), usable, "{case}");
     }
 }
 
@@ -191,11 +183,7 @@ fn combat_magic_reads_a_strength_requirement_as_magic() {
         set_total(&mut g, hero, STRENGTH, strength);
         set_total(&mut g, hero, MAGIC, magic);
         set_total(&mut g, hero, DEXTERITY, dexterity);
-        assert_eq!(
-            can_use(&mut g, &sheets(), &mut Conditions::default(), hero, item),
-            usable,
-            "{case}"
-        );
+        assert_eq!(can_use(&mut g, &sheets(), hero, item), usable, "{case}");
     }
 }
 
@@ -253,16 +241,15 @@ fn an_item_holding_the_ignoring_property_is_not_asked_its_requirements() {
         set_total(&mut g, hero, STRENGTH, 11.0);
         g.data(item).props.properties = held.to_vec();
         let mut sheets = sheets();
-        let mut conditions = Conditions::default();
         match setup {
             Setup::Plain => {}
-            Setup::Refuses => conditions = conditions.with("cond_500", sets_can_use(hero, 0)),
+            Setup::Refuses => g.scripts.add("cond_500", sets_can_use(hero, 0)),
             Setup::NoSlot => {
                 let key = (crate::game::items::BITM_BASE, "EquippableSlots", DEMANDING_BASE);
                 sheets.ints.insert(key, 0x200);
             }
         }
-        assert_eq!(can_use(&mut g, &sheets, &mut conditions, hero, item), usable, "{case}");
+        assert_eq!(can_use(&mut g, &sheets, hero, item), usable, "{case}");
     }
 }
 

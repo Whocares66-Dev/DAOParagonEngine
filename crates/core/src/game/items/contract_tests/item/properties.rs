@@ -145,8 +145,8 @@ fn power_of(b: &mut Bench, c: u32, item: u32, id: i32) -> Vec<Value> {
 #[test]
 fn an_items_properties_are_listed_as_its_template_gave_them() {
     let mut b = bench();
-    let c = b.wearer();
-    let robe = b.create("wise_robe", c);
+    let c = b.stranger();
+    let robe = b.create("wise_robe", c, 1);
     assert_eq!(
         power_of(&mut b, c, robe, 1002),
         [I(2)],
@@ -169,8 +169,8 @@ fn an_items_properties_are_listed_as_its_template_gave_them() {
 #[test]
 fn a_worn_items_passive_property_is_an_effect_on_the_wearer_until_it_is_taken_off() {
     let mut b = bench();
-    let c = b.wearer();
-    let robe = b.create("wise_robe", c);
+    let c = b.stranger();
+    let robe = b.create("wise_robe", c, 1);
     assert!(
         willpower_effects(&b, c).is_empty(),
         "in the backpack: nothing on the wearer"
@@ -205,8 +205,8 @@ fn a_worn_items_passive_property_is_an_effect_on_the_wearer_until_it_is_taken_of
 #[test]
 fn a_property_added_or_removed_on_a_worn_item_takes_effect_at_once() {
     let mut b = bench();
-    let c = b.wearer();
-    let robe = b.create("wise_robe", c);
+    let c = b.stranger();
+    let robe = b.create("wise_robe", c, 1);
     assert!(b.equip(c, robe, CHEST, ACTIVE));
     b.call(c, ADD_ITEM_PROPERTY, &[O(robe), I(1002), I(9)]);
     assert_eq!(
@@ -237,8 +237,8 @@ fn a_property_added_or_removed_on_a_worn_item_takes_effect_at_once() {
 #[test]
 fn a_property_added_to_an_unworn_item_is_stored_and_applied_when_it_is_worn() {
     let mut b = bench();
-    let c = b.wearer();
-    let robe = b.create("wise_robe", c);
+    let c = b.stranger();
+    let robe = b.create("wise_robe", c, 1);
     b.call(c, REMOVE_ITEM_PROPERTY, &[O(robe), I(1002)]);
     b.call(c, ADD_ITEM_PROPERTY, &[O(robe), I(1002), I(5)]);
     assert_eq!(power_of(&mut b, c, robe, 1002), [I(5)]);
@@ -308,7 +308,7 @@ fn a_property_removed_leaves_the_four_lists_in_step() {
     } in cases
     {
         let mut b = property_bench();
-        let c = b.wearer();
+        let c = b.stranger();
         let item = with_properties(&mut b, LONGSWORD, props);
         let d = b.data(item);
         d.props.property_effects = (100..).take(props.len()).collect();
@@ -734,7 +734,7 @@ fn a_landed_blow_queues_one_event_to_the_item_for_each_on_hit_property() {
     for Blow { case, props, ints } in cases {
         let mut b = property_bench();
         let hero = b.w.hero();
-        let target = b.wearer();
+        let target = b.stranger();
         let item = b.item_of(LONGSWORD);
         let d = b.data(item);
         d.props.properties = props.iter().map(|p| p.0).collect();
@@ -760,7 +760,7 @@ fn a_landed_blow_queues_one_event_to_the_item_for_each_on_hit_property() {
 fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held() {
     let mut b = property_bench();
     let hero = b.w.hero();
-    let target = b.wearer();
+    let target = b.stranger();
     let item = with_properties(&mut b, LONGSWORD, &[(ON_HIT, 1), (ON_HIT_NO_VISUAL, 2)]);
     let at = b.w.now;
     b.w.queue_to(
@@ -793,7 +793,7 @@ fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held(
 fn a_landed_blow_queues_the_runes_events_after_the_items_own() {
     let mut b = property_bench();
     let hero = b.w.hero();
-    let target = b.wearer();
+    let target = b.stranger();
     let rune = |b: &mut Bench, props: &[(i32, i32)]| with_properties(b, RUNE_BASE, props);
     let item = with_properties(&mut b, LONGSWORD, &[(10, 1)]);
     let first = rune(&mut b, &[(11, 2)]);
@@ -855,8 +855,8 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
     ];
     for Added { case, placed, row } in cases {
         let mut b = bench();
-        let c = b.wearer();
-        let item = b.create("sword", c);
+        let c = b.stranger();
+        let item = b.create("sword", c, 1);
         match placed {
             Placed::Loose => {}
             Placed::Stowed => assert!(b.equip(c, item, MAIN, 1)),
@@ -896,7 +896,7 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
 #[test]
 fn a_visual_effect_added_to_what_is_no_item_is_made_nowhere() {
     let mut b = bench();
-    let c = b.wearer();
+    let c = b.stranger();
     b.w.visuals.forget_shown();
     for o in [c, ABSENT_ID] {
         b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(o), I(77)]);
@@ -910,8 +910,8 @@ fn a_visual_effect_added_to_what_is_no_item_is_made_nowhere() {
 #[test]
 fn an_items_stored_visual_effects_are_replayed_on_equip_and_removed_by_id() {
     let mut b = bench();
-    let c = b.wearer();
-    let boots = b.create("boots", c);
+    let c = b.stranger();
+    let boots = b.create("boots", c, 1);
     b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
     let first = b.w.get(boots).unwrap().effects[0].id;
     assert!(b.w.get(boots).unwrap().effects[0].script.objects.is_empty() && b.w.visuals.shown().is_empty());
@@ -945,8 +945,8 @@ fn an_items_stored_visual_effects_are_replayed_on_equip_and_removed_by_id() {
 #[test]
 fn an_items_visual_effects_are_listed_by_id_from_its_own_record_worn_or_stored() {
     let mut b = bench();
-    let c = b.wearer();
-    let boots = b.create("boots", c);
+    let c = b.stranger();
+    let boots = b.create("boots", c, 1);
     let listed = |b: &mut Bench| match b.call(c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]).remove(0) {
         Value::Array(_, ids) => ids.to_vec(),
         other => panic!("{other:?}"),

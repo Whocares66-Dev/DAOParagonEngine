@@ -36,7 +36,7 @@ impl Stat {
     }
 
     /// bitm_base's cell of `base` for this stat: `cell`, or none.
-    fn set_cell(self, g: &mut Game, base: i32, cell: Option<i32>) {
+    fn set_cell(self, g: &mut Bench, base: i32, cell: Option<i32>) {
         let key = (BITM_BASE, self.column().to_string(), base);
         match (self, cell) {
             (Stat::BaseDamage, Some(v)) => _ = g.data.ints.insert(key, v),
@@ -47,7 +47,7 @@ impl Stat {
     }
 
     /// What the stat's command leaves for the hand: GetWeaponArmorPenetration also takes the target.
-    fn ask(self, g: &mut Game, attacker: u32, target: u32, hand: i32) -> Vec<Value> {
+    fn ask(self, g: &mut Bench, attacker: u32, target: u32, hand: i32) -> Vec<Value> {
         match self {
             Stat::AttackRating => g.call(attacker, GET_WEAPON_ATTACK_RATING, &[O(attacker), I(hand)]),
             Stat::BaseDamage => g.call(attacker, GET_WEAPON_BASE_DAMAGE, &[O(attacker), I(hand)]),
@@ -71,13 +71,13 @@ impl Stat {
 
 /// A creature with the longsword in its main hand and the kite shield in its off hand, the swords' cells [`MAIN_CELL`] and
 /// the shield's [`OFF_CELL`] (the cells `main` and `off` where given): the creature and the sword.
-fn armed(g: &mut Game, stat: Stat, main: Option<i32>, off: Option<i32>) -> (u32, u32) {
+fn armed(g: &mut Bench, stat: Stat, main: Option<i32>, off: Option<i32>) -> (u32, u32) {
     stat.set_cell(g, LONGSWORD_BASE, main);
     stat.set_cell(g, SHIELD_BASE, off);
     let c = g.stranger();
     let (sword, shield) = (g.create("sword", c, 1), g.create("shield", c, 1));
-    assert!(g.equip(c, sword, MAIN, -1));
-    assert!(g.equip(c, shield, OFF_HAND, -1));
+    assert!(g.equip_item(c, sword, MAIN, -1));
+    assert!(g.equip_item(c, shield, OFF_HAND, -1));
     (c, sword)
 }
 
@@ -110,7 +110,7 @@ const ASKED: [Asked; 5] = [
 fn hand_1_is_the_main_hand_and_any_other_hand_the_off_hand() {
     for stat in STATS {
         for Asked { case, hand, from } in ASKED {
-            let mut g = Game::new();
+            let mut g = Bench::new();
             let (c, _) = armed(&mut g, stat, Some(MAIN_CELL), Some(OFF_CELL));
             assert_eq!(stat.ask(&mut g, c, c, hand), [stat.answer(Some(from))], "{case}");
         }
@@ -155,14 +155,14 @@ const EMPTY: [Empty; 8] = [
 fn an_empty_hand_answers_0() {
     for stat in STATS {
         for Empty { case, put, hand, cell } in EMPTY {
-            let mut g = Game::new();
+            let mut g = Bench::new();
             stat.set_cell(&mut g, LONGSWORD_BASE, Some(MAIN_CELL));
             let c = g.stranger();
             let sword = g.create("sword", c, 1);
             match put {
                 Put::Nowhere => {}
-                Put::MainHand => assert!(g.equip(c, sword, MAIN, -1)),
-                Put::OffHand => assert!(g.equip(c, sword, OFF_HAND, -1)),
+                Put::MainHand => assert!(g.equip_item(c, sword, MAIN, -1)),
+                Put::OffHand => assert!(g.equip_item(c, sword, OFF_HAND, -1)),
             }
             assert_eq!(stat.ask(&mut g, c, c, hand), [stat.answer(cell)], "{case}");
         }
@@ -210,7 +210,7 @@ fn a_weapon_without_the_cell_answers_0() {
             cell,
         } in CELLS
         {
-            let mut g = Game::new();
+            let mut g = Bench::new();
             let (c, _) = armed(&mut g, stat, main, off);
             assert_eq!(stat.ask(&mut g, c, c, hand), [stat.answer(cell)], "{case}");
         }
@@ -224,7 +224,7 @@ fn a_weapon_without_the_cell_answers_0() {
 #[test]
 fn the_weapons_material_does_not_change_the_cell() {
     for stat in STATS {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, sword) = armed(&mut g, stat, Some(MAIN_CELL), Some(OFF_CELL));
         assert_eq!(stat.ask(&mut g, c, c, 1), [stat.answer(Some(MAIN_CELL))]);
         g.call(c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
@@ -238,11 +238,11 @@ fn the_weapons_material_does_not_change_the_cell() {
 #[test]
 fn the_hands_are_the_active_weapon_sets() {
     for stat in STATS {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         stat.set_cell(&mut g, LONGSWORD_BASE, Some(MAIN_CELL));
         let c = g.stranger();
         let sword = g.create("sword", c, 1);
-        assert!(g.equip(c, sword, MAIN, 1));
+        assert!(g.equip_item(c, sword, MAIN, 1));
         assert_eq!(stat.ask(&mut g, c, c, 1), [stat.answer(None)], "set 1 is not active");
         for (set, cell) in [(1, Some(MAIN_CELL)), (0, None)] {
             g.call(c, SWITCH_WEAPON_SET, &[O(c), I(set)]);
@@ -294,7 +294,7 @@ fn armour_penetration_reads_the_first_objects_hand_whoever_the_target_is() {
         cell,
     } in AGAINST
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (armed_one, _) = armed(&mut g, Stat::ArmourPenetration, Some(MAIN_CELL), Some(OFF_CELL));
         let bare = g.stranger();
         let pick = |party| match party {
@@ -314,7 +314,7 @@ const UNRATED_BASE: i32 = 311;
 const RATING: f32 = 3.5;
 
 /// A world whose bitm_base gives [`RATED_BASE`] the rating [`RATING`], and an item of it, and one of a row with no rating.
-fn rated_game() -> (Game, u32, u32, u32) {
+fn rated_game() -> (Bench, u32, u32, u32) {
     let mut g = usable_game();
     add_template(&mut g, "rated", RATED_BASE);
     add_template(&mut g, "unrated", UNRATED_BASE);
@@ -332,20 +332,8 @@ fn rated_game() -> (Game, u32, u32, u32) {
 #[test]
 fn an_items_attack_rating_is_its_base_items_cell_alone() {
     let (mut g, c, rated, _) = rated_game();
-    let ops = vec![
-        Op::Const(I(UNDER)),
-        Op::Const(O(rated)),
-        Op::Action {
-            command: GET_ITEM_ATTACK_RATING,
-            args: 1,
-        },
-        Op::Retn,
-    ];
-    let script = Arc::new(Script::assemble("contract", ops));
-    let mut machine = Machine::default();
-    machine.caller = c;
-    g.with(|f| machine.run(&script, f).unwrap());
-    assert_eq!(machine.stack(), [I(UNDER), F(RATING)]);
+    let stack = g.call_over(Some(I(UNDER)), c, GET_ITEM_ATTACK_RATING, &[O(rated)]);
+    assert_eq!(stack, [I(UNDER), F(RATING)]);
     let data = g.data(rated);
     data.material = 60;
     data.material_progress = 3;
@@ -429,7 +417,7 @@ fn an_items_piercing_type_is_its_base_items_cell() {
         answer,
     } in PIERCINGS
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let item = g.loose(resref);
         let base = g.data(item).base_item;
         if let Some(v) = cell {
@@ -443,9 +431,11 @@ fn an_items_piercing_type_is_its_base_items_cell() {
 /// [`CCItem::GetPiercingType` 0x007532A0 at 0x007532A9..0x007532AE]
 #[test]
 fn an_items_piercing_type_with_no_rules_is_0() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let sword = g.loose("sword");
-    let f = crate::scripting::delivery::functions(&mut g.w);
-    assert!(f.game.tables.is_none());
-    assert_eq!(f.get_piercing_type(sword), 0);
+    let piercing = g.with_tables(None, |f| {
+        assert!(f.game.tables.is_none());
+        f.get_piercing_type(sword)
+    });
+    assert_eq!(piercing, 0);
 }

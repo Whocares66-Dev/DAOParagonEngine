@@ -54,9 +54,9 @@ fn an_equip_puts_the_item_in_the_slot_and_set_asked() {
     ];
     for r in cases {
         let mut b = Bench::new();
-        let c = b.wearer();
+        let c = b.stranger();
         b.switch_to(c, r.active);
-        let sword = b.item("sword");
+        let sword = b.loose("sword");
         b.heard();
         assert!(b.equip(c, sword, r.slot, r.set), "{}", r.case);
         let o = b.w.get(c).unwrap();
@@ -88,8 +88,8 @@ fn an_equip_puts_the_item_in_the_slot_and_set_asked() {
 #[test]
 fn an_item_stored_in_a_stowed_set_gives_its_wearer_nothing() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     assert!(b.equip(c, sword, MAIN, SET_1));
     assert!(b.data(sword).applied.is_empty());
     assert_eq!(b.w.get(c).unwrap().equipped.len(), 0);
@@ -120,10 +120,10 @@ fn an_armour_asked_into_a_stowed_set_ends_in_no_slot() {
         Armour::new("the worn pair itself", THE_WORN_PAIR),
     ] {
         let mut b = Bench::new();
-        let c = b.wearer();
-        let worn = b.item("boots");
+        let c = b.stranger();
+        let worn = b.loose("boots");
         assert!(b.equip(c, worn, BOOTS, ACTIVE));
-        let asked = if r.same_pair { worn } else { b.item("boots") };
+        let asked = if r.same_pair { worn } else { b.loose("boots") };
         b.heard();
         assert!(b.equip(c, asked, BOOTS, SET_1), "{}", r.case);
         let o = b.w.get(c).unwrap();
@@ -195,31 +195,31 @@ fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
         for (base, mask) in [(THREE_SLOTS, 7), (TWO_SLOTS, 6)] {
             b.data.ints.insert((BITM_BASE, "equippableslots".into(), base), mask);
         }
-        let c = b.wearer();
+        let c = b.stranger();
         match r.held {
             Nothing | Damaged => {}
             RemovableMain => {
-                let old = b.item("sword");
+                let old = b.loose("sword");
                 assert!(b.equip(c, old, MAIN, ACTIVE));
             }
             OffHand => {
-                let shield = b.item("shield");
+                let shield = b.loose("shield");
                 assert!(b.equip(c, shield, OFF_HAND, ACTIVE));
                 b.data(shield).irremovable = true;
             }
             TwoHanderMain => {
-                let great = b.item("greatsword");
+                let great = b.loose("greatsword");
                 b.data(great).owner = c;
                 b.data(great).irremovable = true;
                 b.w.get_mut(c).unwrap().equipped.insert(MAIN, great);
             }
             OneHanderMain => {
-                let sword = b.item("sword");
+                let sword = b.loose("sword");
                 assert!(b.equip(c, sword, MAIN, ACTIVE));
                 b.data(sword).irremovable = true;
             }
             StowedMain => {
-                let stowed = b.item("sword");
+                let stowed = b.loose("sword");
                 b.data(stowed).irremovable = true;
                 b.w.get_mut(c).unwrap().weapon_sets.insert((SET_1, MAIN), stowed);
             }
@@ -239,8 +239,8 @@ fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
 #[test]
 fn an_equip_that_lets_the_item_choose_puts_it_in_the_slot_found() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let [first, second] = [b.item("sword"), b.item("sword")];
+    let c = b.stranger();
+    let [first, second] = [b.loose("sword"), b.loose("sword")];
     assert!(b.equip(c, first, CHOOSE, ACTIVE));
     assert_eq!(b.slot(c, MAIN), Some(first));
     assert!(b.equip(c, second, CHOOSE, ACTIVE));
@@ -255,8 +255,8 @@ fn an_equip_that_lets_the_item_choose_puts_it_in_the_slot_found() {
 #[test]
 fn an_item_choosing_its_slot_goes_to_the_active_set_whatever_set_is_asked() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     assert!(b.equip(c, sword, CHOOSE, SET_1));
     assert_eq!(b.slot(c, MAIN), Some(sword));
     assert!(b.w.get(c).unwrap().weapon_sets.is_empty());
@@ -274,7 +274,7 @@ fn an_equipment_has_the_slots_0_to_19_and_no_more() {
     b.data
         .ints
         .insert((BITM_BASE, "equippableslots".into(), PAST_SLOT_BASE), 1 << slots);
-    let c = b.wearer();
+    let c = b.stranger();
     let [last, past] = [b.item_of(LAST_SLOT_BASE), b.item_of(PAST_SLOT_BASE)];
     assert_eq!(b.with(|f| f.find_location_for(c, last)), Some((slots - 1, SET_0)));
     assert_eq!(b.with(|f| f.find_location_for(c, past)), None);
@@ -285,10 +285,10 @@ fn an_equipment_has_the_slots_0_to_19_and_no_more() {
 #[test]
 fn a_new_creatures_equipment_is_empty_with_set_0_active() {
     let mut b = Bench::new();
-    let c = b.wearer();
+    let c = b.stranger();
     let o = b.w.get(c).unwrap();
     assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
-    let sword = b.item("sword");
+    let sword = b.loose("sword");
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     assert_eq!(
         (b.slot(c, MAIN), b.stowed(c, SET_1, MAIN)),
@@ -325,23 +325,23 @@ fn a_slot_that_refuses_leaves_the_item_where_it_was() {
     ];
     for (name, refusal) in cases {
         let mut b = Bench::new();
-        let c = b.wearer();
+        let c = b.stranger();
         let (item, slot, occupant) = match refusal {
-            SlotNotInMask => (b.item("sword"), CHEST, None),
+            SlotNotInMask => (b.loose("sword"), CHEST, None),
             IrremovableOccupant => {
-                let held = b.item("sword");
+                let held = b.loose("sword");
                 assert!(b.equip(c, held, MAIN, ACTIVE));
                 b.data(held).irremovable = true;
-                (b.item("sword"), MAIN, Some((MAIN, held)))
+                (b.loose("sword"), MAIN, Some((MAIN, held)))
             }
             IrremovableOffHandAgainstTwoHander => {
-                let shield = b.item("shield");
+                let shield = b.loose("shield");
                 assert!(b.equip(c, shield, OFF_HAND, ACTIVE));
                 b.data(shield).irremovable = true;
-                (b.item("greatsword"), MAIN, Some((OFF_HAND, shield)))
+                (b.loose("greatsword"), MAIN, Some((OFF_HAND, shield)))
             }
             DamagedItem => {
-                let boots = b.item("boots");
+                let boots = b.loose("boots");
                 b.data(boots).damaged = true;
                 (boots, BOOTS, None)
             }
@@ -367,10 +367,10 @@ fn a_slot_that_refuses_leaves_the_item_where_it_was() {
 fn a_refused_equip_runs_nothing_after_the_move() {
     let mut b = Bench::new();
     let hero = b.w.hero();
-    let arrows = b.item("arrows");
+    let arrows = b.loose("arrows");
     assert!(b.equip(hero, arrows, AMMO, ACTIVE));
     b.training(TRAINING_EQUIP, None);
-    let sword = b.item("sword");
+    let sword = b.loose("sword");
     assert!(
         !b.equip(hero, sword, CHEST, ACTIVE),
         "a sword's EquippableSlots hold no slot 4"
@@ -385,11 +385,11 @@ fn a_refused_equip_runs_nothing_after_the_move() {
 #[test]
 fn the_item_an_equip_puts_out_goes_into_a_full_backpack() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let old = b.item("sword");
+    let c = b.stranger();
+    let old = b.loose("sword");
     assert!(b.equip(c, old, MAIN, ACTIVE));
     b.fill_pack(c);
-    let new = b.item("sword");
+    let new = b.loose("sword");
     assert!(b.equip(c, new, MAIN, ACTIVE));
     assert_eq!(b.slot(c, MAIN), Some(new));
     assert!(b.in_pack(c, old));
@@ -402,10 +402,10 @@ fn the_item_an_equip_puts_out_goes_into_a_full_backpack() {
 fn the_item_an_equip_puts_out_is_not_marked_new_and_the_flags_come_back() {
     let mut b = Bench::new();
     let hero = b.w.hero();
-    let old = b.item("sword");
+    let old = b.loose("sword");
     assert!(b.equip(hero, old, MAIN, ACTIVE));
     b.w.inventory_flags = NO_MERGE;
-    let new = b.item("sword");
+    let new = b.loose("sword");
     assert!(b.equip(hero, new, MAIN, ACTIVE));
     assert!(b.in_pack(hero, old));
     assert!(!b.data(old).newly_acquired);
@@ -455,11 +455,11 @@ fn equip_item_answers_whether_the_item_went_to_its_slot() {
     ];
     for r in cases {
         let mut b = Bench::new();
-        let c = b.wearer();
+        let c = b.stranger();
         let chest =
             b.w.add(ObjectType::Placeable, "chest", "chest", b.area, crate::math::Vec3::ZERO);
-        let other = b.wearer();
-        let boots = b.create("boots", c);
+        let other = b.stranger();
+        let boots = b.create("boots", c, 1);
         let pick = |a: &Arg| match a {
             Wearer => c,
             Chest => chest,
@@ -490,8 +490,8 @@ fn equip_item_answers_whether_the_item_went_to_its_slot() {
 #[test]
 fn unequip_item_takes_two_cells_and_pushes_the_answer() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let boots = b.create("boots", c);
+    let c = b.stranger();
+    let boots = b.create("boots", c, 1);
     assert!(b.equip(c, boots, BOOTS, ACTIVE));
     let left = b.call_over(Some(I(7)), c, UNEQUIP_ITEM, &[O(c), O(boots)]);
     assert_eq!(left, [I(7), I(1)]);
@@ -503,11 +503,11 @@ fn unequip_item_takes_two_cells_and_pushes_the_answer() {
 #[test]
 fn unequip_item_answers_0_for_an_object_that_is_no_creature_or_no_item() {
     let mut b = Bench::new();
-    let c = b.wearer();
+    let c = b.stranger();
     let chest =
         b.w.add(ObjectType::Placeable, "chest", "chest", b.area, crate::math::Vec3::ZERO);
-    let other = b.wearer();
-    let boots = b.create("boots", c);
+    let other = b.stranger();
+    let boots = b.create("boots", c, 1);
     assert!(b.equip(c, boots, BOOTS, ACTIVE));
     assert_eq!(
         b.call(c, UNEQUIP_ITEM, &[O(chest), O(boots)]),
@@ -543,18 +543,18 @@ fn unequip_item_moves_the_item_wherever_it_is_into_the_backpack() {
         ("a loose item", Place::Loose),
     ] {
         let mut b = Bench::new();
-        let c = b.wearer();
+        let c = b.stranger();
         let chest =
             b.w.add(ObjectType::Placeable, "chest", "chest", b.area, crate::math::Vec3::ZERO);
         let item = match place {
             Place::Worn => {
-                let sword = b.item("sword");
+                let sword = b.loose("sword");
                 assert!(b.equip(c, sword, MAIN, ACTIVE));
                 sword
             }
-            Place::InChest => b.create("sword", chest),
-            Place::InBackpack => b.create("sword", c),
-            Place::Loose => b.item("shield"),
+            Place::InChest => b.create("sword", chest, 1),
+            Place::InBackpack => b.create("sword", c, 1),
+            Place::Loose => b.loose("shield"),
         };
         assert_eq!(b.call(c, UNEQUIP_ITEM, &[O(c), O(item)]), [I(1)], "{name}");
         assert!(b.in_pack(c, item), "{name}");
@@ -571,8 +571,8 @@ fn unequip_item_moves_the_item_wherever_it_is_into_the_backpack() {
 fn a_backpack_that_refuses_leaves_the_unequip_undone() {
     let mut b = Bench::new();
     let hero = b.training(TRAINING_UNEQUIP, None);
-    let bow = b.item("bow");
-    let arrows = b.item("arrows");
+    let bow = b.loose("bow");
+    let arrows = b.loose("arrows");
     assert!(b.equip(hero, bow, MAIN, ACTIVE) && b.equip(hero, arrows, AMMO, ACTIVE));
     b.fill_pack(hero);
     assert_eq!(b.call(hero, UNEQUIP_ITEM, &[O(hero), O(arrows)]), [I(0)]);
@@ -592,7 +592,7 @@ fn an_unequip_marks_nothing_new_and_puts_the_flags_back() {
     let mut b = Bench::new();
     let hero = b.w.hero();
     b.w.inventory_flags = NO_CAN_ADD;
-    let sword = b.item("sword");
+    let sword = b.loose("sword");
     assert!(b.unequip(hero, sword));
     assert!(b.in_pack(hero, sword));
     assert!(!b.data(sword).newly_acquired);
@@ -664,8 +664,8 @@ fn the_tutorial_hears_an_equip_and_an_unequip_with_their_slot() {
     for r in cases {
         let kind = r.mover.event();
         let mut b = Bench::new();
-        let c = if r.mover.by_hero() { b.w.hero() } else { b.wearer() };
-        let sword = b.item("sword");
+        let c = if r.mover.by_hero() { b.w.hero() } else { b.stranger() };
+        let sword = b.loose("sword");
         let chest =
             b.w.add(ObjectType::Placeable, "chest", "chest", b.area, crate::math::Vec3::ZERO);
         match r.mover {
@@ -679,15 +679,15 @@ fn the_tutorial_hears_an_equip_and_an_unequip_with_their_slot() {
                 assert!(b.unequip(c, sword), "{}", r.case);
             }
             UnequipFromChest => {
-                let held = b.create("sword", chest);
+                let held = b.create("sword", chest, 1);
                 b.training(kind, r.waits);
                 assert!(b.unequip(c, held), "{}", r.case);
             }
             TwoHanderOverShield => {
-                let shield = b.item("shield");
+                let shield = b.loose("shield");
                 assert!(b.equip(c, shield, OFF_HAND, ACTIVE));
                 b.training(kind, r.waits);
-                let great = b.item("greatsword");
+                let great = b.loose("greatsword");
                 assert!(b.equip(c, great, MAIN, ACTIVE), "{}", r.case);
             }
         }
@@ -716,7 +716,7 @@ fn an_equip_or_unequip_steps_the_quickbar_done_or_not() {
     ] {
         let mut b = Bench::new();
         let hero = b.quickbar();
-        let sword = b.item("sword");
+        let sword = b.loose("sword");
         if matches!(step, Step::UnequipDone | Step::UnequipRefused) {
             assert!(b.equip(hero, sword, MAIN, ACTIVE));
         }

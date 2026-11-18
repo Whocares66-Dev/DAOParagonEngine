@@ -14,10 +14,10 @@ use crate::game::items::{
 #[test]
 fn the_interface_equips_in_the_active_set_as_the_player() {
     let mut b = Bench::new();
-    let c = b.wearer();
+    let c = b.stranger();
     b.switch_to(c, SET_1);
     b.w.inventory_flags = NO_MERGE;
-    let sword = b.item("sword");
+    let sword = b.loose("sword");
     b.heard();
     assert!(b.with(|f| equip_item_gui(f, c, sword, MAIN)).done);
     assert_eq!(
@@ -36,8 +36,8 @@ fn the_interface_equips_in_the_active_set_as_the_player() {
 #[test]
 fn the_interface_equips_nothing_for_no_item_and_plays_no_click_for_a_refusal() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     for (name, id) in [("an id no object has", ABSENT_ID), ("an object that is no item", c)] {
         assert_eq!(
             b.with(|f| equip_item_gui(f, c, id, MAIN)),
@@ -105,7 +105,7 @@ fn the_interface_clicks_the_row_of_the_items_type_and_variation() {
         b.data
             .ints
             .insert((BITM_BASE, "equippableslots".into(), TYPED), 1 << CHEST);
-        let c = b.wearer();
+        let c = b.stranger();
         let item = b.item_of(TYPED);
         let on = b.with(|f| equip_item_gui(f, c, item, CHEST));
         assert_eq!(
@@ -123,7 +123,7 @@ fn the_interface_clicks_the_row_of_the_items_type_and_variation() {
 #[test]
 fn the_interface_clicks_the_default_row_for_a_base_item_with_no_row() {
     let mut b = Bench::new();
-    let c = b.wearer();
+    let c = b.stranger();
     let item = b.item_of(TYPED);
     assert_eq!(b.with(|f| unequip_item_gui(f, c, item)).sound_row, Some(0x11));
 }
@@ -134,8 +134,8 @@ fn the_interface_clicks_the_default_row_for_a_base_item_with_no_row() {
 #[test]
 fn the_interface_unequips_into_the_backpack_and_clicks() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.heard();
     let off = b.with(|f| unequip_item_gui(f, c, sword));
@@ -149,8 +149,8 @@ fn the_interface_unequips_into_the_backpack_and_clicks() {
 #[test]
 fn a_refused_interface_unequip_flashes_the_full_overlay() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let sword = b.item("sword");
+    let c = b.stranger();
+    let sword = b.loose("sword");
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.fill_pack(c);
     let refused = b.with(|f| unequip_item_gui(f, c, sword));
@@ -163,8 +163,8 @@ fn a_refused_interface_unequip_flashes_the_full_overlay() {
 #[test]
 fn an_interface_unequip_of_made_ammunition_is_done_and_does_not_flash() {
     let mut b = Bench::new();
-    let c = b.wearer();
-    let bow = b.item("bow");
+    let c = b.stranger();
+    let bow = b.loose("bow");
     assert!(b.equip(c, bow, MAIN, ACTIVE));
     let made = b.slot(c, super::AMMO).unwrap();
     b.fill_pack(c);
@@ -177,7 +177,7 @@ fn an_interface_unequip_of_made_ammunition_is_done_and_does_not_flash() {
 #[test]
 fn the_interface_unequips_nothing_for_no_item() {
     let mut b = Bench::new();
-    let c = b.wearer();
+    let c = b.stranger();
     for (name, id) in [("an id no object has", ABSENT_ID), ("an object that is no item", c)] {
         assert_eq!(b.with(|f| unequip_item_gui(f, c, id)), GuiItemMove::default(), "{name}");
     }
@@ -190,7 +190,7 @@ fn the_interface_unequips_nothing_for_no_item() {
 fn a_drop_destroys_a_worn_item_telling_its_removal_at_once() {
     let mut b = Bench::new();
     let hero = b.quickbar();
-    let sword = b.item("sword");
+    let sword = b.loose("sword");
     assert!(b.equip(hero, sword, MAIN, ACTIVE));
     b.w.inventory_flags = NO_NEW_MARK;
     let before = b.quickbar_cursor(hero);

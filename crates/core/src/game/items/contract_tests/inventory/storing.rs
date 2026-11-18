@@ -50,7 +50,7 @@ fn store_party_inventory_leaves_plot_items_and_what_is_worn() {
 /// interactive, holding nothing too. [`StorePartyInventory` 0x00638D10: `SetObjectInteractive` 0x0069BA70 at 0x00638E85]
 #[test]
 fn store_party_inventory_makes_the_placeable_interactive_though_nothing_moved() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (hero, chest) = (g.w.hero(), g.chest());
     g.call(hero, STORE_PARTY_INVENTORY, &[O(chest)]);
     assert_eq!(g.w.get(chest).unwrap().state.get("interactive"), Some(&1));
@@ -105,7 +105,7 @@ fn store_follower_inventory_moves_every_sets_equipment_and_notes_each() {
 /// the follower wore nothing. [`StoreFollowerInventory` 0x00638EB0: `SetObjectInteractive` 0x0069BA70 at 0x00639043]
 #[test]
 fn store_follower_inventory_makes_the_placeable_interactive_though_nothing_was_worn() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (c, chest) = (g.stranger(), g.chest());
     g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
     assert_eq!(g.w.get(chest).unwrap().state.get("interactive"), Some(&1));
@@ -159,7 +159,7 @@ fn restore_party_inventory_returns_the_partys_noted_items_only() {
 /// 0x00665E39, 0x00665E43]
 #[test]
 fn restore_party_inventory_given_a_store_restores_nothing() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (hero, shop) = (
         g.w.hero(),
         g.w.add(ObjectType::Store, "shop", "shop", g.area, Vec3::ZERO),
@@ -216,10 +216,10 @@ fn restore_follower_inventory_puts_each_noted_item_back_in_its_slot_and_set() {
 /// 0x00639423..0x00639431; `CanAddChecked` 0x007611A0]
 #[test]
 fn restore_follower_inventory_puts_back_an_item_the_slot_would_refuse() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (c, chest) = (g.stranger(), g.chest());
     let boots = g.loose("boots");
-    assert!(g.equip(c, boots, BOOTS, -1));
+    assert!(g.equip_item(c, boots, BOOTS, -1));
     g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
     g.data(boots).damaged = true;
     g.w.inventory_flags = NO_ALERT;

@@ -50,7 +50,7 @@ fn a_totals_coins_are_gold_silver_and_copper_truncated_toward_zero() {
         copper,
     } in COINS
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         g.w.set_money(c, total);
         assert_eq!(
@@ -101,7 +101,7 @@ fn a_purse_holds_the_wrapping_sum_with_no_clamp() {
         after,
     } in WRITES
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         g.w.set_money(c, before);
         g.w.purse_add(c, by);
@@ -113,7 +113,7 @@ fn a_purse_holds_the_wrapping_sum_with_no_clamp() {
 /// 0 too, until the mark is read. [`Money::Add` 0x007C9FE0 at 0x007CA00C; `Money::Subtract` 0x007CA020 at 0x007CA04C]
 #[test]
 fn every_write_of_the_purse_marks_it_changed_until_read() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     assert!(!take_money_changed(&mut g.w, c), "a new purse reads as not written");
     for by in [5, 0, -7] {
@@ -127,7 +127,7 @@ fn every_write_of_the_purse_marks_it_changed_until_read() {
 /// [`Money::Money` 0x007CA240 at 0x007CA303]
 #[test]
 fn a_new_purse_holds_nothing() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     assert_eq!(g.w.money(c), 0);
     assert_eq!(g.w.money(g.w.party()), 0);

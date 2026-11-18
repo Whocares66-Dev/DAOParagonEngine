@@ -11,7 +11,6 @@ use crate::scripting::commands::names::{
     SET_STORE_MARK_UP, SET_STORE_MAX_BUY_PRICE, SET_STORE_MONEY,
 };
 use crate::scripting::value::Value::{Int as I, Object as O};
-use crate::test_support::call;
 use crate::world::state::object::ObjectType;
 
 /// A script command's case: the command, its arguments and what it leaves on the stack.
@@ -43,18 +42,18 @@ fn call_case(
 fn a_scripts_terms_are_held_unclamped_and_used_at_once() {
     let mut s = scene(stock_of(&[("sword", 1, false)], |d| d.money = Some(500)));
     let (store, hero) = (s.store, s.hero);
-    let sword = s.world.backpack(store)[0];
-    call(&mut s.world, hero, SET_STORE_MARK_UP, &[O(store), I(200)]);
-    call(&mut s.world, hero, SET_STORE_MARK_DOWN, &[O(store), I(-20)]);
-    call(&mut s.world, hero, SET_STORE_MAX_BUY_PRICE, &[O(store), I(90)]);
-    assert_eq!(marks(&s.world, store), (200, -20));
+    let sword = s.b.w.backpack(store)[0];
+    s.b.call(hero, SET_STORE_MARK_UP, &[O(store), I(200)]);
+    s.b.call(hero, SET_STORE_MARK_DOWN, &[O(store), I(-20)]);
+    s.b.call(hero, SET_STORE_MAX_BUY_PRICE, &[O(store), I(90)]);
+    assert_eq!(marks(&s.b.w, store), (200, -20));
     assert_eq!(
-        (charges(&s.world, store, sword, 1), pays(&s.world, store, sword, 1)),
+        (charges(&s.b.w, store, sword, 1), pays(&s.b.w, store, sword, 1)),
         (14, -1)
     );
-    assert_eq!(get(&s.world, store).unwrap().max_buy_price(), 90);
+    assert_eq!(get(&s.b.w, store).unwrap().max_buy_price(), 90);
     assert!(
-        !get(&s.world, store).unwrap().will_buy(2, 91),
+        !get(&s.b.w, store).unwrap().will_buy(2, 91),
         "over the new most for a sale"
     );
 }
@@ -98,7 +97,7 @@ fn a_scripts_store_getters_answer_the_money_or_the_most_for_a_sale() {
         left,
     } in cases
     {
-        assert_eq!(call(&mut s.world, hero, command, &args), left, "{case}");
+        assert_eq!(s.b.call(hero, command, &args), left, "{case}");
     }
     assert_eq!(s.gold(), 500, "SetStoreMoney set nothing");
 }
@@ -123,15 +122,15 @@ fn a_scripts_store_command_on_no_store_answers_its_default() {
         left,
     } in cases
     {
-        assert_eq!(call(&mut s.world, hero, command, &args), left, "{case}");
+        assert_eq!(s.b.call(hero, command, &args), left, "{case}");
     }
-    assert_eq!(marks(&s.world, store), (150, 25), "the store's own untouched");
+    assert_eq!(marks(&s.b.w, store), (150, 25), "the store's own untouched");
     assert_eq!(
-        marks(&s.world, hero),
+        marks(&s.b.w, hero),
         (100, 100),
         "what is no store has the percentages of no store"
     );
-    assert!(!open(&mut s.world, hero), "OpenStore on no store");
+    assert!(!open(&mut s.b.w, hero), "OpenStore on no store");
 }
 
 /// When a store is saved, the store shall immediately write its MarkUp, MarkDown, money, MaxBuyPrice and both lists
@@ -142,7 +141,7 @@ fn a_saved_store_keeps_its_four_numbers_and_both_lists() {
         d.money = Some(500);
         d.will_not_buy = vec![30];
     }));
-    get_mut(&mut s.world, s.store).unwrap().set_markup(120);
+    get_mut(&mut s.b.w, s.store).unwrap().set_markup(120);
     let want = StoreFields {
         markup: Some(120),
         markdown: Some(25),
@@ -151,7 +150,7 @@ fn a_saved_store_keeps_its_four_numbers_and_both_lists() {
         will_not_buy: vec![30],
         will_only_buy: Vec::new(),
     };
-    assert_eq!(get(&s.world, s.store).unwrap().fields(), want);
+    assert_eq!(get(&s.b.w, s.store).unwrap().fields(), want);
 }
 
 /// A saved store's load: the template's stock (arrows) with WillNotBuy 30, the save's numbers, rows and stock (a sword).
@@ -177,10 +176,10 @@ fn loaded() -> (Scene, u32, usize) {
         items: &items,
     };
     let mut s = scene(StoreTemplate::default());
-    let module = s.world.module();
-    let store = s.world.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
-    let queued = s.world.pending_events().len();
-    assert!(s.with(|f| load(f, store, Some(&template), Source::Save(&saved))));
+    let module = s.b.w.module();
+    let store = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
+    let queued = s.b.w.pending_events().len();
+    assert!(s.b.with(|f| load(f, store, Some(&template), Source::Save(&saved))));
     (s, store, queued)
 }
 
@@ -190,10 +189,10 @@ fn loaded() -> (Scene, u32, usize) {
 #[test]
 fn a_loaded_store_is_its_templates_terms_then_its_saves() {
     let (s, store, _) = loaded();
-    let fields = get(&s.world, store).unwrap().fields();
+    let fields = get(&s.b.w, store).unwrap().fields();
     assert_eq!((fields.markup, fields.money), (Some(120), Some(500)));
     assert_eq!(fields.will_not_buy, [30, 30], "the template's row, then the save's");
-    assert_eq!(s.world.get(store).unwrap().script, "store_saved");
+    assert_eq!(s.b.w.get(store).unwrap().script, "store_saved");
 }
 
 /// When a saved store is loaded, the store shall immediately hold the save's items alone, unmarked, with no limit on its
@@ -203,18 +202,18 @@ fn a_loaded_store_is_its_templates_terms_then_its_saves() {
 fn a_loaded_stores_stock_is_the_saves_alone() {
     let (s, store, queued) = loaded();
     assert_eq!(s.held(store), [("sword".to_owned(), 1)]);
-    assert_eq!(mark(&s, s.world.backpack(store)[0]), StoreMark::Unmarked);
-    assert_eq!(s.world.max_slots(store), crate::game::items::NO_ITEM_LIMIT);
-    assert_eq!(s.world.pending_events().len(), queued, "no event");
+    assert_eq!(mark(&s, s.b.w.backpack(store)[0]), StoreMark::Unmarked);
+    assert_eq!(s.b.w.max_slots(store), crate::game::items::NO_ITEM_LIMIT);
+    assert_eq!(s.b.w.pending_events().len(), queued, "no event");
 }
 
 /// If a store has no template, then the store shall immediately not be made. [LoadFromAreaStruct 0x007EB7F0]
 #[test]
 fn a_store_without_a_template_is_not_made() {
     let mut s = scene(StoreTemplate::default());
-    let module = s.world.module();
-    let store = s.world.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
-    assert!(!s.with(|f| load(f, store, None, Source::Area(&StoreFields::default()))));
+    let module = s.b.w.module();
+    let store = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
+    assert!(!s.b.with(|f| load(f, store, None, Source::Area(&StoreFields::default()))));
 }
 
 /// When a new store is made, the store shall immediately stock its template's entries in order by the ordinary add, like
@@ -232,15 +231,15 @@ fn a_new_store_is_stocked_from_its_template_in_order() {
         ("sword".to_owned(), 1),
     ];
     assert_eq!(s.held(s.store), held);
-    let stock = s.world.backpack(s.store).to_vec();
+    let stock = s.b.w.backpack(s.store).to_vec();
     let infinite: Vec<bool> = stock.iter().map(|i| s.item_infinite(*i)).collect();
     assert_eq!(infinite, [false, true, false]);
     assert!(
         stock
             .iter()
-            .all(|i| !s.world.get(*i).unwrap().item.as_ref().unwrap().droppable)
+            .all(|i| !s.b.w.get(*i).unwrap().item.as_ref().unwrap().droppable)
     );
-    assert_eq!(s.world.max_slots(s.store), crate::game::items::NO_ITEM_LIMIT);
+    assert_eq!(s.b.w.max_slots(s.store), crate::game::items::NO_ITEM_LIMIT);
     let s = scene(stock_of(&[("arrows", 10, false), ("arrows", 5, false)], |_| {}));
     assert_eq!(s.held(s.store), [("arrows".to_owned(), 15)], "like entries merged");
 }
@@ -251,15 +250,11 @@ fn a_new_store_is_stocked_from_its_template_in_order() {
 fn a_new_store_hears_each_entry_stocked() {
     let template = stock_of(&[("arrows", 10, false), ("arrows", 5, false)], |_| {});
     let mut s = scene(StoreTemplate::default());
-    let module = s.world.module();
-    let store = s.world.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
-    let queued = s.world.pending_events().len();
-    assert!(s.with(|f| load(f, store, Some(&template), Source::Area(&StoreFields::default()))));
-    assert_eq!(
-        s.world.pending_events().len(),
-        queued + 2,
-        "one INVENTORY_ADDED an entry"
-    );
+    let module = s.b.w.module();
+    let store = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
+    let queued = s.b.w.pending_events().len();
+    assert!(s.b.with(|f| load(f, store, Some(&template), Source::Area(&StoreFields::default()))));
+    assert_eq!(s.b.w.pending_events().len(), queued + 2, "one INVENTORY_ADDED an entry");
 }
 
 /// When fields are read over a store, the store shall immediately take each number they have, 0 included, keep each
@@ -291,19 +286,19 @@ fn fields_read_over_a_store_replace_its_numbers_and_append_its_rows() {
     assert_eq!(store.fields(), want);
     let template = stock_of(&[], |_| {});
     let mut s = scene(StoreTemplate::default());
-    let module = s.world.module();
-    let id = s.world.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
+    let module = s.b.w.module();
+    let id = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
     let area = StoreFields {
         markdown: Some(60),
         will_only_buy: vec![27],
         ..Default::default()
     };
-    assert!(s.with(|f| load(f, id, Some(&template), Source::Area(&area))));
+    assert!(s.b.with(|f| load(f, id, Some(&template), Source::Area(&area))));
     assert_eq!(
-        marks(&s.world, id),
+        marks(&s.b.w, id),
         (150, 60),
         "a new store: the area's fields over the template's"
     );
-    let made = get(&s.world, id).unwrap();
+    let made = get(&s.b.w, id).unwrap();
     assert!(made.will_buy(27, 1) && !made.will_buy(2, 1));
 }

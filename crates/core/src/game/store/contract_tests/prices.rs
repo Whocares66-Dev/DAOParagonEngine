@@ -82,18 +82,14 @@ fn the_store_charges_the_truncated_unit_price_times_the_count() {
         assert_eq!(terms(markup, markdown).charges(cost, mark, count), charges, "{case}");
     }
     let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
-    let sword = s.world.backpack(s.store)[0];
+    let sword = s.b.w.backpack(s.store)[0];
     assert_eq!(
-        charges(&s.world, s.store, sword, 3),
+        charges(&s.b.w, s.store, sword, 3),
         3 * SWORD_CHARGED,
         "an item in a store"
     );
-    set_mark(&mut s.world, sword, Sold);
-    assert_eq!(
-        charges(&s.world, s.store, sword, 1),
-        1,
-        "an item in a store, sold to it"
-    );
+    set_mark(&mut s.b.w, sword, Sold);
+    assert_eq!(charges(&s.b.w, s.store, sword, 1), 1, "an item in a store, sold to it");
 }
 
 /// When asked what it pays, the store shall immediately answer trunc(P / 100 x the unit cost) x max(count, 1), P its
@@ -115,11 +111,11 @@ fn the_store_pays_the_truncated_unit_price_times_the_count() {
         assert_eq!(terms(markup, markdown).pays(cost, mark, count), pays, "{case}");
     }
     let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
-    let sword = s.world.backpack(s.store)[0];
-    assert_eq!(pays(&s.world, s.store, sword, 0), 1, "an item in a store, a count of 0");
-    set_mark(&mut s.world, sword, Bought);
+    let sword = s.b.w.backpack(s.store)[0];
+    assert_eq!(pays(&s.b.w, s.store, sword, 0), 1, "an item in a store, a count of 0");
+    set_mark(&mut s.b.w, sword, Bought);
     assert_eq!(
-        pays(&s.world, s.store, sword, 1),
+        pays(&s.b.w, s.store, sword, 1),
         SWORD_CHARGED,
         "an item in a store, bought from it"
     );

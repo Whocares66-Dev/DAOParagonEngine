@@ -5,6 +5,4 @@ mod item_properties;
 #[cfg(test)]
 pub(crate) mod item_props_tests_support;
 mod properties;
-#[cfg(test)]
-pub(crate) mod store_tests_support;
 mod stores;

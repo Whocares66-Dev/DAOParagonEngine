@@ -18,7 +18,7 @@ const OTHER_GROUP: f32 = 5.0;
 /// 0x007631A8..0x007631D3, `RaiseInventoryRemovedEvent` 0x00763240 called from 0x007633D8]
 #[test]
 fn a_placeable_is_told_of_an_item_arriving_and_leaving() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let sword = g.loose("sword");
     g.with(|f| f.add_item(sword, chest));
@@ -31,11 +31,11 @@ fn a_placeable_is_told_of_an_item_arriving_and_leaving() {
 /// One row of a reason an owner is not told: how the world is set before the arrival or the departure.
 struct Silent {
     case: &'static str,
-    set: fn(&mut Game, u32, u32),
+    set: fn(&mut Bench, u32, u32),
 }
 
 impl Silent {
-    const fn new(case: &'static str, set: fn(&mut Game, u32, u32)) -> Self {
+    const fn new(case: &'static str, set: fn(&mut Bench, u32, u32)) -> Self {
         Self { case, set }
     }
 }
@@ -55,14 +55,14 @@ const SILENT: [Silent; 3] = [
 #[test]
 fn an_owner_is_not_told_when_the_flags_the_item_or_the_owner_say_so() {
     for Silent { case, set } in SILENT {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let chest = g.chest();
         let arriving = g.loose("sword");
         set(&mut g, chest, arriving);
         g.with(|f| f.add_item(arriving, chest));
         assert!(held(&g, chest).contains(&arriving), "{case}");
         assert!(raised(&g, ADDED).is_empty(), "{case}");
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let chest = g.chest();
         let leaving = g.create("sword", chest, 1);
         set(&mut g, chest, leaving);
@@ -70,7 +70,7 @@ fn an_owner_is_not_told_when_the_flags_the_item_or_the_owner_say_so() {
         assert!(!held(&g, chest).contains(&leaving), "{case}");
         assert!(raised(&g, REMOVED).is_empty(), "{case}");
     }
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     g.w.set_event_enabled(chest, ADDED, false);
     g.w.set_event_enabled(chest, ADDED, true);
@@ -84,18 +84,18 @@ fn an_owner_is_not_told_when_the_flags_the_item_or_the_owner_say_so() {
 /// `RaiseInventoryRemovedEvent` 0x00763240 at 0x00763376, 0x00763360]
 #[test]
 fn an_owner_hears_at_once_under_the_flag_0x400() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     g.w.get_mut(chest).unwrap().script = "rec".into();
     let robe = g.loose("robe");
     g.with(|f| f.with_flags(DELIVER_NOW, |f| f.add_item(robe, chest)));
-    let at_once = g.take_log();
+    let at_once = g.heard();
     assert_eq!(
         at_once.iter().map(|h| (h.event, h.int0, h.object)).collect::<Vec<_>>(),
         [(ADDED, 1, robe)]
     );
     g.with(|f| f.with_flags(DELIVER_NOW, |f| f.take_item(robe)));
-    let at_once = g.take_log();
+    let at_once = g.heard();
     assert_eq!(
         at_once.iter().map(|h| (h.event, h.int0, h.object)).collect::<Vec<_>>(),
         [(REMOVED, 1, robe)]
@@ -107,12 +107,12 @@ fn an_owner_hears_at_once_under_the_flag_0x400() {
 /// 0, none before. [`RaiseInventoryAddedEvent` 0x00763100 at 0x007631EC: `AddEventDeltaTime(0, 0, ..)`]
 #[test]
 fn a_queued_inventory_event_waits_while_the_world_is_held() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     g.w.get_mut(chest).unwrap().script = "rec".into();
     let sword = g.loose("sword");
     g.with(|f| f.add_item(sword, chest));
-    assert!(g.log.is_empty(), "no script runs in the call");
+    assert!(g.printed().is_empty(), "no script runs in the call");
     g.w.set_held(true);
     let held_log = crate::scripting::events::dispatch(&mut g.w, &mut g.scripts, None).log;
     assert!(held_log.is_empty());
@@ -128,7 +128,7 @@ fn a_queued_inventory_event_waits_while_the_world_is_held() {
 /// its rollout.
 #[test]
 fn the_partys_inventory_events_go_to_the_controlled_creature() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (party, hero) = (g.w.party(), controlled(&g));
     let sword = g.loose("sword");
     g.with(|f| f.add_item(sword, party));
@@ -141,7 +141,7 @@ fn the_partys_inventory_events_go_to_the_controlled_creature() {
 /// INVENTORY_REMOVED. [`CCCreature::OnItemAdded` 0x006A2EE0 at 0x006A2F5B, `OnItemRemoved` 0x006A2FA0]
 #[test]
 fn a_creature_outside_the_party_is_told_nothing() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let stranger = g.stranger();
     let sword = g.create("sword", stranger, 1);
     g.with(|f| f.take_item(sword));
@@ -181,7 +181,7 @@ fn an_arrival_in_the_party_is_told_unless_the_flag_0x2() {
         Under::new("the flag 0x2", NO_EVENTS, NOT_RAISED),
         Under::new("the flag 0x4", NO_ALERT, RAISED),
     ] {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (party, hero) = (g.w.party(), controlled(&g));
         let sword = g.loose("sword");
         assert!(moved(&mut g, sword, party, bits));
@@ -204,7 +204,7 @@ fn an_arrival_in_the_party_raises_the_alert_unless_the_flag_0x2_or_0x4() {
         Under::new("the flag 0x2", NO_EVENTS, NOT_RAISED),
         Under::new("the flag 0x4", NO_ALERT, NOT_RAISED),
     ] {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let party = g.w.party();
         let sword = g.loose("sword");
         g.w.interface.items_alert = false;
@@ -227,7 +227,7 @@ fn an_arrival_in_the_party_marks_the_item_newly_acquired_unless_the_flag_0x40() 
         Under::new("the flag 0x40", NO_NEW_MARK, NOT_MARKED),
         Under::new("the flag 0x2", NO_EVENTS, MARKED),
     ] {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let party = g.w.party();
         let sword = g.loose("sword");
         assert!(moved(&mut g, sword, party, bits));
@@ -239,7 +239,7 @@ fn an_arrival_in_the_party_marks_the_item_newly_acquired_unless_the_flag_0x40() 
 /// whatever the flags. [`CCParty::OnItemAdded` 0x006313A0 at 0x006313D8] Lodged here, the party's at its rollout.
 #[test]
 fn an_add_that_fills_the_partys_pack_marks_it_full() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let party = g.w.party();
     g.w.set_max_slots(party, 2);
     let silent = NO_EVENTS | NO_ALERT | NO_NEW_MARK;
@@ -255,7 +255,7 @@ fn an_add_that_fills_the_partys_pack_marks_it_full() {
 /// 0x0063145A] Lodged here, the party's at its rollout.
 #[test]
 fn an_item_arriving_in_the_party_gives_the_pool_its_ability() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (party, hero) = (g.w.party(), g.w.hero());
     let none = with_ability(&mut g, NO_ITEM_ABILITY);
     assert!(moved(&mut g, none, party, 0));
@@ -275,7 +275,7 @@ fn an_item_arriving_in_the_party_gives_the_pool_its_ability() {
 /// party's at its rollout.
 #[test]
 fn an_item_leaving_the_party_takes_its_ability_from_the_pool() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (party, hero) = (g.w.party(), g.w.hero());
     let none = with_ability(&mut g, NO_ITEM_ABILITY);
     let potion = with_ability(&mut g, ABILITY);
@@ -295,7 +295,7 @@ fn an_item_leaving_the_party_takes_its_ability_from_the_pool() {
 /// 0x00631415] Lodged here, the party's at its rollout.
 #[test]
 fn inventory_added_is_queued_before_ability_acquired() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (party, hero) = (g.w.party(), controlled(&g));
     let potion = with_ability(&mut g, ABILITY);
     assert!(moved(&mut g, potion, party, 0));
@@ -326,28 +326,24 @@ fn an_event_delivered_at_once_runs_before_the_ability_changes() {
             Direction::Arrival => (false, "0"),
             Direction::Departure => (true, "1"),
         };
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (party, hero) = (g.w.party(), controlled(&g));
         let potion = with_ability(&mut g, ABILITY);
         if in_pack {
             assert!(moved(&mut g, potion, party, NO_EVENTS | NO_ALERT | NO_NEW_MARK));
         }
-        g.w.get_mut(hero).unwrap().script = "rec".into();
-        let mut scripts = ability_recorder();
-        let mut f = crate::scripting::delivery::functions(&mut g.w);
-        f.game.scripts = Some(&mut scripts);
+        g.w.get_mut(hero).unwrap().script = "has_ability".into();
+        g.scripts.add("has_ability", has_ability_ops());
         if in_pack {
-            f.with_flags(DELIVER_NOW, |f| f.take_item(potion));
+            g.with_tables(None, |f| f.with_flags(DELIVER_NOW, |f| f.take_item(potion)));
         } else {
-            assert!(f.with_flags(DELIVER_NOW, |f| f.move_into(potion, party)));
+            assert!(g.with_tables(None, |f| f.with_flags(DELIVER_NOW, |f| f.move_into(potion, party))));
         }
-        let seen: Vec<String> = f
-            .game
+        let seen: Vec<String> = g
             .printed()
             .iter()
             .map(|l| l.chars().filter(char::is_ascii_digit).collect())
             .collect();
-        drop(f);
         assert_eq!(seen, [saw], "{case:?}");
         assert_eq!(g.w.get(hero).unwrap().abilities.holds(ABILITY), !in_pack, "{case:?}");
     }
@@ -358,7 +354,7 @@ fn an_event_delivered_at_once_runs_before_the_ability_changes() {
 /// 0x00762354] Lodged here, the party's at its rollout.
 #[test]
 fn an_item_merged_in_the_party_is_told_as_the_stack_it_went_onto() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (party, hero) = (g.w.party(), controlled(&g));
     let stack = loose_stack(&mut g, "arrows", 3);
     assert!(moved(&mut g, stack, party, NO_EVENTS | NO_NEW_MARK));
@@ -396,9 +392,9 @@ fn clearing_newly_acquired_clears_the_items_group_in_its_own_list() {
         Listed::new("the backpack", PLAIN_ITEMS),
         Listed::new("the plot items", PLOT_ITEMS),
     ] {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let party = g.w.party();
-        let make = |g: &mut Game, resref: &str, plot: bool, group: f32| {
+        let make = |g: &mut Bench, resref: &str, plot: bool, group: f32| {
             let item = g.loose(resref);
             g.data(item).plot = plot;
             assert!(moved(g, item, party, 0));
@@ -425,12 +421,12 @@ fn clearing_newly_acquired_clears_the_items_group_in_its_own_list() {
 /// 0x00731BAC, 0x00731BC3, 0x00731C9D]
 #[test]
 fn clearing_newly_acquired_outside_the_lists_clears_the_item_alone() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let party = g.w.party();
     let packed = g.loose("shield");
     assert!(moved(&mut g, packed, party, 0));
     let sword = g.loose("sword");
-    assert!(g.equip(g.w.hero(), sword, MAIN, -1));
+    assert!(g.equip_item(g.w.hero(), sword, MAIN, -1));
     g.data(sword).newly_acquired = true;
     let loose = g.loose("robe");
     g.data(loose).newly_acquired = true;
@@ -446,7 +442,7 @@ fn clearing_newly_acquired_outside_the_lists_clears_the_item_alone() {
 /// another item's note staying. [`CCPlaceable::OnItemRemoved` 0x0074FC60 at 0x0074FC99: `ForgetStoredItem` 0x00636250]
 #[test]
 fn an_item_taken_from_a_placeable_is_forgotten_as_stored() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let follower = g.stranger();
     let (first, second) = (g.create("sword", chest, 1), g.create("shield", chest, 1));
@@ -469,7 +465,7 @@ fn an_item_taken_from_a_placeable_is_forgotten_as_stored() {
 /// 0x0074E710 at 0x0074E81E]
 #[test]
 fn a_placeable_emptied_by_a_removal_loses_its_innate_type_2_effects() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let (first, second) = (g.create("sword", chest, 1), g.create("shield", chest, 1));
     let innate = |id: i32, kind: i32| EffectData {
@@ -483,7 +479,7 @@ fn a_placeable_emptied_by_a_removal_loses_its_innate_type_2_effects() {
         innate(2, TYPE_INTERACTIVE_MARKER + 1),
     ]
     .into();
-    let ids = |g: &Game| -> Vec<i32> {
+    let ids = |g: &Bench| -> Vec<i32> {
         let listed = &g.w.get(chest).unwrap().effects;
         listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect()
     };

@@ -61,7 +61,7 @@ fn a_count_removed_from_a_stack_is_a_part_or_the_whole_item() {
         left,
     } in TAKES
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (chest, item) = chest_of_arrows(&mut g, stack);
         g.data(item).props.infinite = infinite;
         assert_eq!(g.with(|f| f.remove_item(item, n)), count, "{case}");
@@ -72,7 +72,7 @@ fn a_count_removed_from_a_stack_is_a_part_or_the_whole_item() {
             None => assert!(g.gone(item) && held(&g, chest).is_empty(), "{case}"),
         }
     }
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (_, endless) = chest_of_arrows(&mut g, 5);
     g.data(endless).props.infinite = true;
     g.with(|f| f.remove_item(endless, -1));
@@ -84,7 +84,7 @@ fn a_count_removed_from_a_stack_is_a_part_or_the_whole_item() {
 /// 0x00761B01..0x00761B04]
 #[test]
 fn a_removal_tells_the_holder_of_the_item_taken() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, arrows) = chest_of_arrows(&mut g, 10);
     g.with(|f| f.remove_item(arrows, 3));
     let told = queued(&g, REMOVED);
@@ -100,7 +100,7 @@ fn a_removal_tells_the_holder_of_the_item_taken() {
 /// [`ItemLocation::Remove` 0x007619E0 at 0x00761A34]
 #[test]
 fn a_removal_of_no_item_takes_nothing() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, arrows) = chest_of_arrows(&mut g, 10);
     assert_eq!(g.with(|f| f.remove_item(OBJECT_INVALID, -1)), 0);
     assert_eq!(held(&g, chest), [arrows]);
@@ -159,7 +159,7 @@ fn a_split_makes_an_item_of_n_and_takes_n_from_a_finite_stack() {
         left,
     } in SPLITS
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (chest, item) = chest_of_arrows(&mut g, 10);
         g.data(item).props.infinite = infinite;
         let made = g.with(|f| f.split_off(item, n));
@@ -174,7 +174,7 @@ fn a_split_makes_an_item_of_n_and_takes_n_from_a_finite_stack() {
 /// attributes, none held by anyone. [`CCItem::CopyFrom` 0x007589D0 at 0x00758A42..0x00758DDC]
 #[test]
 fn a_copy_takes_the_sources_identity_and_attributes() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let source = g.create("arrows", chest, 7);
     let o = g.w.get_mut(source).unwrap();
@@ -237,7 +237,7 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
 /// ammunition mark or reservations. [`CCItem::CopyFrom` 0x007589D0 at 0x00758A87, 0x00756DA0]
 #[test]
 fn a_copy_has_no_script_variables_runes_or_reservations() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let source = g.loose("sword");
     let rune = g.loose("sword");
     let o = g.w.get_mut(source).unwrap();
@@ -262,7 +262,7 @@ fn a_copy_has_no_script_variables_runes_or_reservations() {
 /// [`CCItem::CopyFrom` 0x007589D0 at 0x00758B19..0x00758B52]
 #[test]
 fn a_copy_takes_only_the_sources_valid_effects() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let source = g.loose("sword");
     g.w.get_mut(source).unwrap().effects = [(1, false), (2, true), (3, false)]
         .map(|(id, invalid)| EffectData {
@@ -281,7 +281,7 @@ fn a_copy_takes_only_the_sources_valid_effects() {
 /// the source's own staying. [`CCItem::CopyFrom` 0x007589D0 at 0x00758EB3..0x00758FA3]
 #[test]
 fn a_copys_properties_have_no_kept_effect_or_visual() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let source = g.loose("sword");
     let d = g.data(source);
     d.props.properties = vec![5, 6];
@@ -302,7 +302,7 @@ fn a_copys_properties_have_no_kept_effect_or_visual() {
 /// `Remove` 0x007619E0]
 #[test]
 fn an_item_taken_from_its_holder_exists_held_by_no_one() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let sword = g.create("sword", chest, 1);
     assert_eq!(g.with(|f| f.take_item(sword)), chest, "the holder is answered");
@@ -316,10 +316,10 @@ fn an_item_taken_from_its_holder_exists_held_by_no_one() {
 /// [`ForScript_RemoveItem` 0x00762100: the equipment's `Remove`]
 #[test]
 fn a_worn_item_taken_leaves_its_slot() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let sword = g.loose("sword");
-    assert!(g.equip(c, sword, MAIN, -1));
+    assert!(g.equip_item(c, sword, MAIN, -1));
     assert_eq!(g.with(|f| f.take_item(sword)), c);
     assert_eq!(g.slot(c, MAIN), None);
     assert!(!g.w.get(c).unwrap().inventory.contains(&sword));
@@ -330,7 +330,7 @@ fn a_worn_item_taken_leaves_its_slot() {
 /// [`ForScript_RemoveItem` 0x00762100 at 0x00762161, 0x007621B6]
 #[test]
 fn taking_an_item_held_by_no_one_does_nothing() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let loose = g.loose("sword");
     assert_eq!(g.with(|f| f.take_item(loose)), OBJECT_INVALID);
     assert_eq!(g.with(|f| f.take_item(OBJECT_INVALID)), OBJECT_INVALID);
@@ -342,7 +342,7 @@ fn taking_an_item_held_by_no_one_does_nothing() {
 /// consume takes one of a stack, the last destroying the item. [`CCItem::EventHandler` 0x00753B10, event 0x10]
 #[test]
 fn a_consumed_item_leaves_its_holder_one_at_a_time() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, potion) = chest_of_arrows(&mut g, 2);
     g.with(|f| f.consume_one(potion));
     assert_eq!(g.stack(potion), 1);
@@ -382,7 +382,7 @@ const REMOVE_ITEM_ARGS: [RemoveItem; 4] = [
 #[test]
 fn remove_item_takes_the_whole_item_or_a_count_off_the_stack() {
     for RemoveItem { case, extra, gone } in REMOVE_ITEM_ARGS {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (chest, arrows) = chest_of_arrows(&mut g, 5);
         let args: Vec<Value> = std::iter::once(O(arrows)).chain(extra.iter().cloned()).collect();
         assert!(g.call(chest, REMOVE_ITEM, &args).is_empty(), "{case}");
@@ -399,7 +399,7 @@ fn remove_item_takes_the_whole_item_or_a_count_off_the_stack() {
 /// 0x0066C4A3, slot 0x198 at 0x0066C4CC]
 #[test]
 fn remove_item_tells_the_holder_before_the_destroy() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, arrows) = chest_of_arrows(&mut g, 5);
     g.call(chest, REMOVE_ITEM, &[O(arrows)]);
     let queued_events = g.w.pending_events();
@@ -421,7 +421,7 @@ fn remove_item_tells_the_holder_before_the_destroy() {
 /// [`ScriptCommand:: REMOVEITEMFROMINVENTORY` 0x0066C400 at 0x0066C4CC, `ForScript_RemoveItem` 0x00762100 at 0x007621B6]
 #[test]
 fn remove_item_destroys_an_item_held_by_no_one() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let loose = g.loose("sword");
     assert!(g.call(c, REMOVE_ITEM, &[O(loose)]).is_empty());
@@ -432,7 +432,7 @@ fn remove_item_destroys_an_item_held_by_no_one() {
 /// it as it was. [`ScriptCommand::REMOVEITEMFROMINVENTORY` 0x0066C400 at 0x0066C487, 0x0066C496]
 #[test]
 fn remove_item_leaves_what_is_no_item_and_made_ammunition() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (chest, arrows) = chest_of_arrows(&mut g, 5);
     for target in [chest, OBJECT_INVALID] {
         assert!(g.call(chest, REMOVE_ITEM, &[O(target), I(2)]).is_empty());
@@ -484,7 +484,7 @@ fn remove_items_by_tag_destroys_up_to_the_count_of_the_exact_tag() {
         destroyed,
     } in BY_TAG
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         let swords: Vec<u32> = (0..3).map(|_| g.create("sword", c, 1)).collect();
         let shield = g.create("shield", c, 1);
@@ -503,7 +503,7 @@ fn remove_items_by_tag_destroys_up_to_the_count_of_the_exact_tag() {
 /// push nothing. [`ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0 at 0x00666189, 0x006661D9]
 #[test]
 fn remove_items_by_tag_on_a_non_possessor_removes_nothing() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let sword = g.create("sword", c, 1);
     let area = g.area;
@@ -518,12 +518,12 @@ fn remove_items_by_tag_on_a_non_possessor_removes_nothing() {
 /// short backpack's match left destroyed by no one is open item N2 (the head's open list), asserted as the exe does it.
 #[test]
 fn remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let main = g.loose("sword");
-    assert!(g.equip(c, main, MAIN, -1));
+    assert!(g.equip_item(c, main, MAIN, -1));
     let off = g.loose("sword");
-    assert!(g.equip(c, off, OFF_HAND, -1));
+    assert!(g.equip_item(c, off, OFF_HAND, -1));
     let packed = g.create("sword", c, 1);
     g.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), s("sword")]);
     assert!(
@@ -575,7 +575,7 @@ fn remove_items_by_tag_walks_the_backpack_then_the_plot_items_and_never_the_mone
         plot_gone,
     } in WALKS
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         let plain = g.create("sword", c, 1);
         let plot = g.loose("sword");
@@ -594,7 +594,7 @@ fn remove_items_by_tag_walks_the_backpack_then_the_plot_items_and_never_the_mone
 #[test]
 fn remove_items_by_tag_takes_a_placeables_and_a_stores_matches_whole() {
     for kind in [ObjectType::Placeable, ObjectType::Store] {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         let holder = g.w.add(kind, "h", "h", g.area, Vec3::ZERO);
         let (a, b) = (g.create("sword", holder, 1), g.create("sword", holder, 1));
@@ -613,7 +613,7 @@ fn remove_items_by_tag_takes_a_placeables_and_a_stores_matches_whole() {
 /// 0x007621E0 at 0x00762220, `CCItem::ForScript_DestroyObject` 0x00752C90]
 #[test]
 fn remove_items_by_tag_destroys_each_match_by_an_event_due_now() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let chest = g.chest();
     let sword = g.create("sword", chest, 1);
@@ -631,7 +631,7 @@ fn remove_items_by_tag_destroys_each_match_by_an_event_due_now() {
 /// 0x00752C90 at 0x00752CA7]
 #[test]
 fn an_item_not_destroyable_is_taken_out_and_kept() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let chest = g.chest();
     let sword = g.create("sword", chest, 1);
     g.w.get_mut(sword).unwrap().state.insert("destroyable", 0);
@@ -669,14 +669,14 @@ fn a_dropped_item_is_deleted_wherever_it_is() {
         Held::new("worn", Some(MAIN), NOT_PACKED),
         Held::new("held by no one", None, NOT_PACKED),
     ] {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let hero = g.w.hero();
         let sword = g.loose("sword");
         if packed {
             assert!(g.with(|f| f.add_item(sword, hero)), "{case}");
         }
         if let Some(slot) = slot {
-            assert!(g.equip(hero, sword, slot, -1), "{case}");
+            assert!(g.equip_item(hero, sword, slot, -1), "{case}");
         }
         assert!(g.with(|f| drop_item_gui(f, hero, sword)).done, "{case}");
         assert!(g.w.get(sword).is_none(), "{case}");
@@ -685,7 +685,7 @@ fn a_dropped_item_is_deleted_wherever_it_is() {
             "{case}"
         );
     }
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let hero = g.w.hero();
     let sword = g.create("sword", hero, 1);
     assert!(
@@ -699,7 +699,7 @@ fn a_dropped_item_is_deleted_wherever_it_is() {
 /// call, none left queued. [`CCCreature::HandleMessage_DropItemMessage` 0x006A72E0 at 0x006A7338: the flag 0x400]
 #[test]
 fn a_drops_removal_is_told_to_the_holder_at_once() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let hero = g.w.hero();
     let (plain, dropped) = (g.create("sword", hero, 1), g.create("sword", hero, 1));
     g.with(|f| f.take_item(plain));
@@ -715,11 +715,11 @@ fn a_drops_removal_is_told_to_the_holder_at_once() {
 /// One row of a holder of an inventory: a creature outside the party, and the party.
 struct Owner {
     case: &'static str,
-    of: fn(&mut Game) -> u32,
+    of: fn(&mut Bench) -> u32,
 }
 
 impl Owner {
-    const fn new(case: &'static str, of: fn(&mut Game) -> u32) -> Self {
+    const fn new(case: &'static str, of: fn(&mut Bench) -> u32) -> Self {
         Self { case, of }
     }
 }
@@ -735,7 +735,7 @@ const OWNERS: [Owner; 2] = [
 #[test]
 fn remove_items_by_tag_asks_the_plot_items_for_the_whole_count_when_the_backpack_is_short() {
     for Owner { case, of } in OWNERS {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let holder = of(&mut g);
         let party = holder == g.w.party();
         let plain = put(&mut g, "sword", 1, holder);

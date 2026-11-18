@@ -27,18 +27,18 @@ const LEFT_SWING: bool = true;
 
 /// An attacker with a sword in its main hand and a struck creature in a robe on its chest, both with the on-hit property,
 /// the setup's events drained: the attacker, the struck creature, the sword and the robe.
-fn blow_scene(g: &mut Game) -> (u32, u32, u32, u32) {
+fn blow_scene(g: &mut Bench) -> (u32, u32, u32, u32) {
     let (c, d) = (g.stranger(), g.stranger());
     let sword = given_on_hit(g, c, "sword", SWORD_POWER);
-    assert!(g.equip(c, sword, MAIN, -1));
+    assert!(g.equip_item(c, sword, MAIN, -1));
     let robe = g.create("wise_robe", d, 1);
-    assert!(g.equip(d, robe, CHEST, -1));
+    assert!(g.equip_item(d, robe, CHEST, -1));
     g.w.take_due_events_for_test();
     (c, d, sword, robe)
 }
 
 /// An item of `resref` made in `holder`'s pack with the on-hit property at `power`.
-fn given_on_hit(g: &mut Game, holder: u32, resref: &str, power: i32) -> u32 {
+fn given_on_hit(g: &mut Bench, holder: u32, resref: &str, power: i32) -> u32 {
     let item = g.create(resref, holder, 1);
     g.call(holder, ADD_ITEM_PROPERTY, &[O(item), I(ON_HIT_PROPERTY), I(power)]);
     item
@@ -59,7 +59,7 @@ fn one_blow(result: i32, target: u32, left: bool) -> Swing {
 
 /// The blow struck as `RaiseAttackImpact` raises it (ATTACK_IMPACT, then the on-hit events of a swing or a shot), and what
 /// it queued: the object each event is for and the event.
-fn struck(g: &mut Game, c: u32, d: u32, blow: &Swing, ranged: bool) -> Vec<(u32, EventData)> {
+fn struck(g: &mut Bench, c: u32, d: u32, blow: &Swing, ranged: bool) -> Vec<(u32, EventData)> {
     g.with(|f| {
         crate::game::combat::attack::swing::attack_impact(f.game.world, c, d, blow);
         landed_blow(f, c, d, blow, ranged);
@@ -203,7 +203,7 @@ fn the_weapon_is_the_bite_slots_item_else_the_hand_of_the_swings_side() {
         }
         let dagger_item = given_on_hit(&mut g, c, "sword", DAGGER_POWER);
         if dagger {
-            assert!(g.equip(c, dagger_item, OFF_HAND, -1));
+            assert!(g.equip_item(c, dagger_item, OFF_HAND, -1));
         }
         g.w.take_due_events_for_test();
         let events = struck(&mut g, c, d, &one_blow(HIT, d, left), false);

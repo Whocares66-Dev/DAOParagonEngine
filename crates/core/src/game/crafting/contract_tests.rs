@@ -5,6 +5,7 @@
 //! holds and what the module's script hears.
 
 use super::*;
+use crate::game::items::contract_tests::Bench;
 use crate::game::items::{ItemData, ItemTemplate};
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
@@ -106,55 +107,54 @@ impl Data for NoTrigger {
 }
 
 /// An item of `resref` with the stack given put in the party's backpack.
-fn give(f: &mut Functions<'_>, resref: &str, stack: i32) -> u32 {
-    let item = f.make_item(resref).unwrap();
-    crate::game::items::inventory::item_mut(f.game.world, item)
-        .unwrap()
-        .stack = stack;
-    let party = f.game.world.party();
-    f.put_in(party, item);
-    item
+fn give<T: Data>(b: &mut Bench<T>, resref: &str, stack: i32) -> u32 {
+    b.with(|f| {
+        let item = f.make_item(resref).unwrap();
+        crate::game::items::inventory::item_mut(f.game.world, item)
+            .unwrap()
+            .stack = stack;
+        let party = f.game.world.party();
+        f.put_in(party, item);
+        item
+    })
 }
 
-/// A world with a hero in an area and the party's learnt recipes given.
-fn learnt(recipes: Vec<i32>) -> (World, u32) {
+/// A hero in an area and the party's learnt recipes given, on a bench of `tables`.
+fn learnt<T: Data>(recipes: Vec<i32>, tables: T) -> (Bench<T>, u32) {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
     *world.party_recipes_mut() = recipes;
-    (world, hero)
+    (Bench::over(world, area, tables), hero)
 }
 
 /// What recipe 1 needs put in the backpack: 1 elfroot, 2 flasks, a trigger.
-fn stock(f: &mut Functions<'_>) {
-    give(f, "elfroot", 1);
-    give(f, "flask", 2);
-    give(f, "trigger", 1);
+fn stock<T: Data>(b: &mut Bench<T>) {
+    give(b, "elfroot", 1);
+    give(b, "flask", 2);
+    give(b, "trigger", 1);
 }
 
 /// The counts of the fixture's four tags in the backpack: elfroot, flask, trigger, poultice.
-fn counts(f: &Functions<'_>) -> [i32; 4] {
-    ["elfroot", "flask", "trigger", "poultice"].map(|t| f.backpack_count(t))
+fn counts<T: Data>(b: &mut Bench<T>) -> [i32; 4] {
+    b.with(|f| ["elfroot", "flask", "trigger", "poultice"].map(|t| f.backpack_count(t)))
+}
+
+/// The screen's Create for `recipe` and `character`: whether anything was made.
+fn craft<T: Data>(b: &mut Bench<T>, recipe: i32, character: u32) -> bool {
+    b.with(|f| craft_item(f, recipe, character))
 }
 
 /// The module's script in the Create tests.
 const MODULE_SCRIPT: &str = "module_core";
 
-struct ModuleScripts(std::sync::Arc<crate::scripting::machine::Script>);
-
-impl crate::scripting::events::Scripts for ModuleScripts {
-    fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
-        (name == MODULE_SCRIPT).then(|| self.0.clone())
-    }
-}
-
 /// The module's script: prints its event's type, creator, target and object 0, one line each.
-fn module_script() -> ModuleScripts {
+fn module_script_ops() -> Vec<crate::scripting::machine::Op> {
     use crate::scripting::commands::names::{
         GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_OBJECT, GET_EVENT_TARGET, GET_EVENT_TYPE, INT_TO_STRING,
         OBJECT_TO_STRING, PRINT_STRING,
     };
-    use crate::scripting::machine::{Op, Script};
+    use crate::scripting::machine::Op;
     use crate::scripting::value::Value;
     let int = |i| Op::Const(Value::Int(i));
     let action = |command, args| Op::Action { command, args };
@@ -181,9 +181,8 @@ fn module_script() -> ModuleScripts {
         action(GET_EVENT_OBJECT, 2),
         action(OBJECT_TO_STRING, 1),
         action(PRINT_STRING, 2),
-        Op::Retn,
     ]);
-    ModuleScripts(std::sync::Arc::new(Script::assemble(MODULE_SCRIPT, ops)))
+    ops
 }
 
 /// What the module's script printed: (type, creator, target, object 0) for each event it heard.
@@ -245,31 +244,25 @@ fn a_craft_takes_each_ingredients_count_from_the_first_items_of_its_tag() {
         after,
     } in CASES
     {
-        let (mut world, hero) = learnt(vec![1]);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(if no_trigger { &NoTrigger } else { &Tables });
-        give(&mut f, "elfroot", 1);
-        let made: Vec<u32> = pack.iter().map(|(r, n)| give(&mut f, r, *n)).collect();
-        assert!(craft_item(&mut f, 1, hero), "{case}");
-        assert_eq!(counts(&f), after, "{case}");
+        let (mut b, hero) = learnt(vec![1], Tables);
+        give(&mut b, "elfroot", 1);
+        let made: Vec<u32> = pack.iter().map(|(r, n)| give(&mut b, r, *n)).collect();
+        let tables: &dyn Data = if no_trigger { &NoTrigger } else { &Tables };
+        assert!(b.with_tables(Some(tables), |f| craft_item(f, 1, hero)), "{case}");
+        assert_eq!(counts(&mut b), after, "{case}");
         if pack == ONE_THEN_FIVE {
-            assert!(
-                f.game.world.get(made[0]).is_none(),
-                "{case}: the first stack is taken whole"
-            );
+            assert!(b.w.get(made[0]).is_none(), "{case}: the first stack is taken whole");
             assert_eq!(
-                crate::game::items::inventory::item(f.game.world, made[1]).map(|d| d.stack),
+                crate::game::items::inventory::item(&b.w, made[1]).map(|d| d.stack),
                 Some(4),
                 "{case}"
             );
         }
     }
-    let (mut world, hero) = learnt(vec![1]);
-    let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&NoTrigger);
-    give(&mut f, "elfroot", 1);
-    give(&mut f, "flask", 2);
-    assert!(craft_item(&mut f, 1, hero), "a count of 0 is not asked for");
+    let (mut b, hero) = learnt(vec![1], NoTrigger);
+    give(&mut b, "elfroot", 1);
+    give(&mut b, "flask", 2);
+    assert!(craft(&mut b, 1, hero), "a count of 0 is not asked for");
 }
 
 /// When a craft takes its ingredients, the inventory shall immediately add one item of the recipe's product to the
@@ -281,13 +274,11 @@ fn a_craft_adds_its_product_to_the_backpack() {
         ("the only recipe learnt", vec![1]),
         ("learnt after others", vec![5, 9, 1]),
     ] {
-        let (mut world, hero) = learnt(known);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Tables);
-        stock(&mut f);
-        assert_eq!(counts(&f)[3], 0, "{case}");
-        assert!(craft_item(&mut f, 1, hero), "{case}");
-        assert_eq!(counts(&f), [0, 0, 0, 1], "{case}");
+        let (mut b, hero) = learnt(known, Tables);
+        stock(&mut b);
+        assert_eq!(counts(&mut b)[3], 0, "{case}");
+        assert!(craft(&mut b, 1, hero), "{case}");
+        assert_eq!(counts(&mut b), [0, 0, 0, 1], "{case}");
     }
 }
 
@@ -325,15 +316,13 @@ fn a_craft_that_cannot_be_made_changes_nothing() {
         pack,
     } in cases
     {
-        let (mut world, hero) = learnt(known);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Tables);
+        let (mut b, hero) = learnt(known, Tables);
         for (r, n) in pack {
-            give(&mut f, r, *n);
+            give(&mut b, r, *n);
         }
-        let before = counts(&f);
-        assert!(!craft_item(&mut f, recipe, hero), "{case}");
-        assert_eq!(counts(&f), before, "{case}");
+        let before = counts(&mut b);
+        assert!(!craft(&mut b, recipe, hero), "{case}");
+        assert_eq!(counts(&mut b), before, "{case}");
     }
 }
 
@@ -341,8 +330,9 @@ fn a_craft_that_cannot_be_made_changes_nothing() {
 /// item. [CraftRecipe: LEA ECX, [EDI + 0x8] at 0x0073FF6C; the tag compared at 0x007615F0]
 #[test]
 fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
-    let (mut w, _) = crate::test_support::world();
-    let party = w.party();
+    let (w, area) = crate::test_support::world();
+    let mut b = Bench::over(w, area, Tables);
+    let party = b.w.party();
     // (tag, stack, plot)
     struct Row<T0, T1, T2> {
         tag: T0,
@@ -357,7 +347,7 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
         row("elfroot", 1, false),
     ];
     for Row { tag, stack, plot } in cases {
-        let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
+        let i = b.w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             base_item: 1,
             stack,
@@ -365,11 +355,11 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
         });
         data.plot = plot;
         data.owner = party;
-        w.get_mut(i).unwrap().item = Some(data);
-        w.get_mut(party).unwrap().inventory.push(i);
+        b.w.get_mut(i).unwrap().item = Some(data);
+        b.w.get_mut(party).unwrap().inventory.push(i);
     }
-    let f = crate::scripting::delivery::functions(&mut w);
-    assert_eq!((f.backpack_count("elfroot"), f.backpack_count("ELFROOT")), (2, 0));
+    let counted = b.with_tables(None, |f| (f.backpack_count("elfroot"), f.backpack_count("ELFROOT")));
+    assert_eq!(counted, (2, 0));
 }
 
 /// When the Create message is handled, the crafting screen shall immediately deliver CRAFT_ITEM (102) to the module,
@@ -406,26 +396,23 @@ fn the_create_message_delivers_craft_item_to_the_module() {
         by_hero,
     } in cases
     {
-        let (mut world, hero) = learnt(vec![1]);
-        let area = world.get(hero).unwrap().area;
-        let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
-        let module = world.module();
-        world.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
-        let mut scripts = module_script();
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Tables);
+        let (mut b, hero) = learnt(vec![1], Tables);
+        let area = b.area;
+        let other = b.w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
+        let module = b.w.module();
         if stocked {
-            stock(&mut f);
+            stock(&mut b);
         }
-        f.game.scripts = Some(&mut scripts);
+        b.w.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
+        b.scripts.add(MODULE_SCRIPT, module_script_ops());
         let character = if by_hero { hero } else { other };
-        assert_eq!(craft_item(&mut f, recipe, character), made, "{case}");
-        assert_eq!(heard(f.game.printed()), [craft_event(module, character)], "{case}");
+        assert_eq!(craft(&mut b, recipe, character), made, "{case}");
+        assert_eq!(heard(&b.printed()), [craft_event(module, character)], "{case}");
         let left: Vec<i32> = recipe_row(&Tables, 1)
             .unwrap()
             .ingredients
             .iter()
-            .map(|(tag, _)| f.backpack_count(tag))
+            .map(|(tag, _)| b.with(|f| f.backpack_count(tag)))
             .collect();
         let want = if made || !stocked { vec![0, 0, 0] } else { vec![1, 2, 1] };
         assert_eq!(
@@ -439,17 +426,15 @@ fn the_create_message_delivers_craft_item_to_the_module() {
 /// [HandleMessage_CraftItemMessage 0x0072646A]
 #[test]
 fn the_create_message_without_the_party_does_nothing() {
-    let (mut world, hero) = learnt(vec![1]);
-    let module = world.module();
-    world.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
-    let party = world.party();
-    world.destroy(party);
-    let mut scripts = module_script();
-    let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&Tables);
-    f.game.scripts = Some(&mut scripts);
-    assert!(!craft_item(&mut f, 1, hero));
-    assert!(heard(f.game.printed()).is_empty(), "{:?}", f.game.take_printed());
+    let (mut b, hero) = learnt(vec![1], Tables);
+    let module = b.w.module();
+    b.w.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
+    b.scripts.add(MODULE_SCRIPT, module_script_ops());
+    let party = b.w.party();
+    b.w.destroy(party);
+    assert!(!craft(&mut b, 1, hero));
+    let printed = b.printed();
+    assert!(heard(&printed).is_empty(), "{printed:?}");
 }
 
 /// When a recipe item that is no plot item arrives in the party's inventory, the inventory shall immediately hold its
@@ -457,15 +442,13 @@ fn the_create_message_without_the_party_does_nothing() {
 /// 0x007408B0]
 #[test]
 fn a_recipe_item_is_learnt_once_and_leaves_no_item() {
-    let (mut world, _) = learnt(Vec::new());
-    let party = world.party();
-    let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&Tables);
-    let queued = f.game.world.pending_events().len();
-    let held = f.game.world.backpack(party).len();
-    f.create_items("recipe", party, 1, "", true);
-    f.create_items("recipe", party, 1, "", true);
-    assert_eq!(f.game.world.party_recipes(), [1]);
-    assert_eq!(f.game.world.backpack(party).len(), held);
-    assert_eq!(f.game.world.pending_events().len(), queued);
+    let (mut b, _) = learnt(Vec::new(), Tables);
+    let party = b.w.party();
+    let queued = b.w.pending_events().len();
+    let held = b.w.backpack(party).len();
+    b.with(|f| f.create_items("recipe", party, 1, "", true));
+    b.with(|f| f.create_items("recipe", party, 1, "", true));
+    assert_eq!(b.w.party_recipes(), [1]);
+    assert_eq!(b.w.backpack(party).len(), held);
+    assert_eq!(b.w.pending_events().len(), queued);
 }

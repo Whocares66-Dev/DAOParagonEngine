@@ -32,7 +32,7 @@ const ASKED: [Asked; 4] = [
 /// `Backpack::CountByTag` 0x007615F0 at 0x00761657, 0x00761671, 0x0076167A]
 #[test]
 fn count_items_by_tag_counts_a_stack_by_its_size_and_a_lone_item_as_one() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let caller = g.stranger();
     for (kind, holder) in holders(&mut g) {
         put(&mut g, "arrows", 10, holder);
@@ -48,7 +48,7 @@ fn count_items_by_tag_counts_a_stack_by_its_size_and_a_lone_item_as_one() {
 /// one int. [`ScriptCommand::COUNTITEMSBYTAG` 0x00666210 at 0x00666267, 0x006662A0, 0x006662B9]
 #[test]
 fn count_items_by_tag_on_a_non_possessor_answers_0() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let sword = g.create("sword", c, 1);
     let area = g.area;
@@ -63,7 +63,7 @@ fn count_items_by_tag_on_a_non_possessor_answers_0() {
 /// 0x0073F714, 0x0073F739]
 #[test]
 fn count_items_by_tag_leaves_out_the_money_and_counts_plot_items() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let caller = g.stranger();
     for holder in [caller, g.w.party()] {
         let copper = put(&mut g, "sword", 50, holder);
@@ -81,7 +81,7 @@ fn count_items_by_tag_leaves_out_the_money_and_counts_plot_items() {
 /// the money out]
 #[test]
 fn count_items_by_tag_counts_a_placeables_and_a_stores_copper() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let caller = g.stranger();
     let chest = g.chest();
     let shop = g.w.add(ObjectType::Store, "shop", "shop", g.area, Vec3::ZERO);
@@ -97,16 +97,16 @@ fn count_items_by_tag_counts_a_placeables_and_a_stores_copper() {
 /// 0x00761640; `EquipmentItemIteratorImpl` 0x00797510 at 0x00797561]
 #[test]
 fn get_item_possessed_by_answers_in_the_order_of_the_inventorys_lists() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let packed = g.create("sword", c, 1);
     let plot = g.loose("sword");
     g.data(plot).plot = true;
     assert!(moved(&mut g, plot, c, NO_CAN_ADD));
     let worn = g.loose("sword");
-    assert!(g.equip(c, worn, MAIN, -1));
+    assert!(g.equip_item(c, worn, MAIN, -1));
     let stored = g.loose("sword");
-    assert!(g.equip(c, stored, MAIN, 1));
+    assert!(g.equip_item(c, stored, MAIN, 1));
     for expected in [packed, plot, worn, stored] {
         assert_eq!(g.call(c, GET_ITEM_POSSESSED_BY, &[O(c), s("sword")]), [O(expected)]);
         g.with(|f| f.take_item(expected));
@@ -121,7 +121,7 @@ fn get_item_possessed_by_answers_in_the_order_of_the_inventorys_lists() {
 /// and for what holds no items. [`ItemPossessor::GetItemByTag` 0x00761640; `GetItemPossessorById` 0x005D5C20]
 #[test]
 fn get_item_possessed_by_answers_no_item_for_another_case_or_a_non_possessor() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     g.create("sword", c, 1);
     let area = g.area;
@@ -170,7 +170,7 @@ const LISTINGS: [Listing; 3] = [
 /// `Inventory::CreateIterator` 0x00740530]
 #[test]
 fn get_items_in_inventory_filters_by_exact_tag_plot_and_never_lists_copper() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let robe = g.create("robe", c, 1);
     g.w.get_mut(robe).unwrap().tag = "Bag".into();
@@ -199,7 +199,7 @@ fn get_items_in_inventory_filters_by_exact_tag_plot_and_never_lists_copper() {
 /// 0x00672410]
 #[test]
 fn get_items_in_inventory_lists_a_placeables_items_by_tag_alone() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let chest = g.chest();
     let robe = g.create("robe", chest, 1);
@@ -251,7 +251,7 @@ const SIZES: [Size; 7] = [
 #[test]
 fn set_max_inventory_size_clamps_to_1_through_125() {
     for Size { case, asked, size } in SIZES {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, hero) = (g.stranger(), g.w.hero());
         g.call(c, SET_MAX_INVENTORY_SIZE, &[I(asked), O(c)]);
         assert_eq!(g.call(c, GET_MAX_INVENTORY_SIZE, &[O(c)]), [I(size)], "{case}");
@@ -264,7 +264,7 @@ fn set_max_inventory_size_clamps_to_1_through_125() {
 /// 0x0066C309: +0xBF0 is the party's Inventory]
 #[test]
 fn a_pool_members_backpack_size_is_the_partys() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (hero, follower) = (g.w.hero(), g.stranger());
     g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(1)]);
     g.call(hero, SET_MAX_INVENTORY_SIZE, &[I(40), O(hero)]);
@@ -279,7 +279,7 @@ fn a_pool_members_backpack_size_is_the_partys() {
 /// 0x0066C3BF; `GetControlledCreatureId` 0x005D5CA0 at 0x005D5CAE]
 #[test]
 fn object_invalid_is_the_controlled_creature_or_none() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (hero, c) = (g.w.hero(), g.stranger());
     g.w.party_state.selection.put(&[c]);
     g.call(hero, SET_MAX_INVENTORY_SIZE, &[I(30), O(OBJECT_INVALID)]);
@@ -300,7 +300,7 @@ fn object_invalid_is_the_controlled_creature_or_none() {
 /// `SETMAXINVENTORYSIZE` 0x0066C340 at 0x0066C3BF]
 #[test]
 fn the_backpack_size_of_what_is_no_creature_is_minus_1_and_not_set() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let chest = g.chest();
     let sword = g.create("sword", c, 1);
@@ -317,7 +317,7 @@ fn the_backpack_size_of_what_is_no_creature_is_minus_1_and_not_set() {
 /// held, the size reading as set. [`ListItemLocation::SetMaxInventorySize` 0x007CA4F0: the attribute alone is stored]
 #[test]
 fn a_size_below_the_count_drops_nothing() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let (sword, arrows) = (g.create("sword", c, 1), g.create("arrows", c, 5));
     g.call(c, SET_MAX_INVENTORY_SIZE, &[I(1), O(c)]);
@@ -330,7 +330,7 @@ fn a_size_below_the_count_drops_nothing() {
 /// 0x00665EF0 at 0x00665FCF, `ForScript_MoveItem` 0x007633F0 at 0x00763417]
 #[test]
 fn move_item_moves_the_item_from_whoever_holds_it_ignoring_the_targets_room() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (from, to, bystander) = (g.chest(), g.chest(), g.chest());
     g.w.set_max_slots(to, 0);
     let sword = g.create("sword", from, 1);
@@ -343,7 +343,7 @@ fn move_item_moves_the_item_from_whoever_holds_it_ignoring_the_targets_room() {
 /// commands shall immediately move nothing. [`ScriptCommand::MOVEITEM` 0x00665EF0 at 0x00665FB6, 0x00665FBA, 0x00665FBE]
 #[test]
 fn move_item_moves_nothing_for_a_non_possessor_or_a_non_item() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (from, to) = (g.chest(), g.chest());
     let sword = g.create("sword", from, 1);
     let area = g.area;
@@ -362,11 +362,11 @@ fn move_item_moves_nothing_for_a_non_possessor_or_a_non_item() {
 /// `ForScript_MoveAllItems` 0x00763570 at 0x007635CC]
 #[test]
 fn move_all_items_moves_the_backpack_and_leaves_what_is_worn() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let chest = g.chest();
     let worn = g.loose("sword");
-    assert!(g.equip(c, worn, MAIN, -1));
+    assert!(g.equip_item(c, worn, MAIN, -1));
     let carried = g.create("shield", c, 1);
     assert!(g.call(c, MOVE_ALL_ITEMS, &[O(c), O(chest)]).is_empty());
     assert_eq!(held(&g, chest), [carried]);
@@ -377,7 +377,7 @@ fn move_all_items_moves_the_backpack_and_leaves_what_is_worn() {
 /// nothing, the source keeping its items. [`ScriptCommand::MOVEALLITEMS` 0x00666020 at 0x0066608A, 0x0066608E]
 #[test]
 fn move_all_items_moves_nothing_for_a_non_possessor() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (from, to) = (g.chest(), g.chest());
     let sword = g.create("sword", from, 1);
     let area = g.area;
@@ -394,7 +394,7 @@ fn move_all_items_moves_nothing_for_a_non_possessor() {
 /// `MoveItemList` 0x00762D60; `Inventory::CreateIterator` 0x00740530 at 0x00740566, 0x00740582]
 #[test]
 fn move_all_items_moves_what_fits_backpack_first_and_keeps_the_rest() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let plot = g.create("sword", c, 1);
     g.data(plot).plot = true;
@@ -411,7 +411,7 @@ fn move_all_items_moves_what_fits_backpack_first_and_keeps_the_rest() {
 /// `Inventory::CreateIterator` 0x00740530]
 #[test]
 fn move_all_items_leaves_an_inventorys_copper_and_moves_a_placeables() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     for (kind, from) in holders(&mut g).into_iter().take(3) {
         let plain = put(&mut g, "sword", 1, from);
         let copper = put(&mut g, "copper", 50, from);
@@ -461,7 +461,7 @@ fn create_item_on_object_makes_count_items_in_full_stacks() {
         stacks,
     } in MAKES
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let c = g.stranger();
         g.call(
             c,
@@ -479,7 +479,7 @@ fn create_item_on_object_makes_count_items_in_full_stacks() {
 /// [`ScriptCommand::CREATEITEMONOBJECT` 0x00673630]
 #[test]
 fn create_item_on_object_sets_every_items_droppable_flag_and_answers_one() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let made = g.call(c, CREATE_ITEM_ON_OBJECT, &[r("sword"), O(c), I(3), s("x"), I(0), I(0)]);
     let items = g.w.backpack(c).to_vec();
@@ -495,7 +495,7 @@ fn create_item_on_object_sets_every_items_droppable_flag_and_answers_one() {
 /// answer no object. [`ScriptBackend::ForScript_MoveItemList` 0x007634B0 at 0x00763519]
 #[test]
 fn create_item_on_object_makes_nothing_on_a_non_possessor() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     let area = g.area;
     let made = g.call(
@@ -512,7 +512,7 @@ fn create_item_on_object_makes_nothing_on_a_non_possessor() {
 /// 0x00673630: the flag 0x10; `SetObjectInteractive` 0x0069BA70 at 0x00673896]
 #[test]
 fn create_item_on_object_ignores_a_full_backpack_and_makes_a_placeable_interactive() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let c = g.stranger();
     g.w.set_max_slots(c, 1);
     g.create("sword", c, 1);
@@ -579,7 +579,7 @@ fn items_made_for_the_party_raise_the_alert_unless_suppressed_or_loading() {
         alert,
     } in MADE
     {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let hero = g.w.hero();
         let to = match on {
             Maker::Member => hero,
@@ -603,7 +603,7 @@ fn items_made_for_the_party_raise_the_alert_unless_suppressed_or_loading() {
 /// here, the party's at its rollout.
 #[test]
 fn a_creature_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (hero, follower, party) = (g.w.hero(), g.stranger(), g.w.party());
     let mine = g.create("robe", hero, 1);
     let spare = g.create("shield", follower, 1);
@@ -625,7 +625,7 @@ fn a_creature_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
 /// its rollout.
 #[test]
 fn a_creature_leaving_the_pool_leaves_everything_with_the_party() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (hero, follower) = (g.w.hero(), g.stranger());
     let mine = g.create("robe", hero, 1);
     g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(2)]);
@@ -640,7 +640,7 @@ fn a_creature_leaving_the_pool_leaves_everything_with_the_party() {
 /// 0x006A8C10: the old Inventory deleted at 0x006A8CCF] Lodged here, the party's at its rollout.
 #[test]
 fn a_pool_join_merges_stacks_keeps_the_limit_and_raises_no_event() {
-    let mut g = Game::new();
+    let mut g = Bench::new();
     let (hero, follower, party) = (g.w.hero(), g.stranger(), g.w.party());
     let quiver = g.create("arrows", hero, 5);
     let theirs = g.create("arrows", follower, 3);
@@ -658,11 +658,11 @@ fn a_pool_join_merges_stacks_keeps_the_limit_and_raises_no_event() {
 /// One row of an operation that sets a global item flag around its work.
 struct Flagged {
     case: &'static str,
-    run: fn(&mut Game, u32, u32),
+    run: fn(&mut Bench, u32, u32),
 }
 
 impl Flagged {
-    const fn new(case: &'static str, run: fn(&mut Game, u32, u32)) -> Self {
+    const fn new(case: &'static str, run: fn(&mut Bench, u32, u32)) -> Self {
         Self { case, run }
     }
 }
@@ -693,7 +693,7 @@ const FLAGGED: [Flagged; 5] = [
 #[test]
 fn an_inventory_command_puts_the_item_flags_back() {
     for Flagged { case, run } in FLAGGED {
-        let mut g = Game::new();
+        let mut g = Bench::new();
         let (c, chest) = (g.stranger(), g.chest());
         g.w.inventory_flags = NO_ALERT;
         run(&mut g, c, chest);
