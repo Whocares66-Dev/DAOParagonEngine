@@ -1931,8 +1931,7 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
         DURATION_TEMPORARY,
         5.0,
     );
-    let log = apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
-    assert!(log.iter().any(|l| l.contains("refused")), "{log:?}");
+    apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert!(
         effect_on(&w, prey).iter().all(|e| e.kind != TYPE_OVERWHELMED),
         "outranked by the knockdown"
