@@ -8,8 +8,8 @@
 //! `GetAttackImpactDamageEffect` (695) and applies it. The host walks, turns and plays the swing
 //! ([`attack_pending`] and [`attack_impact`] are its calls); the records are kept here.
 
+pub mod attack_record;
 pub mod combat_anim_table;
-pub mod combat_data;
 #[cfg(test)]
 mod contract_tests;
 pub mod deathblow_start;

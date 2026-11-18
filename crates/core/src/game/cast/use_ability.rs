@@ -1163,10 +1163,11 @@ impl Casting {
         aim_length: f32,
     ) -> (Answer, Option<Launched>) {
         let now = host.now();
-        let attack = f.world.get(object).map(|o| &o.creature.attack);
-        let wait = attack.and_then(|a| a.aim_loop).unwrap_or(0.0).max(0.0);
+        let combat = f.world.get(object).map(|o| &o.creature.combat);
+        let wait = crate::ai::movement::ms_seconds(combat.map_or(0, |c| c.aim_loop_ms()).max(0));
         // The Aim step's float 3 (0x007A4E7C..0x007A4EA6) from the combat data's attack time, +0x64.
-        let (aim_seconds, aim_speed) = crate::game::swing::aim_step(aim_length, attack.and_then(|a| a.duration));
+        let (aim_seconds, aim_speed) =
+            crate::game::swing::aim_step(aim_length, combat.map_or(0, |c| c.attack_duration_ms()));
         let fire = host.clip(FIRE);
         let fire_length = fire.unwrap_or(0.0);
         let withdraw = host.clip(WITHDRAW).filter(|_| fire.is_some());
@@ -1867,9 +1868,13 @@ mod tests {
         let (caster, _, mut state) = casting(&mut world, CastPhase::Stance { until: 0.0 });
         state.aim_fire = aim_fire;
         state.row.cast_anim = CAST_ROW;
-        let attack = &mut world.get_mut(caster).unwrap().creature.attack;
-        attack.duration = duration;
-        attack.aim_loop = aim_loop;
+        let combat = &mut world.get_mut(caster).unwrap().creature.combat;
+        if let Some(seconds) = duration {
+            combat.set_attack_duration(seconds);
+        }
+        if let Some(seconds) = aim_loop {
+            combat.set_aim_loop_duration(seconds);
+        }
         let mut host = Recorded {
             now: AIM_BEGINS,
             clips: [

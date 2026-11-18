@@ -167,7 +167,7 @@ impl World {
             let target = target.filter(|&t| self.get(t).is_some());
             let o = self.get_mut(object)?;
             if let Some(t) = target.filter(|_| o.kind == crate::world::state::object::ObjectType::Creature) {
-                o.creature.attack_target = Some(t);
+                o.creature.combat.set_attack_target(Some(t));
             }
             o.deactivating |= pending;
             let execute_effect = next.kind == crate::game::commands::EXECUTE_EFFECT;
@@ -308,7 +308,7 @@ impl World {
             && let Some(o) = self.get_mut(object)
             && o.kind == crate::world::state::object::ObjectType::Creature
         {
-            o.creature.attack_target = Some(t);
+            o.creature.combat.set_attack_target(Some(t));
         }
         true
     }
@@ -325,21 +325,19 @@ impl World {
             .get_mut(user)
             .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
-            o.creature.attack_target = target;
+            o.creature.combat.set_attack_target(target);
         }
     }
 
     /// The end of a UseAbility (0x00746BA0, store 0x00746D32): a creature of the party (byte +0xC95) that is not in the
     /// combat state is left with no target.
     pub fn ability_target_ended(&mut self, user: u32) {
-        let out_of_combat = self
-            .get(user)
-            .is_some_and(|o| o.state.get("combat_state").copied().unwrap_or(0) != 1);
+        let out_of_combat = self.get(user).is_some_and(|o| !o.creature.combat.is_in_combat());
         if out_of_combat
             && crate::game::creature_update::party_byte(self, user)
             && let Some(o) = self.get_mut(user)
         {
-            o.creature.attack_target = None;
+            o.creature.combat.set_attack_target(None);
         }
     }
 
@@ -353,12 +351,13 @@ impl World {
             .get(id)
             .and_then(|o| {
                 o.creature
-                    .attack_target
+                    .combat
+                    .attack_target()
                     .filter(|_| o.kind == crate::world::state::object::ObjectType::Creature)
             })
             .is_some_and(|t| self.get(t).is_none() || self.is_dead(t));
         if gone && let Some(o) = self.get_mut(id) {
-            o.creature.attack_target = None;
+            o.creature.combat.set_attack_target(None);
         }
     }
 
@@ -559,6 +558,7 @@ impl World {
         }
         if let Some(o) = self.get_mut(object) {
             o.creature.attack.end_command();
+            o.creature.combat.end_command();
             // The root motion's ease and no-clip bytes (+0xE8..+0xEA) cleared: a swing's lunge is over.
             o.creature.lunging = false;
         }
@@ -792,7 +792,7 @@ impl Functions<'_> {
                 .get(object)
                 .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
                 .is_some_and(|o| {
-                    let target = o.creature.attack_target.unwrap_or(OBJECT_INVALID);
+                    let target = o.creature.combat.attack_target().unwrap_or(OBJECT_INVALID);
                     command.objects.first().copied().unwrap_or(OBJECT_INVALID) != target
                 }),
             _ => return,
@@ -2059,10 +2059,12 @@ mod commands_tests {
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let o = w.get_mut(c).unwrap();
             o.creature.timers.party_byte = party;
-            o.state.insert("combat_state", combat);
-            o.creature.attack_target = Some(target);
+            o.creature
+                .combat
+                .set_state(crate::game::combat::combat_data::CombatState::from_script(combat));
+            o.creature.combat.set_attack_target(Some(target));
             w.command_completed(c, &use_of(7), status, false);
-            w.get(c).unwrap().creature.attack_target.map(|t| t == target)
+            w.get(c).unwrap().creature.combat.attack_target().map(|t| t == target)
         };
         for status in [SUCCESSFUL, FAILED] {
             assert_eq!(end(true, 0, status), None, "status {status}");
@@ -2723,12 +2725,12 @@ mod clear_target_if_gone_tests {
         let t = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
         set_health(&mut w, a, 5.0);
         set_health(&mut w, t, 5.0);
-        w.get_mut(a).unwrap().creature.attack_target = Some(t);
+        w.get_mut(a).unwrap().creature.combat.set_attack_target(Some(t));
         (w, a, t)
     }
 
     fn target(w: &World, a: u32) -> Option<u32> {
-        w.get(a).unwrap().creature.attack_target
+        w.get(a).unwrap().creature.combat.attack_target()
     }
 
     /// `GetObjectById` (0x005D5BE0) finds no object (`JZ` at 0x007C34A4): a target destroyed since is put back to none
@@ -2773,7 +2775,7 @@ mod clear_target_if_gone_tests {
             let area = w.get(a).unwrap().area;
             let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
             w.get_mut(p).unwrap().state.insert("health", health);
-            w.get_mut(a).unwrap().creature.attack_target = Some(p);
+            w.get_mut(a).unwrap().creature.combat.set_attack_target(Some(p));
             w.clear_target_if_gone(a);
             assert_eq!(target(&w, a), kept.then_some(p), "health {health}");
         }
@@ -2783,7 +2785,7 @@ mod clear_target_if_gone_tests {
     #[test]
     fn clear_target_if_gone_0x007c3490_leaves_no_target_as_none() {
         let (mut w, a, _) = pair();
-        w.get_mut(a).unwrap().creature.attack_target = None;
+        w.get_mut(a).unwrap().creature.combat.set_attack_target(None);
         w.clear_target_if_gone(a);
         assert_eq!(target(&w, a), None);
     }
@@ -2794,7 +2796,7 @@ mod clear_target_if_gone_tests {
         let (mut w, a, t) = pair();
         let area = w.get(a).unwrap().area;
         let b = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(b).unwrap().creature.attack_target = Some(t);
+        w.get_mut(b).unwrap().creature.combat.set_attack_target(Some(t));
         set_health(&mut w, t, 0.0);
         w.clear_target_if_gone(a);
         assert_eq!(target(&w, a), None);
@@ -2937,10 +2939,7 @@ mod end_shared_tests {
         }
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c)
-            .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         assert_eq!(
             crate::world::creature::drawn_weapons::recheck_weapons_drawn(&mut w, c, false),
             crate::world::creature::drawn_weapons::Recheck::Queued
@@ -3044,28 +3043,31 @@ mod end_shared_tests {
     /// 0x00746A85: the combat data's attack and aim loop times zeroed.
     #[test]
     fn end_shared_0x00746900_resets_both_hands_attack_records_and_the_times() {
-        use crate::game::combat::attack::combat_data::Hand;
+        use crate::game::combat::attack::attack_record::Hand;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let record = &mut w.get_mut(c).unwrap().creature.attack;
-        record.hands = [Hand {
+        let o = w.get_mut(c).unwrap();
+        o.creature.attack.hands = [Hand {
             result: 1,
             target: 5,
             effect: 3,
         }; 2];
-        record.duration = Some(1.5);
-        record.aim_loop = Some(0.5);
+        o.creature.combat.set_attack_duration(1.5);
+        o.creature.combat.set_aim_loop_duration(0.5);
         w.add_command(c, wait(false));
         assert!(w.start_next(c, None).is_some());
         w.clear_all_commands(c);
-        let record = &w.get(c).unwrap().creature.attack;
-        for hand in record.hands {
+        let o = w.get(c).unwrap();
+        for hand in o.creature.attack.hands {
             assert_eq!(
                 (hand.result, hand.target, hand.effect),
                 (0, crate::scripting::value::OBJECT_INVALID, -1)
             );
         }
-        assert_eq!((record.duration, record.aim_loop), (None, None));
+        assert_eq!(
+            (o.creature.combat.attack_duration_ms(), o.creature.combat.aim_loop_ms()),
+            (0, 0)
+        );
     }
 
     /// 0x00746ABF (`CastRecord::Reset` 0x00695420): the cast record is reset at a command's end, here a clear's, whose
@@ -3596,9 +3598,10 @@ mod command_handler_initialize_tests {
             let (mut w, area) = world();
             let c = creature(&mut w, area, 0, Vec3::ZERO);
             let o = w.get_mut(c).unwrap();
-            o.state.insert("combat_state", combat);
-            o.state
-                .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, drawn);
+            o.creature
+                .combat
+                .set_state(crate::game::combat::combat_data::CombatState::from_script(combat));
+            o.creature.combat.set_keeps_weapons_drawn(drawn != 0);
             let mut command = of(DRIVE);
             crate::ai::drive::drive_start(&w, c, &mut command);
             command.ints[crate::ai::drive::MOVEMENT_MODE]

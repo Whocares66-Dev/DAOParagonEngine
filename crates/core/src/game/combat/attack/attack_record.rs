@@ -1,12 +1,8 @@
-//! `CCCombatData`'s attack records: each hand's result and the swing they make.
+//! The creature's attack records (`AttackRecordList`, behind `CCCreature` +0xB54): each hand's result, target and damage
+//! effect as `SetAttackResult` leaves them for the swing under way.
 
 use crate::game::combat::attack::RESULT_MISS;
-use crate::game::effects::EffectData;
 use crate::scripting::value::OBJECT_INVALID;
-
-/// How many impact effects an attacker keeps for `GetAttackImpactDamageEffect`: `CCCombatData::StoreImpactEffect`
-/// (0x007C3840, read 2026-11-06) drops the oldest once a push leaves more than 5.
-pub(crate) const KEPT_EFFECTS: usize = 5;
 
 /// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`, 0 for no attack with
 /// the hand), the target (the attack command's object 0), and the id of its damage effect (-1 for none: a miss keeps the
@@ -37,37 +33,27 @@ impl Default for Hand {
     }
 }
 
-/// An attacker's record of its swing (the exe's combat record, `0x006A0160` and `0x006A0170`
-/// for the main and off hand), the times the scripts set, and the damage effects kept for the
-/// impacts by id.
+/// An attacker's two hand records (`GetMainHandAttackRecord` 0x006A0160 and `GetOffHandAttackRecord` 0x006A0170). The
+/// times the scripts set and the kept damage effects are the combat record's
+/// ([`crate::game::combat::combat_data::CombatData`]).
 #[derive(Clone, Debug, Default)]
 pub struct AttackRecord {
     pub hands: [Hand; 2],
-    /// `SetAttackDuration`'s seconds, and `SetAimLoopDuration`'s.
-    pub duration: Option<f32>,
-    pub aim_loop: Option<f32>,
-    pub effects: Vec<(i32, EffectData)>,
 }
 
-/// What `COMMAND_PENDING` decided: each hand's record and the swing's times.
+/// What `COMMAND_PENDING` decided: each hand's record.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Swing {
     pub hands: [Hand; 2],
-    pub duration: Option<f32>,
-    pub aim_loop: Option<f32>,
     /// The impact event's string has "|Left" in it ([`swing_is_main_hand`] false, `0x0069E690` testing the string at the
     /// event's +0x1C): its on-hit weapon is the off hand's item ([`crate::game::items::item_props::landed_blow`]).
     pub left: bool,
 }
 
 impl AttackRecord {
-    /// The record a command's end leaves (`Commands::EndShared` 0x00746900): both hands reset and the combat data's two
-    /// times (+0x60 the aim loop's, +0x64 the attack's: `SetAimLoopDuration`, `SetAttackDuration`, 0x00659D30) zeroed
-    /// (0x00746A74-0x00746A85). The kept damage effects stay: the impacts take them by id.
+    /// The records a command's end leaves (`Commands::EndShared` 0x00746900, 0x00746A97-0x00746AB5): both hands reset.
     pub fn end_command(&mut self) {
         self.hands = [Hand::RESET; 2];
-        self.duration = None;
-        self.aim_loop = None;
     }
 }
 
@@ -90,6 +76,7 @@ mod tests {
     use crate::game::combat::attack::tests_support::kept_effect;
     use crate::game::combat::attack::tests_support::pending;
     use crate::game::effects::EFFECT;
+    use crate::game::effects::EffectData;
     use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::SET_ATTACK_RESULT;
     use crate::scripting::events::EventData;
@@ -147,7 +134,12 @@ mod tests {
     fn find_impact_effect_0x007c36e0_finds_the_effect_of_the_id() {
         let (mut world, _, attacker, _) = fight(1, 0);
         let e = kept_effect(7, 5.0);
-        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, e.clone())];
+        world
+            .get_mut(attacker)
+            .unwrap()
+            .creature
+            .combat
+            .store_impact_effect(e.clone());
         assert_eq!(impact_effect(&mut world, attacker, 7), e);
     }
 
@@ -157,9 +149,14 @@ mod tests {
     fn find_impact_effect_0x007c36e0_an_id_not_kept_finds_none() {
         let (mut world, _, attacker, _) = fight(1, 0);
         let e = kept_effect(7, 5.0);
-        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, e.clone())];
+        world
+            .get_mut(attacker)
+            .unwrap()
+            .creature
+            .combat
+            .store_impact_effect(e.clone());
         assert_eq!(impact_effect(&mut world, attacker, 8), EffectData::default());
-        assert_eq!(world.get(attacker).unwrap().creature.attack.effects, vec![(7, e)]);
+        assert_eq!(kept_ids(&world, attacker), [7]);
     }
 
     /// `CCCombatData::FindImpactEffect` (0x007C36E0): with no kept effects at all (the array null or empty, 0x007C36F5 and
@@ -167,7 +164,7 @@ mod tests {
     #[test]
     fn find_impact_effect_0x007c36e0_no_kept_effects_finds_none() {
         let (mut world, _, attacker, _) = fight(1, 0);
-        world.get_mut(attacker).unwrap().creature.attack.effects.clear();
+        forget_kept(&mut world, attacker);
         assert_eq!(impact_effect(&mut world, attacker, 7), EffectData::default());
     }
 
@@ -177,12 +174,10 @@ mod tests {
     fn find_impact_effect_0x007c36e0_finds_the_earliest_of_one_id() {
         let (mut world, _, attacker, _) = fight(1, 0);
         let (first, second) = (kept_effect(7, 1.0), kept_effect(7, 2.0));
-        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, first.clone()), (7, second.clone())];
+        forget_kept(&mut world, attacker);
+        keep(&mut world, attacker, [first.clone(), second.clone()]);
         assert_eq!(impact_effect(&mut world, attacker, 7), first);
-        assert_eq!(
-            world.get(attacker).unwrap().creature.attack.effects,
-            vec![(7, second.clone())]
-        );
+        assert_eq!(kept_ids(&world, attacker), [7]);
         assert_eq!(impact_effect(&mut world, attacker, 7), second);
         assert_eq!(impact_effect(&mut world, attacker, 7), EffectData::default());
     }
@@ -193,12 +188,10 @@ mod tests {
     fn find_impact_effect_0x007c36e0_leaves_the_others_kept() {
         let (mut world, _, attacker, _) = fight(1, 0);
         let (a, b, c) = (kept_effect(3, 1.0), kept_effect(7, 2.0), kept_effect(9, 3.0));
-        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(3, a.clone()), (7, b.clone()), (9, c.clone())];
+        forget_kept(&mut world, attacker);
+        keep(&mut world, attacker, [a.clone(), b.clone(), c.clone()]);
         assert_eq!(impact_effect(&mut world, attacker, 7), b);
-        assert_eq!(
-            world.get(attacker).unwrap().creature.attack.effects,
-            vec![(3, a.clone()), (9, c.clone())]
-        );
+        assert_eq!(kept_ids(&world, attacker), [3, 9]);
         assert_eq!(impact_effect(&mut world, attacker, 9), c);
         assert_eq!(impact_effect(&mut world, attacker, 3), a);
     }
@@ -224,11 +217,24 @@ mod tests {
             .get(attacker)
             .unwrap()
             .creature
-            .attack
-            .effects
-            .iter()
-            .map(|(id, _)| *id)
+            .combat
+            .impact_effects()
+            .map(|e| e.id)
             .collect()
+    }
+
+    /// The attacker's kept impact effects all taken, as the impacts would take them.
+    fn forget_kept(world: &mut World, attacker: u32) {
+        for id in kept_ids(world, attacker) {
+            world.get_mut(attacker).unwrap().creature.combat.take_impact_effect(id);
+        }
+    }
+
+    /// The effects kept in order, as `StoreImpactEffect` keeps them.
+    fn keep<const N: usize>(world: &mut World, attacker: u32, effects: [EffectData; N]) {
+        for e in effects {
+            world.get_mut(attacker).unwrap().creature.combat.store_impact_effect(e);
+        }
     }
 
     /// `CCCombatData::StoreImpactEffect` (0x007C3840) puts the effect at the back of the kept list (0x007C3852 push_back),
@@ -236,8 +242,8 @@ mod tests {
     #[test]
     fn store_impact_effect_0x007c3840_keeps_it_at_the_back() {
         let (mut world, _, attacker, _) = fight(1, 0);
-        world.get_mut(attacker).unwrap().creature.attack.effects =
-            vec![(1, kept_effect(1, 1.0)), (2, kept_effect(2, 2.0))];
+        forget_kept(&mut world, attacker);
+        keep(&mut world, attacker, [kept_effect(1, 1.0), kept_effect(2, 2.0)]);
         let e = kept_effect(3, 3.0);
         set_attack_result(&mut world, attacker, e.clone(), RESULT_MISS, None);
         assert_eq!(kept_ids(&world, attacker), [1, 2, 3]);
@@ -249,12 +255,12 @@ mod tests {
     #[test]
     fn store_impact_effect_0x007c3840_keeps_up_to_five() {
         let (mut world, _, attacker, _) = fight(1, 0);
-        world.get_mut(attacker).unwrap().creature.attack.effects.clear();
+        forget_kept(&mut world, attacker);
         for id in 1..=5 {
             set_attack_result(&mut world, attacker, kept_effect(id, 0.0), RESULT_MISS, None);
         }
         assert_eq!(kept_ids(&world, attacker), [1, 2, 3, 4, 5]);
-        assert_eq!(KEPT_EFFECTS, 5);
+        assert_eq!(crate::game::combat::combat_data::KEPT_IMPACT_EFFECTS, 5);
     }
 
     /// `CCCombatData::StoreImpactEffect` (0x007C3840): a push that leaves 6 removes the oldest, index 0 (0x007C38BB
@@ -262,7 +268,7 @@ mod tests {
     #[test]
     fn store_impact_effect_0x007c3840_a_sixth_drops_the_oldest() {
         let (mut world, _, attacker, _) = fight(1, 0);
-        world.get_mut(attacker).unwrap().creature.attack.effects.clear();
+        forget_kept(&mut world, attacker);
         for id in 1..=6 {
             set_attack_result(&mut world, attacker, kept_effect(id, id as f32), RESULT_MISS, None);
         }
@@ -276,7 +282,7 @@ mod tests {
     #[test]
     fn store_impact_effect_0x007c3840_keeps_the_five_latest_in_order() {
         let (mut world, _, attacker, _) = fight(1, 0);
-        world.get_mut(attacker).unwrap().creature.attack.effects.clear();
+        forget_kept(&mut world, attacker);
         for id in 1..=8 {
             set_attack_result(&mut world, attacker, kept_effect(id, 0.0), RESULT_MISS, None);
         }
@@ -288,8 +294,8 @@ mod tests {
     #[test]
     fn store_impact_effect_0x007c3840_both_hands_store_main_first() {
         let (mut world, _, attacker, _) = fight(1, 0);
-        world.get_mut(attacker).unwrap().creature.attack.effects =
-            (1..=4).map(|id| (id, kept_effect(id, 0.0))).collect();
+        forget_kept(&mut world, attacker);
+        keep(&mut world, attacker, [1, 2, 3, 4].map(|id| kept_effect(id, 0.0)));
         set_attack_result(&mut world, attacker, kept_effect(5, 0.0), 1, Some(kept_effect(6, 0.0)));
         assert_eq!(kept_ids(&world, attacker), [2, 3, 4, 5, 6]);
     }
@@ -390,11 +396,11 @@ mod combat_tests {
         };
         w.add_command(me, attack(foe));
         w.start_next(me, None);
-        assert_eq!(w.get(me).unwrap().creature.attack_target, Some(foe));
+        assert_eq!(w.get(me).unwrap().creature.combat.attack_target(), Some(foe));
         let other = armed(&mut w, area, 1, Some(13));
         w.add_command(other, attack(9999));
         w.start_next(other, None);
-        assert_eq!(w.get(other).unwrap().creature.attack_target, None);
+        assert_eq!(w.get(other).unwrap().creature.combat.attack_target(), None);
     }
 
     /// `Commands::AttackStart` (0x00742FD0): `HasRangedWeapon` (0x006A2AD0 at 0x0074304B) chooses sub-action 15, the ranged

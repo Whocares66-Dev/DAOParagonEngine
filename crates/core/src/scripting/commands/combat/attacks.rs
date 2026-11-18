@@ -1,13 +1,13 @@
 //! The attack script commands' handlers (SetAttackResult, SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat::attack::RESULT_MISS;
-use crate::game::combat::attack::combat_data::KEPT_EFFECTS;
 use crate::game::effects::EFFECT;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::SET_ATTACK_DURATION;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::state::engine_structures::EngineData;
+use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     pub(crate) fn set_attack_result(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -36,31 +36,29 @@ impl Functions<'_> {
         else {
             return Ok(());
         };
-        let record = &mut o.creature.attack;
         for (hand, (result, effect)) in [(result1, effect1), (result2, effect2)].into_iter().enumerate() {
-            record.hands[hand].result = result;
-            record.hands[hand].target = target;
+            let record = &mut o.creature.attack.hands[hand];
+            record.result = result;
+            record.target = target;
             if result != RESULT_MISS && effect.kind != 0 {
-                record.hands[hand].effect = effect.id;
-                record.effects.push((effect.id, effect));
-                if record.effects.len() > KEPT_EFFECTS {
-                    record.effects.remove(0);
-                }
+                record.effect = effect.id;
+                o.creature.combat.store_impact_effect(effect);
             }
         }
         Ok(())
     }
 
-    /// The handler of `SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION`.
+    /// The handler of `SET_ATTACK_DURATION | SET_AIM_LOOP_DURATION` (`ScriptCommand::SetAttackOrAimLoopDuration` 0x00659D30):
+    /// the creature's combat record keeps the seconds as whole milliseconds; an object that is no creature
+    /// (`GetCreatureById` at 0x00659D93 null) is left alone.
     pub(crate) fn set_attack_duration(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // SetAttackDuration, SetAimLoopDuration: seconds for the swing the host plays.
         let object = m.pop_object()?;
         let seconds = m.pop_float()?;
-        if let Some(o) = self.world.get_mut(object) {
+        if let Some(o) = self.world.get_mut(object).filter(|o| o.kind == ObjectType::Creature) {
             if command == SET_ATTACK_DURATION {
-                o.creature.attack.duration = Some(seconds);
+                o.creature.combat.set_attack_duration(seconds);
             } else {
-                o.creature.attack.aim_loop = Some(seconds);
+                o.creature.combat.set_aim_loop_duration(seconds);
             }
         }
         Ok(())
@@ -78,10 +76,7 @@ impl Functions<'_> {
         let e = self
             .world
             .get_mut(attacker)
-            .and_then(|o| {
-                let kept = &mut o.creature.attack.effects;
-                kept.iter().position(|(i, _)| *i == id).map(|at| kept.remove(at).1)
-            })
+            .and_then(|o| o.creature.combat.take_impact_effect(id))
             .unwrap_or_default();
         let kept = self.world.keep(EngineData::Effect(e));
         m.push(Value::Engine(Engine { kind: EFFECT, id: kept }));

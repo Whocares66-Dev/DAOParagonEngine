@@ -7,6 +7,7 @@ pub mod ability;
 pub mod aoe;
 pub mod attack;
 pub(crate) mod body_bag;
+pub mod combat_data;
 pub mod combat_state;
 #[cfg(test)]
 mod contract_tests;
@@ -88,16 +89,9 @@ impl Default for CastRecord {
 /// What a creature keeps of a fight and of its party life besides its properties.
 #[derive(Clone, Debug, Default)]
 pub struct CreatureData {
-    /// Its attack target (the combat data's +4, what `GetAttackTarget` reads, 0x00655000): written when an attack command
-    /// begins (the start, 0x00742FD0: the command's target, once it names an object; DAOLib
-    /// dev/script_commands/commands.md) and put back to none on leaving combat (`CCCreature::SetCombatState`'s leave,
-    /// 0x006ABBF0: DAOLib dev/ANIMATION.md). `GetAttackTarget` reads it at 0x00655063 (`[[creature+0xC60]+4]`). Written
-    /// at UseAbility's start (0x00744204: `World::ability_target_written`); cleared by the combat record's method
-    /// (0x007C3490, called from the creature's update; `[this+4] = -1` at 0x007C34B2 when the target is gone or dead:
-    /// `World::validate_attack_targets`) and at UseAbility's end (0x00746D32: `World::ability_target_ended`). Nothing
-    /// clears it at an attack's end: it stays through it, so an enemy between two swings still has its target (the AI's
-    /// "being attacked by a melee attack" condition reads it).
-    pub attack_target: Option<u32>,
+    /// Its combat record (`CCCombatData`, +0xC60): its combat state, attack target, drawn weapons, threat table, weapon set,
+    /// the scripts' swing times and the kept impact effects (combat_data.rs).
+    pub combat: crate::game::combat::combat_data::CombatData,
     /// Its root motion's no-clip byte (+0x6A, `IsRootMotionLunging` 0x006A3CB0): set by a swing's lunge
     /// (`StartRootMotionLunge` 0x006A3C50, `crate::game::combat::attack::swing::swing_lunge`) and by the controller turned off
     /// (`DisableControllerCollision` 0x006A0DF0 at 0x006A0DFB, `crate::ai::movement::disable_controller_collision`), cleared by every command's end (`EndShared`,
@@ -110,8 +104,6 @@ pub struct CreatureData {
     /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
     /// object's queue at +0x158 (end_shared.rs).
     pub loaded: crate::game::end_shared::LoadedShots,
-    /// Its threat table, the most hated first (threat.rs).
-    pub threat: crate::game::combat::threat::ThreatTable,
     /// What it perceives and what its perception keeps between updates (perception.rs).
     pub perception: crate::game::combat::perception::Perception,
     /// Its level as the interface last showed it (`Attributes[15]`'s Total, creature +0x528: `RefreshCreatureAttributes`
@@ -199,7 +191,7 @@ pub struct CreatureData {
     /// answers for it.
     pub class_ranks: Vec<(i32, i32)>,
     /// Its attack's record: the swing's results, times and damage effects (attack.rs).
-    pub attack: crate::game::combat::attack::combat_data::AttackRecord,
+    pub attack: crate::game::combat::attack::attack_record::AttackRecord,
     /// Its weapons' trails as `EnableWeaponTrail` last set them (0x006A01B0 keeps the flag at +0xB6D and switches the
     /// trails of its main and off hand weapons, 0x00A676F0); the host draws them (trails.rs).
     pub weapon_trail: bool,
