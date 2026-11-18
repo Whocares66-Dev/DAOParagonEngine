@@ -1,0 +1,496 @@
+//! The store's requirements: a purchase, the screen's buy message (`Store::HandleMessage_BuyItemMessage` 0x007ED340) and
+//! the one purchase it makes of an item (`Store::BuyItem` 0x007ECF00).
+
+use super::*;
+
+/// A purchase's case.
+struct Lot {
+    case: &'static str,
+    stock: &'static [(&'static str, i32, bool)],
+    count: i32,
+    price: i32,
+    /// The store's stack left; None where the item itself went.
+    left: Option<i32>,
+    /// The buyer's new item's stack.
+    got: i32,
+}
+
+const fn lot(
+    case: &'static str,
+    stock: &'static [(&'static str, i32, bool)],
+    count: i32,
+    price: i32,
+    left: Option<i32>,
+    got: i32,
+) -> Lot {
+    Lot {
+        case,
+        stock,
+        count,
+        price,
+        left,
+        got,
+    }
+}
+
+/// When a buy message's purse covers the price, the store shall immediately give the buyer the count asked of the item,
+/// the purse lower by the price and its money higher by it unless -1. [BuyItem 0x007ECF00: the price 0x007ECF64, the
+/// take 0x007ECFD6, `Money::Subtract` 0x007CA020, 0x007ED07F..0x007ED090; ItemLocation::Remove 0x00761AA5]
+#[test]
+fn a_purchase_gives_the_count_for_its_price() {
+    const ARROWS: &[(&str, i32, bool)] = &[("arrows", 20, false)];
+    const THREE: &[(&str, i32, bool)] = &[("arrows", 3, false)];
+    const SWORD: &[(&str, i32, bool)] = &[("sword", 1, false)];
+    const CASES: [Lot; 6] = [
+        lot("a part is a new item", ARROWS, 8, 8 * ARROW_CHARGED, Some(12), 8),
+        lot("the whole stack goes", THREE, 3, 3 * ARROW_CHARGED, None, 3),
+        lot("over the stack, uncut", THREE, 4, 4 * ARROW_CHARGED, None, 3),
+        lot("a count of 0 is one", THREE, 0, ARROW_CHARGED, None, 3),
+        lot("a count of -1 is one", THREE, -1, ARROW_CHARGED, None, 3),
+        lot("an unstackable item", SWORD, 1, SWORD_CHARGED, None, 1),
+    ];
+    for Lot {
+        case,
+        stock,
+        count,
+        price,
+        left,
+        got,
+    } in CASES
+    {
+        let mut s = scene(stock_of(stock, |d| d.money = Some(500)));
+        let (store, hero) = (s.store, s.hero);
+        let item = s.world.backpack(store)[0];
+        assert_eq!(s.with(|f| buy(f, store, hero, item, count)), Ok(price), "{case}");
+        assert_eq!((s.purse(), s.gold()), (PURSE - price, 500 + price), "{case}");
+        let bought = s.world.backpack(hero)[0];
+        assert_eq!(stack(&s, bought), got, "{case}");
+        match left {
+            Some(n) => assert_eq!((stack(&s, item), bought != item), (n, true), "{case}"),
+            None => assert_eq!((s.world.backpack(store), bought), (&[][..], item), "{case}"),
+        }
+    }
+    let mut s = scene(stock_of(&[("sword", 1, false)], |d| d.money = Some(-1)));
+    let (store, hero) = (s.store, s.hero);
+    let sword = s.world.backpack(store)[0];
+    assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(SWORD_CHARGED));
+    assert_eq!(
+        (s.gold(), s.purse()),
+        (-1, PURSE - SWORD_CHARGED),
+        "a store of no limit keeps -1"
+    );
+    let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    s.world.set_money(hero, SWORD_CHARGED);
+    let sword = s.world.backpack(store)[0];
+    assert_eq!(
+        s.with(|f| buy(f, store, hero, sword, 1)),
+        Ok(SWORD_CHARGED),
+        "a price equal to the purse"
+    );
+    assert_eq!(s.purse(), 0);
+}
+
+/// When the store gives part of a stack, the store shall immediately make the buyer's item with the stack's properties.
+/// [BuyItem 0x007ECFD6, CCItem::SplitOff 0x00759740]
+#[test]
+fn a_part_bought_keeps_the_stacks_properties() {
+    let mut s = scene(stock_of(&[("arrows", 20, false)], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    let arrows = s.world.backpack(store)[0];
+    s.world.get_mut(arrows).unwrap().item.as_mut().unwrap().props.properties = vec![5];
+    assert!(s.with(|f| buy(f, store, hero, arrows, 8)).is_ok());
+    let bought = s.world.backpack(hero)[0];
+    assert_eq!(
+        s.world.get(bought).unwrap().item.as_ref().unwrap().props.properties,
+        [5]
+    );
+}
+
+/// When the store gives an item, the store shall immediately mark it Bought, or Unmarked if it was marked Sold.
+/// [BuyItem 0x007ED025..0x007ED030]
+#[test]
+fn a_bought_item_is_marked_bought_unless_it_was_sold_in_this_visit() {
+    use StoreMark::{Bought, Sold, Unmarked};
+    for (was, now) in [(Unmarked, Bought), (Bought, Bought), (Sold, Unmarked)] {
+        for (lot, count) in [("a part", 8), ("the item itself", 20)] {
+            let mut s = scene(stock_of(&[("arrows", 20, false)], |_| {}));
+            let (store, hero) = (s.store, s.hero);
+            let arrows = s.world.backpack(store)[0];
+            set_mark(&mut s.world, arrows, was);
+            assert!(s.with(|f| buy(f, store, hero, arrows, count)).is_ok(), "{lot}, {was:?}");
+            assert_eq!(mark(&s, s.world.backpack(hero)[0]), now, "{lot}, {was:?}");
+        }
+    }
+}
+
+/// When the store gives an item of infinite stock, the store shall immediately give a copy of the count, not infinite,
+/// and keep its own item in the stock unchanged. [BuyItem 0x007ECFD6, CCItem::SplitOff 0x00759740, ItemLocation::Remove
+/// 0x00761A7F..0x00761A88]
+#[test]
+fn an_infinite_item_is_bought_as_a_copy_of_the_count() {
+    // The buyer's copy is named by `copy` and `stack`; `stocked` is the store's one item, of infinite stock.
+    struct Endless {
+        case: &'static str,
+        stocked: (&'static str, i32, bool),
+        count: i32,
+        copy: (&'static str, i32),
+        price: i32,
+    }
+    let endless = |case, stocked, count, copy, price| Endless {
+        case,
+        stocked,
+        count,
+        copy,
+        price,
+    };
+    let cases = [
+        endless("one potion", ("potion", 1, true), 1, ("potion", 1), POTION_CHARGED),
+        endless(
+            "past its size",
+            ("arrows", 1, true),
+            250,
+            ("arrows", 250),
+            250 * ARROW_CHARGED,
+        ),
+    ];
+    for Endless {
+        case,
+        stocked,
+        count,
+        copy,
+        price,
+    } in cases
+    {
+        let mut s = scene(stock_of(&[stocked], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        s.world.set_money(hero, 100_000);
+        let item = s.world.backpack(store)[0];
+        assert_eq!(s.with(|f| buy(f, store, hero, item, count)), Ok(price), "{case}");
+        assert_eq!(s.held(hero), [(copy.0.to_owned(), copy.1)], "{case}");
+        assert_eq!(s.held(store), [(stocked.0.to_owned(), 1)], "{case}");
+        let bought = s.world.backpack(hero)[0];
+        assert!(
+            bought != item && !s.item_infinite(bought) && s.item_infinite(item),
+            "{case}"
+        );
+        assert_eq!(mark(&s, bought), StoreMark::Bought, "{case}");
+    }
+}
+
+/// If the buyer's purse is below the price of the count asked, then the store shall immediately change nothing.
+/// [BuyItem 0x007ECF8F, its JG; the price of the count as it came, 0x007ECF64]
+#[test]
+fn a_purchase_above_the_purse_changes_nothing() {
+    struct Short {
+        case: &'static str,
+        stocked: (&'static str, i32, bool),
+        purse: i32,
+        count: i32,
+    }
+    let short = |case, stocked, purse, count| Short {
+        case,
+        stocked,
+        purse,
+        count,
+    };
+    let cases = [
+        short("a sword", ("sword", 1, false), SWORD_CHARGED - 1, 1),
+        short("3 arrows of 3", ("arrows", 3, false), 3 * ARROW_CHARGED - 8, 3),
+        short("5 of a stack of 3", ("arrows", 3, false), 5 * ARROW_CHARGED - 20, 5),
+    ];
+    for Short {
+        case,
+        stocked,
+        purse,
+        count,
+    } in cases
+    {
+        let mut s = scene(stock_of(&[stocked], |d| d.money = Some(500)));
+        let (store, hero) = (s.store, s.hero);
+        s.world.set_money(hero, purse);
+        let stock = s.world.backpack(store).to_vec();
+        assert_eq!(
+            s.with(|f| buy(f, store, hero, stock[0], count)),
+            Err(Refused::TooDear),
+            "{case}"
+        );
+        assert_eq!((s.purse(), s.gold()), (purse, 500), "{case}");
+        assert_eq!(
+            (s.world.backpack(store), stack(&s, stock[0])),
+            (&stock[..], stocked.1),
+            "{case}"
+        );
+    }
+}
+
+/// If the buyer's inventory refuses the item, then the store shall immediately answer NoRoom, its stock as before with
+/// its marks, an infinite item's copy destroyed, and no money moved. [BuyItem 0x007ED0B8..0x007ED107]
+#[test]
+fn a_purchase_the_pack_refuses_leaves_the_stock_as_it_was() {
+    struct PackFull {
+        case: &'static str,
+        stocked: (&'static str, i32, bool),
+        was: StoreMark,
+        count: i32,
+    }
+    let refused = |case, stocked, was, count| PackFull {
+        case,
+        stocked,
+        was,
+        count,
+    };
+    let cases = [
+        refused("a whole item, sold", ("sword", 1, false), StoreMark::Sold, 1),
+        refused("a part, merged back", ("arrows", 20, false), StoreMark::Unmarked, 8),
+        refused("an infinite item's copy", ("potion", 1, true), StoreMark::Unmarked, 1),
+    ];
+    for PackFull {
+        case,
+        stocked,
+        was,
+        count,
+    } in cases
+    {
+        let mut s = scene(stock_of(&[stocked], |d| d.money = Some(500)));
+        let (store, hero) = (s.store, s.hero);
+        fill_pack(&mut s);
+        let item = s.world.backpack(store)[0];
+        set_mark(&mut s.world, item, was);
+        assert_eq!(
+            s.with(|f| buy(f, store, hero, item, count)),
+            Err(Refused::NoRoom),
+            "{case}"
+        );
+        assert_eq!(s.world.backpack(store), [item], "{case}");
+        assert_eq!(
+            (stack(&s, item), mark(&s, item), owner_of(&s, item)),
+            (stocked.1, was, store),
+            "{case}"
+        );
+        assert_eq!(s.item_infinite(item), stocked.2, "{case}");
+        assert_eq!((s.purse(), s.gold()), (PURSE, 500), "{case}");
+        assert_eq!(s.held(hero), vec![("sword".to_owned(), 1); FULL], "{case}");
+    }
+}
+
+/// When the store gives an item, the store shall immediately deliver the owners' inventory events inside the call,
+/// queueing none. [BuyItem: the flags 0x404 at 0x007ECFA2, 0x400 the delivery at once]
+#[test]
+fn a_purchases_inventory_events_are_delivered_inside_the_call() {
+    let mut s = scene(stock_of(&[("arrows", 20, false), ("potion", 1, true)], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    let [arrows, potion] = [0, 1].map(|i| s.world.backpack(store)[i]);
+    let queued = s.world.pending_events().len();
+    assert!(s.with(|f| buy(f, store, hero, arrows, 8)).is_ok());
+    assert!(s.with(|f| buy(f, store, hero, potion, 1)).is_ok());
+    assert_eq!(s.world.pending_events().len(), queued);
+}
+
+/// When the store gives an item to the party, the store shall never raise the party's "items received" alert. [BuyItem:
+/// the 0x4 of the flags 0x404, 0x007ECFA2; CCParty::OnItemAdded 0x006313A0]
+#[test]
+fn a_purchase_raises_no_items_received_alert() {
+    let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
+    give(&mut s, "arrows", hero, 1);
+    assert!(s.world.interface.items_alert, "an add without 0x4 raises it");
+    s.world.interface.items_alert = false;
+    s.world.set_money(hero, PURSE);
+    let sword = s.world_first(store);
+    assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(SWORD_CHARGED));
+    assert!(s.world.backpack(hero).contains(&sword));
+    assert!(!s.world.interface.items_alert);
+}
+
+/// After a purchase, done or refused, the store shall leave the inventory's flags as they were before it. [BuyItem: or'd
+/// with 0x404 at 0x007ECFA2, put back at 0x007ED1D4 past the failure's branch]
+#[test]
+fn a_purchase_puts_the_inventory_flags_back() {
+    for full in [false, true] {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        if full {
+            fill_pack(&mut s);
+        }
+        let sword = s.world_first(store);
+        s.world.inventory_flags = crate::game::items::NO_MERGE;
+        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)).is_ok(), !full);
+        assert_eq!(s.world.inventory_flags, crate::game::items::NO_MERGE, "full {full}");
+    }
+}
+
+/// If a buy message names no creature or no item, then the store shall immediately refuse it and change nothing.
+/// [HandleMessage_BuyItemMessage 0x007ED391..0x007ED3A2]
+#[test]
+fn a_buy_message_without_its_creature_or_its_item_changes_nothing() {
+    let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    let sword = s.world_first(store);
+    struct Row<T0, T1, T2> {
+        case: T0,
+        buyer: T1,
+        item: T2,
+    }
+    let row = |case, buyer, item| Row { case, buyer, item };
+    let cases = [
+        row("no creature", OBJECT_INVALID_ID, sword),
+        row("the store is no creature", store, sword),
+        row("no item", hero, 99_999),
+    ];
+    for Row { case, buyer, item } in cases {
+        assert_eq!(
+            s.with(|f| buy(f, store, buyer, item, 2)),
+            Err(Refused::Missing),
+            "{case}"
+        );
+        assert_eq!((s.world.backpack(store), s.purse()), (&[sword][..], PURSE), "{case}");
+    }
+}
+
+const OBJECT_INVALID_ID: u32 = crate::scripting::value::OBJECT_INVALID;
+
+/// A walk's case: the stock's resrefs and stacking groups, the item named and the count asked, by place in the stock.
+struct Walk {
+    case: &'static str,
+    stock: &'static [&'static str],
+    groups: &'static [f32],
+    named: usize,
+    count: i32,
+    bought: &'static [usize],
+}
+
+const fn walk(
+    case: &'static str,
+    stock: &'static [&'static str],
+    groups: &'static [f32],
+    named: usize,
+    count: i32,
+    bought: &'static [usize],
+) -> Walk {
+    Walk {
+        case,
+        stock,
+        groups,
+        named,
+        count,
+        bought,
+    }
+}
+
+/// When a buy message asks a count above 1 of an item that does not stack, the store shall immediately buy one at a time
+/// the items of its stacking group, from a copy of its list's start, until the count. [HandleMessage_BuyItemMessage
+/// 0x007ED3AC, 0x007ED3EB..0x007ED480; ArrayItemIteratorImpl 0x007641D0]
+#[test]
+fn a_count_of_unstackable_items_is_bought_one_at_a_time_from_the_lists_start() {
+    const SWORDS: &[&str] = &["sword", "sword", "sword"];
+    const TWO: &[&str] = &["sword", "sword"];
+    const MIXED: &[&str] = &["sword", "potion", "sword", "sword"];
+    const CASES: [Walk; 5] = [
+        walk("from the start", MIXED, &[7.0, 8.0, 7.0, 7.0], 3, 2, &[0, 2]),
+        walk("over the group", TWO, &[7.0, 7.0], 0, 5, &[0, 1]),
+        walk("over a copy", SWORDS, &[7.0, 7.0, 7.0], 0, 3, &[0, 1, 2]),
+        walk("one is the named", TWO, &[7.0, 7.0], 1, 1, &[1]),
+        walk("2 of 3", SWORDS, &[7.0, 7.0, 7.0], 0, 2, &[0, 1]),
+    ];
+    for Walk {
+        case,
+        stock,
+        groups,
+        named,
+        count,
+        bought,
+    } in CASES
+    {
+        let lot: Vec<(&str, i32, bool)> = stock.iter().map(|r| (*r, 1, false)).collect();
+        let mut s = scene(stock_of(&lot, |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let items = grouped(&mut s, groups);
+        assert!(s.with(|f| buy(f, store, hero, items[named], count)).is_ok(), "{case}");
+        let want: Vec<u32> = bought.iter().map(|i| items[*i]).collect();
+        assert_eq!(sorted(s.world.backpack(hero).to_vec()), sorted(want.clone()), "{case}");
+        let left: Vec<u32> = items.iter().copied().filter(|i| !want.contains(i)).collect();
+        assert_eq!(s.world.backpack(store), left, "{case}");
+    }
+}
+
+/// When a buy message's walk meets an item of infinite stock, the store shall immediately buy the rest of the count from
+/// it one at a time and end the walk. [HandleMessage_BuyItemMessage 0x007ED454, 0x007ED4A0..0x007ED4CE]
+#[test]
+fn a_walk_buys_the_rest_from_an_infinite_item() {
+    let mut s = scene(stock_of(
+        &[("sword", 1, false), ("potion", 1, true), ("arrows", 1, false)],
+        |_| {},
+    ));
+    let (store, hero) = (s.store, s.hero);
+    let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
+    assert!(s.with(|f| buy(f, store, hero, items[0], 4)).is_ok());
+    let names: Vec<String> = s.held(hero).into_iter().map(|(r, _)| r).collect();
+    assert_eq!(names, ["sword", "potion", "potion", "potion"]);
+    assert_eq!(
+        s.world.backpack(store),
+        [items[1], items[2]],
+        "the arrows after it not reached"
+    );
+    assert_eq!(s.purse(), PURSE - SWORD_CHARGED - 3 * POTION_CHARGED);
+    let mut s = scene(stock_of(&[("sword", 1, true)], |_| {}));
+    let (store, hero) = (s.store, s.hero);
+    let sword = s.world.backpack(store)[0];
+    assert_eq!(
+        s.with(|f| buy(f, store, hero, sword, 4)),
+        Ok(4 * SWORD_CHARGED),
+        "an infinite sword"
+    );
+    assert_eq!(
+        (s.world.backpack(hero).len(), s.world.backpack(store)),
+        (4, &[sword][..])
+    );
+}
+
+/// If a purchase in a buy message's walk is refused, then the store shall immediately end the walk refused, those
+/// bought before it kept. [HandleMessage_BuyItemMessage 0x007ED478..0x007ED4D2]
+#[test]
+fn a_refusal_ends_a_buy_messages_walk() {
+    struct Row<T0, T1, T2, T3, T4, T5> {
+        case: T0,
+        stock: T1,
+        purse: T2,
+        count: T3,
+        got: T4,
+        left: T5,
+    }
+    let row = |case, stock, purse, count, got, left| Row {
+        case,
+        stock,
+        purse,
+        count,
+        got,
+        left,
+    };
+    let cases = [
+        row("swords: the third too dear", &[("sword", 1, false); 3][..], 15, 3, 1, 5),
+        row("swords: two of three", &[("sword", 1, false); 3][..], 25, 3, 2, 5),
+        row("an infinite potion", &[("potion", 1, true)][..], 200, 3, 1, 50),
+    ];
+    for Row {
+        case,
+        stock,
+        purse,
+        count,
+        got,
+        left,
+    } in cases
+    {
+        let mut s = scene(stock_of(stock, |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let items = grouped(&mut s, &[7.0, 7.0, 7.0]);
+        s.world.set_money(hero, purse);
+        assert_eq!(
+            s.with(|f| buy(f, store, hero, items[0], count)),
+            Err(Refused::TooDear),
+            "{case}"
+        );
+        assert_eq!((s.world.backpack(hero).len(), s.purse()), (got, left), "{case}");
+    }
+}

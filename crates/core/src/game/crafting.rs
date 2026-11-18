@@ -32,8 +32,6 @@ use crate::world::game::Data;
 
 #[cfg(test)]
 mod contract_tests;
-#[cfg(test)]
-mod tests;
 
 /// crafting_recipes (m2da_base's id, the movie's `_2DA.TABLE_CRAFTING_RECIPES`).
 pub const TABLE_RECIPES: i32 = 144;

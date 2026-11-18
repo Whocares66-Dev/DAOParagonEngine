@@ -24,8 +24,6 @@ pub mod visit;
 
 #[cfg(test)]
 mod contract_tests;
-#[cfg(test)]
-mod tests;
 
 use crate::world::World;
 
