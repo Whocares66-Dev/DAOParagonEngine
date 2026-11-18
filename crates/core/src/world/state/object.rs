@@ -527,7 +527,51 @@ impl Object {
         .chain(
             (self.kind == ObjectType::Creature).then(|| ("creature", record::Value::Record(self.creature.records()))),
         )
+        .chain(
+            self.trigger
+                .as_ref()
+                .map(|t| ("trigger", record::Value::Record(t.records()))),
+        )
+        .chain(self.sound.as_ref().map(|s| ("sound", R(view(s)))))
+        .chain(
+            self.waypoint
+                .as_ref()
+                .map(|w| ("waypoint", record::Value::Record(w.records()))),
+        )
         .collect()
+    }
+
+    /// The first-entry record of an object whose class has one: a creature's, a placeable's or a trigger's; none for any
+    /// other (their add-to-area, slot +0xF8, is the class's own: `CCCreature::SetLocation` 0x006B6BC0,
+    /// `CCPlaceable::SetLocation` 0x00750B10, `CCTrigger::SetLocation` 0x0079B6B0).
+    pub fn lifecycle(&self) -> Option<&Lifecycle> {
+        match self.kind {
+            ObjectType::Creature => Some(&self.creature.lifecycle),
+            ObjectType::Placeable => self.placeable.as_ref().map(|p| &p.lifecycle),
+            ObjectType::Trigger => self.trigger.as_ref().map(|t| &t.lifecycle),
+            _ => None,
+        }
+    }
+
+    /// A creature's own fields, where the object is one (`CCCreature`'s); none for any other class. Until the holder is made
+    /// with the creature alone, the class is the object's type.
+    pub fn creature_data(&self) -> Option<&crate::game::combat::CreatureData> {
+        (self.kind == ObjectType::Creature).then_some(&self.creature)
+    }
+
+    /// [`Self::creature_data`], to change it.
+    pub fn creature_data_mut(&mut self) -> Option<&mut crate::game::combat::CreatureData> {
+        (self.kind == ObjectType::Creature).then_some(&mut self.creature)
+    }
+
+    /// [`Self::lifecycle`], to change it.
+    pub fn lifecycle_mut(&mut self) -> Option<&mut Lifecycle> {
+        match self.kind {
+            ObjectType::Creature => Some(&mut self.creature.lifecycle),
+            ObjectType::Placeable => self.placeable.as_mut().map(|p| &mut p.lifecycle),
+            ObjectType::Trigger => self.trigger.as_mut().map(|t| &mut t.lifecycle),
+            _ => None,
+        }
     }
 
     /// One field of the object's records stored by its path, `record.field` ([`record::set`]): the remote control's

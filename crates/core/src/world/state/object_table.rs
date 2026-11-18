@@ -155,6 +155,18 @@ impl World {
         self.get_mut(id).filter(|o| o.kind.is_object())
     }
 
+    /// A creature's own fields as `CClientExoApp::GetCreatureById` (0x005D58C0) finds them: none alike for an id naming no
+    /// object (`CGameObjectArray::GetGameObject` failing) and for an object that is not a creature (its type byte, +0x14,
+    /// not 6). The one lookup a rule that reads a creature's fields by id makes; the answer it gives for none is its own.
+    pub fn creature(&self, id: u32) -> Option<&crate::game::combat::CreatureData> {
+        self.get(id).and_then(Object::creature_data)
+    }
+
+    /// [`World::creature`], to change it.
+    pub fn creature_mut(&mut self, id: u32) -> Option<&mut crate::game::combat::CreatureData> {
+        self.get_mut(id).and_then(Object::creature_data_mut)
+    }
+
     /// An object given another id, as a load puts the hero and the party under the ids the save
     /// kept; the world's references to it follow. Meant for a world just made, before anything
     /// holds its old id.
