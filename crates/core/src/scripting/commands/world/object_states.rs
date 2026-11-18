@@ -292,7 +292,7 @@ impl Functions<'_> {
     /// (0x005D5BE0) finds the object and its area (slot 0xA0) is found (`JZ` at 0x0065BC94: with none, no removal, no add and no store): the object is taken out
     /// of its area's team and put at the end of the new team's list (`CCArea::RemoveObjectFromTeam` 0x00687A50,
     /// `AddObjectToTeam` 0x00687980, the CALL at 0x0065BCAD), which GetTeam lists in that order. It writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
-    /// creature's reset (0x006AB900) puts back: the team the object had before its first change is kept.
+    /// creature's reset (0x006AB900) puts back: the team its last template or instance read gave it.
     pub(crate) fn set_team_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let team = m.pop_int()?;
@@ -304,10 +304,7 @@ impl Functions<'_> {
         if !in_area {
             return Ok(());
         }
-        let before = self.game.world.team_of(o);
-        if let Some(x) = self.game.world.get_mut(o) {
-            x.allegiance.original_team.get_or_insert(before);
-        }
+        // SetTeamId writes the current team alone (+0x3C4): the original is the read's.
         self.game.world.change_team(o, team);
         Ok(())
     }
@@ -674,6 +671,28 @@ mod tests {
             w.area_lists(module)
                 .is_none_or(|a| a.team(ObjectType::Creature.type_byte(), 7).is_empty())
         );
+    }
+
+    /// When an object's read gives it a TeamId, the object shall hold it as its team and its original team; a team a save
+    /// then gives it and SetTeamId's shall change its team alone, so the original stays the read one. [CCObject::ReadFields
+    /// 0x0069AAD0: 0x0069B154, 0x0069B15A; CCObject::LoadFromStruct 0x00698ED0: +0x3C4 alone at 0x006993BC; SETTEAMID
+    /// 0x0065BC30: +0x3C4 alone]
+    #[test]
+    fn a_reads_team_is_the_original_that_a_save_and_set_team_id_leave() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let read = crate::world::area::InstanceValues {
+            team: Some(3),
+            ..Default::default()
+        };
+        for (key, v) in crate::world::area::instance_state(&read, ObjectType::Creature) {
+            w.get_mut(c).unwrap().set_word(key, v);
+        }
+        assert_eq!(w.get(c).unwrap().allegiance.original_team, 3);
+        w.get_mut(c).unwrap().set_word("allegiance.team", 5);
+        call(&mut w, c, SET_TEAM_ID, &[O(c), I(6)]);
+        let side = &w.get(c).unwrap().allegiance;
+        assert_eq!((side.team, side.original_team), (6, 3));
     }
 
     /// GetTeamId (0x0065BCD0): the object's current team (+0x3C4, read at 0x0065BD0F) as it is held, any int.

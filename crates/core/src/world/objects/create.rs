@@ -261,9 +261,9 @@ impl Functions<'_> {
             );
         }
         // 0x006AB9F6: the creature's area (slot 0xA0), when it has one, takes it out of its team (RemoveObjectFromTeam) and the
-        // current team becomes the original (0x006AB9FB, unconditional: a creature never changed has none recorded, its
-        // original is its current team, so the copy is then no change) and puts it back at the end of that team's list
-        // (AddObjectToTeam), as `SetTeamId` does.
+        // current team becomes the original (0x006AB9FB, unconditional: the team its last template or instance read gave it,
+        // the constructor's -1 where none gave one) and puts it back at the end of that team's list (AddObjectToTeam), as
+        // `SetTeamId` does.
         // With no area (slot 0xA0 null, `JZ 0x006ABA10` at 0x006AB9EA: `GetArea` 0x00695CD0 answers null too where the area
         // id names an object that is not an area) the team is left as it is: the copy of the original into the current
         // team is made inside the area's branch.
@@ -272,8 +272,7 @@ impl Functions<'_> {
                 .game
                 .world
                 .get(id)
-                .and_then(|o| o.allegiance.original_team)
-                .unwrap_or_else(|| self.game.world.team_of(id));
+                .map_or(crate::world::area_objects::NO_TEAM, |o| o.allegiance.original_team);
             self.game.world.change_team(id, original);
         }
         // 0x006ABA30: slot 0xB0, `Play(1, 1.0, -1.0, 1)`, after the reset whatever it did: the idle row at once, which the

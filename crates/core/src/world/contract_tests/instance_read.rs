@@ -295,7 +295,8 @@ fn an_instance_gives_only_the_fields_it_has() {
         [
             ("pick_lock_level", 30),
             ("interaction.interactive", 0),
-            ("allegiance.team", 4)
+            ("allegiance.team", 4),
+            ("allegiance.original_team", 4)
         ]
     );
 }

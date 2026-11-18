@@ -307,11 +307,11 @@ pub struct Allegiance {
     /// Its team (+0x3C4): the -1 at 0x00B0D948 as made (0x00699B45), [`crate::world::area_objects::NO_TEAM`]; SetTeamId
     /// and the template's and instance's TeamId write it.
     pub team: i32,
-    /// Its original team (+0x3C8), which a pooled creature's reset copies back into its team (0x006AB9FB). The constructor
-    /// copies the same -1 into it (0x00699B53), and `CCObject::ReadFields` (0x0069AAD0) writes the instance's TeamId into
-    /// both teams (0x0069B154); here it is recorded at the first SetTeamId (which writes +0x3C4 alone), none before it,
-    /// when the reset takes the current team.
-    pub original_team: Option<i32>,
+    /// Its original team (+0x3C8), which a pooled creature's reset copies back into its team (0x006AB9FB): the -1 at
+    /// 0x00B0D948 as made (0x00699B53), and the TeamId a template's or an instance's read gives, which
+    /// `CCObject::ReadFields` (0x0069AAD0) writes into both teams (0x0069B154, 0x0069B15A). SetTeamId and the save's load
+    /// write the current team alone.
+    pub original_team: i32,
     /// SetReactionOverride's int (+0x3BC) while its set flag (+0x3B8) is on, hostile only for 1: both 0 as made
     /// (0x00699B2E, 0x00699B34), none; ResetReaction clears the flag.
     pub reaction_override: Option<i32>,
@@ -324,7 +324,7 @@ impl Default for Allegiance {
         Self {
             group: -1,
             team: crate::world::area_objects::NO_TEAM,
-            original_team: None,
+            original_team: crate::world::area_objects::NO_TEAM,
             reaction_override: None,
             last_hostile_actor: None,
         }
@@ -334,7 +334,7 @@ impl Default for Allegiance {
 crate::record! { Allegiance {
     group: Int;
     team: Int;
-    original_team: MaybeInt;
+    original_team: Int;
     reaction_override: MaybeInt;
     last_hostile_actor: Object;
 } }

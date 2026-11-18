@@ -279,6 +279,7 @@ pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str
         ("can_be_tracked", f.trackable),
         ("interaction.interactive", f.useable.map(i32::from)),
         ("allegiance.team", f.team),
+        ("allegiance.original_team", f.team),
         (rank, f.rank),
     ]
     .into_iter()

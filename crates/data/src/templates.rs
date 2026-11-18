@@ -134,6 +134,8 @@ fn creature_script(file: &Creature) -> TemplateScript {
     let state = [
         ("allegiance.group", CreatureInt::GroupId),
         ("allegiance.team", CreatureInt::TeamId),
+        // ReadFields writes the TeamId into the original team too (0x0069B15A).
+        ("allegiance.original_team", CreatureInt::TeamId),
         ("rank", CreatureInt::Rank),
         // The treasure scripts roll its loot by it (GetCreatureProperty 315).
         ("treasure_category", CreatureInt::TreasureCategory),
@@ -186,6 +188,7 @@ fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScri
     let state = [
         ("allegiance.group", PlaceableInt::GroupId),
         ("allegiance.team", PlaceableInt::TeamId),
+        ("allegiance.original_team", PlaceableInt::TeamId),
         ("protection.plot", PlaceableInt::Plot),
     ]
     .into_iter()

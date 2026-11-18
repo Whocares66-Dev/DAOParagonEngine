@@ -3218,7 +3218,7 @@ pub(super) fn health_row_only(w: &mut World) {
 pub(super) fn teams(w: &mut World, c: u32, current: i32, original: i32) {
     let o = w.get_mut(c).expect("the creature");
     o.allegiance.team = current;
-    o.allegiance.original_team = Some(original);
+    o.allegiance.original_team = original;
 }
 
 /// `c`'s current team.

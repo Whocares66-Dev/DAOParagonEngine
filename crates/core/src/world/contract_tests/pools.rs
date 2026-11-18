@@ -536,15 +536,13 @@ fn a_reset_puts_the_creature_at_the_end_of_its_original_team_in_an_area() {
     }
     let (mut w, area, [id, _]) = pooled();
     let other = object(&mut w, area, ObjectType::Creature, "other", Vec3::ZERO);
+    // Both teams 2, as a template's or an instance's read leaves them.
     for o in [id, other] {
         team_changed(&mut w, o, 2);
+        teams(&mut w, o, 2, 2);
     }
     assert_eq!(create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)), id);
-    assert_eq!(
-        team_now(&w, id),
-        2,
-        "the original is the current where none was recorded"
-    );
+    assert_eq!(team_now(&w, id), 2, "the original the read gave");
     assert_eq!(team_list(&w, area, 2), [other, id], "the end of the list");
     assert_eq!(idle_plays(&w), [id, id], "CreateObject and its handler each reset it");
 }
