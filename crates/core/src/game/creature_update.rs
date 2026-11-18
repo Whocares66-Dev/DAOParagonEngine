@@ -567,7 +567,7 @@ pub fn ambient_idle_row(
 /// see [`crate::game::effects::refresh_hand_item_stealth`].
 pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
     if client_update_combatant_block(world, id) {
-        crate::game::effects::refresh_hand_item_stealth(&mut crate::scripting::commands::Functions::new(world), id);
+        world.with_installed_tables(|f| crate::game::effects::refresh_hand_item_stealth(f, id));
     }
 }
 
@@ -594,7 +594,9 @@ pub fn client_update(
     if client_update_combatant_block(world, id) {
         refresh_shown_level(world, id);
         refresh_pool_member_state(world, data, id);
-        crate::game::effects::refresh_hand_item_stealth(&mut crate::scripting::commands::Functions::new(world), id);
+        let mut f = crate::scripting::commands::Functions::new(world);
+        f.data = data;
+        crate::game::effects::refresh_hand_item_stealth(&mut f, id);
     }
     woke
 }

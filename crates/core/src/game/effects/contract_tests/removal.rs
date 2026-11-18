@@ -1229,6 +1229,32 @@ fn a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once() {
     }
 }
 
+/// When a party creature's stealth ends, the effects holder shall at the creature's next client update show its hand
+/// item's on-hit property visual again, the property's row read from the game's itemprps.gda. [RefreshHandItemStealth
+/// 0x006BC420, run by the client update at 0x006BD6E3; ClearHandItemStealth 0x006BC340: ApplyLastOnHitPropertyVfx
+/// 0x00759880 at 0x006BC351]
+#[test]
+fn a_party_creatures_stealth_ending_shows_its_weapons_property_visual_again_at_its_client_update() {
+    /// Property 10 is an on-hit property (itemprps.gda, 107) whose visual is row 5000.
+    const ON_HIT: i32 = 10;
+    const ROWS: Tables = Tables {
+        ints: &[(107, "IPType", ON_HIT, 2), (107, "VFX", ON_HIT, 5000)],
+        ..Tables::NONE
+    };
+    let (mut w, creature, item) = armed();
+    crate::test_support::install_scripts(&mut w, table(), Some(&ROWS));
+    let mut data = crate::game::items::ItemData::of(&Default::default());
+    data.owner = creature;
+    data.props.properties = vec![ON_HIT];
+    data.props.powers = vec![1];
+    data.props.property_effects = vec![-1];
+    w.get_mut(item).unwrap().item = Some(data);
+    w.get_mut(creature).unwrap().state.insert("stealth", 0);
+    w.get_mut(creature).unwrap().creature.timers.stealth_dirty = true;
+    crate::game::creature_update::refresh_hand_item_stealth(&mut w, creature);
+    assert_eq!(marks(&w, item), [ON_HIT]);
+}
+
 /// A world whose hero wears an item in each hand slot (main hand, off hand, ranged ammunition), each with the ghost
 /// mark.
 fn three_hand_items() -> (World, u32, [u32; 3]) {
