@@ -16,7 +16,6 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
 use crate::world::World;
-use crate::world::creature::drawn_weapons::{DRAWN_MAIN, TEMPLATE_DRAWN};
 use crate::world::state::object::ObjectType;
 
 /// A creature in the hero's area, so the world's pass updates it.
@@ -63,11 +62,15 @@ fn p10_a_change_of_combat_state_queues_the_draw_the_sheathe_or_the_beasts_animat
 
     // Armed and standing, with an attack target: the leave.
     w.get_mut(human).unwrap().commands.clear();
-    w.get_mut(human).unwrap().state.insert(DRAWN_MAIN, 1);
-    w.get_mut(human).unwrap().creature.attack_target = Some(7);
+    w.get_mut(human)
+        .unwrap()
+        .creature
+        .combat
+        .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
+    w.get_mut(human).unwrap().creature.combat.set_attack_target(Some(7));
     call(&mut w, human, SET_COMBAT_STATE, &[O(human), I(2)]);
     assert_eq!(queued(&w, human), [(SHEATHING, 0)], "the sheathe");
-    assert_eq!(w.get(human).unwrap().creature.attack_target, None);
+    assert_eq!(w.get(human).unwrap().creature.combat.attack_target(), None);
     assert!(!crate::game::approach::is_in_combat(&w, human), "2 is not in combat");
     assert_eq!(call(&mut w, human, GET_COMBAT_STATE, &[O(human)]), [I(2)]);
 
@@ -86,9 +89,13 @@ fn p10_a_change_of_combat_state_queues_the_draw_the_sheathe_or_the_beasts_animat
     let kept = beside(&mut w, human, Vec3::ZERO);
     let x = w.get_mut(kept).unwrap();
     x.state.insert("humanoid", 1);
-    x.state.insert(DRAWN_MAIN, 1);
-    x.state.insert(TEMPLATE_DRAWN, 1);
-    x.state.insert("combat_state", 1);
+    x.creature
+        .combat
+        .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
+    x.creature.combat.set_keeps_weapons_drawn(true);
+    x.creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
     call(&mut w, kept, SET_COMBAT_STATE, &[O(kept), I(0)]);
     assert!(
         queued(&w, kept).is_empty(),
@@ -109,8 +116,12 @@ fn p10_a_hard_clear_after_the_leave_frees_the_sheathe() {
     let c = creature(&mut w, Vec3::ZERO);
     let x = w.get_mut(c).unwrap();
     x.state.insert("humanoid", 1);
-    x.state.insert(DRAWN_MAIN, 1);
-    x.state.insert("combat_state", 1);
+    x.creature
+        .combat
+        .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
+    x.creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(0)]);
     assert_eq!(queued(&w, c), [(SHEATHING, 0)]);
     call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]);
@@ -126,8 +137,12 @@ fn p10_an_armed_humanoid_on_the_move_sheathes_over_its_walk() {
     let c = creature(&mut w, Vec3::ZERO);
     let x = w.get_mut(c).unwrap();
     x.state.insert("humanoid", 1);
-    x.state.insert(DRAWN_MAIN, 1);
-    x.state.insert("combat_state", 1);
+    x.creature
+        .combat
+        .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
+    x.creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
     x.creature.movement_state = 1;
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(0)]);
     assert!(queued(&w, c).is_empty());
@@ -168,7 +183,11 @@ fn p11_threat_cools_and_nears_at_each_update_in_combat_and_the_most_hated_is_fir
         "out of combat the table stands"
     );
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(0)]), [F(20.0)]);
-    w.get_mut(c).unwrap().state.insert("combat_state", 2);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
     update(&mut w, 2000.0);
     assert_eq!(
         call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]),
@@ -225,7 +244,7 @@ fn p11_the_table_takes_a_sixth_only_over_the_fifth_and_then_drops_the_last_ranke
 /// A shot's stage for properties 6 to 8: a shooter at the origin and its target `far` metres along x, in the hero's area,
 /// the shooter's main hand's record a hit (1) on the target with damage effect [`EFFECT`].
 mod shot {
-    use crate::game::combat::attack::combat_data::Hand;
+    use crate::game::combat::attack::attack_record::Hand;
     use crate::game::combat::projectile::{Flying, Struck};
     use crate::game::effects::projectiles::{Arrived, Projectile, ProjectileHost};
     use crate::math::Vec3;
@@ -335,7 +354,7 @@ mod shot {
 /// vector 0 where the arrow is (to a tolerance of the flight's arrival, 1 cm) and vector 1 its heading.
 #[test]
 fn p6_a_shots_attack_impact_comes_from_its_arrow_when_it_arrives() {
-    use crate::game::combat::attack::combat_data::Hand;
+    use crate::game::combat::attack::attack_record::Hand;
     let (mut w, shooter, target) = shot::stage(5.0, 1);
     let arrow = shot::load(&mut w, shooter, target);
     assert_eq!(w.get(shooter).unwrap().creature.attack.hands[0], Hand::RESET);
@@ -473,4 +492,44 @@ fn p8_a_commands_end_lets_go_of_an_unfired_arrow_and_not_of_one_in_flight() {
         given.extend(shot::frame(&mut w, &mut level, shooter));
     }
     assert_eq!(given.len(), 1, "its impact still comes: {given:?}");
+}
+
+/// The combat record's times: `SetAttackDuration` and `SetAimLoopDuration` (`ScriptCommand::SetAttackOrAimLoopDuration`
+/// 0x00659D30) keep the script's seconds as whole milliseconds, truncated (`ftol` at 0x00659D81), on a creature alone
+/// (`GetCreatureById` at 0x00659D93); a time under a millisecond is none, so the Aim plays at its own length
+/// (`QueueAimFireIfSeen` 0x007A4DD0 tests the stored int above 0), and a command's end zeroes both (`EndShared` 0x00746A74).
+/// Exact.
+#[test]
+fn the_scripts_swing_times_are_whole_milliseconds_on_a_creature_until_its_command_ends() {
+    use crate::scripting::commands::names::{SET_AIM_LOOP_DURATION, SET_ATTACK_DURATION};
+    let mut w = World::default();
+    let c = creature(&mut w, Vec3::ZERO);
+    let chest = beside(&mut w, c, Vec3::ZERO);
+    w.get_mut(chest).unwrap().kind = ObjectType::Placeable;
+    call(&mut w, c, SET_ATTACK_DURATION, &[O(c), F(1.2345)]);
+    call(&mut w, c, SET_AIM_LOOP_DURATION, &[O(c), F(0.0004)]);
+    call(&mut w, c, SET_ATTACK_DURATION, &[O(chest), F(2.0)]);
+    let times = |w: &World, o: u32| {
+        let combat = &w.get(o).unwrap().creature.combat;
+        (combat.attack_duration_ms(), combat.aim_loop_ms())
+    };
+    assert_eq!(times(&w, c), (1234, 0));
+    assert_eq!(times(&w, chest), (0, 0), "no creature keeps no time");
+    call(&mut w, c, SET_ATTACK_DURATION, &[O(c), F(0.0009)]);
+    assert_eq!(
+        crate::game::swing::aim_step(1.0, times(&w, c).0),
+        (1.0, 1.0),
+        "under a millisecond the Aim keeps its own length"
+    );
+    call(&mut w, c, SET_ATTACK_DURATION, &[O(c), F(0.5)]);
+    w.add_command(
+        c,
+        CommandData {
+            kind: WAIT,
+            ..CommandData::default()
+        },
+    );
+    assert!(w.start_next(c, None).is_some());
+    w.clear_all_commands(c);
+    assert_eq!(times(&w, c), (0, 0));
 }
