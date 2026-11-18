@@ -326,9 +326,10 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         // low byte (0x0074D7D8 `MOV AL, byte ptr [EDI + 0x5ec]`), which scripts' 0 and 1 fill alike.
         trap_detected: o.placeable.as_ref().is_some_and(|p| p.trap_detected() as u8 != 0),
         // SavegameObjectDCDetectCheck / DCDisarmCheck (16260, 16261: +0x644, +0x648; DAOLib dev/SAVE_WRITER.md), written
-        // where the placeable has them, as `CCPlaceable::SaveToStruct` does where the template has them.
-        detect_check: state("trap_detection_difficulty"),
-        disarm_check: state("trap_disarm_difficulty"),
+        // wherever the struct's template has them (`CCPlaceable::SaveToStruct` 0x0074D600: `HasField` 0x004D9F90 at
+        // 0x0074D7FA and 0x0074D81D), whatever value the placeable holds: 0 for one no template or save gave a trap.
+        detect_check: Some(state("trap_detection_difficulty").unwrap_or(0)),
+        disarm_check: Some(state("trap_disarm_difficulty").unwrap_or(0)),
         name_strref: None,
         // IsBodyBag (0x40D9) is the flag `SetIsBodyBag` stores (+0x600, `!= 0`, 0x0074D600), whatever the link; LootableObjectId
         // (0x40DA, +0x664) is the corpse the bag holds the loot of, -1 with none.
@@ -1189,6 +1190,30 @@ mod tests {
             o.creature.items_scaled = true;
         });
         assert_eq!((saved.stealth, saved.items_scaled), (1, true));
+    }
+
+    /// When a placeable is saved, the save shall write its trap's two checks whether or not anything gave it a trap, 0 for
+    /// one nothing gave. [`CCPlaceable::SaveToStruct` 0x0074D600: `HasField` 0x004D9F90 at 0x0074D7FA and 0x0074D81D, the
+    /// SetInt32 of +0x644 at 0x0074D811 and of +0x648 at 0x0074D834]
+    #[test]
+    fn a_placeable_with_no_trap_still_writes_its_traps_checks() {
+        let mut world = World::default();
+        let area = world.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let chest = world.add(
+            ObjectType::Placeable,
+            "chest",
+            "chest",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let saved = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
+        assert_eq!((saved.detect_check, saved.disarm_check), (Some(0), Some(0)));
     }
 
     /// A trap found (+0x5EC) is saved and given back by a load.
