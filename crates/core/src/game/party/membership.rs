@@ -397,7 +397,7 @@ pub fn empty_for_load(world: &mut World) {
 
 /// SetFollowerState from the host (a load's, the remote control's): the script function's own work.
 pub fn set_follower_state(world: &mut World, o: u32, state: i32) {
-    Functions::new(world).set_follower_state(o, state);
+    world.with_installed_tables(|f| f.set_follower_state(o, state));
 }
 
 /// Why a creature leaves: asked by a state (a script, a load, the picker), which the party may refuse, or destroyed

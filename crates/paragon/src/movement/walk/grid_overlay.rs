@@ -239,11 +239,9 @@ pub(crate) fn click_route(
                     })
                 }
                 // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
-                None => paragon_core::game::party::follow::move_click(
-                    &mut paragon_core::scripting::commands::Functions::new(&mut world.0),
-                    point,
-                    Some(&ground),
-                ),
+                None => world
+                    .0
+                    .with_installed_tables(|f| paragon_core::game::party::follow::move_click(f, point, Some(&ground))),
             }
             route.start = None;
             return;
