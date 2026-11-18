@@ -166,7 +166,7 @@ impl Functions<'_> {
     /// for.
     pub(crate) fn get_active_weapon_set(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        m.push(Value::Int(self.creature_state(o, "weapon_set", 0)));
+        m.push(Value::Int(self.creature_field(o, |c| c.gear.active_weapon_set)));
         Ok(())
     }
 
@@ -437,7 +437,7 @@ impl Functions<'_> {
     /// object falls through to the item, area-of-effect and placeable cases, which do not take it.
     pub(crate) fn set_can_use_item(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        self.set_creature_state(o, "can_use_item", v);
+        self.set_creature_field(o, |c| c.gear.item_condition_result = v);
         Ok(())
     }
 
@@ -479,8 +479,8 @@ impl Functions<'_> {
     /// equipment: kept for the interface).
     pub(crate) fn set_can_change_equipment(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = i32::from(m.pop_int()? != 0);
-        self.set_creature_state(o, "can_change_equipment", v);
+        let v = m.pop_int()? != 0;
+        self.set_creature_field(o, |c| c.gear.can_change_equipment = v);
         Ok(())
     }
 
@@ -821,14 +821,7 @@ mod tests {
         call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
         assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
         assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
-        assert_eq!(
-            w.get(c)
-                .unwrap()
-                .state
-                .get(crate::world::state::object::WEAPON_SET)
-                .copied(),
-            Some(1)
-        );
+        assert_eq!(Some(w.get(c).unwrap().creature.gear.active_weapon_set), Some(1));
     }
 
     /// SetTeamID (0x0065BC30) with -1: `AddObjectToTeam` returns at once for team -1 (`CMP EBP, -1` at 0x006879AB), so

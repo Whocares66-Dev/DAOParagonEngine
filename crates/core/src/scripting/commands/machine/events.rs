@@ -404,7 +404,7 @@ mod tests {
             let (mut w, area) = world();
             let hero = w.hero();
             let c = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
-            let set = |w: &World| w.get(c).unwrap().state.get("weapon_set").copied().unwrap_or(0);
+            let set = |w: &World| w.get(c).unwrap().creature.gear.active_weapon_set;
             call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(2)]);
             assert_eq!(set(&w), 0);
             call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(-5)]);

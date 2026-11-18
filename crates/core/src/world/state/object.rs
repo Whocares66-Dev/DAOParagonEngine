@@ -14,9 +14,6 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::hash::Hash;
 
-/// The state key of a creature's active weapon set (`SwitchWeaponSet`'s; the combat data's equipment set).
-pub(crate) const WEAPON_SET: &str = "weapon_set";
-
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectType {

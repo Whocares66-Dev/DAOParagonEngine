@@ -371,9 +371,17 @@ fn can_change_equipment_is_stored_as_a_flag_on_the_creature() {
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
     for (value, flag) in FLAG_STEPS {
         assert!(call(&mut w, caller, SET_CAN_CHANGE_EQUIPMENT, &[O(c), I(value)]).is_empty());
-        assert_eq!(field(&w, c, "can_change_equipment"), Some(flag), "{value}");
+        assert_eq!(
+            field(&w, c, "creature.gear.can_change_equipment"),
+            Some(flag),
+            "{value}"
+        );
     }
-    assert_eq!(field(&w, caller, "can_change_equipment"), None, "the caller");
+    assert_eq!(
+        field(&w, caller, "creature.gear.can_change_equipment"),
+        Some(1),
+        "the caller"
+    );
 }
 
 /// If a script sets whether an object that is no creature, or no object, can change its equipment, then the creature
@@ -399,7 +407,7 @@ fn can_change_equipment_on_no_creature_is_stored_nowhere() {
             "{kind:?}"
         );
         if let Some(x) = w.get(o) {
-            assert!(!x.state.contains_key("can_change_equipment"), "{kind:?}");
+            assert!(x.creature.gear.can_change_equipment, "{kind:?}");
         }
     }
 }

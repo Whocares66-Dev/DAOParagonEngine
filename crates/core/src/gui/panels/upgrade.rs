@@ -253,7 +253,6 @@ mod tests {
     use crate::game::party::membership::set_follower_state;
     use crate::math::Vec3;
     use crate::world::state::object::ObjectType;
-    use crate::world::state::object::WEAPON_SET;
     use crate::{game::items::SLOT_MAIN, world::World};
 
     /// A creature of the pool, its follower state given.
@@ -337,7 +336,7 @@ mod tests {
         let set0_main = stored(&mut w, a, 0, SLOT_MAIN);
         let all = [(set0_main, a), (set0_off, a), (set1_main, a)];
         for active in [0, 1] {
-            w.get_mut(a).unwrap().insert_state(WEAPON_SET, active);
+            w.get_mut(a).unwrap().creature.gear.active_weapon_set = active;
             assert_eq!(gui_item_upgrade_on_show(&w), all);
         }
     }

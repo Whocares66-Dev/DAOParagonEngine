@@ -4426,14 +4426,11 @@ fn two_sets() -> (World, u32, u32, u32) {
     (w, c, first, second)
 }
 
-/// The active set (`crate::world::state::object::WEAPON_SET`, 0 when unset) and what the main hand holds.
+/// The active set (`Gear::active_weapon_set`, 0 as made) and what the main hand holds.
 fn active_and_hand(w: &World, c: u32) -> (i32, Option<u32>) {
     let o = w.get(c).unwrap();
     (
-        o.state
-            .get(crate::world::state::object::WEAPON_SET)
-            .copied()
-            .unwrap_or(0),
+        o.creature.gear.active_weapon_set,
         o.equipped.get(&crate::game::items::SLOT_MAIN).copied(),
     )
 }
@@ -4499,13 +4496,7 @@ fn switch_weapon_set_0x0065ccc0_skips_an_object_not_a_creature() {
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
     for set in [1, -1] {
         call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(p), I(set)]);
-        assert!(
-            !w.get(p)
-                .unwrap()
-                .state
-                .contains_key(crate::world::state::object::WEAPON_SET),
-            "set {set}"
-        );
+        assert!(!(w.get(p).unwrap().creature.gear.active_weapon_set != 0), "set {set}");
     }
     assert!(!aborts(&mut w, SWITCH_WEAPON_SET, &[O(OBJECT_INVALID), I(1)]));
     assert_eq!(active_and_hand(&w, c), (0, Some(first)));

@@ -29,7 +29,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::test_support::trace::{Seen, seen};
 use crate::test_support::{ANY, Placeables, TableRows, Tables, events, set_health};
 use crate::world::World;
-use crate::world::state::object::{ObjectType, WEAPON_SET};
+use crate::world::state::object::ObjectType;
 
 /// Fixture: an id no object has.
 const GONE: u32 = 9999;
@@ -293,7 +293,7 @@ fn armed(drawn: bool) -> (Stage, u32, u32, u32) {
 
 /// The set active on `c`, as GetActiveWeaponSet reads it.
 fn active_set(s: &Stage, c: u32) -> i32 {
-    s.w.get(c).unwrap().state.get(WEAPON_SET).copied().unwrap_or(0)
+    s.w.get(c).unwrap().creature.gear.active_weapon_set
 }
 
 fn main_hand(s: &Stage, c: u32) -> Option<u32> {
@@ -453,7 +453,7 @@ fn an_owner_that_is_no_creature_switches_and_talks_to_nobody() {
         let mut body = Bare::default();
         step_with_tables(&mut w, &mut body, p, 0.0, None);
         assert!(body.sheathed.is_empty(), "{case}: no draw");
-        assert!(!w.get(p).unwrap().state.contains_key(WEAPON_SET), "{case}: no set");
+        assert_eq!(w.get(p).unwrap().creature.gear.active_weapon_set, 0, "{case}: no set");
         let heard: Vec<i32> = events(&mut w).into_iter().map(|e| e.1).collect();
         assert!(!heard.contains(&EVENT_TYPE_DIALOGUE), "{case}: nothing said");
         assert!(!heard.contains(&COMMAND_COMPLETE), "{case}: not ended in its own step");

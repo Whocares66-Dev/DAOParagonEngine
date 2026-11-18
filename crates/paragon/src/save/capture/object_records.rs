@@ -151,8 +151,7 @@ pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
 
 pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<SavedCreature> {
     let o = world.get(id)?;
-    let state = |k: &str| o.state.get(k).copied();
-    let set = state("weapon_set").unwrap_or(0);
+    let set = o.creature.gear.active_weapon_set;
     let mut equipment: Vec<SavedItem> = o
         .equipped
         .iter()
@@ -655,7 +654,7 @@ mod tests {
         let worn = item();
         let stowed = item();
         let o = world.get_mut(c).unwrap();
-        o.insert_state("weapon_set", active);
+        o.creature.gear.active_weapon_set = active;
         o.equipped.insert(slot, worn);
         o.weapon_sets.insert((1 - active, stowed_slot), stowed);
         let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");

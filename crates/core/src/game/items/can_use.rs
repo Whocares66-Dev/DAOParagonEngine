@@ -22,8 +22,6 @@ use crate::world::state::object::ObjectType;
 
 /// `itemprps.IPType` of a restriction ("Required: ...").
 pub const RESTRICTION: i32 = 3;
-/// The state `SetCanUseItem` writes (creature +0xC70).
-const CAN_USE_ITEM: &str = "can_use_item";
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`'s row of `globals` (`PUSH 0x12` at 0x00755E60; 10000 in the shipped table).
 pub(crate) const IGNORE_REQUIREMENTS_ROW: i32 = 18;
 /// globals.gda's `Value` column, by the hash `CRules::GetGlobalFloat` is given (`PUSH 0x3FC13DE1` at 0x00755E5B).
@@ -165,7 +163,7 @@ pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
 /// passes the property's id from that list, not an index).
 pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, property: i32) -> i32 {
     if let Some(o) = game.world.get_mut(creature) {
-        o.insert_state(CAN_USE_ITEM, 0);
+        o.creature.gear.item_condition_result = 0;
     }
     let script = itemprps::condition_script(game.tables(), property);
     let e = crate::scripting::event_types::item_ontest_usable::condition(creature, item, property);
@@ -179,7 +177,7 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
     }
     game.world
         .get(creature)
-        .and_then(|o| o.state.get(CAN_USE_ITEM).copied())
+        .map(|o| o.creature.gear.item_condition_result)
         .unwrap_or(0)
 }
 
@@ -195,7 +193,7 @@ pub fn meets_item_property_condition(game: &mut Game<'_>, creature: u32, item: u
 pub fn quickbar_locked_out(world: &World, creature: u32) -> bool {
     let can_change = world
         .get(creature)
-        .and_then(|o| o.state.get("can_change_equipment").copied())
+        .map(|o| i32::from(o.creature.gear.can_change_equipment))
         .unwrap_or(1)
         != 0;
     !can_change && world.interface.quickbars.get(&creature).is_some_and(|b| b.locked)

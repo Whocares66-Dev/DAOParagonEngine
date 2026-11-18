@@ -157,9 +157,7 @@ fn a_locked_quickbar_keeps_a_creature_from_an_item_with_an_ability() {
     {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
-        g.w.get_mut(c)
-            .unwrap()
-            .insert_state("can_change_equipment", i32::from(can_change));
+        g.w.get_mut(c).unwrap().creature.gear.can_change_equipment = can_change;
         let quickbar = |locked| crate::gui::quickbar::Quickbar {
             locked,
             ..Default::default()

@@ -460,7 +460,7 @@ pub(super) fn refresh_tree(
             // (0x006AE0A0) sets to `state == 1` (0x006AE0D7 to 0x006AE0E9) with the state's own write.
             in_combat: o.creature.combat.is_in_combat(),
             ability_upkeep_cost: o.creature.ability_upkeep_cost,
-            equipment_locked: o.state.get("can_change_equipment").copied() == Some(0),
+            equipment_locked: !o.creature.gear.can_change_equipment,
             equipment_layout: layout.layout,
             can_switch_weapon_sets: layout.can_switch_weapon_sets,
             // The party data's attribute `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) reads, which `CCParty::Add` writes.
@@ -468,7 +468,7 @@ pub(super) fn refresh_tree(
             can_level_up,
             portrait_level_up: w.interface.can_level_up.contains(&id),
             equipment,
-            weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
+            weapon_set: o.creature.gear.active_weapon_set,
             abilities: o.abilities.clone(),
             tactics: paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, id).cloned(),
             effects: effect_icons(o.effects.valid(), |kind| {

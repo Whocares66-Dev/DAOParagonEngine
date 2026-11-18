@@ -20,7 +20,6 @@ use crate::scripting::value::Value;
 use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::tables::{itemstatdefines, ts_material};
 use crate::world::properties::MODIFIER;
-use crate::world::state::object::WEAPON_SET;
 
 mod ammunition;
 mod events;
@@ -208,7 +207,7 @@ fn two_sets(b: &mut Bench, active: i32) -> TwoSets {
     let c = b.stranger();
     let [sword, armour, axe] = [b.loose("sword"), b.loose("sword"), b.loose("sword")];
     let o = b.w.get_mut(c).unwrap();
-    o.insert_state(WEAPON_SET, active);
+    o.creature.gear.active_weapon_set = active;
     o.equipped.insert(MAIN, sword);
     o.equipped.insert(CHEST, armour);
     o.weapon_sets.insert((1 - active, MAIN), axe);

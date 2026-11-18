@@ -73,9 +73,6 @@ pub(crate) fn mark_effects_dirty(world: &mut World, holder: u32) {
     }
 }
 
-/// The state key of the creature's `CanChangeEquipment` attribute (+0x5F4, `SetCanChangeEquipment`'s), which the refresh keeps from the
-/// effects' flag 9.
-const CAN_CHANGE_EQUIPMENT: &str = "can_change_equipment";
 /// The effects' flag bit `RefreshPoolMemberState` reads for the quickbar lock (`SHR EAX, 0x8` at 0x006BBD6D).
 const FLAG_QUICKBAR_LOCK_SHIFT: u32 = 8;
 /// The effects' flag bit it reads for the equipment lock (`SHR EAX, 0x9` at 0x006BBD84).
@@ -121,10 +118,7 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
     }
     let Some(o) = world.get_mut(id) else { return };
-    o.insert_state(
-        CAN_CHANGE_EQUIPMENT,
-        i32::from(flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0),
-    );
+    o.creature.gear.can_change_equipment = flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0;
     // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no validity asked.
     let summoned = crate::game::effects::holder::is_summoned_creature(o.effects.with_invalid(), id);
     let summoned_id = crate::game::effects::holder::summoned_creature_id(o.effects.with_invalid(), id);
@@ -702,11 +696,11 @@ mod tests {
         let (mut w, hero, other) = pool_world();
         refresh_pool_member_state(&mut w, None, hero);
         crate::game::party::selection::take_input_group_refreshes(&mut w);
-        w.get_mut(hero).unwrap().insert_state(CAN_CHANGE_EQUIPMENT, 0);
+        w.get_mut(hero).unwrap().creature.gear.can_change_equipment = false;
         w.interface.quickbars.get_mut(&hero).unwrap().locked = true;
         w.get_mut(hero).unwrap().effects.push(link(1, vec![other, hero]));
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), Some(0));
+        assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(0));
         assert!(w.interface.quickbars[&hero].locked);
         assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
         assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
@@ -766,14 +760,14 @@ mod tests {
             .effects
             .push(effect_of(1, kind, 1 << FLAG_QUICKBAR_LOCK_SHIFT, vec![]));
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), Some(1));
+        assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(1));
         w.get_mut(hero)
             .unwrap()
             .effects
             .push(effect_of(2, kind, 1 << FLAG_EQUIPMENT_LOCK_SHIFT, vec![]));
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), Some(0));
+        assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(0));
     }
 
     /// 0x006BBDC9-0x006BBDCF: a pool member that is not the controlled creature asks for no input-group refresh; the
@@ -786,7 +780,11 @@ mod tests {
         crate::game::party::selection::take_input_group_refreshes(&mut w);
         mark_effects_dirty(&mut w, other);
         refresh_pool_member_state(&mut w, None, other);
-        assert_eq!(attribute(&w, other, CAN_CHANGE_EQUIPMENT), Some(1), "a pool member");
+        assert_eq!(
+            attribute(&w, other, "creature.gear.can_change_equipment"),
+            Some(1),
+            "a pool member"
+        );
         assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(
@@ -898,7 +896,7 @@ mod tests {
         let (mut w, _) = setup();
         let hero = w.hero();
         refresh_pool_member_state(&mut w, Some(&LOCKED), hero);
-        assert_eq!(w.get(hero).unwrap().state.get(CAN_CHANGE_EQUIPMENT), Some(&0));
+        assert!(!w.get(hero).unwrap().creature.gear.can_change_equipment);
     }
 
     #[test]

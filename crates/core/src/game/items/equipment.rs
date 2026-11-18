@@ -1209,7 +1209,7 @@ fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
         }
     }
     if let Some(o) = game.world.get_mut(creature) {
-        o.insert_state(crate::world::state::object::WEAPON_SET, next);
+        o.creature.gear.active_weapon_set = next;
     }
     passives::reapply_passives_for_weapons(game, creature);
 }

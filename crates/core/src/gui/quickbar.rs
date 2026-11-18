@@ -1097,13 +1097,7 @@ mod tests {
 
         /// The hero's active weapon set (`ForScript_SwitchWeaponSet`'s, 0 until switched).
         fn weapon_set(&self) -> i32 {
-            self.w
-                .get(self.hero)
-                .unwrap()
-                .state
-                .get(crate::world::state::object::WEAPON_SET)
-                .copied()
-                .unwrap_or(0)
+            self.w.get(self.hero).unwrap().creature.gear.active_weapon_set
         }
 
         /// The hero doing a command of `kind`, with `queued` behind it.
@@ -2443,12 +2437,12 @@ mod tests {
         let (mut w, _, member, _) = gui_party();
         w.get_mut(member).unwrap().creature.profile.combatant = 1;
         w.get_mut(member).unwrap().creature.timers.effects_dirty = true;
-        w.get_mut(member).unwrap().state.remove("can_change_equipment");
+        w.get_mut(member).unwrap().creature.gear.can_change_equipment = true;
         crate::game::creature_update::refresh_pool_member_state_in_update(&mut w, None, member);
         assert!(dirty(&w, member), "the creature's own update does not get to it");
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(!dirty(&w, member));
-        assert_eq!(w.get(member).unwrap().state.get("can_change_equipment"), Some(&1));
+        assert!(w.get(member).unwrap().creature.gear.can_change_equipment);
     }
 
     /// `CCParty::UpdateMemberGuiStats` (0x0062FE94, 0x0062FF26-0x0062FF57): a written purse raises EVENT_TYPE_PARTY_MONEY_CHANGED

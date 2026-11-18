@@ -809,7 +809,7 @@ mod tests {
             h.weapon_sets.insert((1, SLOT_MAIN), set1);
             h.weapon_sets.insert((0, SLOT_OFFHAND), set0);
             h.equipped.insert(5, worn);
-            h.insert_state(crate::world::state::object::WEAPON_SET, 1);
+            h.creature.gear.active_weapon_set = 1;
         }
         let root = player(&mut w, &Fixture::default());
         let equipped = root.child("EquippedItems").unwrap();
@@ -836,7 +836,7 @@ mod tests {
                 h.equipped.insert(SLOT_RANGEDAMMO, arrows);
                 h.equipped.insert(3, armour);
                 h.weapon_sets.insert((1 - active, SLOT_OFFHAND), bow);
-                h.insert_state(crate::world::state::object::WEAPON_SET, active);
+                h.creature.gear.active_weapon_set = active;
             }
             let root = player(&mut w, &Fixture::default());
             let equipped = root.child("EquippedItems").unwrap();
