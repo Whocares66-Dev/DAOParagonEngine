@@ -479,7 +479,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
 }
         }
         o.insert_state("max_health", p.max_health as i32);
-        o.insert_state(paragon_core::world::objects::placeables::TREASURE_RANK, p.rank);
+        if let Some(h) = o.placeable.as_mut() {
+    h.container.treasure_rank = p.rank;
+}
         o.insert_state(
             paragon_core::world::objects::placeables::TREASURE_CATEGORY,
             p.treasure_group,
@@ -490,12 +492,16 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
         // (+0x664 is read whatever the flag, as it is saved whatever the flag: 0x0074D600.)
         if let Some(creature) = p.lootable_object {
-            o.insert_state("body_bag_of", creature as i32);
+            if let Some(h) = o.placeable.as_mut() {
+    h.container.lootable_object = Some(creature);
+}
         }
         // Its corpse's appearance (+0x668, LootableCreatureAppearanceType): what names the model a decayed bag is drawn
         // and met by (`level::corpse_model_of`), kept by the save as the engine's is.
         if let Some(appearance) = p.lootable_appearance.filter(|&a| a != 0) {
-            o.insert_state(paragon_core::world::doors::BODY_BAG_APPEARANCE, appearance.into());
+            if let Some(h) = o.placeable.as_mut() {
+    h.container.body_bag_appearance = appearance.into();
+}
         }
         set_vars(&mut o.locals, &p.vars);
         if !p.event_script.is_empty() {
@@ -1086,10 +1092,11 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074fe30_no_saved_lootable_appearance_keeps_the_one_it_had() {
         let (mut world, id) = placeable_in_world();
-        world
+        if let Some(h) = world
             .get_mut(id)
-            .unwrap()
-            .insert_state(paragon_core::world::doors::BODY_BAG_APPEARANCE, 4);
+            .unwrap().placeable.as_mut() {
+    h.container.body_bag_appearance = 4;
+}
         let saved = SavedPlaceable {
             active: true,
             lootable_appearance: None,
@@ -1110,7 +1117,9 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074fe30_no_saved_lootable_object_keeps_the_link() {
         let (mut world, id) = placeable_in_world();
-        world.get_mut(id).unwrap().insert_state("body_bag_of", 9);
+        if let Some(h) = world.get_mut(id).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(9 as u32);
+}
         let saved = SavedPlaceable {
             active: true,
             lootable_object: None,

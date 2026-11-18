@@ -38,7 +38,7 @@ fn a_placeable_as_made_holds_the_constructors_fields() {
     ]
     .map(field);
     assert_eq!(fields, [1, 10, 0, 1, 0]);
-    assert!(!o.state.contains_key("body_bag_of"));
+    assert!(!o.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).is_some());
     assert_eq!(
         (w.health_of(p), stored(&w, p), transition_playing(&w, p)),
         (0, 0, false)

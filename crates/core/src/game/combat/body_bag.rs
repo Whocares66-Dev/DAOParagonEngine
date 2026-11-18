@@ -126,7 +126,9 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
         o.insert_state("body_bag", bag as i32);
     }
     if let Some(b) = world.get_mut(bag) {
-        b.insert_state("body_bag_of", creature as i32);
+        if let Some(h) = b.placeable.as_mut() {
+    h.container.lootable_object = Some(creature);
+}
         b.position = position;
         b.orientation = orientation;
         // The creature's appearance is not taken here: `CacheBodyBagAppearanceType` (0x0074CB30) takes it at the first ask of

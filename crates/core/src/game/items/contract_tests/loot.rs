@@ -145,7 +145,9 @@ fn scene() -> Scene {
     for o in [hero, chest] {
         world.get_mut(o).unwrap().script = "counts_swords".into();
     }
-    world.get_mut(chest).unwrap().insert_state(CANNOT_ADD, 1);
+    if let Some(h) = world.get_mut(chest).unwrap().placeable.as_mut() {
+    h.container.cannot_add_items = true;
+}
     let mut b = Bench::over(world, area, Tables);
     b.scripts.add("counts_swords", counts_swords_ops());
     Scene { b, hero, chest }
@@ -177,11 +179,12 @@ impl Scene {
     fn corpse_and_bag(&mut self) -> (u32, u32) {
         let module = self.b.w.module();
         let corpse = self.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
-        self.b
+        if let Some(h) = self.b
             .w
             .get_mut(self.chest)
-            .unwrap()
-            .insert_state("body_bag_of", corpse as i32);
+            .unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(corpse);
+}
         (corpse, self.chest)
     }
 
@@ -199,10 +202,16 @@ impl Scene {
         let corpse = self.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         let bag = self.b.w.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
         let o = self.b.w.get_mut(bag).unwrap();
-        o.insert_state("body_bag_of", corpse as i32);
-        o.insert_state(CANNOT_ADD, 1);
+        if let Some(h) = o.placeable.as_mut() {
+    h.container.lootable_object = Some(corpse);
+}
+        if let Some(h) = o.placeable.as_mut() {
+    h.container.cannot_add_items = true;
+}
         let appearance = if coin { COIN_BAG_APPEARANCE } else { OTHER_APPEARANCE };
-        o.insert_state(crate::world::doors::BODY_BAG_APPEARANCE, appearance);
+        if let Some(h) = o.placeable.as_mut() {
+    h.container.body_bag_appearance = appearance;
+}
         self.b.w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         (corpse, bag)
     }
@@ -846,7 +855,9 @@ fn an_emptied_body_bag_is_made_not_interactive() {
         if bag_of_a_corpse {
             s.corpse_and_bag();
         } else if !left {
-            s.b.w.get_mut(bag).unwrap().insert_state(CANNOT_ADD, 0);
+            if let Some(h) = s.b.w.get_mut(bag).unwrap().placeable.as_mut() {
+    h.container.cannot_add_items = false;
+}
         }
         if left || take_all {
             s.give(bag, "sword", 1);
@@ -902,12 +913,18 @@ fn an_emptied_coin_bag_is_destroyed() {
         let corpse = s.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         let bag = s.b.w.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
         let o = s.b.w.get_mut(bag).unwrap();
-        o.insert_state(CANNOT_ADD, 1);
+        if let Some(h) = o.placeable.as_mut() {
+    h.container.cannot_add_items = true;
+}
         if linked {
-            o.insert_state("body_bag_of", corpse as i32);
+            if let Some(h) = o.placeable.as_mut() {
+    h.container.lootable_object = Some(corpse);
+}
         }
         if let Some(a) = appearance {
-            o.insert_state(crate::world::doors::BODY_BAG_APPEARANCE, a);
+            if let Some(h) = o.placeable.as_mut() {
+    h.container.body_bag_appearance = a;
+}
         }
         if model {
             o.insert_string("model", COIN_BAG_MODEL.to_owned());

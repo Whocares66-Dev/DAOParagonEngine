@@ -814,11 +814,14 @@ mod tests {
         );
         world.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         world.get_mut(corpse).unwrap().creature.decay.dead_ms = 45_000.0;
-        world.get_mut(bag).unwrap().insert_state("body_bag_of", corpse as i32);
-        world
+        if let Some(h) = world.get_mut(bag).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(corpse);
+}
+        if let Some(h) = world
             .get_mut(bag)
-            .unwrap()
-            .insert_state(paragon_core::world::objects::placeables::IS_BODY_BAG, 1);
+            .unwrap().placeable.as_mut() {
+    h.container.is_body_bag = 1;
+}
         world.set_hostile(18, 0, true);
         world.set_hostile(18, 4, true);
 
@@ -860,7 +863,7 @@ mod tests {
         let c = fresh.get(corpse).unwrap();
         assert_eq!(c.state.get("body_bag"), Some(&(bag as i32)));
         assert_eq!(c.creature.decay.dead_ms, 45_000.0);
-        assert_eq!(fresh.get(bag).unwrap().state.get("body_bag_of"), Some(&(corpse as i32)));
+        assert_eq!(fresh.get(bag).unwrap().placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref(), Some(&(corpse as i32)));
 
         let groups = world.saved_hostility_rows();
         let hostile_to = |a: i32| groups.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
@@ -889,10 +892,11 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        world
+        if let Some(h) = world
             .get_mut(bag)
-            .unwrap()
-            .insert_state(paragon_core::world::doors::BODY_BAG_APPEARANCE, KEPT);
+            .unwrap().placeable.as_mut() {
+    h.container.body_bag_appearance = KEPT;
+}
         let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
         assert_eq!(placeable.lootable_appearance, Some(3));
 
@@ -920,8 +924,7 @@ mod tests {
             fresh
                 .get(bag)
                 .unwrap()
-                .state
-                .get(paragon_core::world::doors::BODY_BAG_APPEARANCE),
+                .placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(),
             Some(&KEPT)
         );
     }

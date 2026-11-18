@@ -208,7 +208,9 @@ pub(crate) fn init_fields(p: &mut crate::world::state::object::Object) {
     if let Some(h) = p.placeable.as_mut() {
     h.lock.pick_lock = 10;
 }
-    p.insert_state(crate::game::items::loot::CANNOT_ADD, 1);
+    if let Some(h) = p.placeable.as_mut() {
+    h.container.cannot_add_items = true;
+}
 }
 
 /// `CCPlaceable::ReadFields` (0x00750370) over a placeable's template, the pass its making runs on the object as the
@@ -664,7 +666,9 @@ pub fn set_is_body_bag(world: &mut World, o: u32, flag: i32) {
     // 0x00695C34: SetVisibilityImmediate stores the shown state and its target alpha at once.
     crate::world::objects::scene::set_visibility_immediate(world, o, flag == 0);
     if let Some(p) = world.get_mut(o) {
-        p.insert_state(IS_BODY_BAG, flag);
+        if let Some(h) = p.placeable.as_mut() {
+    h.container.is_body_bag = flag;
+}
     }
 }
 

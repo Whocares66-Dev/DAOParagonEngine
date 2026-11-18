@@ -554,8 +554,7 @@ impl Drawing<'_, '_, '_, '_> {
 /// CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is drawn and met
 /// (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
 pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::world::state::object::Object) -> Option<String> {
-    if o.state
-        .get(paragon_core::world::objects::placeables::IS_BODY_BAG)
+    if o.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref()
         .copied()
         .unwrap_or(0)
         != 0
@@ -563,8 +562,7 @@ pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::world::sta
         return None;
     }
     let appearance = *o
-        .state
-        .get(paragon_core::world::doors::BODY_BAG_APPEARANCE)
+        .placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref()
         .filter(|&&a| a != 0)?;
     Some(
         install

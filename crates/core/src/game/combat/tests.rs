@@ -1683,8 +1683,8 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
     );
     assert!(b.protection.plot);
     assert!(b.interaction.interactive);
-    assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&1));
-    assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));
+    assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(), Some(&1));
+    assert_eq!(b.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref(), Some(&(c as i32)));
     assert_eq!(b.name.text.as_deref(), Some("Genlock"));
 }
 
@@ -4892,7 +4892,9 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
 fn add_body_bag_of(w: &mut World, c: u32) -> u32 {
     let area = w.get(c).unwrap().area;
     let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
+    if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(c);
+}
     crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
     bag
 }

@@ -296,8 +296,7 @@ fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
     let bag = crate::game::combat::body_bag::recorded_body_bag(o);
     if let Some(b) = world.get_mut(bag).filter(|b| {
         b.kind == crate::world::state::object::ObjectType::Placeable
-            && b.state
-                .get(crate::world::objects::placeables::IS_BODY_BAG)
+            && b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref()
                 .copied()
                 .unwrap_or(0)
                 != 0

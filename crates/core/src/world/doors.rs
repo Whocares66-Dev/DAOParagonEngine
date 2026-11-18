@@ -89,17 +89,19 @@ pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
 /// model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius (`GetBodyBagPersonalSpace` 0x0074CC30).
 pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32, creature: Option<u32>) {
     let Some(b) = world.get(bag) else { return };
-    if b.state.get(BODY_BAG_APPEARANCE).copied().unwrap_or(0) != 0 {
+    if b.placeable.as_ref().map(|h| h.container.body_bag_appearance).unwrap_or(0) != 0 {
         return;
     }
     let appearance = creature
-        .or_else(|| b.state.get("body_bag_of").map(|&id| id as u32))
+        .or_else(|| b.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).map(|id| id as u32))
         .and_then(|id| world.get(id))
         .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)
         // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
         .map_or(0, |c| i32::from(c.appearance as u16));
     if let Some(b) = world.get_mut(bag) {
-        b.insert_state(BODY_BAG_APPEARANCE, appearance);
+        if let Some(h) = b.placeable.as_mut() {
+    h.container.body_bag_appearance = appearance;
+}
     }
 }
 
@@ -114,7 +116,7 @@ pub fn get_body_bag_model_name(
     cache_body_bag_appearance_type(world, bag, creature);
     let appearance = world
         .get(bag)
-        .and_then(|b| b.state.get(BODY_BAG_APPEARANCE).copied())
+        .and_then(|b| b.placeable.as_ref().map(|h| h.container.body_bag_appearance))
         .unwrap_or(0);
     data.and_then(|d| d.m2da_string(crate::TABLE_APPEARANCE, "CorpseModel", appearance, ""))
         .filter(|m| !m.is_empty())
@@ -151,9 +153,9 @@ pub fn use_circle_radius(
     target: &crate::world::state::object::Object,
     personal_space: f32,
 ) -> f32 {
-    match target.state.get("body_bag_of") {
+    match target.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref() {
         Some(_) => {
-            let appearance = target.state.get(BODY_BAG_APPEARANCE).copied().unwrap_or(0);
+            let appearance = target.placeable.as_ref().map(|h| h.container.body_bag_appearance).unwrap_or(0);
             body_bag_radius(get_body_bag_personal_space(data, appearance), personal_space)
         }
         None => no_patch_radius(personal_space),

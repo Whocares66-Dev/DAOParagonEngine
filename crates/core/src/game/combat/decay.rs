@@ -207,8 +207,7 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
     };
     // The body bag's flag (+0x600, 0x0075272B).
     if game.world.get(bag).is_none_or(|b| {
-        b.state
-            .get(crate::world::objects::placeables::IS_BODY_BAG)
+        b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref()
             .copied()
             .unwrap_or(0)
             == 0
@@ -510,7 +509,9 @@ mod tests {
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
-        w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
+        if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(c);
+}
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         // The test's data reads an appearance as its DecayBehaviour: 3 decays.
         w.get_mut(c).unwrap().appearance = DECAYING_APPEARANCE;
@@ -521,21 +522,19 @@ mod tests {
         assert_eq!(
             w.get(bag)
                 .unwrap()
-                .state
-                .get(crate::world::objects::placeables::IS_BODY_BAG),
+                .placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(),
             Some(&0)
         );
-        assert_eq!(w.get(bag).unwrap().state.get("body_bag_of"), Some(&(c as i32)));
+        assert_eq!(w.get(bag).unwrap().placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref(), Some(&(c as i32)));
         // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
         assert_eq!(
-            w.get(bag).unwrap().state.get(crate::world::doors::BODY_BAG_APPEARANCE),
+            w.get(bag).unwrap().placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(),
             Some(&DECAYING_APPEARANCE)
         );
         assert_eq!(
             w.get(bag)
                 .unwrap()
-                .state
-                .get(crate::world::objects::placeables::IS_BODY_BAG),
+                .placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(),
             Some(&0),
             "no longer a body bag"
         );
@@ -681,9 +680,15 @@ mod tests {
         let dying = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         for p in [bag, plain] {
             let o = w.get_mut(p).unwrap();
-            o.insert_state("body_bag_of", c as i32);
-            o.insert_state(crate::game::items::loot::CANNOT_ADD, 1);
-            o.insert_state(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
+            if let Some(h) = o.placeable.as_mut() {
+    h.container.lootable_object = Some(c);
+}
+            if let Some(h) = o.placeable.as_mut() {
+    h.container.cannot_add_items = true;
+}
+            if let Some(h) = o.placeable.as_mut() {
+    h.container.die_when_empty = true;
+}
         }
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         crate::world::objects::placeables::set_is_body_bag(&mut w, dying, 1);
@@ -696,8 +701,7 @@ mod tests {
         assert_eq!(
             w.get(dying)
                 .unwrap()
-                .state
-                .get(crate::world::objects::placeables::IS_BODY_BAG),
+                .placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(),
             Some(&1),
             "a bag whose destroy is pending is not dressed"
         );
@@ -708,8 +712,7 @@ mod tests {
         assert!(
             !w.get(plain)
                 .unwrap()
-                .state
-                .contains_key(crate::world::doors::BODY_BAG_APPEARANCE)
+                .placeable.as_ref().map(|h| h.container.body_bag_appearance).is_some_and(|v| v != 0)
         );
     }
 
@@ -729,7 +732,9 @@ mod tests {
                 area,
                 Vec3::new(4.0, 0.0, 9.0),
             );
-            w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
+            if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(c);
+}
             crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
             bags.push(bag);
         }
@@ -745,13 +750,13 @@ mod tests {
         let (live, dying) = (w.get(bags[0]).unwrap(), w.get(bags[1]).unwrap());
         assert_eq!(live.position, Vec3::new(4.0, 0.0, 0.0));
         assert!((live.facing() - 1.25).abs() < 1e-3, "{}", live.facing());
-        assert!(live.state.contains_key(crate::world::doors::BODY_BAG_APPEARANCE));
+        assert!(live.placeable.as_ref().map(|h| h.container.body_bag_appearance).is_some_and(|v| v != 0));
         // The dying bag skips the dressing (0x0075273E): it stays a body bag (no `SetIsBodyBag(0)`), keeps its own facing and
         // is not snapped. (Its appearance may still be cached: the emptied check before it, 0x0074E710, names the linked corpse's
         // model at 0x0074E7A5 for a bag not to be added to, as every new placeable is, `InitFields` 0x0074EC94.)
         assert_eq!(dying.position, Vec3::new(4.0, 0.0, 9.0));
         assert_eq!(
-            dying.state.get(crate::world::objects::placeables::IS_BODY_BAG),
+            dying.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(),
             Some(&1)
         );
         assert_eq!(dying.facing(), dying_facing);
@@ -802,7 +807,9 @@ mod tests {
     fn bagged(w: &mut World, c: u32) -> u32 {
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-        w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
+        if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(c);
+}
         crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
         w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
         bag
@@ -959,7 +966,7 @@ mod tests {
         assert_eq!(w.money(c), 0, "the money moved");
         assert!(!w.backpack(bag).is_empty(), "as copper in the bag");
         let b = w.get(bag).unwrap();
-        assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&0));
+        assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(), Some(&0));
         assert!((b.facing() - 1.25).abs() < 1e-3, "{}", b.facing());
     }
 
@@ -971,7 +978,9 @@ mod tests {
         let area = w.get(c).unwrap().area;
         // A creature under the recorded id, linked back as a bag would be.
         let not_bag = w.add(ObjectType::Creature, "x", "x", area, Vec3::ZERO);
-        w.get_mut(not_bag).unwrap().insert_state("body_bag_of", c as i32);
+        if let Some(h) = w.get_mut(not_bag).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(c);
+}
         w.get_mut(c).unwrap().insert_state("body_bag", not_bag as i32);
         w.set_money(c, PURSE);
         decay_corpse(&mut w, c, false);
@@ -1276,7 +1285,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, c);
         assert_eq!(
-            w.get(bag).unwrap().state.get(crate::world::doors::BODY_BAG_APPEARANCE),
+            w.get(bag).unwrap().placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(),
             Some(&CORPSE_LOOK)
         );
     }
@@ -1301,7 +1310,7 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, passed);
         assert_eq!(
-            w.get(bag).unwrap().state.get(crate::world::doors::BODY_BAG_APPEARANCE),
+            w.get(bag).unwrap().placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(),
             Some(&PASSED)
         );
     }
@@ -1322,8 +1331,7 @@ mod tests {
         assert_eq!(
             w.get(bag)
                 .unwrap()
-                .state
-                .get(crate::world::objects::placeables::IS_BODY_BAG),
+                .placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(),
             Some(&0)
         );
         assert!(crate::world::objects::scene::drawn(&w, bag));
@@ -1367,8 +1375,7 @@ mod tests {
         assert_eq!(
             w.get(low)
                 .unwrap()
-                .state
-                .get(crate::world::objects::placeables::IS_BODY_BAG),
+                .placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(),
             Some(&0),
             "dressed all the same"
         );
@@ -1382,7 +1389,9 @@ mod tests {
         w.get_mut(c).unwrap().set_facing(1.25);
         let area = w.get(c).unwrap().area;
         let plain = w.add(ObjectType::Placeable, "box", "box", area, Vec3::new(6.0, 3.0, 20.0));
-        w.get_mut(plain).unwrap().insert_state("body_bag_of", c as i32);
+        if let Some(h) = w.get_mut(plain).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(c);
+}
         let facing = w.get(plain).unwrap().facing();
         w.placed.clear();
         let data = Behaviours;
@@ -1392,7 +1401,7 @@ mod tests {
         let p = w.get(plain).unwrap();
         assert_eq!(p.position, Vec3::new(6.0, 3.0, 20.0));
         assert_eq!(p.facing(), facing);
-        assert!(!p.state.contains_key(crate::world::doors::BODY_BAG_APPEARANCE));
+        assert!(!p.placeable.as_ref().map(|h| h.container.body_bag_appearance).is_some_and(|v| v != 0));
         assert!(!w.placed.contains(&plain));
     }
 
@@ -1421,14 +1430,18 @@ mod tests {
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         let b = w.get_mut(bag).unwrap();
         b.inventory.push(item);
-        b.insert_state(crate::game::items::loot::CANNOT_ADD, 1);
-        b.insert_state(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
+        if let Some(h) = b.placeable.as_mut() {
+    h.container.cannot_add_items = true;
+}
+        if let Some(h) = b.placeable.as_mut() {
+    h.container.die_when_empty = true;
+}
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, c);
         let b = w.get(bag).unwrap();
         assert_eq!(b.inventory, vec![item]);
-        assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));
-        assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&0));
+        assert_eq!(b.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref(), Some(&(c as i32)));
+        assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(), Some(&0));
     }
 
     /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
@@ -1643,19 +1656,20 @@ mod corpse_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
+        if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(c);
+}
         assert_eq!(
-            w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
-            None,
+            w.get(bag).unwrap().placeable.as_ref().map(|h| h.container.body_bag_appearance), Some(0),
             "nothing is cached before an ask"
         );
         w.get_mut(c).unwrap().appearance = AT_FIRST_ASK;
         cache_body_bag_appearance_type(&mut w, bag, None);
-        assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&AT_FIRST_ASK));
+        assert_eq!(w.get(bag).unwrap().placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(), Some(&AT_FIRST_ASK));
         w.get_mut(c).unwrap().appearance = LATER;
         cache_body_bag_appearance_type(&mut w, bag, None);
         assert_eq!(
-            w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
+            w.get(bag).unwrap().placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(),
             Some(&AT_FIRST_ASK),
             "kept"
         );
@@ -1666,9 +1680,11 @@ mod corpse_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(orphan).unwrap().insert_state("body_bag_of", GONE);
+        if let Some(h) = w.get_mut(orphan).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(GONE as u32);
+}
         cache_body_bag_appearance_type(&mut w, orphan, None);
-        assert_eq!(w.get(orphan).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&0));
+        assert_eq!(w.get(orphan).unwrap().placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(), Some(&0));
     }
 
     /// `CCPlaceable::CacheBodyBagAppearanceType` (0x0074CB30): the creature the asker passes is taken before the bag's own (0x0074CB43),
@@ -1694,9 +1710,11 @@ mod corpse_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(bag).unwrap().insert_state("body_bag_of", held as i32);
+        if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
+    h.container.lootable_object = Some(held);
+}
         cache_body_bag_appearance_type(&mut w, bag, Some(passed));
-        assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&WORD));
+        assert_eq!(w.get(bag).unwrap().placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(), Some(&WORD));
     }
 }
 

@@ -159,7 +159,7 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
     let Some(creature) = game
         .world
         .get(bag)
-        .and_then(|b| b.state.get("body_bag_of"))
+        .and_then(|b| b.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref())
         .map(|&c| c as u32)
     else {
         return;
@@ -251,14 +251,14 @@ pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     }
     // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:
     // `RemoveInnateType2Effects`, 0x0074E81C the count test).
-    if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 {
+    if o.placeable.as_ref().is_none_or(|h| !h.container.cannot_add_items) {
         shimmer::remove_markers(game, container);
         return;
     }
     // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
     // (`GetBodyBagModelName` 0x0074CB80, CALL 0x0074E7A5, which caches its appearance): a placeable with no linked creature is never a coin
     // bag here.
-    let creature = o.state.get("body_bag_of").map(|&c| c as u32);
+    let creature = o.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).map(|c| c as u32);
     let coin_bag = creature.is_some_and(|c| {
         let model = doors::get_body_bag_model_name(game.world, Some(game.tables()), container, Some(c));
         model.eq_ignore_ascii_case(COIN_BAG_MODEL)
@@ -266,7 +266,7 @@ pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     let Some(o) = game.world.get(container) else {
         return;
     };
-    let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
+    let destroy = coin_bag || o.placeable.as_ref().is_some_and(|h| h.container.die_when_empty);
     shimmer::set_object_interactive(game, container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
     if let Some(creature) = creature.filter(|&c| game.world.get(c).is_some()) {
         handle_emptied_body_bag(game, creature, coin_bag);

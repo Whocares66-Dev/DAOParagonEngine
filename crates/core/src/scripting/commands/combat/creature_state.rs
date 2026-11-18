@@ -158,11 +158,10 @@ impl Functions<'_> {
             .get(o)
             .filter(|b| b.kind == ObjectType::Placeable)
             .filter(|b| {
-                b.state
-                    .get(crate::world::objects::placeables::IS_BODY_BAG)
+                b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref()
                     .is_some_and(|&v| v != 0)
             })
-            .and_then(|b| b.state.get("body_bag_of"))
+            .and_then(|b| b.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref())
             .map(|&c| c as u32)
             .filter(|&c| crate::game::combat::is_creature(self.game.world, c));
         if let Some(creature) = creature {
