@@ -459,19 +459,71 @@ pub struct NoteView {
     pub at: MapObject,
 }
 
-impl MapView {
-    /// A list's notice: its members' names and visibility, which the movie rebuilds its pins on (positions it follows by their
-    /// own observers).
-    pub fn digest<'a>(&self, members: impl Iterator<Item = &'a MapObject>) -> String {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        let mut n = 0;
-        for m in members {
-            n += 1;
-            m.name.hash(&mut h);
-            m.visible.hash(&mut h);
+/// The area map and the minimap as their movies read them: the area's root `Area` (its minimap picture and bounds,
+/// `CCArea`), the map notes (`MapNoteList`), the plot givers and destinations the journal lists (`Journal.PlotGivers`,
+/// `Journal.PlotDestinations`), the camera's pivot (`GameModeExplore`), the player's zoom and legend (`Player`, `CCPlayer`
+/// +0x64, +0x74) and the minimap's distance (`GUIMain`). A pin list's own text is empty; it tells its observers when its
+/// members' names or visibility change, which the movie rebuilds its pins on (lists.rs), the positions followed by
+/// their own observers.
+impl crate::gui::tree::Tree {
+    /// A path below one of the maps' roots, none for another root.
+    pub(crate) fn map_path(&self, root: &str, rest: &[&str]) -> Option<Option<String>> {
+        let v = &self.mapview;
+        let index = |n: &str| n.parse::<usize>().ok();
+        Some(match (root, rest) {
+            ("Area", ["Name"]) => Some(self.area.clone()),
+            ("Area", ["Minimap"]) => Some(v.map.texture.clone()),
+            ("Area", ["MinimapLeft"]) => Some(v.map.left.to_string()),
+            ("Area", ["MinimapRight"]) => Some(v.map.right.to_string()),
+            ("Area", ["MinimapTop"]) => Some(v.map.top.to_string()),
+            ("Area", ["MinimapBottom"]) => Some(v.map.bottom.to_string()),
+            ("Area", ["MinimapWidth"]) => Some(v.map.width.to_string()),
+            ("Area", ["MinimapHeight"]) => Some(v.map.height.to_string()),
+            ("Area", ["North"]) => Some(v.north.to_string()),
+            ("Area", ["ResRef"]) => Some(v.map.resref.clone()),
+            ("Area", _) => None,
+            // `GUIMain::GUIMain` 0x00733320: the scene's one attribute, MinimapDistance, a float whose default is 36.0
+            // (0x00B1A72C).
+            ("GUIMain", ["MinimapDistance"]) => Some("36".into()),
+            ("Player", ["MapZoom"]) => Some(self.map_zoom.to_string()),
+            ("Player", ["LegendVisible"]) => Some(u8::from(self.legend_visible).to_string()),
+            ("Player", _) => None,
+            ("GameModeExplore", ["CameraPivotPositionX"]) => Some(v.pivot.0.to_string()),
+            ("GameModeExplore", ["CameraPivotPositionY"]) => Some(v.pivot.1.to_string()),
+            ("GameModeExplore", _) => None,
+            ("MapNoteList", ["MapNotes", n, tail @ ..]) => {
+                let note = v.notes.get(index(n)?)?;
+                match tail {
+                    ["MapNote"] => Some(note.text.clone()),
+                    ["Icon"] => Some(note.icon.clone()),
+                    _ => note.at.field(tail),
+                }
+            }
+            ("MapNoteList", _) => Some(String::new()),
+            ("Journal", ["PlotGivers" | "PlotDestinations"]) => Some(String::new()),
+            ("Journal", ["PlotGivers", n, tail @ ..]) => v.givers.get(index(n)?)?.field(tail),
+            ("Journal", ["PlotDestinations", n, tail @ ..]) => {
+                let d = v.destinations.get(index(n)?)?;
+                match tail {
+                    ["Object", rest @ ..] => d.object.field(rest),
+                    ["Tooltip"] => Some(d.tooltip.clone()),
+                    ["ActiveQuest"] => Some(u8::from(d.active).to_string()),
+                    _ => None,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// How many pins a map list holds, none for another path.
+    pub(crate) fn map_count(&self, path: &str) -> Option<usize> {
+        let v = &self.mapview;
+        match path {
+            "Journal.PlotGivers" => Some(v.givers.len()),
+            "Journal.PlotDestinations" => Some(v.destinations.len()),
+            "MapNoteList.MapNotes" => Some(v.notes.len()),
+            _ => None,
         }
-        format!("{n}#{:x}", h.finish())
     }
 }
 

@@ -1,0 +1,263 @@
+//! The data tree's lists and the screens' creature as attributes: what tells an observer that the way to its value has
+//! changed, where the value's own text has not.
+//!
+//! In the exe a list is an attribute holding its members (`Attribute<ECDynArray<T*>, IndexedPointerMemberLookup, ...>`,
+//! a pointer each, as `Party.Members` holds the party's creatures), its own text empty (slot 12 of the vftable 0x00B05BA4
+//! is `Stub::ReturnEmptyWString` 0x00403260); `GUI.SelectedChar` is an attribute holding a creature's id (the GUI system's
+//! +0x15C, set by `SetSelectedChar` 0x0060C830 through its `Set`). An observer walking a path through either observes it,
+//! and when it tells, walks again (observer.rs).
+//!
+//! What happens, in order, each frame:
+//! 1. the frame's refresh writes the views from the world;
+//! 2. [`Tree::file_lists`] sets each list to its members, an identity each, and `GUI.SelectedChar` to the screens'
+//!    creature: each tells only when it differs (`Set` 0x007358C0), as the exe's owners build a list again only when what
+//!    it lists changed (the inventory's views on `PartyBackpackChangedMessage`, the effect list on a change of effects);
+//! 3. a list whose owner builds it whatever it holds tells there: [`Tree::chains_found`] (`AbilityChains::Find`
+//!    0x0062E9C0, the notice at 0x0062EA45);
+//! 4. each observer's walk ([`Tree::walk`]) reads the notices of the lists and the pointer its path passes
+//!    ([`Tree::trail`]) and the value at its end.
+//!
+//! A member's identity is what a list entry is to the movie: an item entry its item and group size
+//! (`FilteredGroupedItemView`'s Entry, 0x007F8800), a quest its plot and the marks the journal's list shows, a save its
+//! slot and name. The values below a member are its own attributes, compared by their text.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+use super::Tree;
+use super::attribute::{Attribute, Notices};
+use super::observer::Walk;
+
+/// A list of the data tree, by the path the movies read it under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum List {
+    /// `Party.Members`: the party bar's creatures (`CCParty::RebuildBar` 0x00635B60).
+    PartyMembers,
+    /// A creature's `EffectList`, by the creature's id (`CCCreature::RefreshEffectList` 0x006B9470, run when its effects
+    /// change, 0x006BBCB0).
+    Effects(u32),
+    /// The level-up's and creation's lists of a kind (1 `TalentChains`, 2 `SpellChains`, 3 `SkillChains`).
+    Chains(i32),
+    /// `Journal.PlotList` and `Journal.CompletedPlots`.
+    ActiveQuests,
+    CompletedQuests,
+    /// `Journal.CodexGroups`.
+    CodexGroups,
+    /// `Journal.Conversations`, the conversation history.
+    Conversations,
+    /// `Journal.PlotGivers`, `Journal.PlotDestinations` and `MapNoteList.MapNotes`, the area map's pins (0x006F1FE0,
+    /// 0x006F20E0, 0x007C4370).
+    PlotGivers,
+    PlotDestinations,
+    MapNotes,
+    /// `WorldMap.PrimaryMap.Locations`.
+    WorldMapLocations,
+    /// `SaveLoad.SaveFileList` and `SaveLoad.HeroList`.
+    SaveFiles,
+    Heroes,
+    /// `GUIInventory.ContainerView` and `GUIInventory.PartyBackpackView` (`PartyPlotItemsView` reads the same entries).
+    ContainerItems,
+    InventoryBackpack,
+    /// `GUIStore.StoreView` and `GUIStore.PartyBackpackView`.
+    StoreItems,
+    StoreBackpack,
+    /// `Conversation.Responses`.
+    Responses,
+    /// The roots filed for the object a screen is open on: `Container` (`RegisterToken` in
+    /// `HandleMessage_ShowInventoryGUIMessage` 0x0060C530) and `Store`. Filing another object is the root's `Set`
+    /// (`TokenManager::SetObject` 0x005C6650).
+    ContainerRoot,
+    StoreRoot,
+}
+
+/// The lists' attributes, each holding its members' identities.
+#[derive(Clone, Debug, Default)]
+pub struct Lists {
+    by_list: HashMap<List, Attribute<Vec<u64>>>,
+    /// `GUI.SelectedChar` (+0x15C): the screens' creature, none where there is none.
+    selected_char: Attribute<Option<u32>>,
+}
+
+impl Lists {
+    /// The list set to these members (`Set`: it tells only when they differ).
+    pub fn set<M: Hash>(&mut self, list: List, members: impl IntoIterator<Item = M>) {
+        let members = members.into_iter().map(identity).collect();
+        self.by_list.entry(list).or_default().set(members);
+    }
+
+    /// The list told to its observers whatever it holds (`NotifyObservers`).
+    pub fn notify(&mut self, list: List) {
+        self.by_list.entry(list).or_default().notify();
+    }
+
+    /// The notices a list has sent; a list never set has sent none.
+    pub fn notices(&self, list: List) -> Notices {
+        self.by_list.get(&list).map(Attribute::notices).unwrap_or_default()
+    }
+
+    /// `GUI.SelectedChar` set to the screens' creature (`Set` through slot 0x54, 0x0060C830).
+    pub fn set_selected_char(&mut self, creature: Option<u32>) {
+        self.selected_char.set(creature);
+    }
+
+    /// The notices `GUI.SelectedChar` has sent.
+    pub fn selected_char_notices(&self) -> Notices {
+        self.selected_char.notices()
+    }
+}
+
+/// A member's identity as one number.
+fn identity(member: impl Hash) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    member.hash(&mut h);
+    h.finish()
+}
+
+/// Which list a chain kind's token names (`TalentChains` 1, `SpellChains` 2, `SkillChains` 3).
+fn chains_of(name: &str) -> Option<List> {
+    match name {
+        "TalentChains" => Some(List::Chains(1)),
+        "SpellChains" => Some(List::Chains(2)),
+        "SkillChains" => Some(List::Chains(3)),
+        _ => None,
+    }
+}
+
+impl Tree {
+    /// The screens' creature (`GUI.SelectedChar`): the member selected, else the one outside the party.
+    pub fn screens_creature(&self) -> Option<u32> {
+        self.members.get(self.selected).or(self.outsider.as_ref()).map(|m| m.id)
+    }
+
+    /// Every list set to the members the views now hold, and `GUI.SelectedChar` to the screens' creature: the frame's
+    /// `Set` of each, once the refresh has written the views.
+    pub fn file_lists(&mut self) {
+        let creature = self.screens_creature();
+        let l = &mut self.lists;
+        l.set_selected_char(creature);
+        l.set(List::PartyMembers, self.members.iter().map(|m| m.id));
+        for m in self.members.iter().chain(self.outsider.as_ref()) {
+            l.set(List::Effects(m.id), m.effects.iter().map(|i| (i.ability, i.hostile)));
+        }
+        let j = &self.journal;
+        let quest = |q: &super::QuestView| (q.resref.clone(), q.completed, q.description.len(), q.updated);
+        l.set(List::ActiveQuests, j.plots.iter().map(quest));
+        l.set(List::CompletedQuests, j.completed.iter().map(quest));
+        l.set(List::CodexGroups, j.codex.iter().map(|g| g.name.clone()));
+        l.set(List::Conversations, j.conversations.iter().cloned());
+        let map = &self.mapview;
+        let pin = |o: &crate::gui::panels::map::MapObject| (o.name.clone(), o.visible);
+        l.set(List::PlotGivers, map.givers.iter().map(pin));
+        l.set(List::PlotDestinations, map.destinations.iter().map(|d| pin(&d.object)));
+        l.set(List::MapNotes, map.notes.iter().map(|n| pin(&n.at)));
+        l.set(
+            List::WorldMapLocations,
+            self.worldmap.pins.iter().map(|p| (p.tag.clone(), p.state)),
+        );
+        l.set(
+            List::SaveFiles,
+            self.saves.files.iter().map(|e| (e.slot, e.kind, e.name.clone())),
+        );
+        l.set(List::Heroes, self.saves.heroes.iter().map(|h| h.name.clone()));
+        let entry = |i: &super::ItemView| (i.id, i.stack, i.group_size);
+        let container = self.container.as_ref();
+        l.set(List::ContainerRoot, container.map(|c| c.id));
+        l.set(
+            List::ContainerItems,
+            container.into_iter().flat_map(|c| c.items.iter().map(entry)),
+        );
+        l.set(List::InventoryBackpack, self.backpack_items.iter().map(entry));
+        let traded = |i: &super::ItemView| (i.id, i.stack, i.group_size, i.store_flag);
+        let store = self.store.as_ref();
+        l.set(List::StoreRoot, store.map(|s| s.id));
+        l.set(
+            List::StoreItems,
+            store.into_iter().flat_map(|s| s.items.iter().map(traded)),
+        );
+        l.set(List::StoreBackpack, self.backpack_items.iter().map(traded));
+        l.set(
+            List::Responses,
+            self.conversation.iter().flat_map(|c| c.responses.iter().cloned()),
+        );
+    }
+
+    /// The level-up's or creation's list of a kind made again (`AbilityChains::Find` 0x0062E9C0): held, and told to its
+    /// observers whatever it holds (0x0062EA45), so each icon watching a member reads it again.
+    pub fn chains_found(&mut self, kind: i32, chains: Vec<super::ChainView>) {
+        self.chains.insert(kind, chains);
+        self.lists.notify(List::Chains(kind));
+    }
+
+    /// The notices of the lists and the pointer a path passes, in the path's order: what its observer observes on the
+    /// way to the value.
+    pub fn trail(&self, path: &str) -> Vec<Notices> {
+        let segments: Vec<&str> = path.split('.').collect();
+        let l = &self.lists;
+        let mut trail = Vec::new();
+        let creature_tail = |trail: &mut Vec<Notices>, creature: Option<u32>, rest: &[&str]| match rest {
+            ["EffectList", ..] => {
+                if let Some(id) = creature {
+                    trail.push(l.notices(List::Effects(id)));
+                }
+            }
+            ["Stats", chains, ..] => {
+                if let Some(list) = chains_of(chains) {
+                    trail.push(l.notices(list));
+                }
+            }
+            _ => {}
+        };
+        match segments.as_slice() {
+            ["GUI", "SelectedChar", rest @ ..] | ["SelectedChar", rest @ ..] => {
+                trail.push(l.selected_char_notices());
+                creature_tail(&mut trail, self.screens_creature(), rest);
+            }
+            ["Party", "Members", rest @ ..] => {
+                trail.push(l.notices(List::PartyMembers));
+                if let [n, tail @ ..] = rest {
+                    let creature = n.parse::<usize>().ok().and_then(|n| self.members.get(n)).map(|m| m.id);
+                    creature_tail(&mut trail, creature, tail);
+                }
+            }
+            ["CharGenCreature", rest @ ..] => creature_tail(&mut trail, None, rest),
+            [root, list, ..] => {
+                let list = match (*root, *list) {
+                    ("Journal", "PlotList") => Some(List::ActiveQuests),
+                    ("Journal", "CompletedPlots") => Some(List::CompletedQuests),
+                    ("Journal", "CodexGroups") => Some(List::CodexGroups),
+                    ("Journal", "Conversations") => Some(List::Conversations),
+                    ("Journal", "PlotGivers") => Some(List::PlotGivers),
+                    ("Journal", "PlotDestinations") => Some(List::PlotDestinations),
+                    ("MapNoteList", "MapNotes") => Some(List::MapNotes),
+                    ("WorldMap", "PrimaryMap") if segments.get(2) == Some(&"Locations") => {
+                        Some(List::WorldMapLocations)
+                    }
+                    ("SaveLoad", "SaveFileList") => Some(List::SaveFiles),
+                    ("SaveLoad", "HeroList") => Some(List::Heroes),
+                    ("GUIInventory", "ContainerView") => Some(List::ContainerItems),
+                    ("GUIInventory", "PartyBackpackView" | "PartyPlotItemsView") => Some(List::InventoryBackpack),
+                    ("GUIStore", "StoreView") => Some(List::StoreItems),
+                    ("GUIStore", "PartyBackpackView") => Some(List::StoreBackpack),
+                    ("Conversation", "Responses") => Some(List::Responses),
+                    _ => None,
+                };
+                trail.extend(list.map(|list| l.notices(list)));
+            }
+            _ => {}
+        }
+        match segments.first() {
+            Some(&"Container") => trail.insert(0, l.notices(List::ContainerRoot)),
+            Some(&"Store") => trail.insert(0, l.notices(List::StoreRoot)),
+            _ => {}
+        }
+        trail
+    }
+
+    /// What an observer of `path` finds: the notices on its way and the value's text.
+    pub fn walk(&self, path: &str) -> Walk {
+        Walk {
+            trail: self.trail(path),
+            text: self.get(path),
+        }
+    }
+}

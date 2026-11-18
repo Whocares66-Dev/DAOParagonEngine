@@ -123,6 +123,19 @@ mod tests {
     use crate::gui::tree::tests_support::named_tree;
     use crate::gui::tree::tests_support::tree;
 
+    /// ExpandDesignerTag (0x0051D620): with no party (GetParty 0x005D57C0 null) every tag, a known one too, is copied back
+    /// as it came (0x0051D667), before the switch.
+    #[test]
+    fn with_no_party_every_tag_is_given_back() {
+        let mut t = named_tree();
+        t.keys
+            .insert("ToggleInventory".to_owned(), ["I".to_owned(), String::new()]);
+        t.partyless = true;
+        let words = |id: u32| Some(format!("#{id}"));
+        let text = "<FirstName/> <LastName/> <FullName/> <DogName/> <InventoryKey/> <LeftClickDefault/> <Nope/>";
+        assert_eq!(t.replace_designer_tags(text, &[], words), text);
+    }
+
     #[test]
     fn designer_tags_as_the_engine_does() {
         let mut t = tree();

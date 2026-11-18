@@ -1,15 +1,27 @@
 //! The data tree the game's interface reads (issue #19): `Party.Members.0.Attributes.7.Current`,
-//! `GUI.SelectedChar.Stats.QuickSlots.3`, ... The engine's is `SmartData::TokenManager`, a tree of named objects whose
-//! attributes answer as text and as a number; a path is walked by splitting on `.`, a list's member by its number, and a
-//! path that is not there answers null. This is a snapshot of what the script world holds, made once a frame, and the
-//! lookup over it (lib-agent-2's `dev` notes, 2026-10-18: `gui2-paths`).
+//! `GUI.SelectedChar.Stats.QuickSlots.3`, ... The engine's is `SmartData::TokenManager` (0x005C7470), a map of roots by
+//! name, each the object that filed it, whose attributes answer as text and as a number; a path is walked a segment at a
+//! time, a list's member by its number, and a path that is not there answers null.
+//!
+//! What it holds and how a value reaches a movie, in order:
+//! 1. the views: what each root's object shows of the world, written by the frame's refresh (the app's tree_refresh.rs)
+//!    and by the screens' own handlers; each root's paths are answered by its screen's file under gui/panels/ (get.rs
+//!    dispatches by the root);
+//! 2. the attributes on the way to a value (attribute.rs): the lists and `GUI.SelectedChar`, set once the refresh has
+//!    written the views, each telling its observers only when it differs (lists.rs);
+//! 3. the observers (observer.rs): a movie's watched path, told its value once at its first look, then once a frame
+//!    after any attribute on its walk told it or its value changed.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
 
+pub mod attribute;
+#[cfg(test)]
+mod contract_tests;
 mod designer_tags;
 mod get;
-mod paths;
+pub mod lists;
+pub mod observer;
 mod selected_char;
 #[cfg(test)]
 pub(crate) mod tests_support;
@@ -77,10 +89,12 @@ pub struct Tree {
     pub gui_sounds: Vec<i32>,
     /// The creature the level-up screen works on (`CharGenCreature`, as the engine publishes it for `StartCharGen`'s creature).
     pub levelup: u32,
-    /// The level-up's ability lists by type (1 talents, 2 spells, 3 skills), as `FindAbilityChains` made them.
+    /// The level-up's ability lists by type (1 talents, 2 spells, 3 skills), as `FindAbilityChains` made them
+    /// ([`Tree::chains_found`]).
     pub chains: HashMap<i32, Vec<ChainView>>,
-    /// How many times `FindAbilityChains` has made the lists: each making is a new list, whose members' observers are told.
-    pub chains_made: u32,
+    /// The lists' attributes and `GUI.SelectedChar`'s: their notices, which the observers on their way are told by
+    /// (lists.rs).
+    pub lists: lists::Lists,
     /// `GUIInventory.SetItemListFilter`: the category tab (0 all), and the party's `Party.BackpackSort` (0 type, 1 name, 2
     /// newest) as the world holds it (`PartyData::backpack_sort`).
     pub category: i32,
@@ -366,8 +380,12 @@ mod tests {
             assert!(!book(0, screen, false), "{screen:?} outside the game");
         }
         assert!(
-            book(IN_GAME, Screen::None, true),
-            "the loot panel's container is a book screen"
+            book(IN_GAME, Screen::Inventory, true),
+            "the loot panel is the inventory, a book screen"
+        );
+        assert!(
+            !book(IN_GAME, Screen::None, true),
+            "a container is no screen of its own"
         );
         assert!(!book(IN_GAME, Screen::None, false));
         assert!(!book(IN_GAME, Screen::MainMenu, false));

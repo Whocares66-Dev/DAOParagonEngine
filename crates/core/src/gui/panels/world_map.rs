@@ -218,3 +218,75 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
     poll.leg = Leg::Sent;
     t.full_screens.pop_all();
 }
+
+/// The world map as its movie reads it below the root `WorldMap`: its status, the primary map (its kind, picture, pins
+/// and the player's area), the secondary map's toggle, and the travel's route. The pin list's own text is empty; it tells
+/// its observers when a pin's tag or state changes (lists.rs).
+impl crate::gui::tree::Tree {
+    /// A path below `WorldMap`.
+    pub(crate) fn world_map_path(&self, rest: &[&str]) -> Option<String> {
+        let w = &self.worldmap;
+        let index = |n: &str| n.parse::<usize>().ok();
+        match rest {
+            ["GUIStatus"] => Some("2".into()),
+            ["GUITravelStatus"] => Some(w.travel_status.to_string()),
+            ["LastClickedPinIndex"] => Some("-1".into()),
+            // A `MapObject*` attribute (WorldMap+0x78, 0x00702175). Unset it reads 0, which disables the movie's toggle
+            // button (`ToggleMapButton_mc_init`); set it is a node with no number of its own (as Eluvian reads it in
+            // Denerim), null to the movie. `inferred`: the pointer attribute's text (slot 11 of vftable 0x00B15494, the
+            // pointer as an integer, "0" unset) is not what the movie was seen to read once set.
+            ["SecondaryMap"] => w.other.is_none().then(|| "0".into()),
+            ["SecondaryMap", "Type"] => w.other.map(|k| k.to_string()),
+            ["PrimaryMap", "Type"] => Some(w.kind.to_string()),
+            ["PrimaryMap", "ResourceName"] => Some(w.resource.clone()),
+            ["PrimaryMap", "PlayerLocation", "AreaTag"] => Some(w.player_area.clone()),
+            ["PrimaryMap", "Locations"] => Some(String::new()),
+            // The route's points, before the random encounter (its last the encounter's) and after it.
+            [
+                "PrimaryMap",
+                list @ ("TravelPathBeforeRandomEncounter" | "TravelPathAfterRandomEncounter"),
+                n,
+                f,
+            ] => {
+                let points = if *list == "TravelPathBeforeRandomEncounter" {
+                    &w.before
+                } else {
+                    &w.after
+                };
+                let (x, y) = points.get(index(n)?)?;
+                match *f {
+                    "X" => Some(x.to_string()),
+                    "Y" => Some(y.to_string()),
+                    _ => None,
+                }
+            }
+            ["PrimaryMap", "Locations", n, f] => {
+                let p = w.pins.get(index(n)?)?;
+                match *f {
+                    "State" => Some(p.state.to_string()),
+                    "Type" => Some(p.kind.to_string()),
+                    "X" => Some(p.x.to_string()),
+                    "Y" => Some(p.y.to_string()),
+                    "Name" => Some(p.name.clone()),
+                    "Tooltip" => Some(p.tooltip.clone()),
+                    "Tag" => Some(p.tag.clone()),
+                    "AreaTag" => Some(p.area.clone()),
+                    "RecentlyActivated" => Some("0".into()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// How many members a list below `WorldMap` holds, none for another path.
+    pub(crate) fn world_map_count(&self, path: &str) -> Option<usize> {
+        let w = &self.worldmap;
+        match path {
+            "WorldMap.PrimaryMap.Locations" => Some(w.pins.len()),
+            "WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter" => Some(w.before.len()),
+            "WorldMap.PrimaryMap.TravelPathAfterRandomEncounter" => Some(w.after.len()),
+            _ => None,
+        }
+    }
+}

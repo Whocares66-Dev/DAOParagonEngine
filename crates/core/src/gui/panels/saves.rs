@@ -610,6 +610,41 @@ pub fn import_enabled_after_refresh(enabled: bool, heroes_left: usize) -> bool {
     enabled && heroes_left > 0
 }
 
+/// The save and load screens as their movie reads them below the root `SaveLoad` (`SaveLoadProxy`, its constructor
+/// 0x006D2230 filing each attribute by name): the mode, the free slot, the current hero, whether saving is on, and the
+/// lists of saves and heroes. A list's own text is empty; it tells its observers when its saves or heroes change
+/// (lists.rs).
+impl crate::gui::tree::Tree {
+    /// A path below `SaveLoad`.
+    pub(crate) fn save_load_path(&self, rest: &[&str]) -> Option<String> {
+        let s = &self.saves;
+        match rest {
+            ["Mode"] => Some(s.mode.to_string()),
+            ["OpenSlot"] => Some(s.open_slot.to_string()),
+            // CurrentHero (+0xBC) and CurrentHeroDir (+0xE4), set together (`ResetForPregame` 0x006D0720,
+            // `ImportHeroFromSave` 0x006D1850): the chosen hero's Name (HeroInfo +0x70, 0x006D0824) and its folder
+            // (HeroInfo +0x98, 0x006D086F), which the list here is keyed by.
+            ["CurrentHero"] => Some(s.current_hero().to_owned()),
+            ["CurrentHeroDir"] => Some(s.hero.clone()),
+            ["SavingEnabled"] => Some(u8::from(self.saving_enabled).to_string()),
+            ["ImportItemIssues"] => Some(u8::from(s.import_item_issues).to_string()),
+            ["SaveFileList" | "HeroList"] => Some(String::new()),
+            ["SaveFileList", n, tail @ ..] => s.files.get(n.parse::<usize>().ok()?)?.field(tail),
+            ["HeroList", n, tail @ ..] => s.heroes.get(n.parse::<usize>().ok()?)?.field(tail),
+            _ => None,
+        }
+    }
+
+    /// How many saves or heroes a list below `SaveLoad` holds, none for another path.
+    pub(crate) fn save_load_count(&self, path: &str) -> Option<usize> {
+        match path {
+            "SaveLoad.SaveFileList" => Some(self.saves.files.len()),
+            "SaveLoad.HeroList" => Some(self.saves.heroes.len()),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

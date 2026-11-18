@@ -1,6 +1,9 @@
-//! The path walk: a path's text, a list's count, an observer's value.
+//! The path walk: a path's text and a list's count, by the root the path starts with. The exe's tree is a map of roots
+//! by name (`SmartData::TokenManager`, 0x005C7470), each root the object that filed it, walked a segment at a time
+//! (`ResolvePath` 0x005C6C80). Here each root's object is answered by the file of the screen or the class it belongs to
+//! (the panels under gui/panels/); this file holds the roots no screen owns: the GUI system's own attributes (`GUI`), the
+//! game mode's, the client's and a few scenes' constants.
 
-use crate::gui::full_screen::Screen;
 use crate::gui::tree::NO_BOOK_PAGE;
 use crate::gui::tree::Tree;
 use crate::gui::tree::version_string;
@@ -10,366 +13,67 @@ use crate::gui::views::ItemView;
 impl Tree {
     /// A path's text, or none where the tree has nothing there.
     pub fn get(&self, path: &str) -> Option<String> {
+        // What the interface itself wrote (`SetValue`) is the attribute's value from then on.
         if let Some(v) = self.written.get(path) {
             return Some(v.clone());
         }
-        // The interface's own settings, as a new profile has them.
-        match path {
-            // [`NO_BOOK_PAGE`], the value a book screen also writes back as it finishes (characterrecord.gfx's FinishScene).
-            // 0 is the character record's scene (`GUI_CHARACTER_RECORD`): navbar.gfx's NavButton selects the button whose
-            // scene is the page, so 0 lit its first button.
-            "GUI.SelectedBookPage" => return Some(NO_BOOK_PAGE.to_string()),
-            // Open: the constructor (0x00613B40) builds `MinimapOpen` (+0x148) from a byte set to 1 (0x00613BCD).
-            "GUI.MinimapOpen" => return Some("1".into()),
-            "Area.Name" => return Some(self.area.clone()),
-            // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (the GUI system's constructor
-            // makes the attribute at +0x16C from an empty string, 0x00613C04 to 0x00613C13; the blank reaches the movie as the
-            // empty string, player.rs, #162).
-            "GUI.TooltipText" => return Some(String::new()),
-            // `GUI::GUISystem::GUISystem` 0x00524240 files six of its attributes in the same GUI node by name (slots 0xC
-            // and 0x14 of the node at +0x1C, 0x0052442E to 0x0052461D), each as it makes it: the two debug switches clear
-            // (+0x124 at 0x005243A2, +0xE0 at 0x00524358), the test string "Default" (+0x84, the wide string at
-            // 0x00AE75C0, 0x005242CB), the two test numbers 0 (+0xAC at 0x00524316, +0xBC at 0x0052432A) and the test
-            // switch clear (+0xCC at 0x0052433E). A movie's write to one is answered above.
-            "GUI.DebugDirtyTokenObservers" | "GUI.DebugMoviesUnderMouse" | "GUI.TestBool" => return Some("0".into()),
-            "GUI.TestString" => return Some("Default".into()),
-            "GUI.TestInt" | "GUI.TestInt2" => return Some("0".into()),
-            // `Tutorials` (TrainingStep among them, 0 while no step runs: unanswered, `undefined` read as a step and the
-            // training box was shown empty, issue #122) is the engine's tutorial control, below (panels/tutorials.rs, #162).
-            _ => {}
-        }
-        // The skills' and the spells' screen: which list it shows (`GUI.AbilityScene`), and the lists, under the creature
-        // selected (gui_abilities.rs).
+        // The screens whose creature or lists stand under another root's name while they are up.
         if let Some(v) = crate::gui::panels::abilities::get(self, path) {
             return Some(v);
         }
-        // The item upgrade's backpack, other weapon sets and the items' rune slots (gui_upgrade.rs).
         if let Some(v) = crate::gui::panels::upgrade::get(self, path) {
             return v;
         }
-        // The plot-action bar (gui_army.rs).
         if let Some(v) = crate::gui::panels::army::get(self.army.as_ref(), path) {
             return v;
         }
-        // The Fade map's pins (gui_fademap.rs).
         if let Some(v) = crate::gui::panels::fademap::get(self, path) {
             return v;
         }
-        // The creature the level-up works on, as `CharGenCreature`.
-        if self.up(Screen::LevelUp)
-            && let Some(tail) = path.strip_prefix("CharGenCreature.")
-        {
-            let at = self.members.iter().position(|m| m.id == self.levelup)?;
-            let parts: Vec<&str> = tail.split('.').collect();
-            return match parts.as_slice() {
-                [
-                    "Stats",
-                    list @ ("SkillChains" | "SpellChains" | "TalentChains"),
-                    n,
-                    rest @ ..,
-                ] => self.chain(list, n.parse().ok()?)?.field(rest),
-                ["Name"] => self.member(at, &["Name"]),
-                ["Portrait"] => self.member(at, &["Portrait"]),
-                ["ID"] => Some(self.levelup.to_string()),
-                rest => self.member(at, rest),
-            };
+        if let Some(v) = self.level_up_creature_path(path) {
+            return v;
         }
-        // The creature being made, under either of its names (`CharGenCreature`, or the screen's `GUI.SelectedChar` while
-        // creation is up): its race, and its class (property 27) and background (property 37) as the creation movie asks them
-        // for the background defaults' row (CreatureUtils.BackgroundDefaultsIndex).
-        if self.front_end == 1
-            && let Some(tail) = path
-                .strip_prefix("CharGenCreature.")
-                .or_else(|| path.strip_prefix("GUI.SelectedChar."))
-        {
-            match tail {
-                "Stats.Race" => return Some(self.chargen_race.to_string()),
-                "Attributes.27.Total" => return Some(self.chargen_class.to_string()),
-                "Attributes.37.Total" => return Some(self.chargen_background.to_string()),
-                _ => {}
-            }
-            // The rest is the creature's own tokens, its ID the one every page's message carries (CharGen.as observes
-            // `CharGenCreature.ID` for CharGen.CreatureID; the game answers the hero's, 130 in a new game, read through
-            // Eluvian), so FindAbilityChains and the assignments name the hero. The ID is there before the hero's first
-            // reading (the movie's CharGen.StartScene observes it on its first frame).
-            if tail == "ID" {
-                return Some(self.hero.to_string());
-            }
-            if let Some(m) = &self.chargen_creature {
-                let parts: Vec<&str> = tail.split('.').collect();
-                return match parts.as_slice() {
-                    // The lists FindAbilityChains made for it, as the level-up's.
-                    [
-                        "Stats",
-                        list @ ("SkillChains" | "SpellChains" | "TalentChains"),
-                        n,
-                        rest @ ..,
-                    ] => self.chain(list, n.parse().ok()?)?.field(rest),
-                    rest => self.member_fields(m, false, rest),
-                };
-            }
+        if let Some(v) = self.creation_creature_path(path) {
+            return v;
         }
         let parts: Vec<&str> = path.split('.').collect();
         let (root, rest) = parts.split_first()?;
+        if let Some(v) = self.map_path(root, rest) {
+            return v;
+        }
         match *root {
-            "Party" => self.party(rest),
-            // The screen's creature, under either name.
-            "GUI" if rest.first() == Some(&"SelectedChar") => self.selected_member(&rest[1..]),
-            "GUI" => match rest {
-                ["Dragging"] => Some(u8::from(self.drag.active).to_string()),
-                // `GuiHighlights.<n>`: the `HighlightInfo` (ctor 0x0060E840) of slot n, its `Highlight` (bool, +0x58) and
-                // `HighlightArg` (int, +0x68) as `SetGuiHighlight` (0x0060EA60) wrote them; a slot cleared by
-                // `SetAllGuiHighlights` (0x0060EAE0) or never set reads false and 0. No member past the array's count.
-                ["GuiHighlights", n, field] => {
-                    let slot = self.gui_highlights.get(n.parse::<usize>().ok()?)?;
-                    match *field {
-                        "Highlight" => Some(u8::from(slot.is_some()).to_string()),
-                        "HighlightArg" => Some(slot.unwrap_or(0).to_string()),
-                        _ => None,
-                    }
-                }
-                // `DragData::DragData` (0x0060DD80): the fields as the constructor leaves them.
-                ["DragData", field] => crate::gui::views::drag_data_default(field).map(Into::into),
-                // The book the screens are read in, drawn behind and over them while one is up.
-                ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
-                // Clear, until a movie writes them: the constructor (0x00613B40) builds `ShowRawFormattingTags` (+0x238)
-                // from a byte of 0 (0x00613D16, attribute at 0x00613D1A) and `QuickbarXMax` (+0x258) from an int of 0
-                // (0x00613D3E, attribute at 0x00613D42).
-                ["ShowRawFormattingTags" | "QuickbarXMax"] => Some("0".into()),
-                _ => None,
-            },
-            // An empty hint is the engine's value, which the movie ignores; its own `SetText("")` leaves Ruffle's field showing
-            // "null", so a blank is given instead (the movie then writes it over, and fades it in, as it does a hint).
-            "GUICrafting" => crate::gui::panels::crafting::get(&self.crafting, rest),
+            "GUI" => self.gui_path(rest),
+            "SelectedChar" => self.selected_member(rest),
+            "Party" => self.party_path(rest),
+            "Objects" => self.objects_path(rest),
             "Journal" if rest.first() == Some(&"ChanterBoard") => {
                 crate::gui::panels::chanters::get(self.chanters.as_ref()?, &rest[1..])
             }
             "Journal" => self.journal_path(rest),
-            "Tutorials" => crate::gui::panels::tutorials::get(&self.tutorials, rest),
-            "Area" => {
-                let m = &self.mapview.map;
-                match rest {
-                    ["Minimap"] => Some(m.texture.clone()),
-                    ["MinimapLeft"] => Some(m.left.to_string()),
-                    ["MinimapRight"] => Some(m.right.to_string()),
-                    ["MinimapTop"] => Some(m.top.to_string()),
-                    ["MinimapBottom"] => Some(m.bottom.to_string()),
-                    ["MinimapWidth"] => Some(m.width.to_string()),
-                    ["MinimapHeight"] => Some(m.height.to_string()),
-                    ["North"] => Some(self.mapview.north.to_string()),
-                    ["ResRef"] => Some(m.resref.clone()),
-                    _ => None,
-                }
-            }
-            // `GUIMain::GUIMain` 0x00733320: the scene's one attribute, MinimapDistance, a float whose default is 36.0 (0x00B1A72C).
-            "GUIMain" if rest == ["MinimapDistance"] => Some("36".into()),
-            "Player" => match rest {
-                ["MapZoom"] => Some(self.map_zoom.to_string()),
-                ["LegendVisible"] => Some(u8::from(self.legend_visible).to_string()),
-                _ => None,
-            },
-            "GameModeExplore" => match rest {
-                ["CameraPivotPositionX"] => Some(self.mapview.pivot.0.to_string()),
-                ["CameraPivotPositionY"] => Some(self.mapview.pivot.1.to_string()),
-                _ => None,
-            },
-            // The waypoints' map notes, which the area map pins (the notice is the list's digest).
-            "MapNoteList" => match rest {
-                ["MapNotes"] => Some(self.mapview.digest(self.mapview.notes.iter().map(|n| &n.at))),
-                ["MapNotes", n, tail @ ..] => {
-                    let note = self.mapview.notes.get(n.parse::<usize>().ok()?)?;
-                    match tail {
-                        ["MapNote"] => Some(note.text.clone()),
-                        ["Icon"] => Some(note.icon.clone()),
-                        _ => note.at.field(tail),
-                    }
-                }
-                _ => Some(String::new()),
-            },
-            "Objects" => match rest {
-                [id, tail @ ..] => {
-                    let id: u32 = id.parse().ok()?;
-                    let m = self.members.iter().find(|m| m.id == id);
-                    match tail {
-                        ["IsInParty"] => Some(u8::from(m.is_some()).to_string()),
-                        ["Name"] => Some(m.map_or_else(String::new, |m| m.name.clone())),
-                        ["Rank"] => Some("0".into()),
-                        ["Stats", "RaceName"] => Some(m.map_or_else(String::new, |m| m.race_name.clone())),
-                        ["Attributes", _, _] => Some("0".into()),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            "WorldMap" => {
-                let w = &self.worldmap;
-                match rest {
-                    ["GUIStatus"] => Some("2".into()),
-                    ["GUITravelStatus"] => Some(w.travel_status.to_string()),
-                    ["LastClickedPinIndex"] => Some("-1".into()),
-                    // A `MapObject*` attribute (WorldMap+0x78, 0x00702175). Unset it reads 0, which disables the movie's
-                    // toggle button (`ToggleMapButton_mc_init`); set it is a node with no number of its own (as Eluvian
-                    // reads it in Denerim), null to the movie. `inferred`: the pointer attribute's text (slot 11 of vftable 0x00B15494,
-                    // the pointer as an integer, "0" unset) is not what the movie was seen to read once set.
-                    ["SecondaryMap"] => w.other.is_none().then(|| "0".into()),
-                    ["SecondaryMap", "Type"] => w.other.map(|k| k.to_string()),
-                    ["PrimaryMap", tail @ ..] => match tail {
-                        ["Type"] => Some(w.kind.to_string()),
-                        ["ResourceName"] => Some(w.resource.clone()),
-                        ["PlayerLocation", "AreaTag"] => Some(w.player_area.clone()),
-                        ["Locations"] => Some(
-                            w.pins
-                                .iter()
-                                .map(|p| format!("{}{}", p.tag, p.state))
-                                .collect::<Vec<_>>()
-                                .join(","),
-                        ),
-                        // The route's points, before the random encounter (its last the encounter's) and after it.
-                        [
-                            list @ ("TravelPathBeforeRandomEncounter" | "TravelPathAfterRandomEncounter"),
-                            n,
-                            f,
-                        ] => {
-                            let points = if *list == "TravelPathBeforeRandomEncounter" {
-                                &w.before
-                            } else {
-                                &w.after
-                            };
-                            let (x, y) = points.get(n.parse::<usize>().ok()?)?;
-                            match *f {
-                                "X" => Some(x.to_string()),
-                                "Y" => Some(y.to_string()),
-                                _ => None,
-                            }
-                        }
-                        ["Locations", n, f] => {
-                            let p = w.pins.get(n.parse::<usize>().ok()?)?;
-                            match *f {
-                                "State" => Some(p.state.to_string()),
-                                "Type" => Some(p.kind.to_string()),
-                                "X" => Some(p.x.to_string()),
-                                "Y" => Some(p.y.to_string()),
-                                "Name" => Some(p.name.clone()),
-                                "Tooltip" => Some(p.tooltip.clone()),
-                                "Tag" => Some(p.tag.clone()),
-                                "AreaTag" => Some(p.area.clone()),
-                                "RecentlyActivated" => Some("0".into()),
-                                _ => None,
-                            }
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                }
-            }
             "GUIJournal" => self.journal_scene.get(rest),
-            "ContentManager" => match rest {
-                ["DlcEnabled"] | ["DirtyOfferCount"] | ["DirtyProgressCount"] => Some("0".into()),
-                _ => None,
-            },
-            "SaveLoad" => match rest {
-                ["Mode"] => Some(self.saves.mode.to_string()),
-                ["OpenSlot"] => Some(self.saves.open_slot.to_string()),
-                // CurrentHero (+0xBC) and CurrentHeroDir (+0xE4), the attributes `SaveLoadProxy::SaveLoadProxy` (0x006D2230)
-                // registers by those names, set together (`ResetForPregame` 0x006D0720, `ImportHeroFromSave` 0x006D1850):
-                // the chosen hero's Name (HeroInfo +0x70, 0x006D0824) and its folder (HeroInfo +0x98, 0x006D086F), which the
-                // list here is keyed by.
-                ["CurrentHero"] => Some(self.saves.current_hero().to_owned()),
-                ["CurrentHeroDir"] => Some(self.saves.hero.clone()),
-                ["SavingEnabled"] => Some(u8::from(self.saving_enabled).to_string()),
-                ["ImportItemIssues"] => Some(u8::from(self.saves.import_item_issues).to_string()),
-                // The lists' notices: their string forms (the screens rebuild when they change).
-                ["SaveFileList"] => Some(
-                    self.saves
-                        .files
-                        .iter()
-                        .map(|e| format!("{}:{}:{}", e.slot, e.kind, e.name))
-                        .collect::<Vec<_>>()
-                        .join(","),
-                ),
-                ["HeroList"] => Some(
-                    self.saves
-                        .heroes
-                        .iter()
-                        .map(|h| h.name.clone())
-                        .collect::<Vec<_>>()
-                        .join(","),
-                ),
-                ["SaveFileList", n, tail @ ..] => self.saves.files.get(n.parse::<usize>().ok()?)?.field(tail),
-                ["HeroList", n, tail @ ..] => self.saves.heroes.get(n.parse::<usize>().ok()?)?.field(tail),
-                _ => None,
-            },
+            "WorldMap" => self.world_map_path(rest),
+            "GUIInventory" => self.inventory_path(rest),
+            "Container" => self.container_path(rest),
+            "Store" => crate::gui::panels::store::store_path(self.store.as_ref(), rest),
+            "GUIStore" => crate::gui::panels::store::scene_path(self.store.as_ref(), &self.backpack_items, rest),
+            "GUICrafting" => crate::gui::panels::crafting::get(&self.crafting, rest),
+            "PartyPicker" => self.picker.as_ref()?.get(rest),
+            "SaveLoad" => self.save_load_path(rest),
+            "ClientOptions" => self.client_options_path(rest),
+            "InputMappings" => self.input_mappings_path(rest),
+            "CharGenCreature" => self.chargen_creature_path(rest),
+            "GUICharGen" => self.chargen_scene_path(rest),
+            "Paperdoll" => self.paperdoll_path(rest),
+            "Conversation" => self.conversation_path(rest),
+            "Cutscene" => self.cutscene_path(rest),
+            "Tutorials" => crate::gui::panels::tutorials::get(&self.tutorials, rest),
+            "GUICharacterRecord" if rest == ["GameCompletionPercentage"] => Some(self.completion.to_string()),
+            "GUIDeath" if rest == ["DeathHint"] => Some(self.death_hint.clone()),
             "GUILoading" if rest == ["LoadingText"] => Some(if self.loading_text.is_empty() {
                 " ".into()
             } else {
                 self.loading_text.clone()
             }),
-            "GameMode" if rest == ["CloseSceneCompletely"] => Some("1".into()),
-            "GUICharacterRecord" if rest == ["GameCompletionPercentage"] => Some(self.completion.to_string()),
-            "SelectedChar" => self.selected_member(rest),
-            "GameModeController" => match rest {
-                ["CurrentGameMode"] => Some((self.game_mode as i32).to_string()),
-                _ => None,
-            },
-            "GUIInventory" => match rest {
-                ["ShowContainer"] => Some(u8::from(self.container.is_some()).to_string()),
-                ["ContainerHasPlotItems"] => {
-                    Some(u8::from(self.container.as_ref().is_some_and(|c| c.has_plot_items)).to_string())
-                }
-                ["CanAddItemsToContainer"] => {
-                    Some(u8::from(self.container.as_ref().is_some_and(|c| c.can_add)).to_string())
-                }
-                // The list's notice: its string form.
-                ["ContainerView"] => Some(
-                    self.container
-                        .as_ref()?
-                        .items
-                        .iter()
-                        .map(|i| format!("{}x{}", i.id, i.stack))
-                        .collect::<Vec<_>>()
-                        .join(","),
-                ),
-                ["PartyBackpackView"] | ["PartyPlotItemsView"] => Some(
-                    self.backpack_items
-                        .iter()
-                        .map(|i| format!("{}x{}", i.id, i.stack))
-                        .collect::<Vec<_>>()
-                        .join(","),
-                ),
-                ["PartyBackpackView", n, tail @ ..] | ["PartyPlotItemsView", n, tail @ ..] => {
-                    let at = n.parse::<usize>().ok()?;
-                    let item = self.backpack_items.get(at)?;
-                    // Only the backpack's view has the creature (GUIInventory +0x1FC, 0x007319E0).
-                    let instance = self
-                        .backpack_instances
-                        .get(at)
-                        .and_then(Option::as_ref)
-                        .filter(|_| rest.first() == Some(&"PartyBackpackView"));
-                    match tail {
-                        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
-                        // The pointer's text as the quickbar's `QuickSlots.<n>` answers it: the instance's ability, 0
-                        // for null.
-                        ["AbilityInstance"] => Some(instance.map_or(0, |s| s.ability).to_string()),
-                        ["AbilityInstance", field @ ..] => self.slot(instance?, field),
-                        ["Item", field @ ..] => item.field(field),
-                        _ => None,
-                    }
-                }
-                ["ContainerView", n, tail @ ..] => {
-                    let item = self.container.as_ref()?.items.get(n.parse::<usize>().ok()?)?;
-                    match tail {
-                        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
-                        ["AbilityInstance"] => Some("0".into()),
-                        ["Item", field @ ..] => item.field(field),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-            "PartyPicker" => self.picker.as_ref()?.get(rest),
-            "GUIDeath" if rest == ["DeathHint"] => Some(self.death_hint.clone()),
-            "Store" => crate::gui::panels::store::store_path(self.store.as_ref(), rest),
-            "GUIStore" => crate::gui::panels::store::scene_path(self.store.as_ref(), &self.backpack_items, rest),
             // The item split's stack (`GUIPopupLayer.ItemStack` is the item's id, which the store's Popups.ShowItemSplitDialog
             // writes): its cost, trade state and icon, for the sale's value.
             "GUIPopupLayer" => match rest {
@@ -391,50 +95,19 @@ impl Tree {
                 ["ShowContents"] => Some(u8::from(self.bookback.show_contents).to_string()),
                 _ => None,
             },
-            "Container" => {
-                let c = self.container.as_ref()?;
-                match rest {
-                    ["ID"] => Some(c.id.to_string()),
-                    ["Name"] => Some(c.name.clone()),
-                    ["Tag"] => Some(c.tag.clone()),
-                    ["Inventory"] => Some(c.items.len().to_string()),
-                    _ => None,
-                }
-            }
-            "Paperdoll" => match rest {
-                ["CameraMode"] => Some(self.paperdoll.camera_mode.to_string()),
-                ["PaperCreature", "Portrait"] => self.paperdoll.portrait.clone(),
-                ["PaperCreature", "PortraitProperties", "PortraitTint"] => Some(self.paperdoll.tint.to_string()),
-                // Whether the head has a tattoo (the dwarf commoner's prompt, AppearanceSoundSetScene.as:540): the token
-                // SetTattoo (0x008039B0) writes, `value != 0` (RegisterTokens 0x007BD030 gives it the paperdoll's +0x154);
-                // here the Tattoo slider's value as the movie left it, which is what the setter was given. The engine's
-                // value is the last call's, and the editor's reset (0x00808040) does not clear it. The origin's first tattoo
-                // (the Dalish elf's, the dwarf commoner's: `SetTattoo(1.0)` at 0x0080AAF7, entry 1 of the list at +0x2C4,
-                // 0x008039B0) is the slider's first value, the place 0x00805F20 reads back for the entry the head wears.
-                ["HasTattoo"] => {
-                    let at = self.appearance.sliders.iter().position(|s| s.id == 0x22)?;
-                    let path = format!("GUICharGen.AppearanceSliders.{at}.Value");
-                    let value = self.written.get(&path).and_then(|v| v.parse::<f32>().ok());
-                    Some(u8::from(value.unwrap_or(self.appearance.sliders[at].value) != 0.0).to_string())
-                }
+            "GameModeController" => match rest {
+                ["CurrentGameMode"] => Some((self.game_mode as i32).to_string()),
                 _ => None,
             },
-            "GUICharGen" => match rest {
-                ["ImportEnabled"] => Some(u8::from(self.chargen_import).to_string()),
-                // GUICharGen's CharCreatorRunning (the bool attribute at +0xD8, registered at 0x0073B67F): made false by the
-                // constructor (0x0073B50B) and written by nothing else: GUICharGen's own code reaches +0xD8 only in its
-                // constructors and destructor, and no function but that constructor and DebugOptions' (0x006F8A80, its
-                // `CharCreatorCharGen` option, 0x006F9304) names the token, so false in the game, as the running game answers in a new game.
-                // The movie then offers Quick Play and Play, which ask the
-                // difficulty and end creation (CharGen.PromptDifficulty), where true gave Done and Exit.
-                ["CharCreatorRunning"] => Some("0".into()),
-                _ => crate::gui::panels::appearance::get(&self.appearance, rest),
+            "GameMode" => match rest {
+                ["CloseSceneCompletely"] => Some("1".into()),
+                // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under
+                // it), and its module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
+                ["ShowStartMenuContents"] => Some("1".into()),
+                _ => None,
             },
-            // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under it), and its
-            // module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
-            "GameMode" if rest == ["ShowStartMenuContents"] => Some("1".into()),
-            // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes at +0x9C
-            // registered at 0x0064D6ED), which the start menu's module list shows.
+            // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes at
+            // +0x9C registered at 0x0064D6ED), which the start menu's module list shows.
             "GameModePregame" => match rest {
                 ["CreditEntryNames", n] => n
                     .parse::<usize>()
@@ -449,35 +122,10 @@ impl Tree {
                 _ => None,
             },
             "Client" if rest == ["VersionString"] => Some(version_string()),
-            "CharGenCreature" => match rest {
-                ["ID"] => Some("1".into()),
-                ["Stats", "Race"] => Some(self.chargen_race.to_string()),
+            "ContentManager" => match rest {
+                ["DlcEnabled"] | ["DirtyOfferCount"] | ["DirtyProgressCount"] => Some("0".into()),
                 _ => None,
             },
-            "Cutscene" => match rest {
-                ["SubtitleText"] => Some(self.subtitle.clone()),
-                _ => None,
-            },
-            "Conversation" => {
-                let c = self.conversation.as_ref();
-                match rest {
-                    ["NPCLine"] => Some(c.map_or_else(String::new, |c| c.line.clone())),
-                    ["Picture"] => Some(c.map_or_else(String::new, |c| c.picture.clone())),
-                    // The container's notice: its string form (changes with what it holds).
-                    ["Responses"] => Some(c.map_or_else(String::new, |c| {
-                        c.responses
-                            .iter()
-                            .map(|(t, i)| format!("{i}:{t}"))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })),
-                    ["Responses", n, "Text"] => c?.responses.get(n.parse::<usize>().ok()?).map(|r| r.0.clone()),
-                    ["Responses", n, "Icon"] => c?.responses.get(n.parse::<usize>().ok()?).map(|r| r.1.to_string()),
-                    ["ResponsesReady"] => Some(u8::from(c.is_some_and(|c| c.ready)).to_string()),
-                    ["HasVO"] => Some(u8::from(c.is_some_and(|c| c.has_voice)).to_string()),
-                    _ => None,
-                }
-            }
             // The manager's `Scaleform` token object holds two attributes, `EnableDebugMovie` (+0x190) and `Platform` (+0x1A0,
             // L"PC" stored at 0x00517BB3; DAOLib dev/GUI.md): no `IsMac`, so `GuiExternal::GetValue` (0x0051EC60) finds
             // nothing for `Scaleform.IsMac` and answers null, false to the movies (a string "0" is true in a SWF 7 or later
@@ -494,146 +142,111 @@ impl Tree {
                 ["AccountName"] => Some(String::new()),
                 _ => None,
             },
-            // The configured resolution (DragonAge.ini's [VideoOptions]): the window's here.
-            "ClientOptions" => match rest {
-                ["OnlineOptions", "EnableOnlineFeatures"] => Some("0".into()),
-                _ => self.options.get(rest),
-            },
-            // The keys the game starts with (its default mappings): the quickslots 1 to 9 and 0, and a few screens.
-            "InputMappings" => match rest {
-                ["Mappings", name, which @ ("PrimaryMappedKey" | "SecondaryMappedKey")] => {
-                    let slot = usize::from(*which == "SecondaryMappedKey");
-                    let from_table = self.keys.get(*name).map(|k| k[slot].clone());
-                    Some(match (*name, slot) {
-                        // Not in keymap.gda: set in code (0x006E2FD0), not remappable.
-                        ("PerformPrimaryAction", 0) => "Right-click".to_owned(),
-                        ("PerformSecondaryAction", 0) => "Shift + Right-click".to_owned(),
-                        _ => from_table.unwrap_or_default(),
-                    })
-                }
-                // The key list of the options' Controls tab: each action's label, whether it waits for a key in either slot,
-                // and the last remap's report.
-                ["Mappings", name, "Description"] => {
-                    Some(self.key_descriptions.get(*name).cloned().unwrap_or_default())
-                }
-                ["Mappings", name, which @ ("RemappingPrimary" | "RemappingSecondary")] => {
-                    let slot = usize::from(*which == "RemappingSecondary");
-                    let action = crate::input::tables::Action::ALL
-                        .into_iter()
-                        .find(|a| a.name() == *name);
-                    let waiting = action.is_some_and(|a| self.remapping.flag(a, slot));
-                    Some(if waiting { "1" } else { "0" }.into())
-                }
-                ["RemappingError"] => Some(self.remapping_error.clone()),
-                _ => None,
-            },
             _ => None,
         }
     }
 
-    /// How many members a list has (`GetNumMembers`).
-    pub fn count(&self, path: &str) -> usize {
-        match path {
-            "WorldMap.PrimaryMap.Locations" => return self.worldmap.pins.len(),
-            "WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter" => return self.worldmap.before.len(),
-            "WorldMap.PrimaryMap.TravelPathAfterRandomEncounter" => return self.worldmap.after.len(),
-            _ => {}
-        }
-        if path == "GameModePregame.CreditEntryNames" {
-            return self.credit_entries.len();
-        }
-        match path {
-            "Journal.PlotGivers" => return self.mapview.givers.len(),
-            "Journal.PlotDestinations" => return self.mapview.destinations.len(),
-            "MapNoteList.MapNotes" => return self.mapview.notes.len(),
-            _ => {}
-        }
-        if let Some(n) = crate::gui::panels::tutorials::count(&self.tutorials, path) {
-            return n;
-        }
-        if let Some(n) = crate::gui::panels::chanters::count(self.chanters.as_ref(), path) {
-            return n;
-        }
-        if let Some(n) = crate::ai::tactics::screen::member_count(
-            self.members.get(self.selected).and_then(|m| m.tactics.as_ref()),
-            path,
-        ) {
-            return n;
-        }
-        if let Some(n) = crate::gui::panels::crafting::count(&self.crafting, path) {
-            return n;
-        }
-        if let Some(n) = crate::gui::panels::store::count(self.store.as_ref(), &self.backpack_items, path) {
-            return n;
-        }
-        if let Some(n) = crate::gui::panels::upgrade::count(self, path) {
-            return n;
-        }
-        if let Some(n) = crate::gui::panels::fademap::count(self, path) {
-            return n;
-        }
-        if let Some(n) = crate::gui::panels::appearance::count(&self.appearance, path) {
-            return n;
-        }
-        if let Some(rest) = path.strip_prefix("Journal.") {
-            let parts: Vec<&str> = rest.split('.').collect();
-            let j = &self.journal;
-            return match parts.as_slice() {
-                ["PlotList"] => j.plots.len(),
-                ["CompletedPlots"] => j.completed.len(),
-                ["PlotGroups"] => j.groups.len(),
-                ["CodexGroups"] => j.codex.len(),
-                ["CodexGroups", n, "CodexList"] => n
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|n| j.codex.get(n))
-                    .map_or(0, |g| g.entries.len()),
-                ["CodexGroups", n, "CodexList", m, "Descriptions"] => n
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|n| j.codex.get(n))
-                    .zip(m.parse::<usize>().ok())
-                    .and_then(|(g, m)| g.entries.get(m))
-                    .map_or(0, |e| e.descriptions.len()),
-                ["Conversations"] => j.conversations.len(),
-                ["Conversations", n, "ConversationLines"] => n
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|n| j.conversations.get(n))
-                    .map_or(0, Vec::len),
-                _ => 0,
-            };
-        }
-        if let Some(list) = path.strip_prefix("ClientOptions.") {
-            return self.options.count(list).unwrap_or(0);
-        }
-        match path {
-            "PartyPicker.LockedPartyMembers" => self.picker.as_ref().map_or(0, |p| p.locked.len()),
-            "PartyPicker.SelectedPartyMember" => self.picker.as_ref().map_or(0, |p| p.chosen.len()),
-            "Party.Members" => self.members.len(),
-            "Party.Approval" => self.approvals.len(),
-            "Party.Alerts" => self.alerts.list.len(),
-            "Party.UberAlerts" => self.alerts.uber.len(),
-            "Party.Summons" | "Party.PoolMembers" => 0,
-            "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" => self.backpack_items.len(),
-            "Container.Inventory" | "GUIInventory.ContainerView" => {
-                self.container.as_ref().map_or(0, |c| c.items.len())
+    /// A path below `GUI`, the GUI system's own attributes (`DragonAgeGUISystem`'s constructor 0x00613B40 files eleven,
+    /// `GUISystem`'s 0x00524240 six), the screens' creature among them.
+    fn gui_path(&self, rest: &[&str]) -> Option<String> {
+        match rest {
+            ["SelectedChar", tail @ ..] => self.selected_member(tail),
+            // [`NO_BOOK_PAGE`], the value a book screen also writes back as it finishes (characterrecord.gfx's FinishScene).
+            // 0 is the character record's scene (`GUI_CHARACTER_RECORD`): navbar.gfx's NavButton selects the button whose
+            // scene is the page, so 0 lit its first button.
+            ["SelectedBookPage"] => Some(NO_BOOK_PAGE.to_string()),
+            // Open: the constructor (0x00613B40) builds `MinimapOpen` (+0x148) from a byte set to 1 (0x00613BCD).
+            ["MinimapOpen"] => Some("1".into()),
+            // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (the GUI system's
+            // constructor makes the attribute at +0x16C from an empty string, 0x00613C04 to 0x00613C13; the blank reaches
+            // the movie as the empty string, player.rs, #162).
+            ["TooltipText"] => Some(String::new()),
+            // `GUI::GUISystem::GUISystem` 0x00524240 files six of its attributes in the same GUI node by name (slots 0xC
+            // and 0x14 of the node at +0x1C, 0x0052442E to 0x0052461D), each as it makes it: the two debug switches clear
+            // (+0x124 at 0x005243A2, +0xE0 at 0x00524358), the test string "Default" (+0x84, the wide string at
+            // 0x00AE75C0, 0x005242CB), the two test numbers 0 (+0xAC at 0x00524316, +0xBC at 0x0052432A) and the test
+            // switch clear (+0xCC at 0x0052433E). A movie's write to one is answered by what it wrote.
+            ["DebugDirtyTokenObservers" | "DebugMoviesUnderMouse" | "TestBool"] => Some("0".into()),
+            ["TestString"] => Some("Default".into()),
+            ["TestInt" | "TestInt2"] => Some("0".into()),
+            ["Dragging"] => Some(u8::from(self.drag.active).to_string()),
+            // `GuiHighlights.<n>`: the `HighlightInfo` (ctor 0x0060E840) of slot n, its `Highlight` (bool, +0x58) and
+            // `HighlightArg` (int, +0x68) as `SetGuiHighlight` (0x0060EA60) wrote them; a slot cleared by
+            // `SetAllGuiHighlights` (0x0060EAE0) or never set reads false and 0. No member past the array's count.
+            ["GuiHighlights", n, field] => {
+                let slot = self.gui_highlights.get(n.parse::<usize>().ok()?)?;
+                match *field {
+                    "Highlight" => Some(u8::from(slot.is_some()).to_string()),
+                    "HighlightArg" => Some(slot.unwrap_or(0).to_string()),
+                    _ => None,
+                }
             }
-            "CharGenCreature.Stats.TalentChains" => self.chains.get(&1).map_or(0, Vec::len),
-            "CharGenCreature.Stats.SpellChains" => self.chains.get(&2).map_or(0, Vec::len),
-            "CharGenCreature.Stats.SkillChains" => self.chains.get(&3).map_or(0, Vec::len),
-            "GUI.SelectedChar.Stats.TalentChains" if self.abilities_up() => self.chains.get(&1).map_or(0, Vec::len),
-            "GUI.SelectedChar.Stats.SpellChains" if self.abilities_up() => self.chains.get(&2).map_or(0, Vec::len),
-            "GUI.SelectedChar.Stats.SkillChains" if self.abilities_up() => self.chains.get(&3).map_or(0, Vec::len),
-            "SaveLoad.SaveFileList" => self.saves.files.len(),
-            "SaveLoad.HeroList" => self.saves.heroes.len(),
-            "Conversation.Responses" => self.conversation.as_ref().map_or(0, |c| c.responses.len()),
-            "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList" => self
-                .members
-                .get(self.selected)
-                .or(self.outsider.as_ref())
-                .map_or(0, |m| m.effects.len()),
-            _ => 0,
+            // `DragData::DragData` (0x0060DD80): the fields as the constructor leaves them.
+            ["DragData", field] => crate::gui::views::drag_data_default(field).map(Into::into),
+            // The book the screens are read in, drawn behind and over them while one is up.
+            ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
+            // Clear, until a movie writes them: the constructor (0x00613B40) builds `ShowRawFormattingTags` (+0x238)
+            // from a byte of 0 (0x00613D16, attribute at 0x00613D1A) and `QuickbarXMax` (+0x258) from an int of 0
+            // (0x00613D3E, attribute at 0x00613D42).
+            ["ShowRawFormattingTags" | "QuickbarXMax"] => Some("0".into()),
+            _ => None,
+        }
+    }
+
+    /// A path below `Objects.<id>`: an object by its id, as the tactics screen names one.
+    fn objects_path(&self, rest: &[&str]) -> Option<String> {
+        let [id, tail @ ..] = rest else {
+            return None;
+        };
+        let id: u32 = id.parse().ok()?;
+        let m = self.members.iter().find(|m| m.id == id);
+        match tail {
+            ["IsInParty"] => Some(u8::from(m.is_some()).to_string()),
+            ["Name"] => Some(m.map_or_else(String::new, |m| m.name.clone())),
+            ["Rank"] => Some("0".into()),
+            ["Stats", "RaceName"] => Some(m.map_or_else(String::new, |m| m.race_name.clone())),
+            ["Attributes", _, _] => Some("0".into()),
+            _ => None,
+        }
+    }
+
+    /// How many members a list has (`GetNumMembers`): 0 for a path that is no list.
+    pub fn count(&self, path: &str) -> usize {
+        let selected_tactics = self.members.get(self.selected).and_then(|m| m.tactics.as_ref());
+        let counts = [
+            self.world_map_count(path),
+            self.map_count(path),
+            (path == "GameModePregame.CreditEntryNames").then_some(self.credit_entries.len()),
+            crate::gui::panels::tutorials::count(&self.tutorials, path),
+            crate::gui::panels::chanters::count(self.chanters.as_ref(), path),
+            crate::ai::tactics::screen::member_count(selected_tactics, path),
+            crate::gui::panels::crafting::count(&self.crafting, path),
+            crate::gui::panels::store::count(self.store.as_ref(), &self.backpack_items, path),
+            crate::gui::panels::upgrade::count(self, path),
+            crate::gui::panels::fademap::count(self, path),
+            crate::gui::panels::appearance::count(&self.appearance, path),
+            path.strip_prefix("Journal.")
+                .map(|rest| self.journal_count(rest).unwrap_or(0)),
+            path.strip_prefix("ClientOptions.")
+                .map(|list| self.options.count(list).unwrap_or(0)),
+            self.picker_count(path),
+            self.party_count(path),
+            self.inventory_count(path),
+            self.chains_count(path),
+            self.save_load_count(path),
+            self.conversation_count(path),
+            matches!(path, "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList").then(|| self.effect_count()),
+        ];
+        counts.into_iter().flatten().next().unwrap_or(0)
+    }
+
+    /// How many entries a list of the party picker holds, none for another path.
+    fn picker_count(&self, path: &str) -> Option<usize> {
+        let picker = self.picker.as_ref();
+        match path {
+            "PartyPicker.LockedPartyMembers" => Some(picker.map_or(0, |p| p.locked.len())),
+            "PartyPicker.SelectedPartyMember" => Some(picker.map_or(0, |p| p.chosen.len())),
+            _ => None,
         }
     }
 }
@@ -647,51 +260,6 @@ impl Tree {
             _ => 3,
         };
         self.chains.get(&kind)?.get(n)
-    }
-
-    /// A path's value as an observer is told it: a creature's node (`GUI.SelectedChar`, `SelectedChar`) is notified when
-    /// anything under it changes (the engine's data tree tells a parent of its children), so its text here is the creature's
-    /// id and a digest of what the screens read of it (the attributes' totals, bases and modifiers, what it wears, its
-    /// abilities, its name; not the bars, which change as it regenerates). `get` still answers its id alone, as the
-    /// movies read it.
-    pub fn observed(&self, path: &str) -> Option<String> {
-        if matches!(path, "GUI.SelectedChar" | "SelectedChar") {
-            use std::hash::{Hash, Hasher};
-            let m = self.members.get(self.selected).or(self.outsider.as_ref())?;
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            m.name.hash(&mut h);
-            let mut props: Vec<_> = m.attributes.iter().collect();
-            props.sort_by_key(|(p, _)| **p);
-            for (p, (_, total)) in props {
-                p.hash(&mut h);
-                total.to_bits().hash(&mut h);
-                if let Some((base, modifier)) = m.bases.get(p) {
-                    base.to_bits().hash(&mut h);
-                    modifier.to_bits().hash(&mut h);
-                }
-            }
-            let mut worn: Vec<_> = m.equipment.iter().map(|(s, i)| (*s, i.id)).collect();
-            worn.sort_unstable();
-            worn.hash(&mut h);
-            m.abilities.iter().count().hash(&mut h);
-            m.weapon_set.hash(&mut h);
-            m.auto_level.hash(&mut h);
-            return Some(format!("{}#{:x}", m.id, h.finish()));
-        }
-        // A list member of the creation's and the level-up's pages (`CharGenCreature.Stats.SkillChains.<n>`, the token each
-        // BookAbilityIcon observes, which then reads its `.DisplayState` and the points left again): told when the list is
-        // made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains 0x00719A90). INFERRED:
-        // that the list `AbilityChains::Find` 0x0062E9C0 empties and walks again (it ends with the list's own notice, slot
-        // 0x24, at 0x0062EA45) tells every member's observer, as the engine's tree tells a parent of its children; `get`
-        // answers nothing for the member itself.
-        if let Some(tail) = path.strip_prefix("CharGenCreature.Stats.")
-            && let [list @ ("SkillChains" | "SpellChains" | "TalentChains"), n] =
-                tail.split('.').collect::<Vec<_>>().as_slice()
-        {
-            let c = self.chain(list, n.parse().ok()?)?;
-            return Some(format!("{}#{}#{}", c.entry.id, c.entry.state, self.chains_made));
-        }
-        self.get(path)
     }
 
     /// An item the interface has been given, by its id: the backpack's, the container's, or a member's worn.
@@ -708,6 +276,7 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::full_screen::Screen;
     use crate::gui::panels::item_list::ItemFilter;
     use crate::gui::panels::item_list::refresh;
     use crate::gui::tree::tests_support::tree;
@@ -803,9 +372,11 @@ mod tests {
     fn the_conversation_historys_notice_changes_with_a_line() {
         let mut tree = Tree::default();
         tree.journal.conversations = vec![vec![[1, 2, 0]]];
-        let before = tree.get("Journal.Conversations");
+        tree.file_lists();
+        let before = tree.walk("Journal.Conversations");
         tree.journal.conversations[0].push([0, 3, 1]);
-        assert_ne!(tree.get("Journal.Conversations"), before);
+        tree.file_lists();
+        assert_ne!(tree.walk("Journal.Conversations"), before);
     }
 
     /// The manager's `Scaleform` token object has `Platform` (L"PC", 0x00517BB3) and no `IsMac`: `GuiExternal::GetValue`
@@ -1444,13 +1015,20 @@ mod tests {
     fn the_effect_list_notices_a_mode_and_gives_its_icon() {
         use crate::gui::views::EffectIcon;
         let mut t = tree();
-        assert_eq!(t.get("GUI.SelectedChar.EffectList").as_deref(), Some(""));
+        t.file_lists();
+        let empty = t.walk("GUI.SelectedChar.EffectList");
+        assert_eq!(empty.text.as_deref(), Some(""), "a list's own text is empty");
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 0);
         t.members[0].effects.push(EffectIcon {
             ability: 704,
             ..EffectIcon::default()
         });
-        assert_ne!(t.get("GUI.SelectedChar.EffectList").as_deref(), Some(""));
+        t.file_lists();
+        assert_ne!(
+            t.walk("GUI.SelectedChar.EffectList"),
+            empty,
+            "the list tells its observers"
+        );
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 1);
         assert_eq!(t.get("GUI.SelectedChar.EffectList.0.AbilityID").as_deref(), Some("704"));
         assert_eq!(
@@ -1478,10 +1056,12 @@ mod tests {
         };
         let mut t = tree();
         t.members[0].effects = crate::gui::views::effect_icons(&[effect(704), effect(705)], |_| false);
-        let both = t.get("GUI.SelectedChar.EffectList");
+        t.file_lists();
+        let both = t.walk("GUI.SelectedChar.EffectList");
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 2);
         t.members[0].effects = crate::gui::views::effect_icons(&[effect(705)], |_| false);
-        assert_ne!(t.get("GUI.SelectedChar.EffectList"), both);
+        t.file_lists();
+        assert_ne!(t.walk("GUI.SelectedChar.EffectList"), both);
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 1);
         assert_eq!(t.get("GUI.SelectedChar.EffectList.0.AbilityID").as_deref(), Some("705"));
     }

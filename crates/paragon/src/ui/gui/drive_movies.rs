@@ -101,6 +101,9 @@ pub(super) fn drive(
     } = shares;
     // `CloseHud` closed the HUD's seven (core's `Interface::hud_closed`), read before the world is lent to the movies.
     let hud_was_closed = world.0.interface.hud_closed;
+    // The lists and `GUI.SelectedChar` set to what the views now hold, once a frame before any movie's observers look
+    // (the tree's lists.rs): what changed tells the observers on its way.
+    tree.0.lock().unwrap().file_lists();
     // From here to the end of the movies' step the world is theirs to answer with.
     let lending = Lending::new(&lend, &mut world, &mut cache, &mut job, &mut chargen);
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
@@ -425,7 +428,7 @@ pub(super) fn drive(
             if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
                 && let Some(gui) = movie.gui.as_mut()
             {
-                gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().observed(path));
+                gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().walk(path));
             }
             shared.0.frames.lock().unwrap()[i] = None;
             continue;
@@ -678,7 +681,7 @@ pub(super) fn drive(
         tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
         if runs {
-            gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().observed(path));
+            gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().walk(path));
         }
         // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
         // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.

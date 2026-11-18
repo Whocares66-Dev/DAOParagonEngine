@@ -7,6 +7,7 @@ use crate::input::{self, EventKind, MovieInput};
 use crate::layers::{Layers, MovieTarget};
 use crate::sticky::{self, SetType, Sticky};
 use crate::tokens::{self, Pending};
+use paragon_core::gui::tree::observer::{TokenObserver, Walk};
 use ruffle_core::backend::log::LogBackend;
 use ruffle_core::backend::navigator::{
     ErrorResponse, NavigationMethod, NavigatorBackend, NullExecutor, NullSpawner, OwnedFuture, Request, SuccessResponse,
@@ -98,7 +99,7 @@ impl Observers {
         if let Some(label) = &label
             && let Some(held) = self.list.iter_mut().find(|o| o.label.as_ref() == Some(label))
         {
-            held.last = None;
+            held.token.refresh();
             return held.id;
         }
         self.next_legacy += 1;
@@ -108,10 +109,7 @@ impl Observers {
         self.list.push(Observer {
             id,
             label,
-            path: path.to_owned(),
-            last: None,
-            delay: 0.0,
-            waited: 0.0,
+            token: TokenObserver::new(path, 0.0),
         });
         id
     }
@@ -224,10 +222,7 @@ impl Observers {
     /// (0x0051ABE7): that is that function's, and no text is kept here for it.
     fn add(&mut self, id: i64, path: String, delay: f32) {
         match self.list.iter_mut().find(|o| o.id == id) {
-            Some(entry) => {
-                entry.path = path;
-                entry.last = None;
-            }
+            Some(entry) => entry.token.retarget(path),
             None => {
                 let label = tokens::batch_label(id);
                 for other in &mut self.list {
@@ -238,43 +233,21 @@ impl Observers {
                 self.list.push(Observer {
                     id,
                     label: Some(label),
-                    path,
-                    last: None,
-                    delay,
-                    waited: 0.0,
+                    token: TokenObserver::new(path, delay),
                 });
             }
         }
     }
 }
 
-/// A token observer (`SmartData::TokenStringObserver`): its id, its path, the value last sent, its delay and the time it has
-/// waited.
+/// A movie's token observer (`GUI::ScaleformTokenObserver` 0x00524A80): its id and label, held by the movie's record
+/// (`GuiMovie` +0x84, +0x3C), and the watched path, whose telling is core's
+/// ([`paragon_core::gui::tree::observer::TokenObserver`]).
 struct Observer {
     id: i64,
     /// The label `AddTokenObserver` was given: the engine keys these observers by it (`ScaleformManager` +0x3C).
     label: Option<String>,
-    path: String,
-    last: Option<String>,
-    delay: f32,
-    waited: f32,
-}
-
-impl Observer {
-    /// The tick of an observer with a change waiting (`TokenStringObserver::Update` 0x005C7CF0, read in Ghidra): no delay, told at
-    /// once; else the time adds to +0x40 until it reaches the delay (+0x3C), when it goes back to 0 and the observer is told. The
-    /// first answer (RegisterObserver's refresh) never waits.
-    fn due(&mut self, dt: f32) -> bool {
-        if self.delay <= 0.0 || self.last.is_none() {
-            return true;
-        }
-        self.waited += dt;
-        if self.delay > self.waited {
-            return false;
-        }
-        self.waited = 0.0;
-        true
-    }
+    token: TokenObserver,
 }
 
 /// What the token observers keep (`TokenManager.AddTokenObserverBatchData`).
@@ -1055,8 +1028,9 @@ impl Gui {
     /// The token observers' round, as the engine does it each frame: `RemoveTokenObserverBatchData` first, then
     /// `AddTokenObserverBatchData` ([id, token, delay] triples, emptied), then every observer whose value has changed
     /// is delivered in `BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues`, and
-    /// `TokenManager.PerformBatchTokenReplacements()` is invoked. `value` is the data tree: a path's text, none for a
-    /// path that is not there (the movie then gets an empty string). `dt` is the frame's seconds, which an observer with a
+    /// `TokenManager.PerformBatchTokenReplacements()` is invoked. `walk` is the data tree: what a path's walk reaches,
+    /// the notices on its way and the value's text, none for a path that is not there (the movie then gets an empty
+    /// string). `dt` is the frame's seconds, which an observer with a
     /// delay waits out. Returns how many values were delivered.
     ///
     /// The movie's side of the engine's: `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0 and `ProcessRemoveTokenObserverBatch`
@@ -1068,7 +1042,7 @@ impl Gui {
     /// `TokenManager.PerformBatchTokenReplacements`. `GuiMovie::Reset` 0x0051A2F0 drops them all (`DeleteTokenObserversByID`
     /// 0x00519230), as a closed screen's `Gui` does when it is dropped. `HasTokenObserver` 0x00519340 is the label
     /// lookup `legacy` makes.
-    pub fn pump_tokens(&mut self, dt: f32, value: &mut dyn FnMut(&str) -> Option<String>) -> usize {
+    pub fn pump_tokens(&mut self, dt: f32, walk: &mut dyn FnMut(&str) -> Walk) -> usize {
         let numbers = |v: Value| match v {
             Value::List(items) => items,
             _ => Vec::new(),
@@ -1097,7 +1071,7 @@ impl Gui {
                     self.shared
                         .traces
                         .borrow_mut()
-                        .push(format!("observe {id} {}", observer.path));
+                        .push(format!("observe {id} {}", observer.token.path()));
                 }
             }
         }
@@ -1106,21 +1080,19 @@ impl Gui {
         // GameModeCutscene's `SubtitleText` ECString is, 0x006928A0), which Ruffle would make "null": it is marked, and the
         // bridge's daoSet takes the mark off the batch's values. ("null" showed as a blank key, as the party picker's tooltip
         // name, #147, kept the tutorial box faded, #162, and was a cutscene's subtitle in the letterbox, #170.)
-        let mut now_of = |path: &str| match value(path) {
+        let text_of = |told: Option<&str>| match told {
             Some(text) if text.trim().is_empty() => format!("{}{text}", char::from(1)),
-            Some(text) => text,
+            Some(text) => text.to_owned(),
             None => String::new(),
         };
         let mut pending = Pending::default();
         {
             let mut observers = self.shared.observers.borrow_mut();
-            // Each observer's update queues its value when it has changed (told once as it is, and again when it changes); the
-            // frame's time counts here.
+            // Each observer's look (`TokenStringObserver::UpdateAll` 0x005C6430): told, it queues its value
+            // (`OnTokenChanged` 0x00524BA0); the frame's time counts toward a delay here.
             for observer in &mut observers.list {
-                let now = now_of(&observer.path);
-                if observer.last.as_ref() != Some(&now) && observer.due(dt) {
-                    observer.last = Some(now.clone());
-                    pending.queue_token_value(observer.id, now);
+                if observer.token.update(walk(observer.token.path()), dt) {
+                    pending.queue_token_value(observer.id, text_of(observer.token.told()));
                 }
             }
         }
@@ -1143,12 +1115,10 @@ impl Gui {
             self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
             let mut observers = self.shared.observers.borrow_mut();
             for id in ids {
-                if let Some(observer) = observers.list.iter_mut().find(|o| o.id == id) {
-                    let now = now_of(&observer.path);
-                    if observer.due(0.0) {
-                        observer.last = Some(now.clone());
-                        pending.queue_token_value(observer.id, now);
-                    }
+                if let Some(observer) = observers.list.iter_mut().find(|o| o.id == id)
+                    && observer.token.update(walk(observer.token.path()), 0.0)
+                {
+                    pending.queue_token_value(observer.id, text_of(observer.token.told()));
                 }
             }
         })
@@ -1384,7 +1354,7 @@ mod observer_tests {
         // The same label: the same id, the first path kept, the list not grown.
         assert_eq!(observers.legacy(Some("cb".into()), "E.F"), a);
         assert_eq!(observers.list.len(), 2);
-        assert_eq!(observers.list[0].path, "A.B");
+        assert_eq!(observers.list[0].token.path(), "A.B");
         // No label: always a new one.
         assert_ne!(observers.legacy(None, "A.B"), observers.legacy(None, "A.B"));
     }
@@ -1405,8 +1375,8 @@ mod observer_tests {
         let mut observers = Observers::default();
         let id = observers.legacy(Some("a".into()), "A.B");
         let o = observers.list.iter().find(|o| o.id == id).unwrap();
-        assert_eq!(o.path, "A.B");
-        assert_eq!(o.delay, 0.0);
+        assert_eq!(o.token.path(), "A.B");
+        assert_eq!(o.token.delay(), 0.0);
     }
 
     /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a new observer is refreshed at once (0x0051A483): nothing has been told
@@ -1415,9 +1385,7 @@ mod observer_tests {
     fn add_token_observer_0x0051a3c0_resolves_a_new_observer_at_once() {
         let mut observers = Observers::default();
         observers.legacy(Some("a".into()), "A.B");
-        let o = &mut observers.list[0];
-        assert_eq!(o.last, None);
-        assert!(o.due(0.0));
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a new observer is put under its label (0x0051A468), so the same label
@@ -1448,7 +1416,7 @@ mod observer_tests {
         let mut observers = Observers::default();
         observers.legacy(Some("a".into()), "A.B");
         observers.legacy(Some("a".into()), "C.D");
-        assert_eq!(observers.list[0].path, "A.B");
+        assert_eq!(observers.list[0].token.path(), "A.B");
     }
 
     /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a label held is refreshed again (`Rebind` 0x00524B80 calls `Refresh`
@@ -1457,11 +1425,9 @@ mod observer_tests {
     fn add_token_observer_0x0051a3c0_resolves_a_held_label_again() {
         let mut observers = Observers::default();
         observers.legacy(Some("a".into()), "A.B");
-        observers.list[0].last = Some("x".into());
+        tell(&mut observers.list[0], "x");
         observers.legacy(Some("a".into()), "A.B");
-        let o = &mut observers.list[0];
-        assert_eq!(o.last, None);
-        assert!(o.due(0.0));
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: the observer under the label is dropped, so no round tells it anything.
@@ -1480,12 +1446,12 @@ mod observer_tests {
     fn remove_token_observer_0x0051ab70_frees_the_id() {
         let mut observers = Observers::default();
         let id = observers.legacy(Some("a".into()), "A.B");
-        observers.list[0].last = Some("x".into());
+        tell(&mut observers.list[0], "x");
         observers.remove_token_observer("a");
         observers.add(id, "C.D".into(), 0.0);
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "C.D");
-        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].token.path(), "C.D");
+        assert!(observers.list[0].token.is_unread());
         assert_eq!(observers.list[0].label, Some(tokens::batch_label(id)));
     }
 
@@ -1499,7 +1465,7 @@ mod observer_tests {
         let b = observers.legacy(Some("a".into()), "C.D");
         assert_eq!(b, a - 1);
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "C.D");
+        assert_eq!(observers.list[0].token.path(), "C.D");
     }
 
     /// `GuiMovie::RemoveTokenObserver` 0x0051AB70: a label not held (`FindOrDefault` 0x00680000 gives the null default,
@@ -1577,13 +1543,13 @@ mod observer_tests {
     fn delete_token_observers_by_id_0x00519230_leaves_a_map_that_takes_the_ids_again() {
         let mut observers = Observers::default();
         observers.add(5, "A.B".into(), 0.0);
-        observers.list[0].last = Some("x".into());
+        tell(&mut observers.list[0], "x");
         observers.delete_token_observers_by_id();
         observers.add(5, "C.D".into(), 0.0);
         assert_eq!(observers.list.len(), 1);
         assert_eq!(observers.list[0].id, 5);
-        assert_eq!(observers.list[0].path, "C.D");
-        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].token.path(), "C.D");
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::DeleteTokenObserversByID` 0x00519230: a map holding nothing is left holding nothing (the loop ends at once,
@@ -1610,7 +1576,7 @@ mod observer_tests {
         assert_eq!(observers.legacy(Some("a".into()), "E.F"), b - 1);
         assert_eq!(a, 0x7FFF_FFFE);
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "E.F");
+        assert_eq!(observers.list[0].token.path(), "E.F");
     }
 
     /// `GuiMovie::DeleteTokenObserversByID` 0x00519230, then `ProcessRemoveTokenObserverBatch` 0x0051AC10 and
@@ -1627,8 +1593,8 @@ mod observer_tests {
         let batch = [Value::Number(6.0), Value::String("E.F".into()), Value::Number(0.0)];
         assert_eq!(observers.process_add_token_observer_batch(&batch), Some(vec![6]));
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "E.F");
-        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].token.path(), "E.F");
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::Reset` 0x0051A2F0: the label map is emptied (0x0051A35C, 0x0051A376), so a label held before is found no
@@ -1644,8 +1610,8 @@ mod observer_tests {
         let again = observers.legacy(Some("a".into()), "E.F");
         assert_ne!(again, a);
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "E.F");
-        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].token.path(), "E.F");
+        assert!(observers.list[0].token.is_unread());
         observers.remove_token_observer(&tokens::batch_label(5));
         assert_eq!(observers.list.len(), 1);
     }
@@ -1658,7 +1624,7 @@ mod observer_tests {
         let mut observers = Observers::default();
         observers.add(5, "A.B".into(), 0.0);
         observers.add(6, "C.D".into(), 2.0);
-        observers.list[0].last = Some("x".into());
+        tell(&mut observers.list[0], "x");
         let legacy = observers.legacy(Some("a".into()), "E.F");
         observers.reset();
         for id in [5, 6, legacy] {
@@ -1668,9 +1634,9 @@ mod observer_tests {
         observers.add(5, "G.H".into(), 3.0);
         assert_eq!(observers.list.len(), 1);
         assert_eq!(observers.list[0].id, 5);
-        assert_eq!(observers.list[0].path, "G.H");
-        assert_eq!(observers.list[0].delay, 3.0);
-        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].token.path(), "G.H");
+        assert_eq!(observers.list[0].token.delay(), 3.0);
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::Reset` 0x0051A2F0: the count `AddTokenObserver` gives its ids from (+0x98, 0x0051A414) is not written
@@ -1713,8 +1679,8 @@ mod observer_tests {
         let batch = [Value::Number(6.0), Value::String("E.F".into()), Value::Number(0.0)];
         assert_eq!(observers.process_add_token_observer_batch(&batch), Some(vec![6]));
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "E.F");
-        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].token.path(), "E.F");
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer under the id is dropped from the id map (0x0051ABF3), so
@@ -1723,13 +1689,13 @@ mod observer_tests {
     fn remove_token_observer_by_id_0x0051abc0_drops_the_observer_and_frees_its_id() {
         let mut observers = Observers::default();
         observers.add(5, "A.B".into(), 0.0);
-        observers.list[0].last = Some("x".into());
+        tell(&mut observers.list[0], "x");
         observers.remove_token_observer_by_id(5);
         assert!(observers.list.is_empty());
         observers.add(5, "C.D".into(), 0.0);
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "C.D");
-        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].token.path(), "C.D");
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer's label is erased too (the label map +0x3C, 0x0051ABE7):
@@ -1742,7 +1708,7 @@ mod observer_tests {
         let b = observers.legacy(Some("a".into()), "C.D");
         assert_eq!(b, a - 1);
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "C.D");
+        assert_eq!(observers.list[0].token.path(), "C.D");
     }
 
     /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: only the observer under the id goes; the others keep their places.
@@ -1781,7 +1747,7 @@ mod observer_tests {
         assert_ne!(id, 5);
         assert_eq!(observers.list.len(), 1);
         assert_eq!(observers.list[0].id, id);
-        assert_eq!(observers.list[0].path, "C.D");
+        assert_eq!(observers.list[0].token.path(), "C.D");
     }
 
     /// `GuiMovie::ProcessRemoveTokenObserverBatch` 0x0051AC10: every id of the batch has its observer removed
@@ -1889,7 +1855,7 @@ mod observer_tests {
         observers.add(5, "A.B".into(), 0.0);
         assert_eq!(observers.legacy(Some(tokens::batch_label(5)), "C.D"), 5);
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "A.B");
+        assert_eq!(observers.list[0].token.path(), "A.B");
     }
 
     /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id registered is held (find is not the map's end, 0x00519216), so
@@ -1898,13 +1864,13 @@ mod observer_tests {
     fn has_token_observer_with_id_0x005191e0_holds_an_id_added() {
         let mut observers = Observers::default();
         observers.add(5, "A.B".into(), 2.0);
-        observers.list[0].last = Some("x".into());
+        tell(&mut observers.list[0], "x");
         observers.add(5, "C.D".into(), 0.0);
         assert_eq!(observers.list.len(), 1);
         assert_eq!(observers.list[0].id, 5);
-        assert_eq!(observers.list[0].path, "C.D");
-        assert_eq!(observers.list[0].delay, 2.0);
-        assert_eq!(observers.list[0].last, None);
+        assert_eq!(observers.list[0].token.path(), "C.D");
+        assert_eq!(observers.list[0].token.delay(), 2.0);
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: an id never registered is not held (find is the map's end), so
@@ -1915,8 +1881,8 @@ mod observer_tests {
         observers.add(5, "A.B".into(), 2.0);
         assert_eq!(observers.list.len(), 1);
         assert_eq!(observers.list[0].id, 5);
-        assert_eq!(observers.list[0].path, "A.B");
-        assert_eq!(observers.list[0].delay, 2.0);
+        assert_eq!(observers.list[0].token.path(), "A.B");
+        assert_eq!(observers.list[0].token.delay(), 2.0);
         assert_eq!(observers.list[0].label, Some(tokens::batch_label(5)));
     }
 
@@ -1930,8 +1896,8 @@ mod observer_tests {
         observers.process_remove_token_observer_batch(&[Value::Number(5.0)]);
         observers.add(5, "C.D".into(), 3.0);
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "C.D");
-        assert_eq!(observers.list[0].delay, 3.0);
+        assert_eq!(observers.list[0].token.path(), "C.D");
+        assert_eq!(observers.list[0].token.delay(), 3.0);
     }
 
     /// `GuiMovie::HasTokenObserverWithID` 0x005191E0: the map's key is the id matched exactly (find 0x007F4F60), so another id
@@ -1941,7 +1907,7 @@ mod observer_tests {
         let mut observers = Observers::default();
         observers.add(5, "A.B".into(), 0.0);
         observers.add(6, "C.D".into(), 0.0);
-        let held: Vec<(i64, &str)> = observers.list.iter().map(|o| (o.id, o.path.as_str())).collect();
+        let held: Vec<(i64, &str)> = observers.list.iter().map(|o| (o.id, o.token.path())).collect();
         assert_eq!(held, [(5, "A.B"), (6, "C.D")]);
     }
 
@@ -1955,7 +1921,7 @@ mod observer_tests {
         let held: Vec<(i64, &str, f32)> = observers
             .list
             .iter()
-            .map(|o| (o.id, o.path.as_str(), o.delay))
+            .map(|o| (o.id, o.token.path(), o.token.delay()))
             .collect();
         assert_eq!(held, [(5, "A.B", 0.0), (6, "C.D", 2.0)]);
     }
@@ -2006,9 +1972,7 @@ mod observer_tests {
     fn add_token_observer_with_id_0x0051a4a0_tells_a_new_observer_at_once() {
         let mut observers = Observers::default();
         observers.add(5, "A.B".into(), 2.0);
-        let o = &mut observers.list[0];
-        assert_eq!(o.last, None);
-        assert!(o.due(0.0));
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// `GuiMovie::AddTokenObserverWithID` 0x0051A4A0: an id held makes no observer; it takes the new path (0x0051A59D) and the
@@ -2017,13 +1981,11 @@ mod observer_tests {
     fn add_token_observer_with_id_0x0051a4a0_updates_a_held_ids_path_only() {
         let mut observers = Observers::default();
         observers.add(5, "A.B".into(), 2.0);
-        observers.list[0].waited = 0.5;
         observers.add(5, "C.D".into(), 7.0);
         assert_eq!(observers.list.len(), 1);
         let o = &observers.list[0];
-        assert_eq!(o.path, "C.D");
-        assert_eq!(o.delay, 2.0);
-        assert_eq!(o.waited, 0.5);
+        assert_eq!(o.token.path(), "C.D");
+        assert_eq!(o.token.delay(), 2.0);
         assert_eq!(o.label, Some(tokens::batch_label(5)));
     }
 
@@ -2033,11 +1995,9 @@ mod observer_tests {
     fn add_token_observer_with_id_0x0051a4a0_tells_a_held_id_again() {
         let mut observers = Observers::default();
         observers.add(5, "A.B".into(), 2.0);
-        observers.list[0].last = Some("x".into());
+        tell(&mut observers.list[0], "x");
         observers.add(5, "A.B".into(), 2.0);
-        let o = &mut observers.list[0];
-        assert_eq!(o.last, None);
-        assert!(o.due(0.0));
+        assert!(observers.list[0].token.is_unread());
     }
 
     /// A batch triple: id, token path, delay.
@@ -2064,7 +2024,7 @@ mod observer_tests {
         let mut observers = Observers::default();
         let batch = [triple(7.0, "A.B", 0.0), triple(5.0, "C.D", 0.0)].concat();
         assert_eq!(observers.process_add_token_observer_batch(&batch), Some(vec![7, 5]));
-        let held: Vec<(i64, &str)> = observers.list.iter().map(|o| (o.id, o.path.as_str())).collect();
+        let held: Vec<(i64, &str)> = observers.list.iter().map(|o| (o.id, o.token.path())).collect();
         assert_eq!(held, [(7, "A.B"), (5, "C.D")]);
     }
 
@@ -2098,7 +2058,7 @@ mod observer_tests {
     fn process_add_token_observer_batch_0x0051a8b0_gives_the_delay_as_a_float() {
         let mut observers = Observers::default();
         observers.process_add_token_observer_batch(&triple(5.0, "A.B", 0.1));
-        assert_eq!(observers.list[0].delay, 0.1_f32);
+        assert_eq!(observers.list[0].token.delay(), 0.1_f32);
     }
 
     /// `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0: only whole triples are read (the size divided by 3, 0x0051A90F to
@@ -2133,32 +2093,17 @@ mod observer_tests {
             Some(vec![5])
         );
         assert_eq!(observers.list.len(), 1);
-        assert_eq!(observers.list[0].path, "C.D");
-        assert_eq!(observers.list[0].delay, 2.0);
+        assert_eq!(observers.list[0].token.path(), "C.D");
+        assert_eq!(observers.list[0].token.delay(), 2.0);
     }
 
-    fn observer(delay: f32, last: Option<&str>) -> Observer {
-        Observer {
-            label: None,
-            id: 1,
-            path: "A.B".into(),
-            last: last.map(str::to_owned),
-            delay,
-            waited: 0.0,
-        }
-    }
-
-    /// `TokenStringObserver::Update` (0x005C7CF0): no delay, at once; a delay waits its time out, told at the frame that reaches it,
-    /// and starts again from nothing; the first answer never waits.
-    #[test]
-    fn a_delayed_observer_waits_its_time_out() {
-        assert!(observer(0.0, Some("x")).due(0.0));
-        assert!(observer(1.0, None).due(0.0));
-        let mut o = observer(1.0, Some("x"));
-        assert!(!o.due(0.6));
-        assert!(o.due(0.6));
-        assert_eq!(o.waited, 0.0);
-        assert!(!o.due(0.6));
+    /// The observer told `text`, as a round leaves it.
+    fn tell(observer: &mut Observer, text: &str) {
+        let walk = Walk {
+            trail: Vec::new(),
+            text: Some(text.to_owned()),
+        };
+        observer.token.update(walk, 0.0);
     }
 }
 

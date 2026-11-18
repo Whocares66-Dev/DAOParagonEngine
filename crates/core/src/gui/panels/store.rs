@@ -22,13 +22,12 @@ pub fn store_path(store: Option<&StoreView>, rest: &[&str]) -> Option<String> {
 }
 
 /// A path below `GUIStore`: a view's entry (`GroupSize`, the item's fields; a store's entries hold no ability instance,
-/// `FilteredGroupedItemView::Refresh` 0x007FBA35), or a view itself, whose text changes whenever an entry's item, stack
-/// or trade mark does, so that the movie watching it is told the list was rebuilt.
+/// `FilteredGroupedItemView::Refresh` 0x007FBA35), or a view itself, a list whose own text is empty and which tells its
+/// observers when an entry's item, stack or trade mark changes (lists.rs).
 pub fn scene_path(store: Option<&StoreView>, backpack: &[ItemView], rest: &[&str]) -> Option<String> {
     let stock = store.map_or(&[][..], |s| &s.items[..]);
     match rest {
-        ["StoreView"] => Some(list_text(stock)),
-        ["PartyBackpackView"] => Some(list_text(backpack)),
+        ["StoreView" | "PartyBackpackView"] => Some(String::new()),
         ["StoreView", n, tail @ ..] => entry(stock, n, tail),
         ["PartyBackpackView", n, tail @ ..] => entry(backpack, n, tail),
         _ => None,
@@ -42,15 +41,6 @@ pub fn count(store: Option<&StoreView>, backpack: &[ItemView], path: &str) -> Op
         BACKPACK_VIEW => Some(backpack.len()),
         _ => None,
     }
-}
-
-/// A view's text: each entry's item, stack and trade mark.
-fn list_text(items: &[ItemView]) -> String {
-    items
-        .iter()
-        .map(|i| format!("{}x{}s{}", i.id, i.stack, i.store_flag))
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 /// One entry of a view, by its index.
