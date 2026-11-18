@@ -545,6 +545,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     for item in &p.items {
         let saved = item_of(item);
         paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, Holding::Pack);
+        // Each item's add tells the placeable (`ItemLocation::Add` 0x00762240, the owner told at 0x00762589), whose
+        // `OnItemAdded` (0x0074BE00) makes it interactive: the marker its class shows is given, the byte put back below.
+        paragon_core::game::effects::shimmer::set_object_interactive(&mut f.game, id, true);
     }
     if let Some(o) = f.game.world.get_mut(id) {
         o.interaction.interactive = interactive;

@@ -143,10 +143,17 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
             area,
             paragon_core::math::Vec3::from_array(p.position),
         );
+        // Its template's Appearance, which names its state table (the area's load reads the template first).
+        let appearance = paragon_data::templates::template_script(install, &format!("{}.utp", p.template))
+            .and_then(|t| t.appearance);
         if let Some(o) = world.get_mut(id) {
             o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
+            o.appearance = appearance.unwrap_or(0);
         }
-        savegame::saved_objects::apply_placeable(&mut paragon_core::scripting::delivery::functions(world), id, p);
+        // With the install's tables, as the area's load restores one (area_contents.rs): the marker its state shows.
+        crate::scripting::install_data::with_install_data(world, install, |f| {
+            savegame::saved_objects::apply_placeable(f, id, p)
+        });
     }
     for s in &saved.stores {
         let id = world.add_as(
