@@ -8,6 +8,7 @@ use crate::rendering::model_lod_level::NO_MODEL_LEVEL;
 use crate::rendering::model_lod_level::forced_unavailable_levels;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::state::record;
 use crate::world::state::script_variables::Locals;
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -242,9 +243,231 @@ pub struct Object {
     pub aoe: Option<crate::game::combat::aoe::AoeData>,
     /// A placeable's state machine ([`crate::world::objects::placeable`]); none for any other object.
     pub placeable: Option<crate::world::objects::placeable::Placeable>,
+    /// Who it sides with.
+    pub allegiance: Allegiance,
+    /// Whether it can be hurt.
+    pub protection: Protection,
+    /// Whether it can be removed.
+    pub removal: Removal,
+    /// Whether the player can act on it.
+    pub interaction: Interaction,
+    /// Whether the area map marks it as one with a plot to give.
+    pub map_marker: MapMarker,
+    /// Its AI level and the script's pin on it.
+    pub ai_level: AiLevel,
+    /// How it is set down.
+    pub placement: Placement,
 }
 
+// `CCObject`'s records, each a concern of the fields `CCObject::CCObject` (0x00699670) makes: EBX is 0 from 0x006996B4 and
+// EAX -1 from 0x00699AFA, so a field stored from EBX is made 0 or off and one from EAX -1.
+
+/// Who an object sides with (`CCObject`): its group and team, a reaction set over its group's, and the last object hostile
+/// to it, read together by the hostility rules (`AIMaster::IsCreatureHostileToGroup` 0x0064B9E0, `IsObjectHostile`
+/// 0x0064B900) and the team lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Allegiance {
+    /// Its group (+0x3C0): -1 as made (0x00699B3A); SetGroupId and the instance's GroupId write it.
+    pub group: i32,
+    /// Its team (+0x3C4): the -1 at 0x00B0D948 as made (0x00699B45), [`crate::world::area_objects::NO_TEAM`]; SetTeamId
+    /// and the template's and instance's TeamId write it.
+    pub team: i32,
+    /// Its original team (+0x3C8), which a pooled creature's reset copies back into its team (0x006AB9FB). The constructor
+    /// copies the same -1 into it (0x00699B53), and `CCObject::ReadFields` (0x0069AAD0) writes the instance's TeamId into
+    /// both teams (0x0069B154); here it is recorded at the first SetTeamId (which writes +0x3C4 alone), none before it,
+    /// when the reset takes the current team.
+    pub original_team: Option<i32>,
+    /// SetReactionOverride's int (+0x3BC) while its set flag (+0x3B8) is on, hostile only for 1: both 0 as made
+    /// (0x00699B2E, 0x00699B34), none; ResetReaction clears the flag.
+    pub reaction_override: Option<i32>,
+    /// The last object hostile to it (+0x3B4): OBJECT_INVALID as made (0x00699B16), none.
+    pub last_hostile_actor: Option<u32>,
+}
+
+impl Default for Allegiance {
+    fn default() -> Self {
+        Self {
+            group: -1,
+            team: crate::world::area_objects::NO_TEAM,
+            original_team: None,
+            reaction_override: None,
+            last_hostile_actor: None,
+        }
+    }
+}
+
+crate::record! { Allegiance {
+    group: Int;
+    team: Int;
+    original_team: MaybeInt;
+    reaction_override: MaybeInt;
+    last_hostile_actor: Object;
+} }
+
+/// Whether an object can be hurt (`CCObject`): its plot byte and its immortal word, read together by the damage and death
+/// rules.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Protection {
+    /// Plot (+0x2C4): off as made (0x00699B1C).
+    pub plot: bool,
+    /// Immortal (+0x2C0, an int stored as given: `ForScript_Engine_SetImmortal` 0x00699FE0): 0 as made (0x00699B59).
+    pub immortal: i32,
+}
+
+crate::record! { Protection {
+    plot: Flag;
+    immortal: Int;
+} }
+
+/// Whether an object can be removed (`CCObject`): what a destroy event asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Removal {
+    /// Destroyable (+0x2BC): on as made (0x00699AFD); SetDestroyable and the template's IsDestroyable write it.
+    pub destroyable: bool,
+}
+
+impl Default for Removal {
+    fn default() -> Self {
+        Self { destroyable: true }
+    }
+}
+
+crate::record! { Removal {
+    destroyable: Flag;
+} }
+
+/// Whether the player can act on an object (`CCObject`): what picking, the cursor and the interactive shimmer ask.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Interaction {
+    /// Interactive (+0x42C): on as made (0x006999AF); SetObjectInteractive and the template's Useable or IsSelectable
+    /// write it.
+    pub interactive: bool,
+}
+
+impl Default for Interaction {
+    fn default() -> Self {
+        Self { interactive: true }
+    }
+}
+
+crate::record! { Interaction {
+    interactive: Flag;
+} }
+
+/// Whether the area map marks an object as one with a plot to give (`CCObject`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MapMarker {
+    /// The plot giver byte (+0x25A): off as made (0x006998E8); SetPlotGiver and the template's IsPlotGiver write it.
+    pub plot_giver: bool,
+}
+
+crate::record! { MapMarker {
+    plot_giver: Flag;
+} }
+
+/// An object's AI level and a script's pin on it (`CCObject`): which of `AIMaster`'s level lists it is on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiLevel {
+    /// The level (+0x2B0): -1 as made (0x00699B0A). A placeable, a trigger and an area of effect are given 0 by their own
+    /// constructors (`AIMaster::SetAILevel(this, 0)`), as the world makes them.
+    pub level: i32,
+    /// SetAILevel's lock (+0x2B4): off as made (0x00699B10); any level but -1 a script sets pins it.
+    pub lock: bool,
+}
+
+impl Default for AiLevel {
+    fn default() -> Self {
+        Self { level: -1, lock: false }
+    }
+}
+
+crate::record! { AiLevel {
+    level: Int;
+    lock: Flag;
+} }
+
+/// How an object is set down (`CCObject`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Placement {
+    /// Placed by hand (+0x420): off as made (0x00699E8F); a script's manual placement sets it until the controller's
+    /// snap takes it.
+    pub manual: bool,
+}
+
+crate::record! { Placement {
+    manual: Flag;
+} }
+
 impl Object {
+    /// The object's records, each by its name and as its fields' view ([`record::view`]): what the remote control prints.
+    pub fn records(&self) -> Vec<(&'static str, record::Value)> {
+        use record::{Value::Record as R, view};
+        vec![
+            ("allegiance", R(view(&self.allegiance))),
+            ("protection", R(view(&self.protection))),
+            ("removal", R(view(&self.removal))),
+            ("interaction", R(view(&self.interaction))),
+            ("map_marker", R(view(&self.map_marker))),
+            ("ai_level", R(view(&self.ai_level))),
+            ("placement", R(view(&self.placement))),
+            ("scene", R(view(&self.scene))),
+        ]
+    }
+
+    /// One field of the object's records stored by its path, `record.field` ([`record::set`]): the remote control's
+    /// setter, and the lists that still name an object's fields by a string (a template's, an area instance's, a save's),
+    /// whose walk family 5's declarations take over. False, with nothing stored, for a path no record of the object has.
+    pub fn set_field(&mut self, path: &str, value: record::Value) -> bool {
+        let Some((name, rest)) = path.split_once('.') else {
+            return false;
+        };
+        match name {
+            "allegiance" => record::set(&mut self.allegiance, rest, value),
+            "protection" => record::set(&mut self.protection, rest, value),
+            "removal" => record::set(&mut self.removal, rest, value),
+            "interaction" => record::set(&mut self.interaction, rest, value),
+            "map_marker" => record::set(&mut self.map_marker, rest, value),
+            "ai_level" => record::set(&mut self.ai_level, rest, value),
+            "placement" => record::set(&mut self.placement, rest, value),
+            "scene" => record::set(&mut self.scene, rest, value),
+            _ => false,
+        }
+    }
+
+    /// The value of a field of the object's records by its path, as [`Self::set_field`] names it; none for a path no
+    /// record of the object has.
+    pub fn field(&self, path: &str) -> Option<record::Value> {
+        let (name, rest) = path.split_once('.')?;
+        match name {
+            "allegiance" => record::get(&self.allegiance, rest),
+            "protection" => record::get(&self.protection, rest),
+            "removal" => record::get(&self.removal, rest),
+            "interaction" => record::get(&self.interaction, rest),
+            "map_marker" => record::get(&self.map_marker, rest),
+            "ai_level" => record::get(&self.ai_level, rest),
+            "placement" => record::get(&self.placement, rest),
+            "scene" => record::get(&self.scene, rest),
+            _ => None,
+        }
+    }
+
+    /// One entry of a list that names an object's state by a string (a template's, an area instance's, a save's, a
+    /// host's) stored: in the record that has the path ([`Self::set_field`]), else in the state kept by name.
+    pub fn set_word(&mut self, key: &'static str, value: i32) {
+        if !self.set_field(key, record::Value::Int(value)) {
+            self.state.insert(key, value);
+        }
+    }
+
+    /// An entry of a list as [`Self::set_word`] stores it: a record's field as its word ([`record::Value::word`]), else the
+    /// state kept by name; none for a name neither has.
+    pub fn word(&self, key: &str) -> Option<i32> {
+        match self.field(key) {
+            Some(v) => v.word(),
+            None => self.state.get(key).copied(),
+        }
+    }
+
     /// `CAppearance::SetGore` (0x00747C40): a creature's gore, within 0 and 1, a NaN stored as 1.0 (its compare is unordered,
     /// 0x0065D6AD). The script's `SetCreatureGoreLevel` and a cut's SetGore action and its reset go through it; anything but a
     /// creature has no appearance to take it.
@@ -362,9 +585,10 @@ impl Object {
         self.active = active;
         if !active {
             // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
-            let listed = self.scene.listed();
+            let (listed, always_visible) = (self.scene.listed(), self.scene.always_visible);
             self.scene = crate::world::objects::scene::Scene::gone();
             self.scene.set_listed(listed);
+            self.scene.always_visible = always_visible;
         }
     }
 
@@ -372,7 +596,7 @@ impl Object {
     /// template's IsDestroyable) set it, else TRUE, `CCObject`'s constructor's (0x00699AFD); never
     /// the module, an area, the party, a world map or a pin, which are not `CCObject`s.
     pub fn destroyable(&self) -> bool {
-        self.kind.is_object() && self.state.get("destroyable").is_none_or(|&v| v != 0)
+        self.kind.is_object() && self.removal.destroyable
     }
 }
 

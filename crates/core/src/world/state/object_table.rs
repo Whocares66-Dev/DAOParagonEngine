@@ -97,6 +97,13 @@ impl World {
                 store: (kind == ObjectType::Store).then(Default::default),
                 aoe: (kind == ObjectType::AreaOfEffect).then(Default::default),
                 placeable: (kind == ObjectType::Placeable).then(Default::default),
+                allegiance: Default::default(),
+                protection: Default::default(),
+                removal: Default::default(),
+                interaction: Default::default(),
+                map_marker: Default::default(),
+                ai_level: Default::default(),
+                placement: Default::default(),
             },
         );
         if kind.is_object() {
@@ -117,7 +124,11 @@ impl World {
             kind,
             ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect
         ) {
-            self.slice.move_level(id, -1, 0);
+            self.slice
+                .move_level(id, -1, crate::world::objects::placeables::INITIAL_AI_LEVEL);
+            if let Some(o) = self.objects.get_mut(&id) {
+                o.ai_level.level = crate::world::objects::placeables::INITIAL_AI_LEVEL;
+            }
         }
         // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel), and is in its area's scene at once
         // (a controller made with it joins the scene's list then, not at the next frame's rebuild).

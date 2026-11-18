@@ -39,7 +39,14 @@ pub struct Scene {
     /// `SetVisibilityImmediate`, which do not go through `SetVisible`, leave it. Set as [`Scene::shown`] is at the start: an
     /// object here starts shown, as the exe's is once its first `SetVisible(1)` has run, and one loaded inactive hidden.
     controller_drawn: bool,
+    /// Shown whatever culls it (+0x2C6, SetObjectAlwaysVisible `ScriptCommand::SETFORCEVISIBLE` 0x00661C00): off as made
+    /// (`CCObject::CCObject` 0x00699670 at 0x00699BAB). Nothing in the exe reads the byte, and it is not saved.
+    pub always_visible: bool,
 }
+
+crate::record! { Scene {
+    always_visible: Flag;
+} }
 
 impl Default for Scene {
     fn default() -> Self {
@@ -50,6 +57,7 @@ impl Default for Scene {
             listed: true,
             settled: false,
             controller_drawn: true,
+            always_visible: false,
         }
     }
 }
@@ -65,6 +73,7 @@ impl Scene {
             listed: false,
             settled: true,
             controller_drawn: false,
+            always_visible: false,
         }
     }
 
