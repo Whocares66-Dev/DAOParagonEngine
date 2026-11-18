@@ -162,7 +162,7 @@ fn always_visible_on_no_object_is_stored_nowhere() {
             "{kind:?}"
         );
         if let Some(x) = w.get(o) {
-            assert!(!x.state.contains_key("always_visible"), "{kind:?}");
+            assert!(!x.scene.always_visible, "{kind:?}");
         }
         assert_eq!(field(&w, caller, "always_visible"), None, "{kind:?}: the caller");
     }

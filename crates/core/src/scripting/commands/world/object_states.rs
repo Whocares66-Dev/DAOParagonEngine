@@ -480,7 +480,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let v = i32::from(m.pop_int()? != 0);
         if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
-            x.state.insert("always_visible", v);
+            x.scene.always_visible = v != 0;
         }
         Ok(())
     }
@@ -1139,7 +1139,7 @@ mod tests {
         call(&mut w, c, SET_PLOT, &[O(p), I(9)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
         call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(9)]);
-        assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
+        assert_eq!(i32::from(w.get(p).unwrap().scene.always_visible), 1);
     }
 
     /// `CreaturePropertyDepletable::SetMinimumCurrent` (0x0079C490): only the minimum is stored (`FSTP [ECX + 0x78]` at
