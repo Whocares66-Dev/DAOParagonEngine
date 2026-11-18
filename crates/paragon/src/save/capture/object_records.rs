@@ -1316,7 +1316,9 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        fresh.get_mut(chest).unwrap().insert_state("pick_lock_level", 10_000);
+        if let Some(h) = fresh.get_mut(chest).unwrap().placeable.as_mut() {
+    h.lock.pick_lock = 10_000;
+}
         {
             let mut f = paragon_core::scripting::delivery::functions(&mut fresh);
             savegame::saved_objects::apply_placeable(&mut f, chest, &placeable);

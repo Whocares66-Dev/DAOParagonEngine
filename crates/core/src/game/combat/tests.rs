@@ -641,8 +641,8 @@ fn set_max_health_0x0065a330_sets_a_creatures_current_health_within_its_total() 
             "the maximum, given {given}"
         );
         assert_eq!(
-            w.get(c).map(|o| o.properties.value(HEALTH, BASE)).as_ref(),
-            Some(&50.0),
+            w.get(c).map(|o| o.properties.value(HEALTH, BASE)),
+            Some(50.0),
             "the base, given {given}"
         );
     }
@@ -2696,8 +2696,8 @@ fn set_creature_mana_or_stamina_0x0066cd00_sets_the_current() {
     call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(12)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(12)]);
     assert_eq!(
-        w.get(c).map(|o| o.properties.value(MANA_STAMINA, CURRENT)).as_ref(),
-        Some(&12.0)
+        w.get(c).map(|o| o.properties.value(MANA_STAMINA, CURRENT)),
+        Some(12.0)
     );
 }
 
@@ -2753,8 +2753,8 @@ fn set_creature_mana_or_stamina_0x0066cd00_leaves_anything_not_a_creature() {
     w.get_mut(p).unwrap().properties.store(MANA_STAMINA, CURRENT, 20.0);
     assert!(call(&mut w, c, SET_CREATURE_MANA, &[O(p), I(5)]).is_empty());
     assert_eq!(
-        w.get(p).map(|o| o.properties.value(MANA_STAMINA, CURRENT)).as_ref(),
-        Some(&20.0)
+        w.get(p).map(|o| o.properties.value(MANA_STAMINA, CURRENT)),
+        Some(20.0)
     );
     assert!(call(&mut w, c, SET_CREATURE_STAMINA, &[O(OBJECT_INVALID), I(5)]).is_empty());
 }

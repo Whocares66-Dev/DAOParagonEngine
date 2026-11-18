@@ -480,7 +480,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
             paragon_core::world::objects::placeables::TREASURE_CATEGORY,
             p.treasure_group,
         );
-        o.insert_state("pick_lock_level", p.pick_lock);
+        if let Some(h) = o.placeable.as_mut() {
+    h.lock.pick_lock = p.pick_lock;
+}
         // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
         // (+0x664 is read whatever the flag, as it is saved whatever the flag: 0x0074D600.)
         if let Some(creature) = p.lootable_object {
@@ -915,7 +917,9 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074fe30_rank_lock_and_treasure_are_the_saves() {
         let (mut world, id) = placeable_in_world();
-        world.get_mut(id).unwrap().insert_state("pick_lock_level", 10);
+        if let Some(h) = world.get_mut(id).unwrap().placeable.as_mut() {
+    h.lock.pick_lock = 10;
+}
         let saved = SavedPlaceable {
             active: true,
             rank: 3,

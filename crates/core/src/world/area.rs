@@ -1035,7 +1035,7 @@ mod tests {
         assert_eq!(o.allegiance.team, 134);
         assert!(!o.interaction.interactive);
         assert_eq!(o.state.get("treasure_rank"), Some(&1));
-        assert_eq!(o.state.get("pick_lock_level"), Some(&30));
+        assert_eq!(o.placeable.as_ref().map(|h| h.lock.pick_lock).as_ref(), Some(&30));
     }
 
     /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): an instance with no TemplateResRef loads no template (the `JZ` at
@@ -1065,7 +1065,7 @@ mod tests {
         w.add_to_area(p);
         let o = w.get(p).unwrap();
         assert_eq!(o.allegiance.team, 134);
-        assert_eq!(o.state.get("pick_lock_level"), Some(&20));
+        assert_eq!(o.placeable.as_ref().map(|h| h.lock.pick_lock).as_ref(), Some(&20));
         assert!(o.protection.plot);
         assert!(kinds_to(&mut w, p).contains(&SPAWN));
     }

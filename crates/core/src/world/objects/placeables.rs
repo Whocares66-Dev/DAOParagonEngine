@@ -202,8 +202,12 @@ pub fn is_pickable(o: &crate::world::state::object::Object) -> bool {
 /// (+0x63C) and treasure (+0x6BC, +0x6C0) 0 an absent state. The constructor 0x00750CE0 adds only the attribute +0x444 true and
 /// +0x6D4 0, read against it 2026-11-06.)
 pub(crate) fn init_fields(p: &mut crate::world::state::object::Object) {
-    p.insert_state("auto_remove_key", 1);
-    p.insert_state("pick_lock_level", 10);
+    if let Some(h) = p.placeable.as_mut() {
+    h.lock.key.auto_remove = 1;
+}
+    if let Some(h) = p.placeable.as_mut() {
+    h.lock.pick_lock = 10;
+}
     p.insert_state(crate::game::items::loot::CANNOT_ADD, 1);
 }
 
