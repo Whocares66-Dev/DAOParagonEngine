@@ -4,10 +4,8 @@ use crate::ai::ai_level::update_ai_level;
 use crate::game::party::membership::is_creature;
 use crate::world::World;
 
-/// The state key of what the model holder stores at +0x150 (lib-agent-2's band reading, dev/PARTY.md): the level of
-/// detail the camera-distance band it was handed draws ([`set_band`]). Absent for none (-1), else 0, 2 or 3; 1 only as
-/// band 1 kept where no level of its row is free (0x00A5D5D0, 0x00A5D606).
-pub(crate) const AI_BAND: &str = "ai_band";
+// What the model holder stores at +0x150 is the creature's `ModelLevels::level` (lib-agent-2's band reading, dev/PARTY.md):
+// none for -1, else 0, 2 or 3; 1 only as band 1 kept where no level of its row is free (0x00A5D5D0, 0x00A5D606).
 
 /// The band's thresholds for a game mode (slot 26 of each GameMode, 0x00616FF0): explore, combat, loading and the base
 /// mode 10 and 29 m (0x00AE72F8, 0x00B0EB3C), a cutscene 19 and 39 m (0x00B0E6B4, 0x00B0E6B0).
@@ -68,20 +66,17 @@ pub fn set_band(world: &mut World, o: u32, band: Option<i32>) {
     let Some(c) = world.get_mut(o) else { return };
     // The level the model takes for the band (CALL 0x00A5CB10 at 0x00A5D5D5, the row walked at 0x00A5D5F0).
     let level = crate::rendering::model_node::lod_level_from_band(band, c.unavailable_levels).map(|l| l as i32);
-    if c.state.get(AI_BAND).copied() == level {
+    if c.creature.model_levels.level == level {
         return;
     }
-    match level {
-        Some(l) => c.insert_state(AI_BAND, l),
-        None => c.state.remove(AI_BAND),
-    };
+    c.creature.model_levels.level = level;
     update_ai_level(world, o);
 }
 
 /// What a creature's model holds at +0x150: the level of detail the band it was last handed draws ([`set_band`]), which is
 /// the band itself while no level but 1 is unavailable.
 pub fn band(world: &World, o: u32) -> Option<i32> {
-    world.get(o).and_then(|c| c.state.get(AI_BAND).copied())
+    world.get(o).and_then(|c| c.creature.model_levels.level)
 }
 
 #[cfg(test)]
