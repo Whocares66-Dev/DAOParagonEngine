@@ -270,14 +270,19 @@ pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str
     } else {
         ("rank", "treasure_category")
     };
+    // Each class's reader reads its own fields: a placeable's (0x00750370) its lock, its trap and Useable, a creature's
+    // (0x006C06F0) IsSelectable and Trackable; neither reads the other's.
+    let placeable = kind == ObjectType::Placeable;
+    let creature = kind == ObjectType::Creature;
+    let own = |read_by: bool, value: Option<i32>| value.filter(|_| read_by);
     [
         (category, f.treasure_category),
-        ("pick_lock_level", f.pick_lock),
-        ("trap_detection_difficulty", f.trap_detection),
-        ("trap_disarm_difficulty", f.trap_disarm),
-        ("interaction.interactive", f.is_selectable.map(i32::from)),
-        ("can_be_tracked", f.trackable),
-        ("interaction.interactive", f.useable.map(i32::from)),
+        ("pick_lock_level", own(placeable, f.pick_lock)),
+        ("trap_detection_difficulty", own(placeable, f.trap_detection)),
+        ("trap_disarm_difficulty", own(placeable, f.trap_disarm)),
+        ("interaction.interactive", own(creature, f.is_selectable.map(i32::from))),
+        ("can_be_tracked", own(creature, f.trackable)),
+        ("interaction.interactive", own(placeable, f.useable.map(i32::from))),
         ("allegiance.team", f.team),
         ("allegiance.original_team", f.team),
         (rank, f.rank),

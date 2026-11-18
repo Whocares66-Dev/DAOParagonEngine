@@ -142,8 +142,8 @@ fn creature_script(file: &Creature) -> TemplateScript {
         ("protection.plot", CreatureInt::Plot),
         // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
         ("map_marker.plot_giver", CreatureInt::IsPlotGiver),
-        ("health", CreatureInt::Health),
-        ("max_health", CreatureInt::MaxHealth),
+        // Health and MaxHealth are not a creature's state: `CCCreature::ReadFields` (0x006C06F0) gives them to its Health
+        // property, whose template read is the properties' to port; as keys here they were written and read by nothing.
         ("protection.immortal", CreatureInt::Immortal),
         ("combatant", CreatureInt::Combatant),
         ("gender", CreatureInt::Gender),
