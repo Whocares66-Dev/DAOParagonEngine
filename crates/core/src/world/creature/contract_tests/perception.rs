@@ -1,0 +1,673 @@
+//! The creature's requirements: perception at its update, who is taken in, who is let go, and the two events its script
+//! hears (`CCCreature::UpdatePerception` 0x006B89B0, `FindPerceptionNewcomers` 0x006B8540, `IsStillPerceived`
+//! 0x006A8D60).
+
+use super::*;
+use crate::gui::GameMode;
+use crate::scripting::commands::names::{IS_PARTY_PERCEIVING_HOSTILES, TRIGGER_PERCEPTION};
+
+/// One frame of 16 ms.
+const FRAME: [f32; 1] = [16.0];
+/// The perceiver's own perception range in these tests, in metres.
+const RANGE: f32 = 10.0;
+/// The other's group: the perceiver's own, or one the default matrix makes hostile to it.
+const FRIEND: i32 = 0;
+const HOSTILE: i32 = 1;
+
+/// Whether a creature is taken into the perceiver's set, or kept there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Set {
+    In,
+    Out,
+}
+
+/// How the host sees the other from the perceiver.
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Clear,
+    Blind,
+    RoomUnseen,
+}
+
+/// The APPEARs told to `to` of `of`, their ints.
+fn appears_of(w: &mut World, to: u32, of: u32) -> Vec<Vec<i32>> {
+    told(w, to)
+        .into_iter()
+        .filter(|e| e.0 == APPEAR && e.1 == of)
+        .map(|e| e.2)
+        .collect()
+}
+
+/// A newcomer: its group and stealth mode.
+#[derive(Clone, Copy, PartialEq)]
+enum Who {
+    Friend,
+    Hostile,
+    HiddenFriend,
+    HiddenHostile,
+}
+
+impl Who {
+    fn group(self) -> i32 {
+        if matches!(self, Who::Hostile | Who::HiddenHostile) {
+            HOSTILE
+        } else {
+            FRIEND
+        }
+    }
+    fn stealth(self) -> i32 {
+        i32::from(matches!(self, Who::HiddenFriend | Who::HiddenHostile))
+    }
+}
+
+/// What the perceiver's update does with a newcomer: takes it in with its APPEAR, announces it without taking it in, or
+/// passes it by unannounced. The APPEAR's ints are the newcomer's hostility and stealth mode, 0, 0.
+#[derive(Clone, Copy, PartialEq)]
+enum Meets {
+    Taken,
+    Announced,
+    Passed,
+}
+
+/// Where a newcomer stands: 5 m off on the ground, past the 10 m range, 10 m off in three dimensions, 11 m above.
+const NEAR: Vec3 = Vec3::new(5.0, 0.0, 0.0);
+const PAST: Vec3 = Vec3::new(15.0, 0.0, 0.0);
+const EDGE: Vec3 = Vec3::new(6.0, 0.0, 8.0);
+const ABOVE: Vec3 = Vec3::new(0.0, 0.0, 11.0);
+
+/// When a creature's update meets one of its area within its range that it does not perceive, perception shall
+/// immediately take it in or pass it by, with APPEAR (25), as the row says. [FindPerceptionNewcomers 0x006B8540: the
+/// range 0x006B8790-0x006B879D, the hostile's sight 0x006B88C8 and 0x006B88DF, its stealth 0x006B887A, 0x006B890D;
+/// AddPerceived 0x006B3240; SendPerceptionAppear 0x006AFCF0, its ints 0x006AFDAE]
+#[test]
+fn a_newcomer_in_range_is_taken_in_by_the_rules_of_its_kind() {
+    use {Meets::*, View::*, Who::*};
+    // (case, the newcomer, how it is seen, where it stands, what the update does)
+    const CASES: [(&str, Who, View, Vec3, Meets); 9] = [
+        ("a friend out of sight", Friend, Blind, NEAR, Taken),
+        ("a hostile in sight", Hostile, Clear, NEAR, Taken),
+        ("a hostile out of sight", Hostile, Blind, NEAR, Passed),
+        ("a hostile in stealth, in sight", HiddenHostile, Clear, NEAR, Announced),
+        ("a friend in stealth, unseen", HiddenFriend, Blind, NEAR, Taken),
+        ("a friend in a room not seen", Friend, RoomUnseen, NEAR, Passed),
+        ("a friend past the range", Friend, Clear, PAST, Passed),
+        ("a friend at the range in 3-D", Friend, Clear, EDGE, Taken),
+        ("a friend above the range", Friend, Clear, ABOVE, Passed),
+    ];
+    for (name, who, view, at, meets) in CASES {
+        let (mut w, area) = world();
+        let (me, other) = perceiver_and(&mut w, area, who.group(), at, RANGE);
+        template_field(&mut w, other, "stealth", who.stealth());
+        let only = |v: View| if view == v { vec![(me, other)] } else { Vec::new() };
+        let sight = Sight {
+            blind: only(Blind),
+            unseen_rooms: only(RoomUnseen),
+            ..Sight::default()
+        };
+        frames(&mut w, &sight, &FRAME);
+        assert_eq!(perceives(&mut w, me, other), meets == Taken, "{name}");
+        let ints = vec![i32::from(who.group() == HOSTILE), who.stealth(), 0, 0];
+        let want: Vec<Vec<i32>> = if meets == Passed { Vec::new() } else { vec![ints] };
+        assert_eq!(appears_of(&mut w, me, other), want, "{name}");
+    }
+}
+
+/// When a creature's range is the one its template gives, perception shall take in a newcomer within that range in three
+/// dimensions and pass by one past it. [FindPerceptionNewcomers 0x006B8540: 0x006B8790-0x006B879D; the stats' +0x68,
+/// LoadFromTemplate 0x0071F60D]
+#[test]
+fn a_newcomer_is_met_within_the_creatures_own_range() {
+    // (case, range, a hostile 35 m off at (0, 28, 21) taken in or not)
+    const CASES: [(&str, f32, Set); 2] = [("a range of 40", 40.0, Set::In), ("a range of 30", 30.0, Set::Out)];
+    for (case, range, set) in CASES {
+        let (mut w, area) = world();
+        let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(0.0, 28.0, 21.0), range);
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert_eq!(perceives(&mut w, me, foe), set == Set::In, "{case}");
+    }
+}
+
+/// Whenever a creature perceives another, perception shall never take it in again nor queue a second APPEAR for it, and
+/// never take the creature in itself. [FindPerceptionNewcomers 0x006B8540: itself 0x006B882D, one perceived 0x006B8845]
+#[test]
+fn a_creature_is_taken_in_once_and_never_itself() {
+    let (mut w, area) = world();
+    let (me, friend) = perceiver_and(&mut w, area, FRIEND, Vec3::new(3.0, 0.0, 0.0), RANGE);
+    frames(&mut w, &Sight::default(), &FRAME);
+    let first = told(&mut w, me);
+    assert_eq!(first.iter().filter(|e| e.0 == APPEAR && e.1 == friend).count(), 1);
+    assert!(first.iter().all(|e| e.1 != me), "never itself");
+    frames(&mut w, &Sight::default(), &[16.0, 16.0]);
+    assert!(appears_of(&mut w, me, friend).is_empty(), "never again");
+    assert!(!perceives(&mut w, me, me));
+}
+
+/// In a mode other than explore or combat, perception shall never take a newcomer in; at the creature's first update in
+/// explore or combat it shall take each in with its APPEAR. [UpdatePerception 0x006B89B0, called through the mode's slot
+/// +0x4C at 0x006BE786: GameModeExplore and GameModeCombat alone]
+#[test]
+fn nothing_is_perceived_outside_explore_and_combat() {
+    for held in [GameMode::Dialog, GameMode::Loading, GameMode::Cutscene] {
+        for after in [GameMode::Explore, GameMode::Combat] {
+            let (mut w, area) = world();
+            let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
+            w.game_mode_controller.set_mode_for_test(held);
+            frames(&mut w, &Sight::default(), &[16.0, 16.0]);
+            assert!(!perceives(&mut w, me, foe), "{held:?}");
+            assert!(told(&mut w, me).is_empty(), "{held:?}");
+            w.game_mode_controller.set_mode_for_test(after);
+            frames(&mut w, &Sight::default(), &FRAME);
+            assert!(perceives(&mut w, me, foe), "{held:?} then {after:?}");
+            assert_eq!(
+                appears_of(&mut w, me, foe),
+                [vec![1, 0, 0, 0]],
+                "{held:?} then {after:?}"
+            );
+        }
+    }
+}
+
+/// A change a lost row makes between two updates, given the host's sight, the perceiver and the other.
+type Change = fn(&mut World, &mut Sight, u32, u32);
+
+fn destroyed(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    w.destroy(b);
+}
+fn to_another_area(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    w.put_in_area(b, elsewhere);
+}
+fn room_unseen(_: &mut World, s: &mut Sight, a: u32, b: u32) {
+    s.unseen_rooms.push((a, b));
+}
+fn killed(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    set(w, b, HEALTH, CURRENT, 0.0);
+}
+fn made_inactive(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    w.get_mut(b).unwrap().active = false;
+}
+fn sixty_on_the_ground(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    w.get_mut(b).unwrap().position = Vec3::new(36.0, 48.0, 0.0);
+}
+fn hostile_in_stealth(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    call(w, b, SET_GROUP_ID, &[O(b), I(HOSTILE)]);
+    template_field(w, b, "stealth", 1);
+}
+fn put_61_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
+    Functions::new(w).put_with_snap(a, Vec3::new(-56.0, 5.0, 0.0));
+}
+fn above_unseen(w: &mut World, s: &mut Sight, a: u32, b: u32) {
+    w.get_mut(b).unwrap().position = Vec3::new(59.0, 0.0, 100.0);
+    s.blind.push((a, b));
+}
+fn far_below(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    w.get_mut(b).unwrap().position = Vec3::new(36.0, 47.0, -300.0);
+}
+fn past_own_range(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    w.get_mut(b).unwrap().position = Vec3::new(40.0, 0.0, 0.0);
+}
+fn out_of_sight(_: &mut World, s: &mut Sight, a: u32, b: u32) {
+    s.blind.push((a, b));
+}
+fn friend_in_stealth(w: &mut World, _: &mut Sight, _: u32, b: u32) {
+    template_field(w, b, "stealth", 1);
+}
+fn put_21_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
+    Functions::new(w).put_with_snap(a, Vec3::new(-16.0, 0.0, 0.0));
+}
+
+/// When a creature's update finds one it perceives changed as the row says, perception shall immediately let it go with
+/// DISAPPEAR (26), its int 0 the hostility then, or keep it and queue nothing. [UpdatePerception 0x006B89B0: the walk
+/// 0x006B8AE1, DISAPPEAR 0x006B8BCA, 0x006B8BEA; IsStillPerceived 0x006A8D60: 60.0 on the ground (0x00ADEF18, Distance2D
+/// 0x0067A000), no range and no segment asked (0x006A8E8E)]
+#[test]
+fn a_perceived_creature_is_let_go_by_the_rules_of_staying() {
+    // (case, its group, the change, DISAPPEAR's int 0 where it is let go)
+    const CASES: [(&str, i32, Change, Option<i32>); 14] = [
+        ("destroyed, a hostile", HOSTILE, destroyed, Some(0)),
+        ("in another area", HOSTILE, to_another_area, Some(1)),
+        ("in a room not seen", FRIEND, room_unseen, Some(0)),
+        ("dead", HOSTILE, killed, Some(1)),
+        ("inactive", FRIEND, made_inactive, Some(0)),
+        ("60 m away on the ground", HOSTILE, sixty_on_the_ground, Some(1)),
+        ("hostile and in stealth", FRIEND, hostile_in_stealth, Some(1)),
+        ("the perceiver put 61 m off", HOSTILE, put_61_off, Some(1)),
+        ("59 m off, high above, unseen", HOSTILE, above_unseen, None),
+        ("47 m off on the ground, 300 m below", HOSTILE, far_below, None),
+        ("40 m off, past its own range", HOSTILE, past_own_range, None),
+        ("out of sight within the range", HOSTILE, out_of_sight, None),
+        ("a friend in stealth", FRIEND, friend_in_stealth, None),
+        ("the perceiver put 21 m off", HOSTILE, put_21_off, None),
+    ];
+    for (name, group, change, disappear) in CASES {
+        let (mut w, area) = world();
+        let (me, other) = perceiver_and(&mut w, area, group, Vec3::new(5.0, 0.0, 0.0), RANGE);
+        let mut sight = Sight::default();
+        frames(&mut w, &sight, &FRAME);
+        assert!(perceives(&mut w, me, other), "fixture: {name}");
+        told(&mut w, me);
+        change(&mut w, &mut sight, me, other);
+        frames(&mut w, &sight, &FRAME);
+        assert_eq!(perceives(&mut w, me, other), disappear.is_none(), "{name}");
+        let lost: Vec<Vec<i32>> = told(&mut w, me)
+            .into_iter()
+            .filter(|e| e.0 == DISAPPEAR && e.1 == other)
+            .map(|e| e.2)
+            .collect();
+        assert_eq!(
+            lost,
+            disappear.map(|h| vec![h]).into_iter().collect::<Vec<_>>(),
+            "{name}"
+        );
+    }
+}
+
+/// When a script puts a creature or one it perceives elsewhere, perception shall raise no event immediately: the next
+/// update decides. [SetPosition 0x006B5EF0 through 0x006B2F70 touches neither +0xC18, +0xC28 nor +0xC38]
+#[test]
+fn a_put_raises_no_perception_event() {
+    let (mut w, area) = world();
+    let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
+    frames(&mut w, &Sight::default(), &FRAME);
+    told(&mut w, me);
+    Functions::new(&mut w).put_with_snap(me, Vec3::new(-80.0, 0.0, 0.0));
+    Functions::new(&mut w).put_with_snap(foe, Vec3::new(80.0, 0.0, 0.0));
+    assert!(
+        crate::test_support::events(&mut w)
+            .iter()
+            .all(|e| e.0 != me && e.0 != foe)
+    );
+    assert!(perceives(&mut w, me, foe) && perceives(&mut w, foe, me));
+}
+
+/// When one update lets several go and meets a newcomer, perception shall queue in this order: each DISAPPEAR in
+/// ascending id, whatever the order they were taken in, then the newcomer's APPEAR. [UpdatePerception 0x006B89B0: the
+/// set's walk 0x006B8AE1, 0x006B8CBB, then FindPerceptionNewcomers at 0x006B8CE7; AddPerceived 0x006B3240's std::set]
+#[test]
+fn the_lost_are_let_go_in_ascending_id_before_the_newcomers_are_met() {
+    let (mut w, area) = world();
+    let (me, low) = perceiver_and(&mut w, area, FRIEND, Vec3::new(50.0, 0.0, 0.0), RANGE);
+    let high = creature(&mut w, area, FRIEND, Vec3::new(5.0, 0.0, 0.0));
+    let newcomer = creature(&mut w, area, FRIEND, Vec3::new(0.0, 50.0, 0.0));
+    assert!(low < high, "fixture: the ids");
+    frames(&mut w, &Sight::default(), &FRAME);
+    w.get_mut(low).unwrap().position = Vec3::new(6.0, 0.0, 0.0);
+    frames(&mut w, &Sight::default(), &FRAME);
+    assert!(
+        perceives(&mut w, me, low) && perceives(&mut w, me, high),
+        "fixture: the high one taken in first"
+    );
+    told(&mut w, me);
+    w.get_mut(low).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
+    w.get_mut(high).unwrap().position = Vec3::new(0.0, -70.0, 0.0);
+    w.get_mut(newcomer).unwrap().position = Vec3::new(0.0, 3.0, 0.0);
+    frames(&mut w, &Sight::default(), &FRAME);
+    let order: Vec<(i32, u32)> = told(&mut w, me).into_iter().map(|e| (e.0, e.1)).collect();
+    assert_eq!(order, [(DISAPPEAR, low), (DISAPPEAR, high), (APPEAR, newcomer)]);
+}
+
+/// What puts a perceiver out of perception's reach, given the host's sight.
+type Put = fn(&mut World, &mut Sight, u32);
+
+fn dies(w: &mut World, _: &mut Sight, me: u32) {
+    set(w, me, HEALTH, CURRENT, 0.0);
+}
+fn leaves_every_area(w: &mut World, _: &mut Sight, me: u32) {
+    w.put_in_area(me, OBJECT_INVALID);
+}
+fn leaves_every_room(_: &mut World, s: &mut Sight, me: u32) {
+    s.unseen_rooms.push((me, me));
+}
+
+/// Whenever a creature is dead, in no area or in no room, perception shall change nothing at its update: its set stands,
+/// it takes in no newcomer and it is told nothing. [UpdatePerception 0x006B89B0: dead 0x006B89F8, no area 0x006B8A0B, no
+/// room 0x006B8A1D, each to 0x006B8D08]
+#[test]
+fn a_dead_arealess_or_roomless_perceiver_keeps_its_set() {
+    // (case, what puts it so, the friend still in its set after: the death empties the set)
+    const CASES: [(&str, Put, Set); 3] = [
+        ("dead", dies, Set::Out),
+        ("in no area", leaves_every_area, Set::In),
+        ("in no room", leaves_every_room, Set::In),
+    ];
+    for (name, put, kept) in CASES {
+        let (mut w, area) = world();
+        let (me, friend) = perceiver_and(&mut w, area, FRIEND, Vec3::new(5.0, 0.0, 0.0), RANGE);
+        let mut sight = Sight::default();
+        frames(&mut w, &sight, &FRAME);
+        told(&mut w, me);
+        put(&mut w, &mut sight, me);
+        // The friend walks past the kept range, and a newcomer and a change of hostility come.
+        w.get_mut(friend).unwrap().position = Vec3::new(500.0, 0.0, 0.0);
+        let newcomer = creature(&mut w, area, FRIEND, Vec3::new(3.0, 0.0, 0.0));
+        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(0), I(1)]);
+        frames(&mut w, &sight, &[16.0, 16.0]);
+        assert_eq!(perceives(&mut w, me, friend), kept == Set::In, "{name}");
+        assert!(!perceives(&mut w, me, newcomer), "{name}");
+        assert!(
+            told(&mut w, me).iter().all(|e| e.0 != APPEAR && e.0 != DISAPPEAR),
+            "{name}"
+        );
+    }
+    // Back in a room, the next update lets the far one go.
+    let (mut w, area) = world();
+    let (me, friend) = perceiver_and(&mut w, area, FRIEND, Vec3::new(5.0, 0.0, 0.0), RANGE);
+    frames(&mut w, &Sight::default(), &FRAME);
+    let mut roomless = Sight::default();
+    leaves_every_room(&mut w, &mut roomless, me);
+    w.get_mut(friend).unwrap().position = Vec3::new(500.0, 0.0, 0.0);
+    frames(&mut w, &roomless, &FRAME);
+    assert!(perceives(&mut w, me, friend));
+    frames(&mut w, &Sight::default(), &FRAME);
+    assert!(!perceives(&mut w, me, friend));
+}
+
+/// A creature's combatant type (+0xBD4): 0 fights, 1 stands by.
+#[derive(Clone, Copy)]
+enum Role {
+    Fights = 0,
+    Bystander = 1,
+}
+
+/// What becomes of the other: taken in with its APPEAR and later its DISAPPEAR, taken in with neither, or never taken in
+/// (the perceiver not updated).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Outcome {
+    Told,
+    Silent,
+    Skipped,
+}
+
+/// If one of two creatures has combatant type 1 and the other is no active party member, then perception shall never
+/// queue APPEAR or DISAPPEAR between them. [SendPerceptionAppear 0x006AFCF0; UpdatePerception 0x006B8B3B-0x006B8B88, the
+/// member's exception 0x006B8B53; CCCreature::Update's combatant block 0x006BE77F]
+#[test]
+fn a_non_combatant_outside_the_party_is_neither_told_of_nor_told() {
+    use {Outcome::*, Role::*, Side::*};
+    // (case, the perceiver's type, the other's, the other's side of the party, what becomes of the other)
+    const CASES: [(&str, Role, Role, Side, Outcome); 4] = [
+        ("both fight", Fights, Fights, Outsider, Told),
+        ("the other a bystander", Fights, Bystander, Outsider, Silent),
+        ("the other a bystander member", Fights, Bystander, Member, Told),
+        ("the perceiver a bystander", Bystander, Fights, Outsider, Skipped),
+    ];
+    for (name, mine, theirs, side, outcome) in CASES {
+        let (mut w, area) = world();
+        let (me, other) = perceiver_and(&mut w, area, FRIEND, Vec3::new(5.0, 0.0, 0.0), RANGE);
+        template_field(&mut w, me, "combatant", mine as i32);
+        template_field(&mut w, other, "combatant", theirs as i32);
+        if side == Member {
+            join_party(&mut w, other);
+        }
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert_eq!(perceives(&mut w, me, other), outcome != Skipped, "{name}");
+        assert_eq!(appears_of(&mut w, me, other).is_empty(), outcome != Told, "{name}");
+        w.get_mut(other).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert!(!perceives(&mut w, me, other), "{name}");
+        let lost = told(&mut w, me).iter().any(|e| e.0 == DISAPPEAR && e.1 == other);
+        assert_eq!(lost, outcome == Told, "{name}");
+    }
+}
+
+/// If a creature's script has APPEAR or DISAPPEAR switched off, then perception shall never queue that event to it, its
+/// set changing all the same. [SendPerceptionAppear 0x006AFCF0; UpdatePerception 0x006B8B81; the gate 0x00698490]
+#[test]
+fn an_event_switched_off_is_never_queued() {
+    for off in [APPEAR, DISAPPEAR] {
+        let (mut w, area) = world();
+        let (me, other) = perceiver_and(&mut w, area, FRIEND, Vec3::new(5.0, 0.0, 0.0), RANGE);
+        switch_off(&mut w, me, off);
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert!(perceives(&mut w, me, other), "{off}");
+        let mut kinds: Vec<i32> = told(&mut w, me).into_iter().map(|e| e.0).collect();
+        w.get_mut(other).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert!(!perceives(&mut w, me, other), "{off}");
+        kinds.extend(told(&mut w, me).into_iter().map(|e| e.0));
+        let on = if off == APPEAR { DISAPPEAR } else { APPEAR };
+        assert_eq!(kinds, [on], "{off} off");
+    }
+}
+
+/// Who perceives in a seen-by-party row.
+#[derive(Clone, Copy, PartialEq)]
+enum Perceiver {
+    Outsider,
+    ControlledMember,
+    Member,
+}
+
+/// The seen-by-party mark (+0xB80).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mark {
+    Marked,
+    Unmarked,
+}
+
+/// When an active party member takes a creature in, perception shall immediately mark it seen by the party; the
+/// controlled creature's letting it go shall clear the mark, another's leave it. [AddPerceived 0x006B3240: 0x006B328B,
+/// 0x006B3291; UpdatePerception 0x006B8C16, 0x006B8C2F; the mark +0xB80, which the selection ring reads]
+#[test]
+fn the_party_marks_what_it_takes_in() {
+    use {Mark::*, Perceiver::*};
+    // (case, the perceiver, the mark when taken in, when let go)
+    const CASES: [(&str, Perceiver, Mark, Mark); 3] = [
+        ("outside the party", Outsider, Unmarked, Unmarked),
+        ("the controlled member", ControlledMember, Marked, Unmarked),
+        ("a member not controlled", Member, Marked, Marked),
+    ];
+    let mark = |w: &World, c: u32| {
+        if w.get(c).unwrap().creature.seen_by_party {
+            Marked
+        } else {
+            Unmarked
+        }
+    };
+    for (name, who, taken, after) in CASES {
+        let (mut w, area) = world();
+        let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
+        if who != Outsider {
+            join_party(&mut w, me);
+        }
+        if who == ControlledMember {
+            control(&mut w, me);
+        }
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert!(perceives(&mut w, me, foe), "fixture: {name}");
+        assert_eq!(mark(&w, foe), taken, "{name}: taken in");
+        w.get_mut(foe).unwrap().position = Vec3::new(90.0, 0.0, 0.0);
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert!(!perceives(&mut w, me, foe), "fixture: {name}");
+        assert_eq!(mark(&w, foe), after, "{name}: let go");
+    }
+}
+
+/// When perception queues APPEAR or DISAPPEAR, perception shall have changed the set before the handler runs:
+/// IsPerceiving answers 1 in APPEAR's handler and 0 in DISAPPEAR's. [AddPerceived 0x006B3240 inserts before
+/// SendPerceptionAppear; UpdatePerception queues DISAPPEAR at 0x006B8BEA and erases at 0x006B8C40, both before the
+/// queue's delivery AIMaster::Update 0x0064AF00]
+#[test]
+fn the_handler_finds_the_set_already_changed() {
+    use crate::scripting::commands::names::{
+        GET_CURRENT_EVENT, GET_EVENT_OBJECT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
+    };
+    use crate::scripting::machine::{Op, Script};
+    /// Scripts by name.
+    struct Named(std::collections::HashMap<String, std::sync::Arc<Script>>);
+    impl crate::scripting::events::Scripts for Named {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+    let print = |ops: &mut Vec<Op>| {
+        ops.push(Op::Action {
+            command: INT_TO_STRING,
+            args: 1,
+        });
+        ops.push(Op::Action {
+            command: PRINT_STRING,
+            args: 2,
+        });
+    };
+    // The handler prints the event's type, then IsPerceiving(OBJECT_SELF, GetEventObject(ev, 0)).
+    let mut ops = vec![
+        Op::Const(I(0)),
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_TYPE,
+            args: 1,
+        },
+    ];
+    print(&mut ops);
+    ops.extend([
+        Op::Const(I(0)),
+        Op::Const(I(0)),
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_OBJECT,
+            args: 2,
+        },
+        Op::SelfObject,
+        Op::Action {
+            command: IS_PERCEIVING,
+            args: 2,
+        },
+    ]);
+    print(&mut ops);
+    ops.push(Op::Retn);
+    let mut scripts = Named([("seen".to_owned(), std::sync::Arc::new(Script::assemble("seen", ops)))].into());
+    let (mut w, area) = world();
+    let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
+    w.get_mut(me).unwrap().script = "seen".into();
+    frames(&mut w, &Sight::default(), &FRAME);
+    let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
+    assert_eq!(done.log, ["25", "1"]);
+    w.get_mut(foe).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
+    frames(&mut w, &Sight::default(), &FRAME);
+    let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
+    assert_eq!(done.log, ["26", "0"]);
+}
+
+/// While the world is held, perception shall deliver none of its queued events, until the hold ends.
+/// [AIMaster::AddEventDeltaTime 0x0064ACE0 from SendPerceptionAppear 0x006AFE21 and UpdatePerception 0x006B8BEA; the
+/// queue's delivery AIMaster::Update 0x0064AF00, which a hold does not run]
+#[test]
+fn a_perception_event_waits_while_the_world_is_held() {
+    let (mut w, area) = world();
+    let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(40.0, 0.0, 0.0), RANGE);
+    w.set_held(true);
+    assert_eq!(int(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), 1);
+    assert!(told(&mut w, me).is_empty(), "held: it waits");
+    w.set_held(false);
+    assert_eq!(told(&mut w, me), [(APPEAR, foe, vec![1, 0, 0, 0])]);
+}
+
+/// How the party's last hostile is let go.
+type End = fn(&mut World, u32);
+
+fn hostile_dies(w: &mut World, foe: u32) {
+    set(w, foe, HEALTH, CURRENT, 0.0);
+}
+fn hostile_walks_off(w: &mut World, foe: u32) {
+    w.get_mut(foe).unwrap().position = Vec3::new(60.5, 0.0, 0.0);
+}
+
+/// While a party member perceives a hostile, perception shall answer IsPartyPerceivingHostiles 1, and 0 from the update
+/// that lets the last one go. [IsPartyPerceivingHostiles 0x0062F9F0 over the members' sets; IsStillPerceived 0x006A8D60
+/// with its 60.0]
+#[test]
+fn the_party_perceives_a_hostile_until_its_last_is_let_go() {
+    const CASES: [(&str, End); 2] = [("dies", hostile_dies), ("walks 60.5 m off", hostile_walks_off)];
+    for (name, end) in CASES {
+        let (mut w, area) = world();
+        let hero = leader(&mut w, Vec3::ZERO);
+        perception_range(&mut w, hero, RANGE);
+        let foe = creature(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0));
+        w.game_mode_controller.set_mode_for_test(GameMode::Combat);
+        let held = |w: &mut World| int(w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]);
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert_eq!(held(&mut w), 1, "{name}");
+        w.get_mut(foe).unwrap().position = Vec3::new(48.0, 0.0, 0.0);
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert_eq!(held(&mut w), 1, "{name}: 48 m off");
+        assert!(told(&mut w, hero).iter().all(|e| e.0 != DISAPPEAR), "{name}");
+        end(&mut w, foe);
+        frames(&mut w, &Sight::default(), &FRAME);
+        assert!(
+            told(&mut w, hero).iter().any(|e| e.0 == DISAPPEAR && e.1 == foe),
+            "{name}"
+        );
+        assert_eq!(held(&mut w), 0, "{name}");
+    }
+}
+
+/// When a perceiver's room sees no room under a branch of its area's creature tree, perception shall take in no one under
+/// it; once its room sees one of them, it shall. [the branch masks KDCreatureBranch::GetNodeMasks 0x0067E420;
+/// FindPerceptionNewcomers' query with the perceiver's room's mask 0x006B8674]
+#[test]
+fn a_perceivers_query_passes_by_a_branch_of_rooms_its_room_cannot_see() {
+    use crate::world::rooms::RoomMask;
+    let (mut w, area) = world();
+    let (me, friend) = perceiver_and(&mut w, area, FRIEND, Vec3::new(9.0, 0.0, 0.0), RANGE);
+    let second = creature(&mut w, area, FRIEND, Vec3::new(9.5, 1.0, 0.0));
+    let (hall, cellar) = (RoomMask::from_index(0), RoomMask::from_index(1));
+    let apart = Sight {
+        rooms: vec![(me, hall), (friend, cellar), (second, cellar)],
+        ..Sight::default()
+    };
+    frames(&mut w, &apart, &FRAME);
+    assert!(!perceives(&mut w, me, friend) && !perceives(&mut w, me, second));
+    let both = Sight {
+        rooms: vec![(me, RoomMask(hall.0 | cellar.0)), (friend, cellar), (second, cellar)],
+        ..Sight::default()
+    };
+    frames(&mut w, &both, &FRAME);
+    assert!(perceives(&mut w, me, friend) && perceives(&mut w, me, second));
+}
+
+/// Whether a door is active, and whether it blocks sight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Door {
+    Active,
+    Inactive,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Blocks {
+    Blocking,
+    Clear,
+}
+
+/// Whenever a door is active and its state controller's row for its state has BlockVis, perception shall find it
+/// blocking sight; open or inactive, it shall not. [0x0074BCC0; statecnt_door's BlockVis column]
+#[test]
+fn a_door_blocks_sight_while_closed_and_active() {
+    let rows = crate::test_support::Placeables::default()
+        .state(crate::test_support::ANY, 0, [0, 0, 0, 0, 0, 0, 1])
+        .state(
+            crate::test_support::ANY,
+            crate::test_support::ANY,
+            [0, 0, 0, 0, 0, 0, 0],
+        );
+    // (case, its state, active or not, blocking or not)
+    const CASES: [(&str, i32, Door, Blocks); 3] = [
+        ("closed", 0, Door::Active, Blocks::Blocking),
+        ("open", 2, Door::Active, Blocks::Clear),
+        ("closed and inactive", 0, Door::Inactive, Blocks::Clear),
+    ];
+    for (case, state, door_is, blocks) in CASES {
+        let (mut w, area) = world();
+        let door = placeable(&mut w, area, Vec3::ZERO);
+        let o = w.get_mut(door).unwrap();
+        o.placeable.as_mut().unwrap().load(state);
+        o.active = door_is == Door::Active;
+        let seen = crate::game::combat::perception::blocks_sight(&w, &rows, door);
+        assert_eq!(if seen { Blocks::Blocking } else { Blocks::Clear }, blocks, "{case}");
+    }
+}
