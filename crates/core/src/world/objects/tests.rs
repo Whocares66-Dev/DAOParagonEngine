@@ -12,9 +12,8 @@ use crate::math::Vec3;
 use crate::scripting::commands::NO_PERM_DEATH_CLEAR;
 use crate::scripting::commands::names::{
     APPLY_EFFECT_VISUAL_EFFECT, BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR,
-    CREATE_OBJECT, GET_PC_SPEAKER, GET_PLACEABLE_ACTION, GET_PLACEABLE_BASE_TYPE, GET_PLACEABLE_STATE,
-    GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY, GET_VISUAL_EFFECT_LOCATION, IS_LOCATION_SAFE,
-    IS_OBJECT_HOSTILE, LOCATION as LOCATION_COMMAND, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE,
+    CREATE_OBJECT, GET_PC_SPEAKER, GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY,
+    GET_VISUAL_EFFECT_LOCATION, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, LOCATION as LOCATION_COMMAND, SET_PLACEABLE_STATE,
     SET_PLOT_ACTION_STATE, SET_POSITION, SET_TRAP_DETECTED,
 };
 use crate::scripting::machine::Machine;
@@ -382,36 +381,8 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
     assert_eq!(f.game.world.get(made).unwrap().script, "wolf_script");
 }
 
-/// Fixture: `OBJECT_TYPE_PLACEABLE`, script constant 512 (the type argument of CreateObject, `ObjectType::bit`).
-const PLACEABLE_TYPE: i32 = 512;
-
 /// Fixture: `OBJECT_TYPE_CREATURE`, script constant 32 (the type argument of CreateObject).
 const CREATURE_TYPE: i32 = 32;
-
-/// A placeable template `lever.utp` with its own tag, script, state and appearance.
-struct LeverTemplate;
-
-impl crate::world::game::Data for LeverTemplate {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-        None
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
-        (resref == "lever.utp").then(|| crate::world::game::ObjectTemplate {
-            tag: "the_lever".into(),
-            script: "lever_script".into(),
-            state: vec![("plot", 1)],
-            appearance: 12,
-            ..Default::default()
-        })
-    }
-}
-
 
 /// A creature template `wolf.utc` with its own tag and script, and nothing else.
 struct WolfTemplate;
@@ -1122,7 +1093,6 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     assert_eq!(machine.stack(), [Value::Int(0), Value::Int(1)]);
 }
 
-
 /// abi_base's area for one ability (10), a circle of radius 3 (AOE_Param1).
 const AREAS: crate::test_support::Tables = crate::test_support::Tables {
     ints: &[(1, "AOE_Idx", 10, 0), (1, "AOE_Type", 10, 0)],
@@ -1732,7 +1702,6 @@ fn aoe_flags_on_what_is_not_an_area_of_effect() {
     assert_eq!(call(&mut world, c, 334, &[O(chest)]), [I(0)]);
 }
 
-
 /// DialogIsAmbient and GetConversationEntryParameter read the client app's +0x214 and +0x210 (0x0065DC00, 0x0065DBD0),
 /// which the conversation's last action or condition set and left (0x007EEDC0, 0x007F0420).
 #[test]
@@ -1984,7 +1953,6 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut world));
     assert!(world.get(c).unwrap().effects.is_empty());
 }
-
 
 /// A data double whose install holds the conversations named, and no other.
 struct Conversations(&'static [&'static str]);
@@ -2298,7 +2266,6 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     assert_eq!(get_height(&w, d, chest, false), 0.0, "a placeable with no model");
     assert_eq!(get_height(&w, d, waypoint, true), 0.0);
 }
-
 
 /// `CCCreature::GetHeight` (0x006A1A30) with an appearance object (+0x7B0, 0x006A1A61) and the argument 0 (0x006A1A65):
 /// the appearance's height ([+0x7B0]+0x64, 0x006A1A6B), the head node not looked at.

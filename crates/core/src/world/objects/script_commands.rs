@@ -998,7 +998,6 @@ mod tests {
     fn get_top_effect_animation_priority_0x0079f270_answers_0_with_no_effects() {
         assert!(deactivation_animated(Vec::new()));
     }
-
 }
 
 #[cfg(test)]
