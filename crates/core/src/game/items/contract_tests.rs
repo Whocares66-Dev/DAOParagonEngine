@@ -30,10 +30,10 @@
 //!
 //! L1. The price's precision. The per-unit product is x87 arithmetic with no store to memory (`GetBuyPrice`
 //!     0x007EB740..0x007EB746), so it runs at the game thread's precision control; `store.rs` `price` states 24 bits
-//!     (an `f32` each step), the trade page says the control was not read. The pairs differ in about 3 of 1,000 (MarkUp
-//!     115 on a cost of 100: 115 at 24 bits, 114 at 53). The old row "115 percent of 100 at 24 bits" is taken out of
-//!     the price requirements until it is settled: by reading where the game thread sets the control word, or by buying
-//!     an item of cost 100 at a store of MarkUp 115 in the running game.
+//!     (an `f32` each step), the trade page leaves the control's value open. The pairs differ in about 3 of 1,000
+//!     (MarkUp 115 on a cost of 100: 115 at 24 bits, 114 at 53). The old row "115 percent of 100 at 24 bits" is taken
+//!     out of the price requirements until it is settled: by reading where the game thread sets the control word, or by
+//!     buying an item of cost 100 at a store of MarkUp 115 in the running game.
 //! L2. The store's buy and sell messages reach the rule a frame after the movie sends them (the app's `ui/store.rs`);
 //!     in the exe the handler runs inside the send (`Messages::Send` 0x004D20C0), so the movie's check of the purse
 //!     right after its buy sees the trade done. The trade's requirements are core's and immediate; the app's put-off is
@@ -45,9 +45,9 @@
 //! L4. `sell` refuses an item the store holds or no one holds and `buy` an item this store does not hold; the exe has
 //!     neither test (`WillBuy` 0x007EBD00, `RemoveItemFromItsLocation` 0x00762100, `BuyItem` 0x007ECF8F). Only the
 //!     remote control reaches them; no requirement states them.
-//! L5. The store template's StoreGold and MaxBuyPrice are not read (the app's `world/area.rs`), and the area file's own
-//!     store fields are not read over the template (0x007EB7F0, flags 2); the requirement on fields read over a store
-//!     asks core's reader alone.
+//! L5. The store template's StoreGold and MaxBuyPrice are left at -1 by the app's `world/area.rs`, and the area file's
+//!     own store fields, which the exe reads over the template (0x007EB7F0, flags 2), are skipped by Paragon's area
+//!     load; the requirement on fields read over a store asks core's reader alone.
 //! L6. The crafted item is added through the inventory's routing add (`crafting.rs`, `add_item`), the exe through the
 //!     backpack's own add (0x0074014F): a product that is a plot item, money or a recipe would be routed in Paragon and
 //!     kept as an item in the exe. No shipped recipe makes one; no requirement states it.
@@ -83,8 +83,9 @@
 //! N4. `CCItem::SplitOff` 0x00759740: Paragon's `Functions::split_off` puts the copy in the original's holder,
 //!     silently, for the caller to move on (its doc comment). The exe's copy is made by `CopyFrom` with no holder (the
 //!     copy tests assert "held by no one"). The requirement on the split asserts only the copy's stack and the
-//!     original's; where the copy stands between the split and the removal that takes it is not asserted, because it
-//!     was not read from the exe for this group. The split's test cites this number in its doc.
+//!     original's; where the copy stands between the split and the removal that takes it is not asserted: the exe's own
+//!     place for it, between `SplitOff` and the take, is the reading still to make. The split's test cites this number
+//!     in its doc.
 //! N5. The interactive marker after StorePartyInventory, StoreFollowerInventory and CreateItemOnObject on a placeable
 //!     (`SetObjectInteractive` 0x0069BA70 asking the placeable's slot 0x94): the three old tests were mapped
 //!     `elsewhere` (placeables). The requirements here assert the interactive byte only.
@@ -141,7 +142,7 @@
 //!     game.
 //! U7. The weapon set record of a greatsword, a bow and an off-hand sword alone is not asserted (the old test asserted
 //!     the record only for a longsword 0, with a shield 1, two swords 3); the exe's choice (`ChooseWeaponSetRecord`
-//!     inside 0x006B8D40) for them was not read for this group.
+//!     inside 0x006B8D40) for them is the reading still to make.
 //!
 //! The item:
 //!
