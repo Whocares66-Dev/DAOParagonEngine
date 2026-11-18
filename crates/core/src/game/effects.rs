@@ -57,8 +57,8 @@ pub(crate) use record::{
 };
 pub(crate) use visuals::stop_all_effect_visuals;
 pub use visuals::{
-    HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, held_pictures, near_enough_to_show,
-    start_held_visual_effect,
+    HELD, HELD_MARK, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, held_pictures,
+    near_enough_to_show, start_held_visual_effect,
 };
 
 #[cfg(test)]

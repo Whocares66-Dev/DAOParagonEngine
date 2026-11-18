@@ -102,7 +102,7 @@ fn naming(kind: i32, duration_type: i32, row: i32) -> EffectData {
 
 /// The effect with its visual held (engine integer [`HELD`] 1), as the conjure's use makes it.
 fn with_visual_held(mut e: EffectData) -> EffectData {
-    e.engine.set_int(HELD, 1);
+    e.engine.set(HELD, 1);
     e
 }
 
@@ -214,7 +214,7 @@ fn a_held_visual_is_told_to_the_host_only_at_its_start() {
     for mode in [0, 2] {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(VFX, TEMPORARY, ROW);
-        e.engine.set_int(HELD, mode);
+        e.engine.set(HELD, mode);
         add(&mut w, c, e);
         assert_eq!(told(&w), Told::Keep(ROW), "held mode {mode}");
     }

@@ -39,10 +39,6 @@ pub(crate) const TYPE_INTERACTIVE_MARKER: i32 = 2;
 /// The visual effects row of the shimmer (`PUSH 0x47b` at 0x007A01AC).
 pub(crate) const SHIMMER_ROW: i32 = 0x47B;
 
-/// The script integer in which a marker carries the row of its visual, as a visual effect (type 4) does: the maker of
-/// both reads it there (`GetInteger(0)` at 0x007A00EA).
-const VISUAL_ROW_INT: usize = 0;
-
 /// Sets whether an object is interactive, and gives it or takes from it the marker that goes with that
 /// (`CCObject::SetObjectInteractive` 0x0069BA70). Being interactive does not by itself mean a marker: the object's
 /// class decides ([`Self::shows_marker`](crate::game::effects::shimmer::shows_marker)), asked after the new state is stored.
@@ -120,7 +116,9 @@ pub(super) enum MarkerApplied {
 /// shimmer's row whatever the option says (0x007A01B5, before the option is read), and its visual is made only with the
 /// LootShimmer option on (the option's byte tested at 0x007A01CD).
 pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectData) -> MarkerApplied {
-    marker.script.set_int(VISUAL_ROW_INT, SHIMMER_ROW);
+    // A marker carries the row of its visual where a visual effect does: the maker of both reads it there
+    // (`GetInteger(0)` at 0x007A00EA).
+    marker.script.set(visuals::VFX_ROW, SHIMMER_ROW);
     if world.interface.loot_shimmer && visuals::make(world, holder, marker) == VisualApplied::Refused {
         return MarkerApplied::Refused;
     }

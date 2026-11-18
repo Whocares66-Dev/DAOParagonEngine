@@ -2,7 +2,7 @@
 //! deathblow and of a decapitation, and the conjure's removal at the use's end. Each is another class's (the commands',
 //! the creature's animation events) handing an effect to a holder through the area's ordinary apply ([`super::life`]).
 
-use super::visuals::HELD;
+use super::visuals::{HELD, HELD_MARK, VFX_ROW};
 use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
 use crate::game::data_arrays::{DataArrays, Lists};
@@ -38,7 +38,7 @@ pub fn apply_visual_effect(
 /// a `ConjureVFX` above 0, a new visual effect (`CGameEffect(4)` 0x00A652A0, taking the next effect id) of duration type 2
 /// and `duration_ms` (the conjure's ms over its speed, truncated: [`crate::game::combat::ability::conjure_effect_ms`]; the
 /// effect's +0x2C is milliseconds, `CGameEffect::AddElapsed` 0x0079F2A0), its creator the caster (0x0079F410), its ability,
-/// its int 0 the row, and its visual held (flag and int [`HELD`] of its engine arguments 1); added to the caster's effects
+/// its int 0 the row, and its visual held (flag [`HELD_MARK`] and int [`HELD`] of its engine arguments 1); added to the caster's effects
 /// at once (`SEffectsHolder::AddEffect`, the call at 0x0074479A), so the scripts see it from the command's start, before
 /// the approach and COMMAND_PENDING. Answers its id, which the use's sub-action 50 keeps as its int 3, 0 for none.
 pub fn add_conjure_effect(game: &mut Game<'_>, caster: u32, row: i32, ability: i32, duration_ms: i32) -> i32 {
@@ -49,9 +49,9 @@ pub fn add_conjure_effect(game: &mut Game<'_>, caster: u32, row: i32, ability: i
     e.duration_type = DURATION_TEMPORARY;
     e.duration_ms = duration_ms;
     e.ability = ability;
-    e.script.set_ints(vec![row]);
-    e.engine.set_flag(HELD, 1);
-    e.engine.set_int(HELD, 1);
+    e.script.set(VFX_ROW, row);
+    e.engine.set(HELD_MARK, 1);
+    e.engine.set(HELD, 1);
     let id = e.id;
     super::life::apply_effect_on_object(game, caster, e);
     id
@@ -88,7 +88,7 @@ pub fn on_anim_event_deathblow_damage(game: &mut Game<'_>, object: u32, text: &s
     };
     let mut e = super::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, object);
     e.duration_type = DURATION_INSTANT;
-    e.script.set_ints(vec![row]);
+    e.script.set(VFX_ROW, row);
     super::life::apply_effect_on_object(game, object, e);
 }
 

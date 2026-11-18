@@ -33,6 +33,7 @@ use super::life::Notify;
 use super::manager::{EffectFilter, Test};
 use super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_DEATH, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
+use crate::game::data_arrays::{Flag, Int};
 use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -90,7 +91,7 @@ pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
 /// 0x007AB40F), so a death effect raises DEATH once whatever becomes of its command. The apply sets it as well on an effect
 /// whose type has effects.gda's `CameraFollow` (0x007A0ED7). The index is the `push 0x3` of
 /// `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
-pub(crate) const DEATH_RAISED_MARK: usize = 3;
+pub(crate) const DEATH_RAISED_MARK: Flag = Flag::at(3);
 
 /// The creature's ExecuteEffect (32) ended before its step was out (any end but success: a clear that takes static commands,
 /// `ClearCurrentCommand` 0x0073C730 from `ClearAllCommands(_, 1)`, or a deactivation): its death waits for the command again,
@@ -140,7 +141,7 @@ pub fn finish_death(game: &mut Game<'_>, creature: u32) {
             .iter_mut()
             .find(|e| e.duration_type == DURATION_DEATH && !e.invalid)
     }) {
-        e.engine.set_flag(DEATH_RAISED_MARK, 1);
+        e.engine.set(DEATH_RAISED_MARK, 1);
     }
     let event = crate::scripting::event_types::death::finished(killer);
     if let Err(error) = crate::scripting::delivery::run_on_object(game, creature, event) {
@@ -204,7 +205,7 @@ pub fn get_death_animation(data: Option<&dyn Data>, row: i32, unsync: bool, cast
 
 /// The death effect's engine int (its +0x54 array's int 3) whose 1 makes its death unsync: set by the type-7 handler for a script
 /// int 1 of 0 (0x007A12E0) and by a deathblow at a large creature's spot (0x0074622B); read by sub-action 51 (0x007AAC10).
-pub(crate) const ENGINE_INT_UNSYNC: usize = 3;
+pub(crate) const ENGINE_INT_UNSYNC: Int = Int::at(3);
 
 /// A creature's death effect as sub-action 51 (0x007AAC10) plays it: its animation (+0x34) and whether it is a sync death (a
 /// deathblow's, played through 0x007A7290), from the first valid death effect it holds. The sub-action reads engine int 3, which
@@ -218,8 +219,7 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
         .iter()
         .find(|e| e.kind == TYPE_DEATH && !e.invalid)
         .map(|e| {
-            let unsync =
-                e.engine.ints().get(ENGINE_INT_UNSYNC) == Some(&1) || e.script.ints().get(1).copied().unwrap_or(0) == 0;
+            let unsync = e.engine.get(ENGINE_INT_UNSYNC) == 1 || e.script.get(DEATH_SYNC) == 0;
             (e.animation, !unsync)
         })
 }
@@ -303,7 +303,7 @@ pub fn death_step(world: &mut World, data: &dyn Data, creature: u32, current: i3
             .get_mut(creature)
             .and_then(|o| o.effects.list.iter_mut().find(|e| e.kind == TYPE_DEATH && !e.invalid))
     {
-        e.engine.set_flag(0, 0);
+        e.engine.set(DEATH_HELD_MARK, 0);
     }
     Some(step)
 }
@@ -348,7 +348,7 @@ fn death_step_of(
     let o = world.get(creature)?;
     let e = o.effects.list.iter().find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
     let (animation, sync) = death_shown(world, creature)?;
-    let held = e.engine.flags().first().copied().unwrap_or(0) != 0;
+    let held = e.engine.get(DEATH_HELD_MARK) != 0;
     let loops = |r: i32| super::animation::animation_loops(world, tables, creature, r);
     let rows = crate::animation::StateRows {
         // -1 where the row has no State (`GetAnimState`), as `SkipToStateLoop` (0x00696080) compares it.
@@ -401,7 +401,17 @@ pub fn has_simulate_death(o: &crate::world::state::object::Object) -> bool {
 /// GetEffectFlags and GetEffectsFlags read; the test is `HasSimulateDeath(flagOnly)` (0x0079FD80),
 /// matcher 0x0079F2E0 `EngineFlagIs(effect, 4)`: `CDataArrays::GetFlag(4) == 1`; DAOLib dev/script_commands/effect_access.md,
 /// "Read for DAOParagonEngine #169".
-pub(super) const SPAWNED_DEAD_MARK: usize = 4;
+pub(super) const SPAWNED_DEAD_MARK: Flag = Flag::at(4);
+
+/// The death effect's engine flag 0: set, its first tick plays its row from the start; clear, through `SkipToStateLoop`
+/// (0x00696060 at 0x007AACFD), which a held step leaves it ([`DeathPlay::Held`]).
+pub(crate) const DEATH_HELD_MARK: Flag = Flag::at(0);
+
+/// A death effect's script integer 0: its death's row (table 102 for a sync death, else 103), read by the type-7 handler
+/// (0x007A12E0).
+pub(crate) const DEATH_ROW: Int = Int::at(0);
+/// A death effect's script integer 1: 1 for a sync death, a deathblow's; 0 makes its death unsync ([`ENGINE_INT_UNSYNC`]).
+pub(crate) const DEATH_SYNC: Int = Int::at(1);
 
 /// The death effect's apply removes the creature's innate visual effects, its crust (`EffectsManager::ApplyDeathEffectHandler`
 /// 0x007A12E0): the effects that pass three ANDed matchers (0x007A137D-0x007A13D2, evaluator 0x00A64770), duration type 5, type 4
@@ -432,9 +442,7 @@ pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
 /// `CDataArrays::GetFlag(+0x54, 3)`), which the death's end sets as DEATH is raised ([`DEATH_RAISED_MARK`]).
 pub fn has_top_death_effect(o: &crate::world::state::object::Object, require_flag3: bool) -> bool {
     super::animation::top_animation_effect(o).is_some_and(|t| {
-        t.duration_type == DURATION_DEATH
-            && !t.invalid
-            && (!require_flag3 || t.engine.flags().get(DEATH_RAISED_MARK) == Some(&1))
+        t.duration_type == DURATION_DEATH && !t.invalid && (!require_flag3 || t.engine.get(DEATH_RAISED_MARK) == 1)
     })
 }
 
@@ -502,14 +510,15 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
         2 => {
             // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
             let has = game.world.get(o).is_some_and(|c| {
-                c.effects.list.iter().any(|e| {
-                    e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.engine.flags().get(SPAWNED_DEAD_MARK) == Some(&1)
-                })
+                c.effects
+                    .list
+                    .iter()
+                    .any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.engine.get(SPAWNED_DEAD_MARK) == 1)
             });
             if !has {
                 let mut e = super::record::new_effect(game.world, game.tables, TYPE_SIMULATE_DEATH, o);
                 e.duration_type = DURATION_PERMANENT;
-                e.engine.set_flag(SPAWNED_DEAD_MARK, 1);
+                e.engine.set(SPAWNED_DEAD_MARK, 1);
                 super::life::hold_effect(game, o, e); // CALL 0x007A1A20 at 0x006BF80A
                 on_death(game.world, o); // slot 0x78, CALL at 0x006BF816
             }
@@ -534,7 +543,7 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
 pub(crate) fn apply_death_effect(game: &mut Game<'_>, o: u32) {
     let mut death = super::record::new_effect(game.world, game.tables, TYPE_DEATH, o);
     death.duration_type = DURATION_DEATH;
-    death.script.set_ints(vec![1]);
+    death.script.set(DEATH_ROW, 1);
     super::life::hold_effect(game, o, death);
 }
 
@@ -554,9 +563,11 @@ pub fn deathblow_death(game: &mut Game<'_>, attacker: u32, target: u32, row: i32
     }
     let mut death = super::record::new_effect(game.world, game.tables, TYPE_DEATH, attacker);
     death.duration_type = DURATION_DEATH;
-    death.script.set_ints(if row != 0 { vec![row, 1] } else { vec![1, 0] });
+    let (row, sync) = if row != 0 { (row, 1) } else { (1, 0) };
+    death.script.set(DEATH_ROW, row);
+    death.script.set(DEATH_SYNC, sync);
     if placement != 0 {
-        death.engine.set_int(ENGINE_INT_UNSYNC, 1);
+        death.engine.set(ENGINE_INT_UNSYNC, 1);
     }
     super::life::hold_effect(game, target, death);
 }

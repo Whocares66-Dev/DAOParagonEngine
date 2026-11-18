@@ -1925,9 +1925,10 @@ mod tests {
     /// with its held flag (flag 5) is still held to `IsHeldOrNonVisualEffect` (0x0079F380).
     #[test]
     fn read_from_save_a_saved_engine_flag_is_the_one_the_rules_read() {
-        use paragon_core::game::effects::{HELD, TYPE_VISUAL_EFFECT};
-        let mut bools = vec![0; HELD + 1];
-        bools[HELD] = 1;
+        use paragon_core::game::effects::{HELD_MARK, TYPE_VISUAL_EFFECT};
+        let mut held = paragon_core::game::data_arrays::DataArrays::default();
+        held.set(HELD_MARK, 1);
+        let bools = paragon_data::saved_effects::saved_arrays(&held).bools;
         let saved = SavedEffect {
             kind: TYPE_VISUAL_EFFECT,
             engine: daolib_sys::save::DataArrays {

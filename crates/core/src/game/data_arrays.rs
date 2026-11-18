@@ -236,7 +236,7 @@ pub struct Int(usize);
 /// A float's place: what `GetFloat` (0x00A5A250) reads, 0.0 past the end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Float(usize);
-/// A flag's place: what `GetFlag` (0x00A5A280) reads, clear past the end; a word set to 0 or 1 here.
+/// A flag's place: what `GetFlag` (0x00A5A280) reads, the word itself, 0 past the end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flag(usize);
 /// An object's place: what `GetObject` (0x00A5A2B0) reads, -1 past the end.
@@ -253,6 +253,11 @@ impl Int {
     pub(crate) const fn at(index: usize) -> Self {
         Self(index)
     }
+    /// Its index, for a test that builds a list whole around it.
+    #[cfg(test)]
+    pub(crate) const fn index(self) -> usize {
+        self.0
+    }
 }
 impl Float {
     pub(crate) const fn at(index: usize) -> Self {
@@ -262,6 +267,11 @@ impl Float {
 impl Flag {
     pub(crate) const fn at(index: usize) -> Self {
         Self(index)
+    }
+    /// Its index, for a test that builds a list whole around it.
+    #[cfg(test)]
+    pub(crate) const fn index(self) -> usize {
+        self.0
     }
 }
 impl Object {
@@ -301,12 +311,12 @@ impl Slot for Float {
 }
 
 impl Slot for Flag {
-    type Value = bool;
-    fn get(self, block: &DataArrays) -> bool {
-        block.is_flag_set(self.0)
+    type Value = i32;
+    fn get(self, block: &DataArrays) -> i32 {
+        block.flags.get(self.0).copied().unwrap_or(0)
     }
-    fn set(self, block: &mut DataArrays, value: bool) {
-        put(&mut block.flags, self.0, 0, i32::from(value));
+    fn set(self, block: &mut DataArrays, value: i32) {
+        put(&mut block.flags, self.0, 0, value);
     }
 }
 

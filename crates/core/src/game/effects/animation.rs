@@ -372,8 +372,7 @@ pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::gam
     let shown = top_animation_effect(world.get(object)?)?;
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
-    let raised =
-        shown.duration_type == DURATION_DEATH && shown.engine.flags().get(super::death::DEATH_RAISED_MARK) == Some(&1);
+    let raised = shown.duration_type == DURATION_DEATH && shown.engine.get(super::death::DEATH_RAISED_MARK) == 1;
     Some(crate::game::commands::Subaction {
         kind: crate::game::commands::SUBACTION_EXECUTE_EFFECT,
         data: Lists {

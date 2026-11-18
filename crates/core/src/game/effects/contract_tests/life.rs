@@ -1777,8 +1777,8 @@ fn an_effect_whose_visual_has_not_begun_waits() {
     );
 
     let (mut w, c) = updated_creature();
-    let mut held_ints = vec![0; crate::game::effects::HELD + 1];
-    held_ints[crate::game::effects::HELD] = 1;
+    let mut held_ints = vec![0; crate::game::effects::HELD.index() + 1];
+    held_ints[crate::game::effects::HELD.index()] = 1;
     let instant = EffectData {
         engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             ints: held_ints,

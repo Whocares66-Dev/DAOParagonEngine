@@ -1583,9 +1583,7 @@ fn death_of(invalid: bool, flag3: Option<i32>) -> EffectData {
         ..EffectData::default()
     };
     if let Some(v) = flag3 {
-        e.engine
-            .set_flags(vec![0; crate::game::effects::death::DEATH_RAISED_MARK + 1]);
-        e.engine.set_flag(crate::game::effects::death::DEATH_RAISED_MARK, v);
+        e.engine.set(crate::game::effects::death::DEATH_RAISED_MARK, v);
     }
     e
 }
@@ -1600,7 +1598,7 @@ fn death_of_duration(duration_type: i32) -> EffectData {
 fn short_flags() -> EffectData {
     let mut e = death_of(false, None);
     e.engine
-        .set_flags(vec![1; crate::game::effects::death::DEATH_RAISED_MARK]);
+        .set_flags(vec![1; crate::game::effects::death::DEATH_RAISED_MARK.index()]);
     e
 }
 
@@ -1662,11 +1660,7 @@ fn a_spawn_playing_dead_holds_one_marked_simulated_death() {
         let held = simulated(&w, c);
         assert_eq!(held.len(), after, "{case}");
         let added = held.last().unwrap();
-        assert_eq!(
-            added.engine.flags().get(SPAWNED_DEAD_MARK),
-            Some(&1),
-            "{case}: the spawn's mark"
-        );
+        assert_eq!(added.engine.get(SPAWNED_DEAD_MARK), 1, "{case}: the spawn's mark");
         assert_eq!((added.duration_type, added.creator), (DURATION_PERMANENT, c), "{case}");
         assert!(!w.creature_dead(c), "{case}: health untouched");
     }

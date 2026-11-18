@@ -56,6 +56,7 @@ use super::animation::{animation_priority, top_animation_effect};
 use super::{EffectData, TYPE_DEATH};
 use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::Game;
+use crate::game::data_arrays::Flag;
 use crate::game::effects::life::Notify;
 use crate::game::sync::TABLE_SYNC_ABILITIES;
 use crate::scripting::value::OBJECT_INVALID;
@@ -183,19 +184,37 @@ pub enum Taken {
     Controller = 2,
 }
 
+impl Taken {
+    /// Its engine flag.
+    fn mark(self) -> Flag {
+        match self {
+            Self::Clip => CLIP_TAKEN,
+            Self::Tree => TREE_TAKEN,
+            Self::Controller => CONTROLLER_TAKEN,
+        }
+    }
+}
+
+/// [`Taken::Clip`]'s engine flag.
+const CLIP_TAKEN: Flag = Flag::at(0);
+/// [`Taken::Tree`]'s engine flag.
+const TREE_TAKEN: Flag = Flag::at(1);
+/// [`Taken::Controller`]'s engine flag.
+const CONTROLLER_TAKEN: Flag = Flag::at(2);
+
 impl EffectData {
     /// Whether the effect's start took this of its holder and it has not been given back (the flag is 1, as the
     /// release asks it: 0x006B9373, 0x006B93E9, 0x006B941A).
     pub fn took(&self, what: Taken) -> bool {
-        self.engine.flags().get(what as usize) == Some(&1)
+        self.engine.get(what.mark()) == 1
     }
 
     fn take(&mut self, what: Taken) {
-        self.engine.set_flag(what as usize, 1);
+        self.engine.set(what.mark(), 1);
     }
 
     fn give_back(&mut self, what: Taken) {
-        self.engine.set_flag(what as usize, 0);
+        self.engine.set(what.mark(), 0);
     }
 }
 

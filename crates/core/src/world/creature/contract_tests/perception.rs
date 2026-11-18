@@ -250,13 +250,16 @@ fn a_perceived_creature_is_let_go_by_the_rules_of_staying() {
         change(&mut w, &mut sight, me, other);
         frames(&mut w, &sight, &FRAME);
         assert_eq!(perceives(&mut w, me, other), disappear.is_none(), "{name}");
-        let lost: Vec<(Vec<i32>, bool)> = std::iter::from_fn(|| w.next_given_to())
+        let lost: Vec<(Vec<i32>, i32)> = std::iter::from_fn(|| w.next_given_to())
             .filter(|(to, q)| *to == me && q.event.kind == DISAPPEAR && q.event.data.get(perception::OTHER) == other)
             .map(|(_, q)| (q.event.data.ints().to_vec(), q.event.data.get(perception::LOST_HOSTILE)))
             .collect();
         assert_eq!(
             lost,
-            disappear.map(|h| (Vec::new(), h)).into_iter().collect::<Vec<_>>(),
+            disappear
+                .map(|h| (Vec::new(), i32::from(h)))
+                .into_iter()
+                .collect::<Vec<_>>(),
             "{name}"
         );
     }

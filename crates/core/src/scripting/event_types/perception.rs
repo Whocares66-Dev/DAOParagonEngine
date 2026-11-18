@@ -54,6 +54,6 @@ pub fn disappear(other: u32, hostile: bool) -> EventData {
     let mut e = EventData::new(DISAPPEAR);
     e.target = other;
     e.data.set(OTHER, other);
-    e.data.set(LOST_HOSTILE, hostile);
+    e.data.set(LOST_HOSTILE, i32::from(hostile));
     e
 }

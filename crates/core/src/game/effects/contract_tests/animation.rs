@@ -1235,7 +1235,7 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
         "a death not raised yet"
     );
     let e = &mut w.get_mut(c).unwrap().effects[0];
-    e.engine.set_flag(crate::game::effects::death::DEATH_RAISED_MARK, 1);
+    e.engine.set(crate::game::effects::death::DEATH_RAISED_MARK, 1);
     let raised = execute_effect_subaction(&w, c)
         .unwrap()
         .data

@@ -71,7 +71,7 @@ pub(super) const TYPE_CAMERA_SHAKE: i32 = 6;
 
 /// The engine flag an effect carries while its holder is on the explore camera's follow list for it (flag 3, set at
 /// 0x007A0EE3 and read by the removal at 0x007A090F). The death's end sets the same flag as it raises DEATH.
-const CAMERA_FOLLOWS_MARK: usize = super::death::DEATH_RAISED_MARK;
+const CAMERA_FOLLOWS_MARK: crate::game::data_arrays::Flag = super::death::DEATH_RAISED_MARK;
 
 /// What the engine itself does for an effect of one of its own types: the rows of the manager's two handler tables
 /// (`InitHandlerTables` 0x007A1820; types 1, 2 and 4 to 11 of script.ldf's `EFFECT_TYPE_*`). A type with no row (0, 3,
@@ -248,7 +248,7 @@ fn follow_with_camera(world: &mut World, tables: Option<&dyn Data>, holder: u32,
         .is_some_and(|f| f != 0);
     if follows {
         world.interface.camera_followed.push(holder);
-        e.engine.set_flag(CAMERA_FOLLOWS_MARK, 1);
+        e.engine.set(CAMERA_FOLLOWS_MARK, 1);
     }
 }
 
@@ -319,11 +319,11 @@ fn apply_visual(world: &mut World, holder: u32, e: &mut EffectData, applying: Ap
 fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify, applying: Applying) -> Applied {
     e.duration_type = DURATION_DEATH;
     e.priority = DEATH_PRIORITY;
-    let row = e.script.ints().first().copied().unwrap_or(0);
-    let unsync = e.script.ints().get(1).copied().unwrap_or(0) == 0;
+    let row = e.script.get(super::death::DEATH_ROW);
+    let unsync = e.script.get(super::death::DEATH_SYNC) == 0;
     e.animation = get_death_animation(game.tables, row, unsync, false);
     if unsync {
-        e.engine.set_int(super::death::ENGINE_INT_UNSYNC, 1);
+        e.engine.set(super::death::ENGINE_INT_UNSYNC, 1);
     }
     raise_apply_effect(game, holder, e, notify);
     if e.invalid {
@@ -467,7 +467,7 @@ pub(super) fn remove(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notif
     let Some(e) = listed(game.world, holder, id, at).cloned() else {
         return;
     };
-    if e.engine.flags().get(CAMERA_FOLLOWS_MARK) == Some(&1) {
+    if e.engine.get(CAMERA_FOLLOWS_MARK) == 1 {
         game.world.interface.camera_followed.retain(|&c| c != holder); // 0x007A0928
     }
     match EngineType::of(e.kind) {
