@@ -371,7 +371,8 @@ fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     }
 }
 
-/// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type), for
+/// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type, and
+/// `CSSubActionHandler::CommandStep` 0x007A1E40 its step table by the record's int 0), for
 /// the runner ([`run_current_command`]). An attack's blow runs for a dead owner too, whose own test fails it (a swing's -1,
 /// 0x007A8820); the other steps after the draw do nothing for a dead creature, as its body's carriers did nothing for
 /// it before the list.

@@ -147,7 +147,7 @@ impl ThreatTable {
         self.entries.iter().rposition(|e| e.enemy == enemy)
     }
 
-    /// Most hated first (0x00741920 to MSVC's `std::sort`, which below 33 entries is the insertion sort 0x00741610 alone):
+    /// Most hated first (`ThreatTable::Sort` 0x00741A60: 0x00741920 to MSVC's `std::sort`, which below 33 entries is the insertion sort 0x00741610 alone):
     /// an entry moves ahead of another only when its hatred is strictly greater, so equal entries keep their order.
     fn sort(&mut self) {
         self.entries.sort_by(|a, b| b.hatred().total_cmp(&a.hatred()));

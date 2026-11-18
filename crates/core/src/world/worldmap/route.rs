@@ -66,7 +66,8 @@ fn halfway(map: &Map, pins: &BTreeMap<u32, Pin>, destination: usize) -> Option<(
 /// forward when the tag the walk stands on is the trail's first tag, else backward, the walk then standing on the
 /// trail's other end (0x007C7899, the wide-string `==`; the second tag is never compared). The start is the first pin of
 /// its tag on the map (`FindPinIndexByTag` 0x007C5F40). None where the start's tag is not on the map or no trails join the
-/// two; empty where the start is the destination. A destination past the map's pins has no route (the exe's search
+/// two; empty where the start is the destination. A pin is found by its index (`MapObject::PinAt` 0x007C5EE0, none past
+/// the map's pins), so a destination past the map's pins has no route (the exe's search
 /// writes past its arrays there; no script or movie sends such an index).
 fn trail_points(map: &Map, pins: &BTreeMap<u32, Pin>, start: u32, destination: usize) -> Option<Vec<(f32, f32)>> {
     let tag = |id: &u32| pins.get(id).map(|p| p.def.tag.as_str());
@@ -118,7 +119,8 @@ fn connections(map: &Map, pins: &BTreeMap<u32, Pin>) -> Vec<Vec<Connection>> {
 /// order). Each round takes the open pin of least cost, of equal costs the one of lowest index (`PopLowestCost`
 /// 0x007C57E0), and stops when it is the goal; its connections, in order, open each pin not yet taken at this cost plus
 /// the trail's, unless the pin is open at a cost not above it (`RelaxNeighbours` 0x007C6480: an equal cost keeps the
-/// first route). None where no trails join the two; empty where they are one pin.
+/// first route). The search begins with every pin closed at cost 0 and the start open (`MapPathSearch::Initialize`
+/// 0x007C6F00). None where no trails join the two; empty where they are one pin.
 fn least_cost_trails(links: &[Vec<Connection>], from: usize, goal: usize) -> Option<Vec<usize>> {
     let count = links.len();
     let mut cost = vec![0u32; count];
