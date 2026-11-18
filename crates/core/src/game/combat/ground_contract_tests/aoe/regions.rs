@@ -8,6 +8,7 @@ use crate::game::combat::aoe::{
     attach_to_object, enter_regions, leave_areas_of_effect, move_linked_objects, owned_areas_of_effect, position_set,
     refresh_trigger_membership, regions_at, scan_area_of_effect,
 };
+use crate::game::combat::contract_support::Listing::*;
 use crate::scripting::commands::names::{
     GET_CREATURES_IN_AOE, IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION,
 };
@@ -43,55 +44,56 @@ fn a_creatures_regions_are_those_holding_its_position() {
         Dead,
     }
     // (case, the creature's place, what else, the area effect found, the trigger found)
-    struct Case(&'static str, Vec3, Also, bool, bool);
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum InAoe {
+        InsideAoe,
+        OutsideAoe,
+    }
+    use InAoe::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum InTrigger {
+        InsideTrigger,
+        OutsideTrigger,
+    }
+    use InTrigger::*;
+    struct Case {
+        case: &'static str,
+        at: Vec3,
+        also: Also,
+        in_aoe: InAoe,
+        in_trigger: InTrigger,
+    }
+    const fn row(case: &'static str, at: Vec3, also: Also, in_aoe: InAoe, in_trigger: InTrigger) -> Case {
+        Case {
+            case,
+            at,
+            also,
+            in_aoe,
+            in_trigger,
+        }
+    }
     let v = Vec3::new;
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "within the sphere and the outline: both",
-            v(0.5, 0.0, 0.0),
-            Also::Nothing,
-            true,
-            true,
-        ),
-        Case(
-            "the sphere is 3-D: just above, inside",
-            v(0.0, 0.0, 0.5),
-            Also::Nothing,
-            true,
-            true,
-        ),
-        Case(
-            "the sphere is 3-D: above its radius",
-            v(0.0, 0.0, 2.0),
-            Also::Nothing,
-            false,
-            true,
-        ),
-        Case(
-            "the outline is x and y: far above",
-            v(0.5, 0.0, 50.0),
-            Also::Nothing,
-            false,
-            true,
-        ),
-        Case("outside both: none", v(2.0, 0.0, 0.0), Also::Nothing, false, false),
-        Case(
-            "another area's regions are not its",
-            v(0.5, 0.0, 0.0),
-            Also::OtherArea,
-            true,
-            true,
-        ),
-        Case(
-            "a region gone is passed over",
-            v(0.5, 0.0, 0.0),
-            Also::Gone,
-            false,
-            true,
-        ),
-        Case("a dead creature is in none", v(0.5, 0.0, 0.0), Also::Dead, false, false),
+        row("within the sphere and the outline: both", v(0.5, 0.0, 0.0), Also::Nothing, InsideAoe, InsideTrigger),
+        row("the sphere is 3-D: just above, inside", v(0.0, 0.0, 0.5), Also::Nothing, InsideAoe, InsideTrigger),
+        row("the sphere is 3-D: above its radius", v(0.0, 0.0, 2.0), Also::Nothing, OutsideAoe, InsideTrigger),
+        row("the outline is x and y: far above", v(0.5, 0.0, 50.0), Also::Nothing, OutsideAoe, InsideTrigger),
+        row("outside both: none", v(2.0, 0.0, 0.0), Also::Nothing, OutsideAoe, OutsideTrigger),
+        row("another area's regions are not its", v(0.5, 0.0, 0.0), Also::OtherArea, InsideAoe, InsideTrigger),
+        row("a region gone is passed over", v(0.5, 0.0, 0.0), Also::Gone, OutsideAoe, InsideTrigger),
+        row("a dead creature is in none", v(0.5, 0.0, 0.0), Also::Dead, OutsideAoe, OutsideTrigger),
     ];
-    for Case(case, at, also, in_aoe, in_trigger) in cases {
+    for Case {
+        case,
+        at,
+        also,
+        in_aoe: in_aoe_is,
+        in_trigger: in_trigger_is,
+    } in cases
+    {
+        let in_aoe = in_aoe_is == InsideAoe;
+        let in_trigger = in_trigger_is == InsideTrigger;
         let (mut w, _, c, trigger, aoe) = affecting(at);
         match also {
             Also::Nothing => {}
@@ -132,92 +134,73 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
         Gone,
     }
     // (case, the set before, the set given, in a conversation, the trigger's ENTER switched off, events, the set after)
-    struct Case(
-        &'static str,
-        &'static [R],
-        &'static [R],
-        bool,
-        bool,
-        &'static [(R, i32)],
-        &'static [R],
-    );
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Talk {
+        Talking,
+        Free,
+    }
+    use Talk::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum EnterIs {
+        EnterOff,
+        EnterOn,
+    }
+    use EnterIs::*;
+    struct Case {
+        case: &'static str,
+        before: &'static [R],
+        given: &'static [R],
+        talking: Talk,
+        off: EnterIs,
+        events: &'static [(R, i32)],
+        after: &'static [R],
+    }
+    const fn row(
+        case: &'static str,
+        before: &'static [R],
+        given: &'static [R],
+        talking: Talk,
+        off: EnterIs,
+        events: &'static [(R, i32)],
+        after: &'static [R],
+    ) -> Case {
+        Case {
+            case,
+            before,
+            given,
+            talking,
+            off,
+            events,
+            after,
+        }
+    }
     use R::{Aoe, Gone, Trigger};
+    const BOTH: &[R] = &[R::Trigger, R::Aoe];
+    const BOTH_ENTER: &[(R, i32)] = &[(R::Trigger, ENTER), (R::Aoe, ENTER)];
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "a region left: EXIT",
-            &[Trigger],
-            &[],
-            false,
-            false,
-            &[(Trigger, EXIT)],
-            &[],
-        ),
-        Case(
-            "regions entered: ENTER each",
-            &[],
-            &[Trigger, Aoe],
-            false,
-            false,
-            &[(Trigger, ENTER), (Aoe, ENTER)],
-            &[Trigger, Aoe],
-        ),
-        Case(
-            "EXIT before ENTER",
-            &[Aoe],
-            &[Trigger],
-            false,
-            false,
-            &[(Aoe, EXIT), (Trigger, ENTER)],
-            &[Trigger],
-        ),
-        Case(
-            "a region kept: nothing",
-            &[Trigger],
-            &[Trigger, Aoe],
-            false,
-            false,
-            &[(Aoe, ENTER)],
-            &[Trigger, Aoe],
-        ),
-        Case(
-            "in conversation: an area effect's ENTER withheld",
-            &[],
-            &[Trigger, Aoe],
-            true,
-            false,
-            &[(Trigger, ENTER)],
-            &[Trigger, Aoe],
-        ),
-        Case(
-            "a withheld ENTER alone: the set not kept",
-            &[],
-            &[Aoe],
-            true,
-            false,
-            &[],
-            &[],
-        ),
-        Case(
-            "a region gone: nothing, the set not kept",
-            &[Gone],
-            &[],
-            false,
-            false,
-            &[],
-            &[Gone],
-        ),
-        Case("a gone region entered: nothing", &[], &[Gone], false, false, &[], &[]),
-        Case(
-            "a switched-off ENTER counts as raised",
-            &[],
-            &[Trigger],
-            false,
-            true,
-            &[],
-            &[Trigger],
-        ),
+        row("a region left: EXIT", &[Trigger], &[], Free, EnterOn, &[(Trigger, EXIT)], &[]),
+        row("regions entered: ENTER each", &[], BOTH, Free, EnterOn, BOTH_ENTER, BOTH),
+        row("EXIT before ENTER", &[Aoe], &[Trigger], Free, EnterOn, &[(Aoe, EXIT), (Trigger, ENTER)], &[Trigger]),
+        row("a region kept: nothing", &[Trigger], BOTH, Free, EnterOn, &[(Aoe, ENTER)], BOTH),
+        row("in conversation: an area effect's ENTER withheld", &[], BOTH, Talking, EnterOn, &[(Trigger, ENTER)], BOTH),
+        row("a withheld ENTER alone: the set not kept", &[], &[Aoe], Talking, EnterOn, &[], &[]),
+        row("a region gone: nothing, the set not kept", &[Gone], &[], Free, EnterOn, &[], &[Gone]),
+        row("a gone region entered: nothing", &[], &[Gone], Free, EnterOn, &[], &[]),
+        row("a switched-off ENTER counts as raised", &[], &[Trigger], Free, EnterOff, &[], &[Trigger]),
     ];
-    for Case(case, before, given, talking, off, events, after) in cases {
+    for Case {
+        case,
+        before,
+        given,
+        talking: talking_is,
+        off: off_is,
+        events,
+        after,
+    } in cases
+    {
+        let talking = talking_is == Talking;
+        let off = off_is == EnterOff;
         let (mut w, _, c, trigger, aoe) = affecting(Vec3::ZERO);
         let id = |r: &R| match r {
             Trigger => trigger,
@@ -246,10 +229,10 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
     enter_regions(&mut w, c, vec![aoe]);
     assert_eq!((told(&mut w), regions(&w, c)), (vec![(aoe, ENTER)], vec![aoe]));
     // A refresh finding none from none raises nothing; finding one keeps it and tells it.
-    let (mut w, _, c, trigger, _) = affecting(Vec3::new(2.0, 0.0, 0.0));
+    let (mut w, _, c, trigger, _) = affecting(xyz(2.0, 0.0, 0.0));
     refresh_trigger_membership(&mut w, c);
     assert!(told(&mut w).is_empty() && regions(&w, c).is_empty());
-    w.get_mut(c).unwrap().position = Vec3::new(0.5, 0.0, 50.0);
+    w.get_mut(c).unwrap().position = xyz(0.5, 0.0, 50.0);
     refresh_trigger_membership(&mut w, c);
     assert_eq!((told(&mut w), regions(&w, c)), (vec![(trigger, ENTER)], vec![trigger]));
 }
@@ -261,17 +244,74 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
 fn a_regions_event_carries_the_creature_and_the_regions_creator() {
     // (case, the region a trigger (else an area effect), the area effect's creator a caster, the trigger inactive, its
     // EXIT switched off)
-    struct Case(&'static str, bool, bool, bool, bool);
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Region {
+        ATrigger,
+        AnAreaEffect,
+    }
+    use Region::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Creator {
+        WithCreator,
+        WithNoCreator,
+    }
+    use Creator::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Activity {
+        Inactive,
+        Active,
+    }
+    use Activity::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum ExitIs {
+        ExitSwitchedOff,
+        ExitOn,
+    }
+    use ExitIs::*;
+    struct Case {
+        case: &'static str,
+        trigger_kind: Region,
+        caster: Creator,
+        inactive: Activity,
+        exit_off: ExitIs,
+    }
+    const fn row(
+        case: &'static str,
+        trigger_kind: Region,
+        caster: Creator,
+        inactive: Activity,
+        exit_off: ExitIs,
+    ) -> Case {
+        Case {
+            case,
+            trigger_kind,
+            caster,
+            inactive,
+            exit_off,
+        }
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("an area effect's: its creator and ability", false, true, false, false),
-        Case("an area effect's with no creator: none", false, false, false, false),
-        Case("a trigger's: the creature and 0", true, false, false, false),
-        Case("an inactive trigger's alike", true, false, true, false),
-        Case("a trigger with EXIT switched off: no EXIT", true, false, false, true),
+        row("an area effect's: its creator and ability", AnAreaEffect, WithCreator, Active, ExitOn),
+        row("an area effect's with no creator: none", AnAreaEffect, WithNoCreator, Active, ExitOn),
+        row("a trigger's: the creature and 0", ATrigger, WithNoCreator, Active, ExitOn),
+        row("an inactive trigger's alike", ATrigger, WithNoCreator, Inactive, ExitOn),
+        row("a trigger with EXIT switched off: no EXIT", ATrigger, WithNoCreator, Active, ExitSwitchedOff),
     ];
-    for Case(case, trigger_kind, caster, inactive, exit_off) in cases {
+    for Case {
+        case,
+        trigger_kind: trigger_kind_is,
+        caster: caster_is,
+        inactive: inactive_is,
+        exit_off: exit_off_is,
+    } in cases
+    {
+        let trigger_kind = trigger_kind_is == ATrigger;
+        let caster = caster_is == WithCreator;
+        let inactive = inactive_is == Inactive;
+        let exit_off = exit_off_is == ExitSwitchedOff;
         let (mut w, area, c, trigger, aoe) = affecting(Vec3::ZERO);
-        let k = w.add(ObjectType::Creature, "k", "k", area, Vec3::new(30.0, 0.0, 0.0));
+        let k = w.add(ObjectType::Creature, "k", "k", area, xyz(30.0, 0.0, 0.0));
         if caster {
             let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
             a.creator = k;
@@ -295,7 +335,7 @@ fn a_regions_event_carries_the_creature_and_the_regions_creator() {
         if !exit_off {
             want.push((region, EXIT, creator, c, vec![ability], vec![region]));
         }
-        let got: Vec<_> = queued(&mut w)
+        let got: Vec<_> = queued_events(&mut w)
             .into_iter()
             .map(|(to, e)| (to, e.kind, e.creator, e.target, e.ints, e.objects))
             .collect();
@@ -321,59 +361,83 @@ enum Act {
 #[test]
 fn a_creatures_life_and_place_diff_its_regions_inside_the_call() {
     use Act::{Active, Health, Position};
-    /// A step: (case, the act, in the trigger after, the trigger's events).
-    struct Step(&'static str, Act, bool, &'static [i32]);
-    // (the creature's x, active at first, listed in the trigger at first, the steps)
-    let runs: [(f32, bool, bool, &[Step]); 3] = [
-        (
-            5.0,
-            true,
-            false,
-            &[
-                Step("away from none: nothing", Position(6.0), false, &[]),
-                Step("onto the trigger: ENTER", Position(0.5), true, &[ENTER]),
-                Step("off it: EXIT", Position(5.0), false, &[EXIT]),
-            ],
-        ),
-        (
-            5.0,
-            true,
-            true,
-            &[
-                Step(
-                    "to its own place: no diff, the stale set kept",
-                    Position(5.0),
-                    true,
-                    &[],
-                ),
-                Step("elsewhere: the stale set emptied", Position(6.0), false, &[EXIT]),
-            ],
-        ),
-        (
-            0.5,
-            false,
-            false,
-            &[
-                Step("made active where it stands: ENTER", Active(1), true, &[ENTER]),
-                Step("health to 0, dead: EXIT", Health(0.0), false, &[EXIT]),
-                Step("revived: ENTER", Health(5.0), true, &[ENTER]),
-                Step("made inactive: EXIT", Active(0), false, &[EXIT]),
-            ],
-        ),
+    /// Whether the creature is in the trigger after a step.
+    #[derive(Clone, Copy, PartialEq)]
+    enum After {
+        InTrigger,
+        OutOfTrigger,
+    }
+    use After::*;
+    /// A step: its case, the act, the creature in the trigger after it or not, and the trigger's events.
+    struct Step {
+        case: &'static str,
+        act: Act,
+        after: After,
+        events: &'static [i32],
+    }
+    const fn step(case: &'static str, act: Act, after: After, events: &'static [i32]) -> Step {
+        Step {
+            case,
+            act,
+            after,
+            events,
+        }
+    }
+    /// The creature's activity at the start of a run.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Start {
+        ActiveAtFirst,
+        InactiveAtFirst,
+    }
+    /// Whether the trigger lists the creature at the start, with nothing raised for it.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Listed {
+        ListedStale,
+        NotListed,
+    }
+    use {Listed::*, Start::*};
+    const WALK: &[Step] = &[
+        step("away from none: nothing", Position(6.0), OutOfTrigger, &[]),
+        step("onto the trigger: ENTER", Position(0.5), InTrigger, &[ENTER]),
+        step("off it: EXIT", Position(5.0), OutOfTrigger, &[EXIT]),
     ];
-    for (x, active, stale, steps) in runs {
+    #[rustfmt::skip]
+    const STALE: &[Step] = &[
+        step("to its own place: no diff, the stale set kept", Position(5.0), InTrigger, &[]),
+        step("elsewhere: the stale set emptied", Position(6.0), OutOfTrigger, &[EXIT]),
+    ];
+    const LIFE: &[Step] = &[
+        step("made active where it stands: ENTER", Active(1), InTrigger, &[ENTER]),
+        step("health to 0, dead: EXIT", Health(0.0), OutOfTrigger, &[EXIT]),
+        step("revived: ENTER", Health(5.0), InTrigger, &[ENTER]),
+        step("made inactive: EXIT", Active(0), OutOfTrigger, &[EXIT]),
+    ];
+    // (the creature's x, its activity at first, the trigger's list at first, the steps)
+    let runs = [
+        (5.0, ActiveAtFirst, NotListed, WALK),
+        (5.0, ActiveAtFirst, ListedStale, STALE),
+        (0.5, InactiveAtFirst, NotListed, LIFE),
+    ];
+    for (x, start, listed, steps) in runs {
+        let (active, stale) = (start == ActiveAtFirst, listed == ListedStale);
         let (mut w, area) = crate::test_support::world();
         let trigger = square_trigger(&mut w, area);
-        let c = crate::test_support::creature(&mut w, area, 0, Vec3::new(x, 0.0, 0.0));
+        let c = crate::test_support::creature(&mut w, area, 0, xyz(x, 0.0, 0.0));
         crate::test_support::set_health(&mut w, c, 10.0);
         w.get_mut(c).unwrap().active = active;
         if stale {
             list_on(&mut w, c, trigger);
         }
-        for Step(case, act, inside, events) in steps {
-            act_on(&mut w, c, *act);
+        for &Step {
+            case,
+            act,
+            after,
+            events,
+        } in steps
+        {
+            act_on(&mut w, c, act);
             let is_in = crate::test_support::call(&mut w, c, IS_IN_TRIGGER, &[O(c), O(trigger)]) == [I(1)];
-            assert_eq!(is_in, *inside, "{case}");
+            assert_eq!(is_in, after == InTrigger, "{case}");
             let got: Vec<i32> = crate::test_support::events(&mut w)
                 .into_iter()
                 .filter(|e| e.0 == trigger)
@@ -385,7 +449,7 @@ fn a_creatures_life_and_place_diff_its_regions_inside_the_call() {
     // A creature in no area: nothing raised, no set kept.
     let (mut w, area) = crate::test_support::world();
     let trigger = square_trigger(&mut w, area);
-    let c = crate::test_support::creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
+    let c = crate::test_support::creature(&mut w, area, 0, xyz(0.5, 0.0, 0.0));
     w.put_in_area(c, OBJECT_INVALID);
     act_on(&mut w, c, Position(0.4));
     assert!(crate::test_support::events(&mut w).iter().all(|e| e.0 != trigger) && regions(&w, c).is_empty());
@@ -397,13 +461,28 @@ fn a_creatures_life_and_place_diff_its_regions_inside_the_call() {
     apply(&mut w, area, &mut e);
     let aoe = e.script.objects[0];
     crossings(&mut w);
-    for (case, x, dead, inside, events) in [
-        ("into it: ENTER", 1.0, false, true, vec![(aoe, ENTER)]),
-        ("out of it: EXIT", 10.0, false, false, vec![(aoe, EXIT)]),
-        ("dead, into it: in none", 1.0, true, false, Vec::new()),
-    ] {
+    /// The walker's life, and whether it ends listed.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Walker {
+        Alive,
+        Dead,
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Ends {
+        ListedIn,
+        Unlisted,
+    }
+    use {Ends::*, Walker::*};
+    // (case, the walker's x, its life, listed after, the events told)
+    let walks = [
+        ("into it: ENTER", 1.0, Alive, ListedIn, vec![(aoe, ENTER)]),
+        ("out of it: EXIT", 10.0, Alive, Unlisted, vec![(aoe, EXIT)]),
+        ("dead, into it: in none", 1.0, Dead, Unlisted, Vec::new()),
+    ];
+    for (case, x, life, ends, events) in walks {
+        let (dead, inside) = (life == Dead, ends == ListedIn);
         w.set_dead_for_test(walker, dead);
-        let was = std::mem::replace(&mut w.get_mut(walker).unwrap().position, Vec3::new(x, 0.0, 0.0));
+        let was = std::mem::replace(&mut w.get_mut(walker).unwrap().position, xyz(x, 0.0, 0.0));
         position_set(&mut w, walker, was);
         assert_eq!(listed(&w, walker, aoe), inside, "{case}");
         assert_eq!(told(&mut w), events, "{case}");
@@ -436,14 +515,14 @@ fn act_on(w: &mut World, c: u32, act: Act) {
     }
 }
 
-/// After a creature walks into or out of a region, the region's script shall at the next update run its ENTER or EXIT,
-/// and IsInAOE and GetCreaturesInAOE shall answer the area effect's list. [UpdateTriggerSet 0x006AE100;
-/// GetCreaturesInAOE 0x00672CC0, 0x007E5E60; IsInAOE 0x006AE2B0]
+/// Open item 9: after a creature walks into or out of a region, the creature shall at the next update raise its ENTER
+/// or EXIT on the region's script, IsInAOE and GetCreaturesInAOE answering the area effect's list. [UpdateTriggerSet
+/// 0x006AE100; GetCreaturesInAOE 0x00672CC0, 0x007E5E60; IsInAOE 0x006AE2B0]
 #[test]
 fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     // The Dwarf Noble's floor plate (bdn200ip_floor_pad: EffectAreaOfEffect(10) on itself): made on the plate.
     let (mut w, area) = scan_world();
-    let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
+    let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
     w.get_mut(plate).unwrap().state.insert("health", 1);
     let c = creature_at(&mut w, area, 0.0);
     assert!(
@@ -462,7 +541,7 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     let a = record(&w, aoe);
     assert_eq!(
         (o.area, o.position, o.tag.as_str()),
-        (area, Vec3::new(10.0, 10.0, 0.0), "AOE_PRESSURE_PLATE_SQR_DWF")
+        (area, xyz(10.0, 10.0, 0.0), "AOE_PRESSURE_PLATE_SQR_DWF")
     );
     assert_eq!(
         (a.shape, a.width, a.length, a.creator, a.owner, a.stationary),
@@ -472,33 +551,27 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     assert_eq!(members(&mut w), [Value::array(OBJECTS, Vec::new())]);
     assert_eq!(
         frame(&mut w, 16),
-        printed(HEARTBEAT, plate, aoe, 0, aoe, false),
+        printed(HEARTBEAT, plate, aoe, 0, aoe, WhileUnlisted),
         "the first update's heartbeat"
     );
+    /// Whether IsInAOE answers the walker listed after the step.
+    #[derive(Clone, Copy, PartialEq)]
+    enum After {
+        OnThePlate,
+        OffThePlate,
+    }
+    use After::*;
     // (case, where it walks, what the plate's script ran, listed after)
     let v = Vec3::new;
+    #[rustfmt::skip]
     let steps = [
-        (
-            "onto the plate: ENTER",
-            v(10.5, 10.6, 0.1),
-            printed(ENTER, plate, c, 0, aoe, true),
-            true,
-        ),
-        ("standing on it: nothing", v(10.5, 10.6, 0.1), Vec::new(), true),
-        (
-            "past its edge, within its radius: EXIT",
-            v(10.8, 10.0, 0.0),
-            printed(EXIT, plate, c, 0, aoe, false),
-            false,
-        ),
-        (
-            "back on: ENTER",
-            v(9.5, 9.5, 0.0),
-            printed(ENTER, plate, c, 0, aoe, true),
-            true,
-        ),
+        ("onto the plate: ENTER", v(10.5, 10.6, 0.1), printed(ENTER, plate, c, 0, aoe, WhileListed), OnThePlate),
+        ("standing on it: nothing", v(10.5, 10.6, 0.1), Vec::new(), OnThePlate),
+        ("off its edge: EXIT", v(10.8, 10.0, 0.0), printed(EXIT, plate, c, 0, aoe, WhileUnlisted), OffThePlate),
+        ("back on: ENTER", v(9.5, 9.5, 0.0), printed(ENTER, plate, c, 0, aoe, WhileListed), OnThePlate),
     ];
-    for (case, at, ran, inside) in steps {
+    for (case, at, ran, after) in steps {
+        let inside = after == OnThePlate;
         w.get_mut(c).unwrap().position = at;
         assert_eq!(frame(&mut w, 16), ran, "{case}");
         assert_eq!(is_in_aoe(&mut w, c, aoe), inside, "{case}");
@@ -516,11 +589,15 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     };
     assert!(step(&mut w).is_empty());
     for (case, x, ran) in [
-        ("onto the trigger: ENTER", 0.5, printed(ENTER, c, c, 0, trigger, true)),
-        ("off it: EXIT", 2.0, printed(EXIT, c, c, 0, trigger, false)),
-        ("back: ENTER", 0.0, printed(ENTER, c, c, 0, trigger, true)),
+        (
+            "onto the trigger: ENTER",
+            0.5,
+            printed(ENTER, c, c, 0, trigger, WhileListed),
+        ),
+        ("off it: EXIT", 2.0, printed(EXIT, c, c, 0, trigger, WhileUnlisted)),
+        ("back: ENTER", 0.0, printed(ENTER, c, c, 0, trigger, WhileListed)),
     ] {
-        w.get_mut(c).unwrap().position = Vec3::new(x, 0.0, 0.0);
+        w.get_mut(c).unwrap().position = xyz(x, 0.0, 0.0);
         assert_eq!(step(&mut w), ran, "{case}");
     }
     let aoe = sphere_at(&mut w, area, 0.0, 1.0);
@@ -532,13 +609,13 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     w.frozen.remove(&c);
     assert_eq!(
         step(&mut w),
-        printed(ENTER, OBJECT_INVALID, c, 0, aoe, true),
+        printed(ENTER, OBJECT_INVALID, c, 0, aoe, WhileListed),
         "after it"
     );
     // Destroyed where it stands: EXIT to both.
     w.destroy(c);
-    let mut want = printed(EXIT, c, c, 0, trigger, false);
-    want.extend(printed(EXIT, OBJECT_INVALID, c, 0, aoe, false));
+    let mut want = printed(EXIT, c, c, 0, trigger, WhileUnlisted);
+    want.extend(printed(EXIT, OBJECT_INVALID, c, 0, aoe, WhileUnlisted));
     assert_eq!(drain(&mut w), want);
 }
 
@@ -576,26 +653,44 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
         Second,
     }
     // (case, setup, the first area effect's place after, the near one listed)
-    struct Case(&'static str, Setup, Vec3, bool);
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Near {
+        NearListed,
+        NearUnlisted,
+    }
+    use Near::*;
+    struct Case {
+        case: &'static str,
+        setup: Setup,
+        at: Vec3,
+        near_listed: Near,
+    }
+    const fn row(case: &'static str, setup: Setup, at: Vec3, near_listed: Near) -> Case {
+        Case {
+            case,
+            setup,
+            at,
+            near_listed,
+        }
+    }
     let v = Vec3::new;
+    use Setup::Reattached;
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "owned: to the owner's place, entering the near one",
-            Setup::Owned,
-            v(10.0, 0.0, 0.0),
-            true,
-        ),
-        Case("owned by none: left", Setup::Unowned, Vec3::ZERO, false),
-        Case("an owner not moved: nothing", Setup::Still, Vec3::ZERO, false),
-        Case(
-            "the old owner's move leaves it, the new owner's takes it",
-            Setup::Reattached,
-            v(-8.0, 0.0, 0.0),
-            false,
-        ),
-        Case("only the one taken off stays", Setup::Second, Vec3::ZERO, false),
+        row("owned: to the owner's place, entering the near one", Setup::Owned, v(10.0, 0.0, 0.0), NearListed),
+        row("owned by none: left", Setup::Unowned, Vec3::ZERO, NearUnlisted),
+        row("an owner not moved: nothing", Setup::Still, Vec3::ZERO, NearUnlisted),
+        row("the old owner's move leaves it, the new one's takes it", Reattached, v(-8.0, 0.0, 0.0), NearUnlisted),
+        row("only the one taken off stays", Setup::Second, Vec3::ZERO, NearUnlisted),
     ];
-    for Case(case, setup, at, near_listed) in cases {
+    for Case {
+        case,
+        setup,
+        at,
+        near_listed: near_listed_is,
+    } in cases
+    {
+        let near_listed = near_listed_is == NearListed;
         let (mut w, area, owner, near, aoe) = linked(!matches!(setup, Setup::Unowned));
         let waiting = w.waiting();
         let mut second = None;
@@ -632,7 +727,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
         match setup {
             Setup::Owned => assert_eq!(
                 drain(&mut w),
-                printed(ENTER, OBJECT_INVALID, near, 0, aoe, true),
+                printed(ENTER, OBJECT_INVALID, near, 0, aoe, WhileListed),
                 "{case}"
             ),
             Setup::Still => assert_eq!(w.waiting(), waiting, "{case}: no scan, no event"),
@@ -654,21 +749,21 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
             .collect::<Vec<_>>()
     };
     assert_eq!(by_x(&w), [plate, near]);
-    Functions::new(&mut w).set_position(plate, Vec3::new(20.0, 0.0, 0.0), false);
+    Functions::new(&mut w).set_position(plate, xyz(20.0, 0.0, 0.0), false);
     assert_eq!(
         (w.get(plate).unwrap().position, w.get(aoe).unwrap().position),
-        (Vec3::new(20.0, 0.0, 0.0), Vec3::ZERO)
+        (xyz(20.0, 0.0, 0.0), Vec3::ZERO)
     );
     assert!(!listed(&w, near, aoe) && drain(&mut w).is_empty());
     assert_eq!(by_x(&w), [near, plate], "the area's list by x made again");
     // An inactive owner walking carries it all the same (every position change, active or not).
     let (mut w, _, owner, _, aoe) = linked(true);
     w.get_mut(owner).unwrap().active = false;
-    w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+    w.get_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
     crate::game::combat::aoe::creatures_moved(&mut w);
     assert_eq!(
         w.get(aoe).unwrap().position,
-        Vec3::new(10.0, 0.0, 0.0),
+        xyz(10.0, 0.0, 0.0),
         "an inactive owner's walk"
     );
 }
@@ -680,28 +775,61 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
 fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again() {
     // (case, others at x listed first, the owner listed first, the owner moved to x 10, EXIT run at once to, ENTER
     // queued to (the owner as 0))
-    struct Case(
-        &'static str,
-        &'static [f32],
-        bool,
-        bool,
-        &'static [usize],
-        &'static [usize],
-    );
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum OwnerIs {
+        OwnerListed,
+        OwnerUnlisted,
+    }
+    use OwnerIs::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Owner {
+        OwnerMoved,
+        OwnerStill,
+    }
+    use Owner::*;
+    struct Case {
+        case: &'static str,
+        others: &'static [f32],
+        owner_listed: OwnerIs,
+        moved: Owner,
+        exits: &'static [usize],
+        enters: &'static [usize],
+    }
+    const fn row(
+        case: &'static str,
+        others: &'static [f32],
+        owner_listed: OwnerIs,
+        moved: Owner,
+        exits: &'static [usize],
+        enters: &'static [usize],
+    ) -> Case {
+        Case {
+            case,
+            others,
+            owner_listed,
+            moved,
+            exits,
+            enters,
+        }
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("one inside: EXIT at once, then ENTER", &[1.0], true, false, &[1], &[1]),
-        Case("one listed outside: no EXIT at once", &[5.0], true, false, &[], &[]),
-        Case("the owner, listed or not, is told nothing", &[], false, false, &[], &[]),
-        Case(
-            "moved: its move's scan enters the owner and the one beside",
-            &[],
-            true,
-            true,
-            &[],
-            &[0, 1],
-        ),
+        row("one inside: EXIT at once, then ENTER", &[1.0], OwnerListed, OwnerStill, &[1], &[1]),
+        row("one listed outside: no EXIT at once", &[5.0], OwnerListed, OwnerStill, &[], &[]),
+        row("the owner, listed or not, is told nothing", &[], OwnerUnlisted, OwnerStill, &[], &[]),
+        row("moved: its move's scan enters the owner and the one beside", &[], OwnerListed, OwnerMoved, &[], &[0, 1]),
     ];
-    for Case(case, others, owner_listed, moved, exits, enters) in cases {
+    for Case {
+        case,
+        others,
+        owner_listed: owner_listed_is,
+        moved: moved_is,
+        exits,
+        enters,
+    } in cases
+    {
+        let owner_listed = owner_listed_is == OwnerListed;
+        let moved = moved_is == OwnerMoved;
         let (mut w, area) = scan_world();
         let owner = creature_at(&mut w, area, 0.0);
         let aoe = sphere_at(&mut w, area, 0.0, 3.0);
@@ -716,7 +844,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         }
         if moved {
             who.push(creature_at(&mut w, area, 11.0));
-            w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+            w.get_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
         }
         if owner_listed {
             list_on(&mut w, owner, aoe);
@@ -724,7 +852,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         let ran = with_scripts(&mut w, |f| f.carry_attached(owner));
         let want: Vec<String> = exits
             .iter()
-            .flat_map(|&i| printed(EXIT, OBJECT_INVALID, who[i], 0, aoe, false))
+            .flat_map(|&i| printed(EXIT, OBJECT_INVALID, who[i], 0, aoe, WhileUnlisted))
             .collect();
         assert_eq!(ran, want, "{case}");
         let entered: Vec<u32> = crossings(&mut w)
@@ -740,21 +868,21 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
     // change).
     let (mut w, _, owner, near, aoe) = linked(true);
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+    w.get_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
     assert_eq!(
         frame(&mut w, 16),
-        printed(ENTER, OBJECT_INVALID, near, 0, aoe, true),
+        printed(ENTER, OBJECT_INVALID, near, 0, aoe, WhileListed),
         "walked: follows"
     );
     let ran = with_scripts(&mut w, |f| f.carry_attached(owner));
     assert_eq!(
         ran,
-        printed(EXIT, OBJECT_INVALID, near, 0, aoe, false),
+        printed(EXIT, OBJECT_INVALID, near, 0, aoe, WhileUnlisted),
         "placed there: EXIT at once"
     );
     assert_eq!(
         drain(&mut w),
-        printed(ENTER, OBJECT_INVALID, near, 0, aoe, true),
+        printed(ENTER, OBJECT_INVALID, near, 0, aoe, WhileListed),
         "then ENTER again"
     );
     assert!(listed(&w, owner, aoe) && listed(&w, near, aoe));
@@ -770,10 +898,10 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         a.place_corners(Vec3::ZERO, 0.0);
     }
     with_scripts(&mut w, |f| leave_areas_of_effect(f, owner));
-    w.get_mut(near).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
+    w.get_mut(near).unwrap().position = xyz(1.0, 0.0, 0.0);
     crate::game::combat::aoe::creatures_moved(&mut w);
     assert!(!listed(&w, near, aoe), "in no area: enters no one");
-    let at = Vec3::new(5.0, 0.0, 0.0);
+    let at = xyz(5.0, 0.0, 0.0);
     w.get_mut(owner).unwrap().position = at;
     with_scripts(&mut w, |f| f.carry_attached(owner));
     let o = w.get(aoe).unwrap();
@@ -786,11 +914,11 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
     );
     // Placed while inactive or dead, the owner carries nothing; alive and active again, it does.
     let (mut w, _, owner, _, aoe) = linked(true);
-    w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+    w.get_mut(owner).unwrap().position = xyz(10.0, 0.0, 0.0);
     for (case, active, dead, at) in [
         ("inactive: left where it was", false, false, Vec3::ZERO),
         ("dead: left where it was", true, true, Vec3::ZERO),
-        ("active and alive: carried", true, false, Vec3::new(10.0, 0.0, 0.0)),
+        ("active and alive: carried", true, false, xyz(10.0, 0.0, 0.0)),
     ] {
         w.get_mut(owner).unwrap().active = active;
         w.set_dead_for_test(owner, dead);
@@ -800,8 +928,9 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
 }
 
 /// When a script puts a creature in another area, the creature shall immediately take its area effects out of the old
-/// area, running EXIT on each one's script for each creature listed in it and inside. [CCObject::SetLocation 0x00696FB4;
-/// CCCreature::RemoveFromArea 0x006B6E60, CALL EAX at 0x006B6F32; CCAreaOfEffectObject::RemoveFromArea 0x007E5670]
+/// area, running EXIT on each one's script for each creature listed in it and inside. [CCObject::SetLocation
+/// 0x00696FB4; CCCreature::RemoveFromArea 0x006B6E60, CALL EAX at 0x006B6F32; CCAreaOfEffectObject::RemoveFromArea
+/// 0x007E5670]
 #[test]
 fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
     let (mut w, area, owner, _, aoe) = linked(true);
@@ -813,7 +942,7 @@ fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
     assert!(!listed(&w, inside, aoe));
     let exits: Vec<Vec<String>> = ran.chunks(6).map(<[String]>::to_vec).collect();
     assert!(
-        exits.contains(&printed(EXIT, OBJECT_INVALID, inside, 0, aoe, false)),
+        exits.contains(&printed(EXIT, OBJECT_INVALID, inside, 0, aoe, WhileUnlisted)),
         "{ran:?}"
     );
 }
@@ -837,8 +966,8 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     );
 }
 
-/// When a script asks GetCreaturesInAOE, the area effect shall immediately answer its listed creatures in the order they
-/// joined its area, one that left the area and came back last. [GetCreaturesInAOE 0x00672CC0 at 0x00672DF9;
+/// When a script asks GetCreaturesInAOE, the area effect shall immediately answer its listed creatures in the order
+/// they joined its area, one that left the area and came back last. [GetCreaturesInAOE 0x00672CC0 at 0x00672DF9;
 /// GetCreaturesInside 0x007E5E60, the walk at 0x007E5E90; AddToObjectLists 0x00682450 by 0x00682420]
 #[test]
 fn the_creatures_in_an_area_effect_come_in_the_order_they_joined_its_area() {
@@ -854,9 +983,4 @@ fn the_creatures_in_an_area_effect_come_in_the_order_they_joined_its_area() {
     }
     let inside = call(&mut w, first, GET_CREATURES_IN_AOE, &[O(aoe)]);
     assert_eq!(inside, [Value::array(OBJECTS, vec![O(second), O(first)])]);
-}
-
-/// `aoe`'s own record, to change.
-fn record_mut(w: &mut World, aoe: u32) -> &mut AoeData {
-    w.get_mut(aoe).unwrap().aoe.as_mut().unwrap()
 }

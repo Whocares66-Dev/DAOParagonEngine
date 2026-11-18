@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::game::combat::aoe::{owned_areas_of_effect, read_fields, update_area_of_effect};
+use crate::game::combat::contract_support::Listing::*;
 use crate::game::effects::DURATION_TEMPORARY;
 
 /// An area effect made in a new area, tagged "SET_BY_SCRIPT" as its object's load left it, then given `saved`: (world,
@@ -39,13 +40,39 @@ fn a_loaded_area_effect_holds_its_saved_fields() {
         ..AoeData::default()
     };
     // (case, shape saved, radius, width, length saved, radius held)
+    struct Case {
+        case: &'static str,
+        shape: u8,
+        radius: f32,
+        width: f32,
+        length: f32,
+        held: f32,
+    }
+    const fn row(case: &'static str, shape: u8, radius: f32, width: f32, length: f32, held: f32) -> Case {
+        Case {
+            case,
+            shape,
+            radius,
+            width,
+            length,
+            held,
+        }
+    }
     let cases = [
-        ("a rectangle: its radius the half diagonal", b'R', 9.0, 3.0, 4.0, 2.5),
-        ("a sphere: its sizes as saved", b'S', 5.0, 3.0, 4.0, 5.0),
-        ("no shape: its sizes as saved", 0, 7.0, 8.0, 9.0, 7.0),
-        ("another byte: as saved", b'X', 5.0, 3.0, 4.0, 5.0),
+        row("a rectangle: its radius the half diagonal", b'R', 9.0, 3.0, 4.0, 2.5),
+        row("a sphere: its sizes as saved", b'S', 5.0, 3.0, 4.0, 5.0),
+        row("no shape: its sizes as saved", 0, 7.0, 8.0, 9.0, 7.0),
+        row("another byte: as saved", b'X', 5.0, 3.0, 4.0, 5.0),
     ];
-    for (case, shape, radius, width, length, held) in cases {
+    for Case {
+        case,
+        shape,
+        radius,
+        width,
+        length,
+        held,
+    } in cases
+    {
         let (w, id) = loaded(saved(shape, radius, width, length));
         let a = record(&w, id);
         let fields = |a: &AoeData| {
@@ -119,9 +146,9 @@ fn a_loaded_area_effect_is_tagged_with_its_rows_label() {
     assert_eq!(w.by_tag("AOE_PRESSURE_PLATE_SQR_DWF", 0), Some(id));
 }
 
-/// After a load, an area effect with no owner shall at its next update be attached to the holder whose area-of-effect
-/// effect names it, and stay ownerless, unmoved and listing no one where none does. [ApplyAreaOfEffect 0x007A0230 at
-/// 0x007A0360, AttachToObject 0x007E64D0 at 0x007A0370; RestoreState 0x007E6410 at 0x007E641D]
+/// Open item 7: after a load, the area effect with no owner shall at its next update be attached to the holder whose
+/// area-of-effect effect names it, and stay ownerless, unmoved and listing no one where none does. [ApplyAreaOfEffect
+/// 0x007A0230 at 0x007A0360, AttachToObject 0x007E64D0 at 0x007A0370; RestoreState 0x007E6410 at 0x007E641D]
 #[test]
 fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
     for named in [true, false] {
@@ -216,42 +243,68 @@ fn placing(same_area: bool) -> (World, u32, u32, u32, u32) {
 fn a_pending_placing_puts_the_area_effect_at_its_owner() {
     // (case, the area effect in its owner's area already, the owner (0 its own, else that id), place after, area after
     // its owner's, still pending)
-    struct Case(&'static str, bool, u32, Vec3, bool, bool);
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Where {
+        InOwners,
+        Elsewhere,
+    }
+    use Where::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum JoinsOwner {
+        Joins,
+        JoinsNo,
+    }
+    use JoinsOwner::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Placing {
+        Pending,
+        Cleared,
+    }
+    use Placing::*;
+    struct Case {
+        case: &'static str,
+        same: Where,
+        owner_id: u32,
+        at: Vec3,
+        in_owners: JoinsOwner,
+        pending: Placing,
+    }
+    const fn row(
+        case: &'static str,
+        same: Where,
+        owner_id: u32,
+        at: Vec3,
+        in_owners: JoinsOwner,
+        pending: Placing,
+    ) -> Case {
+        Case {
+            case,
+            same,
+            owner_id,
+            at,
+            in_owners,
+            pending,
+        }
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "in another area: joins the owner's at its place",
-            false,
-            0,
-            Vec3::new(4.0, 0.0, 0.0),
-            true,
-            false,
-        ),
-        Case(
-            "in the owner's already: stays, the pending cleared",
-            true,
-            0,
-            Vec3::ZERO,
-            true,
-            false,
-        ),
-        Case(
-            "no owner: stays pending",
-            false,
-            OBJECT_INVALID,
-            Vec3::ZERO,
-            false,
-            true,
-        ),
-        Case(
-            "an owner not there: stays pending",
-            false,
-            0x7777,
-            Vec3::ZERO,
-            false,
-            true,
-        ),
+        row("elsewhere: joins the owner's area at its place", Elsewhere, 0, xyz(4.0, 0.0, 0.0), Joins, Cleared),
+        row("in the owner's already: stays, cleared", InOwners, 0, Vec3::ZERO, Joins, Cleared),
+        row("no owner: stays pending", Elsewhere, OBJECT_INVALID, Vec3::ZERO, JoinsNo, Pending),
+        row("an owner not there: stays pending", Elsewhere, 0x7777, Vec3::ZERO, JoinsNo, Pending),
     ];
-    for Case(case, same, owner_id, at, in_owners, pending) in cases {
+    for Case {
+        case,
+        same: same_is,
+        owner_id,
+        at,
+        in_owners: in_owners_is,
+        pending: pending_is,
+    } in cases
+    {
+        let same = same_is == InOwners;
+        let in_owners = in_owners_is == Joins;
+        let pending = pending_is == Pending;
         let (mut w, area, held, _, aoe) = placing(same);
         if owner_id != 0 {
             record_mut(&mut w, aoe).owner = owner_id;
@@ -282,18 +335,18 @@ fn a_placing_into_another_area_leaves_the_old_and_joins_the_new() {
     let (mut w, area, other, owner, aoe) = placing(false);
     let there = creature_at(&mut w, other, 0.0);
     list_on(&mut w, there, aoe);
-    let later = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(4.0, 0.0, 0.0));
+    let later = w.add(ObjectType::Placeable, "p", "p", area, xyz(4.0, 0.0, 0.0));
     let rect = rectangle_at(&mut w, other, 0.0);
     let a = record_mut(&mut w, rect);
     (a.owner, a.linked, a.heartbeat_pending) = (owner, true, false);
     let mut laid = record(&w, rect).clone();
-    laid.place_corners(Vec3::new(4.0, 0.0, 0.0), w.get(rect).unwrap().facing());
+    laid.place_corners(xyz(4.0, 0.0, 0.0), w.get(rect).unwrap().facing());
     let ran = with_scripts(&mut w, |f| {
         update_area_of_effect(f, aoe, 16.0);
     });
     assert_eq!(
         ran,
-        printed(EXIT, OBJECT_INVALID, there, 0, aoe, false),
+        printed(EXIT, OBJECT_INVALID, there, 0, aoe, WhileUnlisted),
         "EXIT at once to the one left behind"
     );
     assert!(!listed(&w, there, aoe) && listed(&w, owner, aoe));
@@ -313,9 +366,4 @@ fn a_placing_into_another_area_leaves_the_old_and_joins_the_new() {
         "a rectangle's corners laid again"
     );
     assert_eq!(record(&w, aoe).corners, [Vec2::ZERO; 4], "a sphere's none");
-}
-
-/// `aoe`'s own record, to change.
-fn record_mut(w: &mut World, aoe: u32) -> &mut AoeData {
-    w.get_mut(aoe).unwrap().aoe.as_mut().unwrap()
 }

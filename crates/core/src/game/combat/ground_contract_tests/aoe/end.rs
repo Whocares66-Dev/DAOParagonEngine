@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::game::combat::aoe::{leave_areas_of_effect, update_area_of_effect};
+use crate::game::combat::contract_support::Listing::*;
 use crate::game::effects::{DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY};
 use crate::scripting::commands::names::{DESTROY_OBJECT, ENGINE_APPLY_EFFECT_AT_LOCATION};
 
@@ -41,7 +42,7 @@ fn an_area_effects_first_update_runs_its_one_heartbeat() {
     assert_eq!(
         beats,
         [
-            printed(HEARTBEAT, owner, aoe, ABILITY, aoe, false),
+            printed(HEARTBEAT, owner, aoe, ABILITY, aoe, WhileUnlisted),
             Vec::new(),
             Vec::new()
         ]
@@ -53,7 +54,7 @@ fn an_area_effects_first_update_runs_its_one_heartbeat() {
     let aoe = e.script.objects[0];
     assert_eq!(
         frame(&mut w, 16),
-        printed(HEARTBEAT, OBJECT_INVALID, aoe, ABILITY, aoe, false)
+        printed(HEARTBEAT, OBJECT_INVALID, aoe, ABILITY, aoe, WhileUnlisted)
     );
 }
 
@@ -63,31 +64,57 @@ fn an_area_effects_first_update_runs_its_one_heartbeat() {
 #[test]
 fn a_temporary_area_effect_counts_its_time_down_then_asks_its_destroy() {
     // (case, duration type, ms left, ms left after, goes on, destroy asked)
-    struct Case(&'static str, i32, u32, u32, bool, bool);
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Standing {
+        StillOn,
+        UsedUp,
+    }
+    use Standing::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum DestroyAsk {
+        DestroyAsked,
+        NoDestroyAsked,
+    }
+    use DestroyAsk::*;
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        left: u32,
+        after: u32,
+        on: Standing,
+        asked: DestroyAsk,
+    }
+    const fn row(case: &'static str, kind: i32, left: u32, after: u32, on: Standing, asked: DestroyAsk) -> Case {
+        Case {
+            case,
+            kind,
+            left,
+            after,
+            on,
+            asked,
+        }
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "more left than the update's: counted down",
-            DURATION_TEMPORARY,
-            100,
-            70,
-            true,
-            false,
-        ),
-        Case("as many left: used up", DURATION_TEMPORARY, 30, 30, false, true),
-        Case("fewer left: used up", DURATION_TEMPORARY, 10, 10, false, true),
-        Case("instant: not counted", DURATION_INSTANT, 10, 10, true, false),
-        Case("innate: not counted", DURATION_INNATE, 10, 10, true, false),
-        Case("type 0: not counted", 0, 10, 10, true, false),
-        Case(
-            "a new one's permanent: not counted",
-            AoeData::default().duration_type,
-            0,
-            0,
-            true,
-            false,
-        ),
+        row("more left than the update's: counted down", DURATION_TEMPORARY, 100, 70, StillOn, NoDestroyAsked),
+        row("as many left: used up", DURATION_TEMPORARY, 30, 30, UsedUp, DestroyAsked),
+        row("fewer left: used up", DURATION_TEMPORARY, 10, 10, UsedUp, DestroyAsked),
+        row("instant: not counted", DURATION_INSTANT, 10, 10, StillOn, NoDestroyAsked),
+        row("innate: not counted", DURATION_INNATE, 10, 10, StillOn, NoDestroyAsked),
+        row("type 0: not counted", 0, 10, 10, StillOn, NoDestroyAsked),
+        row("a new one's permanent: not counted", AoeData::default().duration_type, 0, 0, StillOn, NoDestroyAsked),
     ];
-    for Case(case, kind, left, after, on, asked) in cases {
+    for Case {
+        case,
+        kind,
+        left,
+        after,
+        on: on_is,
+        asked: asked_is,
+    } in cases
+    {
+        let on = on_is == StillOn;
+        let asked = asked_is == DestroyAsked;
         let (mut w, _, _, aoe) = owned();
         w.now = 5.0;
         let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
@@ -117,11 +144,11 @@ fn a_used_up_area_effect_is_placed_and_beats_before_it_ends() {
     (a.duration_type, a.duration_ms) = (DURATION_TEMPORARY, 0);
     let (on, log) = update(&mut w, aoe, 16.0);
     assert!(!on);
-    assert_eq!(log, printed(HEARTBEAT, owner, aoe, 0, aoe, false));
+    assert_eq!(log, printed(HEARTBEAT, owner, aoe, 0, aoe, WhileUnlisted));
     let o = w.get(aoe).unwrap();
     assert_eq!(
         (o.area, o.position, o.destroy_pending),
-        (area, Vec3::new(4.0, 0.0, 0.0), true)
+        (area, xyz(4.0, 0.0, 0.0), true)
     );
 }
 
@@ -138,9 +165,9 @@ enum Ending {
     HolderDestroyed,
 }
 
-/// When its effect is removed, the area effect shall immediately have no effect id and its destroy asked, so it is gone
-/// at the next update, the effect's object 0 left none. [RemoveAreaOfEffect 0x007A0520: 0x007A056C, 0x007A0580,
-/// 0x007A058F; EndEffect 0x007A0A90; RemoveEffectById 0x007A1740; the holder's bulk removal 0x007A16F0]
+/// Open item 10: when its effect is removed, the area effect shall immediately have no effect id and its destroy asked,
+/// so it is gone at the next update, the effect's object 0 left none. [RemoveAreaOfEffect 0x007A0520: 0x007A056C,
+/// 0x007A0580, 0x007A058F; EndEffect 0x007A0A90; RemoveEffectById 0x007A1740; the holder's bulk removal 0x007A16F0]
 #[test]
 fn an_area_effects_effect_removed_asks_its_destroy() {
     for ending in [
@@ -150,7 +177,7 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
         Ending::HolderDestroyed,
     ] {
         let (mut w, area) = scan_world();
-        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
         w.get_mut(plate).unwrap().state.insert("health", 1);
         apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
         let aoe = the_aoe(&w).expect("an area effect made");
@@ -213,8 +240,8 @@ fn an_effects_removal_naming_no_area_effect_destroys_nothing() {
     assert!(w.get(area).is_some());
 }
 
-/// After an effect kept through a removal of all its holder's effects is applied again, the effects manager shall
-/// immediately make a new area effect, the old one gone at the next update. [RemoveEffectKeep 0x007A1710;
+/// Open item 10: after an effect kept through a removal of all its holder's effects is applied again, the effects
+/// manager shall immediately make a new area effect, the old one gone at the next update. [RemoveEffectKeep 0x007A1710;
 /// RemoveAreaOfEffect 0x007A0520 at 0x007A058F; ApplyAreaOfEffect 0x007A0230 at 0x007A0334]
 #[test]
 fn a_kept_effect_applied_again_makes_a_new_area_effect() {
@@ -253,19 +280,50 @@ enum Destroy {
 /// 0x007E4A7B, 0x007E4A91, 0x007E4AAA; CCObject::EventHandler 0x00698B41]
 #[test]
 fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
-    // (case, the owner's effect still valid after the event, after the next update: there with its destroy pending
-    // or not, or gone)
-    struct Case(Destroy, bool, Option<bool>);
+    // (case, the owner's effect after the event, the area effect after the next update)
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum OwnersEffect {
+        EffectStays,
+        EffectRemoved,
+    }
+    use OwnersEffect::*;
+    /// The area effect after the next update: there with its destroy pending or not, or gone.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Next {
+        Gone,
+        DestroyPending,
+        NoDestroyPending,
+    }
+    use Next::*;
+    struct Case {
+        case: Destroy,
+        valid: OwnersEffect,
+        later: Next,
+    }
+    const fn row(case: Destroy, valid: OwnersEffect, later: Next) -> Case {
+        Case { case, valid, later }
+    }
     let cases = [
-        Case(Destroy::EffectOnOwner, false, None),
-        Case(Destroy::OwnerLacksIt, true, Some(false)),
-        Case(Destroy::OwnerGone, true, None),
-        Case(Destroy::NoEffect, true, None),
-        Case(Destroy::NotDestroyable, true, Some(true)),
+        row(Destroy::EffectOnOwner, EffectRemoved, Gone),
+        row(Destroy::OwnerLacksIt, EffectStays, NoDestroyPending),
+        row(Destroy::OwnerGone, EffectStays, Gone),
+        row(Destroy::NoEffect, EffectStays, Gone),
+        row(Destroy::NotDestroyable, EffectStays, DestroyPending),
     ];
-    for Case(case, valid, later) in cases {
+    for Case {
+        case,
+        valid: valid_is,
+        later: next,
+    } in cases
+    {
+        let valid = valid_is == EffectStays;
+        let later = match next {
+            Gone => None,
+            DestroyPending => Some(true),
+            NoDestroyPending => Some(false),
+        };
         let (mut w, area) = scan_world();
-        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
         w.get_mut(plate).unwrap().state.insert("health", 1);
         apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
         let aoe = the_aoe(&w).unwrap();
@@ -287,11 +345,8 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
         let valid_now = w.get(plate).unwrap().effects.iter().any(|e| !e.invalid);
         assert_eq!(valid_now, valid, "{case:?}: the owner's effect after the event");
         frame(&mut w, 16);
-        assert_eq!(
-            w.get(aoe).map(|o| o.destroy_pending),
-            later,
-            "{case:?}: after the next update"
-        );
+        let pending = w.get(aoe).map(|o| o.destroy_pending);
+        assert_eq!(pending, later, "{case:?}: after the next update");
     }
 }
 
@@ -314,7 +369,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
     for area_id in [AreaId::Found, AreaId::Nothing, AreaId::NoArea] {
         // The plate, a creature standing on it and one listed that has walked off with no diff of its own.
         let (mut w, area) = scan_world();
-        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
         w.get_mut(plate).unwrap().state.insert("health", 1);
         let on = creature_at(&mut w, area, 0.0);
         let off = creature_at(&mut w, area, 0.0);
@@ -322,10 +377,10 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
         let aoe = the_aoe(&w).unwrap();
         frame(&mut w, 16);
         for c in [on, off] {
-            w.get_mut(c).unwrap().position = Vec3::new(10.5, 10.6, 0.1);
+            w.get_mut(c).unwrap().position = xyz(10.5, 10.6, 0.1);
         }
         assert_eq!(frame(&mut w, 16).len(), 12, "{area_id:?}: both entered");
-        w.get_mut(off).unwrap().position = Vec3::new(30.0, 0.0, 0.0);
+        w.get_mut(off).unwrap().position = xyz(30.0, 0.0, 0.0);
         match area_id {
             AreaId::Found => {}
             AreaId::Nothing => w.put_in_area(aoe, 0x7fff_0001),
@@ -334,7 +389,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
         let ran = with_scripts(&mut w, |f| leave_areas_of_effect(f, plate));
         let found = matches!(area_id, AreaId::Found);
         let want = if found {
-            printed(EXIT, plate, on, 0, aoe, false)
+            printed(EXIT, plate, on, 0, aoe, WhileUnlisted)
         } else {
             Vec::new()
         };
@@ -352,9 +407,9 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
     }
     // Its effect run out: the effect goes first, then the destroy's EXIT at once, the area effect gone.
     let (mut w, area) = scan_world();
-    let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
+    let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
     w.get_mut(plate).unwrap().state.insert("health", 1);
-    let c = joined_at(&mut w, ObjectType::Creature, area, Vec3::new(9.5, 9.5, 0.0));
+    let c = joined_at(&mut w, ObjectType::Creature, area, xyz(9.5, 9.5, 0.0));
     apply_on(&mut w, plate, plate, PLATE_ROW, DURATION_TEMPORARY, 30.0);
     let aoe = the_aoe(&w).unwrap();
     frame(&mut w, 16);
@@ -367,13 +422,13 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
         w.get(plate).unwrap().effects.is_empty() && w.get(aoe).is_some(),
         "the effect first"
     );
-    assert_eq!(frame(&mut w, 16), printed(EXIT, plate, c, 0, aoe, false));
+    assert_eq!(frame(&mut w, 16), printed(EXIT, plate, c, 0, aoe, WhileUnlisted));
     assert!(w.get(aoe).is_none() && regions(&w, c).is_empty());
     assert!(frame(&mut w, 16).is_empty());
 }
 
-/// When a script destroys an area effect at a location, the area effect shall at the next update run EXIT at once for
-/// each listed creature inside, the effect off its area first. [DestroyObject; EventHandler 0x007E4A50;
+/// Open item 10: when a script destroys an area effect at a location, the area effect shall at the next update run EXIT
+/// at once for each listed creature inside, the effect off its area first. [DestroyObject; EventHandler 0x007E4A50;
 /// RemoveAreaOfEffect 0x007A0520; AIMaster::UpdateState 0x0064AE30; RemoveFromArea 0x007E5670]
 #[test]
 fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
@@ -426,16 +481,16 @@ fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
     );
     assert_eq!(
         drain(&mut w),
-        printed(ENTER, OBJECT_INVALID, inside, ABILITY, aoe, true)
+        printed(ENTER, OBJECT_INVALID, inside, ABILITY, aoe, WhileListed)
     );
     assert_eq!(
         frame(&mut w, 16),
-        printed(HEARTBEAT, OBJECT_INVALID, aoe, ABILITY, aoe, false)
+        printed(HEARTBEAT, OBJECT_INVALID, aoe, ABILITY, aoe, WhileUnlisted)
     );
     call(&mut w, inside, DESTROY_OBJECT, &[O(aoe), I(0)]);
     assert_eq!(
         frame(&mut w, 16),
-        printed(EXIT, OBJECT_INVALID, inside, ABILITY, aoe, false)
+        printed(EXIT, OBJECT_INVALID, inside, ABILITY, aoe, WhileUnlisted)
     );
     assert!(w.get(aoe).is_none() && w.get(area).unwrap().effects.iter().all(|e| e.invalid));
     assert_eq!(listed_now(&w), [false; 4]);

@@ -17,7 +17,7 @@ fn centres(world: &mut World, c: u32) -> Vec<Vec3> {
 }
 
 /// Ring 0's centre made from where the creature stands, its offset along the facing.
-const OFFSET_CENTRE: Vec3 = Vec3::new(0.0, MOST_OFFSET * OFFSET_SHARE, 0.0);
+const OFFSET_CENTRE: Vec3 = xyz(0.0, MOST_OFFSET * OFFSET_SHARE, 0.0);
 
 /// When a creature's model is built, the creature shall immediately have ring 0 and then one ring per meleering table's
 /// row, each on its node's first entry, else on the position. [CreateMeleeRings 0x006AC2A0: 0x006AC409, 0x006AC42D,
@@ -25,49 +25,56 @@ const OFFSET_CENTRE: Vec3 = Vec3::new(0.0, MOST_OFFSET * OFFSET_SHARE, 0.0);
 #[test]
 fn a_built_creature_has_ring_0_and_a_ring_for_each_meleering_row() {
     /// (case, appearance, where it stands, its crust nodes, the centres of its rings in order)
-    struct Case(&'static str, i32, Vec3, &'static [(i32, Vec3)], &'static [Vec3]);
+    struct Case {
+        case: &'static str,
+        row: i32,
+        at: Vec3,
+        nodes: &'static [(i32, Vec3)],
+        centres: &'static [Vec3],
+    }
+    const fn row(
+        case: &'static str,
+        row: i32,
+        at: Vec3,
+        nodes: &'static [(i32, Vec3)],
+        centres: &'static [Vec3],
+    ) -> Case {
+        Case {
+            case,
+            row,
+            at,
+            nodes,
+            centres,
+        }
+    }
     const ORIGIN: Vec3 = Vec3::ZERO;
-    const HAND_L: Vec3 = Vec3::new(3.0, 0.0, 0.0);
-    const HAND_R: Vec3 = Vec3::new(-3.0, 0.0, 0.0);
-    const ASIDE: Vec3 = Vec3::new(3.0, 4.0, 0.5);
-    const OFF_ASIDE: Vec3 = Vec3::new(3.0, 4.0 + MOST_OFFSET * OFFSET_SHARE, 0.5);
-    const FIRST_L: Vec3 = Vec3::new(5.0, 0.0, 1.0);
+    const HAND_L: Vec3 = xyz(3.0, 0.0, 0.0);
+    const HAND_R: Vec3 = xyz(-3.0, 0.0, 0.0);
+    const ASIDE: Vec3 = xyz(3.0, 4.0, 0.5);
+    const OFF_ASIDE: Vec3 = xyz(3.0, 4.0 + MOST_OFFSET * OFFSET_SHARE, 0.5);
+    const FIRST_L: Vec3 = xyz(5.0, 0.0, 1.0);
+    const FIRST_R: Vec3 = xyz(-5.0, 0.0, 1.0);
+    const UP_30: Vec3 = xyz(0.0, 30.0, 0.0);
+    const ELSEWHERE: Vec3 = xyz(9.0, 9.0, 9.0);
+    const DRAGON_NODES: &[(i32, Vec3)] = &[(LEFT, HAND_L), (RIGHT, HAND_R), (NEVER, UP_30)];
+    const DRAGON_RINGS: &[Vec3] = &[OFFSET_CENTRE, HAND_L, HAND_R];
+    const TWICE_NAMED: &[(i32, Vec3)] = &[(RIGHT, FIRST_R), (LEFT, FIRST_L), (LEFT, ELSEWHERE)];
+    #[rustfmt::skip]
     const CASES: &[Case] = &[
-        Case(
-            "a human: ring 0 alone, on its position",
-            HUMAN,
-            Vec3::new(1.0, 2.0, 3.0),
-            &[],
-            &[Vec3::new(1.0, 2.0, 3.0)],
-        ),
-        Case(
-            "a dragon: 125's ring, 126's, and 127 without the row ends them",
-            HANDS,
-            ORIGIN,
-            &[(LEFT, HAND_L), (RIGHT, HAND_R), (NEVER, Vec3::new(0.0, 30.0, 0.0))],
-            &[OFFSET_CENTRE, HAND_L, HAND_R],
-        ),
-        Case(
-            "rings whose nodes it lacks are on its position",
-            HANDS,
-            ASIDE,
-            &[],
-            &[OFF_ASIDE, ASIDE, ASIDE],
-        ),
-        Case(
-            "a ring on its node's first entry",
-            HANDS,
-            ORIGIN,
-            &[
-                (RIGHT, Vec3::new(-5.0, 0.0, 1.0)),
-                (LEFT, FIRST_L),
-                (LEFT, Vec3::new(9.0, 9.0, 9.0)),
-            ],
-            &[OFFSET_CENTRE, FIRST_L, Vec3::new(-5.0, 0.0, 1.0)],
-        ),
-        Case("two rings", TWO, ORIGIN, &[(LEFT, HAND_L)], &[ORIGIN, HAND_L]),
+        row("a human: ring 0 alone, on its position", HUMAN, xyz(1.0, 2.0, 3.0), &[], &[xyz(1.0, 2.0, 3.0)]),
+        row("a dragon: 125, 126, and 127 lacking the row ends them", HANDS, ORIGIN, DRAGON_NODES, DRAGON_RINGS),
+        row("rings whose nodes it lacks are on its position", HANDS, ASIDE, &[], &[OFF_ASIDE, ASIDE, ASIDE]),
+        row("a ring on its node's first entry", HANDS, ORIGIN, TWICE_NAMED, &[OFFSET_CENTRE, FIRST_L, FIRST_R]),
+        row("two rings", TWO, ORIGIN, &[(LEFT, HAND_L)], &[ORIGIN, HAND_L]),
     ];
-    for &Case(case, row, at, nodes, want) in CASES {
+    for &Case {
+        case,
+        row,
+        at,
+        nodes,
+        centres: want,
+    } in CASES
+    {
         let mut world = World::default();
         let c = with_nodes(&mut world, row, at, nodes);
         let got = centres(&mut world, c);
@@ -84,41 +91,35 @@ fn a_built_creature_has_ring_0_and_a_ring_for_each_meleering_row() {
 #[test]
 fn each_ring_is_its_space_and_1_3_m_wide() {
     /// (case, appearance, the ring's node and where it is asked from, its space)
-    type Case = (&'static str, i32, Option<i32>, f32);
-    const AT: Vec3 = Vec3::new(50.0, 0.0, 0.0);
-    let cases: [Case; 8] = [
-        ("a human's ring 0", HUMAN, None, HUMAN_SPACE),
-        ("a wide creature's ring 0", WIDE, None, WIDE_SPACE),
-        ("a broodmother's ring 0", BROOD, None, BROOD_SPACE),
-        (
-            "a meleering ring takes its row's Radius",
-            HANDS,
-            Some(LEFT),
-            LEFT_RADIUS,
-        ),
-        (
-            "the next meleering ring takes its own",
-            HANDS,
-            Some(RIGHT),
-            RIGHT_RADIUS,
-        ),
-        (
-            "a row lacking Radius keeps ring 0's space",
-            SPARSE,
-            Some(LEFT),
-            HALF_SPACE,
-        ),
-        ("the next row's own Radius", SPARSE, Some(RIGHT), SPARSE_RADIUS),
-        ("a ring wider than its creature's", EDGE, Some(LEFT), EDGE_RADIUS),
+    struct Case {
+        case: &'static str,
+        row: i32,
+        node: Option<i32>,
+        space: f32,
+    }
+    const fn row(case: &'static str, row: i32, node: Option<i32>, space: f32) -> Case {
+        Case { case, row, node, space }
+    }
+    const AT: Vec3 = xyz(50.0, 0.0, 0.0);
+    #[rustfmt::skip]
+    let cases = [
+        row("a human's ring 0", HUMAN, None, HUMAN_SPACE),
+        row("a wide creature's ring 0", WIDE, None, WIDE_SPACE),
+        row("a broodmother's ring 0", BROOD, None, BROOD_SPACE),
+        row("a meleering ring takes its row's Radius", HANDS, Some(LEFT), LEFT_RADIUS),
+        row("the next meleering ring takes its own", HANDS, Some(RIGHT), RIGHT_RADIUS),
+        row("a row lacking Radius keeps ring 0's space", SPARSE, Some(LEFT), HALF_SPACE),
+        row("the next row's own Radius", SPARSE, Some(RIGHT), SPARSE_RADIUS),
+        row("a ring wider than its creature's", EDGE, Some(LEFT), EDGE_RADIUS),
     ];
-    for (case, row, node, space) in cases {
+    for Case { case, row, node, space } in cases {
         let mut world = World::default();
         let nodes: Vec<(i32, Vec3)> = node.map(|n| (n, AT)).into_iter().collect();
         let c = with_nodes(&mut world, row, Vec3::ZERO, &nodes);
         let from = if node.is_some() { AT } else { Vec3::ZERO };
         let (got_centre, got) = nearest(&mut world, c, from).expect(case);
         assert!(near(got_centre, from), "{case}: the ring asked, {got_centre:?}");
-        assert!((got - radius(space)).abs() < CLOSE, "{case}: {got}");
+        assert!((got - radius(space)).abs() < RING_CLOSE, "{case}: {got}");
     }
 }
 
@@ -128,35 +129,37 @@ fn each_ring_is_its_space_and_1_3_m_wide() {
 #[test]
 fn ring_0_is_centred_off_the_position_by_its_offset_along_the_orientation() {
     /// (case, appearance, orientation vector, ring 0's centre for a creature at the origin)
-    type Case = (&'static str, i32, Vec3, Vec3);
-    let cases: [Case; 5] = [
-        ("no offset: the position", HUMAN, Vec3::Y, Vec3::ZERO),
-        (
-            "the offset's share along the facing",
-            OFFSET_ROW,
-            Vec3::Y,
-            Vec3::new(0.0, OFFSET * OFFSET_SHARE, 0.0),
-        ),
-        (
-            "an offset past the limit forward is held to it",
-            FAR_FORWARD,
-            Vec3::Y,
-            OFFSET_CENTRE,
-        ),
-        (
-            "and backward",
-            FAR_BACK,
-            Vec3::Y,
-            Vec3::new(0.0, -MOST_OFFSET * OFFSET_SHARE, 0.0),
-        ),
-        (
-            "a tilted orientation longer than a unit, as stored",
-            OFFSET_ROW,
-            Vec3::new(0.0, 2.0, 1.0),
-            Vec3::new(0.0, 2.0 * OFFSET * OFFSET_SHARE, OFFSET * OFFSET_SHARE),
-        ),
+    struct Case {
+        case: &'static str,
+        row: i32,
+        orientation: Vec3,
+        centre: Vec3,
+    }
+    const fn row(case: &'static str, row: i32, orientation: Vec3, centre: Vec3) -> Case {
+        Case {
+            case,
+            row,
+            orientation,
+            centre,
+        }
+    }
+    const SHARE: f32 = OFFSET * OFFSET_SHARE;
+    const TILTED: Vec3 = xyz(0.0, 2.0 * SHARE, SHARE);
+    #[rustfmt::skip]
+    let cases = [
+        row("no offset: the position", HUMAN, Vec3::Y, Vec3::ZERO),
+        row("the offset's share along the facing", OFFSET_ROW, Vec3::Y, xyz(0.0, OFFSET * OFFSET_SHARE, 0.0)),
+        row("an offset past the limit forward is held to it", FAR_FORWARD, Vec3::Y, OFFSET_CENTRE),
+        row("and backward", FAR_BACK, Vec3::Y, xyz(0.0, -MOST_OFFSET * OFFSET_SHARE, 0.0)),
+        row("a tilted orientation longer than a unit, as stored", OFFSET_ROW, xyz(0.0, 2.0, 1.0), TILTED),
     ];
-    for (case, row, orientation, want) in cases {
+    for Case {
+        case,
+        row,
+        orientation,
+        centre: want,
+    } in cases
+    {
         let mut world = World::default();
         let c = creature(&mut world, row, Vec3::ZERO);
         world.get_mut(c).unwrap().orientation = orientation;
@@ -165,8 +168,8 @@ fn ring_0_is_centred_off_the_position_by_its_offset_along_the_orientation() {
     }
 }
 
-/// After a ring's centre is made, the ring shall keep it until the centre is made again by the client pass's centre
-/// update, by the owner's refresh while it is not shown, or by a build. [UpdateMeleeRingCentre 0x006A3060 at
+/// After a ring's centre is made, the melee ring shall keep it until the centre is made again by the client pass's
+/// centre update, by the owner's refresh while it is not shown, or by a build. [UpdateMeleeRingCentre 0x006A3060 at
 /// 0x006A313E, from AIUpdate 0x006BD4D0 at 0x006BD5F4; RefreshMeleeRing 0x006AC510 at 0x006AC51F, 0x006AC54C]
 #[test]
 fn a_rings_centre_stays_until_it_is_made_again() {
@@ -177,20 +180,23 @@ fn a_rings_centre_stays_until_it_is_made_again() {
         RefreshShown,
         RefreshHidden,
     }
-    /// (case, what runs after the creature moved, turned and its node moved, whether the centres are made again)
-    type Case = (&'static str, Remake, bool);
-    let cases: [Case; 4] = [
-        ("nothing run: the old centres", Remake::Nothing, false),
-        ("the client pass's centre update", Remake::ClientPass, true),
-        ("the refresh of a creature shown", Remake::RefreshShown, false),
-        ("the refresh of a creature not shown", Remake::RefreshHidden, true),
+    /// The centres the ring answers after the run.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Centres {
+        Old,
+        MadeAgain,
+    }
+    use Centres::*;
+    // (case, what runs after the creature moved, turned and its node moved, the centres after)
+    let cases = [
+        ("nothing run: the old centres", Remake::Nothing, Old),
+        ("the client pass's centre update", Remake::ClientPass, MadeAgain),
+        ("the refresh of a creature shown", Remake::RefreshShown, Old),
+        ("the refresh of a creature not shown", Remake::RefreshHidden, MadeAgain),
     ];
-    let (old_node, new_node, new_at) = (
-        Vec3::new(5.0, 0.0, 0.0),
-        Vec3::new(7.0, 0.0, 0.0),
-        Vec3::new(10.0, 0.0, 0.0),
-    );
-    for (case, remake, again) in cases {
+    let (old_node, new_node, new_at) = (xyz(5.0, 0.0, 0.0), xyz(7.0, 0.0, 0.0), xyz(10.0, 0.0, 0.0));
+    for (case, remake, centres_after) in cases {
+        let again = centres_after == MadeAgain;
         let mut world = World::default();
         let c = with_nodes(&mut world, HANDS, Vec3::ZERO, &[(LEFT, old_node)]);
         let _ = centres(&mut world, c);
@@ -217,14 +223,14 @@ fn a_rings_centre_stays_until_it_is_made_again() {
     }
 }
 
-/// When a creature's model is built for a new appearance or loaded, its rings shall immediately hold no claim and no
-/// body and be those of its appearance now. [CreateMeleeRings 0x006AC2A0 at 0x006AC2B4, from BuildModel 0x006BDC70 at
-/// 0x006BE1E6 and OnModelLoaded 0x006C04C0 at 0x006C058E]
+/// When a creature's model is built for a new appearance or loaded, the creature shall immediately hold no claim and no
+/// body on its rings, and have the rings of its appearance now. [CreateMeleeRings 0x006AC2A0 at 0x006AC2B4, from
+/// BuildModel 0x006BDC70 at 0x006BE1E6 and OnModelLoaded 0x006C04C0 at 0x006C058E]
 #[test]
 fn a_model_built_for_a_new_appearance_or_loaded_drops_every_claim_and_body() {
     let mut world = World::default();
     let target = creature(&mut world, ALWAYS, Vec3::ZERO);
-    let attacker = creature(&mut world, HUMAN, Vec3::new(0.0, 3.0, 0.0));
+    let attacker = creature(&mut world, HUMAN, xyz(0.0, 3.0, 0.0));
     let body = creature(
         &mut world,
         NARROW,
@@ -254,7 +260,7 @@ fn a_model_built_for_a_new_appearance_or_loaded_drops_every_claim_and_body() {
     assert!(bodies_on(&world, target, 0, 20).is_empty(), "nor any body");
     let (_, wide) = nearest(&mut world, target, Vec3::ZERO).unwrap();
     assert!(
-        (wide - radius(WIDE_SPACE)).abs() < CLOSE,
+        (wide - radius(WIDE_SPACE)).abs() < RING_CLOSE,
         "the new appearance's ring: {wide}"
     );
     world.get_mut(target).unwrap().appearance = ALWAYS;

@@ -10,29 +10,54 @@ use crate::scripting::commands::names::{GET_AOE_FLAGS, SET_AOE_FLAGS};
 #[test]
 fn an_applied_area_effect_stands_where_its_holder_says() {
     // (case, holder an area (else a creature at (4, 5, 0) facing 30), place, facing, stationary)
-    struct Case(&'static str, bool, Vec3, f32, bool);
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Holder {
+        AtAnArea,
+        OnAnObject,
+    }
+    use Holder::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Carry {
+        Stationary,
+        CarriedByOwner,
+    }
+    use Carry::*;
+    struct Case {
+        case: &'static str,
+        at_area: Holder,
+        place: Vec3,
+        facing: f32,
+        stationary: Carry,
+    }
+    const fn row(case: &'static str, at_area: Holder, place: Vec3, facing: f32, stationary: Carry) -> Case {
+        Case {
+            case,
+            at_area,
+            place,
+            facing,
+            stationary,
+        }
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "at an area: the effect's place and facing",
-            true,
-            Vec3::new(2.0, 3.0, 0.0),
-            45.0,
-            true,
-        ),
-        Case(
-            "on an object: its own place and facing",
-            false,
-            Vec3::new(4.0, 5.0, 0.0),
-            30.0,
-            false,
-        ),
+        row("at an area: the effect's place and facing", AtAnArea, xyz(2.0, 3.0, 0.0), 45.0, Stationary),
+        row("on an object: its own place and facing", OnAnObject, xyz(4.0, 5.0, 0.0), 30.0, CarriedByOwner),
     ];
-    for Case(case, at_area, place, facing, stationary) in cases {
+    for Case {
+        case,
+        at_area: at_area_is,
+        place,
+        facing,
+        stationary: stationary_is,
+    } in cases
+    {
+        let at_area = at_area_is == AtAnArea;
+        let stationary = stationary_is == Stationary;
         let (mut w, area) = scan_world();
-        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(4.0, 5.0, 0.0));
+        let c = w.add(ObjectType::Creature, "c", "c", area, xyz(4.0, 5.0, 0.0));
         w.get_mut(c).unwrap().set_facing(30.0);
         let mut e = aoe_effect(SPHERE_ROW);
-        e.script.vectors = vec![Vec3::new(2.0, 3.0, 0.0), Vec3::new(45.0, 0.0, 0.0)];
+        e.script.vectors = vec![xyz(2.0, 3.0, 0.0), xyz(45.0, 0.0, 0.0)];
         let holder = if at_area { area } else { c };
         assert_eq!(apply(&mut w, holder, &mut e), AreaOfEffectApplied::Made, "{case}");
         let o = w.get(e.script.objects[0]).unwrap();
@@ -49,31 +74,57 @@ fn an_applied_area_effect_stands_where_its_holder_says() {
 #[test]
 fn a_holder_in_no_area_makes_no_area_effect() {
     // (case, holder there, notify, answer, refused)
-    struct Case(&'static str, bool, Notify, AreaOfEffectApplied, bool);
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum HolderIs {
+        HolderThere,
+        NoHolderThere,
+    }
+    use HolderIs::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum EffectIs {
+        EffectRefused,
+        EffectKept,
+    }
+    use EffectIs::*;
+    struct Case {
+        case: &'static str,
+        there: HolderIs,
+        notify: Notify,
+        answer: AreaOfEffectApplied,
+        refused: EffectIs,
+    }
+    const fn row(
+        case: &'static str,
+        there: HolderIs,
+        notify: Notify,
+        answer: AreaOfEffectApplied,
+        refused: EffectIs,
+    ) -> Case {
+        Case {
+            case,
+            there,
+            notify,
+            answer,
+            refused,
+        }
+    }
+    use AreaOfEffectApplied::{NoArea, NoHolder};
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "no area, told: refused",
-            true,
-            Notify::Told,
-            AreaOfEffectApplied::NoArea(Notify::Told),
-            true,
-        ),
-        Case(
-            "no area, quiet: stands",
-            true,
-            Notify::Quiet,
-            AreaOfEffectApplied::NoArea(Notify::Quiet),
-            false,
-        ),
-        Case(
-            "no holder: refused",
-            false,
-            Notify::Told,
-            AreaOfEffectApplied::NoHolder,
-            true,
-        ),
+        row("no area, told: refused", HolderThere, Notify::Told, NoArea(Notify::Told), EffectRefused),
+        row("no area, quiet: stands", HolderThere, Notify::Quiet, NoArea(Notify::Quiet), EffectKept),
+        row("no holder: refused", NoHolderThere, Notify::Told, NoHolder, EffectRefused),
     ];
-    for Case(case, there, notify, answer, refused) in cases {
+    for Case {
+        case,
+        there: there_is,
+        notify,
+        answer,
+        refused: refused_is,
+    } in cases
+    {
+        let there = there_is == HolderThere;
+        let refused = refused_is == EffectRefused;
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
@@ -148,22 +199,41 @@ fn an_area_effect_is_shaped_and_tagged_by_its_row() {
         ..Tables::NONE
     };
     // (case, row, shape, radius, width, length)
-    struct Case(&'static str, i32, u8, f32, f32, f32);
+    struct Case {
+        case: &'static str,
+        row: i32,
+        shape: u8,
+        radius: f32,
+        width: f32,
+        length: f32,
+    }
+    const fn row(case: &'static str, row: i32, shape: u8, radius: f32, width: f32, length: f32) -> Case {
+        Case {
+            case,
+            row,
+            shape,
+            radius,
+            width,
+            length,
+        }
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("R: a rectangle, its radius the half diagonal", 2, b'R', 2.5, 3.0, 4.0),
-        Case(
-            "C: a sphere of the row's radius, no width or length",
-            3,
-            b'S',
-            2.0,
-            0.0,
-            0.0,
-        ),
-        Case("another shape: none, no size", 4, 0, 0.0, 0.0, 0.0),
-        Case("a lower-case c is no shape", 5, 0, 0.0, 0.0, 0.0),
-        Case("a lower-case r is no shape", 6, 0, 0.0, 0.0, 0.0),
+        row("R: a rectangle, its radius the half diagonal", 2, b'R', 2.5, 3.0, 4.0),
+        row("C: a sphere of the row's radius, no width or length", 3, b'S', 2.0, 0.0, 0.0),
+        row("another shape: none, no size", 4, 0, 0.0, 0.0, 0.0),
+        row("a lower-case c is no shape", 5, 0, 0.0, 0.0, 0.0),
+        row("a lower-case r is no shape", 6, 0, 0.0, 0.0, 0.0),
     ];
-    for Case(case, row, shape, radius, width, length) in cases {
+    for Case {
+        case,
+        row,
+        shape,
+        radius,
+        width,
+        length,
+    } in cases
+    {
         let (mut w, area) = scan_world();
         let older = w.add(ObjectType::Placeable, &format!("ROW_{row}"), "p", area, Vec3::ZERO);
         let mut e = aoe_effect(row);
@@ -197,14 +267,36 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
     let (mut w, area) = scan_world();
     let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     // (case, the effect's creator, the creator held, string 0, the script held)
-    struct Case(&'static str, u32, u32, &'static str, &'static str);
+    struct Case {
+        case: &'static str,
+        creator: u32,
+        held: u32,
+        string: &'static str,
+        script: &'static str,
+    }
+    const fn row(case: &'static str, creator: u32, held: u32, string: &'static str, script: &'static str) -> Case {
+        Case {
+            case,
+            creator,
+            held,
+            string,
+            script,
+        }
+    }
     let cases = [
-        Case("a creature creator", caster, caster, "plate", "plate"),
-        Case("an id no object has is kept", 0xBEEF, 0xBEEF, "plate", "plate"),
-        Case("an area is no object: none", area, OBJECT_INVALID, "plate", "plate"),
-        Case("an empty string 0 sets no script", caster, caster, "", ""),
+        row("a creature creator", caster, caster, "plate", "plate"),
+        row("an id no object has is kept", 0xBEEF, 0xBEEF, "plate", "plate"),
+        row("an area is no object: none", area, OBJECT_INVALID, "plate", "plate"),
+        row("an empty string 0 sets no script", caster, caster, "", ""),
     ];
-    for Case(case, creator, held, string, script) in cases {
+    for Case {
+        case,
+        creator,
+        held,
+        string,
+        script,
+    } in cases
+    {
         let mut e = aoe_effect(SPHERE_ROW);
         e.creator = creator;
         e.script.strings = vec![string.into()];
@@ -216,7 +308,7 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
         assert_eq!(e.script.objects.len(), 1, "{case}: object 0 names it");
     }
     // A script's apply: "plate.ncs" kept as "plate".
-    let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(30.0, 0.0, 0.0));
+    let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(30.0, 0.0, 0.0));
     w.get_mut(plate).unwrap().state.insert("health", 1);
     apply_on(
         &mut w,
@@ -236,11 +328,38 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
 #[test]
 fn an_effect_makes_its_area_effect_once() {
     // (case, the holder moved out of every area before the second apply, the visual started again)
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Leaves {
+        LeavesItsArea,
+        StaysInItsArea,
+    }
+    use Leaves::*;
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Restart {
+        StartedAgain,
+        NotStarted,
+    }
+    use Restart::*;
+    struct Case {
+        case: &'static str,
+        leaves: Leaves,
+        again: Restart,
+    }
+    const fn row(case: &'static str, leaves: Leaves, again: Restart) -> Case {
+        Case { case, leaves, again }
+    }
     let cases = [
-        ("in its area: started again", false, true),
-        ("in no area: not started", true, false),
+        row("in its area: started again", StaysInItsArea, StartedAgain),
+        row("in no area: not started", LeavesItsArea, NotStarted),
     ];
-    for (case, leaves, again) in cases {
+    for Case {
+        case,
+        leaves: leaves_is,
+        again: again_is,
+    } in cases
+    {
+        let leaves = leaves_is == LeavesItsArea;
+        let again = again_is == StartedAgain;
         let (mut w, area) = scan_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let mut e = aoe_effect(SPHERE_ROW);
@@ -267,11 +386,31 @@ fn an_effect_makes_its_area_effect_once() {
 #[test]
 fn a_placed_area_effect_lists_those_inside_and_tells_them_when_told() {
     // (case, notify, ENTER queued)
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Enter {
+        EnterQueued,
+        ListedSilently,
+    }
+    use Enter::*;
+    struct Case {
+        case: &'static str,
+        notify: Notify,
+        told: Enter,
+    }
+    const fn row(case: &'static str, notify: Notify, told: Enter) -> Case {
+        Case { case, notify, told }
+    }
     let cases = [
-        ("told: ENTER queued", Notify::Told, true),
-        ("quiet: listed in silence", Notify::Quiet, false),
+        row("told: ENTER queued", Notify::Told, EnterQueued),
+        row("quiet: listed in silence", Notify::Quiet, ListedSilently),
     ];
-    for (case, notify, told) in cases {
+    for Case {
+        case,
+        notify,
+        told: told_is,
+    } in cases
+    {
+        let told = told_is == EnterQueued;
         let (mut w, area) = scan_world();
         let inside = creature_at(&mut w, area, 1.0);
         let outside = creature_at(&mut w, area, 10.0);
@@ -287,7 +426,7 @@ fn a_placed_area_effect_lists_those_inside_and_tells_them_when_told() {
         let aoe = e.script.objects[0];
         assert_eq!(crate::game::combat::aoe::creatures_in(&w, aoe), [inside], "{case}");
         assert!(!listed(&w, outside, aoe), "{case}");
-        let due = queued(&mut w);
+        let due = queued_events(&mut w);
         let enters: Vec<_> = due
             .iter()
             .filter(|(_, e)| e.kind == ENTER)
@@ -339,7 +478,7 @@ fn a_stationary_area_effect_counts_the_cells_it_holds() {
         aoe
     }
     // The middle of cell (10, 10) of a 0.5 m grid.
-    let cell_10 = Vec3::new(5.25, 5.25, 0.0);
+    let cell_10 = xyz(5.25, 5.25, 0.0);
 
     // Cells of 0.5 m: radius 1 holds the 13 cells (dr, dc) with dr² + dc² ≤ 4; on an object none.
     let mut held = Vec::new();
@@ -381,7 +520,7 @@ fn a_stationary_area_effect_counts_the_cells_it_holds() {
 
     // Cells of 0.1 m: the reach (radius + the pad, truncated, and one more), not the radius, bounds them.
     let (mut w, area) = scan_world();
-    let aoe = placed(&mut w, area, Vec3::new(1.25, 1.25, 0.0), true);
+    let aoe = placed(&mut w, area, xyz(1.25, 1.25, 0.0), true);
     let g = synced(&mut w, area, &open_grid(0.1));
     let reach = (1.0 + AOE_MARK_PAD) as i32 + 1;
     let mut want = Vec::new();
