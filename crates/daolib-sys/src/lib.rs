@@ -1242,6 +1242,13 @@ pub mod ffi {
         -> i64;
         pub fn dl_worksheet_rows(index: *const Index, worksheet: i32, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_worksheet_columns(index: *const Index, worksheet: i32, hashes: *mut u32, capacity: usize) -> i64;
+        pub fn dl_worksheet_column_types(
+            index: *const Index,
+            file: *const c_char,
+            hashes: *mut u32,
+            types: *mut i32,
+            capacity: usize,
+        ) -> i64;
         pub fn dl_worksheet_cell_hashed(
             index: *const Index,
             worksheet: i32,
@@ -4057,6 +4064,16 @@ pub fn gda_column_hash(name: &str) -> u32 {
     c_text(name).map_or(0, |n| unsafe { ffi::dl_gda_column_hash(n.as_ptr()) })
 }
 
+/// A table column's GFF4 type (DAOLib's `gff4::Type`) as [`Index::worksheet_column_types`] gives it: the byte a
+/// `GetBool` reads.
+pub const GFF4_U8: u16 = 0;
+/// The 32-bit integer a `GetInt` reads.
+pub const GFF4_S32: u16 = 5;
+/// The float a `GetFloat` reads.
+pub const GFF4_F32: u16 = 8;
+/// The text a `GetString` reads.
+pub const GFF4_STRING: u16 = 14;
+
 /// An effect type's script constant, "EFFECT_TYPE_STUN" (DAOLib's generated ScriptConstants.h, from script.ldf and
 /// effect_constants_h.nss, as Eluvian names them); none for a type no constant names.
 pub fn effect_type_name(kind: i32) -> Option<String> {
@@ -4127,6 +4144,26 @@ impl Index {
         let mut hashes = vec![0u32; count];
         unsafe { ffi::dl_worksheet_columns(self.0, worksheet, hashes.as_mut_ptr(), hashes.len()) };
         Ok(hashes)
+    }
+
+    /// The columns of one table file as the game takes it (`bitm_base.gda`), in the file's order: each its hash
+    /// (`gda_column_hash`) and its GFF4 type as the rows' template holds it ([`GFF4_U8`], [`GFF4_S32`], [`GFF4_F32`],
+    /// [`GFF4_STRING`], ...), none where the template has no such field.
+    pub fn worksheet_column_types(&self, file: &str) -> Result<Vec<(u32, Option<u16>)>> {
+        let c = c_text(file)?;
+        let null = std::ptr::null_mut();
+        let count = unsafe { ffi::dl_worksheet_column_types(self.0, c.as_ptr(), null, null.cast(), 0) };
+        let Ok(count) = usize::try_from(count) else {
+            return Err(last_error());
+        };
+        let mut hashes = vec![0u32; count];
+        let mut types = vec![0i32; count];
+        unsafe { ffi::dl_worksheet_column_types(self.0, c.as_ptr(), hashes.as_mut_ptr(), types.as_mut_ptr(), count) };
+        Ok(hashes
+            .into_iter()
+            .zip(types)
+            .map(|(hash, kind)| (hash, u16::try_from(kind).ok()))
+            .collect())
     }
 
     /// Whether a cell of a merged table is a float, its column's type 2 (`Gui_Get2DACellAsString` 0x0051C580 reads those through

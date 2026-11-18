@@ -1382,6 +1382,12 @@ extern "C"
     const char *dl_effect_type_name(int32_t type);
     int64_t dl_worksheet_rows(const dl_index *index, int32_t worksheet, int32_t *ids, size_t capacity);
     int64_t dl_worksheet_columns(const dl_index *index, int32_t worksheet, uint32_t *hashes, size_t capacity);
+    // The columns of one table file as the game takes it ("bitm_base.gda", one part of a worksheet), in the file's
+    // order (core's GdaFile::Columns()): each column's hash, and its GFF4 type as the rows' template holds it (0 u8,
+    // 5 s32, 8 f32, 14 string; -1 where the template has no such field), up to `capacity` of each written to `hashes`
+    // and `types`. Returns how many columns the file has, -1 for a file there is not or that is no table.
+    int64_t dl_worksheet_column_types(const dl_index *index, const char *file, uint32_t *hashes, int32_t *types,
+                                      size_t capacity);
     // As dl_worksheet_cell, the column by its hash.
     int dl_worksheet_cell_hashed(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column,
                                  double *number, char *text, size_t capacity);

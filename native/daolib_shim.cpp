@@ -6564,6 +6564,26 @@ extern "C"
         });
     }
 
+    int64_t dl_worksheet_column_types(const dl_index *index, const char *file, uint32_t *hashes, int32_t *types,
+                                      size_t capacity)
+    {
+        return Guard([&]() -> int64_t {
+            const auto table = index->index->Table(file);
+            if (table == nullptr)
+            {
+                Fail(std::string("no table file ") + file);
+                return -1;
+            }
+            const auto &columns = table->Columns();
+            for (size_t i = 0; i < columns.size() && i < capacity; ++i)
+            {
+                hashes[i] = columns[i].hash;
+                types[i] = columns[i].type ? static_cast<int32_t>(*columns[i].type) : -1;
+            }
+            return static_cast<int64_t>(columns.size());
+        });
+    }
+
     int dl_worksheet_cell_hashed(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column,
                                  double *number, char *text, size_t capacity)
     {
