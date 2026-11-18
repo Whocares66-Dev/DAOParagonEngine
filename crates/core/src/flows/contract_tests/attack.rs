@@ -1,0 +1,81 @@
+//! The flow of an attack: from the player's order to the blow, the foe's death and the marker of the loot in its bag.
+
+use super::*;
+use crate::game::combat::attack::{ATTACK_IMPACT, COMMAND_PENDING};
+use crate::game::commands::PLAYER_COMMAND_ADDED;
+use crate::gui::explore_actions::ORDER_RECEIVED;
+use crate::scripting::event_types::death::KIND as DEATH;
+use crate::test_support::trace::Trace;
+
+/// The events of the flow: the hero's order, its swing's pending and its blow; the foe's death.
+const EVENTS: [(Who, i32); 5] = [
+    (Who::Hero, PLAYER_COMMAND_ADDED),
+    (Who::Hero, ORDER_RECEIVED),
+    (Who::Hero, COMMAND_PENDING),
+    (Who::Hero, ATTACK_IMPACT),
+    (Who::Foe, DEATH),
+];
+/// The facts of the flow.
+const FACTS: [Fact; 5] = [
+    Fact::Swung,
+    Fact::ImpactQueued,
+    Fact::FoeDead,
+    Fact::BodyBag,
+    Fact::Marker,
+];
+
+/// When the player orders an attack on a foe in reach, the game shall in this order: PLAYER_COMMAND_ADDED,
+/// ORDER_RECEIVED, COMMAND_PENDING, the swing, ATTACK_IMPACT queued then run, the foe dead, its DEATH, its bag, its
+/// marker. [commands: a_players_command_runs_player_command_added_before_its_clear (QueueCommand 0x0073CD10, Orders::Attack
+/// 0x007F6410, OrderReceived 0x007F6370: the open list's item 2); attack: a_swings_command_pending_runs_before_its_clip_begins
+/// (Swing 0x007A87C0, SignalAttackPending 0x006A4000), the_clips_impact_event_queues_attack_impact_from_the_main_hands_record
+/// (OnAnimEventAttackImpact 0x006A6230, RaiseAttackImpact 0x006A6080); scripting:
+/// an_event_the_objects_update_queues_waits_for_the_next_frames_drain (World_Update 0x0064B010, ProcessEvent 0x0064A8C0);
+/// creature: a_write_of_health_to_0_or_below_kills_at_once (SetCreatureProperty 0x00669890, OnHealthChanged 0x006BC4B0);
+/// effects: health_reaching_0_applies_the_creatures_own_death (ApplyDeathEffect 0x007A1A40),
+/// death_runs_once_at_the_update_the_step_runs_out (ExecuteEffect 0x007AAC10); corpse:
+/// a_body_bag_is_made_for_a_dead_creature_with_loot_or_forced, a_new_body_bag_is_a_hidden_plot_interactive_empty_placeable
+/// (ForScript_SpawnBodyBag 0x006A91E0, AddInteractiveEffect 0x0069B900)]
+#[test]
+fn an_attack_order_strikes_kills_and_leaves_the_foes_loot_marked() {
+    let mut scene = scene(Role::Fighter);
+    let trace = Trace::run(
+        &mut scene,
+        |s| s.look(&EVENTS, &FACTS),
+        Scene::order_attack,
+        MOST_FRAMES,
+        Scene::frame,
+    );
+    let added = Seen::Heard(Who::Hero, PLAYER_COMMAND_ADDED);
+    let told = Seen::Heard(Who::Hero, ORDER_RECEIVED);
+    let pending = Seen::Heard(Who::Hero, COMMAND_PENDING);
+    let swung = Seen::Is(Fact::Swung);
+    let blow = Seen::Heard(Who::Hero, ATTACK_IMPACT);
+    let dead = Seen::Is(Fact::FoeDead);
+    let death = Seen::Heard(Who::Foe, DEATH);
+    let bag = Seen::Is(Fact::BodyBag);
+    let marker = Seen::Is(Fact::Marker);
+    trace.in_order(&[
+        added,
+        told,
+        pending,
+        swung,
+        Seen::Is(Fact::ImpactQueued),
+        blow,
+        dead,
+        death,
+        bag,
+        marker,
+    ]);
+    // Each step's own timing, as its area states it: the order's two events inside the order; COMMAND_PENDING and the
+    // clip's start in one step; the foe dead inside the blow's script; its bag and marker inside its DEATH's.
+    trace.happened_immediately(&added);
+    trace.happened_immediately(&told);
+    trace.with(&pending, &swung);
+    trace.with(&blow, &dead);
+    trace.with(&death, &bag);
+    trace.with(&death, &marker);
+    for once in [pending, blow, death] {
+        assert_eq!(trace.count(&once), 1, "{once:?} once");
+    }
+}

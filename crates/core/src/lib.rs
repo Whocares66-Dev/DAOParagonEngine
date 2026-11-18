@@ -23,6 +23,8 @@ pub mod app;
 pub mod audio;
 pub mod camera;
 pub mod conversation;
+#[cfg(test)]
+mod flows;
 pub mod frame;
 pub mod game;
 pub mod game_modes;
