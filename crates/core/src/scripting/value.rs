@@ -7,6 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// has no self; `GetArea` and the engine's lookups mean "none" by it too (DAOLib `src/dao/ObjectId.h`).
 pub const OBJECT_INVALID: u32 = 0xFFFF_FFFF;
 
+/// An object id as a script or a save holds it, as a record keeps it: none for [`OBJECT_INVALID`].
+pub fn object_from_script(id: u32) -> Option<u32> {
+    (id != OBJECT_INVALID).then_some(id)
+}
+
 /// A handle to one of the engine's structures (an effect, an event, a location, a command, ...),
 /// which the host keeps: its type byte as the instructions give it, and the host's own id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

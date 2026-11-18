@@ -11,6 +11,7 @@ pub mod engine_structures;
 pub mod movement_controller;
 pub mod object;
 pub mod object_table;
+pub mod record;
 pub mod script_variables;
 #[cfg(test)]
 pub(crate) mod tests_support;
