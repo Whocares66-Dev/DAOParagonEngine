@@ -766,13 +766,13 @@ pub(crate) fn player_command_event(object: u32, kind: i32) -> crate::scripting::
 /// static, override 2) is one. With no game data an override of -1 reads no row (0, nothing cleared); a caller whose exe
 /// passes -1 queues through [`queue_new_command`] with the data. False where there is no such object.
 pub fn queue_command_front(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
-    queue_new_command(&mut Functions::new(world), object, command, behaviour, true)
+    world.with_installed_tables(|f| queue_new_command(f, object, command, behaviour, true))
 }
 
 /// A command queued at the back with an add behaviour given, as `QueueNewCommand` (`0x0073D000`) with front 0 does it: the
 /// behaviour's clear first, then the command at the back (see [`queue_command_front`]). False where there is no such object.
 pub fn queue_command_back(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
-    queue_new_command(&mut Functions::new(world), object, command, behaviour, false)
+    world.with_installed_tables(|f| queue_new_command(f, object, command, behaviour, false))
 }
 
 /// The player's order of `kind`, as `CCObject::QueuePlayerCommand` (0x0073D060) queues it: `QueueNewCommand(type, params,

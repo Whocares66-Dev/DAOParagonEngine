@@ -385,10 +385,7 @@ fn party_leaves_area(world: &mut World) -> bool {
     let mut cleared = false;
     for o in crate::game::party::membership::pool(world) {
         // `CCCreature::RemoveFromArea` (0x006B6E60) up to the items' effects: the barks, the path, the commands, the areas of effect.
-        cleared |= crate::game::commands::script_commands::remove_from_area(
-            &mut crate::scripting::commands::Functions::new(world),
-            o,
-        ); // slot 0xFC, from 0x006C8720
+        cleared |= world.with_installed_tables(|f| crate::game::commands::script_commands::remove_from_area(f, o)); // slot 0xFC, from 0x006C8720
         // Then the equipped items' effects taken off, whether or not it was in an area (`SetEquippedItemsEffectsActive(false)`, the
         // CALL at 0x006B6F44, after the physics controller's destruction), the host to run ([`crate::game::effects::suspend::apply_requested_effects`]).
         crate::game::effects::suspend::request_equipped_items_effects_active(world, o, false);
