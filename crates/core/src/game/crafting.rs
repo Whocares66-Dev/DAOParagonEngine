@@ -26,7 +26,6 @@
 //! `ItemLocation::FindByTag` 0x007613A0.
 
 use crate::game::Game;
-use crate::scripting::events::EventData;
 use crate::tables::crafting_recipes;
 use crate::world::World;
 use crate::world::game::Data;
@@ -37,7 +36,7 @@ mod contract_tests;
 /// crafting_recipes (m2da_base's id, the movie's `_2DA.TABLE_CRAFTING_RECIPES`).
 pub use crate::tables::crafting_recipes::ID as TABLE_RECIPES;
 /// script.ldf's EVENT_TYPE_CRAFT_ITEM.
-pub const EVENT_CRAFT_ITEM: i32 = 102;
+pub const EVENT_CRAFT_ITEM: i32 = crate::scripting::event_types::craft_item::KIND;
 /// bitm_base's row of a crafting recipe item.
 pub const BASE_ITEM_RECIPE: i32 = 108;
 
@@ -111,10 +110,7 @@ pub fn craft_item(game: &mut Game<'_>, recipe: i32, character: u32) -> bool {
     }
     let made = craft_recipe(game, recipe);
     let module = game.world.module();
-    // Object 0, then the creator (`SetObject` at 0x007264B3, +0x24 at 0x007264E2); +0x28 is not written.
-    let mut e = EventData::new(EVENT_CRAFT_ITEM);
-    e.data.set_objects(vec![character]);
-    e.creator = module;
+    let e = crate::scripting::event_types::craft_item::crafted(module, character);
     if let Err(error) = crate::scripting::delivery::run_on_object(game, module, e) {
         game.note(format!("CRAFT_ITEM {recipe}: {error}"));
     }

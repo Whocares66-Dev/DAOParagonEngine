@@ -13,7 +13,6 @@ use crate::game::combat::{TOTAL, read_unsigned};
 use crate::game::items::inventory;
 use crate::game::party::membership;
 use crate::scripting::delivery::through_functions;
-use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::{bitm_base, equipmentlayout, itemprps, materialrules, properties};
 use crate::world::World;
@@ -23,8 +22,6 @@ use crate::world::state::object::ObjectType;
 
 /// `itemprps.IPType` of a restriction ("Required: ...").
 pub const RESTRICTION: i32 = 3;
-/// The event a restriction's script is run on.
-const EVENT_RESTRICTION: i32 = 70;
 /// The state `SetCanUseItem` writes (creature +0xC70).
 const CAN_USE_ITEM: &str = "can_use_item";
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`'s row of `globals` (`PUSH 0x12` at 0x00755E60; 10000 in the shipped table).
@@ -171,10 +168,7 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
         o.insert_state(CAN_USE_ITEM, 0);
     }
     let script = itemprps::condition_script(game.tables(), property);
-    let mut e = EventData::new(EVENT_RESTRICTION);
-    e.creator = creature;
-    e.data.set_objects(vec![item, creature]);
-    e.data.set_ints(vec![property]);
+    let e = crate::scripting::event_types::item_ontest_usable::condition(creature, item, property);
     if game.scripts.is_some() {
         if let Err(error) = through_functions(game, |f| f.deliver(creature, e, &script)) {
             game.note(format!("an item's restriction: {error}"));

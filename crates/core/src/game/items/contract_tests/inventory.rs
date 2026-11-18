@@ -8,6 +8,7 @@
 //! merge are loot.rs's.
 
 use super::*;
+use crate::game::data_arrays::{Int, Object};
 use crate::game::items::inventory::NO_ITEM_LIMIT;
 use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_MERGE, NO_WRAPPER_CHECK};
 use crate::game::party::stored_items::StoredItem;
@@ -32,21 +33,33 @@ pub(crate) const ABILITY: i32 = 20;
 /// The set a follower's stored off-hand shield is put in.
 const STORED_SET: i32 = 1;
 
+/// The item and the at-once slots of the inventory event `kind` (`ADDED` or `REMOVED`).
+fn slots(kind: i32) -> (Object, Int) {
+    use crate::scripting::event_types::{inventory_added, inventory_removed};
+    if kind == ADDED {
+        (inventory_added::ITEM, inventory_added::AT_ONCE)
+    } else {
+        (inventory_removed::ITEM, inventory_removed::AT_ONCE)
+    }
+}
+
 /// The inventory events queued for `kind` (`ADDED` or `REMOVED`): (to whom, object 0, int 0), in the queue's order.
 pub(crate) fn queued(g: &Bench, kind: i32) -> Vec<(u32, u32, i32)> {
+    let (item, at_once) = slots(kind);
     g.w.pending_events()
         .into_iter()
         .filter(|(_, q)| q.event.kind == kind)
-        .map(|(to, q)| (to, q.event.data.objects()[0], q.event.data.ints()[0]))
+        .map(|(to, q)| (to, q.event.data.get(item), q.event.data.get(at_once)))
         .collect()
 }
 
 /// The queued INVENTORY_ADDED or INVENTORY_REMOVED events of `kind`: (to whom, creator, object 0, int 0).
 pub(crate) fn raised(g: &Bench, kind: i32) -> Vec<(u32, u32, u32, i32)> {
+    let (item, at_once) = slots(kind);
     g.w.pending_events()
         .into_iter()
         .filter(|(_, q)| q.event.kind == kind)
-        .map(|(to, q)| (to, q.event.creator, q.event.data.objects()[0], q.event.data.ints()[0]))
+        .map(|(to, q)| (to, q.event.creator, q.event.data.get(item), q.event.data.get(at_once)))
         .collect()
 }
 

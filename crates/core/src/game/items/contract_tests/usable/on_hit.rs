@@ -4,8 +4,8 @@
 use super::*;
 use crate::game::combat::attack::attack_record::{Hand, Swing};
 use crate::game::combat::attack::{ATTACK_IMPACT, RESULT_MISS};
-use crate::game::items::item_props::EVENT_ITEM_ONHIT;
 use crate::game::items::{ItemData, NO_ON_HIT_PROPERTY, SLOT_BITE, SLOT_RANGEDAMMO};
+use crate::scripting::event_types::item_onhit::KIND as EVENT_ITEM_ONHIT;
 use crate::scripting::events::EventData;
 
 /// The on-hit property of the tests' items (itemprps row 4001, "+Fire damage") and the powers the sword, the robe and the

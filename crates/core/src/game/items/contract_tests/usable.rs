@@ -40,7 +40,7 @@ const EQUIPMENT_LAYOUT: i32 = 161;
 /// Combat Magic (ability 0x427F), which makes a strength requirement read as magic (`CCItem::GetRequirement` 0x00755270).
 const COMBAT_MAGIC: i32 = 17_023;
 /// The event an item's restriction script is run on (`MeetsItemPropertyCondition` 0x006ACF60).
-const EVENT_RESTRICTION: i32 = 70;
+const EVENT_RESTRICTION: i32 = crate::scripting::event_types::item_ontest_usable::KIND;
 /// An item's property that ignores its requirements: globals.gda row 18's `Value` in [`sheets`] (`CCItem::IgnoresRequirements`).
 const IGNORES: i32 = 10_000;
 /// A restriction of itemprps in [`sheets`]: IPType 3, ConditionScript "cond_500", named by string 200.

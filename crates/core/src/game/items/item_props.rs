@@ -39,7 +39,7 @@ use crate::game::effects::property_vfx;
 use crate::game::effects::record;
 use crate::game::effects::{DURATION_EQUIPPED, EffectData};
 use crate::game::items::inventory;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::item_onhit;
 use crate::tables::itemprps;
 use crate::world::World;
 use crate::world::game::Data;
@@ -48,8 +48,6 @@ use crate::world::state::object::ObjectType;
 /// `itemprps.IPType`: passive on the wearer, on hit.
 pub(crate) const IP_PASSIVE: i32 = 1;
 pub(crate) const IP_ON_HIT: i32 = 2;
-/// script.ldf's `EVENT_TYPE_ITEM_ONHIT`.
-pub(crate) const EVENT_ITEM_ONHIT: i32 = 65;
 
 /// `GetItemPropertyPower`: the sum of the powers of the entries with the id.
 /// `GetItemPropertyPower` (0x007556D0): the sum of the powers of the entries with the id, and with `sub_items` the
@@ -280,11 +278,7 @@ pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, ta
         if itemprps::ip_type(tables, id) != IP_ON_HIT {
             continue;
         }
-        let mut e = EventData::new(EVENT_ITEM_ONHIT);
-        e.creator = creator;
-        e.target = target;
-        e.data.set_objects(vec![creator, item]);
-        e.data.set_ints(vec![id, power]);
+        let e = item_onhit::build_on_hit(creator, item, id, power, target);
         // `AddEventDeltaTime(0, 0, item, item, 10, ev)` (0x00758210): the item the entry's caller and its addressee, due
         // now, behind the events due with it, and waiting while the world is held. A delay of 0 is always below a day, so
         // the call never refuses.

@@ -42,7 +42,6 @@ use crate::game::items::stacking;
 use crate::game::party::membership;
 use crate::gui::quickbar;
 use crate::scripting::delivery;
-use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::creature::drawn_weapons;
 use crate::world::creature::life;
@@ -646,18 +645,13 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
     if is_made(game.world, item) {
         return;
     }
-    // The creator the creature and no target field (+0x24 at 0x006C1920 and 0x006C1B3E; +0x28 is not written, the
-    // delivery makes it the creature).
-    let mut e = EventData::new(kind);
-    e.creator = creature;
-    e.data.set_objects(vec![item]);
-    // EQUIP's int 1 is bit 7 of the global inventory flags (0x006C194B); UNEQUIP carries the slot alone (`OnItemUnequipped`
-    // 0x006C19F0 sets int 0 at 0x006C1B59 and no int 1).
-    e.data.set_ints(if kind == EVENT_EQUIP {
-        vec![slot, i32::from(game.world.inventory_flags & EQUIP_EVENT_FLAG != 0)]
+    // EQUIP's int 1 is bit 7 of the global inventory flags (0x006C194B); UNEQUIP carries the slot alone.
+    let e = if kind == EVENT_EQUIP {
+        let screen_equip = game.world.inventory_flags & EQUIP_EVENT_FLAG != 0;
+        crate::scripting::event_types::equip::on_item_equipped(creature, item, slot, screen_equip)
     } else {
-        vec![slot]
-    });
+        crate::scripting::event_types::unequip::on_item_unequipped(creature, item, slot)
+    };
     if let Err(error) = delivery::run_on_object(game, creature, e) {
         game.note(format!("event {kind} of {creature}: {error}"));
     }

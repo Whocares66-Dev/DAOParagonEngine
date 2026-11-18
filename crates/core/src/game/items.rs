@@ -110,11 +110,11 @@ pub fn clear_newly_acquired(world: &mut World, item: u32) {
     }
 }
 
-/// script.ldf's `EVENT_TYPE_*` of items.
-pub(crate) const EVENT_INVENTORY_ADDED: i32 = 6;
-pub(crate) const EVENT_INVENTORY_REMOVED: i32 = 7;
-const EVENT_EQUIP: i32 = 11;
-pub(crate) const EVENT_UNEQUIP: i32 = 12;
+/// script.ldf's `EVENT_TYPE_*` of items, declared in [`crate::scripting::event_types`].
+pub(crate) const EVENT_INVENTORY_ADDED: i32 = crate::scripting::event_types::inventory_added::KIND;
+pub(crate) const EVENT_INVENTORY_REMOVED: i32 = crate::scripting::event_types::inventory_removed::KIND;
+const EVENT_EQUIP: i32 = crate::scripting::event_types::equip::KIND;
+pub(crate) const EVENT_UNEQUIP: i32 = crate::scripting::event_types::unequip::KIND;
 
 /// The bits of the engine's global item flags (0x00C371B4) the item code reads (DAOLib dev/ITEMS.md, "Taking loot"):
 /// no inventory events, no "Items received" alert, `Backpack::CanAdd` skipped, the `CanAdd` and `CanRemove` wrappers

@@ -4,13 +4,14 @@
 use super::*;
 use crate::game::effects::property_vfx::NO_PROPERTY_VFX;
 use crate::game::effects::{DURATION_EQUIPPED, DURATION_PERMANENT, EffectData, STEALTH_ABILITY, TYPE_VISUAL_EFFECT};
-use crate::game::items::item_props::{EVENT_ITEM_ONHIT, IP_ON_HIT, IP_PASSIVE};
+use crate::game::items::item_props::{IP_ON_HIT, IP_PASSIVE};
 use crate::game::items::model_object::{ItemModelObject, WearerModel, get_model_object};
 use crate::scripting::commands::names::{
     ADD_ITEM_PROPERTY, ADD_ITEM_VISUAL_EFFECT, GET_ITEM_PROPERTIES, GET_ITEM_PROPERTY_POWER,
     GET_ITEM_VISUAL_EFFECTS_IDS, REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_VISUAL_EFFECT,
     UNEQUIP_ITEM,
 };
+use crate::scripting::event_types::item_onhit::KIND as EVENT_ITEM_ONHIT;
 use crate::scripting::events::{EventData, Queued};
 use crate::tables::itemprps;
 use std::collections::BTreeMap;

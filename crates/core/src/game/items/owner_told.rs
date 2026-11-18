@@ -35,7 +35,8 @@ use crate::game::party::stored_items;
 use crate::gui::GameMode;
 use crate::scripting::delivery;
 use crate::scripting::delivery::through_functions;
-use crate::scripting::events::{EventData, gated};
+use crate::scripting::event_types::{inventory_added, inventory_removed};
+use crate::scripting::events::gated;
 use crate::world::World;
 use crate::world::creature::item_events;
 use crate::world::state::object::ObjectType;
@@ -193,13 +194,10 @@ pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, 
         return;
     }
     let now = flags & DELIVER_NOW != 0;
-    let mut e = EventData::new(kind);
-    e.creator = recipient;
-    e.data.set_objects(vec![item]);
-    if event == InventoryEvent::Removed {
-        e.data.set_flags(vec![i32::from(flags & REMOVED_EVENT_FLAG != 0)]);
-    }
-    e.data.set_ints(vec![i32::from(now)]);
+    let e = match event {
+        InventoryEvent::Added => inventory_added::possessor(recipient, item, now),
+        InventoryEvent::Removed => inventory_removed::possessor(recipient, item, flags & REMOVED_EVENT_FLAG != 0, now),
+    };
     if now {
         if let Err(error) = delivery::run_on_object(game, recipient, e) {
             game.note(format!("event {kind} of {recipient}: {error}"));
