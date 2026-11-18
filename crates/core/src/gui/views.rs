@@ -47,6 +47,7 @@ pub struct Member {
     pub equipment_layout: u32,
     /// The `CanSwitchWeaponSets` token (creature +0x644, `EnableWeaponSets != 0`, 0x006A3F9F).
     pub can_switch_weapon_sets: bool,
+    /// The `Stats.AutoLevelUp` token: the party data's auto level-up (+0x30) not 0 (`Interface::auto_level_up_of`).
     pub auto_level: bool,
     /// Whether it can level up from its sheet (`CanLevelUpFromCharacterSheet`).
     pub can_level_up: bool,

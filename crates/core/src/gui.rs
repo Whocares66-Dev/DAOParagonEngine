@@ -548,6 +548,16 @@ pub struct Interface {
 pub const TARGET_REQUIRED_COLOUR: u32 = 0x00ff_1493;
 
 impl Interface {
+    /// A creature's auto level-up setting as `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) reads it: its party data's
+    /// attribute (+0x30, which `CCParty::Add` writes at 0x0063A0C1), 0 for a creature without party data (+0x1B4 null,
+    /// the `JZ` at 0x0071A1F8; the quick bars here), whatever value was kept for the id.
+    pub fn auto_level_up_of(&self, o: u32) -> i32 {
+        if !self.quickbars.contains_key(&o) {
+            return 0;
+        }
+        self.auto_level_up.get(&o).copied().unwrap_or(0)
+    }
+
     /// `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60): the HUD for the mode just entered. `GameModeController::SwitchMode`
     /// (0x00641D30) calls the GUI system at the switch itself, after the new mode's enter, so the HUD is closed before the new
     /// mode's first event runs (a load's POSTLOADEXIT, which the loading mode runs and leaves within one frame);

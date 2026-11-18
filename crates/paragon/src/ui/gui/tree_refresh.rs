@@ -465,7 +465,8 @@ pub(super) fn refresh_tree(
             equipment_locked: o.state.get("can_change_equipment").copied() == Some(0),
             equipment_layout: layout.layout,
             can_switch_weapon_sets: layout.can_switch_weapon_sets,
-            auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
+            // The party data's attribute `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) reads, which `CCParty::Add` writes.
+            auto_level: w.interface.auto_level_up_of(id) != 0,
             can_level_up,
             portrait_level_up: w.interface.can_level_up.contains(&id),
             equipment,

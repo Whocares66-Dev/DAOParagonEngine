@@ -187,9 +187,8 @@ impl Functions<'_> {
     pub(crate) fn get_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B993
         let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B9B2
-        let ui = &self.game.world.interface;
-        let auto = if creature && ui.quickbars.contains_key(&o) {
-            ui.auto_level_up.get(&o).copied().unwrap_or(0) // CALL 0x0071A1F0 at 0x0066B9CC
+        let auto = if creature {
+            self.game.world.interface.auto_level_up_of(o) // CALL 0x0071A1F0 at 0x0066B9CC
         } else {
             0
         };
