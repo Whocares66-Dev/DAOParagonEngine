@@ -497,6 +497,9 @@ impl Object {
                 .as_ref()
                 .map(|p| ("placeable", record::Value::Record(p.records()))),
         )
+        .chain(
+            (self.kind == ObjectType::Creature).then(|| ("creature", record::Value::Record(self.creature.records()))),
+        )
         .collect()
     }
 
@@ -615,8 +618,12 @@ impl Object {
         let placeable = key
             .strip_prefix("placeable.")
             .or((self.kind == ObjectType::Placeable).then_some(key));
-        let owner =
-            Self::record_owning(key).or_else(|| placeable.and_then(crate::world::objects::placeable::Placeable::owns));
+        let creature = key
+            .strip_prefix("creature.")
+            .or((self.kind == ObjectType::Creature).then_some(key));
+        let owner = Self::record_owning(key)
+            .or_else(|| placeable.and_then(crate::world::objects::placeable::Placeable::owns))
+            .or_else(|| creature.and_then(crate::game::combat::CreatureData::owns));
         let Some((record, field)) = owner else {
             return false;
         };

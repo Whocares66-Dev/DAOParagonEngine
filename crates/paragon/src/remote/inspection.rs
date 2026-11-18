@@ -139,6 +139,7 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
         V::Int(i) => json!(i),
         V::Object(o) => json!(o),
         V::MaybeInt(i) => json!(i),
+        V::MaybeFlag(b) => json!(b),
         V::Text(t) => json!(t),
         V::Tlk(t) => json!({ "strref": t.strref, "text": t.text }),
         V::Record(fields) => Value::Object(fields.iter().map(|(n, v)| ((*n).to_owned(), record_json(v))).collect()),
@@ -250,7 +251,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             .iter()
             .map(|i| json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) }))
             .collect::<Vec<_>>(),
-        "money": script.get(script.pack_of(o.id)).and_then(|p| p.state.get("money")).copied().unwrap_or(0),
+        "money": script.get(script.pack_of(o.id)).map_or(0, |p| p.purse.money),
         // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
         "decay": json!({ "deadMs": o.creature.decay.dead_ms, "stepped": o.creature.decay.stepped, "fade": o.creature.decay.fade, "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface.graphics_detail_level) }),
         "maxInventory": script.max_slots(o.id),

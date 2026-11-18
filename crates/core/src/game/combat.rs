@@ -255,6 +255,32 @@ pub struct CreatureData {
     pub minimized_skill_headers: Vec<i16>,
     /// The same for every other ability type (`MinimizedAbilityHeaderList` +0x728, the save's 16472).
     pub minimized_talent_headers: Vec<i16>,
+    /// What its template made it: rank, loot, combatant type, packages, kind, importance.
+    pub profile: crate::world::creature::records::Profile,
+    /// Its gender and race.
+    pub identity: crate::world::creature::records::Identity,
+    /// How it hides.
+    pub concealment: crate::world::creature::records::Concealment,
+    /// How its movement controller meets other bodies.
+    pub controller: crate::world::creature::records::Controller,
+    /// Whether it stands as a statue.
+    pub statue: crate::world::creature::records::Statue,
+    /// Whether the player can take control of it.
+    pub control: crate::world::creature::records::Control,
+    /// Its link to what it summoned.
+    pub summon_link: crate::world::creature::records::SummonLink,
+    /// Whether the area map shows it as an ally.
+    pub ally_marker: crate::world::creature::records::AllyMarker,
+    /// Its weapon set out, whether its gear may change, and its item condition result.
+    pub gear: crate::world::creature::records::Gear,
+    /// Its body bag.
+    pub corpse: crate::world::creature::records::Corpse,
+    /// Its sound sets.
+    pub voice: crate::world::creature::records::Voice,
+    /// Its cached hostility to the party.
+    pub hostility: crate::world::creature::records::Hostility,
+    /// The level of detail its model draws.
+    pub model_levels: crate::world::creature::records::ModelLevels,
 }
 
 /// The state key of a creature whose current command is conjuring an ability (the first sub-action of type 7, which

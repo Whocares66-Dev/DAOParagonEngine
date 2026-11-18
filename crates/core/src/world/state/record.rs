@@ -13,7 +13,8 @@
 //!
 //! The kinds are the fields' Rust types as the exe types them: [`Value::Flag`] a byte flag (`bool`), [`Value::Int`] an
 //! int (`i32`), [`Value::Object`] an object reference (`Option<u32>`, none for OBJECT_INVALID), [`Value::MaybeInt`] an int
-//! with the flag that says it is set (`Option<i32>`), [`Value::Text`] a text (`String`), [`Value::Tlk`] a talk-table string (the exe's `LocString`),
+//! with the flag that says it is set (`Option<i32>`), [`Value::MaybeFlag`] a flag that may be unset (`Option<bool>`),
+//! [`Value::Text`] a text (`String`), [`Value::Tlk`] a talk-table string (the exe's `LocString`),
 //! [`Value::Record`] a record held inside this one.
 
 use crate::scripting::value::object_from_script;
@@ -25,6 +26,8 @@ pub enum Value {
     Int(i32),
     Object(Option<u32>),
     MaybeInt(Option<i32>),
+    /// A flag that may be unset.
+    MaybeFlag(Option<bool>),
     /// A text.
     Text(String),
     /// A talk-table string: its strref and its text.
@@ -43,6 +46,7 @@ impl Value {
             Value::Int(v) => Some(v),
             Value::Object(o) => o.map(|id| id as i32),
             Value::MaybeInt(v) => v,
+            Value::MaybeFlag(v) => v.map(i32::from),
             Value::Text(_) | Value::Tlk(_) | Value::Record(_) => None,
         }
     }
@@ -54,6 +58,7 @@ pub enum Kind<R: 'static> {
     Int(fn(&R) -> i32, fn(&mut R, i32)),
     Object(fn(&R) -> Option<u32>, fn(&mut R, Option<u32>)),
     MaybeInt(fn(&R) -> Option<i32>, fn(&mut R, Option<i32>)),
+    MaybeFlag(fn(&R) -> Option<bool>, fn(&mut R, Option<bool>)),
     Text(fn(&R) -> String, fn(&mut R, String)),
     /// A talk-table string: its value, and a store of one part by its name.
     Tlk(
@@ -86,6 +91,7 @@ pub fn view<R: Record>(r: &R) -> Vec<(&'static str, Value)> {
                 Kind::Int(get, _) => Value::Int(get(r)),
                 Kind::Object(get, _) => Value::Object(get(r)),
                 Kind::MaybeInt(get, _) => Value::MaybeInt(get(r)),
+                Kind::MaybeFlag(get, _) => Value::MaybeFlag(get(r)),
                 Kind::Text(get, _) => Value::Text(get(r)),
                 Kind::Tlk(get, _) => Value::Tlk(get(r)),
                 Kind::Record(get, _) => Value::Record(get(r)),
@@ -142,6 +148,14 @@ pub fn set<R: Record>(r: &mut R, path: &str, value: Value) -> bool {
             store(r, Some(v));
             true
         }
+        (Kind::MaybeFlag(_, store), None, Value::MaybeFlag(v)) => {
+            store(r, v);
+            true
+        }
+        (Kind::MaybeFlag(_, store), None, Value::Int(v)) => {
+            store(r, Some(v != 0));
+            true
+        }
         _ => false,
     }
 }
@@ -177,7 +191,7 @@ fn get_in(fields: &[(&'static str, Value)], path: &str) -> Option<Value> {
 }
 
 /// A record's declaration: `record! { Name { field: Kind; ... } }`, a line a field, its kind one of `Flag`, `Int`,
-/// `Object`, `MaybeInt`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has its own block). It makes the record's [`Record::FIELDS`].
+/// `Object`, `MaybeInt`, `MaybeFlag`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has its own block). It makes the record's [`Record::FIELDS`].
 #[macro_export]
 macro_rules! record {
     ($name:ident { $($field:ident : $kind:ident;)* }) => {
@@ -201,6 +215,9 @@ macro_rules! record {
     };
     (@kind $name:ident, $field:ident, MaybeInt) => {
         $crate::world::state::record::Kind::MaybeInt(|r: &$name| r.$field, |r: &mut $name, v| r.$field = v)
+    };
+    (@kind $name:ident, $field:ident, MaybeFlag) => {
+        $crate::world::state::record::Kind::MaybeFlag(|r: &$name| r.$field, |r: &mut $name, v| r.$field = v)
     };
     (@kind $name:ident, $field:ident, Text) => {
         $crate::world::state::record::Kind::Text(|r: &$name| r.$field.clone(), |r: &mut $name, v| r.$field = v)

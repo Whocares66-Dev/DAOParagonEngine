@@ -162,8 +162,8 @@ fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
         Row { case: "1", local: Some(1), count: 0 },
         Row { case: "2: any value but 0", local: Some(2), count: 0 },
         Row { case: "-1", local: Some(-1), count: 0 },
-        Row { case: "0", local: Some(0), count: INITIAL_INTERACTION_COUNT },
-        Row { case: "no such local", local: None, count: INITIAL_INTERACTION_COUNT },
+        Row { case: "0", local: Some(0), count: crate::world::creature::records::Controller::default().interaction_count },
+        Row { case: "no such local", local: None, count: crate::world::creature::records::Controller::default().interaction_count },
     ];
     for row in rows {
         let (mut w, area) = world();

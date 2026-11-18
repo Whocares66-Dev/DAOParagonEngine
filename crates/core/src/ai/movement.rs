@@ -1062,7 +1062,11 @@ pub fn on_anim_event(world: &World, creature: u32) -> bool {
 pub const CONTROLLER_INCLUDED: &str = "controller_included";
 
 /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the byte argument is not 0 (0x0069EB6E) and the visible
-/// byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE; stored as the controller's flag. The argument is the caller's:
+/// byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE; stored as the controller's flag ([`Controller::included`](crate::world::creature::records::Controller::included)). The exe writes it
+/// into the NxController only when the function runs (from `SetControllerInteractionCount` 0x0069EBB0,
+/// `AdjustControllerInteractionCount` 0x006A0E30 and `RefreshControllerInteraction` 0x0069EBD0, which `SetVisible` 0x006AA890 calls
+/// at 0x006AA8DD and the controller's creation at 0x006B21A4), so a later change of the visible byte does not move it until the
+/// next call. The argument is the caller's:
 /// `SetControllerInteractionCount` passes the count's low byte, `RefreshControllerInteraction` and
 /// `AdjustControllerInteractionCount` whether the count is above 0.
 pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: u8) {
@@ -1093,10 +1097,7 @@ pub fn refresh_controller_interaction(world: &mut World, creature: u32) {
     apply_controller_interaction(world, creature, u8::from(above));
 }
 
-/// The interaction count's value before any is written: the constructor's 1 (0x006BA3A4).
-pub const INITIAL_INTERACTION_COUNT: i32 = 1;
-
-/// The creature's interaction count (+0x778), the constructor's [`INITIAL_INTERACTION_COUNT`] before any is written.
+/// The creature's interaction count (+0x778, [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)).
 pub fn interaction_count(o: &crate::world::state::object::Object) -> i32 {
     o.state
         .get(INTERACTION_COUNT)
@@ -1110,8 +1111,8 @@ fn controller_included_now(o: &crate::world::state::object::Object) -> bool {
     interaction_count(o) > 0 && o.scene.shown()
 }
 
-/// The controller's flag as last applied ([`CONTROLLER_INCLUDED`]), or, before any call, what the controller's creation applies
-/// (`RefreshControllerInteraction` at 0x006B21A4).
+/// The controller's flag as last applied ([`Controller::included`](crate::world::creature::records::Controller::included)), or, before any call, what the controller's creation
+/// applies (`RefreshControllerInteraction` at 0x006B21A4).
 pub fn controller_included(o: &crate::world::state::object::Object) -> bool {
     o.state
         .get(CONTROLLER_INCLUDED)
@@ -1151,7 +1152,7 @@ impl crate::scripting::commands::Functions<'_> {
 
 /// `CCCreature::DisableControllerCollision` (0x006A0DF0), from the animation event 0x23 (`OnAnimationEvent` 0x006C0BF0, a death
 /// clip's) and from the `Fly` sub-action: `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
-/// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E07, [`Placement::manual`](crate::world::state::object::Placement::manual)).
+/// EXCLUDEd from every other's sweep, [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)) and the manual placement flag set (0x006A0E07, [`Placement::manual`](crate::world::state::object::Placement::manual)).
 /// Before them the animation base's (+0x154) byte +0xEA is set to 1 (0x006A0DFB): the root motion's no-clip byte
 /// (+0x6A), which `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::ai::movement::root_motion::RootMotion::is_lunging`]). Nothing for an object
 /// that is no creature.

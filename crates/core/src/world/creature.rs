@@ -38,6 +38,7 @@ pub mod minimap;
 pub mod model_loaded;
 pub mod nearest;
 pub mod pickable;
+pub mod records;
 pub mod restore_state;
 pub mod room_visibility;
 pub mod selection_ring;
