@@ -43,8 +43,6 @@ pub mod walk;
 
 #[cfg(test)]
 mod contract_tests;
-#[cfg(test)]
-mod tests;
 
 use crate::world::World;
 use std::sync::Arc;

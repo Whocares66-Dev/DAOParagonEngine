@@ -1737,4 +1737,49 @@ mod tests {
         assert_eq!(w.game_mode_controller.mode(), GameMode::Cutscene);
         assert!(w.take_area_entries_released());
     }
+
+    /// GameMode::Update 0x00694640: `CCModule::Update` (the army's cooldowns) runs only where there is a module (0x006946AC) and the
+    /// mode's slot 0x50 answers true (0x006946B9): not while loading, nor on a full-screen screen or in the party picker, whose
+    /// updates never reach `GameMode::Update`.
+    #[test]
+    fn game_mode_update_runs_the_module_only_where_the_mode_allows() {
+        use crate::gui::GameMode;
+        use crate::scripting::commands::Functions;
+        use crate::world::World;
+        let mut w = World::default();
+        w.party_state.selection.put(&[w.hero()]);
+        w.plot_actions.load_table([(1, 1)]);
+        // Only a shown action counts down (UpdateCooldowns 0x006FC7B0 walks the shown list, 0x006FC7F2).
+        w.plot_actions.set_state(1, 1);
+        w.plot_actions.set_set(1);
+        w.plot_actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
+        let left = |w: &World| w.plot_actions.cooldowns[&1].remaining;
+        for mode in [GameMode::Loading, GameMode::Gui, GameMode::PartyPicker] {
+            w.switch_mode_at_once(mode, true);
+            Functions::new(&mut w).update_module(1.0);
+            assert_eq!(left(&w), 10.0, "{mode:?} does not update the module");
+        }
+        for mode in [GameMode::Explore, GameMode::Dialog, GameMode::Cutscene] {
+            w.switch_mode_at_once(mode, true);
+            let before = left(&w);
+            Functions::new(&mut w).update_module(1.0);
+            assert_eq!(left(&w), before - 1.0, "{mode:?} updates the module");
+        }
+    }
+
+    /// `GameModeExplore::Leave` 0x00711480 (0x007114D1): leaving explore for the loading mode turns the tutorials off unless the load's
+    /// kind is 3; an area transition (kind 7) does.
+    #[test]
+    fn explore_leave_0x00711480_tutorials_off_for_a_load_but_kind_3() {
+        use crate::world::World;
+        let mut world = World::default();
+        world.interface.tutorials.enabled = true;
+        world.begin_loading(7);
+        assert!(!world.interface.tutorials.enabled);
+        // The load's kind 3 leaves them as they are (0x007114D1 taken to 0x00711510).
+        world.switch_mode_at_once(crate::gui::GameMode::Explore, true);
+        assert!(world.interface.tutorials.enabled);
+        world.begin_loading(3);
+        assert!(world.interface.tutorials.enabled);
+    }
 }

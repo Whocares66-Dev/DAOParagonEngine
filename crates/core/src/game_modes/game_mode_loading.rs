@@ -949,4 +949,25 @@ mod tests {
             "the older request first"
         );
     }
+
+    /// GameModeLoading::ShouldUpdateLod 0x006C58E0 (+0x14B): `Enter` clears it (0x006C5953); `Worker` (0x006C65C6),
+    /// `UpdateLightLoading` after `PlaceParty` (0x006C8650) and `AreaLoadSteps` (0x006C9199) set it. Only another enter clears it.
+    #[test]
+    fn game_mode_loading_should_update_lod_is_the_gate_a_load_step_sets() {
+        use crate::gui::GameMode;
+        use crate::world::World;
+        let mut w = World::default();
+        w.begin_loading(7);
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
+        assert!(
+            !w.should_update_lod(false),
+            "the enter clears the gate: no LOD pass early in a load"
+        );
+        w.set_loading_lod();
+        assert!(w.should_update_lod(false), "a load step has set it");
+        w.switch_mode_at_once(GameMode::Explore, true);
+        assert!(w.should_update_lod(false), "every other mode's slot is true");
+        w.begin_loading(2);
+        assert!(!w.should_update_lod(false), "the next enter clears it again");
+    }
 }

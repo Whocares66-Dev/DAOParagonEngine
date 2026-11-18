@@ -975,4 +975,20 @@ mod game_modes_tests {
             Some(&vec![GameMode::Pregame as i32, GameMode::Movie as i32])
         );
     }
+
+    /// 0x0069465D (`GameMode::Update`): the frame tail runs `LodManager::Update` only where the mode's slot 0x44 says so: the dialogue
+    /// mode's while no movie plays (0x00692200), the loading mode's by its byte +0x14B (0x006C58E0), every other mode's always
+    /// (0x004137C0). The jumps at 0x006946AC and 0x006946B9 are the module update's gates, the exe's other slot (0x50).
+    #[test]
+    fn game_mode_update_runs_the_lod_pass_where_the_mode_says() {
+        use crate::gui::GameMode;
+        assert!(GameMode::Explore.should_update_lod(false, false));
+        assert!(GameMode::Combat.should_update_lod(true, false));
+        assert!(GameMode::Cutscene.should_update_lod(false, false));
+        assert!(GameMode::Dialog.should_update_lod(false, false));
+        assert!(!GameMode::Dialog.should_update_lod(true, false));
+        // The loading mode's is its own byte, off until a load step sets it.
+        assert!(!GameMode::Loading.should_update_lod(false, false));
+        assert!(GameMode::Loading.should_update_lod(false, true));
+    }
 }
