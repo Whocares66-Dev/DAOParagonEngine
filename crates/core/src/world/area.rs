@@ -266,7 +266,10 @@ impl crate::world::World {
 pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str, i32)> {
     // A placeable's Rank and TreasureCategory are its treasure's (+0x6BC, +0x6C0), a creature's its own (+0x4B0, +0xBD0).
     let (rank, category) = if kind == ObjectType::Placeable {
-        (crate::world::objects::placeables::TREASURE_RANK, crate::world::objects::placeables::TREASURE_CATEGORY)
+        (
+            crate::world::objects::placeables::TREASURE_RANK,
+            crate::world::objects::placeables::TREASURE_CATEGORY,
+        )
     } else {
         ("rank", "treasure_category")
     };
@@ -989,8 +992,12 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let o = w.get_mut(p).unwrap();
         // The template's.
-        o.state
-            .extend([("team", -1), ("treasure_rank", 1), ("pick_lock_level", 30), ("interactive", 1)]);
+        o.state.extend([
+            ("team", -1),
+            ("treasure_rank", 1),
+            ("pick_lock_level", 30),
+            ("interactive", 1),
+        ]);
         // The instance's.
         o.state.extend(instance_state(
             &InstanceValues {

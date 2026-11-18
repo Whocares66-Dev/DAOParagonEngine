@@ -54,15 +54,15 @@ fn instance_state_of(
 ) -> Vec<(&'static str, i32)> {
     paragon_core::world::area::instance_state(
         &paragon_core::world::area::InstanceValues {
-        treasure_category: f.treasure_category,
-        pick_lock: f.pick_lock,
-        trap_detection: f.trap_detection,
-        trap_disarm: f.trap_disarm,
-        is_selectable: f.is_selectable,
-        trackable: f.trackable,
-        useable: f.useable,
-        team: f.team,
-        rank: f.rank,
+            treasure_category: f.treasure_category,
+            pick_lock: f.pick_lock,
+            trap_detection: f.trap_detection,
+            trap_disarm: f.trap_disarm,
+            is_selectable: f.is_selectable,
+            trackable: f.trackable,
+            useable: f.useable,
+            team: f.team,
+            rank: f.rank,
         },
         kind,
     )

@@ -878,9 +878,9 @@ pub(crate) fn turn_rate(rate: f32) -> crate::test_support::TableRows {
     crate::test_support::TableRows::default().float(93, "TurnRate", crate::test_support::ANY, rate)
 }
 
-/// Whether `p` is turning toward its target facing (`CCPlaceable` +0x6E0, the state `turning`).
+/// Whether `p` is turning toward its target facing (`CCPlaceable` +0x6E0).
 pub(crate) fn turning(w: &World, p: u32) -> bool {
-    seen(w, p).state.get("turning").copied().unwrap_or(0) != 0
+    seen(w, p).placeable.as_ref().is_some_and(|p| p.turning)
 }
 
 // The plots: the install's plot types and talk table, the game's plots entered as a new game enters them, two plot

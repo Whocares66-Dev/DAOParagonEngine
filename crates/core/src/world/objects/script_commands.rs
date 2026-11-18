@@ -66,8 +66,18 @@ pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05;
 pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
     // GetPlaceableTreasureRank 0x0065F220 (+0x6BC), GetPlaceableTreasureCategory 0x0065F280 (+0x6C0).
     // The placeable's own fields, apart from a creature's rank and category.
-    (GET_PLACEABLE_TREASURE_RANK, 0, crate::world::objects::placeables::TREASURE_RANK, 0),
-    (GET_PLACEABLE_TREASURE_CATEGORY, 0, crate::world::objects::placeables::TREASURE_CATEGORY, 0),
+    (
+        GET_PLACEABLE_TREASURE_RANK,
+        0,
+        crate::world::objects::placeables::TREASURE_RANK,
+        0,
+    ),
+    (
+        GET_PLACEABLE_TREASURE_CATEGORY,
+        0,
+        crate::world::objects::placeables::TREASURE_CATEGORY,
+        0,
+    ),
     // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (`placeables::init_fields`).
     // GetPlaceableAutoRemoveKey 0x0065F020 (+0x5E8), GetPlaceableKeyRequired 0x0065F080 (+0x5E4), GetPlaceablePickLockLevel
     // 0x0065F1C0 (+0x5E0): each by `GetPlaceableById`, 0 for anything else.

@@ -164,7 +164,9 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     let Some(o) = game.world.get(creature) else { return };
     // +0x790 against OBJECT_INVALID (`CMP EDI, -0x1` at 0x006B98F3): a recorded -1, as a save may hold, is no bag.
     let bag = super::body_bag::recorded_body_bag(o);
-    if o.creature.decay.stepped || (bag == crate::scripting::value::OBJECT_INVALID && o.creature.decay.dead_ms < NO_BAG_WAIT_MS) {
+    if o.creature.decay.stepped
+        || (bag == crate::scripting::value::OBJECT_INVALID && o.creature.decay.dead_ms < NO_BAG_WAIT_MS)
+    {
         return;
     }
     if !decayable(game.world, game.tables(), creature) || game.world.get(creature).is_some_and(pooled) {

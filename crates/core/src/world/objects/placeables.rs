@@ -292,10 +292,6 @@ pub const TREASURE_CATEGORY: &str = "placeable_treasure_category";
 
 /// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field 0x40D9, non-zero as 1).
 pub const IS_BODY_BAG: &str = "is_body_bag";
-/// The angle a placeable is turning to (+0x6DC, `SetFacingAngle` 0x0074BB10), as the bits of the f32 (the state keeps ints).
-const TURN_TARGET: &str = "turn_target_bits";
-/// Whether it is turning (+0x6E0).
-const TURNING: &str = "turning";
 impl Functions<'_> {
     /// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below 1 a placeable with no items is made not interactive
     /// (`SetObjectInteractive(0)`), and one whose type is removed when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken
@@ -403,9 +399,9 @@ pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn
 /// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; `placeable_turn`
 /// does the turning each update.
 pub fn placeable_set_facing_angle(world: &mut World, o: u32, angle: f32) {
-    if let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) {
-        p.state.insert(TURN_TARGET, angle.to_bits() as i32);
-        p.state.insert(TURNING, 1);
+    if let Some(p) = world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
+        p.turn_target = angle;
+        p.turning = true;
     }
 }
 
@@ -434,10 +430,14 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
     let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
-    if p.state.get(TURNING).copied().unwrap_or(0) == 0 {
+    let Some(&crate::world::objects::placeable::Placeable {
+        turning: true,
+        turn_target: target,
+        ..
+    }) = p.placeable.as_ref()
+    else {
         return;
-    }
-    let target = f32::from_bits(p.state.get(TURN_TARGET).copied().unwrap_or(0) as u32);
+    };
     let rate = turn_rate(data, p.appearance);
     // `Angle::Wrap(target - facing, -180, 180)` (CALL 0x004EDD70 at 0x0074CEAE): into [-180, 180], both ends kept.
     use crate::math::angle::{HALF_TURN, wrap_degrees};
@@ -445,7 +445,9 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
     // 0x0074CEDE `TEST AH, 0x41` and 0x0074CEED `TEST AH, 0x5; JP`: an unordered compare ends the turn as well.
     let done = left.is_nan() || left.abs() <= TURN_DONE || rate.is_nan() || rate <= 0.0;
     let at = if done {
-        p.state.insert(TURNING, 0);
+        if let Some(turn) = p.placeable.as_mut() {
+            turn.turning = false;
+        }
         target
     } else {
         let step = (rate * dt).min(left.abs());
@@ -532,17 +534,15 @@ pub fn placeable_ai_update(
     let shown = state != NeverSeen && (door || stands_in.is_some());
     crate::world::creature::room_visibility::set_shown_in_room(world, o, shown);
     if let Some(p) = world.get_mut(o) {
-        if let Some(d) = tint_alpha {
-            p.state.insert(ROOM_DARKNESS, d.to_bits() as i32); // 0x0074D944
+        if let Some(d) = tint_alpha
+            && let Some(kept) = p.placeable.as_mut()
+        {
+            kept.room_darkness = d; // 0x0074D944
         }
         p.state.insert(ROOM_SEEN_STATE, state.number());
     }
     tint_alpha
 }
-
-/// The script object state key of a placeable's kept room darkness (`CCPlaceable` +0x65C, a float's bits), which
-/// [`placeable_ai_update`] compares and keeps.
-pub const ROOM_DARKNESS: &str = "room_darkness";
 
 /// How far a placeable's room darkness may move before its model is given it again: the float 1e-6 at 0x00B1BC9C,
 /// loaded at 0x0074D912.
@@ -551,9 +551,7 @@ pub const DARKNESS_TOLERANCE: f32 = 1e-6;
 /// A placeable's kept room darkness (+0x65C): 0.0 as `InitFields` (0x0074EA90, FLDZ at 0x0074EE0C) leaves it, until
 /// [`placeable_ai_update`] keeps another.
 pub fn room_darkness(p: &crate::world::state::object::Object) -> f32 {
-    p.state
-        .get(ROOM_DARKNESS)
-        .map_or(0.0, |bits| f32::from_bits(*bits as u32))
+    p.placeable.as_ref().map_or(0.0, |p| p.room_darkness)
 }
 
 /// The label of a use-point node's struct in a model file (`.mmh`): `usrp`, the four bytes of 0x70727375, for which the

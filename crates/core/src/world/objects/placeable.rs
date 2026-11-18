@@ -53,6 +53,14 @@ pub struct Placeable {
     /// (`AddToScene` 0x0074F7A0); none is the constructor's -1, which keeps a placeable that is not a door off the walk
     /// grid.
     collision_mask: Option<u32>,
+    /// The angle it is turning to (+0x6DC, a float, the engine's degrees; `SetFacingAngle` 0x0074BB10): 0.0 as made
+    /// (`InitFields` 0x0074EA90, FLDZ stored at 0x0074EF8C).
+    pub(crate) turn_target: f32,
+    /// Whether it is turning to [`Self::turn_target`] (+0x6E0): off as made (0x0074EFAC).
+    pub(crate) turning: bool,
+    /// The darkness of the room it stands in as last given to its model (+0x65C, a float): 0.0 as made (FLDZ stored at
+    /// 0x0074EE12), kept by `AIUpdate` (0x0074D8C0) on a change.
+    pub(crate) room_darkness: f32,
 }
 
 /// What a state change asks of the placeable's model (`ForScript_SetPlaceableState` 0x0074F9D0, the play calls at 0x0074FA3E
@@ -253,8 +261,7 @@ pub(crate) fn removed_when_dead(data: Option<&dyn Data>, appearance: i32) -> boo
 /// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): interactive (an absent byte reads as interactive) and no transition
 /// that does not loop playing.
 pub fn is_usable_now(o: &Object) -> bool {
-    !o.placeable.as_ref().is_some_and(Placeable::transition_playing)
-        && crate::world::interact::interactive(o)
+    !o.placeable.as_ref().is_some_and(Placeable::transition_playing) && crate::world::interact::interactive(o)
 }
 
 /// The end of the placeable's animation (`CCPlaceable::OnAnimEventAnimationDone` 0x0074D200): the transition byte cleared;

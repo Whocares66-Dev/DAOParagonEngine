@@ -863,7 +863,10 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         class_id: w.property(h, 27, paragon_core::world::properties::PropertyValue::Total) as i32,
         level: w.property(h, 15, paragon_core::world::properties::PropertyValue::Total) as i32,
         race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
-        gender: w.get(h).map_or(paragon_core::world::creature::appearance::GENDER_CONSTRUCTED, paragon_core::world::creature::appearance::gender),
+        gender: w.get(h).map_or(
+            paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
+            paragon_core::world::creature::appearance::gender,
+        ),
         background: w.property(h, 37, paragon_core::world::properties::PropertyValue::Total) as i32,
     };
     if let Ok(json) = serde_json::to_vec(&meta) {

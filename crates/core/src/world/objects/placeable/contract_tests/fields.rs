@@ -341,8 +341,12 @@ fn a_rank_and_a_category_are_each_classs_own() {
         treasure_category: Some(category),
         ..InstanceValues::default()
     };
-    object(&mut w, p).state.extend(instance_state(&given(3, 13), ObjectType::Placeable));
-    object(&mut w, c).state.extend(instance_state(&given(5, 7), ObjectType::Creature));
+    object(&mut w, p)
+        .state
+        .extend(instance_state(&given(3, 13), ObjectType::Placeable));
+    object(&mut w, c)
+        .state
+        .extend(instance_state(&given(5, 7), ObjectType::Creature));
     let mut ask = |command, o| call_with(&mut w, None, OBJECT_INVALID, command, &[Value::Object(o)]);
     assert_eq!(ask(GET_PLACEABLE_TREASURE_RANK, p), [Value::Int(3)]);
     assert_eq!(ask(GET_PLACEABLE_TREASURE_CATEGORY, p), [Value::Int(13)]);
