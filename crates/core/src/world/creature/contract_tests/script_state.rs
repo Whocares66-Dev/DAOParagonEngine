@@ -626,8 +626,9 @@ fn a_failed_pop_fails_the_script_and_stores_nothing() {
             Wrong::Object => [I(1), I(3)],
             Wrong::Int => [O(c), F(3.0)],
         };
+        let before = field(&w, c, key);
         assert!(run(&mut w, c, command, &args, None).is_err(), "{case}");
-        assert_eq!(field(&w, c, key), None, "{case}");
+        assert_eq!(field(&w, c, key), before, "{case}");
     }
 }
 

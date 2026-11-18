@@ -37,10 +37,10 @@ fn set_sound_set_stores_a_new_name_and_its_default() {
     // Each row after the creature was given "ss_a" without `default`.
     #[rustfmt::skip]
     let rows = [
-        Row { case: "a new name", name: "ss_b", default: false, set: "ss_b", default_after: None },
+        Row { case: "a new name", name: "ss_b", default: false, set: "ss_b", default_after: Some("") },
         Row { case: "a new name as the default", name: "ss_b", default: true, set: "ss_b", default_after: Some("ss_b") },
-        Row { case: "the set it has, as the default: nothing", name: "ss_a", default: true, set: "ss_a", default_after: None },
-        Row { case: "another case is another name", name: "SS_A", default: false, set: "SS_A", default_after: None },
+        Row { case: "the set it has, as the default: nothing", name: "ss_a", default: true, set: "ss_a", default_after: Some("") },
+        Row { case: "another case is another name", name: "SS_A", default: false, set: "SS_A", default_after: Some("") },
         Row { case: "the empty name", name: "", default: true, set: "", default_after: Some("") },
     ];
     for row in rows {

@@ -1270,7 +1270,7 @@ fn the_bar_holds_the_first_four_members_and_their_summons() {
     let summoned_key = "creature.summon_link.is_summoned";
     w.get_mut(m[0]).unwrap().set_word(summoned_key, 1);
     assert_eq!(party_bar(&w).members, [hero, m[1], m[2], m[3]], "a summoned member");
-    w.get_mut(m[0]).unwrap().insert_state(summoned_key, 0);
+    w.get_mut(m[0]).unwrap().set_word(summoned_key, 0);
     assert_eq!(
         party_bar(&w).members,
         [hero, m[0], m[1], m[2]],

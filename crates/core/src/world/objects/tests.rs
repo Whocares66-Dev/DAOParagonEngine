@@ -829,8 +829,8 @@ fn read_fields_0x006c06f0_the_templates_group_caches_the_creatures_hostility() {
         let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
         world.get(demon).unwrap().creature.hostility.is_hostile
     };
-    assert_eq!(cached(true), Some(1));
-    assert_eq!(cached(false), Some(0));
+    assert!(cached(true));
+    assert!(!cached(false));
 }
 
 #[test]

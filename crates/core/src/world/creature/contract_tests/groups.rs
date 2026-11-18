@@ -573,5 +573,5 @@ fn a_team_set_on_no_object_changes_nothing() {
         assert!(call(&mut w, hero, SET_TEAM_ID, &[O(o), I(7)]).is_empty(), "{case}");
         assert!(team(&mut w, 7).is_empty(), "{case}");
     }
-    assert!(!(w.get(area).unwrap().allegiance.team != -1), "the area holds no team");
+    assert_eq!(w.get(area).unwrap().allegiance.team, -1, "the area holds no team");
 }

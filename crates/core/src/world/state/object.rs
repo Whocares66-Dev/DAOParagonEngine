@@ -610,8 +610,8 @@ impl Object {
 
     /// Whether a write of `key` by name is refused (see [`Self::insert_state`]).
     fn refuse(&mut self, key: &'static str) -> bool {
-        // A placeable's own records own their fields' names on a placeable alone (another class may keep a key of that
-        // name until its own records come).
+        // A placeable's and a creature's own records own their fields' names on an object of the class alone (another
+        // class may keep a key of that name until its own records come).
         let placeable = key
             .strip_prefix("placeable.")
             .or((self.kind == ObjectType::Placeable).then_some(key));

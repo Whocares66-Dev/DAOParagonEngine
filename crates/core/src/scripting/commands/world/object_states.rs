@@ -96,18 +96,18 @@ impl Functions<'_> {
 
     /// A creature's state `key` as its getter answers it: the state where the object is a creature (`default` where
     /// it holds none yet), 0 for anything `GetCreatureById` (0x005D58C0) finds no creature for.
-    fn creature_state(&self, o: u32, key: &'static str, default: i32) -> i32 {
+    fn creature_field(&self, o: u32, field: impl Fn(&crate::game::combat::CreatureData) -> i32) -> i32 {
         self.game
             .world
             .get(o)
             .filter(|x| x.kind == ObjectType::Creature)
-            .map_or(0, |x| x.state.get(key).copied().unwrap_or(default))
+            .map_or(0, |x| field(&x.creature))
     }
 
-    /// A creature's state `key` written; nothing for an object that is no creature.
-    fn set_creature_state(&mut self, o: u32, key: &'static str, v: i32) {
+    /// A creature's records written by `store`; nothing for an object that is no creature.
+    fn set_creature_field(&mut self, o: u32, store: impl FnOnce(&mut crate::game::combat::CreatureData)) {
         if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
-            x.insert_state(key, v);
+            store(&mut x.creature);
         }
     }
 

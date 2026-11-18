@@ -669,7 +669,7 @@ mod tests {
     }
 
     fn attribute(w: &World, id: u32, key: &str) -> Option<i32> {
-        w.get(id).unwrap().state.get(key).copied()
+        w.get(id).unwrap().word(key)
     }
 
     fn effect_of(id: i32, kind: i32, flags: i32, objects: Vec<u32>) -> crate::game::effects::EffectData {

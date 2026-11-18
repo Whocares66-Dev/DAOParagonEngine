@@ -35,7 +35,7 @@ use std::collections::{HashMap, HashSet};
 /// The DecayBehaviour whose corpse keeps its obstacle: the death hook skips `LiftObstacle` for it (`CMP EAX, 2` at 0x006B3647).
 const DECAY_KEPT: i32 = 2;
 
-/// The `ghost` state a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
+/// The ghost word a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
 pub fn is_ghost(o: &paragon_core::world::state::object::Object) -> bool {
     o.creature.controller.is_ghost()
 }

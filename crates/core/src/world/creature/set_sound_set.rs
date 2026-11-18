@@ -31,7 +31,8 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
     }
     // The set it had (+0x980 not 0, 0x006BD13C) lets its project go first (`SoundManager::UnloadProject` 0x005B8630, CALL
     // 0x006BD14D, before the stores): the host's audio, ahead of the load below.
-    if let Some(old) = replaced.filter(|old| !old.is_empty()) {
+    if !replaced.is_empty() {
+        let old = replaced;
         world.sound_set_unloads.push((world.sound_set_loads.len(), old));
     }
     // An empty name loads nothing (0x006BD173); else the project's load and its `Disable2DAProbabilities` test, the host's

@@ -1660,7 +1660,7 @@ fn holds(w: &World, creature: u32, id: i32) -> bool {
     list_of(w, creature).valid().any(|e| e.id == id)
 }
 
-/// How many sweeps the creature's controller counts for, none where it was never set.
+/// How many sweeps the creature's controller counts for, the constructor's 1 where it was never set.
 fn controller_counts(w: &World, creature: u32) -> Option<i32> {
     Some(w.get(creature).unwrap().creature.controller.interaction_count)
 }
