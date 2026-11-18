@@ -115,17 +115,16 @@ impl Default for EquipmentLayout {
 
 /// A creature's layout: the table's rows in order, the first row and every row whose `Tag` is the creature's own (as strings,
 /// case and all) giving `Layout`, `EnableWeaponSets` and `AvailableEquipmentSlots` (0x006A3F8F, 0x006A3FA9): the last of them
-/// stands, each column that is missing leaving the value before. No table leaves it as the constructor made it.
+/// stands, each column that is missing leaving the value before. A row without a `Tag` cell is a row of the empty tag: the
+/// load reads the cell into an empty string it makes first (0x006A3F1A) and compares that. No table leaves it as the
+/// constructor made it.
 pub fn equipment_layout(d: &dyn Data, tag: &str) -> EquipmentLayout {
     let mut layout = EquipmentLayout::default();
     for index in 0..d.m2da_rows(EQUIPMENT_LAYOUT, "").unwrap_or(0) {
         let Some(row) = d.m2da_row_id(EQUIPMENT_LAYOUT, index, "") else {
             continue;
         };
-        if index == 0
-            || d.m2da_string(EQUIPMENT_LAYOUT, "Tag", row, "")
-                .is_some_and(|t| t == tag)
-        {
+        if index == 0 || d.m2da_string(EQUIPMENT_LAYOUT, "Tag", row, "").unwrap_or_default() == tag {
             if let Some(v) = d.m2da_int(EQUIPMENT_LAYOUT, "Layout", row, "") {
                 layout.layout = v as u32;
             }

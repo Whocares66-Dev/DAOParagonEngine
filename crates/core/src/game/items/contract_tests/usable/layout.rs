@@ -89,6 +89,21 @@ const LOADED: [Loaded; 15] = [
     loaded("all slots as stored", Some(&SLOTS_ALL), "x", got(0, true, -1)),
 ];
 
+/// When a creature is loaded, a row of equipmentlayout without a Tag cell shall be a row of the empty tag: it gives its
+/// cells to a creature whose tag is empty, and to no other past row 0. [`CCCreature::LoadEquipmentLayout` 0x006A3EB0: the
+/// empty string made at 0x006A3F1A, the read into it at 0x006A3F39, then the compare with the creature's tag]
+#[test]
+fn a_row_without_a_tag_answers_a_creature_with_an_empty_tag() {
+    let mut d = Sheets::default();
+    d.rows.insert(EQUIPMENT_LAYOUT, vec![10, 11]);
+    d.strings.insert((EQUIPMENT_LAYOUT, "Tag", 10), "DEFAULT".into());
+    d.ints.insert((EQUIPMENT_LAYOUT, "Layout", 10), 1);
+    // Row 11 has no Tag cell.
+    d.ints.insert((EQUIPMENT_LAYOUT, "Layout", 11), 5);
+    assert_eq!(equipment_layout(&d, "").layout, 5, "the empty tag");
+    assert_eq!(equipment_layout(&d, PERSON).layout, 1, "another tag");
+}
+
 /// When a creature is loaded, the creature shall take its layout cells from the last row of equipmentlayout that is row 0
 /// or has its tag, else the constructor's. [`CCCreature::LoadEquipmentLayout` 0x006A3EB0 at 0x006A3EF9, 0x006A3F46,
 /// 0x006A3F4F, 0x006A3F9F, 0x006A3FBF]
