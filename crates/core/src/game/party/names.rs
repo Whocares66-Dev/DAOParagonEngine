@@ -41,7 +41,7 @@ pub fn background_defaults_index(world: &World, o: u32) -> i32 {
 /// `background_defaults` its background index names gives the dog's name (a talk-table id in the hashed column), kept
 /// where the row is not found (a row whose id has no text gives the empty name, as the exe's assignment does). A hero without stats looks row 0 up. The party's hero attribute (+0x1F8)
 /// the exe also sets is [`World::hero`] here. No creature: nothing.
-pub fn set_hero(world: &mut World, data: Option<&dyn Data>, hero: u32) {
+pub fn set_hero(world: &mut World, tables: &dyn Data, hero: u32) {
     let Some(h) = world.get(hero) else { return };
     let first = h.strings.get("name").cloned().unwrap_or_default();
     let row = if h.properties.is_empty() {
@@ -49,11 +49,10 @@ pub fn set_hero(world: &mut World, data: Option<&dyn Data>, hero: u32) {
     } else {
         background_defaults_index(world, hero)
     };
-    let dog = data.and_then(|d| {
-        let text = d.m2da_int_hashed(BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, row)?;
-        // The text is assigned whatever it is, an empty one too (0x00630347).
-        Some(d.string(text).unwrap_or_default())
-    });
+    // The text is assigned whatever it is, an empty one too (0x00630347).
+    let dog = tables
+        .m2da_int_hashed(BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, row)
+        .map(|text| tables.string(text).unwrap_or_default());
     let names = &mut world.party_state.names;
     names.first = first;
     if let Some(dog) = dog {

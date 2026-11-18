@@ -41,14 +41,25 @@ use crate::game::commands::{
     CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
 };
 
+use crate::ai::move_update;
+use crate::game::Game;
+use crate::game::combat::attack::reach;
+use crate::game::combat::perception;
+use crate::game::commands::queue;
+use crate::game::creature_update;
 use crate::game::party::follower_info::for_script_get_follow_party_leader;
 use crate::game::party::membership::members;
+use crate::game::party::selection;
 use crate::game::party::selection::controlled;
+use crate::gui::explore_actions;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::scripting::delivery;
+use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
+use crate::world::objects::placeables;
+use crate::world::state::object::{Object, ObjectType};
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right
 /// and y ahead.
@@ -210,7 +221,7 @@ pub fn slot_of(world: &World, follower: u32, leader: u32) -> Option<usize> {
 /// `param_1 == param_2` (0x00632640's `param_1 != param_2` test, `CCParty::GetFollowerFormationPositionForControlled`
 /// 0x00632BB0 passing the controlled creature).
 pub fn get_follower_would_be_location(
-    game: &mut crate::game::Game<'_>,
+    game: &mut Game<'_>,
     o: u32,
     leader: u32,
     ground: Option<Ground>,
@@ -249,7 +260,7 @@ const PAST_SLOTS_SAFE_REACH: f32 = 4.0;
 /// - `CCParty::CatchUpMembers` (0x006326C0, [`party_after_conversation`]) reaches this through 0x00632640 and keeps
 ///   its own call of [`would_be`]: it asks for active members only, whose slots are of the table, and holds no host.
 pub fn would_be_location(
-    game: &mut crate::game::Game<'_>,
+    game: &mut Game<'_>,
     follower: u32,
     leader: u32,
     slot: i32,
@@ -262,14 +273,14 @@ pub fn would_be_location(
         Ok(slot) if slot < SLOTS => {
             let ground = ground.filter(|_| in_area(follower)); // `movement` tested at 0x0076068E
             let spot = would_be(game.world, leader, slot, arrival, ground)?;
-            Some(match area_grid(game, follower) {
+            Some(match area_grid(game.world, game.tables(), follower) {
                 Some(data) if arrival => arrival_reach(game, data, leader, follower, spot, leader_at),
                 _ => spot,
             })
         }
         _ => {
-            let data = game.tables.filter(|_| in_area(leader));
-            let probe = crate::scripting::delivery::through_functions(game, |f| f.safe_probe(follower, true));
+            let data = in_area(leader).then_some(game.tables());
+            let probe = through_functions(game, |f| f.safe_probe(follower, true));
             match data.and_then(|d| d.safe_search_beyond(leader_at, 0.0, PAST_SLOTS_SAFE_REACH, &probe)) {
                 Some(
                     crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p),
@@ -319,7 +330,7 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
 /// - Anything else: the mover's personal space out along the target's orientation, facing it.
 ///
 /// The host then asks GetSafeLocation within 5 m of the answer.
-pub fn jump_spot(game: &mut crate::game::Game<'_>, mover: u32, target: u32) -> Option<(Vec3, Option<Vec3>)> {
+pub fn jump_spot(game: &mut Game<'_>, mover: u32, target: u32) -> Option<(Vec3, Option<Vec3>)> {
     let t = game.world.get(target)?;
     let (kind, at, orientation) = (t.kind, t.position, t.orientation);
     // Where the jump lands, the way to the target from there made unit (`Vector3::Normalized` 0x00451A30, CALL at 0x007A3ED2):
@@ -329,8 +340,7 @@ pub fn jump_spot(game: &mut crate::game::Game<'_>, mover: u32, target: u32) -> O
         ObjectType::Creature => {}
         // The placeable's branch (0x007A3DA6): its use point nearest its place, facing the placeable.
         ObjectType::Placeable => {
-            return crate::world::objects::placeables::jump_point_of_placeable(game.world, target)
-                .map(|(s, way)| (s, Some(way)));
+            return placeables::jump_point_of_placeable(game.world, target).map(|(s, way)| (s, Some(way)));
         }
         // Type byte 13, the waypoint's (0x007A3D8E): its own place, and its orientation (+0x130) taken as it is.
         ObjectType::Waypoint => return Some((at, Some(orientation))),
@@ -338,14 +348,14 @@ pub fn jump_spot(game: &mut crate::game::Game<'_>, mover: u32, target: u32) -> O
         // orientation (+0x130, `Vector3::Scale3` 0x008D8B00 at 0x007A3D73) from its place, facing it.
         _ => {
             return Some(facing_target(
-                at + orientation * crate::game::combat::attack::reach::per_space(game.world, game.tables(), mover),
+                at + orientation * reach::per_space(game.world, game.tables(), mover),
             ));
         }
     }
     // The target the controlled creature (`IsControlled` at 0x007A3E00) and the mover's party byte set (`InPartyByte` at
     // 0x007A3E0B): its place in the formation (CALL 0x006AA440 at 0x007A3E1C), the target's own place where that answers
     // false (the mover the controlled creature itself). The mover keeps its own orientation (+0x130, 0x007A3E21).
-    if target == controlled(game.world) && crate::game::creature_update::party_byte(game.world, mover) {
+    if target == controlled(game.world) && creature_update::party_byte(game.world, mover) {
         return Some((place_in_party_formation(game, mover, target).unwrap_or(at), None)); // CALL 0x006AA440 at 0x007A3E1C
     }
     // `RandomSymmetric(360)` (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359, in degrees made
@@ -355,8 +365,7 @@ pub fn jump_spot(game: &mut crate::game::Game<'_>, mover: u32, target: u32) -> O
     // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
     // Both personal spaces (slot 0x9C of the target at 0x007A3E73, then the mover's at 0x007A3E83, `FADD` at 0x007A3E85).
-    let away = crate::game::combat::attack::reach::per_space(game.world, game.tables(), target)
-        + crate::game::combat::attack::reach::per_space(game.world, game.tables(), mover);
+    let away = reach::per_space(game.world, game.tables(), target) + reach::per_space(game.world, game.tables(), mover);
     // `Vector3::Scale3` (0x008D8B00 at 0x007A3E9F) added to the target's place (`ADDPS` at 0x007A3EB5).
     Some(facing_target(way * away + at))
 }
@@ -371,11 +380,11 @@ const NEAR_CONTROLLED_SQUARED: f32 = 0.01;
 /// 0x0069F140), not the controlled creature (`IsControlled` 0x006A7D30), asked for a spot whose squared distance in x and y
 /// from the controlled creature is under 0.01, takes its place in the formation ([`place_in_party_formation`]); any other
 /// creature or spot, the spot given. The exe then asks GetSafeLocation about the answer, as the callers here do.
-pub fn place_near_controlled_in_formation(game: &mut crate::game::Game<'_>, creature: u32, at: Vec3) -> Vec3 {
+pub fn place_near_controlled_in_formation(game: &mut Game<'_>, creature: u32, at: Vec3) -> Vec3 {
     let leader = controlled(game.world);
     let Some(l) = game.world.get(leader) else { return at };
     let near = at.xy().distance_squared(l.position.xy()) < NEAR_CONTROLLED_SQUARED;
-    if near && crate::game::creature_update::party_byte(game.world, creature) && creature != leader {
+    if near && creature_update::party_byte(game.world, creature) && creature != leader {
         return place_in_party_formation(game, creature, leader).unwrap_or(at);
     }
     at
@@ -397,11 +406,9 @@ const ARRIVAL_SAFE_REACH: f32 = 5.0;
 /// 0x00A62A90, `NearestFree` 0x0073E7F0); then, with no straight walk from it to the controlled creature
 /// (`MovementPath::Direct(1, 1)` 0x00A626F0), GetSafeLocation (0x0073E370) about the controlled creature, from both personal
 /// spaces out to 5 m, whose point is taken where it writes one.
-pub fn place_in_party_formation(game: &mut crate::game::Game<'_>, creature: u32, controlled: u32) -> Option<Vec3> {
+pub fn place_in_party_formation(game: &mut Game<'_>, creature: u32, controlled: u32) -> Option<Vec3> {
     let world = &*game.world;
-    if !crate::game::creature_update::party_byte(world, creature)
-        || creature == crate::game::party::selection::controlled(world)
-    {
+    if !creature_update::party_byte(world, creature) || creature == selection::controlled(world) {
         return None;
     }
     let (leader_at, orientation) = world.get(controlled).map(|l| (l.position, l.orientation))?;
@@ -409,7 +416,7 @@ pub fn place_in_party_formation(game: &mut crate::game::Game<'_>, creature: u32,
     let slot = usize::try_from(slot_raw(world, creature, controlled)).unwrap_or(SLOTS); // CALL 0x00631D90 at 0x006AA47B
     let offset = slot_offset(slot, true, world.party_state.follow.swapped);
     let mut spot = slot_offset_location(offset, leader_at, orientation);
-    let Some(data) = area_grid(game, creature) else {
+    let Some(data) = area_grid(world, game.tables(), creature) else {
         return Some(spot); // slot 0xA0 at 0x006AA49C
     };
     if let Some(free) = data.free_formation_spot(spot, leader_at) {
@@ -422,12 +429,9 @@ pub fn place_in_party_formation(game: &mut crate::game::Game<'_>, creature: u32,
 /// area (its slot 0xA0, `GetArea` 0x00695CD0, as `WouldBeLocation` passes it at 0x007608D6 and `PlaceInPartyFormation` at
 /// 0x006AA49C). None for a follower in no area, or a host with no grid: the slot's spot then stays where its offset puts it
 /// (`JZ 0x007607D2` at 0x00760699).
-fn area_grid<'a>(game: &crate::game::Game<'a>, follower: u32) -> Option<&'a dyn Data> {
-    let in_area = game
-        .world
-        .get(follower)
-        .is_some_and(|o| game.world.get(o.area).is_some());
-    game.tables.filter(|_| in_area)
+fn area_grid<'t>(world: &World, tables: &'t dyn Data, follower: u32) -> Option<&'t dyn Data> {
+    let in_area = world.get(follower).is_some_and(|o| world.get(o.area).is_some());
+    in_area.then_some(tables)
 }
 
 /// `PartyFollow::SlotLocation` (0x007605B0)'s last step for an arrival slot (arrival 1, 0x00760708), the slot's spot on free
@@ -454,35 +458,33 @@ fn area_grid<'a>(game: &crate::game::Game<'a>, follower: u32) -> Option<&'a dyn 
 /// - `PlaceParty`'s call (0x006C75BF, arrival 1): `crate::world::transition::place_party` takes the arrival slot's offset alone
 ///   and neither the free ground nor this step; it holds the world and its host's GetSafeLocation, no walk grid.
 pub fn arrival_reach(
-    game: &mut crate::game::Game<'_>,
+    game: &mut Game<'_>,
     data: &dyn Data,
     leader: u32,
     follower: u32,
     spot: Vec3,
     leader_at: Vec3,
 ) -> Vec3 {
-    let mover = crate::ai::move_update::mover_of(Some(data), game.world, follower);
+    let mover = move_update::mover_of(Some(data), game.world, follower);
     if data.walk_straight(spot, leader_at, mover) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
-    let away = crate::game::combat::attack::reach::per_space(game.world, game.tables(), leader)
-        + crate::game::combat::attack::reach::per_space(game.world, game.tables(), follower);
-    let probe = crate::scripting::delivery::through_functions(game, |f| f.safe_probe(follower, true));
+    let away =
+        reach::per_space(game.world, game.tables(), leader) + reach::per_space(game.world, game.tables(), follower);
+    let probe = through_functions(game, |f| f.safe_probe(follower, true));
     match data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe) {
         Some(crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p)) => p,
         _ => spot,
     }
 }
 
-/// What a follower is doing as `PartyFollow::ShouldMove` (0x00760980) reads it: its command under way
-/// (`GetCurrentCommandType` 0x0073C600) or, with none, its queue's first (the list at +0x2CC, read by the caller itself
-/// where the type came back 0); none for idle.
-fn doing(world: &World, o: u32) -> Option<&CommandData> {
-    world.get(o).and_then(|o| o.current.as_ref().or(o.commands.front()))
-}
-
-fn combat_state(world: &World, o: u32) -> crate::game::combat::combat_data::CombatState {
-    world.get(o).map(|o| o.creature.combat.state()).unwrap_or_default()
+impl Object {
+    /// What a follower is doing as `PartyFollow::ShouldMove` (0x00760980) reads it: its command under way
+    /// (`GetCurrentCommandType` 0x0073C600) or, with none, its queue's first (the list at +0x2CC, read by the caller
+    /// itself where the type came back 0); none for idle.
+    fn doing(&self) -> Option<&CommandData> {
+        self.current.as_ref().or(self.commands.front())
+    }
 }
 
 /// `PartyFollow::LeaderPerceives` (0x00760940): whether `leader` perceives `follower`, the follower's id in the leader's
@@ -503,18 +505,15 @@ pub fn leader_perceives(world: &World, leader: u32, follower: u32) -> bool {
 /// stands; it is the follower's personal space, the slot's length and 2 m, and 2 m more while the leader's state is idle
 /// or turning (0x00760A8A-0x00760AA7, the host leaving such a leader out of `motion`). Exactly at the distance moves
 /// (0x00760ABD `TEST AH, 0x41`).
-pub fn should_move(game: &crate::game::Game<'_>, follower: u32, leader: u32, slot: usize) -> bool {
-    let world = &*game.world;
+pub fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32, slot: usize) -> bool {
     let (Some(o), Some(l)) = (world.get(follower), world.get(leader)) else {
         return false;
     };
     let motion = world.party_state.motion.get(&leader);
     let reference = motion.map_or(l.position, |m| m.destination);
     let standing = motion.is_none();
-    let start = crate::game::combat::attack::reach::per_space(game.world, game.tables(), follower)
-        + slot_length(slot)
-        + MARGIN
-        + if standing { MARGIN } else { 0.0 };
+    let start =
+        reach::per_space(world, tables, follower) + slot_length(slot) + MARGIN + if standing { MARGIN } else { 0.0 };
     // Measured in line as `Distance2D` (0x0067A000) measures it (0x00760A33-0x00760A68: the sum, then its root, each
     // stored as a float).
     if distance_2d(o.position, reference) < start {
@@ -534,10 +533,10 @@ pub fn should_move(game: &crate::game::Game<'_>, follower: u32, leader: u32, slo
     // SetHero branch), and the followers outside the party are not IsInParty's.
     if o.area == l.area
         && !world.creature_dead(follower)
-        && combat_state(world, follower).is_out()
+        && o.creature.combat.state().is_out()
         && o.creature.combat.attack_target().is_none()
     {
-        match doing(world, follower) {
+        match o.doing() {
             None => return true,
             // A move's player flag (6) is read from the current command while it has sub-actions left, else from the
             // queue's first (0x00760BC1-0x00760BF8): a finished player's move with nothing queued holds the follower
@@ -552,8 +551,8 @@ pub fn should_move(game: &crate::game::Game<'_>, follower: u32, leader: u32, slo
             _ => {}
         }
     }
-    !combat_state(world, leader).is_in_combat()
-        && !combat_state(world, follower).is_in_combat()
+    !l.creature.combat.state().is_in_combat()
+        && !o.creature.combat.state().is_in_combat()
         && !world.creature_dead(follower)
         && !leader_perceives(world, leader, follower)
 }
@@ -579,7 +578,7 @@ pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
     let (Some(l), Some(o)) = (world.get(leader), world.get(follower)) else {
         return;
     };
-    if !combat_state(world, follower).is_out() {
+    if !o.creature.combat.state().is_out() {
         return;
     }
     // The difference in single precision (`SUBPS`, 0x00760491), its squares summed on the x87 stack unrounded, x² + y²
@@ -604,7 +603,7 @@ pub const MOVE_DELAY: usize = 2;
 /// move under way retargeted in place (no COMMAND_COMPLETE), else a new one queued after a hard clear
 /// (commands.gda row 20), its start put off `delay_ms`; before it the click's drops the queue's moves and
 /// the follow's the command numbered 20 ([`FOLLOW_REMOVED_COMMAND`]). `run` its flag 1, `player` its flag 6.
-pub fn issue_move(game: &mut crate::game::Game<'_>, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
+pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
     let spot = spot.unoriented();
     // The move's float 0: the click's own distance (0, `MoveGroupTo`'s FLDZ at 0x00638A73 and 0x00638CBD), the follow's 1e-6.
     let distance = if player { 0.0 } else { FOLLOW_MOVE_DISTANCE };
@@ -720,14 +719,14 @@ pub struct QueuedMove {
 /// data `m` gives, filed by `QueueNewCommand(20, data, front, static, player issued, override)` (0x0073D000,
 /// [`crate::game::commands::queue::queue_new_command`]). The exe answers 1 whatever comes of it; false here only where there is no
 /// such object.
-pub fn queue_move_to_location(game: &mut crate::game::Game<'_>, o: u32, spot: Location, m: QueuedMove) -> bool {
+pub fn queue_move_to_location(game: &mut Game<'_>, o: u32, spot: Location, m: QueuedMove) -> bool {
     let mut flags = vec![false; crate::ai::in_way::FLAG_FOLLOW + 1];
     flags[FLAG_RUN] = m.run;
     flags[FLAG_PLAYER] = m.player;
     flags[crate::ai::in_way::FLAG_PUSHED] = m.pushed;
     flags[crate::ai::in_way::FLAG_FOLLOW] = m.follow;
-    crate::scripting::delivery::through_functions(game, |f| {
-        crate::game::commands::queue::queue_new_command(
+    through_functions(game, |f| {
+        queue::queue_new_command(
             f,
             o,
             CommandData {
@@ -752,7 +751,7 @@ pub fn queue_move_to_location(game: &mut crate::game::Game<'_>, o: u32, spot: Lo
 /// The party update is run by the controlled creature's own update (`CCCreature::Update` 0x006BE4B0 at 0x006BE85A, in the
 /// statue block, `this` the controlled creature), with that update's seconds (`ObjectTimer` +8): it waits for the creature's
 /// turn in the time slice (`World_Update` 0x0064B010): the host calls it at that turn, between the rings and the heartbeat.
-pub fn party_follow(game: &mut crate::game::Game<'_>, seconds: f32, ground: Option<Ground>) {
+pub fn party_follow(game: &mut Game<'_>, seconds: f32, ground: Option<Ground>) {
     // Called from the controlled creature's statue block, which its turn runs (`Turn::party_update`).
     let leader = controlled(game.world);
     // The update's seconds are its `ObjectTimer` milliseconds times the double at 0x00AE7118 (0x006BE5B8, `[ESP+0x28]`), which
@@ -778,7 +777,7 @@ pub fn party_follow(game: &mut crate::game::Game<'_>, seconds: f32, ground: Opti
 /// The pack found full (+0x4A9, 0x00630FF8) is taken at the party update's half-second step, after the follow: the flag
 /// cleared (0x00631005) and EVENT_TYPE_INVENTORY_FULL delivered at once to the module (`GetModule` 0x005D4FC0, its id the
 /// event's sender and receiver; `DeliverNow` CALL 0x00631084).
-fn inventory_full(game: &mut crate::game::Game<'_>) {
+fn inventory_full(game: &mut Game<'_>) {
     if !std::mem::take(&mut game.world.party_state.inventory_full) {
         return;
     }
@@ -789,7 +788,7 @@ fn inventory_full(game: &mut crate::game::Game<'_>) {
     let mut e = crate::scripting::events::EventData::new(EVENT_INVENTORY_FULL);
     e.creator = module;
     e.target = module;
-    if let Err(error) = crate::scripting::delivery::run_on_object(game, module, e) {
+    if let Err(error) = delivery::run_on_object(game, module, e) {
         game.print(format!("INVENTORY_FULL: {error}"));
     }
 }
@@ -811,7 +810,7 @@ const EVENT_INVENTORY_FULL: i32 = 85;
 /// - 0x00760FB5, the signed slot test, which lets a negative slot through: `GetFollowerSlot` counts one only for the head
 ///   member behind a controlled creature outside the active party, which the game does not make (`ShouldMove` would read
 ///   its slot lengths out of range at 0x00760A87); [`slot_of`] gives none and the follower is passed over.
-pub fn follow_update(game: &mut crate::game::Game<'_>, ground: Option<Ground>) {
+pub fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
     let leader = controlled(game.world);
     let Some(l) = game.world.get(leader) else { return };
     let (area, leader_orientation) = (l.area, l.orientation);
@@ -839,7 +838,7 @@ pub fn follow_update(game: &mut crate::game::Game<'_>, ground: Option<Ground>) {
         // Its follow flag (`ForScript_GetFollowPartyLeader` 0x00632A80): TRUE for one with no follower-map entry.
         if !for_script_get_follow_party_leader(game.world, follower)
             || slot >= SLOTS
-            || !should_move(game, follower, leader, slot)
+            || !should_move(game.world, game.tables(), follower, leader, slot)
         {
             continue;
         }
@@ -896,9 +895,9 @@ pub fn follow_update(game: &mut crate::game::Game<'_>, ground: Option<Ground>) {
         }
         // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing the
         // jump's second vector.
-        let data = game.tables;
+        let tables = game.tables();
         game.world
-            .queue_jump_to_location(data, follower, spot, area, true, true, false);
+            .queue_jump_to_location(Some(tables), follower, spot, area, true, true, false);
     }
 }
 
@@ -942,16 +941,16 @@ const IMMOBILE: i32 =
 ///
 /// `PlayerSteering::MoveToPoint` (0x00764020) asks `CCParty::MoveGroupTo` with run 1, a literal (`00764122 PUSH 0x1`): a click
 /// runs the party whatever its run/walk toggle (+0x4A8), which only the steering's own input reads (`ReadInput` 0x00763A00).
-pub fn move_click(game: &mut crate::game::Game<'_>, point: Vec3, ground: Option<Ground>) {
+pub fn move_click(game: &mut Game<'_>, point: Vec3, ground: Option<Ground>) {
     let leader = controlled(game.world);
     if game.world.get(leader).is_none() || game.world.creature_dead(leader) {
         return;
     }
     group_move(game, point, true, ground); // CALL 0x006389F0 at 0x0076412C, run 1 pushed at 0x00764122
-    crate::scripting::delivery::through_functions(game, |f| {
-        crate::gui::explore_actions::order_received(f, leader, crate::scripting::value::OBJECT_INVALID)
+    through_functions(game, |f| {
+        explore_actions::order_received(f, leader, crate::scripting::value::OBJECT_INVALID)
     });
-    crate::scripting::delivery::through_functions(game, |f| f.send_training_event(TRAINING_MOVE, None));
+    through_functions(game, |f| f.send_training_event(TRAINING_MOVE, None));
 }
 
 /// The pre-move byte `s_movePressed` (0x00C35E77), which `HandleMessage_MoveCharacterToLocationMessage` (0x0070C9A0) tests. It is
@@ -1017,7 +1016,7 @@ const TRAINING_MOVE: i32 = 0x431;
 /// `s_walkFormation + slot * 0x10` unbounded there (0x00760667-0x00760671: the arrival table for 11 to 21, other data
 /// beyond), but the game selects only party members behind a controlled party member (`Party::Select` 0x00639E50, the
 /// drag's list 0x007121E0, 0x006377E0 for a controlled creature leaving), whose slots are their party indices less one.
-pub fn group_move(game: &mut crate::game::Game<'_>, point: Vec3, run: bool, ground: Option<Ground>) {
+pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Ground>) {
     let leader = controlled(game.world);
     let Some(l) = game.world.get(leader) else { return };
     let (area, from, orientation) = (l.area, l.position, l.orientation);
@@ -1056,7 +1055,7 @@ pub fn group_move(game: &mut crate::game::Game<'_>, point: Vec3, run: bool, grou
     // (`GetSelectionFiltered(0x81)` at 0x00638A48). With none left nobody is ordered, the controlled creature neither
     // (0x00638A53, 0x00638A62); with any left the controlled creature is ordered all the same, left out or not
     // (0x00638A86), and the count and the last creature below are the filtered list's.
-    let movers = crate::game::party::selection::selection_filtered(game.world, game.tables, IMMOBILE);
+    let movers = selection::selection_filtered(game.world, game.tables(), IMMOBILE);
     if movers.is_empty() {
         return;
     }
@@ -1097,7 +1096,10 @@ pub fn group_move(game: &mut crate::game::Game<'_>, point: Vec3, run: bool, grou
         .and_then(|&m| game.world.get(m))
         .map_or(0.0, |o| ground_off(o.position));
     let extra = if leader_off > last_off { STAGGER_MS } else { 0 };
-    let fighting = combat_state(game.world, leader).is_in_combat();
+    let fighting = game
+        .world
+        .get(leader)
+        .is_some_and(|l| l.creature.combat.state().is_in_combat());
     for member in movers {
         if member == leader {
             continue;
@@ -1133,7 +1135,7 @@ pub fn party_after_conversation(
     for member in members(world) {
         if member == leader
             || world.get(member).is_none()
-            || crate::game::combat::perception::still_perceived_in_own_range(world, member, leader, view, ray)
+            || perception::still_perceived_in_own_range(world, member, leader, view, ray)
         {
             continue;
         }

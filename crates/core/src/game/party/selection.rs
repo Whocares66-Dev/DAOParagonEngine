@@ -18,6 +18,8 @@
 //! 0x00634260, `RebuildSelectedCreatures` 0x00635B40, `FillSelectedCreatures` 0x00635A90 and `VectorUniqueDifference`
 //! 0x006353D0); here it is one list of ids, and those four have nothing to do.
 
+use crate::game::Game;
+use crate::game::effects::queries;
 use crate::game::party::follow;
 use crate::game::party::membership::for_script_set_party_leader;
 use crate::game::party::membership::in_party;
@@ -26,6 +28,8 @@ use crate::game::party::membership::leader;
 use crate::game::party::membership::members;
 use crate::game::party::party_bar::party_bar;
 use crate::game::party::player::set_controlled;
+use crate::gui::tutorials;
+use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -165,7 +169,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         s.input_group_refreshes.push(o);
     }
     if o != OBJECT_INVALID && o != leader(world) {
-        crate::gui::tutorials::queue_training_event(world, SELECTED_ANOTHER);
+        tutorials::queue_training_event(world, SELECTED_ANOTHER);
     }
     on_selection_changed(world);
     follow::reset_catch_up(world);
@@ -294,7 +298,7 @@ pub const ON_SELECT: i32 = 89;
 /// runs ON_SELECT (89) on it at once, the id its creator and its target (`CCObject::RunEventScript` 0x00639F58); `add` true
 /// (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are selected, control kept. Only this
 /// select raises ON_SELECT.
-pub fn select(game: &mut crate::game::Game<'_>, o: u32, add: bool) -> bool {
+pub fn select(game: &mut Game<'_>, o: u32, add: bool) -> bool {
     let world = &mut *game.world;
     // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7),
     // where more than one is selected (+0x184's size, 0x00639EBB-0x00639ED4).
@@ -318,7 +322,7 @@ pub fn select(game: &mut crate::game::Game<'_>, o: u32, add: bool) -> bool {
         let mut event = crate::scripting::events::EventData::new(ON_SELECT);
         event.creator = o;
         event.target = o;
-        crate::scripting::delivery::through_functions(game, |f| f.run_event_script(o, event)); // CALL 0x00698960 at 0x00639F58
+        through_functions(game, |f| f.run_event_script(o, event)); // CALL 0x00698960 at 0x00639F58
     }
     true
 }
@@ -327,11 +331,7 @@ pub fn select(game: &mut crate::game::Game<'_>, o: u32, add: bool) -> bool {
 /// the hover `UpdateCursor` 0x0070F270 keeps) is selected as a click selects it ([`select`], `CALL 0x00639E50`), the
 /// message's byte (+4, Shift's binding) as `add`. The message is handled whatever the select answers (`MOV AL,0x1` at
 /// 0x0070C0D2).
-pub fn handle_message_select_party_member_under_cursor_message(
-    game: &mut crate::game::Game<'_>,
-    object: u32,
-    add: bool,
-) -> bool {
+pub fn handle_message_select_party_member_under_cursor_message(game: &mut Game<'_>, object: u32, add: bool) -> bool {
     select(game, object, add);
     true
 }
@@ -341,11 +341,7 @@ pub fn handle_message_select_party_member_under_cursor_message(
 /// slot), which is selected as a click selects it ([`select`], `CALL 0x00639E50` at 0x0063A00C), the message's byte at +6
 /// (Shift's "Inclusive" bindings) adding it. A slot past the bar's members selects no one (`JNC` at 0x00639FE3). The
 /// message is always taken (`MOV AL, 0x1` at 0x0063A014).
-pub fn handle_message_select_party_member_index_message(
-    game: &mut crate::game::Game<'_>,
-    index: u16,
-    add: bool,
-) -> bool {
+pub fn handle_message_select_party_member_index_message(game: &mut Game<'_>, index: u16, add: bool) -> bool {
     if let Some(&member) = party_bar(&*game.world).members.get(usize::from(index)) {
         select(game, member, add);
     }
@@ -428,10 +424,10 @@ pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool
 
 /// The selected creatures whose effect flags do not meet `mask` (`CCParty::GetSelectionFiltered` 0x006360C0 over +0x194;
 /// `EffectsHolder::GetEffectsFlags` 0x00A64740): the movers of a group order (mask 0x81) and the primary click's (0x80).
-pub fn selection_filtered(world: &World, data: Option<&dyn Data>, mask: i32) -> Vec<u32> {
+pub fn selection_filtered(world: &World, tables: &dyn Data, mask: i32) -> Vec<u32> {
     selection(world)
         .into_iter()
-        .filter(|&o| crate::game::effects::queries::effects_flags(world, data, o) & mask == 0)
+        .filter(|&o| queries::effects_flags(world, Some(tables), o) & mask == 0)
         .collect()
 }
 

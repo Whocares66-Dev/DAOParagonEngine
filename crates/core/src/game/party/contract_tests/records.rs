@@ -619,7 +619,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
                 h.properties.store(property, kind, value);
             }
         }
-        set_hero(&mut w, Some(&table(index)), hero);
+        set_hero(&mut w, &table(index), hero);
         assert_eq!(w.party_state.names.full(), "Aldric ", "{case}");
         assert_eq!(w.party_state.names.dog, "Barkspawn", "{case}: row {index}");
     }
@@ -629,7 +629,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
     w.party_state.names.dog = "Kept".into();
     w.get_mut(hero).unwrap().state.insert("race", 3);
     w.get_mut(hero).unwrap().properties.store(27, BASE, 1.0);
-    set_hero(&mut w, Some(&table(2_301)), hero);
+    set_hero(&mut w, &table(2_301), hero);
     assert_eq!(w.party_state.names.dog, "Kept");
 }
 

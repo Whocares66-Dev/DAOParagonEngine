@@ -22,7 +22,7 @@ pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
 /// as soon as any other's differs (0x007127A6), a dead member's counting as -1 so that it breaks the agreement; none with no
 /// member left or no party.
 pub fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {
-    let members = selection_filtered(world, data, MARKER_FILTER);
+    let members = selection_filtered(world, data.unwrap_or(&crate::game::NoTables), MARKER_FILTER);
     let first = attack_target(world, *members.first()?);
     if members.iter().all(|&m| attack_target(world, m) == first) {
         first

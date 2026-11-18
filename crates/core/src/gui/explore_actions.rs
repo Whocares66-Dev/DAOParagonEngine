@@ -304,7 +304,7 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
 ///   of the target's (slot 0x100) that is not 0, the first member is ordered to use it (`Orders::UseObject`) with that action.
 /// - any other kind: nothing.
 pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, secondary: bool) {
-    let members = crate::game::party::selection::selection_filtered(f.game.world, f.game.tables, BARS_ORDERS);
+    let members = crate::game::party::selection::selection_filtered(f.game.world, f.game.tables(), BARS_ORDERS);
     match kind {
         KIND_TALK => {
             if let Some(&speaker) = members.first() {
@@ -593,7 +593,7 @@ pub fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
 /// performed again (the message `PerformPrimaryActionOnTargetUnderCursor` to the mode: every selected member attacks); then the
 /// member's attack target is the cursor's object.
 pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost, cursor_object: u32) {
-    for member in crate::game::party::selection::selection_filtered(f.game.world, f.game.tables, BARS_ORDERS) {
+    for member in crate::game::party::selection::selection_filtered(f.game.world, f.game.tables(), BARS_ORDERS) {
         let controlled = crate::game::party::selection::controlled(f.game.world);
         if hostile_target_of_creature(f.game.world, controlled).is_some() {
             perform_primary_action(f, host, cursor_object);

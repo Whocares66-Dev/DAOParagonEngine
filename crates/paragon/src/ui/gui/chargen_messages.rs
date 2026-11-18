@@ -651,7 +651,7 @@ pub(super) fn chargen_message(
                     }
                     SelectNameStep::SetHero(hero) => {
                         let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-                        paragon_core::game::party::names::set_hero(&mut world.0, Some(&data), hero);
+                        paragon_core::game::party::names::set_hero(&mut world.0, &data, hero);
                     }
                 }
             }

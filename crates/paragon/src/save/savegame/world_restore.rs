@@ -328,7 +328,7 @@ fn read_party(
         restore_party_settings(f.game.world, &save.party);
         // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the dog's by
         // its background.
-        paragon_core::game::party::names::set_hero(f.game.world, f.game.tables, hero);
+        paragon_core::game::party::names::set_hero(f.game.world, f.game.tables(), hero);
         // The party's tracking is not saved (party +0x414/+0x428/+0x42C): a load recomputes it through the restore's own
         // path. Each creature's restore (0x006BE980) calls SetFollowerState at 0x006BEAA1, and states 1 and 7 reach
         // 0x00637560, whose call at 0x006377AD recomputes; each ability is then re-added by AddAbility (0x0071EAC0),

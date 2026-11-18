@@ -121,7 +121,7 @@ pub fn end_character(
         // The party's hero set (`CCParty::SetHero` 0x00630240): its first name, and the dog's by the hero's background.
         let data = super::install_data::InstallData::new(install, talks);
         let hero = world.0.hero();
-        paragon_core::game::party::names::set_hero(&mut world.0, Some(&data), hero);
+        paragon_core::game::party::names::set_hero(&mut world.0, &data, hero);
     };
     char_gen_end(world, install, cache, talks, message, paperdoll, after_event, host)
 }

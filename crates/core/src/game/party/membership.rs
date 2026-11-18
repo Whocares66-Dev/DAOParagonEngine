@@ -21,6 +21,9 @@
 
 use crate::ai::ai_level::update_ai_level;
 use crate::ai::ai_level::update_all_ai_levels;
+use crate::game::Game;
+use crate::game::combat::perception;
+use crate::game::items::inventory;
 use crate::game::party::approval::ApprovalRecord;
 use crate::game::party::approval::approval_records;
 use crate::game::party::follower_info::FollowerChange;
@@ -30,6 +33,8 @@ use crate::game::party::item_abilities;
 use crate::game::party::names;
 use crate::game::party::selection::controlled;
 use crate::game::party::selection::set_selection;
+use crate::gui::quickbar;
+use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -416,7 +421,7 @@ enum Leaving {
 /// - leave (0): out of the active party, then, where that went through, out of the pool;
 /// - join (1, 7): into the pool with the state, then into the active party;
 /// - bench (2, 3, 5): out of the active party, then, where that went through, into the pool with the state.
-pub(crate) fn script_backend_set_follower_state(game: &mut crate::game::Game<'_>, o: u32, state: i32) {
+pub(crate) fn script_backend_set_follower_state(game: &mut Game<'_>, o: u32, state: i32) {
     let Some(change) = FollowerChange::of_script(state) else {
         return;
     };
@@ -425,7 +430,7 @@ pub(crate) fn script_backend_set_follower_state(game: &mut crate::game::Game<'_>
     }
     match change {
         FollowerChange::Leave => {
-            if remove(game.world, game.tables, o, Leaving::Asked) {
+            if remove(game.world, game.tables(), o, Leaving::Asked) {
                 remove_from_pool(game.world, o, Leaving::Asked);
             }
         }
@@ -434,7 +439,7 @@ pub(crate) fn script_backend_set_follower_state(game: &mut crate::game::Game<'_>
             add(game, o);
         }
         FollowerChange::Bench(state) => {
-            if remove(game.world, game.tables, o, Leaving::Asked) {
+            if remove(game.world, game.tables(), o, Leaving::Asked) {
                 add_to_pool(game, o, state);
             }
         }
@@ -451,7 +456,7 @@ pub(crate) fn script_backend_set_follower_state(game: &mut crate::game::Game<'_>
 ///   (`GuiAbilitiesAddIfNotOwner` 0x00719B30);
 /// - a creature of rank 1 names the party after it (`SetHero` 0x00630240); any other whose tag is gen00fl_dog gives
 ///   the party's dog name its own name (0x0063A172), where the host has given it one.
-fn add_to_pool(game: &mut crate::game::Game<'_>, o: u32, state: FollowerState) {
+fn add_to_pool(game: &mut Game<'_>, o: u32, state: FollowerState) {
     if let Some(r) = game.world.party_state.membership.record_mut(o) {
         r.state = state;
         return;
@@ -465,10 +470,10 @@ fn add_to_pool(game: &mut crate::game::Game<'_>, o: u32, state: FollowerState) {
     }
     crate::ai::tactics::party_tactics::PartyTactics::ensure(game.world, o); // 0x006A9030
     join_inventory(game, o); // 0x006A8C10
-    crate::gui::quickbar::ensure_party_data(game.world, o); // CALL 0x0071CCD0 at 0x0063A11C
+    quickbar::ensure_party_data(game.world, o); // CALL 0x0071CCD0 at 0x0063A11C
     item_abilities::on_join_pool(game.world, o); // 0x00719B30
     if game.world.is_hero(o) {
-        names::set_hero(game.world, game.tables, o); // CALL 0x00630240 at 0x0063A159
+        names::set_hero(game.world, game.tables(), o); // CALL 0x00630240 at 0x0063A159
     } else if let Some(name) = game
         .world
         .get(o)
@@ -490,12 +495,12 @@ fn add_to_pool(game: &mut crate::game::Game<'_>, o: u32, state: FollowerState) {
 ///
 /// The portrait, the off-screen indicator and the plot marker it refreshes are views the host derives from the list.
 /// Not kept, having no reader: the creature's owner id (+0xBDC) and the party's member records (+0x214).
-fn add(game: &mut crate::game::Game<'_>, o: u32) {
+fn add(game: &mut Game<'_>, o: u32) {
     let m = &game.world.party_state.membership;
     if m.active.contains(&o) || m.non_party.contains(&o) {
         return;
     }
-    join_party_group(game, o);
+    join_party_group(game.world, o);
     let at = join_at(game.world, o);
     let active = &mut game.world.party_state.membership.active;
     active.insert(at, o);
@@ -508,25 +513,25 @@ fn add(game: &mut crate::game::Game<'_>, o: u32) {
         c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     }
     if !game.world.get(o).is_some_and(|c| c.is_active()) {
-        crate::scripting::delivery::through_functions(game, |f| f.set_active(o, true));
+        through_functions(game, |f| f.set_active(o, true));
     }
     game.world.band_pass_due = true;
-    crate::game::combat::perception::refresh_survival(game.world, game.tables());
+    perception::refresh_survival(game.world, game.tables());
 }
 
 /// A creature joining the active party takes the party's group (`CCParty::Add` 0x00637560 calls the creature's
 /// SetGroupId, vtable +0x170, with party+0x1E4, 0, GROUP_PC); leaving the party leaves the group as it is. A plot
 /// follower such as Alistair (template GroupId 3; WR_SetFollowerState gives GROUP_FRIENDLY to every state but ACTIVE)
 /// so becomes the hero's group, hostile to what the party is hostile to (#68).
-pub(crate) fn join_party_group(game: &mut crate::game::Game<'_>, o: u32) {
-    let old = crate::game::combat::perception::group(game.world, o);
+pub(crate) fn join_party_group(world: &mut World, o: u32) {
+    let old = perception::group(world, o);
     if old == PARTY_GROUP {
         return;
     }
-    if let Some(c) = game.world.get_mut(o) {
+    if let Some(c) = world.get_mut(o) {
         c.state.insert("group", PARTY_GROUP);
     }
-    crate::game::combat::perception::group_changed(game.world, o, old);
+    perception::group_changed(world, o, old);
 }
 
 /// A creature's own backpack and money into the party's, as the pool's join moves them (`CCCreature::JoinPartyInventory`
@@ -534,7 +539,7 @@ pub(crate) fn join_party_group(game: &mut crate::game::Game<'_>, o: u32) {
 /// (only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass). The old Inventory is then deleted with
 /// its list (slot 0 with 1, CALL at 0x006A8CCF): an item that fit nowhere is dropped from every list, the creature's own
 /// included, and its object is left as it was.
-fn join_inventory(game: &mut crate::game::Game<'_>, o: u32) {
+fn join_inventory(game: &mut Game<'_>, o: u32) {
     let party = game.world.party();
     let (items, money) = match game.world.get_mut(o) {
         Some(c) => (std::mem::take(&mut c.inventory), c.state.remove("money").unwrap_or(0)),
@@ -545,9 +550,9 @@ fn join_inventory(game: &mut crate::game::Game<'_>, o: u32) {
     if let Some(c) = game.world.get_mut(o) {
         c.inventory = items.clone();
     }
-    crate::game::items::inventory::with_flags(game, crate::game::items::NO_EVENTS, |game| {
+    inventory::with_flags(game, crate::game::items::NO_EVENTS, |game| {
         for item in items {
-            crate::game::items::inventory::move_into(game, item, party);
+            inventory::move_into(game, item, party);
         }
     });
     // The old Inventory deleted (0x006A8CCF): what it still lists is listed nowhere after.
@@ -592,7 +597,7 @@ fn join_at(world: &World, o: u32) -> usize {
 /// - the party's survival tracking is worked out again without it (0x00637990).
 ///
 /// Its group is left as it is. The portrait, floaty and plot marker it releases are views the host derives from the list.
-fn remove(world: &mut World, data: Option<&dyn Data>, o: u32, why: Leaving) -> bool {
+fn remove(world: &mut World, tables: &dyn Data, o: u32, why: Leaving) -> bool {
     let active = &mut world.party_state.membership.active;
     if !active.contains(&o) {
         return true;
@@ -620,7 +625,7 @@ fn remove(world: &mut World, data: Option<&dyn Data>, o: u32, why: Leaving) -> b
         }
     }
     crate::game::party::selection::take_out(world, o);
-    crate::game::combat::perception::refresh_survival(world, data.unwrap_or(&crate::game::NoTables));
+    perception::refresh_survival(world, tables);
     true
 }
 
@@ -654,6 +659,9 @@ pub(crate) fn remove_destroyed(world: &mut World, o: u32) {
     if world.get(world.party()).is_none() {
         return;
     }
-    remove(world, None, o, Leaving::Destroyed);
-    remove_from_pool(world, o, Leaving::Destroyed);
+    world.with_installed_tables(|f| {
+        let tables = f.game.tables();
+        remove(f.game.world, tables, o, Leaving::Destroyed);
+        remove_from_pool(f.game.world, o, Leaving::Destroyed);
+    });
 }

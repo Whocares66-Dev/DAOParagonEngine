@@ -274,13 +274,14 @@ fn moves_with_half_metre_spaces(w: &mut World, follower: u32, leader: u32, slot:
     );
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = Some(&data);
-    should_move(&f.game, follower, leader, slot)
+    should_move(f.game.world, f.game.tables(), follower, leader, slot)
 }
 
 /// `should_move` with a humanoid's personal space (0.35 m), slot 0, the hero leading.
 fn moves(w: &mut World, follower: u32) -> bool {
     let leader = w.hero();
-    should_move(&crate::world::game::human_spaces(w).game, follower, leader, 0)
+    let f = crate::world::game::human_spaces(w);
+    should_move(f.game.world, f.game.tables(), follower, leader, 0)
 }
 
 /// A move to a location, not the player's, to the origin.
@@ -1882,7 +1883,8 @@ fn a_follower_sets_off_past_its_start_distance() {
         let got = if half {
             moves_with_half_metre_spaces(&mut w, f[0], hero, slot)
         } else {
-            should_move(&crate::world::game::human_spaces(&mut w).game, f[0], hero, slot)
+            let spaces = crate::world::game::human_spaces(&mut w);
+            should_move(spaces.game.world, spaces.game.tables(), f[0], hero, slot)
         };
         assert_eq!(got, sent, "{case}");
     }
