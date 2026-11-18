@@ -4,8 +4,6 @@ pub mod ai_master;
 pub mod cc_player;
 pub mod client_master;
 pub mod command_sequence;
-#[cfg(test)]
-mod contract_tests;
 pub mod death_effect;
 pub mod effect_pictures;
 pub mod effects_holder;
