@@ -37,7 +37,7 @@ pub(crate) mod property_vfx;
 pub mod queries;
 pub mod record;
 pub(crate) mod script_commands;
-pub(crate) mod shimmer;
+pub mod shimmer;
 pub mod suspend;
 pub mod sync_pair;
 pub(crate) mod totals;

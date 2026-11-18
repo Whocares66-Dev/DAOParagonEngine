@@ -521,11 +521,11 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     }
     // Its health (+0x66C; a gate bashed down stays down after a load, #296) through `SetCurrentHealth(v, 1)` (slot 0x124,
     // CALL at 0x0074FEC6): below 1 an empty placeable is made not interactive, and the walk patch's lift of a type removed
-    // when dead finds no grid, the placeable not yet in its area. Then the Useable byte (0x3EE6) over it.
+    // when dead finds no grid, the placeable not yet in its area.
     f.set_placeable_current_health(id, p.health as i32);
-    if let Some(o) = f.game.world.get_mut(id) {
-        o.interaction.interactive = p.useable;
-    }
+    // The Useable byte (0x3EE6) over it through `SetObjectInteractive` (CALL 0x0069BA70 at 0x0074FEEB): the byte, then the
+    // marker its class shows or takes away.
+    paragon_core::game::effects::shimmer::set_object_interactive(&mut f.game, id, p.useable);
     // The body-bag flag (0x40D9) goes through `SetIsBodyBag` (CALL 0x0074BD70 at 0x0074FF15) whatever it is: a bag is
     // hidden and anything else shown, at once, and the flag (+0x600) kept as saved.
     paragon_core::world::objects::placeables::set_is_body_bag(f.game.world, id, p.body_bag.into());
@@ -1207,6 +1207,31 @@ mod tests {
             );
             assert_eq!(world.get(id).unwrap().interaction_radius, after, "saved {saved:?}");
         }
+    }
+
+    /// When a saved placeable is loaded not useable, the load shall make it not interactive and take away the interactive
+    /// marker it held. [CCPlaceable::LoadFromStruct 0x0074FE30: SetObjectInteractive 0x0069BA70 at 0x0074FEEB;
+    /// RemoveInnateType2Effects 0x0069B830]
+    #[test]
+    fn a_placeable_loaded_not_useable_loses_its_marker() {
+        /// The saved marker: an innate effect of the marker's type (2).
+        const MARKER_TYPE: i32 = 2;
+        let marker = daolib_sys::save::SavedEffect {
+            kind: MARKER_TYPE,
+            duration_type: paragon_core::game::effects::DURATION_INNATE,
+            ..saved_effect()
+        };
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            useable: false,
+            effects: vec![marker],
+            ..Default::default()
+        });
+        let o = world.get(id).unwrap();
+        assert!(!o.interaction.interactive);
+        assert!(
+            !o.effects.valid().any(|e| e.kind == MARKER_TYPE),
+            "the marker is taken away"
+        );
     }
 
     /// A world with an area and one creature in it, the object a save's creature record is restored onto.
