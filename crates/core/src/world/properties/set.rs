@@ -287,12 +287,6 @@ impl CreatureProperties {
         }
     }
 
-    /// Whether a depletable regenerates.
-    #[cfg(test)]
-    pub(crate) fn regenerates(&self, id: i32) -> bool {
-        self.property(id).is_some_and(Property::regenerates)
-    }
-
     /// `ResetToDefaults` (0x00795C10): each own property in index order given its default as its base, then as a
     /// depletable's current within its new total; the modifiers kept, the heroic properties untouched.
     pub(crate) fn reset_to_defaults(&mut self) {

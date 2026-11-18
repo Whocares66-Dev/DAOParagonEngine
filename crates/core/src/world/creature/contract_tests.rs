@@ -1,20 +1,30 @@
-//! The creature's contract, asked at its boundary: the eleven properties of the area's page (the creature proper as the
-//! exe has it, GOG 1.05: its numbers, its life and death, its corpse, its senses, its update and its combat state), each
-//! in the page's order. A test writes a creature's numbers as a script does (`SetCreatureProperty`, `UpdateCreatureProperty`
-//! and the other script commands), runs whole frames of the world's update as `World_Update` (0x0064B010) runs them
-//! ([`crate::frame::update_creatures`], the host's rooms and sight a test's), and reads what a script, the creature's
-//! event queue or a save is given. None reads a mechanism's internals.
+//! The creature's requirements (the creature proper as the exe has it, GOG 1.05: its numbers, its life and death, its
+//! corpse, its senses, its updates, its combat state and the script commands of its own state), each the description of
+//! the one test that checks it, a file a mechanism under `contract_tests/`. A test changes a creature as a script does
+//! (`SetCreatureProperty` and the other script commands), as the world's update does (whole frames of
+//! [`crate::frame::update_creatures`], as `World_Update` 0x0064B010 runs them, the host's rooms and sight a test's), or as
+//! a load does, and reads what a script, the creature's event queue, the host or a save is given.
 //!
-//! Every property here is exact: each result is an integer, a sum of small integers held in a float, an order, or a test
-//! of a threshold.
+//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
+//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
+//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
+//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
+//! case table. Timings over updates are asserted with [`crate::test_support::trace`]. Every test is set up through this
+//! file's [`world`] and [`creature`] (and the few set-ups beside them), so a change to what a rule is given is made here.
+//!
+//! # Open list
+//!
+//! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
+//! none of them is a test until it is settled.
+//!
+//! None.
 
 use crate::frame::{CreatureHost, update_creatures};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
-    ENGINE_SET_IMMORTAL, GET_ATTACK_TARGET, GET_COMBAT_STATE, GET_CREATURE_BODY_BAG, GET_CREATURE_PROPERTY, IS_DEAD,
-    IS_PERCEIVING, IS_PLOT, SET_COMBAT_STATE, SET_CREATURE_PROPERTY, SET_GROUP_HOSTILITY, SET_GROUP_ID, SET_MAX_HEALTH,
-    SET_PLOT, SPAWN_BODY_BAG,
+    ENGINE_SET_IMMORTAL, GET_ATTACK_TARGET, GET_COMBAT_STATE, GET_CREATURE_PROPERTY, IS_DEAD, IS_PERCEIVING,
+    SET_COMBAT_STATE, SET_CREATURE_PROPERTY, SET_GROUP_HOSTILITY, SET_GROUP_ID, SET_MAX_HEALTH, SET_PLOT,
 };
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
@@ -26,40 +36,42 @@ use crate::world::state::object::ObjectType;
 
 /// properties.gda's ids these tests use: the six attributes, health, mana or stamina, the attack (EngineLink 1), the
 /// defence-like simple property (EngineLink 2), and the regeneration rates of health and mana out of combat and in it.
-const STR: i32 = 1;
-const DEX: i32 = 2;
-const CON: i32 = 6;
-const HEALTH: i32 = crate::game::combat::HEALTH;
-const MANA: i32 = crate::game::combat::MANA_STAMINA;
-const ATTACK: i32 = 9;
-const SIMPLE_LINKED: i32 = 16;
-const HEALTH_REGEN: i32 = 14;
-const HEALTH_REGEN_COMBAT: i32 = 28;
-const MANA_REGEN: i32 = 29;
-const MANA_REGEN_COMBAT: i32 = 30;
+pub(super) const STR: i32 = 1;
+pub(super) const DEX: i32 = 2;
+pub(super) const CON: i32 = 6;
+pub(super) const HEALTH: i32 = crate::game::combat::HEALTH;
+pub(super) const MANA: i32 = crate::game::combat::MANA_STAMINA;
+pub(super) const ATTACK: i32 = 9;
+pub(super) const SIMPLE_LINKED: i32 = 16;
+pub(super) const HEALTH_REGEN: i32 = 14;
+pub(super) const HEALTH_REGEN_COMBAT: i32 = 28;
+pub(super) const MANA_REGEN: i32 = 29;
+pub(super) const MANA_REGEN_COMBAT: i32 = 30;
+/// The Level (property 15), which the party's tracking reads (`Attributes[15]`, 0x00632008).
+pub(super) const LEVEL: i32 = crate::game::creature_update::LEVEL;
 /// An id properties.gda has no row for.
-const NO_ROW: i32 = 99;
+pub(super) const NO_ROW: i32 = 99;
 /// The engine links of the attack (`Formula_Attack` 0x0079CB30), defence (`Formula_Defense` 0x0079CC90), health
 /// (`Formula_Health` 0x0079CEA0) and mana or stamina (`Formula_ManaStamina` 0x0079CF50).
-const LINK_ATTACK: i32 = 1;
-const LINK_DEFENSE: i32 = 2;
-const LINK_HEALTH: i32 = 6;
-const LINK_MANA: i32 = 7;
+pub(super) const LINK_ATTACK: i32 = 1;
+pub(super) const LINK_DEFENSE: i32 = 2;
+pub(super) const LINK_HEALTH: i32 = 6;
+pub(super) const LINK_MANA: i32 = 7;
 /// The attributes' limits in these rows.
-const ATTRIBUTE_MAX: f32 = 100.0;
+pub(super) const ATTRIBUTE_MAX: f32 = 100.0;
 /// The events a creature's script is told: PERCEPTION_APPEAR, PERCEPTION_DISAPPEAR, MANA_STAM_DEPLETED.
-const APPEAR: i32 = 25;
-const DISAPPEAR: i32 = 26;
-const MANA_STAM_DEPLETED: i32 = 64;
+pub(super) const APPEAR: i32 = 25;
+pub(super) const DISAPPEAR: i32 = 26;
+pub(super) const MANA_STAM_DEPLETED: i32 = 64;
 
 /// The value kinds a script names (script.ldf's `PROPERTY_VALUE_TOTAL`, `_BASE`, `_CURRENT`, `_MODIFIER`).
-const TOTAL: i32 = 1;
-const BASE: i32 = 2;
-const CURRENT: i32 = 3;
-const MODIFIER: i32 = 4;
+pub(super) const TOTAL: i32 = 1;
+pub(super) const BASE: i32 = 2;
+pub(super) const CURRENT: i32 = 3;
+pub(super) const MODIFIER: i32 = 4;
 
 /// The rows a test's properties.gda has.
-fn rows() -> Rows {
+pub(super) fn rows() -> Rows {
     let row = |kind, min, max, link, regen, regen_combat| Row {
         kind,
         min,
@@ -91,12 +103,13 @@ fn rows() -> Rows {
     for rate in [HEALTH_REGEN, HEALTH_REGEN_COMBAT, MANA_REGEN, MANA_REGEN_COMBAT] {
         rows.insert(rate, row(Kind::Attribute, -100.0, 100.0, 0, 0, 0));
     }
+    rows.insert(LEVEL, row(Kind::Attribute, 0.0, ATTRIBUTE_MAX, 0, 0, 0));
     rows
 }
 
 /// A world whose hero stands in its area (inactive: it perceives and is perceived by none), with [`rows`] read and the
 /// time slice's clock still.
-fn world() -> (World, u32) {
+pub(super) fn world() -> (World, u32) {
     let (mut w, area) = crate::test_support::world();
     w.slice.set_clock(|| 0);
     w.set_property_rows(rows());
@@ -105,7 +118,7 @@ fn world() -> (World, u32) {
 
 /// An active creature of `group` at `at`, updated at AI level 1, alive: health 50 of 100 and mana 20 of 100, as scripts
 /// write them.
-fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
+pub(super) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     let c = crate::test_support::creature(w, area, group, at);
     w.get_mut(c).unwrap().active = true;
     crate::ai::ai_level::store_ai_level(w, c, 1);
@@ -122,8 +135,247 @@ fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     c
 }
 
+/// A creature as its template's load leaves it: of `group` at `at` in `area`, inactive, none of its properties written.
+pub(super) fn template_creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
+    crate::test_support::creature(w, area, group, at)
+}
+
+/// A placeable at `at` in `area`, as an area's load makes it.
+pub(super) fn placeable(w: &mut World, area: u32, at: Vec3) -> u32 {
+    w.add(ObjectType::Placeable, "p", "p", area, at)
+}
+
+/// A row of properties.gda (or HeroicStats, HeroicPartyStats): its kind, limits and engine link, no regeneration.
+pub(super) fn row(kind: Kind, min: f32, max: f32, link: i32) -> Row {
+    Row {
+        kind,
+        min,
+        max,
+        link,
+        regen: 0,
+        regen_combat: 0,
+    }
+}
+
+/// A world as [`world`] gives it, its properties.gda the [`rows`] with each of `changed` put in, or taken out for `None`
+/// (ids 1000 up HeroicStats' rows, 2000 up HeroicPartyStats').
+pub(super) fn world_with(changed: &[(i32, Option<Row>)]) -> (World, u32) {
+    let (mut w, area) = world();
+    let mut rows = rows();
+    for &(id, r) in changed {
+        match r {
+            Some(r) => rows.insert(id, r),
+            None => rows.remove(&id),
+        };
+    }
+    w.set_property_rows(rows);
+    (w, area)
+}
+
+/// A world whose properties are read from the install's `tables` (properties.gda 98, HeroicStats, HeroicPartyStats) as
+/// the engine reads them at its start (`load_property_rows`), with its hero set up (a character type) or not yet.
+pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_set_up: bool) -> (World, u32) {
+    let (mut w, area) = crate::test_support::world();
+    if !hero_set_up {
+        let hero = w.hero();
+        w.get_mut(hero)
+            .unwrap()
+            .state
+            .remove(crate::world::creature::char_type::CHAR_TYPE);
+    }
+    let mut f = Functions::new(&mut w);
+    f.data = Some(tables);
+    crate::world::properties::load_property_rows(&mut f);
+    (w, area)
+}
+
+/// A creature in a conversation as one of its participants (the dialogue's frozen set), or out of it again.
+pub(super) fn talking(w: &mut World, c: u32, on: bool) {
+    if on {
+        w.frozen.insert(c);
+    } else {
+        w.frozen.remove(&c);
+    }
+}
+
+/// A creature's weapons as its template and its last draw left them: its weapon-set record (`WeaponSet::of_id`: -1 none,
+/// 0 one weapon, 1 weapon and shield, 3 dual), each hand's drawn byte (`CCCombatData` +8, +9) and the template's
+/// WeaponsDrawn byte (+0x0A); no tree order left over.
+pub(super) fn arm(w: &mut World, c: u32, record: i32, main: bool, off: bool, template: bool) {
+    use crate::game::combat::combat_data::{DrawnHand, WeaponSet};
+    let o = w.get_mut(c).unwrap();
+    o.creature.combat.set_weapon_set(WeaponSet::of_id(record));
+    o.creature.combat.set_weapons_drawn(main, DrawnHand::Main);
+    o.creature.combat.set_weapons_drawn(off, DrawnHand::Off);
+    o.creature.combat.set_keeps_weapons_drawn(template);
+    o.creature.tree_orders.clear();
+}
+
+/// `effect` held by `c`, as an effect's apply or a save's load leaves it.
+pub(super) fn give_effect(w: &mut World, c: u32, effect: crate::game::effects::EffectData) {
+    w.get_mut(c).unwrap().effects.push(effect);
+}
+
+/// A command of `kind` queued at the back of `c`'s list, not static.
+pub(super) fn queue_command(w: &mut World, c: u32, kind: i32) {
+    let command = crate::game::commands::CommandData {
+        kind,
+        ..Default::default()
+    };
+    w.add_command(c, command);
+}
+
+/// `c` made an active member of the party, as a script's SetFollowerState(ACTIVE) makes it.
+pub(super) fn join_party(w: &mut World, c: u32) {
+    crate::game::party::membership::set_follower_state(w, c, crate::game::party::membership::ACTIVE);
+}
+
+/// `c`'s appearance, the apr_base row its template names (+0x7B0 +0x58).
+pub(super) fn of_appearance(w: &mut World, c: u32, row: i32) {
+    w.get_mut(c).unwrap().appearance = row;
+}
+
+/// `c` seen by the party (`CCCreature` +0xB80), as the party's perception last left it.
+pub(super) fn seen_by_party(w: &mut World, c: u32) {
+    w.get_mut(c).unwrap().creature.seen_by_party = true;
+}
+
+/// `c`'s modal list (the stats' active modes), as a save's load leaves it.
+pub(super) fn in_modes(w: &mut World, c: u32, modes: &[i32]) {
+    w.get_mut(c).unwrap().creature.modal = modes.to_vec();
+}
+
+/// A droppable item of `holder`'s, carried in its own list or, `worn`, in its main hand (slot 0), as its template's
+/// inventory leaves it.
+pub(super) fn droppable(w: &mut World, holder: u32, worn: bool) -> u32 {
+    let item = crate::game::combat::tests::item(w, holder, true);
+    if worn {
+        let o = w.get_mut(holder).unwrap();
+        o.inventory.retain(|&i| i != item);
+        o.equipped.insert(crate::game::items::SLOT_MAIN, item);
+    }
+    item
+}
+
+/// `c`'s money, as a script's or a loot's gift of copper leaves it.
+pub(super) fn money(w: &mut World, c: u32, copper: i32) {
+    w.set_money(c, copper);
+}
+
+/// An object of `kind` (no creature) tagged `tag` at `at` in `area`, as an area's load makes it.
+pub(super) fn object(w: &mut World, area: u32, kind: ObjectType, tag: &str, at: Vec3) -> u32 {
+    w.add(kind, tag, tag, area, at)
+}
+
+/// A creature as [`creature`] makes it, its tag `tag` as its template gives it.
+pub(super) fn tagged(w: &mut World, area: u32, tag: &str, group: i32, at: Vec3) -> u32 {
+    let c = creature(w, area, group, at);
+    w.retag(c, tag);
+    c
+}
+
+/// A command of `kind` under way on `c` (begun by its commands' step), static or not.
+pub(super) fn doing(w: &mut World, c: u32, kind: i32, is_static: bool) {
+    let command = crate::game::commands::CommandData {
+        kind,
+        is_static,
+        ..Default::default()
+    };
+    w.get_mut(c).unwrap().current = Some(command);
+}
+
+/// A static command of `kind` queued at the back of `c`'s list (a death's or a sheathe's).
+pub(super) fn queue_static_command(w: &mut World, c: u32, kind: i32) {
+    let command = crate::game::commands::CommandData {
+        kind,
+        is_static: true,
+        ..Default::default()
+    };
+    w.add_command(c, command);
+}
+
+/// An item of no base held by nothing, as a template's make leaves it before it is given.
+pub(super) fn loose_item(w: &mut World) -> u32 {
+    let item = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+    let data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
+    w.get_mut(item).unwrap().item = Some(data);
+    item
+}
+
+/// An item in `holder`'s backpack (the party's for a pool member: `pack_of`), plot or not, not droppable, as a save's
+/// load leaves it.
+pub(super) fn carried(w: &mut World, holder: u32, plot: bool) -> u32 {
+    let item = loose_item(w);
+    let data = w.get_mut(item).unwrap().item.as_mut().unwrap();
+    data.plot = plot;
+    data.droppable = false;
+    data.owner = holder;
+    let pack = w.pack_of(holder);
+    w.get_mut(pack).unwrap().inventory.push(item);
+    item
+}
+
+/// No party: the party object destroyed, as before the module makes one.
+pub(super) fn no_party(w: &mut World) {
+    let party = w.party();
+    w.destroy(party);
+}
+
+/// `c` drawn by the host at the LOD class `class` (the class its last model build filed).
+pub(super) fn drawn_at_lod(w: &mut World, c: u32, class: i32) {
+    w.get_mut(c).unwrap().lod_class = class;
+}
+
+/// `c`'s corpse as `ms` of decay leave it (the decay time `CCCreature` +0xC88).
+pub(super) fn dead_for(w: &mut World, c: u32, ms: f64) {
+    w.get_mut(c).unwrap().creature.decay.dead_ms = ms;
+}
+
+/// `c`'s local int `name` as a script's SetLocalInt leaves it.
+pub(super) fn local_int(w: &mut World, c: u32, name: &str, value: i32) {
+    w.get_mut(c).unwrap().locals.set_int(name, value);
+}
+
+/// An id that names no object: a creature made in `area` and destroyed, as a script holding its id after the
+/// destruction meets it.
+pub(super) fn gone(w: &mut World, area: u32) -> u32 {
+    let c = template_creature(w, area, 0, Vec3::ZERO);
+    w.destroy(c);
+    c
+}
+
+/// `c`'s quickbar locked, as the interface's lock of a creature's bar leaves it (`Quickbar` +`locked`).
+pub(super) fn locked_quickbar(w: &mut World, c: u32) {
+    let bar = crate::gui::quickbar::Quickbar {
+        locked: true,
+        ..Default::default()
+    };
+    w.interface.quickbars.insert(c, bar);
+}
+
+/// A creature of a humanoid template (its enter's draw is a command) at the origin of `area`, as [`creature`] makes it.
+pub(super) fn humanoid(w: &mut World, area: u32) -> u32 {
+    let c = creature(w, area, 0, Vec3::ZERO);
+    template_field(w, c, "humanoid", 1);
+    c
+}
+
+/// An item in `c`'s main hand (equipment slot 0), as its equip leaves it.
+pub(super) fn in_hand(w: &mut World, c: u32) -> u32 {
+    let area = w.get(c).unwrap().area;
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    w.get_mut(c).unwrap().equipped.insert(0, item);
+    item
+}
+
+/// An area as its `.are` loads it, tagged `tag`, its `Name` the strref `name` or none.
+pub(super) fn named_area(w: &mut World, tag: &str, name: Option<i32>) -> u32 {
+    use crate::world::state::script_variables::Locals;
+    crate::world::area::add_area_object(w, None, tag, "", Locals::default(), name)
+}
+
 /// `GetCreatureProperty(c, p, kind)`.
-fn get(w: &mut World, c: u32, p: i32, kind: i32) -> f32 {
+pub(super) fn get(w: &mut World, c: u32, p: i32, kind: i32) -> f32 {
     match call(w, c, GET_CREATURE_PROPERTY, &[O(c), I(p), I(kind)])[..] {
         [F(v)] => v,
         ref other => panic!("{other:?}"),
@@ -131,28 +383,28 @@ fn get(w: &mut World, c: u32, p: i32, kind: i32) -> f32 {
 }
 
 /// `SetCreatureProperty(c, p, value, kind)`.
-fn set(w: &mut World, c: u32, p: i32, kind: i32, value: f32) {
+pub(super) fn set(w: &mut World, c: u32, p: i32, kind: i32, value: f32) {
     call(w, c, SET_CREATURE_PROPERTY, &[O(c), I(p), F(value), I(kind)]);
 }
 
 /// A script command's one int answer.
-fn int(w: &mut World, caller: u32, command: u16, args: &[Value]) -> i32 {
+pub(super) fn int(w: &mut World, caller: u32, command: u16, args: &[Value]) -> i32 {
     match call(w, caller, command, args)[..] {
         [I(v)] => v,
         ref other => panic!("{other:?}"),
     }
 }
 
-fn is_dead(w: &mut World, c: u32) -> bool {
+pub(super) fn is_dead(w: &mut World, c: u32) -> bool {
     int(w, c, IS_DEAD, &[O(c)]) != 0
 }
 
-fn perceives(w: &mut World, a: u32, b: u32) -> bool {
+pub(super) fn perceives(w: &mut World, a: u32, b: u32) -> bool {
     int(w, a, IS_PERCEIVING, &[O(a), O(b)]) != 0
 }
 
 /// The death effects a creature holds.
-fn death_effects(w: &World, c: u32) -> usize {
+pub(super) fn death_effects(w: &World, c: u32) -> usize {
     w.get(c).map_or(0, |o| {
         o.effects
             .valid()
@@ -161,17 +413,25 @@ fn death_effects(w: &World, c: u32) -> usize {
     })
 }
 
-/// The host's rooms and sight as a test gives them: every room sees every other but the pairs in `unseen_rooms`, every
-/// segment is clear but the pairs in `blind`.
+/// The host's rooms and sight as a test gives them: every room sees every other but the pairs in `unseen_rooms` (a pair
+/// `(c, c)` puts `c` in no room), every segment is clear but the pairs in `blind`, and a creature's room sees the rooms of
+/// its entry in `rooms` (every room where it has none).
 #[derive(Default)]
-struct Sight {
-    blind: Vec<(u32, u32)>,
-    unseen_rooms: Vec<(u32, u32)>,
+pub(super) struct Sight {
+    pub(super) blind: Vec<(u32, u32)>,
+    pub(super) unseen_rooms: Vec<(u32, u32)>,
+    pub(super) rooms: Vec<(u32, crate::world::rooms::RoomMask)>,
 }
 
 impl CreatureHost for Sight {
     fn views(&self, _: &World, a: u32, b: u32) -> bool {
         !self.unseen_rooms.contains(&(a, b))
+    }
+    fn rooms_seen(&self, _: &World, id: u32) -> crate::world::rooms::RoomMask {
+        self.rooms
+            .iter()
+            .find(|(c, _)| *c == id)
+            .map_or(crate::world::rooms::RoomMask::ALL, |(_, mask)| *mask)
     }
     fn sees(&self, _: &World, a: u32, b: u32) -> bool {
         !self.blind.contains(&(a, b))
@@ -179,17 +439,190 @@ impl CreatureHost for Sight {
 }
 
 /// Whole frames of the world's update, one of each of `ms`, the commands' step recorded: who stepped, in order.
-fn frames(w: &mut World, host: &dyn CreatureHost, ms: &[f32]) -> Vec<u32> {
+pub(super) fn frames(w: &mut World, host: &dyn CreatureHost, ms: &[f32]) -> Vec<u32> {
+    frames_with(w, host, None, ms)
+}
+
+/// [`frames`] with the install's tables as `data` gives them.
+pub(super) fn frames_with(
+    w: &mut World,
+    host: &dyn CreatureHost,
+    data: Option<&dyn crate::world::game::Data>,
+    ms: &[f32],
+) -> Vec<u32> {
     let mut stepped = Vec::new();
     for &ms in ms {
         let mut f = Functions::new(w);
+        f.data = data;
         update_creatures(&mut f, ms, false, host, &mut |_, id| stepped.push(id));
     }
     stepped
 }
 
+/// The hero, the party's leader and its controlled creature, made active and alive at `at` as [`creature`] makes one, of
+/// the party's group (0).
+pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
+    let hero = w.hero();
+    let o = w.get_mut(hero).unwrap();
+    o.active = true;
+    o.position = at;
+    o.state.insert("group", crate::game::party::membership::PARTY_GROUP);
+    crate::ai::ai_level::store_ai_level(w, hero, 1);
+    for (p, kind, v) in [(HEALTH, BASE, 100.0), (HEALTH, CURRENT, 50.0)] {
+        set(w, hero, p, kind, v);
+    }
+    w.look_at_switches.clear();
+    w.death_notices.clear();
+    hero
+}
+
+/// `c` made the controlled creature, the selection's one member, as the player's click on its portrait makes it.
+pub(super) fn control(w: &mut World, c: u32) {
+    w.party_state.selection.put(&[c]);
+}
+
+/// No creature controlled: the selection emptied.
+pub(super) fn control_none(w: &mut World) {
+    w.party_state.selection.put(&[]);
+}
+
+/// `c`'s perception range, as its template's PerceptionClass gives it (ranges.gda's PrimaryRange, `LoadFromTemplate`
+/// 0x0071F60D).
+pub(super) fn perception_range(w: &mut World, c: u32, metres: f32) {
+    w.get_mut(c).unwrap().creature.perception.set_range(metres);
+}
+
+/// One of `c`'s fields as its template or a script's setter leaves it, by its state key: `stealth` (the stealth mode
+/// +0x7F0), `combatant` (+0xBD4), `can_be_tracked` (Trackable, +0xB94), `race`, `interactive` (+0x42C), `immortal`
+/// (+0x2C0), `gender`, [`crate::world::creature::char_type::CHAR_TYPE`] (+0x7D4).
+pub(super) fn template_field(w: &mut World, c: u32, key: &'static str, value: i32) {
+    w.get_mut(c).unwrap().state.insert(key, value);
+}
+
+/// `c` with `event` switched off for its script (`CCObject::SetEventEnabled`, the gate 0x00698490 asks).
+pub(super) fn switch_off(w: &mut World, c: u32, event: i32) {
+    w.get_mut(c).unwrap().disabled_events.insert(event);
+}
+
+/// The install's tables perception and the party's tracking read: globals.gda's STEALTH_CHECK_INTERVAL_MS Value (row
+/// 11, the hashed column `Value`) where `stealth_interval_ms` gives one, survival.gda (112) rows 1 to 4 as the game ships
+/// them (Range 60, 72, 85, 100; DetectLevel -2, 0, 2, 10000; Stealth only row 4's), ranges.gda (134) row 16's
+/// PrimaryRange 71, and abi_base's row of Survival 2 for AddAbility.
+pub(super) fn tables(stealth_interval_ms: Option<f32>) -> crate::test_support::TableRows {
+    /// globals.gda's row of STEALTH_CHECK_INTERVAL_MS and the hash of its column `Value`.
+    const STEALTH_INTERVAL_ROW: i32 = 11;
+    const VALUE_COLUMN: i32 = 0x3FC1_3DE1;
+    let mut t = crate::test_support::TableRows::default()
+        .int(1, "AbilityType", 100_052, 1)
+        .float(134, "PrimaryRange", 16, 71.0);
+    for (row, range, detect, stealth) in [(1, 60, -2, 0), (2, 72, 0, 0), (3, 85, 2, 0), (4, 100, 10_000, 1)] {
+        t = t
+            .int(112, "Range", row, range)
+            .int(112, "DetectLevel", row, detect)
+            .int(112, "Stealth", row, stealth);
+    }
+    match stealth_interval_ms {
+        Some(ms) => t.float_hashed(crate::TABLE_GLOBAL, VALUE_COLUMN, STEALTH_INTERVAL_ROW, ms),
+        None => t,
+    }
+}
+
+/// `c`'s Level (property 15) and the abilities its character sheet holds, and the party's tracking worked out again
+/// (`CCParty::UpdateSurvival` 0x00631F30) with [`tables`].
+pub(super) fn learn(w: &mut World, c: u32, level: f32, abilities: &[i32]) {
+    set(w, c, LEVEL, BASE, level);
+    let o = w.get_mut(c).unwrap();
+    for a in abilities.iter().copied() {
+        o.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
+    }
+    crate::game::combat::perception::refresh_survival(w, Some(&tables(None)));
+}
+
+/// A perceiver of group 0 at the origin with a perception range of `range` metres, and a creature of `group` at `at`,
+/// both as [`creature`] makes them.
+pub(super) fn perceiver_and(w: &mut World, area: u32, group: i32, at: Vec3, range: f32) -> (u32, u32) {
+    let me = creature(w, area, 0, Vec3::ZERO);
+    let other = creature(w, area, group, at);
+    perception_range(w, me, range);
+    (me, other)
+}
+
+/// Three creatures 5 m apart in the controlled creature's area, each perceiving the other two after one frame, the
+/// events of that frame taken: `me` of group 0, `other` of `group`, `third` of group 5 (hostile to neither 0 nor 1 by the
+/// default matrix).
+pub(super) fn three_perceiving(group: i32) -> (World, u32, u32, u32) {
+    let (mut w, area) = world();
+    let me = creature(&mut w, area, 0, Vec3::ZERO);
+    let other = creature(&mut w, area, group, Vec3::new(5.0, 0.0, 0.0));
+    let third = creature(&mut w, area, 5, Vec3::new(0.0, 5.0, 0.0));
+    for c in [me, other, third] {
+        perception_range(&mut w, c, 10.0);
+    }
+    frames(&mut w, &Sight::default(), &[16.0]);
+    events(&mut w);
+    (w, me, other, third)
+}
+
+/// Which side of the party's edge a creature stands.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Side {
+    Outsider,
+    Member,
+}
+
+/// A perceiver at the origin with a range of 10 m and a stealthed creature hostile to it 5 m off, each on its `Side`.
+pub(super) fn stealthed_hostile(w: &mut World, area: u32, perceiver: Side, hidden: Side) -> (u32, u32) {
+    let (mine, theirs) = if hidden == Side::Member { (1, 0) } else { (0, 1) };
+    let me = creature(w, area, mine, Vec3::ZERO);
+    let foe = creature(w, area, theirs, Vec3::new(5.0, 1.0, 0.0));
+    perception_range(w, me, 10.0);
+    for (c, side) in [(me, perceiver), (foe, hidden)] {
+        if side == Side::Member {
+            join_party(w, c);
+        }
+    }
+    template_field(w, foe, "stealth", 1);
+    (me, foe)
+}
+
+/// A member of the active party in `area` of `level` with `abilities` ([`learn`]), alive.
+pub(super) fn party_member(w: &mut World, area: u32, level: f32, abilities: &[i32]) -> u32 {
+    let m = creature(w, area, 0, Vec3::new(0.0, 1.0, 0.0));
+    join_party(w, m);
+    learn(w, m, level, abilities);
+    m
+}
+
+/// The leader ([`leader`] at the origin, a perception range of 35 m) with `abilities` at `level` ([`learn`]).
+pub(super) fn tracking_leader(level: f32, abilities: &[i32]) -> (World, u32, u32) {
+    let (mut w, area) = world();
+    let hero = leader(&mut w, Vec3::ZERO);
+    perception_range(&mut w, hero, 35.0);
+    learn(&mut w, hero, level, abilities);
+    (w, area, hero)
+}
+
+/// The install's rooms as a test gives them to a script command: whether a perceiver's room is found and sees the
+/// other's (`GetRoomById` 0x0067B430).
+pub(super) struct RoomsSee(pub(super) bool);
+
+impl crate::world::game::Data for RoomsSee {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn room_views(&self, _: &World, _: u32, _: u32) -> Option<bool> {
+        Some(self.0)
+    }
+}
+
 /// The events queued to `to`: (kind, object 0, ints), in the order queued.
-fn told(w: &mut World, to: u32) -> Vec<(i32, u32, Vec<i32>)> {
+pub(super) fn told(w: &mut World, to: u32) -> Vec<(i32, u32, Vec<i32>)> {
     events(w)
         .into_iter()
         .filter(|e| e.0 == to)
@@ -197,870 +630,310 @@ fn told(w: &mut World, to: u32) -> Vec<(i32, u32, Vec<i32>)> {
         .collect()
 }
 
-/// 1. A property's TOTAL is its base, its modifier (none for a simple one) and its engine link's share of the attributes'
-///    totals as they are at the read, held between its row's limits; BASE and MODIFIER are as stored; CURRENT is a
-///    depletable's stored current and -1 for any other kind; an id the creature has no property for reads 0 and takes no
-///    write (`CreaturePropertyAttribute::GetTotal` 0x0079C760, `CreaturePropertySimple::GetTotal` 0x0079C6D0,
-///    `DerivedFunctionality::Evaluate` 0x0079C5B0, `CreatureProperty::GetCurrent` 0x00795940, `CreatureProperties::GetTotal`
-///    0x006435C0, `SetCurrent` 0x0066C960).
-#[test]
-fn a_propertys_total_is_its_parts_held_between_its_limits() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set(&mut w, c, STR, BASE, 14.0);
-    set(&mut w, c, STR, MODIFIER, 2.0);
-    assert_eq!(get(&mut w, c, STR, TOTAL), 16.0, "an attribute: base and modifier");
-    assert_eq!((get(&mut w, c, STR, BASE), get(&mut w, c, STR, MODIFIER)), (14.0, 2.0));
+/// A script's write of a property: `SetCreatureProperty` of a value kind, or `UpdateCreatureProperty`'s addition.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Write {
+    Set(i32, f32),
+    Add(i32, f32),
+}
 
-    // The attack's link: max(0, (STR - 10) / 2) + max(0, (DEX - 10) / 2), from the totals as they are at the read.
-    set(&mut w, c, ATTACK, BASE, 1.0);
-    set(&mut w, c, ATTACK, MODIFIER, 1.0);
-    assert_eq!(get(&mut w, c, ATTACK, TOTAL), 1.0 + 1.0 + 3.0);
-    set(&mut w, c, STR, MODIFIER, 6.0);
-    assert_eq!(
-        get(&mut w, c, ATTACK, TOTAL),
-        1.0 + 1.0 + 5.0,
-        "worked out again at the read, nothing stored"
+/// `UpdateCreatureProperty(c, p, delta, kind)`.
+pub(super) fn update(w: &mut World, c: u32, p: i32, kind: i32, delta: f32) {
+    call(
+        w,
+        c,
+        crate::scripting::commands::names::UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(p), F(delta), I(kind)],
     );
+}
 
-    // A simple property has no modifier: its write is not kept, its total is its base and its link's share.
-    set(&mut w, c, DEX, BASE, 13.0);
-    set(&mut w, c, SIMPLE_LINKED, BASE, 2.0);
-    set(&mut w, c, SIMPLE_LINKED, MODIFIER, 5.0);
-    assert_eq!(get(&mut w, c, SIMPLE_LINKED, MODIFIER), 0.0);
-    assert_eq!(get(&mut w, c, SIMPLE_LINKED, TOTAL), 2.0 + 3.0);
-
-    // Held between the row's limits.
-    set(&mut w, c, STR, BASE, 200.0);
-    assert_eq!(get(&mut w, c, STR, TOTAL), ATTRIBUTE_MAX);
-
-    // CURRENT: a depletable's stored current, -1 for any other kind.
-    assert_eq!(get(&mut w, c, HEALTH, CURRENT), 50.0);
-    assert_eq!(get(&mut w, c, STR, CURRENT), -1.0);
-    assert_eq!(get(&mut w, c, SIMPLE_LINKED, CURRENT), -1.0);
-
-    // No such property: every kind reads 0 and a write changes nothing.
-    for kind in [TOTAL, BASE, CURRENT, MODIFIER] {
-        set(&mut w, c, NO_ROW, kind, 9.0);
-    }
-    for kind in [TOTAL, BASE, CURRENT, MODIFIER] {
-        assert_eq!(get(&mut w, c, NO_ROW, kind), 0.0, "kind {kind}");
+/// A write of `c`'s property `p` as a script makes it.
+pub(super) fn write(w: &mut World, c: u32, p: i32, how: Write) {
+    match how {
+        Write::Set(kind, v) => set(w, c, p, kind, v),
+        Write::Add(kind, v) => update(w, c, p, kind, v),
     }
 }
 
-/// 2. After a write to a depletable's current, base or modifier, its current is within [its minimum, its total]: a lowered
-///    total pulls it down, a raised total does not lift it, and a total moved only through an attribute leaves it alone
-///    until the depletable's next write. The minimum is 0, and 1 for health while the creature is immortal
-///    (`CreaturePropertyDepletable::SetCurrent` 0x0079C8D0, `SetBase` 0x0079C860, `SetModifier` 0x0079C890,
-///    `ForScript_Engine_SetImmortal` 0x006AD130).
-#[test]
-fn a_depletables_current_stays_between_its_minimum_and_its_total() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set(&mut w, c, HEALTH, BASE, 80.0);
-    set(&mut w, c, HEALTH, CURRENT, 80.0);
-    set(&mut w, c, HEALTH, BASE, 50.0);
-    assert_eq!(get(&mut w, c, HEALTH, CURRENT), 50.0, "a lowered base pulls it down");
-    set(&mut w, c, HEALTH, BASE, 90.0);
-    assert_eq!(get(&mut w, c, HEALTH, CURRENT), 50.0, "a raised base does not lift it");
-    set(&mut w, c, HEALTH, MODIFIER, -45.0);
-    assert_eq!(
-        get(&mut w, c, HEALTH, CURRENT),
-        45.0,
-        "a lowered modifier pulls it down"
-    );
-    set(&mut w, c, HEALTH, MODIFIER, 0.0);
-    assert_eq!(
-        get(&mut w, c, HEALTH, CURRENT),
-        45.0,
-        "a raised modifier does not lift it"
-    );
-    set(&mut w, c, HEALTH, CURRENT, 500.0);
-    assert_eq!(
-        get(&mut w, c, HEALTH, CURRENT),
-        90.0,
-        "a write past the total is held at it"
-    );
-
-    // Constitution's link: (CON - 10) * 5 joins the total; lowered again, the current stands above the total until the
-    // next write to health.
-    set(&mut w, c, CON, BASE, 20.0);
-    set(&mut w, c, HEALTH, CURRENT, 140.0);
-    assert_eq!(get(&mut w, c, HEALTH, CURRENT), 140.0);
-    set(&mut w, c, CON, BASE, 10.0);
-    assert_eq!(get(&mut w, c, HEALTH, TOTAL), 90.0);
-    assert_eq!(
-        get(&mut w, c, HEALTH, CURRENT),
-        140.0,
-        "an attribute's change does not touch it"
-    );
-    set(&mut w, c, HEALTH, MODIFIER, 0.0);
-    assert_eq!(get(&mut w, c, HEALTH, CURRENT), 90.0, "the next write to health does");
-
-    // The minimum: 0, and 1 for an immortal creature's health.
-    set(&mut w, c, MANA, CURRENT, -5.0);
-    assert_eq!(get(&mut w, c, MANA, CURRENT), 0.0);
-    let immortal = creature(&mut w, area, 0, Vec3::ZERO);
-    call(&mut w, immortal, ENGINE_SET_IMMORTAL, &[O(immortal), I(1)]);
-    set(&mut w, immortal, HEALTH, CURRENT, -5.0);
-    assert_eq!(get(&mut w, immortal, HEALTH, CURRENT), 1.0);
-    assert!(!is_dead(&mut w, immortal));
-}
-
-/// 3a. A notified write that takes health, truncated to an int, from above 0 to 0 or below kills at once: IsDead is true,
-///     the perceived set is empty with no DISAPPEAR raised, and a death effect is applied (`OnHealthChanged` 0x006BC4B0,
-///     `IsDead` 0x006A3660, `ForScript_ClearPerceptionList` 0x006B8D20). Scripts always pass the writer's flag
-///     (`SetCreatureProperty` 0x00669890).
-#[test]
-fn health_written_to_zero_kills_at_once() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    let seen = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-    frames(&mut w, &Sight::default(), &[16.0]);
-    assert!(perceives(&mut w, c, seen), "fixture: it perceives the other");
-    told(&mut w, c);
-    // 0.5 is 0 as an int: a death.
-    set(&mut w, c, HEALTH, CURRENT, 0.5);
-    assert!(is_dead(&mut w, c));
-    assert!(!perceives(&mut w, c, seen));
-    assert!(told(&mut w, c).iter().all(|e| e.0 != DISAPPEAR), "no DISAPPEAR");
-    assert_eq!(death_effects(&w, c), 1);
-}
-
-/// 3b. The death effect needs the writer's flag and a creature that is not immortal: an engine write with no flag
-///     (`Functions::update_property`, the effects' caller) and a creature whose current command is a deathblow
-///     (`IsImmortal` 0x006A3750) die with none (0x006BC4F7, 0x006BC503).
-#[test]
-fn the_death_effect_needs_the_writers_flag_and_a_mortal_creature() {
-    let (mut w, area) = world();
-    let unflagged = creature(&mut w, area, 0, Vec3::ZERO);
-    Functions::new(&mut w).update_property(unflagged, HEALTH, crate::world::properties::CURRENT, -50.0);
-    assert!(is_dead(&mut w, unflagged));
-    assert_eq!(death_effects(&w, unflagged), 0, "no flag");
-
-    let dealt = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(dealt).unwrap().current = Some(crate::game::commands::CommandData {
-        kind: crate::game::commands::DEATHBLOW,
+/// A depletable's current as a save holds it, read back by a load: stored as written, nothing clamped.
+pub(super) fn load_current(w: &mut World, c: u32, p: i32, current: f32) {
+    let saved = crate::world::properties::property::SavedProperty {
+        index: p,
+        base: get(w, c, p, BASE),
+        modifier: get(w, c, p, MODIFIER),
+        current: Some(current),
         ..Default::default()
-    });
-    set(&mut w, dealt, HEALTH, CURRENT, 0.0);
-    assert!(is_dead(&mut w, dealt));
-    assert_eq!(death_effects(&w, dealt), 0, "a deathblow under way: immortal");
-}
-
-/// 3c. The reverse crossing revives: the commands cleared (the hard clear keeps the death's own static command), the death
-///     effects removed, the decay time 0 and the spawn-dead local put back to 0 (`OnHealthChanged` 0x006BC4B0, 0x006BC586
-///     on).
-#[test]
-fn health_written_above_zero_revives() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set(&mut w, c, HEALTH, CURRENT, 0.0);
-    assert_eq!(death_effects(&w, c), 1, "fixture: dead");
-    let o = w.get_mut(c).unwrap();
-    o.commands.push_back(crate::game::commands::CommandData::default());
-    o.creature.decay.dead_ms = 4000.0;
-    o.locals.set_int(crate::game::effects::death::SPAWN_DEAD, 1);
-    set(&mut w, c, HEALTH, CURRENT, 20.0);
-    assert!(!is_dead(&mut w, c));
-    let o = w.get(c).unwrap();
-    assert!(
-        o.commands.iter().all(|c| c.is_static),
-        "the commands cleared, the static death's kept"
-    );
-    assert_eq!(death_effects(&w, c), 0, "the death effects removed");
-    assert_eq!(o.creature.decay.dead_ms, 0.0, "the decay time back to 0");
-    assert_eq!(o.locals.ints.get(crate::game::effects::death::SPAWN_DEAD), Some(&0));
-}
-
-/// 3d. While a simulated death is on, a crossing either way runs neither hook (`HasSimulateDeath` 0x0079FD80 at 0x006BC54D
-///     and 0x006BC644): the host is told no death and no revival.
-#[test]
-fn a_simulated_death_runs_neither_hook() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
-        id: 900,
-        kind: crate::game::effects::death::TYPE_SIMULATE_DEATH,
-        ..Default::default()
-    });
-    set(&mut w, c, HEALTH, CURRENT, 0.0);
-    assert!(is_dead(&mut w, c));
-    assert!(w.death_notices.is_empty(), "no death hook");
-    set(&mut w, c, HEALTH, CURRENT, 20.0);
-    assert!(!is_dead(&mut w, c));
-    assert!(w.look_at_switches.is_empty(), "no revive hook");
-}
-
-/// 3e. A write through `SetHealth` (the creature's slot 75, 0x006AB5B0, which the scripts' SetMaxHealth 0x0065A330 calls)
-///     tells no one: health 0 by number, no death effect, the perceived set kept.
-#[test]
-fn set_health_tells_no_one() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    let seen = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-    frames(&mut w, &Sight::default(), &[16.0]);
-    call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(0)]);
-    assert!(is_dead(&mut w, c), "dead by the number");
-    assert_eq!(death_effects(&w, c), 0);
-    assert!(perceives(&mut w, c, seen));
-}
-
-/// 4. A living creature of combatant type 0 that is no statue regenerates once for every period of its own update time
-///    strictly past (3000 ms, 2000 while its combat state is exactly 1): each depletable gains its rate property's total,
-///    held within its limits. At 0 health nothing gains; a plot creature's health holds; a rate id of 0 or less adds
-///    nothing (`CCCreatureStats::UpdateRegeneration` 0x0071B0E0, `CreaturePropertyDepletable::Regenerate` 0x0079CAD0,
-///    `ForScript_SetPlot` 0x006AD1A0).
-#[test]
-fn a_creature_regenerates_each_period_of_its_update_time() {
-    struct Case {
-        name: &'static str,
-        combat_state: i32,
-        health: f32,
-        plot: bool,
-        mana_rates: Option<(i32, i32)>,
-        ms: f32,
-        /// Health and mana after the frames.
-        after: (f32, f32),
-    }
-    let base = Case {
-        name: "",
-        combat_state: 0,
-        health: 50.0,
-        plot: false,
-        mana_rates: None,
-        ms: 3001.0,
-        after: (53.0, 24.0),
     };
-    let cases = [
-        Case {
-            name: "out of combat, strictly past 3000 ms: one step",
-            ..base
-        },
-        Case {
-            name: "at 3000 ms exactly: none",
-            ms: 3000.0,
-            after: (50.0, 20.0),
-            ..base
-        },
-        Case {
-            name: "combat state 1: every 2000 ms, the combat rates",
-            combat_state: 1,
-            ms: 2001.0,
-            after: (55.0, 26.0),
-            ..base
-        },
-        Case {
-            name: "combat state 2 is not in combat: 3000 ms",
-            combat_state: 2,
-            ms: 2001.0,
-            after: (50.0, 20.0),
-            ..base
-        },
-        Case {
-            name: "two periods past: two steps",
-            ms: 6001.0,
-            after: (56.0, 28.0),
-            ..base
-        },
-        Case {
-            name: "a plot creature's health holds, its mana does not",
-            plot: true,
-            after: (50.0, 24.0),
-            ..base
-        },
-        Case {
-            name: "rate ids of 0 and below add nothing",
-            mana_rates: Some((0, -1)),
-            after: (53.0, 20.0),
-            ..base
-        },
-        Case {
-            name: "past the total: held at it",
-            health: 99.0,
-            after: (100.0, 24.0),
-            ..base
-        },
-    ];
-    for case in cases {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        for (rate, total) in [
-            (HEALTH_REGEN, 3.0),
-            (HEALTH_REGEN_COMBAT, 5.0),
-            (MANA_REGEN, 4.0),
-            (MANA_REGEN_COMBAT, 6.0),
-        ] {
-            set(&mut w, c, rate, BASE, total);
-        }
-        set(&mut w, c, HEALTH, CURRENT, case.health);
-        if case.combat_state != 0 {
-            call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(case.combat_state)]);
-        }
-        if case.plot {
-            call(&mut w, c, SET_PLOT, &[O(c), I(1)]);
-        }
-        if let Some((rate, combat)) = case.mana_rates {
-            let saved = crate::world::properties::property::SavedProperty {
-                index: MANA,
-                base: w.property(c, MANA, crate::world::properties::BASE),
-                modifier: w.property(c, MANA, crate::world::properties::MODIFIER),
-                current: Some(w.property(c, MANA, crate::world::properties::CURRENT)),
-                regen: Some(rate),
-                combat_regen: Some(combat),
-            };
-            crate::world::properties::save::load(&mut w, c, &[saved], &[], &[]);
-        }
-        frames(&mut w, &Sight::default(), &[16.0, case.ms]);
-        let after = (get(&mut w, c, HEALTH, CURRENT), get(&mut w, c, MANA, CURRENT));
-        assert_eq!(after, case.after, "{}", case.name);
-    }
-
-    // At 0 health, nothing gains, mana included.
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set(&mut w, c, MANA_REGEN, BASE, 4.0);
-    set(&mut w, c, HEALTH, CURRENT, 0.0);
-    frames(&mut w, &Sight::default(), &[16.0, 3001.0]);
-    assert_eq!(get(&mut w, c, MANA, CURRENT), 20.0, "dead: no regeneration");
+    crate::world::properties::save::load(w, c, &[saved], &[], &[]);
 }
 
-/// 4b. Mana or stamina taken from above 0 to 0 or below, by a notified write or by a regeneration step, queues
-///     MANA_STAM_DEPLETED to the creature (`OnManaStaminaChanged` 0x006AFB90).
-#[test]
-fn mana_run_out_tells_the_creature() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set(&mut w, c, MANA, CURRENT, 0.0);
-    assert!(
-        told(&mut w, c).iter().any(|e| e.0 == MANA_STAM_DEPLETED),
-        "a script's write"
-    );
-    set(&mut w, c, MANA, CURRENT, 5.0);
-    set(&mut w, c, MANA_REGEN, BASE, -10.0);
-    told(&mut w, c);
-    frames(&mut w, &Sight::default(), &[16.0, 3001.0]);
-    assert_eq!(get(&mut w, c, MANA, CURRENT), 0.0);
-    assert!(
-        told(&mut w, c).iter().any(|e| e.0 == MANA_STAM_DEPLETED),
-        "a regeneration step"
-    );
-}
-
-/// 5. A creature of the perceiver's area within its perception range, not yet perceived: a non-hostile is added with no
-///    sight test; a hostile only with its room connected and the segment clear; a hostile in stealth never. On an add,
-///    PERCEPTION_APPEAR is queued to the perceiver (object 0 the perceived, int 0 hostile, int 1 its stealth), and the set
-///    holds the id as the event waits (`FindPerceptionNewcomers` 0x006B8540, `AddPerceived` 0x006B3240,
-///    `SendPerceptionAppear` 0x006AFCF0).
-#[test]
-fn a_creature_in_range_is_perceived_as_the_rules_say() {
-    struct Case {
-        name: &'static str,
-        group: i32,
-        stealth: bool,
-        blind: bool,
-        at: f32,
-        /// Added, and the APPEAR's ints when one is told.
-        added: bool,
-        appear: Option<[i32; 4]>,
-    }
-    let cases = [
-        Case {
-            name: "a friend in range, out of sight",
-            group: 0,
-            stealth: false,
-            blind: true,
-            at: 5.0,
-            added: true,
-            appear: Some([0, 0, 0, 0]),
-        },
-        Case {
-            name: "a hostile in range, in sight",
-            group: 1,
-            stealth: false,
-            blind: false,
-            at: 5.0,
-            added: true,
-            appear: Some([1, 0, 0, 0]),
-        },
-        Case {
-            name: "a hostile in range, out of sight",
-            group: 1,
-            stealth: false,
-            blind: true,
-            at: 5.0,
-            added: false,
-            appear: None,
-        },
-        Case {
-            name: "a hostile in stealth, in sight",
-            group: 1,
-            stealth: true,
-            blind: false,
-            at: 5.0,
-            added: false,
-            appear: Some([1, 1, 0, 0]),
-        },
-        Case {
-            name: "a friend past the range",
-            group: 0,
-            stealth: false,
-            blind: false,
-            at: 15.0,
-            added: false,
-            appear: None,
-        },
-    ];
-    for case in cases {
-        let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, Vec3::ZERO);
-        let other = creature(&mut w, area, case.group, Vec3::new(case.at, 0.0, 0.0));
-        w.get_mut(me).unwrap().creature.perception.set_range(10.0);
-        if case.stealth {
-            w.get_mut(other).unwrap().state.insert("stealth", 1);
-        }
-        let sight = Sight {
-            blind: if case.blind { vec![(me, other)] } else { Vec::new() },
-            ..Sight::default()
-        };
-        frames(&mut w, &sight, &[16.0]);
-        assert_eq!(perceives(&mut w, me, other), case.added, "{}", case.name);
-        let appear: Vec<[i32; 4]> = told(&mut w, me)
-            .into_iter()
-            .filter(|e| e.0 == APPEAR && e.1 == other)
-            .map(|e| <[i32; 4]>::try_from(e.2).unwrap())
-            .collect();
-        assert_eq!(appear, case.appear.into_iter().collect::<Vec<_>>(), "{}", case.name);
-    }
-}
-
-/// 6. A perceived creature that is destroyed, in another area, in a room the perceiver's does not see, dead, inactive,
-///    60 m or more away on the ground, or hostile and in stealth is lost at the perceiver's next update: DISAPPEAR is queued
-///    and the id is gone. Range and sight are no tests for staying. Neither event is raised where the other's combatant
-///    type is 1 and it is no active party member (`UpdatePerception` 0x006B89B0, `IsStillPerceived` 0x006A8D60).
-#[test]
-fn a_perceived_creature_is_lost_only_as_the_rules_say() {
-    type Change = fn(&mut World, &mut Sight, u32, u32);
-    let cases: [(&str, Change, bool); 9] = [
-        (
-            "destroyed",
-            |w, _, _, b| {
-                w.destroy(b);
-            },
-            true,
-        ),
-        (
-            "in another area",
-            |w, _, _, b| {
-                let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-                w.put_in_area(b, elsewhere);
-            },
-            true,
-        ),
-        ("in a room not seen", |_, s, a, b| s.unseen_rooms.push((a, b)), true),
-        ("dead", |w, _, _, b| set(w, b, HEALTH, CURRENT, 0.0), true),
-        ("inactive", |w, _, _, b| w.get_mut(b).unwrap().active = false, true),
-        (
-            "60 m away on the ground",
-            |w, _, _, b| w.get_mut(b).unwrap().position = Vec3::new(60.0, 0.0, 0.0),
-            true,
-        ),
-        (
-            "hostile and in stealth",
-            |w, _, _, b| {
-                call(w, b, SET_GROUP_ID, &[O(b), I(1)]);
-                w.get_mut(b).unwrap().state.insert("stealth", 1);
-            },
-            true,
-        ),
-        (
-            "under 60 m on the ground, high above, past the range and out of sight",
-            |w, s, a, b| {
-                w.get_mut(b).unwrap().position = Vec3::new(59.0, 0.0, 100.0);
-                s.blind.push((a, b));
-            },
-            false,
-        ),
-        (
-            "a friend in stealth",
-            |w, _, _, b| _ = w.get_mut(b).unwrap().state.insert("stealth", 1),
-            false,
-        ),
-    ];
-    for (name, change, lost) in cases {
-        let (mut w, area) = world();
-        let me = creature(&mut w, area, 0, Vec3::ZERO);
-        let other = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-        w.get_mut(me).unwrap().creature.perception.set_range(10.0);
-        let mut sight = Sight::default();
-        frames(&mut w, &sight, &[16.0]);
-        assert!(perceives(&mut w, me, other), "fixture: {name}");
-        told(&mut w, me);
-        change(&mut w, &mut sight, me, other);
-        frames(&mut w, &sight, &[16.0]);
-        assert_eq!(!perceives(&mut w, me, other), lost, "{name}");
-        let disappeared = told(&mut w, me).iter().any(|e| e.0 == DISAPPEAR && e.1 == other);
-        assert_eq!(disappeared, lost, "{name}");
-    }
-
-    // A non-combatant outside the party is added and lost with neither event.
-    let (mut w, area) = world();
-    let me = creature(&mut w, area, 0, Vec3::ZERO);
-    let other = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-    w.get_mut(other).unwrap().state.insert("combatant", 1);
-    frames(&mut w, &Sight::default(), &[16.0]);
-    assert!(perceives(&mut w, me, other));
-    w.get_mut(other).unwrap().active = false;
-    frames(&mut w, &Sight::default(), &[16.0]);
-    assert!(!perceives(&mut w, me, other));
-    assert!(told(&mut w, me).iter().all(|e| e.1 != other), "no APPEAR, no DISAPPEAR");
-
-    // A dead perceiver's set stays as its death left it.
-    let (mut w, area) = world();
-    let me = creature(&mut w, area, 0, Vec3::ZERO);
-    set(&mut w, me, HEALTH, CURRENT, 0.0);
-    creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-    frames(&mut w, &Sight::default(), &[16.0, 16.0]);
-    assert!(w.get(me).unwrap().creature.perception.perceived().next().is_none());
-}
-
-/// 7. A change of group or of group hostility that changes how a perceiver stands to a creature it perceives is told at
-///    the perceiver's next update: APPEAR again with int 2 = 1, before the lost are let go (`OnGroupChanged` 0x006B8250,
-///    `QueuePerceivedOfGroup` 0x006B8470, `UpdatePerception` 0x006B89B0).
-#[test]
-fn a_change_of_hostility_is_told_again_before_the_lost() {
-    // SetGroupHostility between the perceiver's group and the other's, and the other dies in the same frame.
-    let (mut w, area) = world();
-    let me = creature(&mut w, area, 0, Vec3::ZERO);
-    let other = creature(&mut w, area, 2, Vec3::new(5.0, 0.0, 0.0));
-    frames(&mut w, &Sight::default(), &[16.0]);
-    assert!(perceives(&mut w, me, other), "fixture");
-    told(&mut w, me);
-    call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
-    set(&mut w, other, HEALTH, CURRENT, 0.0);
-    frames(&mut w, &Sight::default(), &[16.0]);
-    let kinds: Vec<(i32, i32)> = told(&mut w, me)
-        .into_iter()
-        .filter(|e| e.1 == other)
-        .map(|e| (e.0, e.2.get(2).copied().unwrap_or(0)))
-        .collect();
-    assert_eq!(kinds, [(APPEAR, 1), (DISAPPEAR, 0)]);
-
-    // SetGroupId of the perceived.
-    let (mut w, area) = world();
-    let me = creature(&mut w, area, 0, Vec3::ZERO);
-    let other = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-    frames(&mut w, &Sight::default(), &[16.0]);
-    told(&mut w, me);
-    call(&mut w, me, SET_GROUP_ID, &[O(other), I(1)]);
-    frames(&mut w, &Sight::default(), &[16.0]);
-    let again: Vec<Vec<i32>> = told(&mut w, me)
-        .into_iter()
-        .filter(|e| e.0 == APPEAR && e.1 == other)
-        .map(|e| e.2)
-        .collect();
-    assert_eq!(again, [vec![1, 0, 1, 0]]);
-}
-
-/// 8. An active creature's world update runs its parts in its fixed order, each with its own update time: a non-zero
-///    combatant type skips perception through regeneration, a statue the threat table through regeneration, and both still
-///    beat and step their commands (`CCCreature::Update` 0x006BE4B0).
-#[test]
-fn the_world_update_runs_the_parts_a_creature_has() {
-    // (combatant type, statue) -> (perceives, regenerates)
-    let cases = [
-        ("a combatant", 0, false, true, true),
-        ("a statue", 0, true, true, false),
-        ("a non-combatant", 1, false, false, false),
-    ];
-    for (name, combatant, statue, perceives_, regenerates) in cases {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let friend = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-        set(&mut w, c, HEALTH_REGEN, BASE, 3.0);
-        let o = w.get_mut(c).unwrap();
-        o.state.insert("combatant", combatant);
-        o.state.insert("statue", i32::from(statue));
-        o.creature.heartbeat = Some(1.0);
-        let stepped = frames(&mut w, &Sight::default(), &[16.0, 3001.0]);
-        assert_eq!(perceives(&mut w, c, friend), perceives_, "{name}");
-        assert_eq!(get(&mut w, c, HEALTH, CURRENT) > 50.0, regenerates, "{name}");
-        let beat = told(&mut w, c)
-            .iter()
-            .any(|e| e.0 == crate::game::creature_update::HEARTBEAT2);
-        assert!(beat, "{name}: it beats");
-        assert_eq!(
-            stepped.iter().filter(|&&id| id == c).count(),
-            2,
-            "{name}: it steps each frame"
-        );
-    }
-}
-
-/// 9. SetCombatState with a new value: GetCombatState answers it, and the enter (1) or the leave (any other) has run before
-///    the command returns, its command queued, the leave's with the attack target cleared; the stored value again does
-///    nothing (`SetCombatState` 0x006AE0A0, `EnterCombat` 0x006ABA40, `LeaveCombat` 0x006ABBF0).
-#[test]
-fn a_combat_state_change_enters_or_leaves_inside_the_call() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().state.insert("humanoid", 1);
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    assert_eq!(int(&mut w, c, GET_COMBAT_STATE, &[O(c)]), 1);
-    assert_eq!(
-        w.get(c).unwrap().commands.len(),
-        1,
-        "the enter's draw queued in the call"
-    );
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    assert_eq!(w.get(c).unwrap().commands.len(), 1, "the same value: nothing");
-    w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(c));
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(0)]);
-    assert_eq!(int(&mut w, c, GET_COMBAT_STATE, &[O(c)]), 0);
-    assert_eq!(call(&mut w, c, GET_ATTACK_TARGET, &[O(c)]), [O(OBJECT_INVALID)]);
-}
-
-/// 9b. The leave's sheathe is queued before SetCombatState returns (`LeaveCombat` 0x006ABBF0, command 39 with int 0 = 0).
-#[test]
-#[ignore = "closed by queueing LeaveCombat's command inside the call: the command is carry_out's (the chain's), which files the leave for the host's turn"]
-fn the_leave_queues_its_sheathe_inside_the_call() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().state.insert("humanoid", 1);
-    w.get_mut(c)
-        .unwrap()
-        .creature
-        .combat
-        .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    w.get_mut(c).unwrap().commands.clear();
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(0)]);
-    assert_eq!(w.get(c).unwrap().commands.len(), 1);
-}
-
-/// 10. SpawnBodyBag on a dead creature with something to loot (or forced) makes a hidden, plot, interactive, empty bag at
-///     the creature's place, which GetCreatureBodyBag answers, and gives the creature its interactive marker; on a living
-///     creature or one with nothing to loot, unforced, nothing is made. The bag emptied, the creature is no longer
-///     interactive and its corpse begins to fade; the corpse decayed unlooted, its droppable items are in the bag and the
-///     bag is shown where it lay (`ForScript_SpawnBodyBag` 0x006A91E0, `GETCREATUREBODYBAG` 0x0065F3D0,
-///     `HandleEmptiedBodyBag` 0x006A93F0, `DecayCorpse` 0x006B98E0, `MoveLootToBag` 0x006B9620).
-#[test]
-fn a_corpses_body_bag_is_made_filled_and_shown_as_the_rules_say() {
-    let bag_of = |w: &mut World, c: u32| match call(w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] {
-        [O(b)] => b,
-        ref other => panic!("{other:?}"),
+/// A depletable's two regeneration ids as a save holds them, read back by a load, its values as they are.
+pub(super) fn load_rate_ids(w: &mut World, c: u32, p: i32, regen: i32, combat_regen: i32) {
+    let saved = crate::world::properties::property::SavedProperty {
+        index: p,
+        base: get(w, c, p, BASE),
+        modifier: get(w, c, p, MODIFIER),
+        current: Some(get(w, c, p, CURRENT)),
+        regen: Some(regen),
+        combat_regen: Some(combat_regen),
     };
-    let (mut w, area) = world();
-    let at = Vec3::new(3.0, 4.0, 0.0);
-    let c = creature(&mut w, area, 0, at);
-    w.set_money(c, 30);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
-    assert_eq!(bag_of(&mut w, c), OBJECT_INVALID, "alive, unforced: none");
-    let empty = creature(&mut w, area, 0, at);
-    set(&mut w, empty, HEALTH, CURRENT, 0.0);
-    call(&mut w, empty, SPAWN_BODY_BAG, &[O(empty), I(0)]);
-    assert_eq!(bag_of(&mut w, empty), OBJECT_INVALID, "dead with nothing: none");
-    call(&mut w, empty, SPAWN_BODY_BAG, &[O(empty), I(1)]);
-    assert_ne!(bag_of(&mut w, empty), OBJECT_INVALID, "forced: one");
+    crate::world::properties::save::load(w, c, &[saved], &[], &[]);
+}
 
-    set(&mut w, c, HEALTH, CURRENT, 0.0);
-    let loot = crate::game::combat::tests::item(&mut w, c, true);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
-    let bag = bag_of(&mut w, c);
-    let b = w.get(bag).expect("a bag");
-    assert_eq!((b.kind, b.position), (ObjectType::Placeable, at));
-    assert!(w.backpack(bag).is_empty(), "still empty");
-    assert_eq!(int(&mut w, c, IS_PLOT, &[O(bag)]), 1);
-    assert_eq!(w.get(bag).unwrap().state.get("interactive"), Some(&1));
-    assert!(
-        crate::game::effects::shimmer::has_marker(&w, c),
-        "the creature's marker"
-    );
-
-    // Decayed unlooted: the loot in the bag, the bag shown where the corpse lay.
-    w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
-        duration_type: crate::game::effects::DURATION_DEATH,
-        engine: crate::game::effects::Arguments {
-            flags: vec![0, 0, 0, 1],
-            ..crate::game::effects::Arguments::default()
-        },
-        ..Default::default()
-    });
-    let mut f = Functions::new(&mut w);
-    for _ in 0..61 {
-        f.world.now += 1.0;
-        crate::game::combat::decay::decay_corpses(&mut f, 1.0);
-        f.world.destroy_due();
+/// The six attributes' bases (STR 1 to CON 6), each `value`, as a script writes them.
+pub(super) fn attributes(w: &mut World, c: u32, value: f32) {
+    for id in 1..=6 {
+        set(w, c, id, BASE, value);
     }
-    assert!(w.get(c).is_none(), "the corpse decayed");
-    assert!(w.backpack(bag).contains(&loot));
-    let b = w.get(bag).unwrap();
-    assert_eq!(
-        b.state
-            .get(crate::world::objects::placeables::IS_BODY_BAG)
-            .copied()
-            .unwrap_or(0),
-        0,
-        "shown"
-    );
-    assert_eq!((b.position.x, b.position.y), (at.x, at.y));
+}
 
-    // A bag emptied: the creature no longer interactive, its fade begun at once.
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
-        duration_type: crate::game::effects::DURATION_DEATH,
-        engine: crate::game::effects::Arguments {
-            flags: vec![0, 0, 0, 1],
-            ..crate::game::effects::Arguments::default()
-        },
-        ..Default::default()
-    });
-    set(&mut w, c, HEALTH, CURRENT, 0.0);
-    crate::game::combat::tests::item(&mut w, c, true);
-    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
-    let bag = bag_of(&mut w, c);
-    // The body bag template's "nothing may be added" (+0x618), which a bag's emptying asks.
-    w.get_mut(bag)
+/// The rate properties' totals `c` regenerates by: health 3 out of combat and 5 in it, mana 4 and 6.
+pub(super) fn rates(w: &mut World, c: u32) {
+    for (rate, total) in [
+        (HEALTH_REGEN, 3.0),
+        (HEALTH_REGEN_COMBAT, 5.0),
+        (MANA_REGEN, 4.0),
+        (MANA_REGEN_COMBAT, 6.0),
+    ] {
+        set(w, c, rate, BASE, total);
+    }
+}
+
+/// `c` taken out of the party pool, as a script's SetFollowerState(0) takes it.
+pub(super) fn leave_pool(w: &mut World, c: u32) {
+    crate::game::party::membership::set_follower_state(w, c, 0);
+}
+
+/// The ids of properties.gda's rows [`save_world`] adds: a simple, an attribute, a depletable regenerating by
+/// [`HEALTH_REGEN`] and [`HEALTH_REGEN_COMBAT`], a derived one, an attribute whose default is 5; HeroicStats' rows from
+/// 1000 (limits both 0, to 9999, to 100); HeroicPartyStats' from 2001 (to 99, limits both 0).
+pub(super) const SAVED_SIMPLE: i32 = 52;
+pub(super) const SAVED_ATTRIBUTE: i32 = 53;
+pub(super) const SAVED_DEPLETABLE: i32 = 54;
+pub(super) const SAVED_DERIVED: i32 = 55;
+pub(super) const SAVED_FROM_FIVE: i32 = 56;
+pub(super) const SAVED_HEROIC_UNLIMITED: i32 = 1000;
+pub(super) const SAVED_HEROIC: i32 = 1001;
+pub(super) const SAVED_HEROIC_SMALL: i32 = 1002;
+pub(super) const SAVED_PARTY: i32 = 2001;
+pub(super) const SAVED_PARTY_UNLIMITED: i32 = 2002;
+
+/// A world whose properties.gda adds the rows of the `SAVED_` ids to [`rows`].
+pub(super) fn save_world() -> (World, u32) {
+    let depletable = Row {
+        regen: HEALTH_REGEN,
+        regen_combat: HEALTH_REGEN_COMBAT,
+        ..row(Kind::Depletable, 0.0, 1000.0, 0)
+    };
+    world_with(&[
+        (SAVED_SIMPLE, Some(row(Kind::Simple, 0.0, 99.0, 0))),
+        (SAVED_ATTRIBUTE, Some(row(Kind::Attribute, 0.0, 1000.0, 0))),
+        (SAVED_DEPLETABLE, Some(depletable)),
+        (SAVED_DERIVED, Some(row(Kind::Derived, 0.0, 100.0, 0))),
+        (SAVED_FROM_FIVE, Some(row(Kind::Attribute, 5.0, 100.0, 0))),
+        (SAVED_HEROIC_UNLIMITED, Some(row(Kind::Simple, 0.0, 0.0, 0))),
+        (SAVED_HEROIC, Some(row(Kind::Simple, 0.0, 9999.0, 0))),
+        (SAVED_HEROIC_SMALL, Some(row(Kind::Simple, 0.0, 100.0, 0))),
+        (SAVED_PARTY, Some(row(Kind::Simple, 0.0, 99.0, 0))),
+        (SAVED_PARTY_UNLIMITED, Some(row(Kind::Simple, 0.0, 0.0, 0))),
+    ])
+}
+
+/// The ids of the rows [`defaults_world`] adds: attributes with a Min above 0 (5), below 0 (-5) and a Max below the Min
+/// (20 to 10), a depletable from 50, a heroic and a party-wide simple one; health from 1, as properties.gda has it.
+pub(super) const DEFAULT_MIN_ABOVE: i32 = 40;
+pub(super) const DEFAULT_MIN_BELOW: i32 = 41;
+pub(super) const DEFAULT_MAX_BELOW_MIN: i32 = 42;
+pub(super) const DEFAULT_FROM_FIFTY: i32 = 43;
+pub(super) const DEFAULT_HEROIC: i32 = 1001;
+pub(super) const DEFAULT_PARTY_WIDE: i32 = 2003;
+
+/// A world whose properties.gda adds the rows of the `DEFAULT_` ids to [`rows`] and has health from 1.
+pub(super) fn defaults_world() -> (World, u32) {
+    world_with(&[
+        (DEFAULT_MIN_ABOVE, Some(row(Kind::Attribute, 5.0, 1000.0, 0))),
+        (DEFAULT_MIN_BELOW, Some(row(Kind::Attribute, -5.0, 1000.0, 0))),
+        (DEFAULT_MAX_BELOW_MIN, Some(row(Kind::Attribute, 20.0, 10.0, 0))),
+        (DEFAULT_FROM_FIFTY, Some(row(Kind::Depletable, 50.0, 1000.0, 0))),
+        (HEALTH, Some(row(Kind::Depletable, 1.0, 1000.0, 0))),
+        (DEFAULT_HEROIC, Some(row(Kind::Simple, 0.0, 1000.0, 0))),
+        (DEFAULT_PARTY_WIDE, Some(row(Kind::Simple, 0.0, 1000.0, 0))),
+    ])
+}
+
+/// The attribute, skill and talent points a level-up spends (properties.gda's ids).
+pub(super) const ATTRIBUTE_POINTS: i32 = 34;
+pub(super) const SKILL_POINTS: i32 = 35;
+pub(super) const TALENT_POINTS: i32 = 36;
+
+/// A world whose properties.gda has the three points rows (from -100 to 100), but those of `missing`.
+pub(super) fn points_world(missing: &[i32]) -> (World, u32) {
+    let changed: Vec<_> = [ATTRIBUTE_POINTS, SKILL_POINTS, TALENT_POINTS]
+        .into_iter()
+        .map(|p| {
+            (
+                p,
+                (!missing.contains(&p)).then_some(row(Kind::Attribute, -100.0, 100.0, 0)),
+            )
+        })
+        .collect();
+    world_with(&changed)
+}
+
+/// HeroicStats (table 0x10D) and HeroicPartyStats (0x10E), as `LoadHeroicDefinitions` 0x007966D0 finds them.
+pub(super) const HEROIC_STATS: i32 = 0x10D;
+pub(super) const HEROIC_PARTY_STATS: i32 = 0x10E;
+
+/// An install's properties.gda of six rows whose IDs (10 to 60) are not their indices: an attribute linked to the
+/// defence (link 2, DEX's share), a depletable regenerating by 14 and 28, one with no Type from -5 to 50, a derived one,
+/// a depletable with no regeneration, one of an unknown Type.
+pub(super) fn properties_gda() -> crate::test_support::TableRows {
+    use crate::test_support::{ANY, ANY_COLUMN, TableRows};
+    let t = crate::world::properties::PROPERTIES_TABLE;
+    TableRows::default()
+        .int(t, "EngineLink", 10, 2)
+        .int(t, "NonCombatEffect", 20, 14)
+        .int(t, "CombatEffect", 20, 28)
+        .int(t, ANY_COLUMN, ANY, 0)
+        .float(t, "Min", 30, -5.0)
+        .float(t, "Max", 30, 50.0)
+        .float(t, "Min", ANY, 0.0)
+        .float(t, "Max", ANY, 1000.0)
+        .text(t, "Type", 10, "attribute")
+        .text(t, "Type", 20, "Depletable")
+        .text(t, "Type", 40, "derived")
+        .text(t, "Type", 50, "DEPLETABLE")
+        .text(t, "Type", 60, "nonsense")
+        .ids(t, &[10, 20, 30, 40, 50, 60])
+}
+
+/// An install's properties.gda of four attributes; HeroicStats (IDs 5, 6, 7): an attribute linked to the defence with
+/// Max 15, one with no Type and Min -5, a depletable whose row has regeneration columns; HeroicPartyStats (IDs 3, 4): a
+/// simple one with Max 50, one with no Type.
+pub(super) fn heroic_stats() -> crate::test_support::TableRows {
+    use crate::test_support::{ANY, ANY_COLUMN, TableRows};
+    let t = crate::world::properties::PROPERTIES_TABLE;
+    TableRows::default()
+        .int(HEROIC_STATS, "EngineLink", 5, 2)
+        .int(HEROIC_STATS, "NonCombatEffect", 7, 14)
+        .int(HEROIC_STATS, "CombatEffect", 7, 28)
+        .int(ANY, ANY_COLUMN, ANY, 0)
+        .float(HEROIC_STATS, "Max", 5, 15.0)
+        .float(HEROIC_STATS, "Min", 6, -5.0)
+        .float(HEROIC_PARTY_STATS, "Max", 3, 50.0)
+        .float(ANY, "Min", ANY, 0.0)
+        .float(ANY, "Max", ANY, 1000.0)
+        .text(t, "Type", ANY, "ATTRIBUTE")
+        .text(HEROIC_STATS, "Type", 5, "attribute")
+        .text(HEROIC_STATS, "Type", 7, "Depletable")
+        .text(HEROIC_PARTY_STATS, "Type", 3, "simple")
+        .ids(t, &[0, 1, 2, 3])
+        .ids(HEROIC_STATS, &[5, 6, 7])
+        .ids(HEROIC_PARTY_STATS, &[3, 4])
+}
+
+/// The hero set up after the install's tables were read (a character type given), and the tables read again, as the
+/// engine reads them once the hero is made.
+pub(super) fn set_up_hero(w: &mut World, tables: &crate::test_support::TableRows) {
+    let hero = w.hero();
+    w.get_mut(hero)
         .unwrap()
         .state
-        .insert(crate::game::items::loot::CANNOT_ADD, 1);
-    let mut f = Functions::new(&mut w);
-    crate::game::items::loot::fill_body_bag(&mut f, bag);
-    let taken: Vec<u32> = f.world.backpack(bag).to_vec();
-    for item in taken {
-        f.world.destroy(item);
-    }
-    f.emptied(bag);
-    crate::game::combat::decay::decay_corpses(&mut f, 0.1);
-    assert_eq!(w.get(c).unwrap().state.get("interactive").copied().unwrap_or(0), 0);
-    assert!(!crate::game::effects::shimmer::has_marker(&w, c));
-    assert!(w.get(c).unwrap().creature.decay.fade.is_some(), "fading at once");
+        .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
+    let mut f = Functions::new(w);
+    f.data = Some(tables);
+    crate::world::properties::load_property_rows(&mut f);
 }
 
-/// 11a. A save lists a property only where it differs from what the template load left (`WriteToSaveList` 0x00796CD0,
-///      the properties' `IsModified` 0x0079C3F0 to 0x0079C510).
-#[test]
-fn a_save_keeps_the_properties_a_creature_changed() {
-    let (mut w, area) = world();
-    let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-    let saved = |w: &World| {
-        let own = crate::world::properties::save::write_to_save(w, w.get(c).unwrap(), false).own;
-        own.iter().map(|s| s.index).collect::<Vec<_>>()
-    };
-    assert!(saved(&w).is_empty(), "as the template left it");
-    set(&mut w, c, STR, BASE, 14.0);
-    assert_eq!(saved(&w), [STR]);
-    set(&mut w, c, STR, BASE, 0.0);
-    assert!(saved(&w).is_empty(), "back to the template's value");
+/// The object a health case asks of: a creature whose health's current a save holds (none: its row's default, Min 1),
+/// one whose properties.gda has no health row, a placeable with its health set by a script (or none), a waypoint, an
+/// item.
+#[derive(Clone, Copy)]
+pub(super) enum Thing {
+    Creature(Option<f32>),
+    NoHealthRow(f32),
+    Placeable(Option<i32>),
+    Waypoint,
+    Item,
 }
 
-/// 11c. A load reads each saved element back into the property at its index as the save wrote it, nothing clamped: the
-///      base, the modifier, a depletable's current (above its total too) and its regeneration ids; an index past the
-///      list is skipped (`CreatureProperties::Load` 0x00795E30, `CreaturePropertyDepletable::ReadFromSave` 0x0079D230).
-#[test]
-fn a_load_reads_the_saved_properties_back_as_written() {
-    use crate::world::properties::property::SavedProperty;
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set(&mut w, c, HEALTH, BASE, 80.0);
-    set(&mut w, c, HEALTH, MODIFIER, 5.0);
-    set(&mut w, c, HEALTH, CURRENT, 60.0);
-    set(&mut w, c, STR, BASE, 14.0);
-    let saved = crate::world::properties::save::write_to_save(&w, w.get(c).unwrap(), false);
-    let again = creature(&mut w, area, 0, Vec3::ZERO);
-    crate::world::properties::save::load(&mut w, again, &saved.own, &[], &[]);
-    for (p, kind) in [
-        (HEALTH, BASE),
-        (HEALTH, MODIFIER),
-        (HEALTH, CURRENT),
-        (STR, BASE),
-        (STR, TOTAL),
-    ] {
-        assert_eq!(get(&mut w, again, p, kind), get(&mut w, c, p, kind), "{p} {kind}");
-    }
-    let above_total = SavedProperty {
-        index: HEALTH,
-        base: 10.0,
-        current: Some(90.0),
-        regen: Some(MANA_REGEN),
-        combat_regen: Some(0),
-        ..Default::default()
+/// A world with health from Min 1 (as properties.gda has it) and the object `of` names, health's base 100.
+pub(super) fn thing(of: Thing) -> (World, u32) {
+    let health = row(Kind::Depletable, 1.0, 1000.0, LINK_HEALTH);
+    let changed = [(
+        HEALTH,
+        if matches!(of, Thing::NoHealthRow(_)) {
+            None
+        } else {
+            Some(health)
+        },
+    )];
+    let (mut w, area) = world_with(&changed);
+    let o = match of {
+        Thing::Creature(current) => {
+            let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+            set(&mut w, c, HEALTH, BASE, 100.0);
+            if let Some(v) = current {
+                load_current(&mut w, c, HEALTH, v);
+            }
+            c
+        }
+        Thing::NoHealthRow(v) => {
+            let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+            load_current(&mut w, c, HEALTH, v);
+            c
+        }
+        Thing::Placeable(health) => {
+            let p = placeable(&mut w, area, Vec3::ZERO);
+            if let Some(v) = health {
+                let hero = w.hero();
+                call(
+                    &mut w,
+                    hero,
+                    crate::scripting::commands::names::SET_PLACEABLE_HEALTH,
+                    &[O(p), I(v)],
+                );
+            }
+            p
+        }
+        Thing::Waypoint => w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO),
+        Thing::Item => w.add(ObjectType::Item, "it", "it", area, Vec3::ZERO),
     };
-    let past_the_list = SavedProperty {
-        index: 5000,
-        base: 1.0,
-        ..Default::default()
-    };
-    crate::world::properties::save::load(&mut w, again, &[above_total, past_the_list], &[], &[]);
-    assert_eq!(
-        get(&mut w, again, HEALTH, CURRENT),
-        90.0,
-        "not clamped to the total of 10"
-    );
-    let own = crate::world::properties::save::write_to_save(&w, w.get(again).unwrap(), false).own;
-    let health = own.iter().find(|s| s.index == HEALTH).unwrap();
-    assert_eq!((health.regen, health.combat_regen), (Some(MANA_REGEN), Some(0)));
+    (w, o)
 }
 
-/// 11d. A creature's heroic properties are made as it joins the party pool and dropped as it leaves; while it holds
-///      them a save writes each that differs from what `Create` left, which a row's limits alone do (`AddToPool`
-///      0x0063A020 into `EnsurePartyData` 0x0071CCD0 and `LoadHeroicDefinitions` 0x007966D0; `DeleteHeroicStatList`
-///      0x00796FF0; `IsModified` 0x0079C3F0).
-#[test]
-fn a_pool_members_heroic_properties_are_saved_while_it_holds_them() {
-    let (mut w, area) = world();
-    let mut rows = rows();
-    let heroic = |max| Row {
-        kind: Kind::Simple,
-        min: 0.0,
-        max,
-        link: 0,
-        regen: 0,
-        regen_combat: 0,
-    };
-    rows.insert(1000, heroic(0.0));
-    rows.insert(1001, heroic(9999.0));
-    rows.insert(1002, heroic(100.0));
-    w.set_property_rows(rows);
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    let heroic_saved = |w: &World| {
-        let saved = crate::world::properties::save::write_to_save(w, w.get(c).unwrap(), false).heroic;
-        saved.iter().map(|s| (s.index, s.base)).collect::<Vec<_>>()
-    };
-    assert!(heroic_saved(&w).is_empty(), "no heroic properties out of the pool");
-    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
-    assert_eq!(heroic_saved(&w), [(1, 0.0), (2, 0.0)], "the rows with limits");
-    set(&mut w, c, 1002, BASE, 7.0);
-    assert_eq!(heroic_saved(&w), [(1, 0.0), (2, 7.0)]);
-    crate::game::party::membership::set_follower_state(&mut w, c, 0);
-    assert!(heroic_saved(&w).is_empty(), "dropped as it leaves");
-}
-
-/// 11b. A load leaves dead a creature with a death effect on top and health above 0, through the death (`LoadFromStruct`
-///      0x006BE980: `HasTopDeathEffect(false)`, then `SetCurrentHealth(0, 1)`); an immortal one keeps its health of 1.
-#[test]
-fn a_creature_saved_dead_is_dead_after_the_load() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    let seen = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
-    frames(&mut w, &Sight::default(), &[16.0]);
-    let death = crate::game::effects::EffectData {
-        duration_type: crate::game::effects::DURATION_DEATH,
-        ..Default::default()
-    };
-    w.get_mut(c).unwrap().effects.push(death.clone());
-    crate::world::creature::life::die_if_saved_dead(&mut Functions::new(&mut w), c);
-    assert!(is_dead(&mut w, c));
-    assert!(
-        !perceives(&mut w, c, seen),
-        "through the death: its perception forgotten"
-    );
-    assert_eq!(w.death_notices, [c], "the host told");
-
-    let immortal = creature(&mut w, area, 0, Vec3::ZERO);
-    call(&mut w, immortal, ENGINE_SET_IMMORTAL, &[O(immortal), I(1)]);
-    w.get_mut(immortal).unwrap().effects.push(death);
-    crate::world::creature::life::die_if_saved_dead(&mut Functions::new(&mut w), immortal);
-    assert_eq!(get(&mut w, immortal, HEALTH, CURRENT), 1.0);
-}
+mod body_bag;
+mod class_rank;
+mod combat_state;
+mod definitions;
+mod formulas;
+mod gender;
+mod groups;
+mod health;
+mod hero;
+mod immortal;
+mod items_told;
+mod level_up;
+mod life;
+mod mirror;
+mod model;
+mod nearest;
+mod perceived_lists;
+mod perception;
+mod perception_hostility;
+mod pickable;
+mod properties;
+mod queries;
+mod regeneration;
+mod ring;
+mod roam;
+mod rooms;
+mod save;
+mod script_state;
+mod sound_set;
+mod statue;
+mod stealth;
+mod tracking;
+mod trigger_perception;
+mod update;
+mod weapons;

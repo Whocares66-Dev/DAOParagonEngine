@@ -343,12 +343,6 @@ impl Property {
         }
     }
 
-    /// Whether a depletable regenerates (+0x74 clear); false for another kind.
-    #[cfg(test)]
-    pub(crate) fn regenerates(&self) -> bool {
-        matches!(self.values, Values::Depletable { depletion, .. } if depletion.regenerates)
-    }
-
     /// The rate property a regeneration step adds the total of (`Regenerate` 0x0079CAD0): none for another kind, for a
     /// depletable told not to regenerate (+0x74, the `CMP` at 0x0079CADA), or for a rate id not above 0 (the `JLE`s at
     /// 0x0079CAEC and 0x0079CB10).

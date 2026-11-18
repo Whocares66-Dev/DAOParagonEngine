@@ -45,14 +45,3 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     f.notify_property_changed(id, HEALTH, old_health, true); // 0x0071B201
     f.notify_property_changed(id, MANA_STAMINA, old_mana, true); // 0x0071B214
 }
-
-/// Every creature's regeneration in the pass's order, for a test of the regeneration in place of the frame.
-#[cfg(test)]
-pub(crate) fn regenerate(f: &mut Functions<'_>, seconds: f32) {
-    super::tick_cooldowns(f.world, seconds);
-    for id in f.world.update_order() {
-        if crate::frame::turn_of(f.world, id).is_some_and(|t| t.statue_block) {
-            regenerate_one(f, id, seconds);
-        }
-    }
-}
