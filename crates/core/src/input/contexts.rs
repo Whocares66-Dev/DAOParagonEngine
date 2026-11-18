@@ -687,6 +687,26 @@ mod tests {
         assert_eq!(Group::GameModeDialog.name(), "GameModeDialog");
     }
 
+    /// `InputModes::Deactivate` (0x00890DB0 at 0x0076E347) of "GameModeDead" (0x00B134E4) from slot 0: the dead mode's
+    /// group leaves the game mode's slot, and another group there stays.
+    #[test]
+    fn game_mode_dead_leave_0x0076e2d0_deactivates_only_the_dead_group() {
+        use crate::input::contexts::mode_group;
+        use crate::input::modes::{InputModes, Slot};
+        use crate::input::tables::Group;
+        let group = mode_group(GameMode::Dead, false).unwrap();
+        assert_eq!(group, Group::GameModeDead);
+        assert_eq!(group.name(), "GameModeDead");
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, group);
+        modes.deactivate(Slot::GameMode, group);
+        assert_eq!(modes.slot(Slot::GameMode), None);
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.deactivate(Slot::GameMode, group);
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeExplore.into()));
+    }
+
     fn block_by_default(name: &str) -> ContextCommand {
         ContextCommand::parse("BlockGameMessagesByDefault", name).unwrap()
     }

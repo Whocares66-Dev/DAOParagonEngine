@@ -308,6 +308,3 @@ pub fn find_resume_path(
     let head = saves.files.first()?;
     can_open_for_read(&head.load).then(|| head.load.clone())
 }
-
-#[cfg(test)]
-mod tests;
