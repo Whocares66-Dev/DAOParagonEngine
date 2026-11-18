@@ -398,7 +398,7 @@ pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
         .get(item)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Item)
     {
-        crate::scripting::commands::Functions::new(world).take_item(item);
+        world.with_installed_tables(|f| f.take_item(item));
     }
 }
 

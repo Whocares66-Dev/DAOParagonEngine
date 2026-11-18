@@ -3906,6 +3906,20 @@ fn equipment_on_item_removed_0x00797e20_a_launcher_destroys_its_sets_made_ammuni
     assert!(w.get(ammo).is_none());
 }
 
+/// A launcher destroyed while worn is taken from its possessor first (`CCItem::EventHandler` 0x00753B10,
+/// `ForScript_RemoveItem` 0x00762100), its bitm_base `Ammo` read from the game's tables, so its set's made ammunition is
+/// destroyed with it (`Equipment::OnItemRemoved` 0x00797E20, `DestroyMadeAmmo` at 0x00797EA1).
+#[test]
+fn a_destroyed_worn_launcher_destroys_its_sets_made_ammunition_with_the_games_tables() {
+    let data: &'static Tables = Box::leak(Box::new(Tables::new()));
+    let (mut w, c) = rigged(data);
+    let ammo = bow_in_set(&mut w, data, c, 0);
+    let bow = in_slot(&w, c, SLOT_MAIN, 0).unwrap();
+    crate::test_support::install_scripts(&mut w, ScriptTable(HashMap::new()), Some(data));
+    crate::game::items::remove_before_destroy(&mut w, bow);
+    assert!(w.get(ammo).is_none());
+}
+
 /// `Equipment::OnItemRemoved` (0x00797E20): the ammunition destroyed is the set the launcher left (EDI pushed at
 /// 0x00797EA0), a stowed one too: the active set's made ammunition stays.
 #[test]
