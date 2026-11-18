@@ -596,14 +596,14 @@ mod tests {
         call(&mut w, hero, SET_CONTROLLABLE, &[O(b), I(0)]);
         call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(b)]);
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(a)]);
-        assert_eq!(w.get(b).unwrap().state["controllable"], 1);
+        assert!(w.get(b).unwrap().creature.control.controllable);
         // The controlled made uncontrollable: the first of the party controllable and alive
         // (the hero), not the dead.
         call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
         // SetControllable on a placeable keeps nothing.
         call(&mut w, hero, SET_CONTROLLABLE, &[O(door), I(0)]);
-        assert!(!w.get(door).unwrap().state.contains_key("controllable"));
+        assert!(w.get(door).unwrap().creature.control.controllable);
         // IsPartyAIEnabled: a pool member's tactics' Enabled; FALSE for anything with no tactics.
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(a)]), [I(1)]);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(door)]), [I(0)]);

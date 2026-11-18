@@ -1473,7 +1473,7 @@ mod tests {
                 id,
                 &saved,
             );
-            assert_eq!(world.get(id).unwrap().state.get("controllable"), Some(&state));
+            assert_eq!(world.get(id).unwrap().creature.control.controllable, state != 0);
         }
         let hero = world.hero();
         let member = world.add(ObjectType::Creature, "m", "m", area, paragon_core::math::Vec3::ZERO);

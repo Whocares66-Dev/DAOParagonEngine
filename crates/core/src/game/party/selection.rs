@@ -283,11 +283,9 @@ pub fn select_all(world: &mut World) {
 /// Whether a creature may be selected (Party::Select's test, and the cycling's): controllable (+0x7F9) and alive. Who is
 /// offered (the party's members) is the callers'.
 fn selectable(world: &World, o: u32) -> bool {
-    world.get(o).is_some_and(|c| {
-        c.kind == ObjectType::Creature
-            && !world.creature_dead(o)
-            && c.state.get("controllable").copied().unwrap_or(1) != 0
-    })
+    world
+        .get(o)
+        .is_some_and(|c| c.kind == ObjectType::Creature && !world.creature_dead(o) && c.creature.control.controllable)
 }
 
 /// script.ldf's `EVENT_TYPE_ON_SELECT`.
@@ -407,7 +405,7 @@ pub fn on_death(world: &mut World, o: u32) {
 /// (0x00636C2B) and nothing is selected or cleared.
 pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool) {
     let Some(c) = world.get_mut(o) else { return };
-    c.insert_state("controllable", controllable.into());
+    c.creature.control.controllable = controllable;
     if controllable || world.get(world.party()).is_none() {
         return;
     }

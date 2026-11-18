@@ -214,7 +214,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         items_scaled: o.creature.items_scaled,
         can_level_up: 0,
         // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
-        controllable: state("controllable").unwrap_or(1) != 0,
+        controllable: o.creature.control.controllable,
         interactive: paragon_core::world::interact::interactive(o),
         trackable: o.creature.concealment.trackable != 0,
         non_party: paragon_core::game::party::membership::is_non_party_follower(world, id),

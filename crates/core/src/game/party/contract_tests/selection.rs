@@ -100,7 +100,7 @@ fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(),
 }
 
 fn controllable(w: &World, o: u32) -> Option<i32> {
-    w.get(o).unwrap().state.get("controllable").copied()
+    Some(i32::from(w.get(o).unwrap().creature.control.controllable))
 }
 
 // Control is the selection's first.
@@ -465,7 +465,7 @@ fn only_a_clicks_select_raises_on_select() {
 #[test]
 fn a_click_on_what_cannot_be_selected_changes_nothing() {
     let (mut w, hero, a, b) = three();
-    w.get_mut(a).unwrap().insert_state("controllable", 0);
+    w.get_mut(a).unwrap().creature.control.controllable = false;
     w.set_dead_for_test(b, true);
     quiet(&mut w);
     clicks(&mut w);
@@ -753,7 +753,7 @@ fn cycling_walks_the_bar() {
     let (mut w, m) = party_of(3, Vec3::new(0.0, -2.0, 0.0));
     let hero = w.hero();
     set_health(&mut w, m[0], 0.0);
-    w.get_mut(m[1]).unwrap().insert_state("controllable", 0);
+    w.get_mut(m[1]).unwrap().creature.control.controllable = false;
     select_next(&mut w, CYCLE_NEXT);
     assert_eq!(selection(&w), [m[2]], "past the dead and the uncontrollable");
     select_next(&mut w, CYCLE_PREVIOUS);
@@ -839,7 +839,7 @@ fn deselecting_the_only_one_selected_passes_control_along_the_bar() {
         .insert_state(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
     let a = follower(&mut w, "a", ACTIVE);
     let b = follower(&mut w, "b", ACTIVE);
-    w.get_mut(b).unwrap().insert_state("controllable", 0);
+    w.get_mut(b).unwrap().creature.control.controllable = false;
     set_selection(&mut w, a, false);
     w.set_dead_for_test(a, true);
     on_death(&mut w, a);
@@ -902,7 +902,7 @@ fn set_controllable_sets_the_flag_and_deselects_the_uncontrollable() {
     for o in [door, OBJECT_INVALID] {
         call(&mut w, hero, SET_CONTROLLABLE, &[O(o), I(0)]);
     }
-    assert_eq!(w.get(door).unwrap().state.get("controllable"), None, "no creature");
+    assert!(w.get(door).unwrap().creature.control.controllable, "no creature");
 }
 
 /// When a script makes a creature uncontrollable, the party shall immediately deselect it, selecting the first living
@@ -1139,7 +1139,7 @@ fn select_all_toggles_between_the_party_and_its_first() {
             set_health(&mut w, m[0], 0.0);
         }
         if uncontrollable {
-            w.get_mut(m[1]).unwrap().insert_state("controllable", 0);
+            w.get_mut(m[1]).unwrap().creature.control.controllable = false;
         }
         let ids: Vec<u32> = before.iter().map(|&i| all[i]).collect();
         assert!(set_selection_list(&mut w, &ids, true));
@@ -1151,7 +1151,7 @@ fn select_all_toggles_between_the_party_and_its_first() {
     }
 
     let (mut w, hero, a, b) = party_of_three();
-    w.get_mut(a).unwrap().insert_state("controllable", 0);
+    w.get_mut(a).unwrap().creature.control.controllable = false;
     for _ in 0..2 {
         select_all_controllable(&mut w);
         assert_eq!(selection(&w), [hero, b], "the uncontrollable and the selected skipped");
