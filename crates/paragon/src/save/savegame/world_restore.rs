@@ -31,9 +31,13 @@ fn restore_decay(world: &mut World, save: &Save) {
     }
 }
 
-/// The script world of a loaded game: the new game's world (the module's script and variables, the
-/// area lists) with the hero and the party under the save's ids and as it left them, the plots,
-/// the module's variables and the groups' hostilities set from the save.
+/// The script world of a loaded game, made in the order of the game load's steps (`GameModeLoading::UpdateGameLoad`
+/// 0x006C76F0): the module made (step 7) over the new game's world (the module's script and variables, the area lists);
+/// the save's counters (step 5); the module's saved state (step 8: its variables, the journal, the world map, the plot
+/// actions, the groups' hostility); the party made under its saved id (step 0xA); the hero (step 0xB); the party's read
+/// (step 0x10: the lines seen, the pool, the leader, the plots, the inventory, the settings); and what later steps apply
+/// held for them (the saved events, step 0x12; the selection, step 0x15). Scripts run where the exe runs them (a restored
+/// creature's EQUIP), so the hero's see the plots as step 0xB has them: not yet read.
 ///
 /// `now` is the host's clock (the scripts' `World::now`, the app's elapsed seconds), set before anything
 /// is restored: what the save keeps as time left (effects, the queue's events) comes due from it, not
@@ -46,17 +50,36 @@ pub fn world_from_save(
     now: f64,
 ) -> World {
     let _phase = daolib_sys::profile::phase("world_from_save");
-    // A load constructs the module as a new game does (`CCModule::CCModule` 0x00604410, the load request's module name into
-    // +0x230 at 0x006046DA), so the campaign world below carries the same name.
+    let mut world = module_made(game, install, save, now);
+    read_counters(&mut world, save);
+    read_module_state(&mut world, install, talks, save);
+    make_party(&mut world, save);
+    let mut cache = crate::scripting::ScriptCache::default();
+    read_hero(&mut world, install, talks, &mut cache, save);
+    read_party(&mut world, install, talks, &mut cache, save);
+    // What the load's later steps apply, held until them: the saved events (step 0x12) and the selection (step 0x15).
+    let selected = match save.party.selected {
+        0 => paragon_core::scripting::value::OBJECT_INVALID,
+        id => id,
+    };
+    world.hold_for_game_load(saved_events(save), selected);
+    world
+}
+
+/// Step 7: the module made (`CCModule::CCModule` 0x00604410, the load request's module name into +0x230 at 0x006046DA)
+/// under its saved id, as a new game makes it, so the campaign world carries the same name.
+fn module_made(game: &std::path::Path, install: &daolib_sys::Index, save: &Save, now: f64) -> World {
     let mut world = crate::scripting::world_of_campaign(game, install);
     world.now = now;
-    world.restore_module_id(save.campaign.id); // CALL 0x006C7AB6 (UpdateGameLoad constructs the module)
-    // The world timer and the time played go on from the save's (WorldTimer::Load, 0x00A36010, at the load's step 5).
+    world.restore_module_id(save.campaign.id); // CALL 0x006C7AB6
+    world
+}
+
+/// Step 5, the file parsed: the world timer (`WorldTimer::Load` 0x00A36010) with the time played (which the hero's read,
+/// step 0xB, takes from the same save; nothing reads it between), the id pools, the effect counter and the version
+/// struct's cheat flag.
+fn read_counters(world: &mut World, save: &Save) {
     world.set_clocks(save.world_timer.0, save.world_timer.1, f64::from(save.seconds_played));
-    crate::creature::character::embed_morph(save.hero.morph.clone());
-    let (hero, party) = (world.hero(), world.party());
-    world.rekey(hero, save.hero.id);
-    world.rekey(party, save.party.id);
     // Each pool the save holds is put back into the pool its number picks (`WorldDatabase::ReadFromSave` 0x004D5D00, the
     // pool 0, 1 or 2 chosen at 0x004D5D88, 0x004D5D91 and 0x004D5DA0). A save without the list (a Paragon save from before
     // it was kept) has only pool 0's last id.
@@ -66,17 +89,23 @@ pub fn world_from_save(
     for &(group, last_id) in &save.id_pools {
         world.load_id_pool(group, last_id); // ReadFromSave, CALL 0x006C7971 in the load
     }
-    // The effect counter (SavegameEffectStartingID 16626, load step 5), so new effects number on from the restored ones.
-    paragon_core::game::effects::restore_effect_counter(&mut world, save.next_effect_id);
-    restore_cheat(&mut world, save);
-    restore_map_settings(&mut world, save);
-    // The module's variables.
+    // The effect counter (SavegameEffectStartingID 16626), so new effects number on from the restored ones.
+    paragon_core::game::effects::restore_effect_counter(world, save.next_effect_id);
+    restore_cheat(world, save);
+}
+
+/// Step 8, `CCModule::Load` (0x00605430) through `CCModule::ReadFromSave` (0x005FF8B0): the module's variables, the
+/// journal, the world map, the corpses' decay, the plot actions and the groups' hostility.
+fn read_module_state(
+    world: &mut World,
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::talks::Talks,
+    save: &Save,
+) {
     let module = world.module();
     if let Some(m) = world.get_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
     }
-    // The conversation lines seen once.
-    world.lines_spoken.extend(save.party.seen_lines.iter().copied());
     // The journal, and the plot actions' states and counts.
     let entry = |q: &daolib_sys::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
         resref: q.resref.clone(),
@@ -139,18 +168,16 @@ pub fn world_from_save(
         story_text: save.campaign.journal_story_text.unwrap_or(u32::MAX),
         active_quest: save.campaign.journal_marked.clone(),
     };
-    let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
     {
         let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-        let mut f = Functions::new(&mut world);
+        let mut f = Functions::new(world);
         f.data = Some(&data);
         f.read_journal_from_save(journal);
-        f.load_plots_from_save(&saved_plots, &save.party.unread_codex);
     }
     // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
     world.read_world_map_from_save(&paragon_data::world_maps::saved_world_map(&save.campaign));
-    restore_decay(&mut world, save);
+    restore_decay(world, save);
     // A Paragon save from before the bar (no set saved) kept that build's default, false, not a script's choice: it
     // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).
     let set = save.campaign.plot_actions_set;
@@ -166,17 +193,51 @@ pub fn world_from_save(
     ); // CALL 0x005FF8B0 -> 0x006FDCF0
     // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310).
     world.restore_hostility(&save.campaign.groups);
-    let hero = world.hero();
+}
+
+/// Step 0xA: the party object made under its saved id (`CreateParty`), empty: each creature the load reads joins it by its
+/// saved state, the hero first.
+fn make_party(world: &mut World, save: &Save) {
     let party = world.party();
-    // The load's party is a new one, made before the hero is read (`CreateParty` at the load's step 10): each creature the
-    // load reads joins it by its saved state, the hero first.
-    paragon_core::game::party::membership::empty_for_load(&mut world);
-    // With the scripts: a restored creature's equipment delivers EQUIP at once to its script (0x00797D10 -> 0x006C16E0), and
-    // player_core's handler puts a worn item set's bonus on it (#422).
-    let mut cache = crate::scripting::ScriptCache::default();
-    crate::scripting::with_world_functions(&mut world, install, &mut cache, Some(talks), |f| {
+    world.rekey(party, save.party.id);
+    paragon_core::game::party::membership::empty_for_load(world);
+}
+
+/// Step 0xB, `CCPlayer::LoadFromSavegame` (0x0069DBB0): the hero under its saved id, its head, its saved creature over it
+/// (with the scripts: its equipment delivers EQUIP at once to its script, 0x00797D10 -> 0x006C16E0, and player_core's
+/// handler puts a worn item set's bonus on it, #422), and the map settings.
+fn read_hero(
+    world: &mut World,
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::talks::Talks,
+    cache: &mut crate::scripting::ScriptCache,
+    save: &Save,
+) {
+    crate::creature::character::embed_morph(save.hero.morph.clone());
+    let hero = world.hero();
+    world.rekey(hero, save.hero.id);
+    let hero = world.hero();
+    crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
+        restore_hero(f, hero, &save.hero)
+    });
+    restore_map_settings(world, save);
+}
+
+/// Step 0x10, `CCParty::Load` (0x00637D50): the lines seen, the pool's creatures, the leader with the selection kept aside,
+/// the plots (with the codex unlocked from them), the inventory and the quick bars, the approvals, the party's settings and
+/// names.
+fn read_party(
+    world: &mut World,
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::talks::Talks,
+    cache: &mut crate::scripting::ScriptCache,
+    save: &Save,
+) {
+    world.lines_spoken.extend(save.party.seen_lines.iter().copied());
+    let (hero, party) = (world.hero(), world.party());
+    let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
+    crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
         let h = &save.hero;
-        restore_hero(f, hero, h);
         // The pool: each member where it was, in the party or out of it.
         let mut barred = vec![(hero, h)];
         for m in &save.party.pool {
@@ -215,6 +276,20 @@ pub fn world_from_save(
                 o.state.insert("humanoid", 1);
             }
         }
+        // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world lacks
+        // is no change, the field's default being the current leader, 0x00637ED3). The selection (`controlledIdAcrossLoad`,
+        // +0x208, -1 where the save has none) is kept aside until the party is placed (core's `save::game_load`).
+        let leader = if f.world.get(save.party.leader).is_some() {
+            save.party.leader
+        } else {
+            f.world.party_state.leader
+        };
+        paragon_core::game::party::selection::restore_selected(
+            f.world,
+            paragon_core::scripting::value::OBJECT_INVALID,
+            leader,
+        );
+        f.load_plots_from_save(&saved_plots, &save.party.unread_codex);
         restore_inventory(f, party, &save.party);
         // The quick bars, once the backpack their items are used from is back.
         for (id, c) in barred {
@@ -233,19 +308,6 @@ pub fn world_from_save(
             .collect();
         paragon_core::game::party::approval::restore_approval(f.world, &approvals);
         restore_party_settings(f.world, &save.party);
-        // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world lacks
-        // is no change, the field's default being the current leader, 0x00637ED3). The selection (`controlledIdAcrossLoad`,
-        // +0x208, -1 where the save has none) is kept aside until the party is placed (core's `save::game_load`).
-        let leader = if f.world.get(save.party.leader).is_some() {
-            save.party.leader
-        } else {
-            f.world.party_state.leader
-        };
-        paragon_core::game::party::selection::restore_selected(
-            f.world,
-            paragon_core::scripting::value::OBJECT_INVALID,
-            leader,
-        );
         // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the dog's by
         // its background.
         paragon_core::game::party::names::set_hero(f.world, f.data, hero);
@@ -260,13 +322,6 @@ pub fn world_from_save(
             eprintln!("load: {line}");
         }
     });
-    // What the load's later steps apply, held until them: the saved events (step 0x12) and the selection (step 0x15).
-    let selected = match save.party.selected {
-        0 => paragon_core::scripting::value::OBJECT_INVALID,
-        id => id,
-    };
-    world.hold_for_game_load(saved_events(save), selected);
-    world
 }
 
 /// The hero's saved creature laid over the hero: its follower state, its record, its event script.
