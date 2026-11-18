@@ -55,14 +55,13 @@ use super::{
 };
 use crate::game::Game;
 use crate::scripting::events::EventData;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::{Object, ObjectType};
 
 /// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
-pub(crate) const EVENT_APPLY: i32 = 33;
-pub(crate) const EVENT_REMOVE: i32 = 34;
+pub(crate) const EVENT_APPLY: i32 = crate::scripting::event_types::apply_effect::KIND;
+pub(crate) const EVENT_REMOVE: i32 = crate::scripting::event_types::remove_effect::KIND;
 
 /// How deep effect events may raise one another before the next is dropped.
 pub(super) const DEPTH: u32 = 32;
@@ -383,7 +382,14 @@ fn apply_scripted_type(game: &mut Game<'_>, holder: u32, e: &mut EffectData, not
 /// 0x0079FEB2, then `StartEffectVisual` at 0x007A0078 whatever the script said: an invalid effect has its visual's
 /// row cleared there).
 fn raise_apply_effect(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify) {
-    if notify == Notify::Told && !raise_effect_event(game, EVENT_APPLY, holder, e) {
+    if notify == Notify::Told
+        && !raise_effect_event(
+            game,
+            holder,
+            e,
+            crate::scripting::event_types::apply_effect::applying(e.clone()),
+        )
+    {
         e.invalid = true;
     }
     visuals::make_named(game.world, holder, e);
@@ -530,7 +536,12 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, mu
 pub(super) fn raise_remove_effect(game: &mut Game<'_>, holder: u32, e: &EffectData, notify: Notify) {
     if notify == Notify::Told {
         game.world.effect_events.removing.push((holder, e.id));
-        raise_effect_event(game, EVENT_REMOVE, holder, e);
+        raise_effect_event(
+            game,
+            holder,
+            e,
+            crate::scripting::event_types::remove_effect::removing(e.clone()),
+        );
         game.world.effect_events.removing.retain(|&r| r != (holder, e.id));
     }
     visuals::stop(game.world, holder, e.id);
@@ -550,13 +561,13 @@ pub(crate) fn drop_ended_effect(world: &mut World, holder: u32, id: i32) {
     crate::game::creature_update::mark_effects_dirty(world, holder);
 }
 
-/// Runs an APPLY_EFFECT or REMOVE_EFFECT event at once on the holder's own script, the effect as the event's
-/// effect, and says whether the effect still holds after: true unless the script called
-/// `SetIsCurrentEffectValid(FALSE)`. The event carries no creator and no target (the plain `CScriptEvent`
-/// constructor 0x0069BAC0; the runner, the holder's slot 0x28, makes the object its own target). A failing script
-/// is logged, not passed on: the script that applied or removed the effect goes on. Past [`DEPTH`] events inside
-/// one another the event is not run and the effect does not hold.
-pub(super) fn raise_effect_event(game: &mut Game<'_>, kind: i32, object: u32, effect: &EffectData) -> bool {
+/// Runs an APPLY_EFFECT or REMOVE_EFFECT event (`event`, made for `effect`) at once on the holder's own script, and
+/// says whether the effect still holds after: true unless the script called `SetIsCurrentEffectValid(FALSE)`. The
+/// runner, the holder's slot 0x28, makes the object the event's target. A failing script is logged, not passed on:
+/// the script that applied or removed the effect goes on. Past [`DEPTH`] events inside one another the event is not
+/// run and the effect does not hold.
+pub(super) fn raise_effect_event(game: &mut Game<'_>, object: u32, effect: &EffectData, event: EventData) -> bool {
+    let kind = event.kind;
     if game.world.effect_events.depth >= DEPTH {
         game.note(format!(
             "effect {} ({}) on {object}: event {kind} raised {DEPTH} deep, not run",
@@ -564,10 +575,6 @@ pub(super) fn raise_effect_event(game: &mut Game<'_>, kind: i32, object: u32, ef
         ));
         return false;
     }
-    let mut event = EventData::new(kind);
-    event.creator = OBJECT_INVALID;
-    event.target = OBJECT_INVALID;
-    event.effects = vec![effect.clone()];
     let previous = game.world.effect_events.valid.replace(true);
     game.world.effect_events.depth += 1;
     let result = crate::scripting::delivery::run_on_object(game, object, event);

@@ -24,9 +24,12 @@
 
 pub mod ability_cast_impact;
 pub mod ability_cast_start;
+pub mod apply_effect;
 pub mod attack_impact;
 pub mod command_pending;
+pub mod death;
 pub mod heartbeat;
 pub mod perception;
 pub mod projectile_launched;
 pub mod region;
+pub mod remove_effect;

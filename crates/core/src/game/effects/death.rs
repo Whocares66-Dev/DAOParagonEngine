@@ -34,7 +34,6 @@ use super::manager::{EffectFilter, Test};
 use super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_DEATH, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
 use crate::scripting::delivery::through_functions;
-use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -43,9 +42,6 @@ use crate::world::state::object::ObjectType;
 /// How long a death takes, in seconds, where the host plays no death animation: its creature's death is finished this
 /// long after the death effect took it, where the exe finishes it at the end of its sub-action's clip.
 pub const DEATH_DELAY: f64 = 2.0;
-
-/// events_h's `EVENT_TYPE_DEATH`.
-const EVENT_DEATH: i32 = 4;
 
 /// A creature's death hook, the holder's slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620), from both its callers (a death
 /// without a SimulateDeath held, and a SimulateDeath with no death on top): the look-at back to neutral (`GetLookAt` 0x0069E9D0,
@@ -146,9 +142,7 @@ pub fn finish_death(game: &mut Game<'_>, creature: u32) {
     }) {
         e.engine.set_flag(DEATH_RAISED_MARK, 1);
     }
-    let mut event = EventData::new(EVENT_DEATH);
-    event.creator = killer;
-    event.target = creature;
+    let event = crate::scripting::event_types::death::finished(killer);
     if let Err(error) = crate::scripting::delivery::run_on_object(game, creature, event) {
         game.note(format!("death of {creature}: {error}"));
     }
