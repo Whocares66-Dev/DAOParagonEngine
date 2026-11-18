@@ -1318,9 +1318,9 @@ fn the_bar_counts_its_living_and_selected_members() {
     assert_eq!(counts(&w).1, 3, "each selected slot once");
 
     let (mut w, m) = party_of(1, Vec3::new(0.0, -3.0, 0.0));
-    let state = &mut w.get_mut(m[0]).unwrap().state;
-    state.insert("stealth", 1);
-    state.insert("interactive", 0);
+    let o = w.get_mut(m[0]).unwrap();
+    o.state.insert("stealth", 1);
+    o.interaction.interactive = false;
     assert_eq!(counts(&w).0, 2, "a stealthed member is pickable");
 
     let (mut w, m) = party_of(4, Vec3::new(0.0, -3.0, 0.0));

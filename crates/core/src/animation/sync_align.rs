@@ -2053,11 +2053,9 @@ mod tests {
             !crate::ai::movement::plain_placed(&mut w, None, owner),
             "clear: the controller"
         );
-        w.get_mut(owner)
-            .unwrap().placement.manual = true;
+        w.get_mut(owner).unwrap().placement.manual = true;
         assert!(crate::ai::movement::plain_placed(&mut w, None, owner), "set: plainly");
-        w.get_mut(owner)
-            .unwrap().placement.manual = false;
+        w.get_mut(owner).unwrap().placement.manual = false;
         assert!(
             !crate::ai::movement::plain_placed(&mut w, None, owner),
             "a zero byte is clear"

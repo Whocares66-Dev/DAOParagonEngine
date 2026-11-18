@@ -83,16 +83,20 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
         row("MaxHealth a signed word", "MaxHealth", 0xFFFF, "max_health", Some(-1)),
         row("IsBodyBag set", "IsBodyBag", 1, IS_BODY_BAG, Some(1)),
         row("IsBodyBag clear", "IsBodyBag", 0, IS_BODY_BAG, Some(0)),
-        row("Static 1 makes it plot", "Static", 1, "plot", Some(1)),
-        row("Static 0 leaves plot", "Static", 0, "plot", None),
-        row("Static 2 leaves plot", "Static", 2, "plot", None),
+        row("Static 1 makes it plot", "Static", 1, "protection.plot", Some(1)),
+        row("Static 0 leaves plot", "Static", 0, "protection.plot", None),
+        row("Static 2 leaves plot", "Static", 2, "protection.plot", None),
         row("a field the template lacks", "NotAField", 9, "treasure_rank", None),
     ];
     for case in cases {
         let state = read(&[(case.field, case.value), ("Health", 1)]);
         assert_eq!(last(&state, case.key), case.kept, "{}", case.name);
     }
-    assert_eq!(read(&[]), [("interactive", 0)], "nothing but the health's call");
+    assert_eq!(
+        read(&[]),
+        [("interaction.interactive", 0)],
+        "nothing but the health's call"
+    );
     assert_eq!(read(&[("Health", 5), ("NotAField", 9)]), [("health", 5)]);
     let absent = read(&[("Health", 1), ("PickLock", 25)]);
     let keys = [
@@ -126,16 +130,16 @@ fn a_templates_fields_are_written_in_the_functions_order() {
     #[rustfmt::skip]
     let cases = [("health 0", vec![("Health", 0)], Some(0)), ("health below 0", vec![("Health", -4)], Some(0)), ("no Health", vec![("MaxHealth", 9)], Some(0)), ("health 1", vec![("Health", 1)], None), ("Useable over a dead health", vec![("Health", 0), ("Useable", 1)], Some(1)), ("Useable 0 over a living one", vec![("Health", 9), ("Useable", 0)], Some(0)), ("Useable 7 is 1", vec![("Health", 9), ("Useable", 7)], Some(1))];
     for (case, fields, interactive) in cases {
-        assert_eq!(last(&read(&fields), "interactive"), interactive, "{case}");
+        assert_eq!(last(&read(&fields), "interaction.interactive"), interactive, "{case}");
     }
     let order = read(&[("Useable", 1), ("Static", 1), ("Rank", 2), ("AutoRemoveKey", 1)]);
     assert_eq!(
         order,
         [
             ("auto_remove_key", 1),
-            ("interactive", 0),
-            ("interactive", 1),
-            ("plot", 1),
+            ("interaction.interactive", 0),
+            ("interaction.interactive", 1),
+            ("protection.plot", 1),
             ("treasure_rank", 2)
         ]
     );
@@ -161,7 +165,7 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
             (resref == "lever.utp").then(|| crate::world::game::ObjectTemplate {
                 tag: "the_lever".into(),
                 script: "lever_script".into(),
-                state: vec![("plot", 1)],
+                state: vec![("protection.plot", 1)],
                 appearance: 12,
                 ..Default::default()
             })

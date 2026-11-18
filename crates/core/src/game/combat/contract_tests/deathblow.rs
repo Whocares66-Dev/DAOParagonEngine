@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::TABLE_APPEARANCE;
-use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+use crate::ai::movement::INTERACTION_COUNT;
 use crate::game::combat::attack::combat_anim_table::{SyncDeathKey, pick_random_animation};
 use crate::game::combat::attack::deathblow_start::{
     DEATHBLOW_REFUSED, DeathblowChoice, TABLE_SYNC_DEATH, combat_humanoid, deathblow_choice, script_placement,
@@ -247,7 +247,11 @@ fn a_deathblows_end_chains_to_the_shared_end() {
         "held, followed"
     );
     let o = w.get(p).unwrap();
-    assert_eq!((o.state[INTERACTION_COUNT], i32::from(o.placement.manual)), (3, 1), "kept");
+    assert_eq!(
+        (o.state[INTERACTION_COUNT], i32::from(o.placement.manual)),
+        (3, 1),
+        "kept"
+    );
     assert!(
         w.deathblow_ends.is_empty() && w.placement_snaps.is_empty(),
         "no safe place, no snap"

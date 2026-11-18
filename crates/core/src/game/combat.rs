@@ -312,8 +312,8 @@ pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
     if group == own {
         return false;
     }
-    match c.state.get("reaction_override") {
-        Some(&v) => v == 1,
+    match c.allegiance.reaction_override {
+        Some(v) => v == 1,
         None => world.hostile(group, own),
     }
 }

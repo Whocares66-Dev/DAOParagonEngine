@@ -742,7 +742,7 @@ impl crate::world::game::Data for Templates {
                 tag: "the_demon".into(),
                 script: "bhm600cr_demon".into(),
                 locals,
-                state: vec![("group", 3), ("team", 2), ("rank", 3)],
+                state: vec![("allegiance.group", 3), ("allegiance.team", 2), ("rank", 3)],
                 abilities: vec![90081, 90102],
                 perception_range: Some(30.0),
                 appearance: 27,
@@ -1223,9 +1223,9 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         world.party_state.selection.put(&[me]);
         for at in [at, Vec3::new(at.x + 0.5, at.y, at.z)] {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
-            let state = &mut world.get_mut(o).unwrap().state;
-            state.insert("group", 1);
-            state.insert("stealth", 1);
+            let x = world.get_mut(o).unwrap();
+            x.allegiance.group = 1;
+            x.state.insert("stealth", 1);
         }
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(&mut world);

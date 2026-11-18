@@ -1116,17 +1116,13 @@ pub fn controller_included(o: &crate::world::state::object::Object) -> bool {
         .map_or_else(|| controller_included_now(o), |v| *v != 0)
 }
 
-/// The state key of a creature's manual placement flag (`CCCreature` +0x420): while it is set `ApplyRootMotion` (0x006A3150) places
-/// the creature by a plain `CCObject::SetPosition` ([`plain_placement`]) instead of stepping its controller.
-pub const MANUAL_PLACEMENT: &str = "manual_placement";
-
 impl crate::world::World {
     /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and the creature
     /// snapped to the ground (`SnapToGround(0)`), which the host's pass asks of the walk grid (`World::placement_snaps`,
     /// `Functions::snap_ended_placements`).
     pub fn end_manual_placement(&mut self, creature: u32) {
         let Some(o) = self.get_mut(creature) else { return };
-        if o.state.remove(MANUAL_PLACEMENT).is_some_and(|v| v != 0) && !self.placement_snaps.contains(&creature) {
+        if std::mem::take(&mut o.placement.manual) && !self.placement_snaps.contains(&creature) {
             self.placement_snaps.push(creature);
         }
     }
@@ -1153,7 +1149,7 @@ impl crate::scripting::commands::Functions<'_> {
 
 /// `CCCreature::DisableControllerCollision` (0x006A0DF0), from the animation event 0x23 (`OnAnimationEvent` 0x006C0BF0, a death
 /// clip's) and from the `Fly` sub-action: `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
-/// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E07, [`MANUAL_PLACEMENT`]).
+/// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E07, [`Placement::manual`](crate::world::state::object::Placement::manual)).
 /// Before them the animation base's (+0x154) byte +0xEA is set to 1 (0x006A0DFB): the root motion's no-clip byte
 /// (+0x6A), which `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::ai::movement::root_motion::RootMotion::is_lunging`]). Nothing for an object
 /// that is no creature.
@@ -1190,7 +1186,7 @@ pub fn enable_controller_collision(world: &mut crate::world::World, creature: u3
 }
 
 /// Whether a dead creature's root motion places it plainly, by `CCObject::SetPosition` ([`plain_placement`]), instead of stepping
-/// a capsule: its manual placement flag is set ([`MANUAL_PLACEMENT`], +0x420, by [`disable_controller_collision`]), or it has no
+/// a capsule: its manual placement flag is set ([`Placement::manual`](crate::world::state::object::Placement::manual), +0x420, by [`disable_controller_collision`]), or it has no
 /// capsule. `CreatePhysicsController` (0x006B1ED0) builds one unless the creature is not active (slot 0x6C, 0x006B1F11), is
 /// dead with a `DecayBehaviour` other than 2 (`IsDead` slot 0x1D0 at 0x006B1F29, `CMP EAX, 2` at 0x006B1F36 keeping the
 /// refusal), holds `SimulateDeath` (0x006B1F49), has script local int 11 set (0x006B1F5F, 0x006B1F6E), has no area (0x006B1F94) or
@@ -1204,10 +1200,7 @@ pub fn plain_placed(
 ) -> bool {
     // `ApplyRootMotion` (0x006A3150) tests +0x420 alone (CMP byte ptr [ESI + 0x420], 0 at 0x006A3492, the JNZ at 0x006A349D to the
     // plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart` sets it, 0x007463D9) among them.
-    if world
-        .get(creature)
-        .is_some_and(|o| o.placement.manual)
-    {
+    if world.get(creature).is_some_and(|o| o.placement.manual) {
         return true;
     }
     if !world.creature_dead(creature) {
@@ -3337,7 +3330,7 @@ mod tests {
 // A creature's controller turned off (`CCCreature::DisableControllerCollision` 0x006A0DF0).
 mod controller_tests {
     use crate::ai::movement::{
-        CONTROLLER_ON_EVENT, INTERACTION_COUNT, MANUAL_PLACEMENT, apply_controller_interaction, controller_included,
+        CONTROLLER_ON_EVENT, INTERACTION_COUNT, apply_controller_interaction, controller_included,
         disable_controller_collision, enable_controller_collision, obstacles, plain_placed,
         refresh_controller_interaction, set_controller_interaction_count,
     };

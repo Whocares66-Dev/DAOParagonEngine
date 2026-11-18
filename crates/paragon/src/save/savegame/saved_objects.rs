@@ -228,20 +228,20 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.position = paragon_core::math::Vec3::from_array(c.position);
         o.load_rotation(paragon_core::math::Quat::from_array(c.orientation));
         for (key, value) in [
-            ("group", c.group),
-            ("team", c.team),
+            ("allegiance.group", c.group),
+            ("allegiance.team", c.team),
             ("rank", c.rank),
             ("race", c.race),
-            ("plot", c.plot.into()),
-            ("plot_giver", c.plot_giver.into()),
-            ("interactive", c.interactive.into()),
+            ("protection.plot", c.plot.into()),
+            ("map_marker.plot_giver", c.plot_giver.into()),
+            ("interaction.interactive", c.interactive.into()),
             ("can_be_tracked", c.trackable.into()),
             ("stealth", c.stealth),
             ("weapon_set", c.equipment_set),
             // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads.
             ("no_perm_death", c.no_perm_death.into()),
         ] {
-            o.state.insert(key, value);
+            o.set_word(key, value);
         }
         // The follower's locked flag, sub-state and follow flag (SavegameFollowerLocked, -SubState, -Follow), put back after
         // `set_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
@@ -800,7 +800,7 @@ mod tests {
     }
 
     fn state_of(world: &World, id: u32, key: &str) -> Option<i32> {
-        world.get(id).unwrap().state.get(key).copied()
+        world.get(id).unwrap().word(key)
     }
 
     /// `CCPlaceable::LoadFromStruct` (0x0074FE30): a set body-bag flag (0x40D9) goes through `SetIsBodyBag(1)` (0x0074FF15),
@@ -879,7 +879,7 @@ mod tests {
                 ..Default::default()
             });
             assert_eq!(
-                state_of(&world, id, "interactive"),
+                state_of(&world, id, "interaction.interactive"),
                 Some(useable.into()),
                 "useable {useable}"
             );
@@ -900,7 +900,7 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(world.get(id).unwrap().inventory.len(), 1);
-        assert_eq!(state_of(&world, id, "interactive"), Some(0));
+        assert_eq!(state_of(&world, id, "interaction.interactive"), Some(0));
     }
 
     /// 0x0074FF30: the lootable object (0x40DA, +0x664) is read whatever the body-bag flag: a placeable not flagged keeps it.
@@ -957,7 +957,7 @@ mod tests {
                 plot_giver: giver,
                 ..Default::default()
             });
-            assert_eq!(state_of(&world, id, "plot_giver"), Some(giver.into()));
+            assert_eq!(state_of(&world, id, "map_marker.plot_giver"), Some(giver.into()));
         }
     }
 
@@ -1154,7 +1154,7 @@ mod tests {
             state_of(&world, id, paragon_core::world::objects::placeables::IS_BODY_BAG),
             Some(1)
         );
-        assert_eq!(state_of(&world, id, "interactive"), Some(1));
+        assert_eq!(state_of(&world, id, "interaction.interactive"), Some(1));
     }
 
     /// A world with an area and one creature in it, the object a save's creature record is restored onto.
@@ -1188,7 +1188,7 @@ mod tests {
         );
         let o = world.get(id).unwrap();
         assert_eq!(o.position, paragon_core::math::Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!((o.state.get("plot"), o.state.get("team")), (Some(&1), Some(&5)));
+        assert_eq!((o.protection.plot, o.allegiance.team), (true, 5));
         assert_eq!(o.locals.ints.get("SAVED"), Some(&4));
     }
 
@@ -1362,7 +1362,7 @@ mod tests {
             &saved,
         );
         let o = world.get(id).unwrap();
-        assert_eq!((o.state.get("race"), o.state.get("interactive")), (Some(&3), Some(&1)));
+        assert_eq!((o.state.get("race"), o.interaction.interactive), (Some(&3), true));
     }
 
     /// 0x006BEBA9 to 0x006BEBCF: with a death effect among the restored effects and health above 0, SetCurrentHealth(0)

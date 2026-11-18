@@ -179,7 +179,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
     let written = world.with_tables(|data| paragon_core::game::abilities::passives::saved_properties(data, o));
     let properties = paragon_core::world::properties::save::write_to_save(world, &written, hero);
     Some(SavedCreature {
-        plot_giver: state("plot_giver").unwrap_or(0) != 0,
+        plot_giver: o.map_marker.plot_giver,
         id,
         template: o
             .creature
@@ -194,10 +194,10 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         event_script: o.script.clone(),
         name_strref: None,
         name: o.strings.get("name").cloned(),
-        immortal: state("immortal").unwrap_or(0) != 0,
-        plot: state("plot").unwrap_or(0) != 0,
+        immortal: o.protection.immortal != 0,
+        plot: o.protection.plot,
         // A group not given is the constructor's -1 (0x00699670, +0x3C0), as the core reads it.
-        group: state("group").unwrap_or(-1),
+        group: o.allegiance.group,
         team: paragon_core::world::area_objects::team_id(o),
         race: state("race").unwrap_or(0),
         rank: state("rank").unwrap_or(0),
@@ -301,7 +301,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
     let state = |k: &str| o.state.get(k).copied();
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
     SavedPlaceable {
-        plot_giver: state("plot_giver").unwrap_or(0) != 0,
+        plot_giver: o.map_marker.plot_giver,
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
@@ -310,8 +310,8 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         state: paragon_core::world::objects::placeable::state_of(o),
         useable: paragon_core::world::interact::interactive(o),
         active: o.active,
-        immortal: state("immortal").unwrap_or(0) != 0,
-        plot: state("plot").unwrap_or(0) != 0,
+        immortal: o.protection.immortal != 0,
+        plot: o.protection.plot,
         health: state("health").unwrap_or(0) as f32,
         max_health: state("max_health").unwrap_or(0) as f32,
         event_script: o.script.clone(),

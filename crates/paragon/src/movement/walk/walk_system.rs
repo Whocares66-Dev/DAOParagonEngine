@@ -772,10 +772,7 @@ pub(crate) fn controller_move(
     // `CCCreature::SyncPositionFromController` (0x006B2220) reads nothing back while the creature's manual placement is set
     // (+0x420, the JNZ at 0x006B2240): `UpdateController` (0x006B6880) has moved the capsule all the same (it tests only
     // +0x770), so the creature stays where it is and its capsule where it went.
-    let manual = f.game.world.get(object).is_some_and(|o| {
-        o.state.get(MANUAL_PLACEMENT)
-            .is_some_and(|v| *v != 0)
-    });
+    let manual = f.game.world.get(object).is_some_and(|o| o.placement.manual);
     if manual {
         walker.capsule = Some((at.core(), stepped.feet));
         return at;
@@ -923,10 +920,7 @@ mod physics_tests {
         let ground = floor(true);
         let at = Vec3::ZERO;
         let (mut script, id) = one_creature(at.to_array());
-        script
-            .0
-            .get_mut(id)
-            .unwrap().placement.manual = true;
+        script.0.get_mut(id).unwrap().placement.manual = true;
         let mut walker = Walker::default();
         let positions = std::collections::HashMap::new();
         let mut step = |to: f32, walker: &mut Walker| {

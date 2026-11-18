@@ -86,7 +86,7 @@ pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
     (GET_PLACEABLE_KEY_REQUIRED, 0, "key_required", 0),
     (GET_TRAP_DISARM_DIFFICULTY, 0, "trap_disarm_difficulty", 0),
     (GET_TRAP_DETECTION_DIFFICULTY, 0, "trap_detection_difficulty", 0),
-    (PRINT_INTEGER, 751, "plot_giver", 0),
+    (PRINT_INTEGER, 751, "map_marker.plot_giver", 0),
     // SetPlaceableHealth 0x0065A250 (`Functions::set_health`: the object's slot 0x124, a creature's or a placeable's).
     (PRINT_INTEGER, 234, "health", 0),
     // Whether a conversation is set on it (the template's, which the host says; ForScript_HasConversation 0x00A29F60 reads the byte +0x21).

@@ -534,11 +534,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
     if !creature(speaker) || !creature(target) || crate::game::combat::hostile_to(f.game.world, target, speaker) {
         return;
     }
-    if f.game
-        .world
-        .get(target)
-        .is_some_and(|t| t.ai_level.level == 0)
-    {
+    if f.game.world.get(target).is_some_and(|t| t.ai_level.level == 0) {
         crate::ai::ai_level::for_script_set_ai_level(f.game.world, target, 1);
     }
     let order = CommandData {

@@ -73,7 +73,7 @@ fn a_placeable_as_made_emptied_stops_being_interactive_and_stays() {
     crate::game::items::loot::emptied(&mut no_rules(&mut w).game, p);
     assert_eq!(interactive_byte(&w, p), Some(0), "it cannot be added to");
     assert!(w.get(p).is_some(), "not destroyed when empty");
-    assert_eq!(interactive_byte(&w, c), None, "no body-bag creature");
+    assert_eq!(interactive_byte(&w, c), Some(1), "no body-bag creature");
 }
 
 /// Whenever a placeable is asked whether it shows the interactive marker, the placeable shall answer yes exactly when

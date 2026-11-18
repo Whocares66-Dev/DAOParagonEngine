@@ -408,7 +408,7 @@ mod get_m2da_rows_tests {
         let (mut w, area) = world();
         for o in [area, w.module(), w.party()] {
             assert!(set_plot_giver(&mut w, &[Value::Object(o), Value::Int(1)]).0);
-            assert_eq!(plot_giver(&w, o), None, "{o}");
+            assert_eq!(plot_giver(&w, o), Some(0), "{o}");
         }
     }
 
@@ -425,7 +425,7 @@ mod get_m2da_rows_tests {
         ] {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
             assert!(set_plot_giver(&mut w, &[Value::Object(o), Value::Int(1)]).0);
-            assert_eq!(plot_giver(&w, o), None, "{kind:?}");
+            assert_eq!(plot_giver(&w, o), Some(0), "{kind:?}");
         }
     }
 
@@ -804,7 +804,7 @@ mod get_m2da_rows_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let (ok, _) = set_plot_giver(&mut w, &[Value::Int(1), Value::Object(c)]);
         assert!(!ok);
-        assert_eq!(plot_giver(&w, c), None);
+        assert_eq!(plot_giver(&w, c), Some(0));
     }
 
     /// SetName (0x0066BA00): its call, the object then the name as the script gives them (StackPopObject at 0x0066BA53,

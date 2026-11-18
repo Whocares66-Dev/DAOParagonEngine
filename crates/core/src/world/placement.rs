@@ -640,17 +640,14 @@ impl Functions<'_> {
 }
 
 /// `CCCreature::OnPositionChanged` (0x006B5EF0)'s gate before the snap: the creature has a physics controller (+0x770, the JZ
-/// at 0x006B5F06; [`Functions::has_controller`]), is not in manual placement (+0x420, 0x006B5F13; [`crate::ai::movement::MANUAL_PLACEMENT`])
+/// at 0x006B5F06; [`Functions::has_controller`]), is not in manual placement (+0x420, 0x006B5F13; [`Placement::manual`](crate::world::state::object::Placement::manual))
 /// and not inside its own snap (+0x774, 0x006B5F20: `SnapToGround` sets it around its own SetPosition, 0x006B18F6 to
 /// 0x006B1914; [`Functions::snap_placement`] places through no SetPosition, so it is never set here); then the new place is
 /// more than [`crate::world::objects::script_commands::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the +0x784 lift, 0x006B5F36: the
 /// creature's place before the move, as each OnPositionChanged leaves the controller), or `force` (the call's flag,
 /// 0x006B5F61). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN goes to the flag.
 pub(crate) fn on_position_changed(f: &Functions<'_>, object: u32, was: Vec3, to: Vec3, force: bool) -> bool {
-    let manual = f.game.world.get(object).is_some_and(|o| {
-        o.state.get(MANUAL_PLACEMENT)
-            .is_some_and(|v| *v != 0)
-    });
+    let manual = f.game.world.get(object).is_some_and(|o| o.placement.manual);
     if !f.has_controller(object) || manual {
         return false;
     }
@@ -683,13 +680,11 @@ mod tests {
         assert!(on_position_changed(&f, c, Vec3::ZERO, LONG, false));
         assert!(on_position_changed(&f, c, Vec3::ZERO, Vec3::ZERO, true));
         drop(f);
-        w.get_mut(c)
-            .unwrap().placement.manual = true;
+        w.get_mut(c).unwrap().placement.manual = true;
         let f = crate::scripting::delivery::functions(&mut w);
         assert!(!on_position_changed(&f, c, Vec3::ZERO, FAR, true));
         drop(f);
-        w.get_mut(c)
-            .unwrap().placement.manual = false;
+        w.get_mut(c).unwrap().placement.manual = false;
         w.get_mut(c).unwrap().active = false;
         let f = crate::scripting::delivery::functions(&mut w);
         assert!(!on_position_changed(&f, c, Vec3::ZERO, FAR, true), "no controller");
@@ -2042,8 +2037,7 @@ mod tests {
     #[test]
     fn cccreature_on_position_changed_0x006b5ef0_does_not_snap_in_manual_placement() {
         let (mut w, _, c) = plate(OUTSIDE, false);
-        w.get_mut(c)
-            .unwrap().placement.manual = true;
+        w.get_mut(c).unwrap().placement.manual = true;
         let to = Vec3::new(20.0, 0.0, 0.0);
         assert!(!on_position_changed(
             &crate::scripting::delivery::functions(&mut w),

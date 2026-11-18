@@ -1053,7 +1053,7 @@ pub(super) fn activation_clips(w: &mut World) -> Vec<(u32, i32)> {
 /// Whether `o` is active, its deactivation pending, and interactive (+0x420, +0x421, the interactive byte).
 pub(super) fn activity(w: &World, o: u32) -> (bool, bool, bool) {
     let x = w.get(o).expect("the object");
-    (x.active, x.deactivating, x.state.get("interactive") != Some(&0))
+    (x.active, x.deactivating, x.interaction.interactive)
 }
 
 /// `o`'s commands, front first, as (kind, static).
@@ -1251,7 +1251,7 @@ impl crate::world::game::Data for Templates {
             "lever.utp" => Some(crate::world::game::ObjectTemplate {
                 tag: "the_lever".into(),
                 script: "lever_script".into(),
-                state: vec![("plot", 1)],
+                state: vec![("protection.plot", 1)],
                 appearance: 12,
                 ..Default::default()
             }),
@@ -2205,7 +2205,7 @@ pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off
 
 /// An object's state value under `key`, as the script command that reads it answers.
 pub(super) fn state_of(w: &World, o: u32, key: &str) -> Option<i32> {
-    w.get(o).expect("the object").state.get(key).copied()
+    w.get(o).expect("the object").word(key)
 }
 
 /// An object's event script.
@@ -2252,10 +2252,10 @@ pub(super) fn destroyable(w: &World, o: u32) -> bool {
 
 /// `o`'s AI level held at `level`, locked or not, as its template or an earlier read left it.
 pub(super) fn ai_level_held(w: &mut World, o: u32, level: i32, locked: bool) {
-    let state = &mut w.get_mut(o).expect("the object").state;
-    state.insert("ai_level", level);
+    let held = &mut w.get_mut(o).expect("the object").ai_level;
+    held.level = level;
     if locked {
-        state.insert(crate::ai::ai_level::AI_LOCK, 1);
+        held.lock = true;
     }
 }
 
@@ -2273,7 +2273,7 @@ pub(super) fn switched_off(w: &World, o: u32, kind: i32) -> bool {
 pub(super) fn ai_level(w: &World, o: u32) -> (i32, bool) {
     (
         crate::ai::ai_level::ai_level(w, o),
-        state_of(w, o, crate::ai::ai_level::AI_LOCK) == Some(1),
+        w.get(o).expect("the object").ai_level.lock,
     )
 }
 
@@ -2797,7 +2797,7 @@ pub(super) fn is_active(w: &World, id: u32) -> bool {
 pub(super) fn flagged(w: &mut World, c: u32, keys: &[&'static str], name: &str, value: i32) {
     let o = w.get_mut(c).expect("the creature");
     for &key in keys {
-        o.state.insert(key, 1);
+        o.set_word(key, 1);
     }
     o.locals.ints.insert(name.into(), value);
 }
@@ -2805,7 +2805,7 @@ pub(super) fn flagged(w: &mut World, c: u32, keys: &[&'static str], name: &str, 
 /// `c`'s state flag `key` and local int `name`.
 pub(super) fn flag_and_local(w: &World, c: u32, key: &str, name: &str) -> (Option<i32>, Option<i32>) {
     let o = w.get(c).expect("the creature");
-    (o.state.get(key).copied(), o.locals.ints.get(name).copied())
+    (o.word(key), o.locals.ints.get(name).copied())
 }
 
 /// Whether the host was told to move `id`'s drawn body to its new place.

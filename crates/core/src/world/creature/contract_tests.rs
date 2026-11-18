@@ -543,7 +543,7 @@ pub(super) fn perception_range(w: &mut World, c: u32, metres: f32) {
 /// +0x7F0), `combatant` (+0xBD4), `can_be_tracked` (Trackable, +0xB94), `race`, `interactive` (+0x42C), `immortal`
 /// (+0x2C0), `gender`, [`crate::world::creature::char_type::CHAR_TYPE`] (+0x7D4).
 pub(super) fn template_field(w: &mut World, c: u32, key: &'static str, value: i32) {
-    w.get_mut(c).unwrap().state.insert(key, value);
+    w.get_mut(c).unwrap().set_word(key, value);
 }
 
 /// `c` with `event` switched off for its script (`CCObject::SetEventEnabled`, the gate 0x00698490 asks).

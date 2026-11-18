@@ -95,6 +95,12 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
                 {
                     continue;
                 }
+                // A field of the object's records by its path (`allegiance.group`), stored as it is.
+                if let Some(v) = value.as_i64()
+                    && o.set_field(name, paragon_core::world::state::record::Value::Int(v as i32))
+                {
+                    continue;
+                }
                 if let (Some(key), Some(v)) = (
                     o.state
                         .keys()
@@ -123,6 +129,18 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         o.appearance = appearance as i32;
     }
     Ok(object_json(world, id))
+}
+
+/// A record's value as the remote prints it: a held record as an object of its fields by name, an unset value as null.
+fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
+    use paragon_core::world::state::record::Value as V;
+    match v {
+        V::Flag(b) => json!(b),
+        V::Int(i) => json!(i),
+        V::Object(o) => json!(o),
+        V::MaybeInt(i) => json!(i),
+        V::Record(fields) => Value::Object(fields.iter().map(|(n, v)| ((*n).to_owned(), record_json(v))).collect()),
+    }
 }
 
 pub(super) fn object_json(world: &World, id: u32) -> Value {
@@ -166,6 +184,8 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
                     .flatten(),
             )
             .collect::<std::collections::BTreeMap<_, _>>(),
+        // Its records, each by its name, as their declarations give them.
+        "records": record_json(&paragon_core::world::state::record::Value::Record(o.records())),
         "ints": o.locals.ints.iter().collect::<std::collections::BTreeMap<_, _>>(),
         "strings": o.locals.strings.iter().collect::<std::collections::BTreeMap<_, _>>(),
         "resources": o.locals.resources.iter().collect::<std::collections::BTreeMap<_, _>>(),

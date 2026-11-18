@@ -64,10 +64,6 @@ pub fn team_id(o: &crate::world::state::object::Object) -> i32 {
     o.allegiance.team
 }
 
-/// The object state that holds an object's team (`CCObject` +0x3C4), which SetTeamId writes and the area's team lists
-/// follow.
-pub const TEAM: &str = "team";
-
 /// Whether an object's entry into an area tells the area's script: `CCArea::AddObject`'s flag (0x0068C061), which
 /// `CCObject::SetLocation` passes as `mode != 1` (the script's command and the LOCATION event pass mode 0, 0x0065B446 and
 /// 0x006A26AF; mode 1 takes the object out and puts it back in the same area).

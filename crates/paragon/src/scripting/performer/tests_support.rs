@@ -49,7 +49,7 @@ pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
     // The combat record's other words as they are named, written as they are.
     let o = w.get_mut(id).unwrap();
     if !o.creature.combat.set_word(key, value) {
-        o.state.insert(key, value);
+        o.set_word(key, value);
     }
 }
 

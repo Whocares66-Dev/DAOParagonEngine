@@ -281,7 +281,9 @@ fn read_party(
                     paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
                 o.script = template.script;
                 o.locals = template.locals;
-                o.state.extend(template.state);
+                for (key, v) in template.state {
+                    o.set_word(key, v);
+                }
                 paragon_core::world::area::load_template_dialog(o, &template.dialog);
             }
             // Joining the pool first, so that its items go where a pool member's go.

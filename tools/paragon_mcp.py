@@ -529,7 +529,8 @@ TOOLS = {
     ),
     "paragon_object": (
         forward("paragon/object"),
-        "An object in full by tag or id (the hero with neither): state, locals, properties, abilities.",
+        "An object in full by tag or id (the hero with neither): records (its fields by record, as allegiance.group), "
+        "state, locals, properties, abilities.",
         {"tag": "string", "id": "number"},
     ),
     "paragon_snapshot": (

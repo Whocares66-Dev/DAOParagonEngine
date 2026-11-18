@@ -82,7 +82,7 @@ impl Functions<'_> {
             (_, Some("health")) => self.set_health(o, v),
             (_, Some(key)) => {
                 if let Some(o) = self.game.world.get_mut(o) {
-                    o.state.insert(key, v);
+                    o.set_word(key, v);
                 }
             }
             (_, None) => {}

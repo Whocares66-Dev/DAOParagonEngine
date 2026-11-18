@@ -175,11 +175,7 @@ impl Functions<'_> {
     /// no object, an area, the module or the party.
     pub(crate) fn get_group_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = self
-            .game
-            .world
-            .object(o)
-            .map_or(-1, |x| x.allegiance.group);
+        let v = self.game.world.object(o).map_or(-1, |x| x.allegiance.group);
         m.push(Value::Int(v));
         Ok(())
     }
@@ -237,11 +233,7 @@ impl Functions<'_> {
     /// (0x005D5BE0) finds none.
     pub(crate) fn is_plot(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = self
-            .game
-            .world
-            .object(o)
-            .map_or(0, |x| i32::from(x.protection.plot));
+        let v = self.game.world.object(o).map_or(0, |x| i32::from(x.protection.plot));
         m.push(Value::Int(v));
         Ok(())
     }
@@ -1328,10 +1320,9 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         call(&mut w, c, SET_PLOT, &[O(p), I(1)]);
-        let mut before = w.get(p).unwrap().state.clone();
+        let before = w.get(p).unwrap().state.clone();
         call(&mut w, c, SET_PLOT, &[O(p), I(0)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(0)]);
-        before.insert("plot", 0);
         assert_eq!(w.get(p).unwrap().state, before);
         call(&mut w, c, SET_PLOT, &[O(p), I(1)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
@@ -1466,8 +1457,8 @@ mod tests {
         for o in [area, w.module(), w.party()] {
             call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(o), I(0)]);
             call(&mut w, c, SET_CREATURE_CAN_BE_TRACKED, &[O(o), I(0)]);
-            let held = |key: &str| w.get(o).and_then(|x| x.state.get(key).copied());
-            assert_eq!(held("interactive"), None, "{o}");
+            let held = |key: &str| w.get(o).and_then(|x| x.word(key));
+            assert_eq!(held("interaction.interactive"), Some(1), "{o}");
             assert_eq!(held("can_be_tracked"), None, "{o}");
         }
     }

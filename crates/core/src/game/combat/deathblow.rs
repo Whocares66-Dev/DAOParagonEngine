@@ -34,7 +34,7 @@
 //! creature's triggers, 0x006B610A): the end runs `set_position`, the snap and that refresh.
 
 use crate::ai::movement;
-use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+use crate::ai::movement::INTERACTION_COUNT;
 use crate::animation::sync_align;
 use crate::game::Game;
 use crate::game::combat::attack::reach;

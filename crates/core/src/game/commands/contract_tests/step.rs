@@ -4,9 +4,7 @@
 //! and the COMMAND_COMPLETE the owner's script is given (`Commands::SendCommandComplete` 0x00743DD0).
 
 use super::*;
-use crate::ai::movement::{
-    INTERACTION_COUNT, MANUAL_PLACEMENT, disable_controller_collision, set_controller_interaction_count,
-};
+use crate::ai::movement::{INTERACTION_COUNT, disable_controller_collision, set_controller_interaction_count};
 use crate::animation::sync_align::REVERSE_RATE;
 use crate::game::carry_out::SubActionList;
 use crate::game::carry_out::sub_actions::{Answer, DrawOn, Entry, Runs, SubAction, run_current_command, started};

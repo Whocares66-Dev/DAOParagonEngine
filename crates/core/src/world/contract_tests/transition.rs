@@ -303,12 +303,12 @@ fn a_pool_member_arrives_as_the_same_object_with_its_flags_and_locals() {
     let away = object(&mut w, old, ObjectType::Creature, "away", Vec3::new(5.0, 5.0, 0.0));
     follower_state(&mut w, away, 3);
     for c in [ally, away] {
-        flagged(&mut w, c, &["immortal", "plot"], "MY_LOCAL", 7);
+        flagged(&mut w, c, &["protection.immortal", "protection.plot"], "MY_LOCAL", 7);
     }
     place_party(&mut w, arrival(), |_, spot| Some(spot));
     for c in [ally, away] {
         assert_eq!(area_of(&w, c), new, "{c}");
-        for key in ["immortal", "plot"] {
+        for key in ["protection.immortal", "protection.plot"] {
             assert_eq!(flag_and_local(&w, c, key, "MY_LOCAL"), (Some(1), Some(7)), "{c} {key}");
         }
     }

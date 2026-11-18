@@ -379,7 +379,7 @@ pub(crate) fn usable_now(w: &World, p: u32) -> bool {
     super::is_usable_now(seen(w, p))
 }
 
-/// The interactive byte as last written (`None`: never written, the object's 1).
+/// The interactive byte (the constructor's 1 where nothing wrote it).
 pub(crate) fn interactive_byte(w: &World, o: u32) -> Option<i32> {
     Some(i32::from(seen(w, o).interaction.interactive))
 }

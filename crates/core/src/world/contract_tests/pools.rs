@@ -563,7 +563,7 @@ fn a_taken_corpse_is_alive_again_with_its_original_team() {
         first
     );
     assert!(!is_dead(&w, first));
-    assert_eq!(state_of(&w, first, "team"), Some(2));
+    assert_eq!(state_of(&w, first, "allegiance.team"), Some(2));
 }
 
 /// When an area's load restores its saved pool members, the area shall immediately append each to its pool once, in the

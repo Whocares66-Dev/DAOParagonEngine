@@ -106,19 +106,19 @@ fn main() {
         let humanoid = tree.and_then(|c| c.text().map(|t| t.contains("combat_humanoid")));
         o.state.insert("humanoid", humanoid.unwrap_or(false).into());
         for (key, field) in [
-            ("group", CreatureInt::GroupId),
-            ("team", CreatureInt::TeamId),
+            ("allegiance.group", CreatureInt::GroupId),
+            ("allegiance.team", CreatureInt::TeamId),
             ("rank", CreatureInt::Rank),
-            ("plot", CreatureInt::Plot),
+            ("protection.plot", CreatureInt::Plot),
             ("gender", CreatureInt::Gender),
             ("race", CreatureInt::Race),
             ("package", CreatureInt::Package),
             ("package_ai", CreatureInt::PackageAI),
             ("combatant", CreatureInt::Combatant),
-            ("immortal", CreatureInt::Immortal),
+            ("protection.immortal", CreatureInt::Immortal),
         ] {
             if let Some(v) = utc.int(field) {
-                o.state.insert(key, v as i32);
+                o.set_word(key, v as i32);
             }
         }
         for (name, value) in utc.vars() {

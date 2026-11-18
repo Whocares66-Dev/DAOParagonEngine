@@ -1103,10 +1103,10 @@ pub(super) fn stale_survival(w: &mut World, rank: i32) {
 /// `o` of `group`, its reaction override `over` where one is given, as its template and a script's
 /// SetReactionOverride leave it.
 pub(super) fn in_group(w: &mut World, o: u32, group: i32, over: Option<i32>) {
-    let state = &mut w.get_mut(o).unwrap().state;
-    state.insert("group", group);
+    let side = &mut w.get_mut(o).unwrap().allegiance;
+    side.group = group;
     if let Some(over) = over {
-        state.insert("reaction_override", over);
+        side.reaction_override = Some(over);
     }
 }
 

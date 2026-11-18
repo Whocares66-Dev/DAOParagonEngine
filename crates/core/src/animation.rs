@@ -1430,7 +1430,6 @@ mod animation_tests {
     /// (`SyncAlign::SetRate` 0x007C1690), `ApplyRootMotion` (0x006A3150) walks the root by it (`AdjustRootMotion` 0x007C1B70, `StepToGoal`
     /// 0x007C1880), and the deathblow's end (`Commands::DeathblowEnd` 0x00747360) reverses it.
     mod paired_animation {
-        use crate::ai::movement::MANUAL_PLACEMENT;
         use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, SyncRequest, VICTIM_ATTACH_EVENT};
         use crate::game::combat::attack::reach::ranged_spaces;
         use crate::game::commands::CommandData;
@@ -1648,7 +1647,7 @@ mod animation_tests {
     /// the holder's slot 0x70, `CCCreature::SEffectsHolder_OnSyncEffectApplied` 0x006B9170) and its give-back at the 32's end
     /// (`Commands::ExecuteEffectEnd` 0x00747250).
     mod sync_effect_start {
-        use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+        use crate::ai::movement::INTERACTION_COUNT;
         use crate::game::commands::CommandData;
         use crate::game::commands::EXECUTE_EFFECT;
         use crate::game::data_arrays::DataArrays;

@@ -169,7 +169,7 @@ fn a_dead_interactive_creature_with_loot_shows_its_sparkle() {
             Loot::Worn => _ = droppable(&mut w, c, true),
         }
         if let Some(v) = row.interactive {
-            template_field(&mut w, c, "interactive", v);
+            template_field(&mut w, c, "interaction.interactive", v);
         }
         if row.dead {
             set(&mut w, c, HEALTH, CURRENT, 0.0);

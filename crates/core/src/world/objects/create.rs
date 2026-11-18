@@ -122,7 +122,9 @@ impl Functions<'_> {
                 if let Some(t) = read {
                     o.script = t.script;
                     o.locals = t.locals;
-                    o.state.extend(t.state);
+                    for (key, v) in t.state {
+                        o.set_word(key, v);
+                    }
                     template_abilities = t.abilities;
                     o.appearance = t.appearance;
 

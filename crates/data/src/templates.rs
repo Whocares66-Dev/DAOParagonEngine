@@ -132,17 +132,17 @@ fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::world::state::sc
 /// A creature template's script, VarTable, state and abilities, through core's typed view.
 fn creature_script(file: &Creature) -> TemplateScript {
     let state = [
-        ("group", CreatureInt::GroupId),
-        ("team", CreatureInt::TeamId),
+        ("allegiance.group", CreatureInt::GroupId),
+        ("allegiance.team", CreatureInt::TeamId),
         ("rank", CreatureInt::Rank),
         // The treasure scripts roll its loot by it (GetCreatureProperty 315).
         ("treasure_category", CreatureInt::TreasureCategory),
-        ("plot", CreatureInt::Plot),
+        ("protection.plot", CreatureInt::Plot),
         // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
-        ("plot_giver", CreatureInt::IsPlotGiver),
+        ("map_marker.plot_giver", CreatureInt::IsPlotGiver),
         ("health", CreatureInt::Health),
         ("max_health", CreatureInt::MaxHealth),
-        ("immortal", CreatureInt::Immortal),
+        ("protection.immortal", CreatureInt::Immortal),
         ("combatant", CreatureInt::Combatant),
         ("gender", CreatureInt::Gender),
         ("race", CreatureInt::Race),
@@ -184,9 +184,9 @@ fn creature_script(file: &Creature) -> TemplateScript {
 /// their labels (`fields`); what `CCObject::ReadFields` (0x0069AAD0) reads before them is listed here.
 fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScript {
     let state = [
-        ("group", PlaceableInt::GroupId),
-        ("team", PlaceableInt::TeamId),
-        ("plot", PlaceableInt::Plot),
+        ("allegiance.group", PlaceableInt::GroupId),
+        ("allegiance.team", PlaceableInt::TeamId),
+        ("protection.plot", PlaceableInt::Plot),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
@@ -233,7 +233,11 @@ fn trigger_script(file: &TriggerTemplate) -> TemplateScript {
     TemplateScript {
         script: file.event_script().unwrap_or_default(),
         locals: locals_of(file.vars()),
-        state: file.group_id().map(|v| ("group", v as i32)).into_iter().collect(),
+        state: file
+            .group_id()
+            .map(|v| ("allegiance.group", v as i32))
+            .into_iter()
+            .collect(),
         strings: Vec::new(),
         dialog: String::new(),
         sound_set: String::new(),

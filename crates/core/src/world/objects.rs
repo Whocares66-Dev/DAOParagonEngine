@@ -32,11 +32,11 @@
 //! - `CCObject (ctor)` 0x00699670: Object defaults (facing 0, active, interactive 1, destroyable, team -1, interaction radius 0); the group id default -1 is not kept (see report).
 //! - `SetFacingAngle` 0x00699EB0: Object.facing in degrees; the vector (sin(-a), cos(-a), 0).
 //! - `ForScript_SetLocName` 0x00699F80: Object.strings["name"].
-//! - `SetAILevel` 0x00699FC0: state "ai_level" (party::ccobject_set_ai_level).
-//! - `ForScript_SetPlot` 0x00699FD0: state "plot" (world/creature.rs STATES).
-//! - `ForScript_Engine_SetImmortal` 0x00699FE0: state "immortal".
-//! - `ForScript_SetGroupId` 0x00699FF0: state "group".
-//! - `GetObjectInteractive` 0x0069A020: state "interactive", default 1 (world/creature.rs STATES).
+//! - `SetAILevel` 0x00699FC0: `AiLevel::level` (ai_level::ccobject_set_ai_level).
+//! - `ForScript_SetPlot` 0x00699FD0: `Protection::plot`.
+//! - `ForScript_Engine_SetImmortal` 0x00699FE0: `Protection::immortal`.
+//! - `ForScript_SetGroupId` 0x00699FF0: `Allegiance::group`.
+//! - `GetObjectInteractive` 0x0069A020: `Interaction::interactive`, on as made.
 //! - `GetStrikePoint` 0x0069A090: Object.position (base: the position), combat/melee_ring.rs striking_point's fallthrough.
 //! - `MeleeRingSpot` 0x0069A0E0: [`melee_ring_spot`] (base: the position, +0x120..+0x12C), the use approach's spot (carry_out/step.rs).
 //! - `DispatchAnimationEvents` 0x0069A600: party.rs Scene / swing.rs (cited).

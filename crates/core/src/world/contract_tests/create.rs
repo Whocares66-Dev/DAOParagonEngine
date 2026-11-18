@@ -74,7 +74,7 @@ fn a_made_object_stands_on_the_ground_at_the_location_in_the_controlled_creature
         assert_eq!(activity(&w, id).0, active);
     }
     let c = create(&mut w, Some(&Templates), Made::of(CREATURE_BIT, "wolf"), spot(here));
-    assert!(state_of(&w, c, "ai_level").is_some(), "its state restored");
+    assert!(state_of(&w, c, "ai_level.level").is_some(), "its state restored");
 }
 
 /// When CreateObject is given an event script, the object shall immediately take it in place of its template's; an empty

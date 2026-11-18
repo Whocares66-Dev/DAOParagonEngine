@@ -124,7 +124,7 @@ pub struct CreatureTemplateBytes {
 pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, i32)> {
     [
         ("no_perm_death", f.no_perm_death.map(i32::from)),
-        ("interactive", f.is_selectable.map(|v| i32::from(v != 0))),
+        ("interaction.interactive", f.is_selectable.map(|v| i32::from(v != 0))),
     ]
     .into_iter()
     .filter_map(|(key, value)| value.map(|v| (key, v)))
@@ -144,9 +144,6 @@ pub fn load_template_dialog(o: &mut crate::world::state::object::Object, dialog:
     o.strings.insert("dialog", dialog.to_ascii_lowercase());
     o.state.insert("has_conversation", 1);
 }
-
-/// The state key of an object's last hostile actor (`CCObject` +0x3B4): its object id, absent until one is read or set.
-pub const LAST_HOSTILE_ACTOR: &str = "last_hostile_actor";
 
 /// What `CCObject::ReadFields` (0x0069AAD0) reads of an `.are` instance besides its template's fields: none where the instance
 /// lacks the field, which then keeps the object's own value (each is read with the current value as the default).
@@ -278,10 +275,10 @@ pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str
         ("pick_lock_level", f.pick_lock),
         ("trap_detection_difficulty", f.trap_detection),
         ("trap_disarm_difficulty", f.trap_disarm),
-        ("interactive", f.is_selectable.map(i32::from)),
+        ("interaction.interactive", f.is_selectable.map(i32::from)),
         ("can_be_tracked", f.trackable),
-        ("interactive", f.useable.map(i32::from)),
-        ("team", f.team),
+        ("interaction.interactive", f.useable.map(i32::from)),
+        ("allegiance.team", f.team),
         (rank, f.rank),
     ]
     .into_iter()
@@ -992,21 +989,25 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let o = w.get_mut(p).unwrap();
         // The template's.
-        o.state.extend([
-            ("team", -1),
+        for (key, v) in [
+            ("allegiance.team", -1),
             ("treasure_rank", 1),
             ("pick_lock_level", 30),
-            ("interactive", 1),
-        ]);
+            ("interaction.interactive", 1),
+        ] {
+            o.set_word(key, v);
+        }
         // The instance's.
-        o.state.extend(instance_state(
+        for (key, v) in instance_state(
             &InstanceValues {
                 team: Some(134),
                 useable: Some(false),
                 ..Default::default()
             },
             ObjectType::Placeable,
-        ));
+        ) {
+            o.set_word(key, v);
+        }
         assert_eq!(o.allegiance.team, 134);
         assert!(!o.interaction.interactive);
         assert_eq!(o.state.get("treasure_rank"), Some(&1));
@@ -1027,7 +1028,9 @@ mod tests {
             },
             ObjectType::Placeable,
         );
-        w.get_mut(p).unwrap().state.extend(fields);
+        for (key, v) in fields {
+            w.get_mut(p).unwrap().set_word(key, v);
+        }
         w.read_instance_reactions(
             p,
             &InstanceReactions {
@@ -1108,9 +1111,9 @@ mod tests {
                 ..Default::default()
             })
         };
-        assert_eq!(state(1), [("interactive", 1)]);
-        assert_eq!(state(7), [("interactive", 1)]);
-        assert_eq!(state(0), [("interactive", 0)]);
+        assert_eq!(state(1), [("interaction.interactive", 1)]);
+        assert_eq!(state(7), [("interaction.interactive", 1)]);
+        assert_eq!(state(0), [("interaction.interactive", 0)]);
     }
 
     /// Each byte is read with the creature's own as its default (0x006C09FA, 0x006C0A46): a template without the field
@@ -1118,17 +1121,18 @@ mod tests {
     #[test]
     fn read_fields_0x006c06f0_a_template_without_a_byte_leaves_the_creatures_own() {
         assert!(creature_template_state(&CreatureTemplateBytes::default()).is_empty());
-        let mut state: std::collections::HashMap<&str, i32> = [("no_perm_death", 1), ("interactive", 0)].into();
+        let mut state: std::collections::HashMap<&str, i32> =
+            [("no_perm_death", 1), ("interaction.interactive", 0)].into();
         state.extend(creature_template_state(&CreatureTemplateBytes {
             is_selectable: Some(1),
             ..Default::default()
         }));
-        assert_eq!((state["no_perm_death"], state["interactive"]), (1, 1));
+        assert_eq!((state["no_perm_death"], state["interaction.interactive"]), (1, 1));
         state.extend(creature_template_state(&CreatureTemplateBytes {
             no_perm_death: Some(0),
             ..Default::default()
         }));
-        assert_eq!((state["no_perm_death"], state["interactive"]), (0, 1));
+        assert_eq!((state["no_perm_death"], state["interaction.interactive"]), (0, 1));
     }
 
     /// 0x006C0AB5 and 0x006C0AC0: the instance's Trackable is +0xB94 as the int it holds; an instance without it writes
@@ -1166,10 +1170,10 @@ mod tests {
             },
             ObjectType::Creature,
         ));
-        assert_eq!(state["interactive"], 0);
+        assert_eq!(state["interaction.interactive"], 0);
         let mut state: std::collections::HashMap<&str, i32> = template.into_iter().collect();
         state.extend(instance_state(&InstanceValues::default(), ObjectType::Creature));
-        assert_eq!(state["interactive"], 1);
+        assert_eq!(state["interaction.interactive"], 1);
     }
 
     /// 0x006C0B87 (`CResRef::CopyLowered`) and 0x006C0B98: a found DialogResRef is the creature's dialog in lower case, and

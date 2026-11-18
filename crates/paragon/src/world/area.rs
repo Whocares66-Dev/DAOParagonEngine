@@ -478,8 +478,12 @@ mod tests {
             .is_empty()
         );
         // TeamId, Rank and a placeable's Useable as well: an instance without them leaves the template's (#275).
-        let mut state: std::collections::HashMap<&str, i32> =
-            [("team", 134), ("treasure_rank", 2), ("interactive", 0)].into();
+        let mut state: std::collections::HashMap<&str, i32> = [
+            ("allegiance.team", 134),
+            ("treasure_rank", 2),
+            ("interaction.interactive", 0),
+        ]
+        .into();
         state.extend(instance_state_of(
             &daolib_sys::InstanceFields {
                 team: Some(4),
@@ -487,7 +491,14 @@ mod tests {
             },
             paragon_core::world::state::object::ObjectType::Placeable,
         ));
-        assert_eq!((state["team"], state["treasure_rank"], state["interactive"]), (4, 2, 0));
+        assert_eq!(
+            (
+                state["allegiance.team"],
+                state["treasure_rank"],
+                state["interaction.interactive"]
+            ),
+            (4, 2, 0)
+        );
         let fields = daolib_sys::InstanceFields {
             rank: Some(3),
             useable: Some(true),
@@ -495,7 +506,7 @@ mod tests {
         };
         assert_eq!(
             instance_state_of(&fields, paragon_core::world::state::object::ObjectType::Placeable),
-            [("interactive", 1), ("treasure_rank", 3)]
+            [("interaction.interactive", 1), ("treasure_rank", 3)]
         );
     }
 
@@ -529,7 +540,7 @@ mod tests {
                 .expect(template)
                 .instance_state(paragon_core::world::state::object::ObjectType::Creature)
         };
-        assert!(creature("lite_mage_harrith").contains(&("interactive", 0)));
+        assert!(creature("lite_mage_harrith").contains(&("interaction.interactive", 0)));
         assert!(creature("arl110cr_hannah").contains(&("treasure_category", 1)));
     }
 }

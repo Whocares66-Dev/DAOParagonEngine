@@ -113,7 +113,7 @@ fn the_same_state_set_by_a_script_changes_nothing() {
         functions(&mut w, &FourStates, None).for_script_set_placeable_state(p, held, false);
         assert_eq!(
             (look(&w, p), labels(&w, p), interactive_byte(&w, p)),
-            (None, (None, None), None),
+            (None, (None, None), Some(1)),
             "state {held}"
         );
     }
@@ -197,7 +197,7 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     let p = standing(&mut w, 1, 0);
     let set = |w: &mut World, s: i32| functions(w, &FourStates, None).for_script_set_placeable_state(p, s, false);
     set(&mut w, 1);
-    assert_eq!(interactive_byte(&w, p), None, "Action1 alone");
+    assert_eq!(interactive_byte(&w, p), Some(1), "Action1 alone");
     set(&mut w, 2);
     assert_eq!(interactive_byte(&w, p), Some(0), "no action");
     assert!(!usable_now(&w, p));
@@ -213,7 +213,7 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     object(&mut w, plot).protection.plot = true;
     functions(&mut w, &FourStates, None).for_script_set_placeable_state(plot, 3, false);
     assert_eq!(super::super::placeable_action(&w, Some(&FourStates), plot, 0), 0);
-    assert_eq!(interactive_byte(&w, plot), None);
+    assert_eq!(interactive_byte(&w, plot), Some(1));
     // The door install: a destroyed door offers nothing; a later state with actions does not give it back; an item added
     // does (`OnItemAdded` 0x0074BE00).
     let (mut w, p, _) = stage(CHEST, CLOSED);
@@ -406,15 +406,15 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
     const IDLE: fn(i32) -> Option<Look> = |state| Some(Look::Idle { state });
     #[rustfmt::skip]
     let cases = [
-        row("its state again, its idle", 1, 1, true, false, Arrived(1, IDLE(1), None, true, 0)),
-        row("past the rows: the idle asked of it, 0 stored after", 1, 3, true, false, Arrived(0, IDLE(3), None, true, 0)),
-        row("far past the rows", 1, 7, true, false, Arrived(0, IDLE(7), None, true, 0)),
+        row("its state again, its idle", 1, 1, true, false, Arrived(1, IDLE(1), Some(1), true, 0)),
+        row("past the rows: the idle asked of it, 0 stored after", 1, 3, true, false, Arrived(0, IDLE(3), Some(1), true, 0)),
+        row("far past the rows", 1, 7, true, false, Arrived(0, IDLE(7), Some(1), true, 0)),
         row("a state with no action", 1, 2, true, false, Arrived(2, IDLE(2), Some(0), true, 0)),
-        row("inactive stays inactive", 1, 0, false, false, Arrived(0, IDLE(0), None, false, 0)),
+        row("inactive stays inactive", 1, 0, false, false, Arrived(0, IDLE(0), Some(1), false, 0)),
         row("a state with no action, inactive", 1, 2, false, false, Arrived(2, IDLE(2), Some(0), false, 0)),
-        row("a pending deactivation", 1, 0, true, true, Arrived(0, IDLE(0), None, false, 1)),
-        row("no state table keeps the state", 9, 7, true, false, Arrived(7, None, None, true, 0)),
-        row("no state table, the activity step runs", 9, 7, true, true, Arrived(7, None, None, false, 1)),
+        row("a pending deactivation", 1, 0, true, true, Arrived(0, IDLE(0), Some(1), false, 1)),
+        row("no state table keeps the state", 9, 7, true, false, Arrived(7, None, Some(1), true, 0)),
+        row("no state table, the activity step runs", 9, 7, true, true, Arrived(7, None, Some(1), false, 1)),
     ];
     for case in cases {
         let mut w = World::default();
@@ -463,7 +463,7 @@ fn a_failed_model_applies_nothing() {
     arrive(&mut w, p, true);
     assert_eq!(
         (interactive_byte(&w, p), labels(&w, p).0, look(&w, p)),
-        (None, None, None)
+        (Some(1), None, None)
     );
     assert!(!destroy_pending(&w, p));
 }

@@ -11,10 +11,6 @@ use crate::world::state::object::ObjectType;
 pub(crate) const AI_CONTROLLED: i32 = 4;
 pub(crate) const AI_MEMBER: i32 = 3;
 
-/// The state key of `SetAILevel`'s lock (creature +0x2B4, DAOLib dev/PARTY.md:525 and
-/// dev/script_commands/objects.md): any level but -1 pins the one set until a -1.
-pub(crate) const AI_LOCK: &str = "ai_level_lock";
-
 /// What the band adds to the chooser's base (0x007C49B0, \[C\]): band 0 +2, band 2 +1, the others 0.
 fn band_bonus(band: Option<i32>) -> i32 {
     match band {
@@ -119,12 +115,7 @@ pub(crate) fn ccobject_set_ai_level(world: &mut World, o: u32, level: i32) {
 /// `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085) until a script sets
 /// another or it is cleared; any other object -1. An object not in the world: -1.
 pub(crate) fn held_ai_level(world: &World, o: u32) -> i32 {
-    let Some(c) = world.get(o) else { return -1 };
-    let made = match c.kind {
-        ObjectType::Placeable | ObjectType::Trigger | ObjectType::AreaOfEffect => 0,
-        _ => -1,
-    };
-    c.ai_level.level
+    world.get(o).map_or(-1, |c| c.ai_level.level)
 }
 
 /// The highest AI level a list exists for (`AIMaster::SetAILevel` 0x0064B400 takes 0..=4: `CMP EDI, 4; JA` at 0x0064B40C).

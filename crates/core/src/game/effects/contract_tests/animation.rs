@@ -4,7 +4,7 @@
 //! paralysis handler) and the sync pair (`sync_pair.rs`).
 
 use super::*;
-use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, set_controller_interaction_count};
+use crate::ai::movement::{INTERACTION_COUNT, set_controller_interaction_count};
 use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::combat::deathblow::{COLUMN_DWARF_OFFSET, DWARF_APPEARANCE};
 use crate::game::commands::animation::TABLE_ANIMATIONS;
@@ -1668,7 +1668,7 @@ fn controller_counts(w: &World, creature: u32) -> Option<i32> {
 
 /// Whether the creature is placed by its root motion alone.
 fn placed_by_root_motion(w: &World, creature: u32) -> bool {
-    state_of(w, creature).contains_key(MANUAL_PLACEMENT)
+    object_of(w, creature).placement.manual
 }
 
 /// What the effect's start took and has not given back, as (clip, tree, controller).

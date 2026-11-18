@@ -441,7 +441,7 @@ pub fn begin(
 
 /// Sub-action 53's first run (0x007A6EA0) takes the creature's controller out of the way: the interaction count 0
 /// (`SetControllerInteractionCount(0)`, CALL 0x0069EBB0 at 0x007A7130) and the manual placement flag set (+0x420, the store
-/// at 0x007A7139, [`crate::ai::movement::MANUAL_PLACEMENT`]). [`interact_end`] gives both back.
+/// at 0x007A7139, [`Placement::manual`](crate::world::state::object::Placement::manual)). [`interact_end`] gives both back.
 pub fn controller_off(world: &mut World, object: u32) {
     crate::ai::movement::set_controller_interaction_count(world, object, 0);
     if let Some(o) = world.get_mut(object) {

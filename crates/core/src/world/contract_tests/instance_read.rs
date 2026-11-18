@@ -64,12 +64,12 @@ fn an_instances_fields_go_over_the_templates() {
         let block = (row.block)();
         read_instance(&mut w, c, &block);
         assert_eq!(script_of(&w, c), row.script, "{}", row.name);
-        assert_eq!(state_of(&w, c, "plot"), Some(row.plot), "{}", row.name);
-        assert_eq!(state_of(&w, c, "group"), Some(row.group), "{}", row.name);
+        assert_eq!(state_of(&w, c, "protection.plot"), Some(row.plot), "{}", row.name);
+        assert_eq!(state_of(&w, c, "allegiance.group"), Some(row.group), "{}", row.name);
         assert_eq!(dialog_of(&w, c).as_deref(), Some(row.dialog), "{}", row.name);
         if block.is_destroyable.is_some() {
             assert!(!destroyable(&w, c), "{}", row.name);
-            assert_eq!(state_of(&w, c, "immortal"), Some(1), "{}", row.name);
+            assert_eq!(state_of(&w, c, "protection.immortal"), Some(1), "{}", row.name);
             assert_eq!(state_of(&w, c, "has_conversation"), Some(1), "{}", row.name);
         }
     }
@@ -230,8 +230,8 @@ fn the_reaction_override_pair_defaults_each_to_its_current_value() {
         };
         read_instance(&mut w, c, &block);
         let then = (
-            state_of(&w, c, "reaction_override"),
-            state_of(&w, c, crate::world::area::LAST_HOSTILE_ACTOR),
+            state_of(&w, c, "allegiance.reaction_override"),
+            state_of(&w, c, "allegiance.last_hostile_actor"),
         );
         assert_eq!(then, read.then, "read {i}");
     }
@@ -292,6 +292,10 @@ fn an_instance_gives_only_the_fields_it_has() {
     };
     assert_eq!(
         instance_values(&values, ObjectType::Placeable),
-        [("pick_lock_level", 30), ("interactive", 0), ("team", 4)]
+        [
+            ("pick_lock_level", 30),
+            ("interaction.interactive", 0),
+            ("allegiance.team", 4)
+        ]
     );
 }

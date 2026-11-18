@@ -958,7 +958,11 @@ fn an_emptied_body_bags_creature_is_made_not_interactive() {
                 drop(s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, bag)));
             }
         }
-        assert_eq!(i32::from(s.b.w.get(corpse).unwrap().interaction.interactive), 0, "{case}");
+        assert_eq!(
+            i32::from(s.b.w.get(corpse).unwrap().interaction.interactive),
+            0,
+            "{case}"
+        );
     }
 }
 

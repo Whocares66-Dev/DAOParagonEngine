@@ -156,7 +156,7 @@ fn is_immortal_of_no_object_answers_0() {
             Of::Party => w.party(),
         };
         if matches!(c.of, Of::Module | Of::Area | Of::Party) {
-            template_field(&mut w, o, "immortal", 5);
+            template_field(&mut w, o, "protection.immortal", 5);
         }
         assert_eq!(immortal(&mut w, asker, o), 0, "{}", c.name);
     }

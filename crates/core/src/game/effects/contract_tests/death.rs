@@ -1307,10 +1307,10 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     assert_eq!(handles.len(), 2);
     remove_handle(&mut w, c, handles[0].clone());
     assert!(w.look_at_switches.is_empty(), "another simulated death is listed");
-    assert_eq!(state_of(&w, c)["ai_level"], 7, "no AI level chosen");
+    assert_eq!(object_of(&w, c).ai_level.level, 7, "no AI level chosen");
     remove_handle(&mut w, c, handles[1].clone());
     assert_eq!(w.look_at_switches, [(c, true)], "the last one's end revives");
-    assert_ne!(state_of(&w, c)["ai_level"], 7, "the AI level chosen again");
+    assert_ne!(object_of(&w, c).ai_level.level, 7, "the AI level chosen again");
 
     let (mut w, c) = holder("");
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);

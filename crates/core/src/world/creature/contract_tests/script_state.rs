@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 /// One of an object's fields by its state key, as the engine's readers take it.
 fn field(w: &World, o: u32, key: &str) -> Option<i32> {
-    w.get(o).unwrap().state.get(key).copied()
+    w.get(o).unwrap().word(key)
 }
 
 /// The object kinds a case names, made in the area at the origin.
@@ -141,9 +141,13 @@ fn always_visible_is_stored_as_a_flag_on_any_object_found() {
         let o = of_kind(&mut w, area, kind);
         for (value, flag) in FLAG_STEPS {
             assert!(call(&mut w, caller, SET_OBJECT_ALWAYS_VISIBLE, &[O(o), I(value)]).is_empty());
-            assert_eq!(field(&w, o, "always_visible"), Some(flag), "{kind:?} {value}");
+            assert_eq!(field(&w, o, "scene.always_visible"), Some(flag), "{kind:?} {value}");
         }
-        assert_eq!(field(&w, caller, "always_visible"), None, "{kind:?}: the caller");
+        assert_eq!(
+            field(&w, caller, "scene.always_visible"),
+            Some(0),
+            "{kind:?}: the caller"
+        );
     }
 }
 
@@ -164,7 +168,11 @@ fn always_visible_on_no_object_is_stored_nowhere() {
         if let Some(x) = w.get(o) {
             assert!(!x.scene.always_visible, "{kind:?}");
         }
-        assert_eq!(field(&w, caller, "always_visible"), None, "{kind:?}: the caller");
+        assert_eq!(
+            field(&w, caller, "scene.always_visible"),
+            Some(0),
+            "{kind:?}: the caller"
+        );
     }
 }
 
@@ -583,8 +591,8 @@ fn a_failed_pop_fails_the_script_and_stores_nothing() {
     }
     #[rustfmt::skip]
     let cases = [
-        Pop { case: "SetReactionOverride, an int for its object", command: SET_REACTION_OVERRIDE, key: "reaction_override", wrong: Wrong::Object },
-        Pop { case: "SetReactionOverride, a float for its int", command: SET_REACTION_OVERRIDE, key: "reaction_override", wrong: Wrong::Int },
+        Pop { case: "SetReactionOverride, an int for its object", command: SET_REACTION_OVERRIDE, key: "allegiance.reaction_override", wrong: Wrong::Object },
+        Pop { case: "SetReactionOverride, a float for its int", command: SET_REACTION_OVERRIDE, key: "allegiance.reaction_override", wrong: Wrong::Int },
         Pop { case: "SetCreatureRacialType, an int for its object", command: SET_CREATURE_RACIAL_TYPE, key: "race", wrong: Wrong::Object },
         Pop { case: "SetCreatureRacialType, a float for its int", command: SET_CREATURE_RACIAL_TYPE, key: "race", wrong: Wrong::Int },
     ];

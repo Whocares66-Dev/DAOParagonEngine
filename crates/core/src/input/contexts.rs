@@ -303,9 +303,9 @@ mod tests {
         crate::game::party::membership::set_follower_state(&mut w, member, 1);
         let friend = w.add(Creature, "friend", "friend", area, at);
         let foe = w.add(Creature, "foe", "foe", area, at);
-        let foe_state = &mut w.get_mut(foe).unwrap().state;
-        foe_state.insert("group", 1);
-        foe_state.insert("reaction_override", 1);
+        let foe_side = &mut w.get_mut(foe).unwrap().allegiance;
+        foe_side.group = 1;
+        foe_side.reaction_override = Some(1);
         let corpse = w.add(Creature, "corpse", "corpse", area, at);
         for living in [hero, member, friend, foe] {
             crate::test_support::set_health(&mut w, living, 10.0);

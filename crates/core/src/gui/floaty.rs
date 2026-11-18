@@ -4173,8 +4173,7 @@ mod tests {
             damager
         ));
         assert!(!signal(&mut h, damager, target), "byte clear");
-        h.w.get_mut(damager)
-            .unwrap().allegiance.group = crate::game::party::membership::PARTY_GROUP;
+        h.w.get_mut(damager).unwrap().allegiance.group = crate::game::party::membership::PARTY_GROUP;
         set_cached_hostile(&mut h, damager, true);
         assert!(!crate::game::combat::hostile_to_group(
             &h.w,

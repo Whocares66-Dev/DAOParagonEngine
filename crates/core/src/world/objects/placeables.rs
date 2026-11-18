@@ -107,12 +107,7 @@ impl Functions<'_> {
     }
 
     pub(crate) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
-        self.game
-            .world
-            .get(o)
-            .and_then(|o| o.state.get(key))
-            .copied()
-            .unwrap_or(default)
+        self.game.world.get(o).and_then(|o| o.word(key)).unwrap_or(default)
     }
 }
 
@@ -259,7 +254,7 @@ pub fn read_fields(field: &dyn Fn(&str) -> Option<i64>) -> Vec<(&'static str, i3
     put("auto_remove_key", byte("AutoRemoveKey"));
     let health = short("Health");
     if health.unwrap_or(0) < 1 {
-        put("interactive", Some(0)); // SetCurrentHealth's SetObjectInteractive(0), 0x0074E905
+        put("interaction.interactive", Some(0)); // SetCurrentHealth's SetObjectInteractive(0), 0x0074E905
     }
     put("health", health);
     put("max_health", short("MaxHealth"));
@@ -267,9 +262,9 @@ pub fn read_fields(field: &dyn Fn(&str) -> Option<i64>) -> Vec<(&'static str, i3
     put("trap_detection_difficulty", int("TrapDetection"));
     put(crate::game::traps::TRAP_FLAG, byte("TrapFlag"));
     put(IS_BODY_BAG, byte("IsBodyBag"));
-    put("interactive", byte("Useable").map(|v| i32::from(v != 0))); // SETNZ at 0x007506FF
+    put("interaction.interactive", byte("Useable").map(|v| i32::from(v != 0))); // SETNZ at 0x007506FF
     if byte("Static") == Some(1) {
-        put("plot", Some(1));
+        put("protection.plot", Some(1));
     }
     put("pick_lock_level", int("PickLock"));
     put("key_required", byte("KeyRequired"));
@@ -635,14 +630,13 @@ pub fn update_ai_level(world: &mut World, o: u32) {
     let controlled = crate::game::party::selection::controlled(world);
     let in_controlled_area = world.get(controlled).is_some_and(|c| c.area == p.area);
     let level = chosen_ai_level(p.active, world.is_dead(o), in_controlled_area);
-    if let Some(p) = world.get_mut(o) {
-        p.state.entry("ai_level").or_insert(INITIAL_AI_LEVEL);
-    }
     crate::ai::ai_level::for_script_set_ai_level(world, o, level);
 }
 
-/// The level a placeable is made at (`CCPlaceable::InitFields`, `SetAILevel(this, 0)`, the push of 0 at 0x0074EF7A).
-const INITIAL_AI_LEVEL: i32 = 0;
+/// The level a placeable, a trigger and an area of effect are made at: `AIMaster::SetAILevel(this, 0)` in
+/// `CCPlaceable::InitFields` (the push of 0 at 0x0074EF7A), `CCTrigger::CCTrigger` (0x0079B20B) and
+/// `CCAreaOfEffectObject::CCAreaOfEffectObject` (0x007E6085).
+pub(crate) const INITIAL_AI_LEVEL: i32 = 0;
 
 /// The level [`update_ai_level`] chooses: a placeable that exists (`GetPlaceableById` of its own id gives itself) and is active
 /// (`active`: the +0x70 subobject's slot 0x6C, `CALL EDX` at 0x0074D868, `CCObject::IsActive` 0x00699FA0, vtable 0x00B1BF5C) is at level 0, or 1 if it is alive

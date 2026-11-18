@@ -4,7 +4,7 @@
 //! `CSSubActionHandler::InteractWithObject` 0x007A6EA0 and `Commands::InteractEnd` 0x007472E0).
 
 use super::*;
-use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, set_controller_interaction_count};
+use crate::ai::movement::{INTERACTION_COUNT, set_controller_interaction_count};
 use crate::animation::trees::{APPLY, APPLY_FIRST, REMOVE};
 use crate::game::carry_out::tests::Bare;
 use crate::game::combat::attack::turn_toward::turn_to_object_way;
@@ -1719,7 +1719,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
         s.frame(FRAME_MS);
         let state = &s.w.get(c).unwrap().state;
         assert_eq!(state.get(INTERACTION_COUNT), Some(&0), "{case}: out of the way");
-        assert_eq!(state.get(MANUAL_PLACEMENT), Some(&1), "{case}");
+        assert!(s.w.get(c).unwrap().placement.manual, "{case}");
         assert!(s.w.placement_snaps.is_empty(), "{case}: no snap while it plays");
         match ends {
             Ends::ItsOwnFinish => {}
@@ -1731,7 +1731,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
         lasted(&mut s, c);
         let state = &s.w.get(c).unwrap().state;
         assert_eq!(state.get(INTERACTION_COUNT), Some(&1), "{case}");
-        assert!(!state.contains_key(MANUAL_PLACEMENT), "{case}");
+        assert!(!s.w.get(c).unwrap().placement.manual, "{case}");
         assert_eq!(s.w.placement_snaps, [c], "{case}");
         assert_eq!(s.completes(c), [(INTERACT, result)], "{case}");
     }
@@ -1775,7 +1775,7 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
         w.command_ended(o, &interact_command(p), status, false);
         let state = &w.get(o).unwrap().state;
         assert!(!state.contains_key(INTERACTION_COUNT), "{status}: no creature");
-        assert_eq!(state.get(MANUAL_PLACEMENT), Some(&1), "{status}");
+        assert!(w.get(o).unwrap().placement.manual, "{status}");
         assert!(w.placement_snaps.is_empty(), "{status}");
         assert!(w.has_queued(COMMAND_COMPLETE), "{status}: the shared end still runs");
     }
