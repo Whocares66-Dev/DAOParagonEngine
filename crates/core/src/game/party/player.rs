@@ -90,8 +90,9 @@ const DEATH: i32 = 4;
 /// module, from the creature, unless the module has the event disabled (`CCModule::IsEventEnabled`), and the engine's own
 /// DEATH (4) to the controlled creature when the creature is already dead and has its DEATH enabled (DAOLib dev/COMBAT.md
 /// :304). Both go through `AIMaster::AddEventDeltaTime(0, 0, ..)` (0x0069DB18, 0x0069DB92): due now, behind the events
-/// due with them, and waiting while the world is held. The DEATH has no creator (the event's own -1, `CScriptEvent`
-/// 0x0069BAC0). The area's ENTER is the area's (`CCArea::AddObject` 0x0068BF90), not this function's.
+/// due with them, and waiting while the world is held. Neither writes the target field. The ENTER's entry is the player's
+/// ([`PLAYER_ID`], 0x0069DB00), the DEATH's names no caller (-1) and the DEATH has no creator (the event's own -1,
+/// `CScriptEvent` 0x0069BAC0). The area's ENTER is the area's (`CCArea::AddObject` 0x0068BF90), not this function's.
 pub fn raise_entry_events(world: &mut World, creature: u32) {
     let module = world.module();
     // No module: the exe's JZ at 0x0069DAA7 leaves the function, the DEATH check (0x0069DB27) with it.
@@ -101,16 +102,18 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
     if !module_object.disabled_events.contains(&ENTER) {
         let mut event = crate::scripting::events::EventData::new(ENTER);
         event.creator = creature;
-        event.target = module;
-        world.add_event_delta_time(module, 0, 0, event, None);
+        world.add_event_delta_time_by(PLAYER_ID, module, 0, 0, event, None);
     }
     if world.creature_dead(creature) && world.get(creature).is_some_and(|c| !c.disabled_events.contains(&DEATH)) {
         let to = crate::game::party::selection::controlled(world);
-        let mut event = crate::scripting::events::EventData::new(DEATH);
-        event.target = to;
-        world.add_event_delta_time(to, 0, 0, event, None);
+        let event = crate::scripting::events::EventData::new(DEATH);
+        world.add_event_delta_time_by(OBJECT_INVALID, to, 0, 0, event, None);
     }
 }
+
+/// The player's id (`CCPlayer` +0x60), which the constructor zeroes (0x0069D66F) and no code of the player writes again:
+/// the caller of the ENTER that [`raise_entry_events`] queues (0x0069DB00).
+pub const PLAYER_ID: u32 = 0;
 
 /// The template a hero is made from when it has no saved record: `CCPlayer::CreateHero`'s `L"default_player"` (the wide
 /// string at 0x00B0F21C, pushed at 0x0069D953).

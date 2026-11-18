@@ -772,9 +772,28 @@ fn waiting(w: &World) -> Vec<(u32, i32, u32, u32)> {
         .collect()
 }
 
+/// When a creature's entry events are queued, the player shall name the player's id (0) the ENTER entry's caller and
+/// no caller for the DEATH's. [RaiseEntryEvents 0x0069DA70: `[EBP+0x60]` at 0x0069DB00 for 0x0069DB18, -1 for
+/// 0x0069DB92; CCPlayer's constructor zeroing +0x60 at 0x0069D66F]
+#[test]
+fn entry_events_are_queued_by_the_player_and_by_none() {
+    let (mut w, hero, a, _) = party_of_three();
+    let module = w.module();
+    assert!(crate::game::party::selection::set_selection_list(&mut w, &[a], true));
+    w.set_dead_for_test(hero, true);
+    w.truncate_queue(0);
+    raise_entry_events(&mut w, hero);
+    let entries: Vec<_> = w.write_event_queue().iter().map(|e| (e.caller, e.target)).collect();
+    assert_eq!(
+        entries,
+        [(crate::game::party::player::PLAYER_ID, module), (OBJECT_INVALID, a)]
+    );
+}
+
 /// When a creature's entry events are raised, the player shall immediately queue in this order: ENTER (8) to the
-/// module, then DEATH (4) for a dead creature. [RaiseEntryEvents 0x0069DA70: 0x0069DAA7, 0x0069DABD, 0x0069DB18,
-/// 0x0069DB2B, 0x0069DB92; IsEventEnabled 0x005FFE90; SetEventEnabled 0x00601610; AddEventDeltaTime 0x0064ACE0]
+/// module, then DEATH (4) for a dead creature, neither naming a target. [RaiseEntryEvents 0x0069DA70: 0x0069DAA7,
+/// 0x0069DABD, 0x0069DB18, 0x0069DB2B, 0x0069DB92, no +0x28 written; IsEventEnabled 0x005FFE90; SetEventEnabled
+/// 0x00601610; AddEventDeltaTime 0x0064ACE0]
 #[test]
 fn entry_events_queue_enter_then_a_dead_creatures_death() {
     let none = OBJECT_INVALID;
@@ -816,9 +835,9 @@ fn entry_events_queue_enter_then_a_dead_creatures_death() {
             .chars()
             .map(|c| {
                 if c == 'E' {
-                    (module, ENTER, hero, module)
+                    (module, ENTER, hero, none)
                 } else {
-                    (a, DEATH, none, a)
+                    (a, DEATH, none, none)
                 }
             })
             .collect();
@@ -831,7 +850,7 @@ fn entry_events_queue_enter_then_a_dead_creatures_death() {
     w.set_event_enabled(module, ENTER, true);
     w.truncate_queue(0);
     raise_entry_events(&mut w, hero);
-    assert_eq!(waiting(&w), [(module, ENTER, hero, module)], "enabled again");
+    assert_eq!(waiting(&w), [(module, ENTER, hero, OBJECT_INVALID)], "enabled again");
 
     // No module: nothing.
     let (mut w, hero, _, _) = party_of_three();
@@ -967,7 +986,10 @@ fn a_load_enters_the_partys_hero() {
     assert!(load_from_savegame(&mut w));
     assert_eq!(
         waiting(&w),
-        [(module, ENTER, hero, module), (a, DEATH, OBJECT_INVALID, a)]
+        [
+            (module, ENTER, hero, OBJECT_INVALID),
+            (a, DEATH, OBJECT_INVALID, OBJECT_INVALID)
+        ]
     );
     assert_eq!((w.map_zoom, w.legend_visible, w.play_time()), (0.5, true, played));
 

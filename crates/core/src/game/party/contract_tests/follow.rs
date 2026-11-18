@@ -557,6 +557,30 @@ fn a_full_backpack_is_told_at_the_plans_update() {
     assert_eq!(trace.count(&full), 1, "once");
 }
 
+/// When the party delivers INVENTORY_FULL, the event shall name no target, so the module's script reads -1 for it.
+/// [CCParty::Update 0x00630F60: the creator at 0x0063106C, no +0x28 written; DeliverNow 0x00631084]
+#[test]
+fn a_full_backpacks_event_names_no_target() {
+    let (mut w, _) = party(1, BEHIND);
+    w.party_state.inventory_full = true;
+    w.take_raised_now();
+    let mut told = Vec::new();
+    for _ in 0..3 {
+        follow(&mut w, 0.25);
+        told.extend(
+            w.take_raised_now()
+                .into_iter()
+                .filter(|(_, e)| e.kind == EVENT_INVENTORY_FULL),
+        );
+    }
+    let module = w.module();
+    let [(to, e)] = &told[..] else { panic!("{told:?}") };
+    assert_eq!(
+        (*to, e.creator, e.target),
+        (module, module, crate::scripting::value::OBJECT_INVALID)
+    );
+}
+
 /// When the sides flip more than 0.26 s after the last flip, the party shall immediately give each follower its
 /// neighbour's slot (0 and 1, 3 and 4, ...; 2 its own); a second flip gives them back. [0x0062EB50: 0x0062EB63,
 /// 0x0062EB72, 0x0062EB7D; 0x00C1CED0; SlotLocation 0x00760614]

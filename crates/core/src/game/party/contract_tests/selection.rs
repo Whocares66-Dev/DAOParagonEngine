@@ -1372,6 +1372,32 @@ fn a_purse_written_is_told_at_the_next_update() {
     trace.never(&told);
 }
 
+/// When the purse's event is queued, it shall name no target, and the module shall be the entry's caller and its
+/// addressee. [UpdateMemberGuiStats 0x0062FD60: the creator at 0x0062FF2D, no +0x28 written; AddEventDeltaTime(0, 0,
+/// module, module, 10) at 0x0062FF57]
+#[test]
+fn the_purses_event_names_no_target_and_is_queued_by_the_module() {
+    let (mut w, _) = party_of(2, Vec3::ZERO);
+    let module = w.module();
+    let hero = w.hero();
+    w.truncate_queue(0);
+    crate::game::party::member_gui_stats::announce_money(&mut w, hero);
+    let entries: Vec<_> = w
+        .write_event_queue()
+        .iter()
+        .filter_map(|e| e.data.map(|q| (e.caller, e.target, q.event.kind, q.event.target)))
+        .collect();
+    assert_eq!(
+        entries,
+        [(
+            module,
+            module,
+            PARTY_MONEY_CHANGED,
+            crate::scripting::value::OBJECT_INVALID
+        )]
+    );
+}
+
 /// When an object is asked to be in an active member's room, the party shall immediately answer whether any of its
 /// rooms (a placeable's two) is a member's, -1 being none. [IsObjectInMemberRoom 0x00637460, GatherMemberRooms
 /// 0x00635FD0, AsPlaceable slot 0x24]

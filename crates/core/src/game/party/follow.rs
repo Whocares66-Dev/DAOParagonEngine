@@ -776,7 +776,8 @@ pub fn party_follow(game: &mut Game<'_>, seconds: f32, ground: Option<Ground>) {
 
 /// The pack found full (+0x4A9, 0x00630FF8) is taken at the party update's half-second step, after the follow: the flag
 /// cleared (0x00631005) and EVENT_TYPE_INVENTORY_FULL delivered at once to the module (`GetModule` 0x005D4FC0, its id the
-/// event's sender and receiver; `DeliverNow` CALL 0x00631084).
+/// event's creator, the entry's caller and its receiver; `DeliverNow` CALL 0x00631084). The target field is not written
+/// (the creator at 0x0063106C alone), and the module's handler sets none, so its script reads -1.
 fn inventory_full(game: &mut Game<'_>) {
     if !std::mem::take(&mut game.world.party_state.inventory_full) {
         return;
@@ -787,7 +788,6 @@ fn inventory_full(game: &mut Game<'_>) {
     }
     let mut e = crate::scripting::events::EventData::new(EVENT_INVENTORY_FULL);
     e.creator = module;
-    e.target = module;
     if let Err(error) = delivery::run_on_object(game, module, e) {
         game.print(format!("INVENTORY_FULL: {error}"));
     }

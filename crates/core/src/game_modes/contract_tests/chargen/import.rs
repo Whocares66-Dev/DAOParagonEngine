@@ -51,8 +51,9 @@ fn a_whole_import_puts_the_saved_hero_in_place_with_its_partys_save() {
 }
 
 /// When a whole hero is imported, the player shall immediately queue to the module from the new hero, in this order,
-/// ENTER (8) and IMPORT_HERO (0x35), IMPORT_HERO only where there is a module. [CreateHeroFromChargen 0x0069DF10:
-/// RaiseEntryEvents 0x0069E07C, 0x0069E090, 0x0069E0C4, 0x0069E0D6, 0x0069E0F3]
+/// ENTER (8), naming no target, and IMPORT_HERO (0x35), IMPORT_HERO only where there is a module. [CreateHeroFromChargen
+/// 0x0069DF10: RaiseEntryEvents 0x0069E07C (no +0x28 written in 0x0069DA70), 0x0069E090, 0x0069E0C4, 0x0069E0D6,
+/// 0x0069E0F3]
 #[test]
 fn a_whole_import_queues_enter_then_import_hero_to_the_module() {
     let mut w = world();
@@ -66,7 +67,7 @@ fn a_whole_import_queues_enter_then_import_hero_to_the_module() {
         .collect();
     assert_eq!(
         waiting,
-        [(module, ENTER, hero, module), (module, IMPORT_HERO, hero, module)]
+        [(module, ENTER, hero, OBJECT_INVALID), (module, IMPORT_HERO, hero, module)]
     );
 
     let mut w = world();
