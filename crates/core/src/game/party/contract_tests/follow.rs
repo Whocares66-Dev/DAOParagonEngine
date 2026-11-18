@@ -670,7 +670,7 @@ fn the_tick_plans_only_in_the_controlled_creatures_update() {
     for (case, statue, sent) in [("a statue", 1, false), ("not a statue", 0, true)] {
         let (mut w, f) = party(1, BEHIND);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().insert_state("statue", statue);
+        w.get_mut(hero).unwrap().creature.statue.is_statue = statue != 0;
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]).is_some(), sent, "{case}");
     }

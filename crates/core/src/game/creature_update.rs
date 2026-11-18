@@ -1204,7 +1204,7 @@ mod tests {
         let far = w.add(ObjectType::Creature, "f", "", 99_999, Vec3::ZERO);
         let statue_block = |w: &World| crate::frame::turn_of(w, c).is_some_and(|t| t.statue_block);
         assert!(statue_block(&w) && !updates(&w, far));
-        w.get_mut(c).unwrap().insert_state("statue", 1);
+        w.get_mut(c).unwrap().creature.statue.is_statue = true;
         let combatant_block = |w: &World| crate::frame::turn_of(w, c).is_some_and(|t| t.combatant_block);
         assert!(combatant_block(&w) && !statue_block(&w));
         w.get_mut(c).unwrap().creature.profile.combatant = 1;
@@ -1912,7 +1912,7 @@ mod tests {
         crate::game::party::membership::add_non_party_follower(&mut w, escort);
         raise_update_events(&mut w, 16.0);
         assert!(party_byte(&w, escort) && !party_byte(&w, c));
-        w.get_mut(c).unwrap().insert_state("statue", 1);
+        w.get_mut(c).unwrap().creature.statue.is_statue = true;
         crate::game::party::membership::set_follower_state(&mut w, c, 1);
         raise_update_events(&mut w, 16.0);
         assert!(!party_byte(&w, c), "a statue's byte is not made again");

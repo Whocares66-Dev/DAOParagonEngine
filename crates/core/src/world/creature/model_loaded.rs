@@ -81,7 +81,7 @@ pub fn on_model_loaded(game: &mut Game<'_>, creature: u32, mode: i32) {
             let world = &mut *game.world;
             let Some(o) = world.get_mut(creature) else { return };
             recheck_instant(o, false); // CALL 0x006A8580 at 0x006C061C
-            let statue = o.state.get("statue").copied().unwrap_or(0) != 0; // MOVZX EAX, byte [ESI + 0xC94]
+            let statue = o.creature.statue.is_statue; // MOVZX EAX, byte [ESI + 0xC94]
             set_is_statue(world, creature, statue); // CALL 0x0069F4A0 at 0x006C062B
         }
         MODEL_LEVEL_SWAPPED => {

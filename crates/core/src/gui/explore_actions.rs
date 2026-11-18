@@ -193,7 +193,7 @@ pub fn get_object_cursor_name(
 ///
 /// 4 is "attack", or "standard" where bit 4 ([`crate::game::effects::FLAG_DISABLE_COMBAT`], `test bl, 4` 0x0070CE4A) is set in the party's
 /// common effect flags (0x0070CE34: with no party object the flags are 0, so "attack"); 3 is "examine" for a creature whose
-/// byte +0xC94 is set (the state "statue"), else "converse"; 8 is "chest"; -1 is "invalid" where the creature's byte +0x4F8
+/// byte +0xC94 is set (`Statue::is_statue`), else "converse"; 8 is "chest"; -1 is "invalid" where the creature's byte +0x4F8
 /// (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`, [`crate::game::party::membership::in_party`]) is clear; anything else
 /// "standard".
 pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u32, kind: i32) -> &'static str {
@@ -210,13 +210,7 @@ pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u3
                 CURSOR_ATTACK
             }
         }
-        KIND_TALK
-            if world
-                .get(creature)
-                .is_some_and(|o| o.state.get("statue").copied().unwrap_or(0) != 0) =>
-        {
-            CURSOR_EXAMINE
-        }
+        KIND_TALK if world.get(creature).is_some_and(|o| o.creature.statue.is_statue) => CURSOR_EXAMINE,
         KIND_TALK => CURSOR_CONVERSE,
         KIND_USE => CURSOR_CHEST,
         KIND_INVALID if !crate::game::party::membership::in_party(world, creature) => CURSOR_INVALID,
@@ -2128,7 +2122,7 @@ mod explore_mode_tests {
             get_object_cursor_name(&mut w, &host, speaker, false, false),
             CURSOR_CONVERSE
         );
-        w.get_mut(speaker).unwrap().insert_state("statue", 1);
+        w.get_mut(speaker).unwrap().creature.statue.is_statue = true;
         assert_eq!(
             get_object_cursor_name(&mut w, &host, speaker, false, false),
             CURSOR_EXAMINE
@@ -2333,7 +2327,7 @@ mod explore_mode_tests {
         let (mut w, area) = world();
         let speaker = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(creature_cursor_name(&w, None, speaker, KIND_TALK), CURSOR_CONVERSE);
-        w.get_mut(speaker).unwrap().insert_state("statue", 1);
+        w.get_mut(speaker).unwrap().creature.statue.is_statue = true;
         assert_eq!(creature_cursor_name(&w, None, speaker, KIND_TALK), CURSOR_EXAMINE);
     }
 

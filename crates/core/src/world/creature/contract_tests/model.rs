@@ -42,7 +42,7 @@ fn the_model_load_gives_the_statue_byte_to_set_is_statue() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         arm(&mut w, c, 0, false, false, row.template_drawn);
-        template_field(&mut w, c, "statue", row.statue);
+        template_field(&mut w, c, "creature.statue.is_statue", row.statue);
         queue_command(&mut w, c, crate::game::commands::SHEATHING);
         model_callback(&mut w, c, MODEL_LOADED);
         let o = w.get(c).unwrap();
@@ -131,7 +131,7 @@ fn a_model_callback_does_its_modes_steps_alone() {
             placeable(&mut w, area, Vec3::ZERO)
         };
         arm(&mut w, o, 0, false, false, true);
-        template_field(&mut w, o, "statue", 1);
+        template_field(&mut w, o, "creature.statue.is_statue", 1);
         model_callback(&mut w, o, row.mode);
         let x = w.get(o).unwrap();
         assert_eq!(x.creature.combat.weapons_drawn(), row.drawn, "{}", row.case);

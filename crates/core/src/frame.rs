@@ -184,7 +184,7 @@ fn blocks(world: &World, id: u32) -> Turn {
         id,
         ambient: crate::game::creature_update::ambient_branch(world, id),
         combatant_block,
-        statue_block: combatant_block && state("statue") == 0, // 0x006BE7A9 `CMP byte [ESI+0xC94], 0`
+        statue_block: combatant_block && creature.is_none_or(|c| !c.statue.is_statue), // 0x006BE7A9 `CMP byte [ESI+0xC94], 0`
         controlled: crate::game::party::selection::controlled(world) == id,
     }
 }
@@ -1340,7 +1340,7 @@ mod tests {
         assert!(turn.combatant_block && turn.statue_block && !turn.ambient && !turn.controlled);
         assert!(turn.twitch_in_statue_block() && !turn.twitch_in_ambient() && !turn.party_update());
         // A statue: perception still, nothing of the statue block, so no twitch's second call.
-        w.get_mut(c).unwrap().insert_state("statue", 1);
+        w.get_mut(c).unwrap().creature.statue.is_statue = true;
         let turn = turn_of(&w, c).unwrap();
         assert!(turn.combatant_block && !turn.statue_block && !turn.twitch_in_statue_block());
         // A non-combatant: neither block.

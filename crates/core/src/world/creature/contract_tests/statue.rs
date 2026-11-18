@@ -155,6 +155,6 @@ fn a_statue_of_no_creature_changes_nothing() {
     w.look_at_switches.clear();
     statue(&mut w, p, &[1, 0]);
     assert_eq!(commands_of(&w, p), (None, vec![PLAY_ANIMATION]));
-    assert_eq!(w.get(p).unwrap().state.get("statue"), None);
+    assert!(!w.get(p).unwrap().creature.statue.is_statue);
     assert!(w.statues.is_empty() && w.look_at_switches.is_empty());
 }
