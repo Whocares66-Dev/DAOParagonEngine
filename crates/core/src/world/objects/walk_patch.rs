@@ -70,9 +70,14 @@ impl World {
     /// area at its place (+0x120) and facing (+0x130), the patch's kinds on the open cells or the shut ones opened
     /// (`Pathfinding::World::StampPatch` 0x00A46CC0). Nothing for a state past the type's patches or one with none, for a
     /// placeable that is not a door whose collision mask has bit 0 set (so none before its model is in the scene), for a
-    /// dead placeable of a type removed when dead, or in an area with no grid.
+    /// dead placeable of a type removed when dead, or in an area with no grid. A placeable still waiting to enter its area
+    /// ([`World::is_waiting`]: a save's load writes its health before that) is in an area with no grid as `StampPatch`
+    /// finds it: the grid is found by the object's area id (`AreaGridMap::Find` at its head), which is not yet set.
     pub(crate) fn apply_walk_patch(&mut self, placeable: u32, state: i32, write: PatchWrite) {
         let Some(types) = self.walk_grids.types() else { return };
+        if self.is_waiting(placeable) {
+            return;
+        }
         let Some(o) = self.get(placeable) else { return };
         let Some(p) = o.placeable.as_ref() else { return };
         if !types.is_door(o.appearance) && !mask_lets_stamp(p.collision_mask()) {

@@ -283,7 +283,11 @@ impl Functions<'_> {
     ///
     /// The health is stored last (0x0074E92F), so `ApplyWalkPatch` (0x0074DBA0) tests the health before the call
     /// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it.
-    pub(super) fn set_placeable_current_health(&mut self, o: u32, health: i32) {
+    ///
+    /// A save's load hands the saved health to it too (`CCPlaceable::LoadFromStruct` 0x0074FE30, `SetCurrentHealth(v, 1)`
+    /// through slot 0x124), before the placeable enters its area: the lift then finds no grid
+    /// (`World::apply_walk_patch`'s waiting placeable).
+    pub fn set_placeable_current_health(&mut self, o: u32, health: i32) {
         let Some(p) = self.game.world.get(o) else { return };
         if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
             crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70

@@ -467,17 +467,11 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         if let Some(radius) = *interaction_radius {
             o.interaction_radius = radius;
         }
-        o.interaction.interactive = p.useable;
         // Its state (+0x658, read first by `LoadFromStruct` 0x0074FE30) and a trap found (+0x5EC, 16259): the glow and
         // the trap's getters follow it.
         if let Some(placeable) = o.placeable.as_mut() {
             placeable.load(p.state.max(0));
             placeable.load_trap_detected(p.trap_detected.into());
-        }
-        // Its health (+0x66C, as SetPlaceableHealth and damage leave it; the save's CurrentHealth): a gate bashed down
-        // stays down after a load, not its template's again (#296).
-        if let Some(h) = o.placeable.as_mut() {
-            h.durability.health = p.health as i32;
         }
         // The rest `CCPlaceable::LoadFromStruct` (0x0074FE30) reads: MaxHealth (+0x670), Rank (+0x6BC), TreasureCategory (+0x6C0)
         // and PickLock (+0x5E0), a lock changed since the template's staying so. The trap's detection and disarm difficulties
@@ -524,6 +518,13 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         }
         o.effects = p.effects.iter().map(effect_of).collect();
         paragon_core::game::effects::visuals::make_loaded(o);
+    }
+    // Its health (+0x66C; a gate bashed down stays down after a load, #296) through `SetCurrentHealth(v, 1)` (slot 0x124,
+    // CALL at 0x0074FEC6): below 1 an empty placeable is made not interactive, and the walk patch's lift of a type removed
+    // when dead finds no grid, the placeable not yet in its area. Then the Useable byte (0x3EE6) over it.
+    f.set_placeable_current_health(id, p.health as i32);
+    if let Some(o) = f.game.world.get_mut(id) {
+        o.interaction.interactive = p.useable;
     }
     // The body-bag flag (0x40D9) goes through `SetIsBodyBag` (CALL 0x0074BD70 at 0x0074FF15) whatever it is: a bag is
     // hidden and anything else shown, at once, and the flag (+0x600) kept as saved.

@@ -212,6 +212,40 @@ fn a_placeable_of_a_type_removed_when_dead_loses_its_patch_as_it_dies() {
     }
 }
 
+/// When a save's load gives a placeable of a type removed when dead a health below 1 while it waits to enter its area,
+/// the load shall change no cell of the area's walk grid. [CCPlaceable::LoadFromStruct 0x0074FE30: SetCurrentHealth
+/// 0x0074E8E0 at 0x0074FEC6; ApplyWalkPatch 0x0074DBA0; StampPatch 0x00A46CC0: AreaGridMap::Find by the area id, the
+/// constructor's (0x006998D6) until CCObject::SetLocation 0x00696F90]
+#[test]
+fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
+    let (mut w, area) = patched_area(true, true);
+    let standing = unplaced(&mut w, SHUT_STATE);
+    w.add_object(standing, area, Entry::Arrival);
+    assert_eq!(cell_under(&w, area).0, SHUT_KIND);
+    let loaded = w.add_waiting(None, ObjectType::Placeable, "p", "p", area, PATCHED_AT);
+    let o = object(&mut w, loaded);
+    o.appearance = 1;
+    if let Some(h) = o.placeable.as_mut() {
+        h.durability.health = 5;
+    }
+    o.placeable.as_mut().unwrap().load(SHUT_STATE);
+    functions(
+        &mut w,
+        &Masked {
+            mask: None,
+            removed_when_dead: true,
+        },
+        None,
+    )
+    .set_placeable_current_health(loaded, 0);
+    assert_eq!(cell_under(&w, area).0, SHUT_KIND, "the load lifts nothing");
+    assert_eq!(
+        seen(&w, loaded).placeable.as_ref().unwrap().durability.health,
+        0,
+        "the health is stored"
+    );
+}
+
 /// When SetTrapDetected changes the value, the placeable shall immediately count its current patch's cells one up (not
 /// 0) or one down (0), within 0 to 3. [ForScript_SetTrapDetected 0x0074FBD0; StampPlaceablePatch 0x00A46E60;
 /// StampTrapPatch 0x0074E5E0: 0x0074E5ED]

@@ -193,6 +193,15 @@ impl World {
         self.areas.get(&area)
     }
 
+    /// Whether `object` is on its area's waiting lists ([`World::add_waiting`]), made by the area's read and not yet
+    /// entered. The exe's such object has no area yet: its area id is the constructor's (`CCObject::CCObject` 0x00699670,
+    /// stored at 0x006998D6) until `CCObject::SetLocation` (0x00696F90) gives it the area's.
+    pub(crate) fn is_waiting(&self, object: u32) -> bool {
+        self.get(object)
+            .and_then(|o| self.areas.get(&o.area))
+            .is_some_and(|a| a.waiting_placeables.contains(&object) || a.waiting_creatures.contains(&object))
+    }
+
     /// What `area` keeps, made empty where nothing entered it yet.
     pub(crate) fn area_entry(&mut self, area: u32) -> &mut Area {
         self.areas.entry(area).or_default()
