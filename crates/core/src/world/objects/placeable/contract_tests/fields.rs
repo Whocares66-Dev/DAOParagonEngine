@@ -274,7 +274,7 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         for o in [p, c, area] {
             match (case.field, &case.set) {
-                (Int(key), Value::Int(v)) => _ = object(&mut w, o).state.insert(key, *v),
+                (Int(key), Value::Int(v)) => object(&mut w, o).set_word(key, *v),
                 (Text(key), Value::String(v)) => _ = object(&mut w, o).strings.insert(key, v.to_string()),
                 _ => unreachable!(),
             }
@@ -318,7 +318,7 @@ fn the_getters_answer_a_templates_fields() {
     for (command, field, value) in cases {
         let (mut w, p) = made();
         for (key, v) in read(&[(field, value), ("Rank", 3), ("Health", 1)]) {
-            object(&mut w, p).state.insert(key, v);
+            object(&mut w, p).set_word(key, v);
         }
         assert_eq!(
             call_with(&mut w, None, OBJECT_INVALID, command, &[Value::Object(p)]),

@@ -501,7 +501,9 @@ fn make_area_contents(
             }
             o.script = t.script;
             o.locals = t.locals;
-            o.state.extend(t.state);
+            for (key, v) in t.state {
+                o.set_word(key, v);
+            }
             o.strings.extend(t.strings);
             // Its Appearance, for its state controller (paragon-core's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
@@ -688,7 +690,9 @@ fn make_area_contents(
                 paragon_core::world::area::load_template_dialog(o, &t.dialog);
                 o.script = t.script;
                 o.locals = t.locals;
-                o.state.extend(t.state);
+                for (key, v) in t.state {
+                    o.set_word(key, v);
+                }
                 template_abilities = t.abilities;
                 // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
                 // script crate's default where it has none).
