@@ -164,6 +164,21 @@ fn leaves(w: &mut World, hero: u32, m: u32) {
 fn destroyed(w: &mut World, _: u32, m: u32) {
     w.destroy(m);
 }
+/// No script by any name: the host's machine of [`destroyed_reading_the_installed_tables`], which runs none.
+struct NoScripts;
+impl crate::scripting::events::Scripts for NoScripts {
+    fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
+        None
+    }
+}
+/// The member destroyed where the host has installed [`tables`] and no earlier working out kept the rows: the threshold
+/// after it is the one the destructor's own working out read.
+fn destroyed_reading_the_installed_tables(w: &mut World, _: u32, m: u32) {
+    w.survival_tables = None;
+    let installed: &'static crate::test_support::TableRows = Box::leak(Box::new(tables(None)));
+    crate::test_support::install_scripts(w, NoScripts, Some(installed));
+    w.destroy(m);
+}
 fn killed(w: &mut World, _: u32, m: u32) {
     set(w, m, HEALTH, CURRENT, 0.0);
 }
@@ -181,14 +196,19 @@ fn levelled_then_ability(w: &mut World, hero: u32, m: u32) {
 
 /// When a member leaves, is destroyed, dies or revives, or an ability is added, perception shall immediately work the
 /// party's tracking out again; a level raised alone changes nothing. [UpdateSurvival 0x00631F30's callers:
-/// CCParty::Remove 0x00637990, ~CCCreature 0x006BAFE0 through Remove, OnHealthChanged 0x006BC533 and 0x006BC5C5,
-/// AddAbility 0x0071EB7F]
+/// CCParty::Remove 0x00637990, ~CCCreature 0x006BAFE0 through Remove (0x006BB120) with the game's tables,
+/// OnHealthChanged 0x006BC533 and 0x006BC5C5, AddAbility 0x0071EB7F]
 #[test]
 fn the_tracking_is_worked_out_again_only_where_the_exe_does() {
     // (case, what happens, the rank and threshold after): the hero with Survival 1, a member with Survival 3.
-    const CASES: [(&str, Act, (i32, i32)); 6] = [
+    const CASES: [(&str, Act, (i32, i32)); 7] = [
         ("the member leaves the active party", leaves, (1, 8)),
         ("the member destroyed", destroyed, (1, 8)),
+        (
+            "the member destroyed, the tables read",
+            destroyed_reading_the_installed_tables,
+            (1, 8),
+        ),
         ("the member killed", killed, (1, 8)),
         ("the member killed and revived", killed_and_revived, (3, 12)),
         ("the member's level raised to 20", levelled, (3, 12)),
