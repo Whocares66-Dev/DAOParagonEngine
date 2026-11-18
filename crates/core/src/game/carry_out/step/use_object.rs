@@ -203,7 +203,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
-    step.personal_space = crate::game::combat::attack::reach::per_space(&cx.f.game, object);
+    step.personal_space = crate::game::combat::attack::reach::per_space(cx.f.game.world, cx.f.game.tables, object);
     // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from `MeleeRingSpot`
     // 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
     crate::world::doors::cache_body_bag_appearance_type(cx.f.game.world, step.target, None);
@@ -309,7 +309,7 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         fail_walk(cx, host, "loses the target of its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED));
     }
-    if crate::game::combat::attack::swing::movement_disabled(&cx.f.game, object) {
+    if crate::game::combat::attack::swing::movement_disabled(cx.f.game.world, cx.f.game.tables, object) {
         fail_walk(cx, host, "cannot move on its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::turn_toward::TURN_DISABLED));
     }

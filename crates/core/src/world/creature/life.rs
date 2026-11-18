@@ -105,7 +105,7 @@ impl Functions<'_> {
     /// creature's stats tell anyone (stats+0x5C, `TEST ECX, ECX; JZ` at 0x00719A03): health goes to
     /// [`Self::health_changed`], mana or stamina to [`Self::mana_changed`], any other property nowhere.
     pub(crate) fn notify_property_changed(&mut self, o: u32, p: i32, old: f32, flag: bool) {
-        if !crate::game::combat::is_creature(&self.game, o) {
+        if !crate::game::combat::is_creature(self.game.world, o) {
             return;
         }
         match p {
@@ -123,7 +123,7 @@ impl Functions<'_> {
     /// float (strictly above 0 is alive, `TEST AH, 0x41; JNZ` at 0x006BC4DD), `flag` the writer's. The new side is
     /// `GetHealth` (slot 0x120 at 0x006BC4BE), the current truncated.
     pub(crate) fn health_changed(&mut self, o: u32, was_dead: bool, flag: bool) {
-        if !crate::game::combat::is_creature(&self.game, o) {
+        if !crate::game::combat::is_creature(self.game.world, o) {
             return;
         }
         match Crossing::of(was_dead, self.game.world.creature_dead(o)) {
@@ -142,7 +142,7 @@ impl Functions<'_> {
         if flag && crate::world::creature::immortal::is_immortal(self.game.world, o) == 0 {
             crate::game::effects::death::apply_death_effect(&mut self.game, o);
         }
-        crate::game::combat::perception::clear_perception_list(&mut self.game, o);
+        crate::game::combat::perception::clear_perception_list(self.game.world, o);
         if crate::game::party::membership::in_party(self.game.world, o) {
             crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables);
         }
@@ -196,7 +196,7 @@ impl Functions<'_> {
         use std::cmp::Ordering::Greater;
         if p != MANA_STAMINA
             || old.partial_cmp(&0.0) != Some(Greater)
-            || !crate::game::combat::is_creature(&self.game, o)
+            || !crate::game::combat::is_creature(self.game.world, o)
         {
             return;
         }

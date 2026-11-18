@@ -15,7 +15,7 @@ fn loaded(saved: AoeData) -> (World, u32) {
     let id = w.add(ObjectType::AreaOfEffect, "SET_BY_SCRIPT", "", area, Vec3::ZERO);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&PERSISTENT);
-    read_fields(&mut f.game, id, saved);
+    read_fields(f.game.world, f.game.tables, id, saved);
     (w, id)
 }
 
@@ -133,7 +133,8 @@ fn a_loaded_area_effect_is_tagged_with_its_rows_label() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&PERSISTENT);
     read_fields(
-        &mut f.game,
+        f.game.world,
+        f.game.tables,
         id,
         AoeData {
             row: PLATE_ROW,
@@ -155,9 +156,10 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
         let (mut w, area) = scan_world();
         let c = creature_at(&mut w, area, 0.0);
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "", area, Vec3::ZERO);
-        let mut f = crate::scripting::delivery::functions(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         read_fields(
-            &mut f.game,
+            f.game.world,
+            f.game.tables,
             aoe,
             AoeData {
                 shape: b'S',

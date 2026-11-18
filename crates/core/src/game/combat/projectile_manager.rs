@@ -11,10 +11,10 @@
 /// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update` 0x007E9630,
 /// [`crate::game::effects::projectiles::update_projectile`]), in the order of their ids, over the host's level. The host
 /// runs it in each frame [`crate::world::World::projectile_update_secs`] gives time to, before the world's events are taken.
-pub fn update_projectiles(
-    game: &mut crate::game::Game<'_>,
-    host: &mut dyn crate::game::effects::projectiles::ProjectileHost,
-) {
+use crate::game::Game;
+use crate::game::effects::projectiles;
+
+pub fn update_projectiles(game: &mut Game<'_>, host: &mut dyn crate::game::effects::projectiles::ProjectileHost) {
     let mut ids: Vec<u32> = game
         .world
         .ids()
@@ -23,7 +23,7 @@ pub fn update_projectiles(
         .collect();
     ids.sort_unstable();
     for id in ids {
-        crate::game::effects::projectiles::update_projectile(game, host, id);
+        projectiles::update_projectile(game, host, id);
     }
 }
 

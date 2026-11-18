@@ -33,7 +33,7 @@ fn lunger() -> (World, u32, u32) {
 /// The swing's lunge of `a` at `t` over ground that fits everywhere at `height`.
 fn lunge_over(w: &mut World, a: u32, t: u32, height: f32) -> Result<Option<Vec3>, i32> {
     let fits = ground(height);
-    swing_lunge(&mut human_spaces(w).game, a, t, RingFit::By(&fits))
+    swing_lunge(w, Some(&crate::world::game::HUMAN_SPACES), a, t, RingFit::By(&fits))
 }
 
 /// When a swing's clip begins at a creature not lunging back, the attack command shall immediately lunge to the ring
@@ -92,7 +92,7 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
             Case::FacingAway => w.get_mut(a).unwrap().set_facing(-FACING_THE_TARGET),
             Case::Off(degrees) => {
                 let spot = lunge_over(&mut w, a, t, 0.0).unwrap().expect("a lunge");
-                let way = striking_point(&human_spaces(&mut w).game, t, OFF_THE_PLACE) - spot;
+                let way = striking_point(human_spaces(&mut w).game.world, t, OFF_THE_PLACE) - spot;
                 w.get_mut(a).unwrap().creature.root_motion.clear_flags();
                 w.get_mut(a).unwrap().set_facing(way.to_angle() + degrees);
             }
@@ -104,7 +104,7 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
                 w.get_mut(t).unwrap().position.z = HIGH;
                 let at = w.get(a).unwrap().position;
                 let spot = lunge_over(&mut w, a, t, 0.0).unwrap().expect("a lunge");
-                let way = striking_point(&human_spaces(&mut w).game, t, at) - spot;
+                let way = striking_point(human_spaces(&mut w).game.world, t, at) - spot;
                 let steep = Vec3::X.angle_between_unit_degrees(way.normalized());
                 assert!(steep > LUNGE_CONE, "{case}: the way is {steep} degrees off the level");
                 w.get_mut(a).unwrap().creature.root_motion.clear_flags();
@@ -141,7 +141,7 @@ fn a_swing_never_lunges_from_its_ring_place() {
     let under = Vec3::new(spot.x, spot.y, 0.0);
     w.get_mut(a).unwrap().position = under;
     w.get_mut(a).unwrap().creature.root_motion.clear_flags();
-    let way = striking_point(&human_spaces(&mut w).game, t, under) - spot;
+    let way = striking_point(human_spaces(&mut w).game.world, t, under) - spot;
     w.get_mut(a).unwrap().orientation = Vec3::new(way.x, way.y, 0.0).normalized();
     assert!(
         lunge_over(&mut w, a, t, RAISED).unwrap().is_some(),
@@ -156,7 +156,13 @@ fn a_swing_with_no_ring_place_fails_with_minus_five() {
     let (mut w, a, t) = lunger();
     let nowhere = |_: Vec2, _: f32| -> Option<f32> { None };
     assert_eq!(
-        swing_lunge(&mut human_spaces(&mut w).game, a, t, RingFit::By(&nowhere)),
+        swing_lunge(
+            &mut w,
+            Some(&crate::world::game::HUMAN_SPACES),
+            a,
+            t,
+            RingFit::By(&nowhere)
+        ),
         Err(NO_SPACE)
     );
 }
@@ -221,6 +227,6 @@ fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&TURN_ATTACKS);
-        assert_eq!(turn_attack_wanted(&f.game, a, t), side, "{case}");
+        assert_eq!(turn_attack_wanted(f.game.world, f.game.tables, a, t), side, "{case}");
     }
 }

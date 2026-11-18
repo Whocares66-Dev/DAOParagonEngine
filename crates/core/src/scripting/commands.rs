@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::game::Game;
 use crate::scripting::events::{EventData, run_event};
 use crate::scripting::machine::{Host, Machine};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
@@ -37,7 +38,7 @@ pub const NO_PERM_DEATH_CLEAR: i32 = 0;
 /// [`Game`]: crate::game::Game
 pub struct Functions<'a> {
     /// The world, the tables, the scripts and the print log ([`crate::game`]).
-    pub game: crate::game::Game<'a>,
+    pub game: Game<'a>,
     /// The event the script is handling (`GetCurrentEvent`).
     pub event: Option<EventData>,
 }
@@ -107,7 +108,7 @@ impl<'a> Functions<'a> {
     }
 
     /// The script functions over `game`, handling no event yet.
-    pub fn new(game: crate::game::Game<'a>) -> Self {
+    pub fn new(game: Game<'a>) -> Self {
         Self { game, event: None }
     }
 

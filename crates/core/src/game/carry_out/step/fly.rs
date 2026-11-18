@@ -41,7 +41,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
             .unwrap_or(false);
     let mover = mover_of(cx.ctx.data, cx.f.game.world, object);
     // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
-    let personal_space = crate::game::combat::attack::reach::per_space(&cx.f.game, object);
+    let personal_space = crate::game::combat::attack::reach::per_space(cx.f.game.world, cx.f.game.tables, object);
     // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations the
     // creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command location's:
     // the grid of that area.

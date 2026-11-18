@@ -1,7 +1,12 @@
 //! A dead creature's body bag: whether it has loot, and the bag spawned for it.
 
+use crate::game::Game;
+use crate::game::combat::decay;
+use crate::game::effects::shimmer;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
+use crate::world::objects::placeables;
 use crate::world::state::object::ObjectType;
 
 /// The template of the placeable a body bag is (the exe's `gen_ip_bodybag`, which
@@ -46,14 +51,14 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::state::object::Object) -
 
 /// The name LocString slot 0x130 (0x0074CFC0) copies to the bag, the creature's (+0xD4): its text (SetName's) and its strref
 /// (SetLocName's); with neither, its template's name, which the creature's LocString holds from its template.
-fn bag_name(game: &crate::game::Game<'_>, creature: u32) -> (Option<String>, Option<i32>) {
-    let Some(c) = game.world.get(creature) else {
+fn bag_name(world: &World, tables: Option<&dyn Data>, creature: u32) -> (Option<String>, Option<i32>) {
+    let Some(c) = world.get(creature) else {
         return (None, None);
     };
     let text = c.strings.get("name").cloned();
     let strref = c.state.get("name_strref").copied();
     if text.is_none() && strref.is_none() {
-        return (game.tables.and_then(|d| d.creature_name(&c.resref)), None);
+        return (tables.and_then(|d| d.creature_name(&c.resref)), None);
     }
     (text, strref)
 }
@@ -72,14 +77,14 @@ fn bag_name(game: &crate::game::Game<'_>, creature: u32) -> (Option<String>, Opt
 /// into it here (the bag's slot 0x130 only copies the creature's name, lib-agent-2's reading; `bag_name`): the
 /// creature's droppable items, backpack then worn, and its money go into the bag when it is opened or the corpse decays
 /// (0x006B9620; decay.rs). Nothing for a creature in no area. The bag is the script world's: drawing it is the host's.
-pub(crate) fn spawn_body_bag(game: &mut crate::game::Game<'_>, creature: u32, force: bool) {
+pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
-    if crate::game::combat::decay::behaviour(game, creature) == 3 {
+    if decay::behaviour(game.world, game.tables, creature) == 3 {
         super::decay::set_decay_delay(game.world, creature, 1000.0);
     }
-    let name = bag_name(game, creature);
+    let name = bag_name(game.world, game.tables, creature);
     let world = &mut *game.world;
     let Some(o) = world.get(creature) else { return };
     if world.get(o.area).is_none() {
@@ -110,7 +115,7 @@ pub(crate) fn spawn_body_bag(game: &mut crate::game::Game<'_>, creature: u32, fo
     };
     // `CCObject::AddInteractiveEffect` on the creature (0x006A92F2), first: its slot 0x94 decides (a dead, interactive creature
     // with something to loot shows the marker).
-    crate::game::effects::shimmer::add_marker(game, creature);
+    shimmer::add_marker(game, creature);
     let world = &mut *game.world;
     if let Some(o) = world.get_mut(creature) {
         o.state.insert("body_bag", bag as i32);
@@ -123,7 +128,7 @@ pub(crate) fn spawn_body_bag(game: &mut crate::game::Game<'_>, creature: u32, fo
         // the bag's use radius ([`crate::world::doors::cache_body_bag_appearance_type`]).
     }
     // SpawnBodyBag's `CCPlaceable::SetIsBodyBag(1)` (0x006A933C): the bag is not drawn, the corpse is.
-    crate::world::objects::placeables::set_is_body_bag(world, bag, 1);
+    placeables::set_is_body_bag(world, bag, 1);
     // The bag's vtable slot 0x164 with 1 (0x006A9343..0x006A934D): `CCObject::ForScript_SetPlot` (0x00699FD0, CCPlaceable's
     // vftable 0x00B1C084 + 0x164), so the bag is plot (IsPlot; the scripts' plot tests leave it be).
     if let Some(b) = world.get_mut(bag) {
@@ -131,9 +136,9 @@ pub(crate) fn spawn_body_bag(game: &mut crate::game::Game<'_>, creature: u32, fo
     }
     // `CCObject::SetObjectInteractive(1)` on the bag (0x0069BA70, CALL at 0x006A9353): the byte, then its marker by its slot
     // 0x94 (an empty bag shows none).
-    crate::game::effects::shimmer::set_object_interactive(game, bag, true);
+    shimmer::set_object_interactive(game, bag, true);
     // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
     // it after the corpse has decayed.
     let (text, strref) = name;
-    crate::world::objects::placeables::for_script_set_loc_name(game.world, bag, text, strref);
+    placeables::for_script_set_loc_name(game.world, bag, text, strref);
 }

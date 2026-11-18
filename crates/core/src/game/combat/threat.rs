@@ -25,6 +25,9 @@
 //! match: the scripts never list one enemy twice, but where a table does, the later entry is the one changed, read and
 //! cleared.
 
+use crate::ai::ai_slice;
+use crate::game::Game;
+use crate::scripting::delivery::through_functions;
 use crate::world::properties::TOTAL;
 use crate::world::state::object::ObjectType;
 
@@ -182,8 +185,8 @@ fn floor_at_zero(v: f32) -> f32 {
 /// A creature's threat table at its update (`CCCreature::UpdateThreatTable` 0x006AB620, called at 0x006BE7EE in the
 /// update's statue block, which the creature's turn decides): only while its combat state is not 0, dead or alive (the one
 /// test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
-pub fn threat_update(game: &mut crate::game::Game<'_>, id: u32, ms: f32) {
-    crate::scripting::delivery::through_functions(game, |f| f.read_property_tables());
+pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
+    through_functions(game, |f| f.read_property_tables());
     let world = &mut *game.world;
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get(id) else { return };
@@ -191,7 +194,7 @@ pub fn threat_update(game: &mut crate::game::Game<'_>, id: u32, ms: f32) {
         return;
     }
     // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
-    let by = crate::ai::ai_slice::secs_of_ms(ms) * o.properties.value(THREAT_DECREASE_RATE, TOTAL);
+    let by = ai_slice::secs_of_ms(ms) * o.properties.value(THREAT_DECREASE_RATE, TOTAL);
     let at = o.position;
     // Only a creature (`GetCreatureById` at 0x00741B7E) is hated for being close; anything else, and an id no object has,
     // gets 0.

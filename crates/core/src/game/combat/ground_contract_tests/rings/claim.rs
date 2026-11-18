@@ -525,10 +525,23 @@ fn a_point_is_fitted_with_the_attackers_own_personal_space() {
             asked.borrow_mut().push(r);
             Some(0.0)
         };
-        let mut f = with_book(&mut world);
-        let claimed = crate::game::combat::melee_ring::melee_ring_spot(&mut f.game, attacker, target, true, &fits);
+        let f = with_book(&mut world);
+        let claimed = crate::game::combat::melee_ring::melee_ring_spot(
+            f.game.world,
+            f.game.tables,
+            attacker,
+            target,
+            true,
+            &fits,
+        );
         assert!(claimed.is_some(), "{case}");
-        let _ = crate::game::combat::attack::swing::swing_lunge(&mut f.game, attacker, target, RingFit::By(&fits));
+        let _ = crate::game::combat::attack::swing::swing_lunge(
+            f.game.world,
+            f.game.tables,
+            attacker,
+            target,
+            RingFit::By(&fits),
+        );
         let asked = asked.borrow().clone();
         assert!(
             !asked.is_empty() && asked.iter().all(|r| *r == space),
@@ -607,7 +620,7 @@ fn the_approach_claims_on_the_walk_grid_with_its_own_stamp_lifted() {
                 std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
             );
         }
-        let got = melee_place(&mut with_book(&mut world).game, a, target);
+        let got = melee_place(&mut world, Some(&Book), a, target);
         let given = got.map_or(Given::Nothing, |p| Given::Place(place_of(p, c.xy())));
         match want {
             Given::NotPlace(p) => assert!(given != Given::Place(p) && given != Given::Nothing, "{case}: {given:?}"),

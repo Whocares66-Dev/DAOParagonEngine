@@ -804,7 +804,15 @@ fn a_dwarfs_offset_is_the_victims_rows() {
         w.sync_align_mut(a).set_dwarf_offset(HELD);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&DWARF);
-        deathblow_bind(&mut f.game, a, t, 0, Some(attacker_row), Some(DWARF_APPEARANCE + 1));
+        deathblow_bind(
+            f.game.world,
+            f.game.tables,
+            a,
+            t,
+            0,
+            Some(attacker_row),
+            Some(DWARF_APPEARANCE + 1),
+        );
         assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
         assert_eq!(
             w.sync_align(a).unwrap().record().unwrap().dwarf_offset,
@@ -854,7 +862,7 @@ fn a_deathblows_cast_is_placed_against_its_bound_victim() {
         let t = w.add(ObjectType::Creature, "target", "target", 0, at);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&Unsafe);
-        let placed = deathblow_bind(&mut f.game, a, t, 0, None, None).expect("a placement");
+        let placed = deathblow_bind(f.game.world, f.game.tables, a, t, 0, None, None).expect("a placement");
         assert_eq!(w.sync_align(a).unwrap().bound, Some(t), "{case}");
         assert_ne!(
             w.sync_align(a).unwrap().bound,
@@ -911,7 +919,7 @@ fn a_humanoid_is_a_creature_whose_combat_tree_names_combat_humanoid() {
         w.get_mut(c).unwrap().appearance = appearance;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = data;
-        assert_eq!(combat_humanoid(&f.game, c), humanoid, "{case}");
+        assert_eq!(combat_humanoid(f.game.world, f.game.tables, c), humanoid, "{case}");
     }
 }
 

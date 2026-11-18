@@ -149,7 +149,7 @@ fn a_swing_under_way_tests_only_its_attacker() {
     let ask = |w: &mut World, c: u32| {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(&disabled);
-        swing_run_failure(&f.game, c)
+        swing_run_failure(f.game.world, f.game.tables, c)
     };
     // (case, the attacker, the answer)
     let cases = [

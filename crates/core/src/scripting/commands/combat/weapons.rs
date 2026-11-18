@@ -21,7 +21,7 @@ impl Functions<'_> {
         // DEPRECATED_GetCreatureStrengthModifier (0x0066A490, spells_combat.md): computes
         // nothing; 0 for a creature (which has its stats), -1 for anything else.
         let o = m.pop_object()?;
-        m.push(Value::Int(if crate::game::combat::is_creature(&self.game, o) {
+        m.push(Value::Int(if crate::game::combat::is_creature(self.game.world, o) {
             0
         } else {
             -1
@@ -44,8 +44,8 @@ impl Functions<'_> {
             None
         };
         let main_hand = m.pop_int()? == 1;
-        let valid = crate::game::combat::is_creature(&self.game, o)
-            && target.is_none_or(|t| crate::game::combat::is_creature(&self.game, t));
+        let valid = crate::game::combat::is_creature(self.game.world, o)
+            && target.is_none_or(|t| crate::game::combat::is_creature(self.game.world, t));
         m.push(match (command, valid) {
             (699, false) => Value::Int(-1),
             (_, false) => Value::Float(WEAPON_DEFAULT),
@@ -75,7 +75,7 @@ impl Functions<'_> {
         // count is switched to, -1 the next after the active one, any other number nothing. Nothing is pushed.
         let o = m.pop_object()?;
         let set = m.pop_int()?;
-        if crate::game::combat::is_creature(&self.game, o) {
+        if crate::game::combat::is_creature(self.game.world, o) {
             crate::game::items::switch_weapon_set(self, o, set);
         }
         Ok(())

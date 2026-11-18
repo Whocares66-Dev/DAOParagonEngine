@@ -92,7 +92,7 @@ pub trait CarrierHost {
 }
 
 /// One run of a carrier's turn to face along `way` (sub-action 39 to an object, 40 to a point:
-/// `CSSubActionHandler::TurnToward` 0x007A51F0, whose answer is [`turn_toward_run`]'s), `turning` the sub-action's flag 0,
+/// `CSSubActionHandler::TurnToward` 0x007A51F0, whose answer is [`turn_toward_run`](crate::game::combat::attack::turn_toward::turn_toward_run)'s), `turning` the sub-action's flag 0,
 /// set once a run has found the angle over a degree. A way of no length is done before anything else (0x007A522A). The
 /// angle is measured from the host's orientation vector by `Vector3::ToAngle` (0x007A5288). Within a degree on the first
 /// run it is done with nothing asked of the controller (0x007A52D3); over a degree with the effects' bit 2 it fails
@@ -113,7 +113,8 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
         return TurnRun::Done;
     }
     let run = crate::game::combat::attack::turn_toward::turn_toward_run(
-        &mut f.game,
+        f.game.world,
+        f.game.tables,
         object,
         way,
         host.orientation().to_angle(),

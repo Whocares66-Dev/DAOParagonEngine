@@ -13,6 +13,7 @@
 //!   is ported, for none of the per-node weights, speeds and seeks is Paragon's (Bevy's graph holds them; #385).
 
 use crate::TABLE_APPEARANCE;
+use crate::world::World;
 use crate::world::game::Data;
 
 /// What `ApplyAnimationTree` (`CCCreature`, 0x006B5B30) does with a tree name and its kind (`ApplyAnimationTree`'s fields: kind 0 adds the
@@ -37,7 +38,7 @@ pub fn apply_animation_tree_restarts_look_at(name: &str) -> bool {
     !name.is_empty()
 }
 
-impl crate::world::World {
+impl World {
     /// `CCCreature::ApplyAnimationTree` (0x006B5B30) asked of `creature`: the order handed to the host (its
     /// `CreatureData::tree_orders`), and with `temporary` (its fourth argument) a name added by kind 0 or 1 is kept in the
     /// creature's temporary list (`FUN_0054b380` at the end of that branch), which
@@ -573,7 +574,7 @@ pub fn built_trees(
 }
 
 /// The creature's main hand item (slot 0 of its active set) as bitm_base names its wield trees; none for an empty hand.
-fn main_hand_wield(world: &crate::world::World, data: &dyn Data, creature: u32) -> Option<WieldModel> {
+fn main_hand_wield(world: &World, data: &dyn Data, creature: u32) -> Option<WieldModel> {
     let item = *world.get(creature)?.equipped.get(&0)?;
     let base = world.get(item)?.item.as_ref()?.base_item;
     Some(WieldModel::of(data, base))
@@ -581,7 +582,7 @@ fn main_hand_wield(world: &crate::world::World, data: &dyn Data, creature: u32) 
 
 /// The wield trees `UpdateWeaponTrees` (0x006A56B0) moves for a creature now: its weapon set record's (`CCCombatData` +0x1C), and
 /// its main hand item's where the record has none ([`WieldTrees::of`]).
-pub fn wield_trees_of(world: &crate::world::World, data: &dyn Data, creature: u32) -> WieldTrees {
+pub fn wield_trees_of(world: &World, data: &dyn Data, creature: u32) -> WieldTrees {
     let record = world
         .get(creature)
         .map(|o| o.creature.combat.weapon_set())
@@ -592,7 +593,7 @@ pub fn wield_trees_of(world: &crate::world::World, data: &dyn Data, creature: u3
 /// The trees `BuildModel` (0x006BDC70) gives a creature's animation set ([`built_trees`]) from what the world holds: its
 /// appearance, gender, combat state, modes, weapon set record and main hand item.
 pub fn built_trees_of(
-    world: &crate::world::World,
+    world: &World,
     data: &dyn Data,
     creature: u32,
     has_resource: &dyn Fn(&str) -> bool,
@@ -613,7 +614,7 @@ pub fn built_trees_of(
 
 /// The BlendTree of each of the creature's active modal abilities (`CCCreatureStats` +0xF8, the list `SetCombatTrees` walks at
 /// 0x006A823C: abi_base's `BlendTree`), in the list's order; an empty name is kept out.
-pub fn mode_trees(world: &crate::world::World, data: &dyn Data, creature: u32) -> Vec<String> {
+pub fn mode_trees(world: &World, data: &dyn Data, creature: u32) -> Vec<String> {
     world
         .get(creature)
         .map(|o| {

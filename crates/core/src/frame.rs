@@ -460,7 +460,8 @@ fn statue_block_with(
     crate::game::combat::combat_data::clear_creatures_target_if_gone(f.game.world, id);
     crate::world::properties::regeneration::regenerate_one(f, id, crate::ai::ai_slice::secs_of_ms(ms));
     crate::game::combat::melee_ring::refresh_melee_ring(
-        &mut f.game,
+        f.game.world,
+        f.game.tables,
         id,
         crate::game::combat::melee_ring::Walls::WalkGrid,
     );

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::{Error, Machine, Script};
 use crate::world::World;
+use crate::world::game::Data;
 
 /// script.ldf's `EVENT_TYPE_SPAWN`.
 pub(crate) const SPAWN: i32 = 3;
@@ -145,7 +146,7 @@ pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
 /// object's (+0x26C). Empty for none.
 pub(crate) fn event_script(
     world: &World,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     object: u32,
     kind: i32,
     own: Option<&str>,
@@ -170,11 +171,7 @@ pub(crate) fn event_script(
 /// script command reads the event the engine parks with the listener), through the listener's own
 /// gate and script; none is told when the target has switched 21 off, and a listener gone is
 /// skipped.
-pub fn dispatch(
-    world: &mut World,
-    scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
-) -> Dispatched {
+pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
     dispatch_within(world, scripts, data, None)
 }
 
@@ -203,11 +200,7 @@ const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 /// clocks are stopped or the mode does not run the world, and such a frame delivers nothing from the queue. A delivery
 /// at once (`AIMaster::DeliverNow` 0x0064AD80) is not part of the drain and never on the queue ([`World::deliver_now`]);
 /// what the deliveries at once since the last call ran and printed is handed back with this call's own.
-pub fn dispatch_budgeted(
-    world: &mut World,
-    scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
-) -> Dispatched {
+pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
     let mode = world.game_mode_controller.mode();
     let stopped = world.interface.animation_pause.clocks_are_stopped();
     let area_steps = world.loading_routine() == Some(crate::game_modes::game_mode_loading::LoadRoutine::AreaLoadSteps);
@@ -259,7 +252,7 @@ pub fn frame_drains(mode: crate::gui::GameMode, stopped: bool, held: bool, area_
 fn dispatch_within(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     budget: Option<(i64, i64)>,
 ) -> Dispatched {
     let mut done = Dispatched::default();
@@ -367,11 +360,7 @@ pub(crate) fn end_finished_commands(world: &mut World) {
 /// memory, so the EXIT is delivered here, before that, in both cases. The camp's script (`cam000ar_all_camps`) clears
 /// `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER set; the party's other creatures are told of nothing. Read
 /// 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world map, forest).
-pub fn controlled_exits_area(
-    world: &mut World,
-    scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
-) -> Dispatched {
+pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
     let cleared = party_leaves_area(world);
     if !queue_controlled_exit(world) && !cleared {
         return Dispatched::default();
@@ -417,7 +406,7 @@ fn queue_controlled_exit(world: &mut World) -> bool {
 pub(crate) fn run_event_now(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     done: &mut Dispatched,
     target: u32,
     event: EventData,
@@ -442,7 +431,7 @@ pub(crate) fn run_event_now(
 pub(crate) fn deliver(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     done: &mut Dispatched,
     target: u32,
     queued: Queued,
@@ -512,7 +501,7 @@ pub(crate) fn deliver(
 pub(crate) fn event_handler_runs_named_script(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     done: &mut Dispatched,
     object: u32,
     event: EventData,
@@ -534,7 +523,7 @@ pub(crate) fn event_handler_runs_named_script(
 fn tell_listeners(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     done: &mut Dispatched,
     target: u32,
     kind: i32,
@@ -583,7 +572,7 @@ pub(crate) fn next_listener(world: &World, object: u32, kind: i32, next: &mut us
 fn run_logged(
     world: &mut World,
     scripts: &mut dyn Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     done: &mut Dispatched,
     name: &str,
     runner: u32,

@@ -171,7 +171,8 @@ impl Functions<'_> {
         // `pop_object`/`pop_int`, and `push_vector` cannot fail.
         let o = m.pop_object()?;
         let ring = m.pop_int()?;
-        let v = crate::game::combat::melee_ring::ring_centre(&mut self.game, o, ring).unwrap_or(Vec3::ZERO);
+        let v = crate::game::combat::melee_ring::ring_centre(self.game.world, self.game.tables, o, ring)
+            .unwrap_or(Vec3::ZERO);
         m.push_vector(v);
         Ok(())
     }

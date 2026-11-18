@@ -9,6 +9,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// commands.gda's number among the m2da tables.
@@ -45,7 +46,7 @@ pub(crate) fn queue_index(index: i32) -> usize {
 
 /// commands.gda's `RespectHoldPosition` (column hash 0x60BA01ED, u8): `Command::RespectsHoldPosition` (0x007420F0) is
 /// `CRules::GetBool(0x5E, type, 0x60BA01ED)`, false with no row.
-fn respects_hold_position(data: Option<&dyn crate::world::game::Data>, kind: i32) -> bool {
+fn respects_hold_position(data: Option<&dyn Data>, kind: i32) -> bool {
     data.and_then(|d| d.m2da_int(TABLE_COMMANDS, "RespectHoldPosition", kind, ""))
         .is_some_and(|v| v != 0)
 }
@@ -55,7 +56,7 @@ fn respects_hold_position(data: Option<&dyn crate::world::game::Data>, kind: i32
 /// 0x007A2B2A) whose HoldPositions is set (+0xA4), whose current command is not the player's (+0x10 clear) and whose type
 /// respects hold position (commands.gda). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
-pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32) -> bool {
+pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn Data>, object: u32) -> bool {
     if crate::game::effects::queries::effects_flags(world, data, object)
         & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED
         != 0
@@ -74,7 +75,7 @@ pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::wor
 /// `CSSubActionHandler::FilterMoveResult` (0x007A3190), at the move update's every answer (0x007A9190, 0x007A96B5,
 /// 0x007A9894): 0 (going on) and 2 become -8 (`COMMAND_FAILED_DISABLED`) where the creature is blocked by hold position;
 /// the others (1 done, the failures) stand.
-pub fn filter_move_result(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32, result: i32) -> i32 {
+pub fn filter_move_result(world: &World, data: Option<&dyn Data>, object: u32, result: i32) -> i32 {
     if matches!(result, 0 | 2) && move_blocked_by_hold_position(world, data, object) {
         crate::game::combat::ability::DISABLED
     } else {
@@ -133,7 +134,7 @@ impl World {
     /// COMMAND_SUCCESSFUL at the next step, and None is answered; an attack or a use of an ability by a creature is
     /// answered, its steps added by its start in the creature's step ([`crate::game::carry_out::step_commands`]), which
     /// reads the scripts' functions and the body.
-    pub fn start_next(&mut self, object: u32, data: Option<&dyn crate::world::game::Data>) -> Option<&CommandData> {
+    pub fn start_next(&mut self, object: u32, data: Option<&dyn Data>) -> Option<&CommandData> {
         if self.finished(object) {
             return None;
         }

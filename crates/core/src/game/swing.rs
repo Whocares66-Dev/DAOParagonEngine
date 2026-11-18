@@ -6,6 +6,7 @@
 use crate::game::carrier::Blend;
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::game::Data;
 
 pub mod carry_out;
 
@@ -89,7 +90,7 @@ impl CombatAnimTable {
     /// The table as `Load` reads it: the row numbers from 1 up to the table's row count (the first, 0, is "Invalid"), each a
     /// row ID, a row used only if its key columns read (`read_row_columns`), the animation being the AttackerAnimation of
     /// the row (read at the pick, 0x007A8A47).
-    pub fn load(data: &dyn crate::world::game::Data) -> Self {
+    pub fn load(data: &dyn Data) -> Self {
         let count = data.m2da_rows(SWING_TABLE, "").unwrap_or(0);
         let rows = (1..count)
             .filter_map(|row| {
@@ -119,18 +120,14 @@ impl CombatAnimTable {
     /// Left: the exe clears the value's slot before each call of the getter (0x00A3AF25) and appends the slot whatever the
     /// getter answers, so a column whose getter answers false adds a 0 while the function answers false; `Load` drops the
     /// row on that answer (0x00A3B3B7) before any value is used, so here there are no values at all.
-    pub fn read_row_columns<const N: usize>(
-        data: &dyn crate::world::game::Data,
-        row: i32,
-        columns: [&str; N],
-    ) -> Option<[u32; N]> {
+    pub fn read_row_columns<const N: usize>(data: &dyn Data, row: i32, columns: [&str; N]) -> Option<[u32; N]> {
         Self::read_table_row_columns(data, SWING_TABLE, row, columns)
     }
 
     /// [`Self::read_row_columns`] of any `table` `Load` (0x00A3B240) is handed: the swings' (104) or the deathblows' (102,
     /// `CSCommandHandler::Initialize` 0x00747480).
     pub fn read_table_row_columns<const N: usize>(
-        data: &dyn crate::world::game::Data,
+        data: &dyn Data,
         table: i32,
         row: i32,
         columns: [&str; N],
@@ -241,8 +238,8 @@ pub fn attack_start(f: &crate::scripting::commands::Functions<'_>, attacker: u32
     f.game.world.get(target)?;
     let ranged = f.ranged_attack_range(attacker);
     let spaces = match ranged {
-        Some(_) => crate::game::combat::attack::reach::ranged_spaces(&f.game, attacker, target),
-        None => crate::game::combat::attack::reach::per_space(&f.game, attacker),
+        Some(_) => crate::game::combat::attack::reach::ranged_spaces(f.game.world, f.game.tables, attacker, target),
+        None => crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, attacker),
     };
     Some(AttackOrder { target, ranged, spaces })
 }

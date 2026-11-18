@@ -22,6 +22,7 @@ use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::world::World;
+use crate::world::game::Data;
 
 /// A script's request for a target (`BeginScriptTargeting`), kept while the player aims.
 #[derive(Clone, Debug, PartialEq)]
@@ -144,7 +145,7 @@ pub const TARGET_PARTY_HOSTILE: i32 = 0x80;
 /// (+0x4E8, [`crate::gui::explore_actions::is_hostile`], read at 0x0070D5B9 as stored, not the groups' hostility now) is clear the friendly
 /// bit; a hostile member of the party (`CCParty::IsInParty` 0x00631830) 0x80; any other hostile the hostile bit. A
 /// placeable needs the placeable bit and an area of effect (type 0xC, 0x0070D63C) the 0x10 bit; anything else is taken.
-pub fn valid_target(w: &crate::world::World, id: u32, target_type: i32) -> bool {
+pub fn valid_target(w: &World, id: u32, target_type: i32) -> bool {
     let Some(o) = w.get(id) else { return false };
     let bit = |b: i32| target_type & b != 0;
     match o.kind {
@@ -173,13 +174,7 @@ pub fn valid_target(w: &crate::world::World, id: u32, target_type: i32) -> bool 
 /// else the aim begins (0x00711D60), and AutoTarget is not asked; with none, no AutoTarget begins the aim (0x00711D97); a
 /// caster that is no creature does nothing (0x00711DAA); else the caster's attack target (`AttackTarget` 0x0070B980: none for
 /// a dead caster) is used on if `ValidTarget` takes it, else the aim begins (0x00711DC6, 0x00711DD7).
-pub fn order_off_caster(
-    w: &crate::world::World,
-    caster: u32,
-    selected: Option<u32>,
-    auto_target: bool,
-    target_type: i32,
-) -> Order {
+pub fn order_off_caster(w: &World, caster: u32, selected: Option<u32>, auto_target: bool, target_type: i32) -> Order {
     let valid = |id: u32| w.get(id).is_some() && valid_target(w, id, target_type);
     if let Some(selected) = selected.filter(|id| w.get(*id).is_some()) {
         if valid(selected) {
@@ -662,7 +657,7 @@ pub fn mark_aimed_area(
     good: bool,
     area: &AimedArea,
     query: Option<crate::world::rooms::RoomMask>,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
 ) -> Vec<u32> {
     if !good || area.shape == AimShape::Creature {
         return Vec::new();

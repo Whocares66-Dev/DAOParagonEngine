@@ -2,7 +2,10 @@
 //! stamina and its other properties, its threat table, what it perceives, its tactics, its weapons and its body. The fight itself is played by the host (attack.rs, ability.rs,
 //! melee_ring.rs, aoe.rs, decay.rs and body_bag.rs are its rules); the functions here answer from that state.
 
+use crate::game::Game;
 use crate::math::{Quat, Vec3};
+use crate::scripting::delivery::through_functions;
+use crate::world::game::Data;
 pub mod ability;
 pub mod aoe;
 pub mod attack;
@@ -32,6 +35,8 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
+use crate::game::abilities::gate;
+use crate::gui::chains;
 #[cfg(test)]
 pub(crate) use crate::world::properties::BASE;
 pub(crate) use crate::world::properties::{CURRENT, TOTAL};
@@ -313,21 +318,21 @@ pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
     }
 }
 
-pub(crate) fn creature_data<'g>(game: &'g crate::game::Game<'_>, o: u32) -> Option<&'g CreatureData> {
-    game.world.get(o).map(|o| &o.creature)
+pub(crate) fn creature_data(world: &World, o: u32) -> Option<&CreatureData> {
+    world.get(o).map(|o| &o.creature)
 }
 
 /// A creature's own data; none for any other object (the exe's handlers find the creature
 /// with `GetCreatureById`, null for anything else).
-pub(crate) fn creature_only_mut<'g>(game: &'g mut crate::game::Game<'_>, o: u32) -> Option<&'g mut CreatureData> {
-    game.world
+pub(crate) fn creature_only_mut(world: &mut World, o: u32) -> Option<&mut CreatureData> {
+    world
         .get_mut(o)
         .filter(|o| o.kind == ObjectType::Creature)
         .map(|o| &mut o.creature)
 }
 
-pub(crate) fn is_creature(game: &crate::game::Game<'_>, o: u32) -> bool {
-    game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
+pub(crate) fn is_creature(world: &World, o: u32) -> bool {
+    world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
 }
 
 /// `CCCreatureStats::CountAbilities` (0x0071A2F0): how many abilities a creature holds in the type vector
@@ -340,12 +345,12 @@ pub(crate) fn is_creature(game: &crate::game::Game<'_>, o: u32) -> bool {
 /// Not ported: the read of the shared default element (`ECDynArray<unsigned_int>::s_default` 0x00C313C0, at
 /// 0x0071A369 and 0x0071A411) for an index outside the vector. The walk's bound is the vector's own size
 /// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
-pub(crate) fn count_abilities(game: &crate::game::Game<'_>, o: u32, kind: i32, gui: i32) -> i32 {
+pub(crate) fn count_abilities(world: &World, tables: Option<&dyn Data>, o: u32, kind: i32, gui: i32) -> i32 {
     use crate::game::abilities::held::AbilityType;
-    let Some(c) = game.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
+    let Some(c) = world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
         return 0;
     };
-    let data = game.tables;
+    let data = tables;
     let held: Vec<i32> = match AbilityType::of_number(kind) {
         None => c.abilities.iter().copied().collect(),
         Some(kind) => c.abilities.of_type(kind).to_vec(),
@@ -373,14 +378,12 @@ pub(crate) fn count_abilities(game: &crate::game::Game<'_>, o: u32, kind: i32, g
 /// not asked. The exe's 0 for a creature with no stats+0x1B4 (the creature's ability interface, made lazily by `CCCreatureStats::EnsureCreatureAbilities` 0x0071CCD0 and tested by
 /// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record. With no tables
 /// at hand there is no row, so FALSE.
-pub(crate) fn ability_available(game: &mut crate::game::Game<'_>, o: u32, ability: i32) -> bool {
+pub(crate) fn ability_available(game: &mut Game<'_>, o: u32, ability: i32) -> bool {
     let Some(d) = game.tables else { return false };
-    let level = crate::scripting::delivery::through_functions(game, |f| f.property(o, 15, TOTAL)).unwrap_or(0.0);
+    let level = through_functions(game, |f| f.property(o, 15, TOTAL)).unwrap_or(0.0);
     let mut bases = std::collections::HashMap::new();
     if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
-        let base = crate::scripting::delivery::through_functions(game, |f| {
-            f.property(o, attribute, crate::world::properties::BASE)
-        });
+        let base = through_functions(game, |f| f.property(o, attribute, crate::world::properties::BASE));
         bases.insert(attribute, base.unwrap_or(0.0));
     }
     let world = &*game.world;
@@ -399,20 +402,20 @@ pub(crate) fn ability_available(game: &mut crate::game::Game<'_>, o: u32, abilit
 /// finds no number: the creature then stays 0xFFFFFFFF (0x00715EB1..0x00715EB9), which is no object, and the ability its
 /// 0 (0x00715ECB). The creature is any creature of the world, in the party or not (`CClientExoApp::GetCreatureById`
 /// 0x005D58C0 at 0x00715EDF: the object of that id whose type is creature); none, no answer (0x00715EE6). Its stats
-/// (+0x7C4) are asked `CCCreatureStats::IsAbilityAvailable` 0x0071BEF0 directly (0x00715F02, [`Self::ability_available`]).
-pub fn has_ability_pre_requisites(game: &mut crate::game::Game<'_>, args: &str) -> Option<bool> {
+/// (+0x7C4) are asked `CCCreatureStats::IsAbilityAvailable` 0x0071BEF0 directly (0x00715F02, [`ability_available`](crate::game::combat::ability_available)).
+pub fn has_ability_pre_requisites(game: &mut Game<'_>, args: &str) -> Option<bool> {
     let mut rest = args;
     let creature = read_unsigned(&mut rest)?;
     let ability = read_unsigned(&mut rest).unwrap_or(0);
-    is_creature(game, creature).then(|| ability_available(game, creature, ability as i32))
+    is_creature(game.world, creature).then(|| ability_available(game, creature, ability as i32))
 }
 
 /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
 /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`](crate::game::abilities::gate::use_conditions)
 /// passed.
-pub(crate) fn conditions_met(game: &mut crate::game::Game<'_>, o: u32, ability: i32, asked: i32) -> bool {
-    crate::scripting::delivery::through_functions(game, |f| f.read_property_tables());
-    crate::game::abilities::gate::use_conditions(game.world, game.tables, o, ability, asked).0
+pub(crate) fn conditions_met(game: &mut Game<'_>, o: u32, ability: i32, asked: i32) -> bool {
+    through_functions(game, |f| f.read_property_tables());
+    gate::use_conditions(game.world, game.tables, o, ability, asked).0
 }
 
 /// The next unsigned int a wide string stream reads, `basic_istream<wchar_t>::operator>>(unsigned int&)` 0x00454190 as the
@@ -455,12 +458,12 @@ pub fn read_int(rest: &mut &str) -> Option<i32> {
     Some(value)
 }
 
-/// `IsAbilityAvailable`'s tests (0x0071BEF0, [`Functions::ability_available`]) over a creature's level, what it has and its
+/// `IsAbilityAvailable`'s tests (0x0071BEF0, [`ability_available`](crate::game::combat::ability_available)) over a creature's level, what it has and its
 /// attributes' bases. No GUI record (`GuiAbilityRecords::Find` 0x0062C730 null, `JZ` at 0x0071BF09,
 /// [`gui_ability_record_exists`]: no abi_base row, or its GUIType without a guitypes row) is FALSE. The type is
 /// `ScriptBackend::GetAbilityType(ability, 0)` (0x00719990 at 0x0071BFB1): the row's AbilityType, 0 when it reads none.
 pub fn ability_open(
-    d: &dyn crate::world::game::Data,
+    d: &dyn Data,
     level: f32,
     has: impl Fn(i32) -> bool,
     base: impl Fn(i32) -> f32,
@@ -500,7 +503,7 @@ pub fn ability_open(
 /// records run out (a prerequisite with no record is answered itself). The steps are counted down by one a prerequisite
 /// (`SUB EBX, 1` at 0x0062CD4F) and only tested for 0 (0x0062CD38). The one caller passes 20 (`PUSH 0x14` in 0x00715F70), so
 /// a count below 0, which the exe would wrap, does not come and is not ported.
-pub fn prereq_root(d: &dyn crate::world::game::Data, mut ability: u32, mut steps: i32) -> u32 {
+pub fn prereq_root(d: &dyn Data, mut ability: u32, mut steps: i32) -> u32 {
     while steps != 0 && gui_ability_record_exists(d, ability as i32) {
         let parent = d.m2da_int(1, "PrereqAbility", ability as i32, "").unwrap_or(0);
         if parent == 0 {
@@ -517,7 +520,7 @@ pub fn prereq_root(d: &dyn crate::world::game::Data, mut ability: u32, mut steps
 /// 0x9c01305e)`). A row of a table has a cell in each of its columns, so `Find`'s other reads of the row (AbilityType first,
 /// 0x0062C84B) read whenever its GUIType does: the row and its GUIType's guitypes row decide it, and a row short of a column
 /// is not ported.
-pub fn gui_ability_record_exists(d: &dyn crate::world::game::Data, ability: i32) -> bool {
+pub fn gui_ability_record_exists(d: &dyn Data, ability: i32) -> bool {
     d.m2da_int(1, "GUIType", ability, "")
         .is_some_and(|gui| d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").is_some())
 }
@@ -527,7 +530,7 @@ pub fn gui_ability_record_exists(d: &dyn crate::world::game::Data, ability: i32)
 /// (`ADD EAX, -0x1; CMP EAX, 0x3; JBE` at 0x0062CC25..0x0062CC2B, the second store at 0x0062CC35). None where `Find` finds
 /// no record ([`gui_ability_record_exists`]). What reads the record's UseType reads this one: `GetAbilityAttributes`
 /// (0x00714570, the record's +0x78) and the quickbar's `AbilityTemplate.UseType`.
-pub fn gui_ability_record_use_type(d: &dyn crate::world::game::Data, ability: i32) -> Option<i32> {
+pub fn gui_ability_record_use_type(d: &dyn Data, ability: i32) -> Option<i32> {
     if !gui_ability_record_exists(d, ability) {
         return None;
     }
@@ -567,8 +570,8 @@ const GUI_TYPE_HIDDEN: i32 = 12;
 /// stored at 0x0075AF9B): one not in a tree ([`crate::interface::chains::build`](crate::gui::chains::build)), or whose line of prerequisites leaves
 /// its type's tree (a PrereqAbility not in it, or of another AbilityType) or comes back on itself before reaching a
 /// PrereqAbility of 0.
-fn ability_depth(d: &dyn crate::world::game::Data, ability: i32) -> i32 {
-    let trees = crate::gui::chains::build(d);
+fn ability_depth(d: &dyn Data, ability: i32) -> i32 {
+    let trees = chains::build(d);
     let Some(tree) = trees.iter().find(|t| t.contains(&ability)) else {
         return 0;
     };

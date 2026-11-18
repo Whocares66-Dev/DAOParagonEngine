@@ -85,7 +85,7 @@ impl Functions<'_> {
         // per-member data (stats+0x1B4, made by 0x0071CCD0 as it joins the pool; the getter 0x0069FE20).
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
-        let yes = crate::game::combat::is_creature(&self.game, o)
+        let yes = crate::game::combat::is_creature(self.game.world, o)
             && crate::gui::quickbar::has_party_data(self.game.world, o)
             && crate::game::combat::ability_available(&mut self.game, o, ability);
         m.push(Value::Int(yes.into()));
@@ -99,7 +99,11 @@ impl Functions<'_> {
         // Anything not a creature, 0.
         let (o, kind, gui) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(crate::game::combat::count_abilities(
-            &self.game, o, kind, gui,
+            self.game.world,
+            self.game.tables,
+            o,
+            kind,
+            gui,
         )));
         Ok(())
     }
@@ -111,8 +115,8 @@ impl Functions<'_> {
         // is looked up with `GetAreaOfEffectObjectById` (0x005D5B90, called at 0x00673568): an id that names no
         // area of effect, a trigger or one gone, is skipped (0x0067356F).
         let o = m.pop_object()?;
-        let abilities: Vec<Value> = crate::game::combat::creature_data(&self.game, o)
-            .filter(|_| crate::game::combat::is_creature(&self.game, o))
+        let abilities: Vec<Value> = crate::game::combat::creature_data(self.game.world, o)
+            .filter(|_| crate::game::combat::is_creature(self.game.world, o))
             .map(|c| c.regions.clone())
             .unwrap_or_default()
             .into_iter()
@@ -156,7 +160,7 @@ impl Functions<'_> {
         // (`CONJURING`) as its cast enters and leaves the conjure phase; rules_core's damage test of a caster asks it.
         let o = m.pop_object()?;
         // `GetCreatureById` (0x005D58C0, called at 0x00659CEA): anything not a creature answers 0, unasked.
-        let yes = crate::game::combat::is_creature(&self.game, o)
+        let yes = crate::game::combat::is_creature(self.game.world, o)
             && self
                 .game
                 .world
@@ -172,7 +176,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let conditions = m.pop_int()?;
-        let yes = crate::game::combat::is_creature(&self.game, o)
+        let yes = crate::game::combat::is_creature(self.game.world, o)
             && crate::game::combat::conditions_met(&mut self.game, o, ability, conditions);
         m.push(Value::Int(yes.into()));
         Ok(())

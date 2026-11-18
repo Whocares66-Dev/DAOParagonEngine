@@ -1,6 +1,10 @@
 //! `Combat::LineOfSight` and `CCArea::LineOfSight`: the attack's sight ray and what blocks it.
 
+use crate::game::Game;
 use crate::math::Vec3;
+use crate::scripting::delivery::through_functions;
+use crate::world::World;
+use crate::world::doors;
 
 /// A creature's head height where it has no model or no `head` node (0x00B0F44C).
 pub const DEFAULT_HEAD: f32 = 1.75;
@@ -129,17 +133,17 @@ pub fn placeable_strike_point(o: &crate::world::state::object::Object) -> Vec3 {
         .iter()
         .find(|(hook, _)| *hook == 1)
         .map(|&(_, Vec3 { x, y, z })| [x, y, z, 1.0]);
-    crate::world::doors::aim_point(o.position, node)
+    doors::aim_point(o.position, node)
 }
 
 /// `CCCombatData::RangedSightOffset` (0x007C3680) of a creature: 0.35 m for a main hand of bitm `Type` 6 (a bow or crossbow),
 /// 0.5 m for 5 (a staff), else 0, and 0 unless its weapons are drawn (the gate 0x007C34C0, `weapons_drawn`).
-pub fn ranged_sight_offset(game: &mut crate::game::Game<'_>, creature: u32) -> f32 {
+pub fn ranged_sight_offset(game: &mut Game<'_>, creature: u32) -> f32 {
     let drawn = game
         .world
         .get(creature)
         .is_some_and(|o| o.creature.combat.weapons_drawn());
-    match crate::scripting::delivery::through_functions(game, |f| f.main_hand_type(creature)) {
+    match through_functions(game, |f| f.main_hand_type(creature)) {
         // 0x007C3680: Type 6.
         Some(6) if drawn => 0.35,
         // 0x007C3680: Type 5.
@@ -185,7 +189,7 @@ pub fn line_of_sight_raised(passes: bool, hit: Vec3, end: Vec3) -> bool {
 
 /// [`sight_ray`] from `attacker` to `target` with no start given, the shift its own; none where either is gone or the attacker
 /// is in no area (`Combat::LineOfSight` answers false at 0x0067C77D: its slot 0xA0, the area, null).
-pub fn attack_sight_ray(game: &mut crate::game::Game<'_>, attacker: u32, target: u32) -> Option<SightRay> {
+pub fn attack_sight_ray(game: &mut Game<'_>, attacker: u32, target: u32) -> Option<SightRay> {
     let offset = ranged_sight_offset(game, attacker);
     let (a, t) = (game.world.get(attacker)?, game.world.get(target)?);
     game.world.get(a.area)?;
@@ -196,7 +200,7 @@ pub fn attack_sight_ray(game: &mut crate::game::Game<'_>, attacker: u32, target:
 /// both ends raised by 1.8 (the float at 0x00AFEBA0, passed twice to `CCArea::LineOfSightRaised` 0x0067C610 at 0x0067C73A),
 /// under mask 0x24, the point the unraised end a hit near which is let through. None where the creature is gone or in no area
 /// (its slot 0xA0 null, 0x0067C713: false). The ignore id is the caller's; [`NO_IGNORE`] is the -1 of AimWait (0x007A252D).
-pub fn point_sight_ray(world: &crate::world::World, creature: u32, point: Vec3) -> Option<SightRay> {
+pub fn point_sight_ray(world: &World, creature: u32, point: Vec3) -> Option<SightRay> {
     let a = world.get(creature)?;
     world.get(a.area)?;
     let raised = |Vec3 { x, y, z }: Vec3| Vec3::new(x, y, z + crate::game::combat::perception::EYE_HEIGHT);

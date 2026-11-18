@@ -18,6 +18,7 @@
 //! holds none of it but the template's byte, read again at the load (`CCCreature::ReadFields` 0x006C06F0). The scripts and
 //! the remote control see its words as numbers ([`CombatData::words`]); the numbers are made only there.
 
+use crate::ai::ai_slice;
 use crate::game::combat::threat::ThreatTable;
 use crate::game::effects::EffectData;
 use crate::world::World;
@@ -420,7 +421,7 @@ impl CombatData {
 
 /// A script's seconds as the whole milliseconds the record keeps (0x00659D7B..0x00659D81).
 fn whole_ms(seconds: f32) -> i32 {
-    crate::ai::ai_slice::ms_of(seconds) as i32
+    ai_slice::ms_of(seconds) as i32
 }
 
 /// A creature's update calls its record's `ClearTargetIfGone` (`CCCreature::Update` 0x006BE4B0, the CALL at 0x006BE805,

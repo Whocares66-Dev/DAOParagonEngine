@@ -14,6 +14,7 @@
 //! fills, the table's, which AddNodeRecursive (0x0062DB40) walks front to back.
 
 use crate::scripting::commands::Functions;
+use crate::world::game::Data;
 
 /// abi_base, and guitypes, by their numbers among the m2da tables (DAOLib dev/gda_tables.csv).
 const ABI_BASE: i32 = 1;
@@ -58,7 +59,7 @@ struct Row {
 /// three static roots and the depths in the records; the tables do not change while the game runs, so the lists are read
 /// again where they are asked for. A record's depth before the first `AbilityChains::Find` (0x0062E9C0), the
 /// constructor's 0, is not modelled.
-pub(crate) fn build(d: &dyn crate::world::game::Data) -> [Vec<i32>; 3] {
+pub(crate) fn build(d: &dyn Data) -> [Vec<i32>; 3] {
     let mut lists: [Vec<i32>; 3] = Default::default();
     for index in 0..d.m2da_rows(ABI_BASE, "").unwrap_or(0) {
         let Some(id) = d.m2da_row_id(ABI_BASE, index, "") else {

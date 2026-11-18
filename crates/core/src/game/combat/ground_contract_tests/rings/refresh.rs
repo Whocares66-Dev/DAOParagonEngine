@@ -519,11 +519,9 @@ fn a_place_a_wall_cuts_off_is_near_only() {
                     },
                 );
             }
-            Ground::NoGrid => crate::game::combat::melee_ring::refresh_melee_ring(
-                &mut with_book(&mut world).game,
-                owner,
-                Walls::WalkGrid,
-            ),
+            Ground::NoGrid => {
+                crate::game::combat::melee_ring::refresh_melee_ring(&mut world, Some(&Book), owner, Walls::WalkGrid)
+            }
             Ground::OpenGrid => {
                 let area = world.get(owner).unwrap().area;
                 world.set_walk_grid(
@@ -531,11 +529,7 @@ fn a_place_a_wall_cuts_off_is_near_only() {
                     crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; 1600], 40),
                     std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
                 );
-                crate::game::combat::melee_ring::refresh_melee_ring(
-                    &mut with_book(&mut world).game,
-                    owner,
-                    Walls::WalkGrid,
-                );
+                crate::game::combat::melee_ring::refresh_melee_ring(&mut world, Some(&Book), owner, Walls::WalkGrid);
             }
         }
         assert_eq!(refused_from_afar(&mut world, owner), want, "{case}");

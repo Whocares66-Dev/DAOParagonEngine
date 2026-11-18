@@ -18,8 +18,8 @@ impl Functions<'_> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
         let creature = |id| self.game.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
-        let yes =
-            creature(a) && crate::game::combat::creature_data(&self.game, a).is_some_and(|c| c.perception.perceives(b));
+        let yes = creature(a)
+            && crate::game::combat::creature_data(self.game.world, a).is_some_and(|c| c.perception.perceives(b));
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -30,7 +30,7 @@ impl Functions<'_> {
         // creature.
         let (o, _, _) = Self::pop_object_property(m, args)?;
         let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        let yes = creature && crate::game::combat::perception::perceives_hostiles(&self.game, o);
+        let yes = creature && crate::game::combat::perception::perceives_hostiles(self.game.world, o);
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -44,7 +44,7 @@ impl Functions<'_> {
         let yes = creature
             && crate::game::party::membership::members(self.game.world)
                 .into_iter()
-                .any(|p| crate::game::combat::perception::perceives_hostiles(&self.game, p));
+                .any(|p| crate::game::combat::perception::perceives_hostiles(self.game.world, p));
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -104,8 +104,8 @@ impl Functions<'_> {
         // vanilla answers. The object found by `GetObjectById` (0x00670DC2) is asked for its creature (its slot
         // +0x10, null for any other object, the `JZ` at 0x00670DD8): anything not a creature, or no object,
         // keeps the empty vector made at 0x00670DAA and answers an empty array.
-        let mut list = crate::game::combat::creature_data(&self.game, o)
-            .filter(|_| crate::game::combat::is_creature(&self.game, o))
+        let mut list = crate::game::combat::creature_data(self.game.world, o)
+            .filter(|_| crate::game::combat::is_creature(self.game.world, o))
             .map_or(Vec::new(), |c| c.perception.perceived().collect());
         list.sort_unstable();
         let found = list
@@ -126,7 +126,7 @@ impl Functions<'_> {
     // ClearPerceptionList 0x0065A870: handler (DAOLib dev/script_commands)
     pub(crate) fn clear_perception_list_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        crate::game::combat::perception::clear_perception_list(&mut self.game, o);
+        crate::game::combat::perception::clear_perception_list(self.game.world, o);
         Ok(())
     }
 
@@ -134,7 +134,7 @@ impl Functions<'_> {
     // none (OBJECT_INVALID).
     pub(crate) fn get_attack_target(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let target = crate::game::combat::creature_only_mut(&mut self.game, o).and_then(|c| c.combat.attack_target());
+        let target = crate::game::combat::creature_only_mut(self.game.world, o).and_then(|c| c.combat.attack_target());
         m.push(Value::Object(target.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }

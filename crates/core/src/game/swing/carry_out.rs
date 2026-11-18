@@ -235,13 +235,16 @@ pub fn approach_run(
     } else {
         // The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0 over the walk
         // grid, its own stamp lifted): none where the ring has no room.
-        let Some(place) = crate::game::combat::melee_ring::melee_place(&mut f.game, object, target) else {
+        let Some(place) = crate::game::combat::melee_ring::melee_place(f.game.world, f.game.tables, object, target)
+        else {
             return fail(host, object, NO_SPACE);
         };
         // A later run of `ApproachMelee` (flag 0 set: `GetFlag(0)`, 0x007AA684 `JNZ 0x007aa86d`) fails -8 for a creature
         // whose effects forbid its movement (0x007AA870 `CALL GetEffectsFlags`, 0x007AA875 `TEST AL, 0x1`, 0x007AA877 `JZ`,
         // 0x007AA879 `MOV EAX, 0xfffffff8`), after the ring's place is asked (0x007AA64E); `ApproachRanged` has no such test.
-        if step.approach.begun && crate::game::combat::attack::swing::movement_disabled(&f.game, object) {
+        if step.approach.begun
+            && crate::game::combat::attack::swing::movement_disabled(f.game.world, f.game.tables, object)
+        {
             return fail(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
         }
         // Slot 33 (InMeleeReach) is asked at the first run, and on later runs only of a target that is no creature
@@ -250,7 +253,7 @@ pub fn approach_run(
         // re-path): a wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by
         // design, and the swing's InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
         let in_reach = crate::game::approach::reach_asked(f.game.world, step.approach.begun, target)
-            && crate::game::combat::melee_ring::in_melee_reach(&f.game, object, target, place);
+            && crate::game::combat::melee_ring::in_melee_reach(f.game.world, f.game.tables, object, target, place);
         let arrived = in_reach || crate::game::combat::melee_ring::on_place(here.xy(), place);
         (arrived, place, first_run && !in_reach)
     };
@@ -331,7 +334,7 @@ pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32
     let turn = Entry::giving_way(SubAction::AttackTurn { order, turning: false });
     if order.ranged.is_some() {
         steps.extend([turn, strike(StrikeKind::Shot)]);
-    } else if crate::game::combat::attack::swing::turn_attack_wanted(&f.game, object, target) {
+    } else if crate::game::combat::attack::swing::turn_attack_wanted(f.game.world, f.game.tables, object, target) {
         steps.push(strike(StrikeKind::TurnAttack));
     } else {
         steps.extend([turn, strike(StrikeKind::Swing)]);
@@ -430,7 +433,7 @@ pub fn strike_run(
     // The swing's later runs (`CSSubActionHandler::Swing` 0x007A87C0) test the attacker first, as its first did: dead
     // (-1, 0x007A8820) or its effects' bit 4 (-8, 0x007A8830), before the wait (0x007A8867), so no blow left lands.
     if step.kind == StrikeKind::Swing
-        && let Some(status) = crate::game::combat::attack::swing::swing_run_failure(&f.game, object)
+        && let Some(status) = crate::game::combat::attack::swing::swing_run_failure(f.game.world, f.game.tables, object)
     {
         return fail(host, object, status);
     }
@@ -617,9 +620,10 @@ fn melee_swing(
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
     // ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read, 0x006A8F47).
     if seconds > 0.0 {
-        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(&mut f.game, object, |game| {
+        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(f.game.world, object, |world| {
             crate::game::combat::attack::swing::swing_lunge(
-                game,
+                world,
+                f.game.tables,
                 object,
                 target,
                 crate::game::combat::melee_ring::RingFit::WalkGrid,

@@ -470,17 +470,17 @@ pub(crate) fn place_of(p: Vec2, centre: Vec2) -> usize {
 
 /// Ring `ring`'s centre of `target`, as GetMeleeRingPosition answers it.
 pub(crate) fn centre(world: &mut World, target: u32, ring: i32) -> Vec3 {
-    ring_centre(&mut with_book(world).game, target, ring).expect("the ring")
+    ring_centre(world, Some(&Book), target, ring).expect("the ring")
 }
 
 /// `attacker`'s claim on `target`'s rings, every point fitting on level ground at height 0.
 pub(crate) fn claim(world: &mut World, attacker: u32, target: u32) -> Option<Vec2> {
-    melee_ring_spot(&mut with_book(world).game, attacker, target, true, &|_, _| Some(0.0))
+    melee_ring_spot(world, Some(&Book), attacker, target, true, &|_, _| Some(0.0))
 }
 
 /// `attacker`'s find on `target`'s rings (no claim), every point fitting.
 pub(crate) fn find(world: &mut World, attacker: u32, target: u32) -> Option<Vec2> {
-    melee_ring_spot(&mut with_book(world).game, attacker, target, false, &|_, _| Some(0.0))
+    melee_ring_spot(world, Some(&Book), attacker, target, false, &|_, _| Some(0.0))
 }
 
 /// `attacker`'s claim with `fits` the walk grid's answer for a point (its height, or none).
@@ -491,12 +491,12 @@ pub(crate) fn claim_fitting(
     fits: &dyn Fn(Vec2) -> Option<f32>,
 ) -> Option<Vec3> {
     let fit = |p: Vec2, _: f32| fits(p);
-    melee_ring_place(&mut with_book(world).game, attacker, target, true, RingFit::By(&fit))
+    melee_ring_place(world, Some(&Book), attacker, target, true, RingFit::By(&fit))
 }
 
 /// `owner`'s own refresh of its rings (its update's), over `walls`.
 pub(crate) fn refresh(world: &mut World, owner: u32, walls: &RingWalls<'_>) {
-    refresh_melee_ring(&mut with_book(world).game, owner, Walls::Given(walls));
+    refresh_melee_ring(world, Some(&Book), owner, Walls::Given(walls));
 }
 
 /// `owner`'s refresh with no wall anywhere and the ground at 0.
@@ -555,8 +555,8 @@ pub(crate) fn near(a: Vec3, b: Vec3) -> bool {
 /// The centre and radius of the ring the strike point takes from `from` (`NearestUsableRing` 0x007CC1A0).
 pub(crate) fn nearest(world: &mut World, target: u32, from: Vec3) -> Option<(Vec3, f32)> {
     // A creature never given its model is built at its first ask that can write its rings.
-    let _ = ring_centre(&mut with_book(world).game, target, 0);
-    nearest_usable_ring(&with_book(world).game, target, from)
+    let _ = ring_centre(world, Some(&Book), target, 0);
+    nearest_usable_ring(with_book(world).game.world, target, from)
 }
 
 // The area-of-effect object's: the persistent table, the plate's script, the events printed as a script sees them,
@@ -767,7 +767,7 @@ pub(crate) fn apply_with(
 ) -> AreaOfEffectApplied {
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = Some(tables);
-    crate::game::combat::aoe::apply_area_of_effect(&mut f.game, holder, e, notify)
+    crate::game::combat::aoe::apply_area_of_effect(f.game.world, f.game.tables, holder, e, notify)
 }
 
 /// [`apply_with`] over [`PERSISTENT`], the holder's scripts told.

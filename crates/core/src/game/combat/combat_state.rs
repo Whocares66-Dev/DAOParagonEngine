@@ -27,8 +27,16 @@
 //!
 //! [`World::combat_body`]: crate::world::World::combat_body
 
+use crate::ai::ai_level;
+use crate::game::Game;
+use crate::game::combat::attack::deathblow_start;
 use crate::game::combat::combat_data::CombatState;
+use crate::game::commands;
+use crate::game::commands::queue;
 use crate::game::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
+use crate::scripting::delivery::through_functions;
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// anim_combat 100 `enter`, the start of combat of a creature that is no humanoid (`EnterCombat`'s `SetInteger(0, 100)`).
@@ -64,7 +72,7 @@ pub enum BodyChange {
 /// `CCCreature::SetCombatState` (0x006AE0A0) on the creature `o`, as the script command 0x0065DD60 calls it for an object
 /// that is a creature, `value` the script's int. The `InCombat` attribute's notification at the end (its slot +0x54) has no
 /// reader in Paragon.
-pub fn set_combat_state(game: &mut crate::game::Game<'_>, o: u32, value: i32) {
+pub fn set_combat_state(game: &mut Game<'_>, o: u32, value: i32) {
     let Some(x) = game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
         return;
     };
@@ -78,7 +86,7 @@ pub fn set_combat_state(game: &mut crate::game::Game<'_>, o: u32, value: i32) {
     } else {
         leave(game, o);
     }
-    crate::ai::ai_level::update_ai_level(game.world, o);
+    ai_level::update_ai_level(game.world, o);
 }
 
 /// The creature as the enter and the leave read it.
@@ -96,10 +104,10 @@ struct Readiness {
 }
 
 impl Readiness {
-    fn of(game: &crate::game::Game<'_>, o: u32) -> Self {
-        let x = game.world.get(o);
-        let humanoid = if game.tables.is_some() {
-            crate::game::combat::attack::deathblow_start::combat_humanoid(game, o)
+    fn of(world: &World, tables: Option<&dyn Data>, o: u32) -> Self {
+        let x = world.get(o);
+        let humanoid = if tables.is_some() {
+            deathblow_start::combat_humanoid(world, tables, o)
         } else {
             x.is_some_and(|x| x.state.get("humanoid").copied().unwrap_or(0) != 0)
         };
@@ -107,15 +115,15 @@ impl Readiness {
             humanoid,
             weapons_drawn: x.is_some_and(|o| o.creature.combat.weapons_drawn()),
             keeps_weapons_drawn: x.is_some_and(|x| x.creature.combat.keeps_weapons_drawn()),
-            busy: crate::game::commands::current_command_type(game.world, o) != 0,
+            busy: commands::current_command_type(world, o) != 0,
             moving: x.is_some_and(|x| x.creature.movement_state != 0),
         }
     }
 }
 
 /// `CCCreature::EnterCombat` (0x006ABA40).
-fn enter(game: &mut crate::game::Game<'_>, o: u32) {
-    let me = Readiness::of(game, o);
+fn enter(game: &mut Game<'_>, o: u32) {
+    let me = Readiness::of(game.world, game.tables, o);
     if !me.humanoid {
         if !me.busy {
             play_in_front(game, o, ENTER); // 0x006ABBC9, and the return before the trees
@@ -127,7 +135,7 @@ fn enter(game: &mut crate::game::Game<'_>, o: u32) {
             game.world.add_command(o, draw); // 0x006ABB0F
         } else if me.moving {
             ask(
-                game,
+                game.world,
                 o,
                 BodyChange::Overlay {
                     row: OVERLAY_DRAW,
@@ -136,15 +144,15 @@ fn enter(game: &mut crate::game::Game<'_>, o: u32) {
             ); // 0x006ABB30
         }
     }
-    ask(game, o, BodyChange::Trees(true));
+    ask(game.world, o, BodyChange::Trees(true));
 }
 
 /// `CCCreature::LeaveCombat` (0x006ABBF0).
-fn leave(game: &mut crate::game::Game<'_>, o: u32) {
+fn leave(game: &mut Game<'_>, o: u32) {
     if let Some(x) = game.world.get_mut(o) {
         x.creature.combat.set_attack_target(None);
     }
-    let me = Readiness::of(game, o);
+    let me = Readiness::of(game.world, game.tables, o);
     if !me.humanoid {
         if !me.busy {
             play_in_front(game, o, EXIT); // 0x006ABD8C
@@ -155,7 +163,7 @@ fn leave(game: &mut crate::game::Game<'_>, o: u32) {
     } else if me.weapons_drawn {
         if me.moving {
             ask(
-                game,
+                game.world,
                 o,
                 BodyChange::Overlay {
                     row: OVERLAY_SHEATHE,
@@ -168,11 +176,11 @@ fn leave(game: &mut crate::game::Game<'_>, o: u32) {
         }
         return;
     }
-    ask(game, o, BodyChange::Trees(false));
+    ask(game.world, o, BodyChange::Trees(false));
 }
 
-fn ask(game: &mut crate::game::Game<'_>, o: u32, change: BodyChange) {
-    game.world.combat_body.push((o, change));
+fn ask(world: &mut World, o: u32, change: BodyChange) {
+    world.combat_body.push((o, change));
 }
 
 /// A row of anim_combat played as a command put in front of the queue (`QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)` with
@@ -180,16 +188,14 @@ fn ask(game: &mut crate::game::Game<'_>, o: u32, change: BodyChange) {
 /// nothing else, so it plays once, blending in, without play-next: as [`crate::game::commands::animation::PlayingAnimation::new`]
 /// reads them, `[row, loops 0, play next 0, blend in 1]`. The int 3 is one `Commands::PlayAnimationStart` (0x00744870)
 /// never reads.
-fn play_in_front(game: &mut crate::game::Game<'_>, o: u32, row: i32) {
+fn play_in_front(game: &mut Game<'_>, o: u32, row: i32) {
     let command = CommandData {
         kind: PLAY_ANIMATION,
         ints: vec![row, 0, 0, 1],
         is_static: true,
         ..CommandData::default()
     };
-    crate::scripting::delivery::through_functions(game, |f| {
-        crate::game::commands::queue::queue_new_command(f, o, command, -1, true)
-    });
+    through_functions(game, |f| queue::queue_new_command(f, o, command, -1, true));
 }
 
 /// The Sheathing command of a draw (`draw`) or a sheathe (`QueueNewCommand(0x27, data, 0, 0, 0, 0, 0)`): int 0 whether it

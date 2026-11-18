@@ -7,7 +7,7 @@
 //!
 //! In order ([`begin_deathblow`]):
 //! 1. the two figures are read from the body: what the blow's choice asks that the world does not hold;
-//! 2. the start runs ([`deathblow_start`]): an attacker that is no combat humanoid starts nothing; else its movement is
+//! 2. the start runs ([`deathblow_start`](crate::game::combat::deathblow::deathblow_start)): an attacker that is no combat humanoid starts nothing; else its movement is
 //!    stopped dead, the row, the placement and the victim are chosen, the victim is killed, lent trees are applied and
 //!    the pair is bound;
 //! 3. a start that added no cast (no humanoid, a refused weapon, a row with no cast animation) leaves a command with

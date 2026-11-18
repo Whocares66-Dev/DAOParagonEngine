@@ -145,7 +145,11 @@ impl Functions<'_> {
         let v = if self.game.tables.is_some() {
             i32::from(
                 self.game.world.get(o).is_some()
-                    && crate::game::combat::attack::deathblow_start::combat_humanoid(&self.game, o),
+                    && crate::game::combat::attack::deathblow_start::combat_humanoid(
+                        self.game.world,
+                        self.game.tables,
+                        o,
+                    ),
             )
         } else {
             self.game

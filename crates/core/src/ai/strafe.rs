@@ -72,14 +72,14 @@ pub fn within_approach_range(
     // 0.0), else, for a creature (its slot 0x10 cast, 0x006A8418), its nearest usable ring from the creature (0x006A842B).
     let ring = match t.kind {
         crate::world::state::object::ObjectType::Creature => {
-            crate::game::combat::melee_ring::nearest_usable_ring(&f.game, target, here)
+            crate::game::combat::melee_ring::nearest_usable_ring(f.game.world, target, here)
         }
         _ => None,
     };
     let (place, radius) = ring.unwrap_or_else(|| {
         (
             t.position,
-            crate::game::combat::attack::reach::space_of_target(&f.game, target),
+            crate::game::combat::attack::reach::space_of_target(f.game.world, f.game.tables, target),
         )
     });
     if crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, me) {
@@ -89,7 +89,11 @@ pub fn within_approach_range(
     // The three summed on the x87 stack and stored once as a float (0x006A8494..0x006A84AA), then squared to a float.
     let reach = (f64::from(extra)
         + f64::from(radius)
-        + f64::from(crate::game::combat::attack::reach::per_space(&f.game, me))) as f32;
+        + f64::from(crate::game::combat::attack::reach::per_space(
+            f.game.world,
+            f.game.tables,
+            me,
+        ))) as f32;
     let limit = reach * reach;
     // `FCOMPP`, `TEST AH, 0x41` (0x006A84C4, 0x006A84E4): on only where the limit is greater, a NaN distance failing.
     let within = |p: Vec3| place.distance_squared(p) < limit;
@@ -120,7 +124,7 @@ pub fn aim_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
     if f.game.world.get(target).is_none() {
         return MOVE_TARGET_POINT;
     }
-    crate::game::combat::melee_ring::striking_point(&f.game, target, from)
+    crate::game::combat::melee_ring::striking_point(f.game.world, target, from)
 }
 
 /// The direction a creature with a move target turns toward (`MovementController::DirectionToTarget` 0x00A63770): the 3D delta
@@ -475,7 +479,7 @@ mod tests {
         f.game.tables = Some(data);
         // Every creature's rings as its model's build makes them, centred where it stands now (the client update's).
         for id in f.game.world.ids() {
-            crate::game::combat::melee_ring::create_melee_rings(&mut f.game, id);
+            crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables, id);
         }
         within_approach_range(&mut f, hero, point, facing, false)
     }
@@ -727,7 +731,7 @@ mod tests {
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        crate::game::combat::melee_ring::create_melee_rings(&mut f.game, foe);
+        crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables, foe);
         let from = Vec3::new(0.7, 0.0, 0.0);
         let aim = aim_point(&f, foe, from);
         assert!(near(aim, Vec3::new(3.7, 3.0, 0.0)), "{aim:?}");

@@ -644,7 +644,8 @@ pub fn play_miss_evade_reaction(
         return None;
     }
     let from = f.game.world.get(attacker)?.position;
-    // `HasRangedWeapon` (0x006A2AD0) asked before the target is borrowed: a read, asked where the swing's test needs it.
+    // `HasRangedWeapon` (0x006A2AD0) asked before the target's object is borrowed: it reads and changes nothing, so the
+    // swing's test below has the same answer.
     let ranged = crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, target);
     let o = f
         .game
@@ -660,7 +661,7 @@ pub fn play_miss_evade_reaction(
     if !evade_allowed(current, waiting_commands(f.game.world, attacker), swinging) {
         return None;
     }
-    let reach = crate::game::combat::attack::reach::in_striking_reach(&f.game, attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
+    let reach = crate::game::combat::attack::reach::in_striking_reach(f.game.world, f.game.tables, attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
     if !reach || !evade_faces(at, from, orientation) {
         return None;
     }
@@ -937,7 +938,7 @@ pub struct LodManager {
 /// point (`[area +0x658] + 0x550`, [`World::layout_origin`](crate::world::World::layout_origin)). None, and no rebuild, where there
 /// is no controlled creature's area (`GetControlledCreatureArea` 0x005D6B30 null, the JZ at 0x006170C3) or it has no
 /// layout (+0x658 null, the JZ at 0x006170CD).
-pub fn update_origin(world: &crate::world::World) -> Option<Vec3> {
+pub fn update_origin(world: &World) -> Option<Vec3> {
     crate::game::party::selection::get_controlled_creature_area(world)?;
     world.layout_origin
 }

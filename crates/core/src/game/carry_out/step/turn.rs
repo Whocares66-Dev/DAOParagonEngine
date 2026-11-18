@@ -45,7 +45,7 @@ pub enum Toward {
     /// Sub-action 40: a point, its vector 0, the way to it from where the creature stands taken at each run
     /// ([`turn_to_point_way`]).
     Point(Vec3),
-    /// Sub-action 39: an object, its object 0, the way to its turn goal taken at each run ([`turn_goal`],
+    /// Sub-action 39: an object, its object 0, the way to its turn goal taken at each run ([`turn_goal`](crate::game::combat::attack::turn_toward::turn_goal),
     /// [`turn_to_object_way`]).
     Object(u32),
 }
@@ -165,7 +165,13 @@ enum Turn {
 fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: Vec3, turn: Turn) -> TurnRun {
     let object = cx.object;
     let facing = host.parts().1.orientation.to_angle();
-    let run = crate::game::combat::attack::turn_toward::turn_toward_run(&mut cx.f.game, object, way, facing);
+    let run = crate::game::combat::attack::turn_toward::turn_toward_run(
+        cx.f.game.world,
+        cx.f.game.tables,
+        object,
+        way,
+        facing,
+    );
     let drawn = crate::world::objects::scene::controller_drawn(cx.f.game.world, object);
     let ms = cx.update_ms as i32;
     let w = host.parts().1;

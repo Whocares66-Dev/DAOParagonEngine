@@ -13,6 +13,8 @@
 
 use crate::game::items::{DELIVER_NOW, NO_ALERT};
 use crate::scripting::commands::Functions;
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// A backpack's most entries by default, stacks counting one each: the base constructor `ListItemLocation`
@@ -206,11 +208,7 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
 /// `GameModeExplore::GetPrimaryActionKind` (0x0070CAD0): kind 8 (use) for such a corpse, and
 /// `GameModeExplore::PerformActionOnTarget` (0x00712830) swaps the corpse for its bag before `Orders::UseObject`
 /// (DAOLib dev/GUI.md, "What the click does by target").
-pub fn lootable_body_bag(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    creature: u32,
-) -> Option<u32> {
+pub fn lootable_body_bag(world: &World, data: Option<&dyn Data>, creature: u32) -> Option<u32> {
     let c = world.get(creature).filter(|c| c.kind == ObjectType::Creature)?;
     if !world.creature_dead(creature) {
         return None;
@@ -234,7 +232,7 @@ impl Functions<'_> {
         if coin_bag && let Some(c) = self.game.world.get_mut(creature) {
             c.state.remove("body_bag");
         }
-        if crate::game::combat::decay::decayable(&self.game, creature) {
+        if crate::game::combat::decay::decayable(self.game.world, self.game.tables, creature) {
             crate::game::combat::decay::set_decay_delay(self.game.world, creature, 0.0);
         }
     }

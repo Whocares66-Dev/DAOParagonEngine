@@ -17,6 +17,8 @@
 //! [`tilt`]. Rotations are [`crate::math::Quat`] (x, y, z, w) and places [`crate::math::Vec3`] (the game's own space, z
 //! up).
 
+use crate::world::game::Data;
+
 pub mod body_overlay;
 pub mod character;
 pub mod clip_end;
@@ -88,7 +90,7 @@ pub type ClipNodeLoops = Option<Option<bool>>;
 /// table's `Type` has [`ANIM_TYPE_LOOPS`] (`AnimTypeHasFlag` 0x005CA610, 0x00A5E9C6: false for row 0). With one, a row with
 /// no AnimName (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5E966) does not loop; else the clip node's own flag in
 /// the first tree that has the clip decides (0x00A5E998), and where no tree has it the table's bit again (0x00A5E9AA).
-pub fn is_animation_looping(data: &dyn crate::world::game::Data, row: i32, model: ClipNodeLoops) -> bool {
+pub fn is_animation_looping(data: &dyn Data, row: i32, model: ClipNodeLoops) -> bool {
     let type_loops = || crate::world::objects::placeables::anim_type_has_flag(data, row, ANIM_TYPE_LOOPS);
     let Some(node) = model else {
         return type_loops();
@@ -1477,10 +1479,18 @@ mod animation_tests {
             let (mut w, attacker, victim) = deathblow_pair();
             let mut f = crate::scripting::delivery::functions(&mut w);
             f.game.tables = Some(&NO_TABLES);
-            let stand_off = ranged_spaces(&f.game, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
-            let placed =
-                crate::game::combat::deathblow::deathblow_bind(&mut f.game, attacker, victim, 0, Some(1), Some(1))
-                    .unwrap();
+            let stand_off =
+                ranged_spaces(f.game.world, f.game.tables, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
+            let placed = crate::game::combat::deathblow::deathblow_bind(
+                f.game.world,
+                f.game.tables,
+                attacker,
+                victim,
+                0,
+                Some(1),
+                Some(1),
+            )
+            .unwrap();
             let at = placed.position.unwrap();
             assert!(
                 near(at.x, VICTIM_AT.x - stand_off) && near(at.y, 0.0),
@@ -1548,14 +1558,7 @@ mod animation_tests {
         fn a_living_attacker_with_its_manual_placement_set_is_placed_plainly() {
             let (mut w, attacker, victim) = deathblow_pair();
             assert!(!crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
-            crate::game::combat::deathblow::deathblow_bind(
-                &mut crate::scripting::delivery::functions(&mut w).game,
-                attacker,
-                victim,
-                0,
-                Some(1),
-                Some(1),
-            );
+            crate::game::combat::deathblow::deathblow_bind(&mut w, None, attacker, victim, 0, Some(1), Some(1));
             assert!(crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
         }
     }

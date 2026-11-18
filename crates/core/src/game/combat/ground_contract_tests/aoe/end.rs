@@ -186,7 +186,7 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
             Ending::Handler => {
                 let mut e = w.get(plate).unwrap().effects[0].clone();
                 crate::game::combat::aoe::remove_area_of_effect(
-                    &mut crate::scripting::delivery::functions(&mut w).game,
+                    crate::scripting::delivery::functions(&mut w).game.world,
                     &mut e,
                 );
                 assert_eq!(e.script.objects, [OBJECT_INVALID], "{ending:?}: object 0 none");
@@ -239,7 +239,7 @@ fn an_effects_removal_naming_no_area_effect_destroys_nothing() {
         let mut e = aoe_effect(SPHERE_ROW);
         e.script.objects = objects;
         crate::game::combat::aoe::remove_area_of_effect(
-            &mut crate::scripting::delivery::functions(&mut w).game,
+            crate::scripting::delivery::functions(&mut w).game.world,
             &mut e,
         );
         assert_eq!(e.script.objects, [OBJECT_INVALID], "{case}");

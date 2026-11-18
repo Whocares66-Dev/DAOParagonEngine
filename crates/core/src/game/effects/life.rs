@@ -280,7 +280,7 @@ fn apply_engine_type(
         },
         EngineType::Visual => apply_visual(game.world, holder, e, applying),
         EngineType::AreaOfEffect
-            if crate::game::combat::aoe::apply_area_of_effect(game, holder, e, notify).refuses() =>
+            if crate::game::combat::aoe::apply_area_of_effect(game.world, game.tables, holder, e, notify).refuses() =>
         {
             Applied::Refused
         }
@@ -490,7 +490,7 @@ fn remove_engine_type(
         EngineType::AreaOfEffect => {
             visuals::stop(game.world, holder, id);
             let mut unlinked = e.clone();
-            crate::game::combat::aoe::remove_area_of_effect(game, &mut unlinked);
+            crate::game::combat::aoe::remove_area_of_effect(game.world, &mut unlinked);
             if let Some(listed) = listed_mut(game.world, holder, id, at) {
                 listed.script.objects = unlinked.script.objects;
             }

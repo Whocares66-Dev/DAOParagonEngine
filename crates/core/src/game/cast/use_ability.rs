@@ -445,7 +445,12 @@ impl Casting {
             let reach = if target == object {
                 None
             } else if row.range == 0 && f.game.world.get(target).is_some() {
-                Some(crate::game::combat::attack::reach::reach(&f.game, object, target))
+                Some(crate::game::combat::attack::reach::reach(
+                    f.game.world,
+                    f.game.tables,
+                    object,
+                    target,
+                ))
             } else if row.range == 0 && target == crate::scripting::value::OBJECT_INVALID && command.location.is_some()
             {
                 // A Range 0 use at a ground point: sub-action 14 with floats 0 and 1 left 0, so it walks to within 0.05 m of
@@ -650,12 +655,19 @@ impl Casting {
         let here = host.here();
         let stop_left = host.stop_left(f.game.world, object);
         let (arrived, goal) = if self.melee {
-            let Some(place) = crate::game::combat::melee_ring::melee_place(&mut f.game, object, target) else {
+            let Some(place) = crate::game::combat::melee_ring::melee_place(f.game.world, f.game.tables, object, target)
+            else {
                 return self.end(host, object, NO_SPACE);
             };
             let arrived = crate::game::combat::melee_ring::on_place(here.xy(), place)
                 || (crate::game::approach::reach_asked(f.game.world, self.approach.begun, target)
-                    && crate::game::combat::melee_ring::in_melee_reach(&f.game, object, target, place));
+                    && crate::game::combat::melee_ring::in_melee_reach(
+                        f.game.world,
+                        f.game.tables,
+                        object,
+                        target,
+                        place,
+                    ));
             (arrived, place)
         } else if let Some(reach) = self.reach {
             // The same sub-action 15 as an attack's (0x007AA200, flag 7 for a projectile: DAOLib dev/ABILITIES.md; the
@@ -667,7 +679,8 @@ impl Casting {
             let sees = !self.row.approach_sight
                 || self.target == crate::scripting::value::OBJECT_INVALID
                 || host.shot_sight(ray, self.target);
-            let spaces = crate::game::combat::attack::reach::ranged_spaces(&f.game, object, self.target);
+            let spaces =
+                crate::game::combat::attack::reach::ranged_spaces(f.game.world, f.game.tables, object, self.target);
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up
             // for want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib
             // dev/ABILITIES.md), as an attack's is. Floats 0 and 1 are the reach and 0: the band is about the goal, the

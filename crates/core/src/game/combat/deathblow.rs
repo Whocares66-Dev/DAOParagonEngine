@@ -33,9 +33,18 @@
 //! the physics controller's place, the room, the obstacle and the light subset from it, and with the flag 0 refreshes the
 //! creature's triggers, 0x006B610A): the end runs `set_position`, the snap and that refresh.
 
+use crate::ai::movement;
 use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+use crate::animation::sync_align;
+use crate::game::Game;
+use crate::game::combat::attack::reach;
 use crate::game::commands::{CommandData, DEATHBLOW};
+use crate::game::effects::death;
+use crate::game::effects::sync_pair;
+use crate::game::sync;
+use crate::scripting::delivery::through_functions;
 use crate::world::World;
+use crate::world::game::Data;
 
 /// The command's flag that says the blow put its attacker on the camera's follow list (flag 1, 0x0074644D, read at 0x007473A8).
 pub const FLAG_FOLLOWED: usize = 1;
@@ -48,11 +57,11 @@ pub const END_SAFE_REACH: f32 = 5.0;
 /// differs from the old count's (the JZ at 0x006A0E5D).
 pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: bool) {
     let Some(o) = world.get_mut(object) else { return };
-    let count = crate::ai::movement::interaction_count(o);
+    let count = movement::interaction_count(o);
     let new = count + if up { 1 } else { -1 };
     o.state.insert(INTERACTION_COUNT, new);
     if (count > 0) != (new > 0) {
-        crate::ai::movement::apply_controller_interaction(world, object, u8::from(new > 0));
+        movement::apply_controller_interaction(world, object, u8::from(new > 0));
     }
 }
 
@@ -79,7 +88,7 @@ impl World {
     }
 
     /// `Commands::DeathblowEnd` (0x00747360) for whatever ended the command: the follow and the time scale let go, the controller
-    /// counted in again, and the safe place asked of the host's search ([`Functions::deathblow_safe_places`]). Nothing of it for
+    /// counted in again, and the safe place asked of the host's search ([`deathblow_safe_places`](crate::game::combat::deathblow::deathblow_safe_places)). Nothing of it for
     /// an object that is no creature (its slot 0x10, `CALL EDX` at 0x00747398, null: the JZ at 0x0074739E straight to EndShared).
     pub(crate) fn deathblow_end(&mut self, attacker: u32, done: &CommandData) {
         if !self
@@ -92,11 +101,11 @@ impl World {
             self.interface.camera_followed.retain(|&c| c != attacker);
         }
         self.interface.time_scale.release(attacker);
-        crate::ai::movement::set_controller_interaction_count(self, attacker, 1); // SetControllerInteractionCount 0x0069EBB0
+        movement::set_controller_interaction_count(self, attacker, 1); // SetControllerInteractionCount 0x0069EBB0
         // The creature's vtable call after it in 0x00747360.
         self.end_manual_placement(attacker);
         // Then `SyncAlign::ReverseIfPositive` (0x007C1A30) on +0x744: a rate still running is turned to a reverse.
-        crate::animation::sync_align::reverse_if_positive(self, attacker);
+        sync_align::reverse_if_positive(self, attacker);
         if !self.deathblow_ends.contains(&attacker) {
             self.deathblow_ends.push(attacker);
         }
@@ -160,7 +169,7 @@ fn appearance_of(world: &World, id: u32, look: Option<i32>) -> Option<i32> {
 ///   first and temporary (int 1 = 1, flag 1, `ApplyAnimationTree(1, name, 1)`), the command's string 0 the name (0x007462DA);
 ///   then the pair bound and the cast placed ([`deathblow_bind`], 0x0074631D-0x007463D9).
 pub fn deathblow_start(
-    game: &mut crate::game::Game<'_>,
+    game: &mut Game<'_>,
     attacker: u32,
     target: u32,
     kind: i32,
@@ -171,7 +180,8 @@ pub fn deathblow_start(
         .get(attacker)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     let attacker_apr = appearance_of(game.world, attacker, host.attacker_look);
-    if !creature || !crate::game::combat::attack::deathblow_start::combat_humanoid_look(game, attacker_apr.unwrap_or(0))
+    if !creature
+        || !crate::game::combat::attack::deathblow_start::combat_humanoid_look(game.tables, attacker_apr.unwrap_or(0))
     {
         return DeathblowStarted::NotHumanoid;
     }
@@ -203,8 +213,8 @@ pub fn deathblow_start(
         .victim
         .and_then(|v| appearance_of(game.world, v, host.target_look));
     if let Some(victim) = choice.victim {
-        crate::game::effects::death::deathblow_death(game, attacker, victim, choice.row, choice.placement);
-        let tree = target_apr.and_then(|row| crate::game::effects::sync_pair::sync_tree_name(game.tables?, row));
+        death::deathblow_death(game, attacker, victim, choice.row, choice.placement);
+        let tree = target_apr.and_then(|row| sync_pair::sync_tree_name(game.tables?, row));
         if let Some(tree) = tree {
             game.world
                 .apply_animation_tree(attacker, crate::animation::trees::APPLY_FIRST, &tree, true);
@@ -222,13 +232,21 @@ pub fn deathblow_start(
         }
     }
     let cast = if choice.row != 0 {
-        crate::game::effects::death::get_death_animation(game.tables, choice.row, false, true)
+        death::get_death_animation(game.tables, choice.row, false, true)
     } else {
         crate::game::performing::DEATHBLOW_DEFAULT_CAST
     };
-    let placed = choice
-        .victim
-        .and_then(|v| deathblow_bind(game, attacker, v, choice.placement, attacker_apr, target_apr));
+    let placed = choice.victim.and_then(|v| {
+        deathblow_bind(
+            game.world,
+            game.tables,
+            attacker,
+            v,
+            choice.placement,
+            attacker_apr,
+            target_apr,
+        )
+    });
     DeathblowStarted::Begun { choice, cast, placed }
 }
 
@@ -241,34 +259,30 @@ pub fn deathblow_start(
 /// row has a `DwarfOffset` above 1e-6); and the attacker's manual placement set (+0x420, 0x007463D9). `attacker_appearance` and
 /// `target_appearance` are the two creatures' appearance row ids (`+0x7B0`, +0x58). Answers the cast's placement.
 pub fn deathblow_bind(
-    game: &mut crate::game::Game<'_>,
+    world: &mut World,
+    tables: Option<&dyn Data>,
     attacker: u32,
     target: u32,
     placement: i32,
     attacker_appearance: Option<i32>,
     target_appearance: Option<i32>,
 ) -> Option<crate::game::sync::Placement> {
-    game.world.sync_bind(attacker, target);
-    let spaces = crate::game::combat::attack::reach::ranged_spaces(game, attacker, target);
-    let request = crate::game::sync::deathblow_request(target, placement, target_appearance, spaces);
-    let placed = game
-        .tables
-        .and_then(|d| crate::game::sync::compute_clip_placement(game.world, d, attacker, &request));
+    world.sync_bind(attacker, target);
+    let spaces = reach::ranged_spaces(world, tables, attacker, target);
+    let request = sync::deathblow_request(target, placement, target_appearance, spaces);
+    let placed = tables.and_then(|d| sync::compute_clip_placement(world, d, attacker, &request));
     let table = if request.table == 0 {
         crate::game::sync::TABLE_DEATHBLOW_DEFAULT
     } else {
         request.table
     };
     let value = target_appearance
-        .and_then(|row| {
-            game.tables
-                .and_then(|d| d.m2da_float(table, COLUMN_DWARF_OFFSET, row, ""))
-        })
+        .and_then(|row| tables.and_then(|d| d.m2da_float(table, COLUMN_DWARF_OFFSET, row, "")))
         .unwrap_or(0.0);
-    game.world
+    world
         .sync_align_mut(attacker)
         .set_dwarf_offset_from_table(attacker_appearance == Some(DWARF_APPEARANCE), value);
-    if let Some(o) = game.world.get_mut(attacker) {
+    if let Some(o) = world.get_mut(attacker) {
         o.state.insert(MANUAL_PLACEMENT, 1);
     }
     placed
@@ -277,14 +291,14 @@ pub fn deathblow_bind(
 /// The ended deathblows' safe places (0x00747403-0x00747459): GetSafeLocation within 5 m of each attacker, reachable 0, no
 /// creature check; a place found other than its own is where it is put. With no walk grid (the outer None) or nothing found
 /// it stays.
-pub fn deathblow_safe_places(game: &mut crate::game::Game<'_>) {
+pub fn deathblow_safe_places(game: &mut Game<'_>) {
     // `EndManualPlacement`'s `SnapToGround(0)` (0x006BA870) comes before the safe place is looked for.
-    crate::scripting::delivery::through_functions(game, |f| f.snap_ended_placements());
+    through_functions(game, |f| f.snap_ended_placements());
     for attacker in std::mem::take(&mut game.world.deathblow_ends) {
         let Some(at) = game.world.get(attacker).map(|o| o.position) else {
             continue;
         };
-        let probe = crate::scripting::delivery::through_functions(game, |f| f.safe_probe(attacker, false));
+        let probe = through_functions(game, |f| f.safe_probe(attacker, false));
         let Some(Some(found)) = game
             .tables
             .and_then(|d| d.snap_location(at, END_SAFE_REACH, None, &probe))
@@ -292,6 +306,6 @@ pub fn deathblow_safe_places(game: &mut crate::game::Game<'_>) {
             continue;
         };
         // SetPosition(found, 0): a place equal to its own changes nothing (0x0069555E).
-        crate::scripting::delivery::through_functions(game, |f| f.set_position(attacker, found, false));
+        through_functions(game, |f| f.set_position(attacker, found, false));
     }
 }

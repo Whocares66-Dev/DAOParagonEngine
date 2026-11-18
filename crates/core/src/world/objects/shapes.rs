@@ -5,6 +5,8 @@ use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `SHAPE_*`.
@@ -20,7 +22,7 @@ pub(super) const STEALTH_RADIUS: f32 = 3.0;
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
 /// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
 /// 0 with no tables at hand.
-fn ability_radius(data: Option<&dyn crate::world::game::Data>, ability: i32) -> f32 {
+fn ability_radius(data: Option<&dyn Data>, ability: i32) -> f32 {
     let Some(d) = data else { return 0.0 };
     let index = d.m2da_int(1, "AOE_Idx", ability, "").unwrap_or(0);
     let radius = if index != 0 {
@@ -68,12 +70,7 @@ pub(super) fn facing_along(x: f32, y: f32) -> f32 {
 ///   (every row but Ballista 2's) ends where the exe's next update does; [`super::placeables::placeable_update_turn`] goes on
 ///   each frame), anything else is set to it (`CCObject::SetFacing(float)` 0x00699EB0),
 ///   north for a vertical `d`.
-pub(crate) fn apply_facing(
-    world: &mut crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    id: u32,
-    d: Vec3,
-) {
+pub(crate) fn apply_facing(world: &mut World, data: Option<&dyn Data>, id: u32, d: Vec3) {
     let Some(o) = world.get_mut(id) else { return };
     if !o.is_active() {
         o.orientation = d;
@@ -222,7 +219,7 @@ impl Functions<'_> {
                     && !(exclude_dead && self.game.world.is_dead(id))
                     && in_shape(
                         o.position,
-                        crate::game::combat::attack::reach::space_of_target(&self.game, id),
+                        crate::game::combat::attack::reach::space_of_target(self.game.world, self.game.tables, id),
                         shape,
                         l,
                         a,

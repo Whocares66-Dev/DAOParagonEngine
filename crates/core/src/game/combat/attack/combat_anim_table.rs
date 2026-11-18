@@ -1,5 +1,7 @@
 //! `CombatAnimTable` over table 102: the key's packing and the random row.
 
+use crate::game::swing;
+
 /// A row's or a lookup's columns of table 102 in the deathblow handler's `CombatAnimTable` (`CSCommandHandler::Initialize`
 /// 0x00747480 loads it, `Load` 0x00A3B240): the first field PiercingType (0x97F088C1), the second Position (0x0868DFA9),
 /// Appearance (0x052BEA01) and WeaponWield (0x1DE44006) in that order, the third Partsbased (0x79D3E5B1).
@@ -26,7 +28,7 @@ struct SyncDeathWidths {
 impl SyncDeathWidths {
     fn of(rows: &[(i32, SyncDeathKey)]) -> Self {
         let width = |column: fn(&SyncDeathKey) -> u32| {
-            crate::game::swing::column_bit_width(rows.iter().map(|(_, k)| column(k)).max().unwrap_or(0))
+            swing::column_bit_width(rows.iter().map(|(_, k)| column(k)).max().unwrap_or(0))
         };
         Self {
             piercing: width(|k| k.piercing),

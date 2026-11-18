@@ -80,7 +80,7 @@ fn get_melee_ring_position_answers_a_rings_stored_centre() {
     } in cases
     {
         assert_eq!(
-            crate::game::combat::melee_ring::ring_centre(&mut with_book(&mut world).game, who, ring),
+            crate::game::combat::melee_ring::ring_centre(&mut world, Some(&Book), who, ring),
             want,
             "{case}"
         );
@@ -373,7 +373,7 @@ fn a_creatures_strike_point_is_its_nearest_usable_rings_centre() {
         let c = creature(&mut world, row, at);
         world.get_mut(c).unwrap().creature.crust_nodes = nodes.to_vec();
         let _ = centre(&mut world, c, 0);
-        let got = striking_point(&with_book(&mut world).game, c, from);
+        let got = striking_point(with_book(&mut world).game.world, c, from);
         assert!(near(got, want), "{case}: {got:?}");
     }
 }
@@ -401,7 +401,7 @@ fn an_object_of_another_kind_strikes_at_its_position() {
         world.get_mut(o).unwrap().appearance = FAR_FORWARD;
         for from in [Vec3::ZERO, xyz(100.0, 0.0, 0.0), xyz(-5.0, 9.0, 3.0), at] {
             assert_eq!(
-                striking_point(&with_book(&mut world).game, o, from),
+                striking_point(with_book(&mut world).game.world, o, from),
                 at,
                 "{kind:?} from {from:?}"
             );

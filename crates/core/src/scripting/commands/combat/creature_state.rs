@@ -99,7 +99,7 @@ impl Functions<'_> {
         // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted. The pool is
         // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
         let o = m.pop_object()?;
-        let can = crate::game::combat::is_creature(&self.game, o)
+        let can = crate::game::combat::is_creature(self.game.world, o)
             && !crate::game::party::membership::in_pool(self.game.world, o)
             && self
                 .game
@@ -164,7 +164,7 @@ impl Functions<'_> {
             })
             .and_then(|b| b.state.get("body_bag_of"))
             .map(|&c| c as u32)
-            .filter(|&c| crate::game::combat::is_creature(&self.game, c));
+            .filter(|&c| crate::game::combat::is_creature(self.game.world, c));
         if let Some(creature) = creature {
             crate::game::combat::decay::set_decay_delay(self.game.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
         }

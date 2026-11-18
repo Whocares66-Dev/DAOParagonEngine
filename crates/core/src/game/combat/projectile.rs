@@ -3,8 +3,12 @@
 use crate::game::combat::ability::Flight;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::Swing;
+use crate::game::combat::attack::reach;
+use crate::game::effects::projectiles;
 use crate::math::Quat;
 use crate::math::Vec3;
+use crate::world::World;
+use crate::world::game::Data;
 
 /// script.ldf's `COMBAT_RESULT_BLOCKED`: the only writer is an arrow's sweep (0x007E94AB).
 pub const RESULT_BLOCKED: i32 = 5;
@@ -85,10 +89,10 @@ pub const ARROW_SWEEP_BEYOND_SPACE: f32 = 1.2;
 /// plus 1.2 m; none (0) where
 /// the caster is gone or not a creature (`JZ` 0x007E6A3F: not inside, so the sweep runs from the first step). A `Simulation` row
 /// never skips ([`Flying::update`]).
-pub fn arrow_sweep_skip(game: &crate::game::Game<'_>, caster: u32) -> f32 {
-    match game.world.get(caster) {
+pub fn arrow_sweep_skip(world: &World, tables: Option<&dyn Data>, caster: u32) -> f32 {
+    match world.get(caster) {
         Some(o) if o.kind == crate::world::state::object::ObjectType::Creature => {
-            crate::game::combat::attack::reach::per_space(game, caster) + ARROW_SWEEP_BEYOND_SPACE
+            reach::per_space(world, tables, caster) + ARROW_SWEEP_BEYOND_SPACE
         }
         _ => 0.0,
     }
@@ -261,7 +265,7 @@ impl Flying {
     /// `Launch` (0x007E80E0) takes the model's world place (slot 0x34, 0x007E819D; `SetPosition` 0x007E81CD) and turn
     /// ([`Self::held_in`]).
     pub fn released_from(node: Vec3, turn: Quat, offset: f32) -> Self {
-        Self::new(node + turn.rotate(crate::game::effects::projectiles::attach_to_hold_node(offset))).held_in(turn)
+        Self::new(node + turn.rotate(projectiles::attach_to_hold_node(offset))).held_in(turn)
     }
 
     /// The same, asking for the high arc where a ballistic launch has two (`FireProjectile`'s `bWideAngle`).

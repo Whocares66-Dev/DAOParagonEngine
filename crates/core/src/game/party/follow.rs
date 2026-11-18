@@ -48,6 +48,7 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right
@@ -333,7 +334,7 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
         // orientation (+0x130, `Vector3::Scale3` 0x008D8B00 at 0x007A3D73) from its place, facing it.
         _ => {
             return Some(facing_target(
-                at + orientation * crate::game::combat::attack::reach::per_space(&f.game, mover),
+                at + orientation * crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, mover),
             ));
         }
     }
@@ -350,8 +351,8 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
     // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
     // Both personal spaces (slot 0x9C of the target at 0x007A3E73, then the mover's at 0x007A3E83, `FADD` at 0x007A3E85).
-    let away = crate::game::combat::attack::reach::per_space(&f.game, target)
-        + crate::game::combat::attack::reach::per_space(&f.game, mover);
+    let away = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, target)
+        + crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, mover);
     // `Vector3::Scale3` (0x008D8B00 at 0x007A3E9F) added to the target's place (`ADDPS` at 0x007A3EB5).
     Some(facing_target(way * away + at))
 }
@@ -417,7 +418,7 @@ pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u3
 /// area (its slot 0xA0, `GetArea` 0x00695CD0, as `WouldBeLocation` passes it at 0x007608D6 and `PlaceInPartyFormation` at
 /// 0x006AA49C). None for a follower in no area, or a host with no grid: the slot's spot then stays where its offset puts it
 /// (`JZ 0x007607D2` at 0x00760699).
-fn area_grid<'a>(f: &Functions<'a>, follower: u32) -> Option<&'a dyn crate::world::game::Data> {
+fn area_grid<'a>(f: &Functions<'a>, follower: u32) -> Option<&'a dyn Data> {
     let in_area = f
         .game
         .world
@@ -451,7 +452,7 @@ fn area_grid<'a>(f: &Functions<'a>, follower: u32) -> Option<&'a dyn crate::worl
 ///   and neither the free ground nor this step; it holds the world and its host's GetSafeLocation, no walk grid.
 pub fn arrival_reach(
     f: &Functions<'_>,
-    data: &dyn crate::world::game::Data,
+    data: &dyn Data,
     leader: u32,
     follower: u32,
     spot: Vec3,
@@ -461,8 +462,8 @@ pub fn arrival_reach(
     if data.walk_straight(spot, leader_at, mover) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
-    let away = crate::game::combat::attack::reach::per_space(&f.game, leader)
-        + crate::game::combat::attack::reach::per_space(&f.game, follower);
+    let away = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, leader)
+        + crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, follower);
     let probe = f.safe_probe(follower, true);
     match data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe) {
         Some(crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p)) => p,
@@ -507,7 +508,7 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     let motion = world.party_state.motion.get(&leader);
     let reference = motion.map_or(l.position, |m| m.destination);
     let standing = motion.is_none();
-    let start = crate::game::combat::attack::reach::per_space(&f.game, follower)
+    let start = crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables, follower)
         + slot_length(slot)
         + MARGIN
         + if standing { MARGIN } else { 0.0 };

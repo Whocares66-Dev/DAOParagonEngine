@@ -2,32 +2,41 @@
 //!
 //! A sustained ability (a mage's shield, a warrior's stance) is on while its id is in the creature's modal list, in the
 //! order the modes were switched on. Only the scripts change the list: the upkeep effect's apply and removal call
-//! Engine_SetModalAbilityGUI, and a save's load switches its saved modes on again ([`Functions::set_modal_ability`],
+//! Engine_SetModalAbilityGUI, and a save's load switches its saved modes on again ([`set_modal_ability`](crate::game::combat::modal::set_modal_ability),
 //! `ForScript_Engine_SetModalAbilityGUI` 0x0071DA90, the list's one writer). A real change queues the mode's blend tree
 //! for the body (its play-animation command, [`queue_blend_tree`]) and tells the interface; a repeat changes nothing. No
 //! script event is raised either way.
 //!
 //! The engine never switches a mode off itself. It asks the creature's script, as a player's second use does
-//! ([`Functions::switch_modal_off`], `CCCreature::SwitchModalAbilityOff` 0x006B9970: EVENT_TYPE_COMMAND_PENDING run at
+//! ([`switch_modal_off`](crate::game::combat::modal::switch_modal_off), `CCCreature::SwitchModalAbilityOff` 0x006B9970: EVENT_TYPE_COMMAND_PENDING run at
 //! once, int 0 the use-ability command type, int 1 the mode; the script's answer unlists it). It asks
-//! ([`Functions::check_modal_abilities`], `CheckModalAbilities` 0x0071DEE0), walking the list by index so that a mode a
+//! ([`check_modal_abilities`](crate::game::combat::modal::check_modal_abilities), `CheckModalAbilities` 0x0071DEE0), walking the list by index so that a mode a
 //! script unlists inside the walk lets the next one slide past:
 //! - when a use of an ability is queued: the modes of its `Condition_Group` (`CCObject::QueueCommand` 0x0073CEF3);
 //! - when a move or an approach begins: the modes whose `AutoCancel` has bit 0 (0x007A8E06, 0x007A9B96, 0x007AA4AB,
-//!   0x007AA786, [`Functions::cancel_auto_modals`]);
+//!   0x007AA786, [`cancel_auto_modals`](crate::game::combat::modal::cancel_auto_modals));
 //! - when the appearance changes: every mode but the ability of the creature's shapechange effect
 //!   (`CCCreature::SetAppearance` 0x006C1591).
 //!
 //! The player's order on a mode that is on queues no command and asks the switch-off at once ([`order_modal_off`],
 //! `Orders::UseAbility` 0x007F6690).
 
+use crate::game::Game;
+use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
 pub const TYPE_SHAPECHANGE: i32 = 1004;
 
 use crate::TABLE_ABILITIES;
+use crate::game::commands;
+use crate::game::commands::animation;
+use crate::game::commands::queue;
+use crate::gui::quickbar;
+use crate::scripting::delivery;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
 const DURATION_INSTANT: i32 = 1;
@@ -65,7 +74,7 @@ pub struct BlendTreeChange {
 /// and `quiet == 0` for on (0x0071DC78: 1, the tree put first in the creature's list, for a script's call, 0, last, for a
 /// save load's). `PlayAnimationStart` (0x00744870) queues sub-action 37 for the row and then sub-action 5 (0x007A2110) for
 /// the tree, which the host applies when the animation is done.
-pub(crate) fn queue_blend_tree(game: &mut crate::game::Game<'_>, creature: u32, tree: String, on: bool, quiet: bool) {
+pub(crate) fn queue_blend_tree(game: &mut Game<'_>, creature: u32, tree: String, on: bool, quiet: bool) {
     let (row, kind, behaviour) = if on {
         (
             ANIM_MODAL_ENTER,
@@ -80,7 +89,7 @@ pub(crate) fn queue_blend_tree(game: &mut crate::game::Game<'_>, creature: u32, 
         (ANIM_MODAL_EXIT, TREE_KIND_OFF, 0)
     };
     // Blend in: the block's int 7 is 0 (0x0071DC74), which the constructor reads as TRUE.
-    let ints = crate::game::commands::animation::command_ints(row, kind);
+    let ints = animation::command_ints(row, kind);
     let command = crate::game::commands::CommandData {
         kind: crate::game::commands::PLAY_ANIMATION,
         ints,
@@ -88,8 +97,8 @@ pub(crate) fn queue_blend_tree(game: &mut crate::game::Game<'_>, creature: u32, 
         is_static: true,
         ..Default::default()
     };
-    crate::scripting::delivery::through_functions(game, |f| {
-        crate::game::commands::queue::queue_new_command(f, creature, command, behaviour, true)
+    through_functions(game, |f| {
+        queue::queue_new_command(f, creature, command, behaviour, true)
     });
 }
 
@@ -144,14 +153,8 @@ pub const MODE_NO_INSTANCE: i32 = -1;
 /// [`crate::game::combat::ability::find_instance`]) finds in the stats' `CreatureAbilities` (+0x1B4,
 /// [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)); [`MODE_NO_INSTANCE`] without them or without the instance. The order
 /// (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1 (0x00711CD3).
-pub fn is_mode_on(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    who: u32,
-    ability: i32,
-) -> i32 {
-    if !crate::gui::quickbar::has_party_data(world, who)
-        || !crate::game::combat::ability::find_instance(world, data, who, ability)
+pub fn is_mode_on(world: &World, data: Option<&dyn Data>, who: u32, ability: i32) -> i32 {
+    if !quickbar::has_party_data(world, who) || !crate::game::combat::ability::find_instance(world, data, who, ability)
     {
         return MODE_NO_INSTANCE;
     }
@@ -166,17 +169,12 @@ pub const MODE_ON: i32 = 1;
 
 /// Whether the order to use an ability (`PerformAbilityMessage` 0x00711B50) takes it as a mode the caster has on:
 /// [`is_mode_on`] is [`MODE_ON`] (0x00711CD3), so neither an off Status, INT_MIN, nor [`MODE_NO_INSTANCE`] is.
-pub fn order_sees_mode_on(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    who: u32,
-    ability: i32,
-) -> bool {
+pub fn order_sees_mode_on(world: &World, data: Option<&dyn Data>, who: u32, ability: i32) -> bool {
     is_mode_on(world, data, who, ability) == MODE_ON
 }
 
 /// `0x006B9970`: the creature's scripts asked to switch a modal ability off (the module's head).
-pub(crate) fn switch_modal_off(game: &mut crate::game::Game<'_>, creature: u32, ability: i32) {
+pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32) {
     if game.world.get(creature).is_none() {
         return;
     }
@@ -184,13 +182,13 @@ pub(crate) fn switch_modal_off(game: &mut crate::game::Game<'_>, creature: u32, 
     e.creator = creature;
     e.ints = vec![crate::game::commands::USE_ABILITY, ability];
     e.objects = vec![creature, creature];
-    if let Err(error) = crate::scripting::delivery::run_on_object(game, creature, e) {
+    if let Err(error) = delivery::run_on_object(game, creature, e) {
         game.print(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
     }
     // After the event: the blend tree off, queued when the creature has no command under way (0x0073C600 answering 0,
     // 0x006B9A75: a command queued and not begun is not counted), else applied at once.
-    let queued = crate::game::commands::current_command_type(game.world, creature) == 0;
-    if let Some(tree) = blend_tree(game, ability) {
+    let queued = commands::current_command_type(game.world, creature) == 0;
+    if let Some(tree) = blend_tree(game.tables, ability) {
         if queued {
             queue_blend_tree(game, creature, tree, false, false);
         } else if let Some(o) = game.world.get_mut(creature) {
@@ -200,8 +198,8 @@ pub(crate) fn switch_modal_off(game: &mut crate::game::Game<'_>, creature: u32, 
 }
 
 /// An ability's abi_base `BlendTree`, none where empty.
-fn blend_tree(game: &crate::game::Game<'_>, ability: i32) -> Option<String> {
-    game.tables
+fn blend_tree(tables: Option<&dyn Data>, ability: i32) -> Option<String> {
+    tables
         .and_then(|d| d.m2da_string(TABLE_ABILITIES, BLEND_TREE, ability, ""))
         .filter(|t| !t.is_empty())
 }
@@ -209,19 +207,19 @@ fn blend_tree(game: &crate::game::Game<'_>, ability: i32) -> Option<String> {
 /// `Engine_SetModalAbilityGUI` (0x0071DA90, `ForScript_Engine_SetModalAbilityGUI`; the creature's stats' owner is the
 /// creature, which must exist): a mode on is added to the stats' list unless it is there, off is taken out if it is
 /// there. Only a real change of the list asks for its blend tree (an on already on, an off already off, ask nothing),
-/// and only when the ability has one and [`Self::held_items_allow_tree`] says the hands allow it, off as on: sub-action
+/// and only when the ability has one and [`held_items_allow_tree`](crate::game::combat::modal::held_items_allow_tree) says the hands allow it, off as on: sub-action
 /// 0x88 (on, its value `quiet == 0`: the command passes `quiet` 0, a save's load of its modal list 1, 0x0071DC47) or 0x89 (off). Then the interface is told of
 /// the ability (`SetAbilityGuiAttribute` 0x00719A40 with 1 on, 0 off, INT_MIN for no change), recorded in
-/// [`CreatureData::ability_gui`](crate::game::combat::CreatureData). `SwitchModalAbilityOff` ([`Self::switch_modal_off`]) is
+/// [`CreatureData::ability_gui`](crate::game::combat::CreatureData). `SwitchModalAbilityOff` ([`switch_modal_off`](crate::game::combat::modal::switch_modal_off)) is
 /// another path with no hand test.
-pub fn set_modal_ability(game: &mut crate::game::Game<'_>, creature: u32, ability: i32, on: bool, quiet: bool) {
+pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: bool, quiet: bool) {
     if game.world.get(creature).is_none() {
         return;
     }
-    let tree = blend_tree(game, ability);
-    let hands_allow = held_items_allow_tree(game, creature);
+    let tree = blend_tree(game.tables, ability);
+    let hands_allow = held_items_allow_tree(game.world, game.tables, creature);
     // SetAbilityGuiAttribute's gates (0x00719A48, 0x00719A58): the stats' CreatureAbilities and the ability's instance.
-    let has_party_data = crate::gui::quickbar::has_party_data(game.world, creature);
+    let has_party_data = quickbar::has_party_data(game.world, creature);
     let found = crate::game::combat::ability::find_instance(game.world, game.tables, creature, ability);
     let Some(o) = game.world.get_mut(creature) else {
         return;
@@ -254,18 +252,15 @@ pub fn set_modal_ability(game: &mut crate::game::Game<'_>, creature: u32, abilit
 /// Whether the hands let a mode's blend tree play (0x0071DA90's `ok`): each hand counts as 1, an empty one too, and a
 /// held item's base item (+0x464) gives its bitm_base column 0x074DC804 where the row has one; the tree plays when
 /// either hand reads 1. Only two items whose values are both other than 1 forbid it.
-fn held_items_allow_tree(game: &crate::game::Game<'_>, creature: u32) -> bool {
-    let Some(o) = game.world.get(creature) else {
+fn held_items_allow_tree(world: &World, tables: Option<&dyn Data>, creature: u32) -> bool {
+    let Some(o) = world.get(creature) else {
         return true;
     };
     let hand = |slot: &i32| {
         o.equipped
             .get(slot)
-            .and_then(|&i| game.world.get(i).and_then(|i| i.item.as_ref()))
-            .and_then(|i| {
-                game.tables
-                    .and_then(|d| d.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, i.base_item))
-            })
+            .and_then(|&i| world.get(i).and_then(|i| i.item.as_ref()))
+            .and_then(|i| tables.and_then(|d| d.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, i.base_item)))
             .unwrap_or(1)
     };
     hand(&crate::game::items::SLOT_MAIN) == 1 || hand(&crate::game::items::SLOT_OFFHAND) == 1
@@ -274,13 +269,13 @@ fn held_items_allow_tree(game: &crate::game::Game<'_>, creature: u32) -> bool {
 /// The four movement sub-actions' check, after their `SetWeaponState` (`Drive` 0x007A8C20 at 0x007A8E06,
 /// `MoveToLocation` 0x007A99B0 at 0x007A9B96, `ApproachRanged` 0x007AA200 at 0x007AA4AB, `ApproachMelee` 0x007AA560 at
 /// 0x007AA786): every mode whose abi_base `AutoCancel` (0x56625C69) has bit 0 is switched off as the creature sets off.
-pub fn cancel_auto_modals(game: &mut crate::game::Game<'_>, creature: u32) {
+pub fn cancel_auto_modals(game: &mut Game<'_>, creature: u32) {
     check_modal_abilities(game, creature, true, 0, false);
 }
 
 /// The ability of the shapechange effect `0x0071DEE0` finds on the creature: 0 for none.
-fn shapechange_ability(game: &crate::game::Game<'_>, creature: u32) -> i32 {
-    game.world.get(creature).map_or(0, |o| {
+fn shapechange_ability(world: &World, creature: u32) -> i32 {
+    world.get(creature).map_or(0, |o| {
         o.effects
             .valid()
             .filter(|e| {
@@ -297,8 +292,8 @@ fn shapechange_ability(game: &crate::game::Game<'_>, creature: u32) -> i32 {
 }
 
 /// The creature's `i`th mode switched on now, in the order the check walks them.
-fn nth_mode(game: &crate::game::Game<'_>, creature: u32, i: usize) -> Option<i32> {
-    game.world.get(creature).and_then(|o| o.creature.modal.get(i).copied())
+fn nth_mode(world: &World, creature: u32, i: usize) -> Option<i32> {
+    world.get(creature).and_then(|o| o.creature.modal.get(i).copied())
 }
 
 /// `0x0071DEE0`: the creature's modal abilities switched off by the rules of the module's head.
@@ -306,7 +301,7 @@ fn nth_mode(game: &crate::game::Game<'_>, creature: u32, i: usize) -> Option<i32
 /// The modal abilities are walked in the order they were switched on, the list read again at each step (a switch-off
 /// during the walk moves the later ones up and the next is passed over, as the exe's index walk does).
 pub(crate) fn check_modal_abilities(
-    game: &mut crate::game::Game<'_>,
+    game: &mut Game<'_>,
     creature: u32,
     auto_cancel: bool,
     ability: i32,
@@ -323,14 +318,14 @@ pub(crate) fn check_modal_abilities(
         0
     };
     let shape = if shapechange {
-        shapechange_ability(game, creature)
+        shapechange_ability(game.world, creature)
     } else {
         0
     };
     // The column values the exe keeps across the walk (param_3 and local_24, 0 at first).
     let (mut auto, mut other_group) = (0, 0);
     let mut i = 0;
-    while let Some(modal) = nth_mode(game, creature, i) {
+    while let Some(modal) = nth_mode(game.world, creature, i) {
         let by_auto = auto_cancel && {
             if let Some(v) = int("AutoCancel", modal) {
                 auto = v;
@@ -355,7 +350,7 @@ pub(crate) fn check_modal_abilities(
 /// CALL at 0x0073CEF3, for a creature given a command of type 0x19), made inside the queueing, once the command is
 /// on the list; the function asks neither the pause nor the stopped clocks. With no tables and no scripts in this
 /// call's hands, the world's installed machine makes it ([`crate::world::World::with_script_host`]).
-pub(crate) fn queued_ability_check(game: &mut crate::game::Game<'_>, creature: u32, ability: i32) {
+pub(crate) fn queued_ability_check(game: &mut Game<'_>, creature: u32, ability: i32) {
     if game.scripts.is_some() || game.tables.is_some() {
         check_modal_abilities(game, creature, false, ability, false);
     } else {
@@ -368,16 +363,16 @@ pub(crate) fn queued_ability_check(game: &mut crate::game::Game<'_>, creature: u
 /// queueing (0x0073CEF3), where the exe runs it: a mode of the ability's condition group is off, its DEACTIVATE event
 /// delivered, before the call returns. False where there is no such object; the scripts' log with it.
 pub fn queue_player_command_now(
-    world: &mut crate::world::World,
+    world: &mut World,
     scripts: &mut dyn crate::scripting::events::Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     object: u32,
     command: crate::game::commands::CommandData,
 ) -> (bool, Vec<String>) {
-    let mut f = crate::scripting::delivery::functions(world);
+    let mut f = delivery::functions(world);
     f.game.scripts = Some(scripts);
     f.game.tables = data;
-    let queued = crate::game::commands::queue::queue_player_command(&mut f, object, command, false);
+    let queued = queue::queue_player_command(&mut f, object, command, false);
     (queued, f.game.take_printed())
 }
 
@@ -385,16 +380,16 @@ pub fn queue_player_command_now(
 /// modal list): the order queues no command and goes to `0x006B9970`, the switch-off, at once. The host's quickbar
 /// order asks this first; true when the ability was a mode switched on, and the switch-off has run.
 pub fn order_modal_off(
-    world: &mut crate::world::World,
+    world: &mut World,
     scripts: &mut dyn crate::scripting::events::Scripts,
-    data: Option<&dyn crate::world::game::Data>,
+    data: Option<&dyn Data>,
     creature: u32,
     ability: i32,
 ) -> (bool, Vec<String>) {
     if !world.get(creature).is_some_and(|o| o.creature.modal.contains(&ability)) {
         return (false, Vec::new());
     }
-    let mut f = crate::scripting::delivery::functions(world);
+    let mut f = delivery::functions(world);
     f.game.scripts = Some(scripts);
     f.game.tables = data;
     switch_modal_off(&mut f.game, creature, ability);
