@@ -409,7 +409,12 @@ fn an_impacts_object_1_is_the_item_only_for_an_item_ability() {
             panic!("{}: one impact queued: {queued:?}", row.case);
         };
         let wanted = if row.object_1_is_item { potion } else { OBJECT_INVALID };
-        assert_eq!(e.data.objects()[1], wanted, "{}", row.case);
+        assert_eq!(
+            e.data.get(crate::scripting::event_types::ability_cast_impact::ITEM),
+            wanted,
+            "{}",
+            row.case
+        );
     }
 }
 

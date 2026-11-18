@@ -28,9 +28,9 @@ use crate::world::state::object::ObjectType;
 const TABLE_PERSISTENT: i32 = 96;
 
 /// events_h's `EVENT_TYPE_ENTER`, `EVENT_TYPE_EXIT`, `EVENT_TYPE_AOE_HEARTBEAT`.
-pub(crate) const ENTER: i32 = 8;
-pub(crate) const EXIT: i32 = 9;
-pub(crate) const HEARTBEAT: i32 = 74;
+pub(crate) const ENTER: i32 = crate::scripting::event_types::region::ENTER;
+pub(crate) const EXIT: i32 = crate::scripting::event_types::region::EXIT;
+pub(crate) const HEARTBEAT: i32 = crate::scripting::event_types::heartbeat::KIND;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT` (the timed one is `crate::game::effects::DURATION_TEMPORARY`).
 const PERMANENT: i32 = 3;
@@ -276,12 +276,9 @@ fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Optio
         Some(a) => (a.creator, a.ability),
         None => (creature, 0),
     };
-    let mut e = EventData::new(kind);
-    e.creator = creator;
-    e.target = creature;
-    e.data.set_ints(vec![ability]);
-    e.data.set_objects(vec![region]);
-    Some(e)
+    Some(crate::scripting::event_types::region::region(
+        kind, creator, creature, ability, region,
+    ))
 }
 
 /// The event queued through `AIMaster::AddEventDeltaTime(0, 0, creature, region, 10, event)` (bNow 0, the scan's and
@@ -1000,10 +997,7 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
     };
     let Some(a) = o.aoe.as_mut() else { return false };
     if std::mem::take(&mut a.heartbeat_pending) {
-        let mut e = EventData::new(HEARTBEAT);
-        e.creator = a.creator;
-        e.data.set_objects(vec![aoe]);
-        e.data.set_ints(vec![a.ability]);
+        let e = crate::scripting::event_types::heartbeat::first_update(a.creator, aoe, a.ability);
         if let Err(error) = delivery::run_on_object(game, aoe, e) {
             game.print(format!("area of effect {aoe}: event {HEARTBEAT}: {error}"));
         }

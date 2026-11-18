@@ -1,7 +1,6 @@
 //! `CSSubActionHandler::TurnToward`, `TurnToObject`, `TurnToPoint` and `AttackPendingTurn`.
 
 use crate::game::Game;
-use crate::game::combat::attack::COMMAND_PENDING;
 use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::swing::FLAG_SWING_DISABLED;
@@ -9,7 +8,6 @@ use crate::game::combat::melee_ring;
 use crate::game::effects::queries;
 use crate::math::Vec3;
 use crate::scripting::delivery;
-use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -152,11 +150,7 @@ pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Resu
     if game.world.get(target).is_none() {
         return Err(TARGET_DESTROYED);
     }
-    let mut e = EventData::new(COMMAND_PENDING);
-    e.creator = owner;
-    e.target = owner;
-    e.data.set_ints(vec![crate::game::commands::ATTACK, 1]);
-    e.data.set_objects(vec![owner, target]);
+    let e = crate::scripting::event_types::command_pending::attack(owner, target);
     if let Err(error) = delivery::run_on_object(game, owner, e) {
         game.print(format!("COMMAND_PENDING of {owner}: {error}"));
     }

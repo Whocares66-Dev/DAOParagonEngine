@@ -38,7 +38,13 @@ fn impact_event(world: &mut World, attacker: u32, text: &str) -> Vec<(u32, i32, 
     std::iter::from_fn(|| world.next_given_to())
         .map(|(_, q)| q.event)
         .filter(|e| e.kind == ATTACK_IMPACT)
-        .map(|e| (e.target, e.data.ints()[0], e.data.ints()[1]))
+        .map(|e| {
+            (
+                e.target,
+                e.data.get(crate::scripting::event_types::attack_impact::RESULT),
+                e.data.get(crate::scripting::event_types::attack_impact::EFFECT),
+            )
+        })
         .collect()
 }
 
@@ -163,10 +169,16 @@ fn an_impact_event_named_left_raises_the_off_hands_record() {
     attack(&mut s, a, t, 0);
     let began = until_swing(&mut s, a);
     until(&mut s, began, LEFT_IMPACT + FRAME_MS / 1000.0);
-    let left: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.data.ints()[0]).collect();
+    let left: Vec<i32> = impacts(&mut s)
+        .iter()
+        .map(|(_, e)| e.data.get(crate::scripting::event_types::attack_impact::RESULT))
+        .collect();
     assert_eq!(left, [HIT], "the off hand's at the Left event");
     until(&mut s, began, IMPACT + FRAME_MS / 1000.0);
-    let plain: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.data.ints()[0]).collect();
+    let plain: Vec<i32> = impacts(&mut s)
+        .iter()
+        .map(|(_, e)| e.data.get(crate::scripting::event_types::attack_impact::RESULT))
+        .collect();
     assert_eq!(plain, [RESULT_MISS], "the main hand's at the plain event");
 }
 
@@ -231,7 +243,10 @@ fn an_impact_carries_the_record_as_it_stands_at_the_event() {
     );
     s.cmd(a, SET_ATTACK_RESULT, &[O(a), I(RESULT_MISS), first, I(0), second]);
     until(&mut s, began, IMPACT + FRAME_MS / 1000.0);
-    let raised: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.data.ints()[0]).collect();
+    let raised: Vec<i32> = impacts(&mut s)
+        .iter()
+        .map(|(_, e)| e.data.get(crate::scripting::event_types::attack_impact::RESULT))
+        .collect();
     assert_eq!(raised, [RESULT_MISS]);
     // A forced result's swing, no script having written its records, raises none at its clip's events.
     let (mut s, a, t) = fight(CLOSE);

@@ -23,7 +23,6 @@
 
 use crate::game::Game;
 use crate::scripting::delivery::through_functions;
-use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -178,10 +177,7 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
     if game.world.get(creature).is_none() {
         return;
     }
-    let mut e = EventData::new(crate::game::combat::attack::COMMAND_PENDING);
-    e.creator = creature;
-    e.data.set_ints(vec![crate::game::commands::USE_ABILITY, ability]);
-    e.data.set_objects(vec![creature, creature]);
+    let e = crate::scripting::event_types::command_pending::modal_off(creature, ability);
     if let Err(error) = delivery::run_on_object(game, creature, e) {
         game.print(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
     }

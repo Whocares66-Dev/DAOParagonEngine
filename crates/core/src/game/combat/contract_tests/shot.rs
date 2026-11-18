@@ -140,12 +140,16 @@ fn a_shots_attack_impact_comes_from_its_arrow_when_it_arrives() {
     // It flies straight from the shooter's hand height to where the target stands.
     let aim = Vec3::new(5.0, 0.0, 0.0);
     assert!(
-        impact.data.vectors()[0].distance(aim) < 0.011,
+        impact
+            .data
+            .get(crate::scripting::event_types::attack_impact::AT)
+            .distance(aim)
+            < 0.011,
         "{:?}",
         impact.data.vectors()
     );
     let way = (aim - Vec3::Z * crate::game::swing::ARROW_LAUNCH_HEIGHT).normalized();
-    let heading = impact.data.vectors()[1];
+    let heading = impact.data.get(crate::scripting::event_types::attack_impact::HEADING);
     assert!(heading.distance(way) < 1e-4, "{heading:?}");
     assert!(matches!(level.ended[..], [Some(_)]));
 }
@@ -213,7 +217,11 @@ fn a_stopped_arrow_is_blocked_unless_it_missed() {
         let [impact] = &given[..] else {
             panic!("{case}: one impact: {given:?}");
         };
-        assert_eq!(impact.data.ints()[0], wanted, "{case}");
+        assert_eq!(
+            impact.data.get(crate::scripting::event_types::attack_impact::RESULT),
+            wanted,
+            "{case}"
+        );
     }
 }
 

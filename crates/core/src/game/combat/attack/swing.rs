@@ -2,8 +2,6 @@
 
 use crate::ai::ai_slice;
 use crate::game::Game;
-use crate::game::combat::attack::ATTACK_IMPACT;
-use crate::game::combat::attack::COMMAND_PENDING;
 use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::RESULT_DEATHBLOW;
 use crate::game::combat::attack::TARGET_DESTROYED;
@@ -17,7 +15,6 @@ use crate::game::items::item_props;
 use crate::game::performing;
 use crate::math::Vec3;
 use crate::scripting::delivery;
-use crate::scripting::events::EventData;
 use crate::scripting::events::Queued;
 use crate::world::World;
 use crate::world::creature::effect_queries;
@@ -146,11 +143,7 @@ pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: b
     // write each hand they attack with.
     // `CCCreature::SignalAttackPending` (0x006A4000, from `Swing` 0x007A8949; the same event inline in `ShotPending`): the event,
     // its ints 1 and 1 and its objects the attacker and the target.
-    let mut e = EventData::new(COMMAND_PENDING);
-    e.creator = attacker;
-    e.target = attacker;
-    e.data.set_ints(vec![crate::game::commands::ATTACK, 1]);
-    e.data.set_objects(vec![attacker, target]);
+    let e = crate::scripting::event_types::command_pending::attack(attacker, target);
     if let Err(error) = delivery::run_on_object(game, attacker, e) {
         game.print(format!("COMMAND_PENDING of {attacker}: {error}"));
     }
@@ -470,11 +463,7 @@ pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>, fallback: f32)
 /// on-hit events are `item_props::landed_blow`'s.
 pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swing) {
     for hand in swing.hands.iter().filter(|h| h.result != 0) {
-        let mut e = EventData::new(ATTACK_IMPACT);
-        e.creator = attacker;
-        e.target = target;
-        e.data.set_objects(vec![attacker, target]);
-        e.data.set_ints(vec![hand.result, hand.effect]);
+        let e = crate::scripting::event_types::attack_impact::swing(attacker, target, hand.result, hand.effect);
         let at = world.now;
         world.queue_delayed_to(
             attacker,

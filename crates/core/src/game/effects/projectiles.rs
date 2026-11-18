@@ -697,16 +697,18 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
 /// [`crate::game::items::item_props::landed_blow`]).
 fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &Projectile, receiver: u32, hits: Option<&[u32]>) {
     let at = game.world.get(id).map_or(p.flying.at, |o| o.position);
-    let mut e = EventData::new(ATTACK_IMPACT);
-    e.creator = id;
-    e.target = receiver;
-    e.data.set_objects(vec![receiver]);
-    match hits {
-        Some(ids) => e.data.extend_objects(ids.iter().copied()),
-        None => e.data.push_object(p.record.target),
-    }
-    e.data.set_ints(vec![p.record.result, p.record.effect, p.base_item]);
-    e.data.set_vectors(vec![at, p.flying.heading()]);
+    let struck = hits.map_or_else(|| vec![p.record.target], <[u32]>::to_vec);
+    let e =
+        crate::scripting::event_types::attack_impact::projectile(crate::scripting::event_types::attack_impact::Shot {
+            projectile: id,
+            receiver,
+            struck: &struck,
+            result: p.record.result,
+            effect: p.record.effect,
+            base_item: p.base_item,
+            at,
+            heading: p.flying.heading(),
+        });
     queue_now(game.world, receiver, e);
     if p.from_ammunition {
         let blow = Swing {
@@ -774,6 +776,3 @@ pub const DYNAMIC_MASK: u32 = 0x20002;
 /// A model's width at most this casts no side rays (the double at 0x00AE7D70, compared at 0x007E8D7C with the f32 width
 /// widened: a width of 0.1f32, just above the double, casts them).
 const SIDE_RAYS_OVER: f64 = 0.1;
-
-/// script.ldf's `EVENT_TYPE_ATTACK_IMPACT`.
-const ATTACK_IMPACT: i32 = 29;

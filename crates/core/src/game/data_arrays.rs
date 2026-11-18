@@ -217,3 +217,105 @@ impl DataArrays {
         self.vectors.extend(values);
     }
 }
+
+/// A place in one of a block's lists, declared once where the block's holder says what the place carries (an event
+/// type's module under [`crate::scripting::event_types`]), with the value it holds: read with the getter's default past
+/// the end, written with the setters' rule.
+pub trait Slot: Copy {
+    /// What the place holds.
+    type Value;
+    /// The value at the place (`CDataArrays::GetInteger` 0x00A5A220 and its kin).
+    fn get(self, block: &DataArrays) -> Self::Value;
+    /// The value put at the place (`CDataArrays::SetInteger` 0x00A5B710 and its kin).
+    fn set(self, block: &mut DataArrays, value: Self::Value);
+}
+
+/// An integer's place: what `GetInteger` (0x00A5A220) reads, 0 past the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Int(usize);
+/// An object's place: what `GetObject` (0x00A5A2B0) reads, -1 past the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Object(usize);
+/// A vector's place: what `GetVector` (0x00A59F10) reads, the zero vector past the end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vector(usize);
+/// The objects from a place to the list's end, set one by one from it (an impact's ids struck).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjectsFrom(usize);
+
+impl Int {
+    pub(crate) const fn at(index: usize) -> Self {
+        Self(index)
+    }
+}
+impl Object {
+    pub(crate) const fn at(index: usize) -> Self {
+        Self(index)
+    }
+}
+impl Vector {
+    pub(crate) const fn at(index: usize) -> Self {
+        Self(index)
+    }
+}
+impl ObjectsFrom {
+    pub(crate) const fn at(index: usize) -> Self {
+        Self(index)
+    }
+}
+
+impl Slot for Int {
+    type Value = i32;
+    fn get(self, block: &DataArrays) -> i32 {
+        block.ints.get(self.0).copied().unwrap_or(0)
+    }
+    fn set(self, block: &mut DataArrays, value: i32) {
+        put(&mut block.ints, self.0, 0, value);
+    }
+}
+
+/// `GetObject` (0x00A5A2B0) past the end of the list: -1.
+const NO_OBJECT: u32 = u32::MAX;
+
+impl Slot for Object {
+    type Value = u32;
+    fn get(self, block: &DataArrays) -> u32 {
+        block.objects.get(self.0).copied().unwrap_or(NO_OBJECT)
+    }
+    fn set(self, block: &mut DataArrays, value: u32) {
+        put(&mut block.objects, self.0, 0, value);
+    }
+}
+
+impl Slot for Vector {
+    type Value = Vec3;
+    fn get(self, block: &DataArrays) -> Vec3 {
+        block.vectors.get(self.0).copied().unwrap_or(Vec3::ZERO)
+    }
+    fn set(self, block: &mut DataArrays, value: Vec3) {
+        put(&mut block.vectors, self.0, Vec3::ZERO, value);
+    }
+}
+
+impl Slot for ObjectsFrom {
+    type Value = Vec<u32>;
+    fn get(self, block: &DataArrays) -> Vec<u32> {
+        block.objects.get(self.0..).map(<[u32]>::to_vec).unwrap_or_default()
+    }
+    fn set(self, block: &mut DataArrays, value: Vec<u32>) {
+        for (k, id) in value.into_iter().enumerate() {
+            put(&mut block.objects, self.0 + k, 0, id);
+        }
+    }
+}
+
+impl DataArrays {
+    /// The value at a declared place.
+    pub fn get<S: Slot>(&self, slot: S) -> S::Value {
+        slot.get(self)
+    }
+    /// The value put at a declared place, by the setters' rule.
+    pub fn set<S: Slot>(&mut self, slot: S, value: S::Value) {
+        slot.set(self, value);
+    }
+}

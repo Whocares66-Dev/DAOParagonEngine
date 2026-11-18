@@ -939,7 +939,10 @@ fn a_homing_projectile_lands_on_its_target() {
     let found = due(&mut w);
     let [(to, _, e)] = &found[..] else { panic!("{found:?}") };
     assert_eq!((*to, e.kind, e.creator), (me, ATTACK_IMPACT, h));
-    assert_eq!(e.data.vectors()[0], position_of(&w, target));
+    assert_eq!(
+        e.data.get(crate::scripting::event_types::attack_impact::AT),
+        position_of(&w, target)
+    );
 }
 
 /// When a ballistic projectile is fired, the projectile shall land on its point, or, too slow to reach it, be removed
@@ -970,7 +973,11 @@ fn a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch() {
             };
             assert_eq!((e.kind, e.creator), (ATTACK_IMPACT, shot), "{case}");
             assert!(
-                near_by(e.data.vectors()[0], Vec3::new(0.0, 20.0, 0.0), 1e-3),
+                near_by(
+                    e.data.get(crate::scripting::event_types::attack_impact::AT),
+                    Vec3::new(0.0, 20.0, 0.0),
+                    1e-3
+                ),
                 "{case}: {e:?}"
             );
         } else {
@@ -1141,10 +1148,20 @@ fn the_impacts_objects_are_the_event_target_then_the_struck() {
 fn the_impacts_place_is_where_the_projectile_is() {
     let (mut w, id, _, _) = impacting(0);
     let e = land(&mut w, id).remove(0).2;
-    assert_eq!(e.data.vectors()[0], Vec3::new(1.0, 2.0, 3.0), "a landing");
+    assert_eq!(
+        e.data.get(crate::scripting::event_types::attack_impact::AT),
+        Vec3::new(1.0, 2.0, 3.0),
+        "a landing"
+    );
     let (w, id, e) = turning_strike();
     assert!(near(position_of(&w, id), Vec3::new(1.0, 1.0, 0.0)), "it moved on");
-    assert!(near(e.data.vectors()[0], Vec3::new(1.0, 0.0, 0.0)), "a sweep: {e:?}");
+    assert!(
+        near(
+            e.data.get(crate::scripting::event_types::attack_impact::AT),
+            Vec3::new(1.0, 0.0, 0.0)
+        ),
+        "a sweep: {e:?}"
+    );
 }
 
 /// When a projectile raises ATTACK_IMPACT, the projectile shall immediately make its vector 1 its model's Y axis, the

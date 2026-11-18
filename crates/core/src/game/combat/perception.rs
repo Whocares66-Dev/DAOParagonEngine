@@ -48,8 +48,8 @@ use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_PERCEPTION_APPEAR` and `_DISAPPEAR`.
-pub const APPEAR: i32 = 25;
-pub const DISAPPEAR: i32 = 26;
+pub const APPEAR: i32 = crate::scripting::event_types::perception::APPEAR;
+pub const DISAPPEAR: i32 = crate::scripting::event_types::perception::DISAPPEAR;
 
 /// A creature's perception range where the host gives it none: ranges.gda's (m2da 134) PrimaryRange for class 9, which
 /// 2,266 of 2,486 templates have. The engine's range is that column at the row of the template's PerceptionClass, set when
@@ -337,7 +337,11 @@ fn let_go_of_lost(world: &mut World, perceiver: u32, data: &dyn Data, view: &dyn
         let suppressed = exists && non_combatant_outside_party(world, perceiver, o);
         if !suppressed && !events::gated(world, perceiver, DISAPPEAR) {
             let hostile = exists && hostile_to(world, perceiver, o);
-            send(world, DISAPPEAR, perceiver, o, vec![hostile.into()]);
+            send(
+                world,
+                perceiver,
+                crate::scripting::event_types::perception::disappear(perceiver, o, hostile),
+            );
         }
         if why == Lost::Stealth {
             stealth = true;
@@ -561,12 +565,7 @@ fn arm_stealth_check(world: &mut World, data: &dyn Data, perceiver: u32, other: 
 /// Queues a perception event to `perceiver` about `other`, at once (`AIMaster::AddEventDeltaTime` 0x0064ACE0 with no delay,
 /// the perceiver its creator and its addressee: 0x006B8BEA for DISAPPEAR, 0x006AFE21 for APPEAR). Its target field and
 /// object 0 are `other`. A queued event, which waits for the next drain (`AIMaster::Update` 0x0064AF00) as any other.
-fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>) {
-    let mut event = EventData::new(kind);
-    event.creator = perceiver;
-    event.target = other;
-    event.data.set_objects(vec![other]);
-    event.data.set_ints(ints);
+fn send(world: &mut World, perceiver: u32, event: EventData) {
     let at = world.now;
     world.queue_delayed_to(
         perceiver,
@@ -586,13 +585,17 @@ fn send_perception_appear(world: &mut World, perceiver: u32, other: u32, hostili
     if non_combatant_outside_party(world, perceiver, other) || events::gated(world, perceiver, APPEAR) {
         return;
     }
-    let ints = vec![
-        hostile_to(world, perceiver, other).into(),
-        stealthed(world, other).into(),
-        hostility_changed.into(),
-        every_update.into(),
-    ];
-    send(world, APPEAR, perceiver, other, ints);
+    let seen = crate::scripting::event_types::perception::Seen {
+        hostile: hostile_to(world, perceiver, other),
+        stealthed: stealthed(world, other),
+        hostility_changed,
+        every_update,
+    };
+    send(
+        world,
+        perceiver,
+        crate::scripting::event_types::perception::appear(perceiver, other, seen),
+    );
 }
 
 /// `other` taken into `perceiver`'s set and APPEAR raised (`CCCreature::AddPerceived` 0x006B3240): the set changes before

@@ -16,7 +16,7 @@
 use crate::game::Game;
 use crate::game::abilities::gate::can_use_ability;
 use crate::game::combat::CastRecord;
-use crate::game::combat::attack::{COMMAND_PENDING, FAILED};
+use crate::game::combat::attack::FAILED;
 use crate::game::commands::{Location, USE_ABILITY};
 use crate::math::Vec3;
 use crate::scripting::delivery::through_functions;
@@ -27,9 +27,9 @@ use crate::world::game::Data;
 
 /// script.ldf's `EVENT_TYPE_ABILITY_CAST_IMPACT` and `EVENT_TYPE_ABILITY_CAST_START`; and
 /// `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED`, not in script.ldf (`ability_core`'s `case 93`).
-pub const ABILITY_CAST_IMPACT: i32 = 31;
-pub const ABILITY_CAST_START: i32 = 32;
-pub const PROJECTILE_LAUNCHED: i32 = 93;
+pub const ABILITY_CAST_IMPACT: i32 = crate::scripting::event_types::ability_cast_impact::KIND;
+pub const ABILITY_CAST_START: i32 = crate::scripting::event_types::ability_cast_start::KIND;
+pub const PROJECTILE_LAUNCHED: i32 = crate::scripting::event_types::projectile_launched::KIND;
 
 /// The script the engine names for an ability's cast and impact (`0x006985F0`, given the name).
 pub const ABILITY_CORE: &str = "ability_core";
@@ -667,24 +667,13 @@ pub fn ability_pending(
     item: u32,
     at: Vec3,
 ) -> Result<(), i32> {
-    let location = Location {
-        area: game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
-        position: at,
-        facing: 0.0,
-        orientation: None,
-    };
     // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's, [`NOT_A_CREATURE`]).
     if game.world.get(caster).is_none() {
         return Err(NOT_A_CREATURE);
     }
     // The command's result (+0x3D4) is read after the event (0x007A8568) and written nowhere before it: an answer left from
     // an earlier command stands where the script gives none.
-    let mut e = EventData::new(COMMAND_PENDING);
-    e.creator = caster;
-    e.target = caster;
-    e.data.set_ints(vec![USE_ABILITY, ability]);
-    e.data.set_objects(vec![caster, target, item]);
-    e.data.set_vectors(vec![location.position]);
+    let e = crate::scripting::event_types::command_pending::ability(caster, ability, target, item, at);
     if let Err(error) = delivery::run_on_object(game, caster, e) {
         game.print(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
     }
@@ -788,17 +777,13 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     {
         return Err(FAILED);
     }
-    let mut e = EventData::new(ABILITY_CAST_START);
-    e.creator = caster;
-    e.target = caster;
-    e.data.set_ints(vec![ability]);
     // Object 1 is the item only for an item ability (`AbilityType` 4, 0x007A757B), else invalid.
     let item_object = if row.ability_type == ITEM_TYPE {
         item
     } else {
         OBJECT_INVALID
     };
-    e.data.set_objects(vec![caster, item_object, target]);
+    let e = crate::scripting::event_types::ability_cast_start::use_ability(caster, ability, item_object, target);
     if let Err(error) = through_functions(game, |f| f.handle_event(caster, e, ABILITY_CORE)) {
         game.print(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
     }
@@ -819,12 +804,7 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
 pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&CastRecord>) -> Option<u32> {
     if let Some(record) = record.filter(|r| r.ability != 0) {
         let ability = record.ability;
-        let mut e = EventData::new(PROJECTILE_LAUNCHED);
-        e.creator = caster;
-        e.target = caster;
-        e.data.set_ints(vec![ability]);
-        e.data.set_objects(vec![caster]);
-        e.data.set_vectors(vec![record.point]);
+        let e = crate::scripting::event_types::projectile_launched::launch(caster, ability, record.point);
         if let Err(error) = through_functions(game, |f| f.handle_event(caster, e, ABILITY_CORE)) {
             game.print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
         }
@@ -856,12 +836,17 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
         .m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")
         .unwrap_or(0)
         == ITEM_TYPE;
-    let mut e = EventData::new(ABILITY_CAST_IMPACT);
-    e.creator = caster;
     let item_object = if item_ability { record.item } else { OBJECT_INVALID };
-    e.data.set_objects(vec![caster, item_object, record.target]);
-    e.data.set_ints(vec![record.ability, record.resistance]);
-    e.data.set_vectors(vec![record.point]);
+    let e = crate::scripting::event_types::ability_cast_impact::use_ability(
+        crate::scripting::event_types::ability_cast_impact::Cast {
+            caster,
+            item: item_object,
+            target: record.target,
+            ability: record.ability,
+            result: record.resistance,
+            at: record.point,
+        },
+    );
     let active_member = membership::is_active_party_member(game.world, caster);
     if !(item_ability && active_member) || game.scripts.is_none() {
         queue_impact(game.world, caster, e);
@@ -914,8 +899,6 @@ pub fn queue_ability_cast_impact(
     flying: &crate::game::combat::projectile::Flying,
     hits: Option<&[u32]>,
 ) {
-    let mut e = EventData::new(ABILITY_CAST_IMPACT);
-    e.creator = caster;
     let receiver_is_creature = world
         .get(receiver)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
@@ -925,13 +908,17 @@ pub fn queue_ability_cast_impact(
     } else {
         OBJECT_INVALID
     };
-    e.data.set_objects(vec![receiver, item]);
-    match hits {
-        None => e.data.push_object(record.target),
-        Some(ids) => e.data.extend_objects(ids.iter().copied()),
-    }
-    e.data.set_ints(vec![record.ability, record.resistance]);
-    e.data.set_vectors(vec![flying.at, flying.heading()]);
+    let struck = hits.map_or_else(|| vec![record.target], <[u32]>::to_vec);
+    let e = crate::scripting::event_types::ability_cast_impact::projectile(
+        caster,
+        receiver,
+        item,
+        &struck,
+        record.ability,
+        record.resistance,
+        flying.at,
+        flying.heading(),
+    );
     queue_impact(world, receiver, e);
 }
 
@@ -1016,20 +1003,24 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
     if data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE) {
         can_use::release_for_use(world, creature, record.item);
     }
-    let mut e = EventData::new(ABILITY_CAST_IMPACT);
-    e.creator = creature;
-    e.target = record.target;
-    e.data.set_ints(vec![record.ability, record.resistance, hit]);
-    if !event_text.is_empty() {
-        e.data.push_int(i32::from(!event_text.starts_with("Left")));
-    }
+    let not_left = (!event_text.is_empty()).then(|| i32::from(!event_text.starts_with("Left")));
     let item = if data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE) {
         record.item
     } else {
         OBJECT_INVALID
     };
-    e.data.set_objects(vec![creature, item, record.target]);
-    e.data.set_vectors(vec![record.point]);
+    let e = crate::scripting::event_types::ability_cast_impact::animation(
+        crate::scripting::event_types::ability_cast_impact::Cast {
+            caster: creature,
+            item,
+            target: record.target,
+            ability: record.ability,
+            result: record.resistance,
+            at: record.point,
+        },
+        hit,
+        not_left,
+    );
     let at = world.now;
     // AddEventDeltaTime(0, 0, creature, creature, 10, event), the CALL at 0x006AF5C6: a queued event.
     world.queue_delayed_to(

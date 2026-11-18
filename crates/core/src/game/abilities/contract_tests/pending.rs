@@ -162,7 +162,11 @@ fn the_pending_events_location_is_the_steps_vector() {
     let (_, event, _, _, _, _) = pending_of(Use::Bolt, at);
     let event = event.unwrap();
     assert_eq!(event.data.vectors().len(), 1);
-    assert_eq!(event.data.vectors()[0], at, "not the target's place (10, 0, 0)");
+    assert_eq!(
+        event.data.get(crate::scripting::event_types::command_pending::AT),
+        at,
+        "not the target's place (10, 0, 0)"
+    );
 }
 
 /// When the caster's script has answered COMMAND_PENDING, the use-ability command shall immediately allow the use only
