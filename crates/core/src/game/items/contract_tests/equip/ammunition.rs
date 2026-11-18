@@ -460,6 +460,17 @@ enum Leaves {
     Unequip,
     DisplacedByAnEquip,
     SplitOffPart,
+    /// Destroyed while worn, through the world's installed tables (`CCItem::EventHandler` 0x00753B10 removes it first).
+    Destroyed,
+}
+
+/// No script: the world's installed host for a destroy, which reads only the tables.
+struct NoScripts;
+
+impl crate::scripting::events::Scripts for NoScripts {
+    fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
+        None
+    }
 }
 
 /// A case of [`a_launcher_leaving_takes_its_sets_made_ammunition_with_it`]: how it leaves, the set it was in, the flags held,
@@ -485,10 +496,11 @@ impl Gone {
 }
 
 /// When a launcher leaves a slot, the equipment shall immediately destroy the made ammunition of the set it left, not under the
-/// flag 0x200; an item with no Ammo destroys none. [`Equipment::OnItemRemoved` 0x00797E20 at 0x00797EA1, `DestroyMadeAmmo` 0x006A5D0E]
+/// flag 0x200; an item with no Ammo destroys none. [`Equipment::OnItemRemoved` 0x00797E20 at 0x00797EA1, `DestroyMadeAmmo` 0x006A5D0E;
+/// destroyed while worn: `CCItem::EventHandler` 0x00753B10, `ForScript_RemoveItem` 0x00762100]
 #[test]
 fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
-    use Leaves::{DisplacedByAnEquip, Removal, SplitOffPart, Unequip};
+    use Leaves::{Destroyed, DisplacedByAnEquip, Removal, SplitOffPart, Unequip};
     let cases = [
         Gone::new("a removal, active set", Removal, SET_0, 0, DESTROYED),
         Gone::new("a removal, a stowed set", Removal, SET_1, 0, DESTROYED),
@@ -496,6 +508,7 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
         Gone::new("a script's unequip", Unequip, SET_0, 0, DESTROYED),
         Gone::new("an equip displaces it", DisplacedByAnEquip, SET_0, 0, DESTROYED),
         Gone::new("a part split off a stack", SplitOffPart, SET_0, 0, DESTROYED),
+        Gone::new("destroyed while worn", Destroyed, SET_0, 0, DESTROYED),
     ];
     for r in cases {
         let mut b = Bench::new();
@@ -516,6 +529,12 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
         if matches!(r.how, SplitOffPart) {
             b.data(launcher).stack = 3;
         }
+        if matches!(r.how, Destroyed) {
+            let tables: &'static crate::game::items::tests::Tables =
+                Box::leak(Box::new(crate::game::items::tests::Tables::new()));
+            crate::test_support::install_scripts(&mut b.w, NoScripts, Some(tables));
+            crate::game::items::remove_before_destroy(&mut b.w, launcher);
+        }
         b.with(|f| {
             f.with_flags(r.flags, |f| match r.how {
                 Removal => {
@@ -530,6 +549,7 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
                 SplitOffPart => {
                     f.remove_item(launcher, 1);
                 }
+                Destroyed => {}
             })
         });
         assert_eq!(!b.gone(own), r.left, "{}", r.case);
