@@ -374,7 +374,9 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     for (case, appearance, cell, byte, answer) in cases {
         let (mut w, p) = made_of(appearance);
         if let Some(b) = byte {
-            object(&mut w, p).insert_state("base_type", b);
+            if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    h.base_type = Some(b);
+}
         }
         assert_eq!(ask(&mut w, &base(cell), p), [Value::Int(answer)], "{case}");
     }
@@ -390,7 +392,9 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
         [Value::Int(0)],
         "no tables"
     );
-    object(&mut w, p).insert_state("base_type", 1);
+    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    h.base_type = Some(1);
+}
     assert_eq!(
         call_with(
             &mut w,
@@ -405,7 +409,9 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let area = seen(&w, p).area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     object(&mut w, c).appearance = 7;
-    object(&mut w, c).insert_state("base_type", 3);
+    if let Some(h) = object(&mut w, c).placeable.as_mut() {
+    h.base_type = Some(3);
+}
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, &base(220), o), [Value::Int(0)], "object {o}");
     }

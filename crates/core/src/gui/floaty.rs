@@ -1067,7 +1067,7 @@ impl FloatyLayer {
                         lit && f.can_glow(id) // slot 0x19C, 0x0074CA9B
                             && interactive
                             // BaseType (+0x638) is not 1, a door (0x0074CAB6).
-                            && !is_door(o.state.get("base_type").copied())
+                            && !is_door(o.placeable.as_ref().and_then(|h| h.base_type))
                             && o.is_active()
                             && in_world
                             && to_camera <= CAMERA_RANGE
@@ -4419,14 +4419,17 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_a_door_has_none() {
         let (mut h, p) = placeable_marker_host();
-        h.w.get_mut(p)
-            .unwrap()
-            .insert_state("base_type", crate::gui::floaty_stats::DOOR_BASE_TYPE);
+        if let Some(h) = h.w.get_mut(p)
+            .unwrap().placeable.as_mut() {
+    h.base_type = Some(crate::gui::floaty_stats::DOOR_BASE_TYPE);
+}
         assert!(
             !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "a door"
         );
-        h.w.get_mut(p).unwrap().insert_state("base_type", 2);
+        if let Some(h) = h.w.get_mut(p).unwrap().placeable.as_mut() {
+    h.base_type = Some(2);
+}
         assert!(
             marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "another BaseType"

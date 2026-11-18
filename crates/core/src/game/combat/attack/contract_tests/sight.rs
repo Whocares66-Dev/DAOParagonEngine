@@ -49,7 +49,9 @@ fn draw(w: &mut World, c: u32) {
 fn door(w: &mut World, area: u32, at: Vec3, tag: Option<&str>) -> u32 {
     let d = w.add(ObjectType::Placeable, "door", "door", area, at);
     let o = w.get_mut(d).unwrap();
-    o.insert_state("base_type", SIGHT_BLOCKING_DOOR);
+    if let Some(h) = o.placeable.as_mut() {
+    h.base_type = Some(SIGHT_BLOCKING_DOOR);
+}
     if let Some(tag) = tag {
         o.locals.strings.insert(PLC_AT_DEST_AREA_TAG.into(), tag.into());
     }
@@ -224,9 +226,13 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     for (case, base, tag, transition) in cases {
         let d = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), tag);
         if base == 0 {
-            w.get_mut(d).unwrap().state.remove("base_type");
+            if let Some(h) = w.get_mut(d).unwrap().placeable.as_mut() {
+    h.base_type = None;
+}
         } else {
-            w.get_mut(d).unwrap().insert_state("base_type", base);
+            if let Some(h) = w.get_mut(d).unwrap().placeable.as_mut() {
+    h.base_type = Some(base);
+}
         }
         assert_eq!(
             crate::game::combat::attack::line_of_sight::has_los_mask(w.get(d).unwrap()),

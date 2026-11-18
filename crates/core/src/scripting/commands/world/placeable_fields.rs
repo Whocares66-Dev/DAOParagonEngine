@@ -151,7 +151,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let v = match self.game.world.get(o).filter(|_| !refused(self.game.world, o)) {
             None => 0,
-            Some(p) => p.state.get("base_type").copied().unwrap_or_else(|| {
+            Some(p) => p.placeable.as_ref().and_then(|h| h.base_type).unwrap_or_else(|| {
                 self.game
                     .tables
                     .and_then(|d| d.m2da_int(93, "BaseType", p.appearance, ""))

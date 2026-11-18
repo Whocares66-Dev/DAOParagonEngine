@@ -3095,7 +3095,9 @@ fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
     let o = w.get_mut(p).unwrap();
     o.position = Vec3::new(0.5, 0.0, 0.0);
     if door {
-        o.insert_state("base_type", 1);
+        if let Some(h) = o.placeable.as_mut() {
+    h.base_type = Some(1);
+}
     }
     use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
     host.spot = None;

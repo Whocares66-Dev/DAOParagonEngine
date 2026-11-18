@@ -515,7 +515,9 @@ fn make_area_contents(
             // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
             // slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
             if let Some(base) = paragon_data::placeable_types::base_type(&install.0, o.appearance) {
-                o.insert_state("base_type", base);
+                if let Some(h) = o.placeable.as_mut() {
+    h.base_type = Some(base);
+}
             }
             placed.set_vars(&mut o.locals);
         }
