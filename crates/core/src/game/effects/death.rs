@@ -311,7 +311,7 @@ pub fn death_step(
 ) -> Option<(i32, DeathPlay)> {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(data);
-    let step = death_step_of(&f.game, data, creature, current)?;
+    let step = death_step_of(f.game.world, f.game.tables, data, creature, current)?;
     if step.1 == DeathPlay::Held
         && let Some(e) = world
             .get_mut(creature)
@@ -352,23 +352,24 @@ pub fn execute_effect_holds_dead(
     let shown = o.scene.shown();
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(data);
-    let looping_out_of_lying = crate::game::effects::animation::animation_loops(&f.game, creature, playing)
-        && !crate::animation::rows::is_lying(data, playing);
+    let looping_out_of_lying =
+        crate::game::effects::animation::animation_loops(f.game.world, f.game.tables, creature, playing)
+            && !crate::animation::rows::is_lying(data, playing);
     looping_out_of_lying || (playing != DEAD && !shown)
 }
 
 fn death_step_of(
-    game: &crate::game::Game<'_>,
+    world: &crate::world::World,
+    tables: Option<&dyn crate::world::game::Data>,
     data: &dyn crate::world::game::Data,
     creature: u32,
     current: i32,
 ) -> Option<(i32, DeathPlay)> {
-    let world = &*game.world;
     let o = world.get(creature)?;
     let e = o.effects.list.iter().find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
     let (animation, sync) = death_shown(world, creature)?;
     let held = e.engine.flags.first().copied().unwrap_or(0) != 0;
-    let loops = |r: i32| crate::game::effects::animation::animation_loops(game, creature, r);
+    let loops = |r: i32| crate::game::effects::animation::animation_loops(world, tables, creature, r);
     let rows = crate::animation::StateRows {
         // -1 where the row has no State (`GetAnimState`), as `SkipToStateLoop` (0x00696080) compares it.
         state: &|r| crate::animation::rows::get_anim_state(data, r),
@@ -526,7 +527,7 @@ pub fn spawn_dead(game: &mut crate::game::Game<'_>, o: u32) -> bool {
                 })
             });
             if !has {
-                let mut e = crate::game::effects::record::new_effect(game, TYPE_SIMULATE_DEATH, o);
+                let mut e = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_SIMULATE_DEATH, o);
                 e.duration_type = DURATION_PERMANENT;
                 put(&mut e.engine.flags, SPAWNED_DEAD_MARK, 0, 1);
                 crate::game::effects::life::hold_effect(game, o, e); // CALL 0x007A1A20 at 0x006BF80A
@@ -549,7 +550,7 @@ pub fn spawn_dead(game: &mut crate::game::Game<'_>, o: u32) -> bool {
 /// `SEffectsHolder::ApplyDeathEffect` (slot 0x50, 0x007A1A40): a death effect (type 7) of duration type 6, the holder its own
 /// creator, int 0 = 1 (table 103's plain death), added through 0x007A1A20.
 pub(crate) fn apply_death_effect(game: &mut crate::game::Game<'_>, o: u32) {
-    let mut death = crate::game::effects::record::new_effect(game, TYPE_DEATH, o);
+    let mut death = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_DEATH, o);
     death.duration_type = DURATION_DEATH;
     death.script.ints = vec![1];
     crate::game::effects::life::hold_effect(game, o, death);
@@ -569,7 +570,7 @@ pub fn deathblow_death(game: &mut crate::game::Game<'_>, attacker: u32, target: 
     if game.world.get(target).is_none() {
         return;
     }
-    let mut death = crate::game::effects::record::new_effect(game, TYPE_DEATH, attacker);
+    let mut death = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_DEATH, attacker);
     death.duration_type = DURATION_DEATH;
     death.script.ints = if row != 0 { vec![row, 1] } else { vec![1, 0] };
     if placement != 0 {
@@ -586,13 +587,13 @@ pub fn deathblow_death(game: &mut crate::game::Game<'_>, attacker: u32, target: 
 /// object's slots +0x120 and +0x124, [`Functions::drop_dying_health`]). What else the native side removes is not
 /// read: the scripts remove the effects they choose. A placeable's death the scripts send
 /// DEATH for themselves, so it is not handed on; a ghost's is, and its deactivation ends it.
-pub(super) fn apply_death_natively(game: &mut crate::game::Game<'_>, target: u32, killer: u32) {
-    let now = game.world.now;
-    let Some(_o) = game.world.get_mut(target) else {
+pub(super) fn apply_death_natively(world: &mut crate::world::World, target: u32, killer: u32) {
+    let now = world.now;
+    let Some(_o) = world.get_mut(target) else {
         return;
     };
-    stop_innate_visuals(game.world, target);
-    let Some(_o) = game.world.get_mut(target) else {
+    stop_innate_visuals(world, target);
+    let Some(_o) = world.get_mut(target) else {
         return;
     };
     // The handler's last step queues the death command (ExecuteEffect, static, at the front),
@@ -613,8 +614,8 @@ pub(super) fn apply_death_natively(game: &mut crate::game::Game<'_>, target: u32
     // loses the entry on deactivation (objects.rs). A ghost in the active party is not deactivated (CCCreature
     // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's.
     // Any object: the sub-action 51 raises DEATH for a placeable as for a creature (0x007AB313 on, `RunEventScript`).
-    if !game.world.dying.iter().any(|d| d.creature == target) {
-        game.world.dying.push(crate::world::state::death_effect::Dying {
+    if !world.dying.iter().any(|d| d.creature == target) {
+        world.dying.push(crate::world::state::death_effect::Dying {
             creature: target,
             killer,
             due: Some(now + DEATH_DELAY),

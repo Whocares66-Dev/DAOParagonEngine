@@ -11,7 +11,6 @@ use super::*;
 use crate::game::effects::life::Notify;
 use crate::game::effects::suspend::{
     request_equipped_items_effects_active, request_resume_effects, set_effects_active,
-    set_equipped_items_effects_active,
 };
 use crate::game::effects::visuals::stop;
 use crate::game::effects::{TYPE_AOE, stop_all_effect_visuals};
@@ -750,7 +749,7 @@ fn a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it() {
 /// the add (0x007A1920 -> 0x007A0E30 -> `RaiseApplyEffect` 0x0079FE90) with the holder's events byte on; the scripts' log.
 fn hold_scripted(world: &mut World, holder: u32, row: i32) -> Vec<String> {
     rule(world, None, |f| {
-        let mut e = crate::game::effects::record::new_effect(&mut f.game, TYPE_DAMAGE, holder);
+        let mut e = crate::game::effects::record::new_effect(f.game.world, f.game.tables, TYPE_DAMAGE, holder);
         e.duration_type = DURATION_PERMANENT;
         e.engine.ints = vec![0, 0, row];
         crate::game::effects::life::hold_effect(&mut f.game, holder, e);

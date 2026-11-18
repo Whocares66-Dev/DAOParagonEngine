@@ -169,9 +169,14 @@ pub fn object_animation_loops(
 /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the creature's
 /// `AnimBase::IsAnimationLooping` ([`crate::animation::is_animation_looping`]) over what its model says of the clip; an
 /// object with no animation base (0x006953A6) takes the table's `Type` bit alone, as that function does with no model.
-pub fn animation_loops(game: &crate::game::Game<'_>, creature: u32, row: i32) -> bool {
-    let Some(data) = game.tables else { return false };
-    object_animation_loops(game.world, data, creature, row)
+pub fn animation_loops(
+    world: &crate::world::World,
+    tables: Option<&dyn crate::world::game::Data>,
+    creature: u32,
+    row: i32,
+) -> bool {
+    let Some(data) = tables else { return false };
+    object_animation_loops(world, data, creature, row)
 }
 
 /// `CCObject::ReplayEffectAnimation(playPause)` (0x006964D0), as a conversation's or a cut's release runs it (0x007F2B22):
@@ -180,20 +185,25 @@ pub fn animation_loops(game: &crate::game::Game<'_>, creature: u32, row: i32) ->
 /// 0x0079F240, its +0x34) followed along TransitionTo (`GdaTables::GetAnimTransitionTo`) until a looping row
 /// ([`Self::animation_loops`], 0x00695390), at most five steps, and played only if it ends on one; with no top effect
 /// animation, the pause (1) where `play_pause` is set, else nothing.
-pub(crate) fn replay_effect_animation(game: &crate::game::Game<'_>, creature: u32, play_pause: bool) -> Option<i32> {
-    let o = game.world.get(creature)?;
+pub(crate) fn replay_effect_animation(
+    world: &crate::world::World,
+    tables: Option<&dyn crate::world::game::Data>,
+    creature: u32,
+    play_pause: bool,
+) -> Option<i32> {
+    let o = world.get(creature)?;
     let mut row = top_animation_effect(o).map_or(0, |e| e.animation);
     if row == 0 {
         return play_pause.then_some(crate::game::performing::PAUSE_ROW);
     }
-    let transition = |r: i32| game.tables.map_or(0, |d| crate::game::performing::row_transition(d, r));
-    let mut loops = animation_loops(game, creature, row);
+    let transition = |r: i32| tables.map_or(0, |d| crate::game::performing::row_transition(d, r));
+    let mut loops = animation_loops(world, tables, creature, row);
     for _ in 0..5 {
         if loops {
             break;
         }
         row = transition(row);
-        loops = animation_loops(game, creature, row);
+        loops = animation_loops(world, tables, creature, row);
     }
     (row != 0 && loops).then_some(row)
 }
@@ -234,8 +244,13 @@ pub(super) fn execute_effect(game: &mut crate::game::Game<'_>, target: u32, e: &
 /// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0. An effect applied again, on the list
 /// already, is lengthened again: the manager adds the clip to the duration (+0x2C, 0x007A1203) and leaves the elapsed
 /// time, so its end moves by the clip.
-pub(super) fn animate_effect(game: &mut crate::game::Game<'_>, target: u32, e: &mut EffectData) -> bool {
-    let Some(o) = game.world.get(target) else {
+pub(super) fn animate_effect(
+    world: &mut crate::world::World,
+    tables: Option<&dyn crate::world::game::Data>,
+    target: u32,
+    e: &mut EffectData,
+) -> bool {
+    let Some(o) = world.get(target) else {
         return true;
     };
     if o.kind != ObjectType::Creature || e.animation <= 0 {
@@ -246,7 +261,7 @@ pub(super) fn animate_effect(game: &mut crate::game::Game<'_>, target: u32, e: &
         return true;
     }
     let instant = e.duration_type == DURATION_INSTANT;
-    let lengthened = e.duration_type == DURATION_TEMPORARY && !animation_loops(game, target, e.animation);
+    let lengthened = e.duration_type == DURATION_TEMPORARY && !animation_loops(world, tables, target, e.animation);
     if !instant && !lengthened {
         return true;
     }
@@ -255,8 +270,7 @@ pub(super) fn animate_effect(game: &mut crate::game::Game<'_>, target: u32, e: &
     }
     let gender = o.state.get("gender").copied().unwrap_or(1);
     // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) answers it.
-    let clip_ms = game
-        .tables
+    let clip_ms = tables
         .and_then(|d| d.animation_length(o.appearance, gender, e.animation))
         .map_or(0, |seconds| crate::ai::ai_slice::ms_of(seconds) as i32);
     if instant {
@@ -443,7 +457,7 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game:
     };
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(data);
-    if !animation_loops(&f.game, object, row) {
+    if !animation_loops(f.game.world, f.game.tables, object, row) {
         return false;
     }
     f.set_property(

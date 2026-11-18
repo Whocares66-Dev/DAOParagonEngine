@@ -177,7 +177,12 @@ impl crate::scripting::commands::Functions<'_> {
         let play_pause = crate::game::effects::death::spawn_dead(&mut self.game, creature);
         let shown = ReleaseShown {
             pause: !ambient,
-            replay: crate::game::effects::animation::replay_effect_animation(&self.game, creature, play_pause),
+            replay: crate::game::effects::animation::replay_effect_animation(
+                self.game.world,
+                self.game.tables,
+                creature,
+                play_pause,
+            ),
         };
         // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and 0x00696566), which
         // lets go of the pair; the clip is the host's.

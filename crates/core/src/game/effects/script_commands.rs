@@ -28,22 +28,22 @@ pub(crate) fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T)
 /// effect's own creator in its place ([`creator_of`]); else the constructor's default, which the scripts see as
 /// OBJECT_INVALID (effect_access.md). EffectAreaOfEffect (0x00662610) does not take it: it stores the caller's id
 /// as it is (`CGameEffect::SetCreator` 0x00A65250 at 0x006627C1).
-pub(crate) fn self_creator(game: &crate::game::Game<'_>, m: &Machine) -> u32 {
-    if game.world.get(m.caller).is_some() {
-        creator_of(game.world, m.caller)
+pub(crate) fn self_creator(world: &crate::world::World, m: &Machine) -> u32 {
+    if world.get(m.caller).is_some() {
+        creator_of(world, m.caller)
     } else {
         OBJECT_INVALID
     }
 }
 
-pub(crate) fn keep_effect(game: &mut crate::game::Game<'_>, e: EffectData) -> Value {
-    let id = game.world.keep(EngineData::Effect(e));
+pub(crate) fn keep_effect(world: &mut crate::world::World, e: EffectData) -> Value {
+    let id = world.keep(EngineData::Effect(e));
     Value::Engine(Engine { kind: EFFECT, id })
 }
 
 /// An effect popped; the null handle as a default (type-0) effect, for the functions that have not been read for it.
-pub(crate) fn pop_effect(game: &mut crate::game::Game<'_>, m: &mut Machine) -> Result<EffectData, String> {
-    Ok(pop_effect_or_null(game, m)?.unwrap_or_default())
+pub(crate) fn pop_effect(world: &mut crate::world::World, m: &mut Machine) -> Result<EffectData, String> {
+    Ok(pop_effect_or_null(world, m)?.unwrap_or_default())
 }
 
 /// An effect popped, or none for the null handle: what RSADD reserves for an `effect` variable (0x00A30700 →
@@ -51,12 +51,12 @@ pub(crate) fn pop_effect(game: &mut crate::game::Game<'_>, m: &mut Machine) -> R
 /// argument 0, 0x00674C5B; DAOLib dev/script_commands/effect_access.md "The factory returns null"). Only `Effect()`
 /// makes a type-0 object.
 pub(crate) fn pop_effect_or_null(
-    game: &mut crate::game::Game<'_>,
+    world: &mut crate::world::World,
     m: &mut Machine,
 ) -> Result<Option<EffectData>, String> {
     match m.pop()? {
         Value::Engine(Engine { kind: EFFECT, id: 0 }) => Ok(None),
-        Value::Engine(Engine { kind: EFFECT, id }) => Ok(Some(match game.world.engine(id) {
+        Value::Engine(Engine { kind: EFFECT, id }) => Ok(Some(match world.engine(id) {
             Some(EngineData::Effect(e)) => e.clone(),
             _ => EffectData::default(),
         })),

@@ -89,7 +89,8 @@ impl Functions<'_> {
         let wide_angle = command == FIRE_PROJECTILE && m.pop_int()? != 0;
         let event_target = m.pop_object()?;
         let id = crate::game::effects::projectiles::fire_projectile(
-            &mut self.game,
+            self.game.world,
+            self.game.tables,
             kind,
             source,
             point,
@@ -121,13 +122,7 @@ mod tests {
         use std::sync::Arc;
 
         fn projectile(w: &mut World, area: u32) -> u32 {
-            crate::game::effects::projectiles::add_projectile(
-                &mut crate::scripting::delivery::functions(w).game,
-                1,
-                area,
-                Vec3::ZERO,
-                |_| {},
-            )
+            crate::game::effects::projectiles::add_projectile(w, None, 1, area, Vec3::ZERO, |_| {})
         }
 
         fn event(w: &mut World, e: EventData) -> Value {

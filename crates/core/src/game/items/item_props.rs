@@ -56,7 +56,7 @@ impl Functions<'_> {
     /// `GetItemPropertyPower` (0x007556D0): the sum of the powers of the entries with the id, and with `sub_items` the
     /// runes' too, each rune's own runes included (the recursion always asks for them).
     pub(crate) fn item_property_power(&self, item: u32, id: i32, sub_items: bool) -> i32 {
-        let own: i32 = crate::game::items::item_props::item_properties(&self.game, item)
+        let own: i32 = crate::game::items::item_props::item_properties(self.game.world, item)
             .iter()
             .filter(|p| p.0 == id)
             .map(|p| p.1)
@@ -64,7 +64,7 @@ impl Functions<'_> {
         if !sub_items {
             return own;
         }
-        crate::game::items::item_props::runes_of(&self.game, item)
+        crate::game::items::item_props::runes_of(self.game.world, item)
             .into_iter()
             .fold(own, |sum, rune| {
                 sum.saturating_add(self.item_property_power(rune, id, true))
@@ -74,13 +74,13 @@ impl Functions<'_> {
     /// `GetItemProperties` (0x00674260, over `ForScript_GetItemProperties` 0x00756950): the ids without duplicates, with `sub_items` the runes' too.
     pub(crate) fn item_property_ids(&self, item: u32, sub_items: bool) -> Vec<i32> {
         let mut ids: Vec<i32> = Vec::new();
-        for (id, _) in crate::game::items::item_props::item_properties(&self.game, item) {
+        for (id, _) in crate::game::items::item_props::item_properties(self.game.world, item) {
             if !ids.contains(&id) {
                 ids.push(id);
             }
         }
         if sub_items {
-            for rune in crate::game::items::item_props::runes_of(&self.game, item) {
+            for rune in crate::game::items::item_props::runes_of(self.game.world, item) {
                 for id in self.item_property_ids(rune, true) {
                     if !ids.contains(&id) {
                         ids.push(id);
@@ -95,8 +95,8 @@ impl Functions<'_> {
     /// a negative one too, builds it, 0x007592C7) or one that is not IPType 1. Its creator is the outer item (the one worn), its duration type 4; `ScalingVector` ("Float0" or "Float1") names the
     /// float the power multiplies, any other leaves them as the table has them.
     fn property_effect(&mut self, creator: u32, id: i32, power: i32) -> Option<EffectData> {
-        let kind = crate::game::items::item_props::property_int(&self.game, id, "Effect");
-        if crate::game::items::item_props::property_int(&self.game, id, "IPType") != IP_PASSIVE || kind == 0 {
+        let kind = crate::game::items::item_props::property_int(self.game.tables, id, "Effect");
+        if crate::game::items::item_props::property_int(self.game.tables, id, "IPType") != IP_PASSIVE || kind == 0 {
             return None;
         }
         let scaling = self
@@ -110,11 +110,11 @@ impl Functions<'_> {
             "float1" => floats[1] *= power as f32,
             _ => {}
         }
-        let mut e = crate::game::effects::record::new_effect(&mut self.game, kind, creator);
+        let mut e = crate::game::effects::record::new_effect(self.game.world, self.game.tables, kind, creator);
         e.duration_type = DURATION_EQUIPPED;
         e.script.ints = vec![
-            crate::game::items::item_props::property_int(&self.game, id, "Int0"),
-            crate::game::items::item_props::property_int(&self.game, id, "Int1"),
+            crate::game::items::item_props::property_int(self.game.tables, id, "Int0"),
+            crate::game::items::item_props::property_int(self.game.tables, id, "Int1"),
         ];
         e.script.floats = floats.to_vec();
         Some(e)
@@ -125,19 +125,19 @@ impl Functions<'_> {
     /// item that is worn, which a rune's visual belongs to and which creates the effect: `ApplyProperty` sets the effect's
     /// creator from its second argument's id (0x007592FA), the outer item that `ApplyProperties` passes on to the runes.
     fn apply_item_property(&mut self, wearer: u32, item: u32, outer: u32, at: usize) {
-        let Some((id, power)) = crate::game::items::item_props::item_properties(&self.game, item)
+        let Some((id, power)) = crate::game::items::item_props::item_properties(self.game.world, item)
             .get(at)
             .copied()
         else {
             return;
         };
-        match crate::game::items::item_props::property_int(&self.game, id, "IPType") {
+        match crate::game::items::item_props::property_int(self.game.tables, id, "IPType") {
             IP_PASSIVE => {
                 // The effect's id, or -1 where the row makes none (0x007594BC, 0x007594C7, reached from the Effect == 0 jump at 0x007592C7
                 // too), goes to SetPropertyEffectId: a stale id from an earlier application is overwritten.
                 let effect = self.property_effect(outer, id, power);
                 let effect_id = effect.as_ref().map_or(-1, |e| e.id);
-                if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
+                if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
                     let n = i.props.properties.len();
                     if i.props.property_effects.len() < n {
                         i.props.property_effects.resize(n, -1);
@@ -163,11 +163,11 @@ impl Functions<'_> {
 
     /// `CCItem::ApplyProperties` (0x00759A40): the item's list, then each rune's, `outer` the worn item throughout.
     fn apply_item_properties_in(&mut self, wearer: u32, item: u32, outer: u32) {
-        for at in 0..item_properties(&self.game, item).len() {
+        for at in 0..item_properties(self.game.world, item).len() {
             self.apply_item_property(wearer, item, outer, at);
         }
         // 0x00759A40 does the runes' too (ITEMS.md), passing the outer item on: it creates the runes' effects too.
-        for rune in crate::game::items::item_props::runes_of(&self.game, item) {
+        for rune in crate::game::items::item_props::runes_of(self.game.world, item) {
             self.apply_item_properties_in(wearer, rune, outer);
         }
     }
@@ -184,7 +184,7 @@ impl Functions<'_> {
     fn unapply_item_properties_in(&mut self, wearer: u32, item: u32, outer: u32) {
         // The item's own holder: what its creator made there, the property visuals, the stealth and ghost ones (0x00757B90).
         crate::game::effects::property_vfx::remove_created_item_vfx(&mut self.game, item, outer);
-        if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
+        if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
             i.props.property_effects.iter_mut().for_each(|e| *e = -1);
         }
         let ids: Vec<i32> = self.game.world.get(wearer).map_or(Vec::new(), |o| {
@@ -198,8 +198,8 @@ impl Functions<'_> {
             crate::game::effects::life::remove_effect(&mut self.game, wearer, id);
         }
         // Each rune in +0x4BC that resolves to an item (ITEMS.md).
-        for rune in crate::game::items::item_props::runes_of(&self.game, item) {
-            if crate::game::items::inventory::item(&self.game, rune).is_some() {
+        for rune in crate::game::items::item_props::runes_of(self.game.world, item) {
+            if crate::game::items::inventory::item(self.game.world, rune).is_some() {
                 self.unapply_item_properties_in(wearer, rune, outer);
             }
         }
@@ -213,14 +213,14 @@ impl Functions<'_> {
     pub(crate) fn add_item_property(&mut self, item: u32, id: i32, power: i32) -> bool {
         if id <= 0
             || power <= 0
-            || crate::game::items::inventory::item(&self.game, item).is_none()
-            || crate::game::items::item_props::item_properties(&self.game, item)
+            || crate::game::items::inventory::item(self.game.world, item).is_none()
+            || crate::game::items::item_props::item_properties(self.game.world, item)
                 .iter()
                 .any(|p| p.0 == id)
         {
             return false;
         }
-        let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) else {
+        let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) else {
             return false;
         };
         let n = i.props.properties.len();
@@ -231,7 +231,7 @@ impl Functions<'_> {
         // AddProperty tells the holder (+0x4E8) through its slot 0x28 (CALL at 0x00756918): a backpack's or repository's
         // ReAddItem takes the item out and adds it again.
         self.notify_holder(item);
-        if let Some(wearer) = crate::game::items::item_props::wearer(&self.game, item) {
+        if let Some(wearer) = crate::game::items::item_props::wearer(self.game.world, item) {
             self.apply_item_property(wearer, item, item, n);
         }
         true
@@ -239,13 +239,13 @@ impl Functions<'_> {
 
     /// `RemoveItemProperty`: the first entry with the id, its effect off a wearer.
     pub(crate) fn remove_item_property(&mut self, item: u32, id: i32) -> bool {
-        let Some(at) = crate::game::items::item_props::item_properties(&self.game, item)
+        let Some(at) = crate::game::items::item_props::item_properties(self.game.world, item)
             .iter()
             .position(|p| p.0 == id)
         else {
             return false;
         };
-        let wearer = crate::game::items::item_props::wearer(&self.game, item);
+        let wearer = crate::game::items::item_props::wearer(self.game.world, item);
         // `ForScript_RemoveItemProperty` (0x006B3540): whether it was the property shown, then `RemovePropertyEffects`
         // (0x00757CF0: its effect off the wearer, its visual off the item), `RemoveProperty` (0x007562E0), and the last on-hit property shown in its
         // place where it was.
@@ -253,11 +253,11 @@ impl Functions<'_> {
         // item's +0x4A8, the wearer here): the visual's removal and the last on-hit visual's re-application need one.
         // `IsCurrentVfxProperty`'s call 0x006B35C1, `RemovePropertyEffects`' 0x006B35CE.
         let was_shown =
-            wearer.is_some() && crate::game::effects::property_vfx::is_current_vfx_property(&self.game, item, id); // 0x006B35C1
+            wearer.is_some() && crate::game::effects::property_vfx::is_current_vfx_property(self.game.world, item, id); // 0x006B35C1
         if let Some(wearer) = wearer {
             crate::game::effects::property_vfx::remove_property_effects(&mut self.game, item, wearer, at); // 0x006B35CE
         }
-        let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) else {
+        let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) else {
             return false;
         };
         let n = i.props.properties.len();
@@ -286,8 +286,8 @@ impl Functions<'_> {
     /// the power (the two `SetInteger`s, 0x007580DA and 0x00758118: no int 2). The script that runs is engineevents.gda's row 65, `rules_core`
     /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).
     pub(crate) fn item_on_hit(&mut self, creator: u32, target: u32, item: u32) {
-        for (id, power) in crate::game::items::item_props::item_properties(&self.game, item) {
-            if crate::game::items::item_props::property_int(&self.game, id, "IPType") != IP_ON_HIT {
+        for (id, power) in crate::game::items::item_props::item_properties(self.game.world, item) {
+            if crate::game::items::item_props::property_int(self.game.tables, id, "IPType") != IP_ON_HIT {
                 continue;
             }
             let mut e = EventData::new(EVENT_ITEM_ONHIT);
@@ -301,22 +301,22 @@ impl Functions<'_> {
         }
         // The raise recurses over the runes (+0x4BC) after the item's own events are posted: the post loop at 0x007581D0 ends
         // (0x007581E3, the post `CALL` at 0x00758210) before the rune loop at 0x0075824B, so the item's events run first among those due together.
-        for rune in crate::game::items::item_props::runes_of(&self.game, item) {
+        for rune in crate::game::items::item_props::runes_of(self.game.world, item) {
             self.item_on_hit(creator, target, rune);
         }
     }
 }
 
 /// A property row's column; 0 where there is no table or row.
-pub(crate) fn property_int(game: &crate::game::Game<'_>, id: i32, column: &str) -> i32 {
-    game.tables
+pub(crate) fn property_int(tables: Option<&dyn crate::world::game::Data>, id: i32, column: &str) -> i32 {
+    tables
         .and_then(|d| d.m2da_int(ITEM_PROPERTIES, column, id, ""))
         .unwrap_or(0)
 }
 
 /// An item's properties as (id, power), the lists taken as parallel as far as both go.
-pub(crate) fn item_properties(game: &crate::game::Game<'_>, item: u32) -> Vec<(i32, i32)> {
-    crate::game::items::inventory::item(game, item).map_or(Vec::new(), |i| {
+pub(crate) fn item_properties(world: &crate::world::World, item: u32) -> Vec<(i32, i32)> {
+    crate::game::items::inventory::item(world, item).map_or(Vec::new(), |i| {
         i.props
             .properties
             .iter()
@@ -327,15 +327,15 @@ pub(crate) fn item_properties(game: &crate::game::Game<'_>, item: u32) -> Vec<(i
 }
 
 /// The creature wearing an item (in a slot of its active set), if any.
-pub(crate) fn wearer(game: &crate::game::Game<'_>, item: u32) -> Option<u32> {
-    let owner = crate::game::items::inventory::item(game, item)?.owner;
-    let o = game.world.get(owner)?;
+pub(crate) fn wearer(world: &crate::world::World, item: u32) -> Option<u32> {
+    let owner = crate::game::items::inventory::item(world, item)?.owner;
+    let o = world.get(owner)?;
     (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
 }
 
 /// The runes attached to an item (+0x4BC), the empty slots left out.
-pub(crate) fn runes_of(game: &crate::game::Game<'_>, item: u32) -> Vec<u32> {
-    crate::game::items::inventory::item(game, item).map_or(Vec::new(), |i| {
+pub(crate) fn runes_of(world: &crate::world::World, item: u32) -> Vec<u32> {
+    crate::game::items::inventory::item(world, item).map_or(Vec::new(), |i| {
         i.runes
             .iter()
             .copied()
@@ -369,7 +369,7 @@ pub fn landed_blow(
                 .world
                 .get(c)
                 .and_then(|o| o.equipped.get(&slot).copied())
-                .filter(|i| crate::game::items::inventory::item(&f.game, *i).is_some())
+                .filter(|i| crate::game::items::inventory::item(f.game.world, *i).is_some())
         };
         let weapon = if ranged {
             held(f, attacker, crate::game::items::SLOT_RANGEDAMMO)

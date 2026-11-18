@@ -16,7 +16,7 @@ use crate::world::state::object::ObjectType;
 impl Functions<'_> {
     pub(crate) fn engine_apply_effect_on_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let duration_type = m.pop_int()?;
-        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let target = m.pop_object()?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
@@ -56,7 +56,7 @@ impl Functions<'_> {
         // in it, else the effect is dropped. An area of effect made there is the world's (aoe.rs); a visual
         // effect is kept on the area for the host to draw.
         let duration_type = m.pop_int()?;
-        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let l = self.pop_location(m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
@@ -93,7 +93,7 @@ impl Functions<'_> {
         // `removable`. So an equipped item's effect (4) stays, as when effect_death_h's
         // Effects_RemoveAllEffects (core_h) walks GetEffects and removes each at death (#305).
         let target = m.pop_object()?;
-        if let Some(e) = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?
+        if let Some(e) = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?
             && e.duration_type != DURATION_INNATE
             && e.duration_type != DURATION_DEATH
         {
@@ -196,12 +196,12 @@ impl Functions<'_> {
         holders.extend(area);
         let found: Vec<EffectData> = holders
             .into_iter()
-            .flat_map(|id| crate::game::effects::queries::effects_on(&self.game, id, kind, 0, creator))
+            .flat_map(|id| crate::game::effects::queries::effects_on(self.game.world, id, kind, 0, creator))
             .filter(|e| !e.invalid && (ability == 0 || e.ability == ability))
             .collect();
         let handles = found
             .into_iter()
-            .map(|e| crate::game::effects::script_commands::keep_effect(&mut self.game, e))
+            .map(|e| crate::game::effects::script_commands::keep_effect(self.game.world, e))
             .collect();
         m.push(Value::array(0x53, handles));
         Ok(())
@@ -256,7 +256,8 @@ impl Functions<'_> {
         let duration = m.pop_float()?;
         let ability = m.pop_int()?;
         let creator = creator_of(self.game.world, creator);
-        let mut e = crate::game::effects::record::new_effect(&mut self.game, TYPE_VISUAL_EFFECT, creator);
+        let mut e =
+            crate::game::effects::record::new_effect(self.game.world, self.game.tables, TYPE_VISUAL_EFFECT, creator);
         e.duration_type = duration_type;
         e.duration_ms = crate::ai::ai_slice::ms_of(duration) as i32;
         e.ability = ability;
@@ -272,7 +273,7 @@ impl Functions<'_> {
         // On OBJECT_SELF, the creature whose effect script runs, not the effect's target;
         // any other effect, or an OBJECT_SELF not a creature, is ignored (0x0066B3C0,
         // effect_access.md). Validity is not checked; twice applied is twice added.
-        let e = crate::game::effects::script_commands::pop_effect(&mut self.game, m)?;
+        let e = crate::game::effects::script_commands::pop_effect(self.game.world, m)?;
         let creature = self
             .game
             .world
@@ -294,7 +295,7 @@ impl Functions<'_> {
         // copy (one id for all) to each member of the active party, the creator left out
         // if asked; the pool outside the party gets none. No dead or area test.
         let duration_type = m.pop_int()?;
-        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
         let ability = m.pop_int()?;
@@ -370,7 +371,7 @@ impl Functions<'_> {
         if command == GET_EFFECTS {
             let handles = found
                 .into_iter()
-                .map(|e| crate::game::effects::script_commands::keep_effect(&mut self.game, e))
+                .map(|e| crate::game::effects::script_commands::keep_effect(self.game.world, e))
                 .collect();
             m.push(Value::array(0x53, handles));
         } else {

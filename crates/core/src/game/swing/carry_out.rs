@@ -456,16 +456,26 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
         // "Projectile Load" (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60): the arrow made and held at the hand, the
         // main hand's record moved into it.
         if shot.projectile.is_none() && shot.load_at.is_some_and(|t| now >= t) {
-            shot.projectile =
-                crate::game::effects::projectiles::load_attack_projectile(&mut f.game, object, target, shot.row);
+            shot.projectile = crate::game::effects::projectiles::load_attack_projectile(
+                f.game.world,
+                f.game.tables,
+                object,
+                target,
+                shot.row,
+            );
         }
         // "Projectile Fire" (`CCCreature::RaiseProjectileLaunched` 0x006AFA40): the oldest loaded projectile loosed. A shot
         // whose clips the host gave no load event (a clip file it failed to open) makes its arrow as it fires, so the arrow
         // still flies and lands the blow.
         if now >= shot.launch_at {
             if shot.projectile.is_none() {
-                shot.projectile =
-                    crate::game::effects::projectiles::load_attack_projectile(&mut f.game, object, target, shot.row);
+                shot.projectile = crate::game::effects::projectiles::load_attack_projectile(
+                    f.game.world,
+                    f.game.tables,
+                    object,
+                    target,
+                    shot.row,
+                );
             }
             let shot = s.shot.take();
             if let Some(id) = crate::game::combat::ability::projectile_launched(f, object, None) {

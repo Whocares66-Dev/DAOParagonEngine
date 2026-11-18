@@ -201,10 +201,16 @@ impl EffectData {
 /// Starts the holder's part of the shared animation for a sync effect that stands: step 3 of the module's head (the
 /// end of `ApplyEffect` 0x007A0E30, from 0x007A12A0). `events` is the holder's notify byte (+4, read at 0x007A12AE):
 /// off, while the holder's effects are applied again quietly, nothing is started.
-pub(super) fn start(game: &mut crate::game::Game<'_>, holder: u32, e: &mut EffectData, notify: Notify) {
-    let Some(data) = game.tables else { return };
-    if may_start(game.world, data, holder, e) && notify == Notify::Told {
-        take_holder(game.world, data, holder, e);
+pub(super) fn start(
+    world: &mut crate::world::World,
+    tables: Option<&dyn crate::world::game::Data>,
+    holder: u32,
+    e: &mut EffectData,
+    notify: Notify,
+) {
+    let Some(data) = tables else { return };
+    if may_start(world, data, holder, e) && notify == Notify::Told {
+        take_holder(world, data, holder, e);
     }
 }
 

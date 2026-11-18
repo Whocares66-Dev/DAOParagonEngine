@@ -136,7 +136,8 @@ pub(super) fn apply_listed_effect(game: &mut crate::game::Game<'_>, holder: u32,
 /// its top effect, valid or not, queued as the execute-effect command (0x00697909 to 0x0069791F).
 fn resume_effects(game: &mut crate::game::Game<'_>, object: u32) {
     apply_all_effects(game, object, Notify::Quiet);
-    if let Some(row) = crate::game::effects::animation::replay_effect_animation(game, object, false) {
+    if let Some(row) = crate::game::effects::animation::replay_effect_animation(game.world, game.tables, object, false)
+    {
         game.world.effect_animation_replays.push((object, row));
     }
     super::animation::queue_top_execute_effect(game.world, object);

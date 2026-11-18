@@ -205,7 +205,7 @@ impl EffectData {
 /// Every holder's update in the pass's order, then every death's step: what a test of the effects runs in place of the
 /// whole frame ([`crate::frame`]).
 #[cfg(test)]
-pub(crate) fn expire_effects(functions: &mut Functions<'_>) {
+pub(crate) fn expire_effects(functions: &mut crate::scripting::commands::Functions<'_>) {
     for holder in functions.game.world.update_order() {
         if crate::game::creature_update::object_updates(functions.game.world, holder) {
             functions.game.world.update_object_timer(holder);

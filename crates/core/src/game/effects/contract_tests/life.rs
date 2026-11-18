@@ -399,7 +399,7 @@ fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
     for Case { case, kind, read } in cases {
         let mut w = World::default();
         let e = rule(&mut w, Some(&EffectRows), |f| {
-            crate::game::effects::record::new_effect(&mut f.game, kind, 0)
+            crate::game::effects::record::new_effect(f.game.world, f.game.tables, kind, 0)
         })
         .0;
         assert_eq!((e.priority, e.animation, e.flags), read, "{case}");

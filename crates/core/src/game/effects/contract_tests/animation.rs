@@ -831,7 +831,7 @@ fn an_instant_effects_execute_effect_carries_its_animation_rank_and_creator() {
     apply_by(&mut w, Some(&rows), c, c, STUN, DURATION_TEMPORARY, 4.0);
     w.start_next(c, None);
     rule(&mut w, Some(&rows), |f| {
-        let mut knock = crate::game::effects::record::new_effect(&mut f.game, KNOCKDOWN, 77);
+        let mut knock = crate::game::effects::record::new_effect(f.game.world, f.game.tables, KNOCKDOWN, 77);
         knock.duration_type = DURATION_INSTANT;
         crate::game::effects::animation::execute_effect(&mut f.game, c, &knock);
     });
@@ -1302,7 +1302,7 @@ impl Data for ChainRows {
 fn replay(effects: Vec<EffectData>, data: &dyn Data, play_pause: bool) -> Option<i32> {
     let (mut w, c) = listing(effects);
     rule(&mut w, Some(data), |f| {
-        crate::game::effects::animation::replay_effect_animation(&f.game, c, play_pause)
+        crate::game::effects::animation::replay_effect_animation(f.game.world, f.game.tables, c, play_pause)
     })
     .0
 }
@@ -2135,7 +2135,7 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
         }
         let notify = if told { Notify::Told } else { Notify::Quiet };
         rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(&mut f.game, holder, &mut e, notify)
+            crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut e, notify)
         });
         assert_eq!(e.took(Taken::Clip), started, "{case}");
     }
@@ -2146,7 +2146,7 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
     let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
     let mut e = half(VICTIMS, TYPE_GRABBED, ogre, GRAB, door);
     rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(&mut f.game, door, &mut e, Notify::Told)
+        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, door, &mut e, Notify::Told)
     });
     assert_eq!(taken(&e), (false, false, false), "a placeable holder");
     assert!(w.sync_requests.is_empty(), "a placeable holder");
@@ -2223,7 +2223,7 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
             ..half(VICTIMS, TYPE_GRABBED, creator, GRAB, other)
         };
         rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(&mut f.game, holder, &mut e, Notify::Told)
+            crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut e, Notify::Told)
         });
         assert_eq!(taken(&e), marks, "{case}");
         if marks.2 {
@@ -2250,7 +2250,7 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     w.get_mut(other).unwrap().creature.root_motion.run_without_clip();
     let mut grabbed = half(1, TYPE_GRABBED, other, GRAB, holder);
     rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(&mut f.game, holder, &mut grabbed, Notify::Told)
+        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut grabbed, Notify::Told)
     });
     assert!(
         !object_of(&w, holder).creature.root_motion.is_lunging(),
@@ -2267,7 +2267,7 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     );
     let mut grabbing = half(2, TYPE_GRABBING, other, GRAB, holder);
     rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(&mut f.game, other, &mut grabbing, Notify::Told)
+        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, other, &mut grabbing, Notify::Told)
     });
     w.sync_requests.push(SyncRequest::RebaseRootMotion(holder));
     w.root_motion_replaced(holder);
@@ -2326,7 +2326,7 @@ fn a_makers_unplaced_half_sets_its_dwarf_offset() {
             ..half(1, TYPE_GRABBING, maker, GRAB, other)
         };
         rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(&mut f.game, holder, &mut e, Notify::Told)
+            crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut e, Notify::Told)
         });
         let offset = w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         assert_eq!(offset, Some(after), "{case}");

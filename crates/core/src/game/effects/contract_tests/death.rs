@@ -182,7 +182,7 @@ fn victim() -> (World, u32, u32) {
 /// effects manager's add with [`DEATH_ROWS`]: what the holders' scripts printed.
 fn give_death(w: &mut World, c: u32, ints: Vec<i32>) -> Vec<String> {
     rule(w, Some(&DEATH_ROWS), |f| {
-        let mut e = crate::game::effects::record::new_effect(&mut f.game, TYPE_DEATH, c);
+        let mut e = crate::game::effects::record::new_effect(f.game.world, f.game.tables, TYPE_DEATH, c);
         e.duration_type = DURATION_PERMANENT;
         e.priority = 5;
         e.script.ints = ints;
@@ -1806,7 +1806,7 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = appearance;
         rule(&mut w, Some(&BLEEDING), |f| {
-            crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(&mut f.game, c)
+            crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, c)
         });
         let places = if placed {
             vec![(c, DECAPITATE_BLOOD_VFX)]

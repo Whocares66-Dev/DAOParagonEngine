@@ -467,8 +467,9 @@ impl Casting {
                 )
             });
             // The conjure's loop clip counts only where it loops on the caster (`IsAnimationLooping`, 0x0074462A).
-            let looping =
-                loop_anim.is_some_and(|r| crate::game::effects::animation::animation_loops(&f.game, object, r));
+            let looping = loop_anim.is_some_and(|r| {
+                crate::game::effects::animation::animation_loops(f.game.world, f.game.tables, object, r)
+            });
             let moves = crate::game::combat::ability::use_moves(f.game.world, f.game.tables, object, target);
             Ok((row, item, reach, loops, loop_anim, flight, stance, looping, moves))
         })();

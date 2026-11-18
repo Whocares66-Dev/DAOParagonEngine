@@ -343,7 +343,7 @@ impl Functions<'_> {
             .get(item)
             .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
             .unwrap_or(0);
-        let base_item = crate::game::items::inventory::item(&self.game, item).map_or(0, |i| i.base_item);
+        let base_item = crate::game::items::inventory::item(self.game.world, item).map_or(0, |i| i.base_item);
         // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
         let area = self
             .game
@@ -353,11 +353,18 @@ impl Functions<'_> {
         // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
         // (`AttachToHoldNode` 0x007E6F70, the host's).
         let source = crate::game::effects::projectiles::CONSTRUCTED_SOURCE;
-        let id = crate::game::effects::projectiles::add_projectile(&mut self.game, kind, area, source, |p| {
-            p.owner = o;
-            p.base_item = base_item;
-            p.crust = crust;
-        });
+        let id = crate::game::effects::projectiles::add_projectile(
+            self.game.world,
+            self.game.tables,
+            kind,
+            area,
+            source,
+            |p| {
+                p.owner = o;
+                p.base_item = base_item;
+                p.crust = crust;
+            },
+        );
         if let Some(p) = self.game.world.get_mut(o) {
             p.creature.loaded.queue.push(id);
         }

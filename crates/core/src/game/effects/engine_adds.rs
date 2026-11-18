@@ -47,7 +47,7 @@ pub fn add_conjure_effect(
     if row <= 0 {
         return 0;
     }
-    let mut e = crate::game::effects::record::new_effect(game, TYPE_VISUAL_EFFECT, caster);
+    let mut e = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, caster);
     e.duration_type = DURATION_TEMPORARY;
     e.duration_ms = duration_ms;
     e.ability = ability;
@@ -88,7 +88,7 @@ pub fn on_anim_event_deathblow_damage(game: &mut crate::game::Game<'_>, object: 
         0 => DEATHBLOW_BLOOD_EFFECT,
         parsed => parsed,
     };
-    let mut e = crate::game::effects::record::new_effect(game, TYPE_VISUAL_EFFECT, object);
+    let mut e = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, object);
     e.duration_type = DURATION_INSTANT;
     e.script.ints = vec![row];
     crate::game::effects::life::apply_effect_on_object(game, object, e);
@@ -102,22 +102,22 @@ pub const DECAPITATE_BLOOD_VFX: i32 = 0x402;
 /// at 0x006C0C8D): a creature that can bleed (`CanBleed`, CALL 0x006A5C37, `JZ` at 0x006A5C3E) has the blood
 /// [`DECAPITATE_BLOOD_VFX`] placed on it (`VfxManager::Get`, CALL 0x006A5C79, then `Place`, CALL 0x006A5C80), no effect behind
 /// it; one that cannot bleed, nothing. Not for a thing that is not a creature.
-pub fn on_anim_event_decapitate_vfx(game: &mut crate::game::Game<'_>, object: u32) {
-    let Some(appearance) = game
-        .world
+pub fn on_anim_event_decapitate_vfx(
+    world: &mut crate::world::World,
+    tables: Option<&dyn crate::world::game::Data>,
+    object: u32,
+) {
+    let Some(appearance) = world
         .get(object)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         .map(|o| o.appearance)
     else {
         return;
     };
-    if game
-        .tables
-        .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
-    {
+    if tables.is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance)) {
         return;
     }
-    game.world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
+    world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
 }
 
 /// The engine integer `EffectMatcher::VfxIs` (0x00742D10) reads: `PUSH 0x2` before `CDataArrays::GetInteger` (0x00742D14).

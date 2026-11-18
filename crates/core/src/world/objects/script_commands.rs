@@ -163,8 +163,12 @@ impl Functions<'_> {
         }
         // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
         let creator = crate::game::effects::creator_of(self.game.world, object);
-        let mut e =
-            crate::game::effects::record::new_effect(&mut self.game, crate::game::effects::TYPE_VISUAL_EFFECT, creator);
+        let mut e = crate::game::effects::record::new_effect(
+            self.game.world,
+            self.game.tables,
+            crate::game::effects::TYPE_VISUAL_EFFECT,
+            creator,
+        );
         e.duration_type = crate::game::effects::DURATION_INSTANT;
         e.script.ints = vec![row];
         crate::game::effects::life::apply_effect_on_object(&mut self.game, object, e);

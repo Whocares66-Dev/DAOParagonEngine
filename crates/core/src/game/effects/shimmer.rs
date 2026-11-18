@@ -49,7 +49,7 @@ pub(crate) fn set_object_interactive(game: &mut crate::game::Game<'_>, object: u
         return;
     };
     o.state.insert("interactive", i32::from(on));
-    if shows_marker(game, object) {
+    if shows_marker(game.world, game.tables, object) {
         add_marker(game, object);
     } else {
         remove_markers(game, object);
@@ -60,13 +60,17 @@ pub(crate) fn set_object_interactive(game: &mut crate::game::Game<'_>, object: u
 /// state's primary action (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940), a creature when it is a corpse with
 /// loot (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840), anything else never (`CCObject`'s `ReturnFalse`
 /// 0x005C5E80).
-pub(super) fn shows_marker(game: &crate::game::Game<'_>, object: u32) -> bool {
-    match game.world.get(object).map(|o| o.kind) {
+pub(super) fn shows_marker(
+    world: &crate::world::World,
+    tables: Option<&dyn crate::world::game::Data>,
+    object: u32,
+) -> bool {
+    match world.get(object).map(|o| o.kind) {
         Some(ObjectType::Placeable) => {
-            crate::world::objects::placeables::placeable_should_show_interactive_effect(game.world, game.tables, object)
+            crate::world::objects::placeables::placeable_should_show_interactive_effect(world, tables, object)
         }
         Some(ObjectType::Creature) => {
-            crate::world::creature::effect_queries::creature_should_show_interactive_effect(game.world, object)
+            crate::world::creature::effect_queries::creature_should_show_interactive_effect(world, object)
         }
         _ => false,
     }
@@ -76,10 +80,10 @@ pub(super) fn shows_marker(game: &crate::game::Game<'_>, object: u32) -> bool {
 /// a new innate effect of the marker's type, the object its own creator, applied to it at once, which starts the
 /// shimmer ([`apply_marker`]). Asking twice makes one marker.
 pub(crate) fn add_marker(game: &mut crate::game::Game<'_>, object: u32) {
-    if !shows_marker(game, object) || !innate_markers(game.world, object).is_empty() {
+    if !shows_marker(game.world, game.tables, object) || !innate_markers(game.world, object).is_empty() {
         return;
     }
-    let mut marker = crate::game::effects::record::new_effect(game, TYPE_INTERACTIVE_MARKER, object);
+    let mut marker = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_INTERACTIVE_MARKER, object);
     marker.duration_type = DURATION_INNATE;
     crate::game::effects::life::hold_effect(game, object, marker);
 }

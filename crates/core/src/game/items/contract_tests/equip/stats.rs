@@ -214,7 +214,7 @@ fn a_worn_item_has_its_wearer_and_its_stats_until_it_comes_off() {
     assert!(b.equip(c, shield, OFF_HAND, ACTIVE));
     assert_eq!(
         (
-            b.with(|f| crate::game::items::item_props::wearer(&f.game, shield)),
+            b.with(|f| crate::game::items::item_props::wearer(f.game.world, shield)),
             modifier(&b, c, DEFENCE)
         ),
         (Some(c), Some(SHIELD_DEFENCE))
@@ -222,7 +222,7 @@ fn a_worn_item_has_its_wearer_and_its_stats_until_it_comes_off() {
     assert!(b.unequip(c, shield));
     assert_eq!(
         (
-            b.with(|f| crate::game::items::item_props::wearer(&f.game, shield)),
+            b.with(|f| crate::game::items::item_props::wearer(f.game.world, shield)),
             modifier(&b, c, DEFENCE)
         ),
         (None, Some(0.0))
@@ -239,8 +239,8 @@ fn only_an_item_of_the_active_set_has_a_wearer() {
     assert!(b.equip(c, active, MAIN, super::SET_0) && b.equip(c, stowed, MAIN, SET_1));
     assert_eq!(
         (
-            b.with(|f| crate::game::items::item_props::wearer(&f.game, active)),
-            b.with(|f| crate::game::items::item_props::wearer(&f.game, stowed))
+            b.with(|f| crate::game::items::item_props::wearer(f.game.world, active)),
+            b.with(|f| crate::game::items::item_props::wearer(f.game.world, stowed))
         ),
         (Some(c), None)
     );

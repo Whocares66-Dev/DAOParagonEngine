@@ -35,8 +35,8 @@ const COLUMN_SUPPRESS: &str = "SuppressPropertyVFX";
 
 /// `CCItem::SetPropertyVfxId` (0x007536C0): the id of a property's visual effect at its index; an index past the list
 /// writes the exe's shared default and changes nothing.
-pub(crate) fn set_property_vfx_id(game: &mut crate::game::Game<'_>, item: u32, index: usize, id: i32) {
-    let Some(i) = crate::game::items::inventory::item_mut(game, item) else {
+pub(crate) fn set_property_vfx_id(world: &mut crate::world::World, item: u32, index: usize, id: i32) {
+    let Some(i) = crate::game::items::inventory::item_mut(world, item) else {
         return;
     };
     let n = i.props.properties.len();
@@ -49,15 +49,15 @@ pub(crate) fn set_property_vfx_id(game: &mut crate::game::Game<'_>, item: u32, i
 }
 
 /// The id of the visual effect kept for the property at an index (-1 for none).
-pub(crate) fn property_vfx_id(game: &crate::game::Game<'_>, item: u32, index: usize) -> i32 {
-    crate::game::items::inventory::item(game, item)
+pub(crate) fn property_vfx_id(world: &crate::world::World, item: u32, index: usize) -> i32 {
+    crate::game::items::inventory::item(world, item)
         .and_then(|i| i.property_vfx.effects.get(index).copied())
         .unwrap_or(-1)
 }
 
 /// `CCItem::IsCurrentVfxProperty` (0x00752D60).
-pub(crate) fn is_current_vfx_property(game: &crate::game::Game<'_>, item: u32, property: i32) -> bool {
-    crate::game::items::inventory::item(game, item).is_some_and(|i| i.property_vfx.current == property)
+pub(crate) fn is_current_vfx_property(world: &crate::world::World, item: u32, property: i32) -> bool {
+    crate::game::items::inventory::item(world, item).is_some_and(|i| i.property_vfx.current == property)
 }
 
 /// A visual effect (type 4, duration type 4) of a row, by a property, put in a holder: `CGameEffect(4)`, its integer 0 the
@@ -66,7 +66,8 @@ pub(crate) fn is_current_vfx_property(game: &crate::game::Game<'_>, item: u32, p
 fn add_property_vfx_effect(game: &mut crate::game::Game<'_>, holder: u32, outer: u32, row: i32, property: i32) -> i32 {
     // 0x007594F0 `SetCreatorFromObjectId` (0x0079F410; the call at 0x0075954F): an area of effect stands for its own creator (never an item).
     let mut e = crate::game::effects::record::new_effect(
-        game,
+        game.world,
+        game.tables,
         TYPE_VISUAL_EFFECT,
         crate::game::effects::creator_of(game.world, outer),
     );
@@ -87,13 +88,13 @@ pub(crate) fn apply_passive_property_vfx(
     index: usize,
     property: i32,
 ) {
-    let row = crate::game::items::item_props::property_int(game, property, COLUMN_VFX);
+    let row = crate::game::items::item_props::property_int(game.tables, property, COLUMN_VFX);
     let id = if row != 0 {
         add_property_vfx_effect(game, item, outer, row, property)
     } else {
         -1
     };
-    set_property_vfx_id(game, item, index, id);
+    set_property_vfx_id(game.world, item, index, id);
 }
 
 /// `CCItem::ApplyPropertyVfx` (0x00758FD0): `item` is the item whose list the property is in, `outer` the item that
@@ -108,7 +109,7 @@ pub(crate) fn apply_property_vfx(
 ) {
     // The wearer, found by the outer item's +0x4A8; a party member in stealth shows the stealth visual instead (the
     // stealth flag +0x7F0 and `InPartyByte` 0x0069F140).
-    let Some(wearer) = crate::game::items::item_props::wearer(game, outer) else {
+    let Some(wearer) = crate::game::items::item_props::wearer(game.world, outer) else {
         return;
     };
     let stealthed = game
@@ -118,7 +119,7 @@ pub(crate) fn apply_property_vfx(
     if stealthed && crate::game::creature_update::party_byte(game.world, wearer) {
         return;
     }
-    let Some(o) = crate::game::items::inventory::item(game, outer) else {
+    let Some(o) = crate::game::items::inventory::item(game.world, outer) else {
         return;
     };
     if property == o.property_vfx.current {
@@ -131,34 +132,34 @@ pub(crate) fn apply_property_vfx(
         .unwrap_or(0)
         != 0;
     if power < shown_power || suppressed {
-        set_property_vfx_id(game, item, index, -1);
+        set_property_vfx_id(game.world, item, index, -1);
         return;
     }
-    let row = crate::game::items::item_props::property_int(game, property, COLUMN_VFX);
+    let row = crate::game::items::item_props::property_int(game.tables, property, COLUMN_VFX);
     if row == 0 {
         return;
     }
     remove_property_vfx(game, item, outer);
     let id = add_property_vfx_effect(game, outer, outer, row, property);
-    if let Some(o) = crate::game::items::inventory::item_mut(game, outer) {
+    if let Some(o) = crate::game::items::inventory::item_mut(game.world, outer) {
         o.property_vfx.current = property;
         o.property_vfx.power = power;
     }
-    set_property_vfx_id(game, item, index, id);
+    set_property_vfx_id(game.world, item, index, id);
 }
 
 /// `CCItem::ApplyLastOnHitPropertyVfx` (0x00759880): shows the last IPType-2 property of the item's list, and failing
 /// that the first of its runes' lists that has one. Whether one was shown.
 pub(crate) fn apply_last_on_hit_property_vfx(game: &mut crate::game::Game<'_>, item: u32, outer: u32) -> bool {
-    let list = crate::game::items::item_props::item_properties(game, item);
+    let list = crate::game::items::item_props::item_properties(game.world, item);
     for (index, (property, power)) in list.iter().enumerate().rev() {
-        if crate::game::items::item_props::property_int(game, *property, "IPType") == IP_ON_HIT {
+        if crate::game::items::item_props::property_int(game.tables, *property, "IPType") == IP_ON_HIT {
             apply_property_vfx(game, item, outer, index, *property, *power);
             return true;
         }
     }
-    for rune in crate::game::items::item_props::runes_of(game, item) {
-        if crate::game::items::inventory::item(game, rune).is_some()
+    for rune in crate::game::items::item_props::runes_of(game.world, item) {
+        if crate::game::items::inventory::item(game.world, rune).is_some()
             && apply_last_on_hit_property_vfx(game, rune, outer)
         {
             return true;
@@ -171,7 +172,7 @@ pub(crate) fn apply_last_on_hit_property_vfx(game: &mut crate::game::Game<'_>, i
 /// duration type 4 and the property's ability, the protected ones too), its id forgotten where `item`'s list has the
 /// property, and nothing shown.
 pub(crate) fn remove_property_vfx(game: &mut crate::game::Game<'_>, item: u32, outer: u32) {
-    let Some(shown) = crate::game::items::inventory::item(game, outer).map(|i| i.property_vfx.current) else {
+    let Some(shown) = crate::game::items::inventory::item(game.world, outer).map(|i| i.property_vfx.current) else {
         return;
     };
     if shown == NO_PROPERTY_VFX {
@@ -183,14 +184,14 @@ pub(crate) fn remove_property_vfx(game: &mut crate::game::Game<'_>, item: u32, o
         .require(Test::When(&mine));
     crate::game::effects::life::remove_matching_effects(game, outer, filter, true);
     // The index is looked up with `item`'s own shown property (this+0x6D8), as the exe does: a rune's is its own.
-    let own = crate::game::items::inventory::item(game, item).map_or(NO_PROPERTY_VFX, |i| i.property_vfx.current);
-    if let Some(at) = crate::game::items::item_props::item_properties(game, item)
+    let own = crate::game::items::inventory::item(game.world, item).map_or(NO_PROPERTY_VFX, |i| i.property_vfx.current);
+    if let Some(at) = crate::game::items::item_props::item_properties(game.world, item)
         .iter()
         .position(|p| p.0 == own)
     {
-        set_property_vfx_id(game, item, at, -1);
+        set_property_vfx_id(game.world, item, at, -1);
     }
-    if let Some(o) = crate::game::items::inventory::item_mut(game, outer) {
+    if let Some(o) = crate::game::items::inventory::item_mut(game.world, outer) {
         o.property_vfx.current = NO_PROPERTY_VFX;
         o.property_vfx.power = 0;
     }
@@ -202,26 +203,26 @@ pub(crate) fn remove_property_vfx(game: &mut crate::game::Game<'_>, item: u32, o
 /// (0x00757E04..0x00757E0D), its id forgotten (0x00757E3B); and the shown property (+0x6D8) let go where it is this one
 /// (0x00757E6E). The item's slot +0x64 after (0x00757E8D) is `Stub::NoOp` for a `CCItem`.
 pub(crate) fn remove_property_effects(game: &mut crate::game::Game<'_>, item: u32, creature: u32, index: usize) {
-    let effect = crate::game::items::inventory::item(game, item)
+    let effect = crate::game::items::inventory::item(game.world, item)
         .and_then(|i| i.props.property_effects.get(index).copied())
         .unwrap_or(-1);
     let filter = EffectFilter::default().require(Test::Id(effect));
     crate::game::effects::life::remove_matching_effects(game, creature, filter, true);
     if let Some(slot) =
-        crate::game::items::inventory::item_mut(game, item).and_then(|i| i.props.property_effects.get_mut(index))
+        crate::game::items::inventory::item_mut(game.world, item).and_then(|i| i.props.property_effects.get_mut(index))
     {
         *slot = -1;
     }
-    let id = property_vfx_id(game, item, index);
+    let id = property_vfx_id(game.world, item, index);
     crate::game::effects::suspend::keeping(game, item, |f| {
         let filter = EffectFilter::default().require(Test::Id(id));
         crate::game::effects::life::remove_matching_effects(&mut f.game, item, filter, true);
     });
-    set_property_vfx_id(game, item, index, -1);
-    let property = crate::game::items::item_props::item_properties(game, item)
+    set_property_vfx_id(game.world, item, index, -1);
+    let property = crate::game::items::item_props::item_properties(game.world, item)
         .get(index)
         .map(|p| p.0);
-    if let (Some(property), Some(i)) = (property, crate::game::items::inventory::item_mut(game, item))
+    if let (Some(property), Some(i)) = (property, crate::game::items::inventory::item_mut(game.world, item))
         && property == i.property_vfx.current
     {
         i.property_vfx.current = NO_PROPERTY_VFX;
@@ -239,7 +240,7 @@ pub(crate) fn remove_created_item_vfx(game: &mut crate::game::Game<'_>, item: u3
         .require(Test::When(&made));
     crate::game::effects::life::remove_matching_effects(game, item, filter, true);
     remove_property_vfx(game, item, item);
-    if let Some(i) = crate::game::items::inventory::item_mut(game, item) {
+    if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
         i.property_vfx.effects.iter_mut().for_each(|e| *e = -1);
     }
 }
@@ -254,7 +255,7 @@ pub(crate) fn add_item_visual_effect(game: &mut crate::game::Game<'_>, item: u32
     let Some(owner) = game.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) else {
         return;
     };
-    let mut e = crate::game::effects::record::new_effect(game, TYPE_VISUAL_EFFECT, item);
+    let mut e = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, item);
     e.duration_type = DURATION_PERMANENT;
     e.script.ints = vec![vfx];
     // ADDITEMVFX (0x0065D4A0) makes a type-4 effect of duration type 3 and tests the item's +0x4A8, its owner

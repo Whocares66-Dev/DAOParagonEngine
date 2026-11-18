@@ -26,8 +26,8 @@ impl Functions<'_> {
             None => OBJECT_INVALID,
             Some(o) => o.aoe.as_ref().map_or(m.caller, |a| a.creator),
         };
-        let e = crate::game::effects::record::new_effect(&mut self.game, kind, creator); // EFFECT's CGameEffect constructor call, 0x0065C4DD
-        let v = crate::game::effects::script_commands::keep_effect(&mut self.game, e);
+        let e = crate::game::effects::record::new_effect(self.game.world, self.game.tables, kind, creator); // EFFECT's CGameEffect constructor call, 0x0065C4DD
+        let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
         m.push(v);
         Ok(())
     }
@@ -36,7 +36,7 @@ impl Functions<'_> {
     pub(crate) fn set_effect_creator(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // The setters (0x0065C360): on a null effect the value is popped, nothing written and the null pushed
         // back (effect_access.md, SetEffectCreator).
-        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let value = if command == SET_EFFECT_CREATOR {
             Value::Object(m.pop_object()?)
         } else {
@@ -53,7 +53,7 @@ impl Functions<'_> {
             (_, Value::Int(v)) => e.animation = v,
             _ => unreachable!("popped as the command wants"),
         }
-        let v = crate::game::effects::script_commands::keep_effect(&mut self.game, e);
+        let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
         m.push(v);
         Ok(())
     }
@@ -63,7 +63,7 @@ impl Functions<'_> {
     pub(crate) fn get_effect_integer(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetEffectInteger, Float, Object, String: a null effect gives -1, -1.0, OBJECT_INVALID and the empty
         // string (effect_access.md).
-        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         let Some(e) = e else {
             m.push(match command {
@@ -104,9 +104,9 @@ impl Functions<'_> {
         };
         let e = match o.locals.effects.get(&*name).cloned() {
             Some(e) => e,
-            None => crate::game::effects::record::new_effect(&mut self.game, 0, OBJECT_INVALID),
+            None => crate::game::effects::record::new_effect(self.game.world, self.game.tables, 0, OBJECT_INVALID),
         };
-        let v = crate::game::effects::script_commands::keep_effect(&mut self.game, e);
+        let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
         m.push(v);
         Ok(())
     }
@@ -125,7 +125,7 @@ impl Functions<'_> {
         // 0x007023D6): a crash under a name found. Here it is stored as an empty effect (`pop_effect`).
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let e = crate::game::effects::script_commands::pop_effect(&mut self.game, m)?;
+        let e = crate::game::effects::script_commands::pop_effect(self.game.world, m)?;
         // ForScript_SetLocalEffect (0x007040C0): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
         // create 0, `PUSH 0x0` at 0x0065792D), as the other setters; the effect stored as a copy
         // (`CGameEffect_copy` 0x00A65130 into a new one, `operator=` 0x007023D0 over one already there).
@@ -143,8 +143,8 @@ impl Functions<'_> {
         // so a script run on the object by no event of its own (Deprecated_ExecuteScript) inside one reads it too;
         // with no event, any other, or no such object, the null effect (the `edi = 0` default pushed through
         // structure 3 at 0x00660561; effect_access.md), which GetEffectType reads as -1 and IsEffectValid as 0.
-        let v = match crate::game::effects::life::current_effect(&self.game, m.caller).cloned() {
-            Some(e) => crate::game::effects::script_commands::keep_effect(&mut self.game, e),
+        let v = match crate::game::effects::life::current_effect(self.game.world, m.caller).cloned() {
+            Some(e) => crate::game::effects::script_commands::keep_effect(self.game.world, e),
             None => null_effect(),
         };
         m.push(v);
@@ -160,7 +160,7 @@ impl Functions<'_> {
         // reads it after. Nothing is done with no such effect. The code that raised the event reads the word once it
         // is done; here that is the raise's own flag (`Running::valid`), set too while a raise is running.
         let valid = m.pop_int()? != 0;
-        if crate::game::effects::life::current_effect(&self.game, m.caller).is_some() {
+        if crate::game::effects::life::current_effect(self.game.world, m.caller).is_some() {
             if let Some(v) = self.game.world.effect_events.valid.as_mut() {
                 *v = valid;
             }
@@ -183,16 +183,16 @@ impl Functions<'_> {
         // ints 0 to 2 (effect_damage_h reads them so; the exe sets them so).
         let amount = m.pop_float()?;
         let ints = vec![m.pop_int()?, m.pop_int()?, m.pop_int()?];
-        let creator = crate::game::effects::script_commands::self_creator(&self.game, m);
+        let creator = crate::game::effects::script_commands::self_creator(self.game.world, m);
         let e = EffectData {
             script: crate::game::effects::Arguments {
                 ints,
                 floats: vec![amount],
                 ..crate::game::effects::Arguments::default()
             },
-            ..crate::game::effects::record::new_effect(&mut self.game, TYPE_DAMAGE, creator) // EffectDamage 0x00662870: creator set at 0x006629A6
+            ..crate::game::effects::record::new_effect(self.game.world, self.game.tables, TYPE_DAMAGE, creator) // EffectDamage 0x00662870: creator set at 0x006629A6
         };
-        let v = crate::game::effects::script_commands::keep_effect(&mut self.game, e);
+        let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
         m.push(v);
         Ok(())
     }
@@ -204,7 +204,7 @@ impl Functions<'_> {
         let damage = m.pop_float()?;
         let weapon = m.pop_object()?;
         let ints = vec![m.pop_int()?, m.pop_int()?, m.pop_int()?];
-        let creator = crate::game::effects::script_commands::self_creator(&self.game, m);
+        let creator = crate::game::effects::script_commands::self_creator(self.game.world, m);
         let e = EffectData {
             script: crate::game::effects::Arguments {
                 ints,
@@ -212,9 +212,9 @@ impl Functions<'_> {
                 objects: vec![weapon],
                 ..crate::game::effects::Arguments::default()
             },
-            ..crate::game::effects::record::new_effect(&mut self.game, TYPE_IMPACT, creator)
+            ..crate::game::effects::record::new_effect(self.game.world, self.game.tables, TYPE_IMPACT, creator)
         };
-        let v = crate::game::effects::script_commands::keep_effect(&mut self.game, e);
+        let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
         m.push(v);
         Ok(())
     }
@@ -230,8 +230,8 @@ impl Functions<'_> {
         } else {
             TYPE_MODIFY_PROPERTY
         };
-        let creator = crate::game::effects::script_commands::self_creator(&self.game, m);
-        let mut e = crate::game::effects::record::new_effect(&mut self.game, kind, creator);
+        let creator = crate::game::effects::script_commands::self_creator(self.game.world, m);
+        let mut e = crate::game::effects::record::new_effect(self.game.world, self.game.tables, kind, creator);
         let mut taking = true;
         for slot in 0..3 {
             let property = m.pop_int()?;
@@ -242,7 +242,7 @@ impl Functions<'_> {
                 e.script.floats.push(change);
             }
         }
-        let v = crate::game::effects::script_commands::keep_effect(&mut self.game, e);
+        let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
         m.push(v);
         Ok(())
     }
@@ -283,12 +283,12 @@ impl Functions<'_> {
                 strings: vec![script.to_ascii_lowercase().replacen(".ncs", "", 1)],
                 ..crate::game::effects::Arguments::default()
             },
-            ..crate::game::effects::record::new_effect(&mut self.game, TYPE_AOE, creator)
+            ..crate::game::effects::record::new_effect(self.game.world, self.game.tables, TYPE_AOE, creator)
         };
         if vfx > 0 {
             put(&mut e.engine.ints, 2, 0, vfx);
         }
-        let v = crate::game::effects::script_commands::keep_effect(&mut self.game, e);
+        let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
         m.push(v);
         Ok(())
     }
@@ -297,7 +297,7 @@ impl Functions<'_> {
     /// (+0x24) that is not marked invalid (+0x48), 0 for one without, and for the null handle an empty effect variable
     /// holds (RSADD pushes null, effect_access.md "The factory returns null").
     pub(crate) fn is_effect_valid(&mut self, m: &mut Machine) -> Result<(), String> {
-        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let valid = e.is_some_and(|e| e.kind != 0 && !e.invalid);
         m.push(Value::Int(valid.into()));
         Ok(())
@@ -309,7 +309,7 @@ impl Functions<'_> {
     /// of the copy. The null handle answers the -1 the answer starts with (`or eax,-1`), OBJECT_INVALID for the
     /// creator, which alone is pushed as an object; a type-0 effect from Effect() answers its fields.
     pub(crate) fn get_effect_property(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let Some(e) = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)? else {
+        let Some(e) = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)? else {
             m.push(match command {
                 GET_EFFECT_CREATOR => Value::Object(OBJECT_INVALID),
                 _ => Value::Int(-1),
@@ -336,7 +336,7 @@ impl Functions<'_> {
     /// -1 empties it, [`put_at`]) and the effect is pushed back; for a null effect nothing is written and the null is
     /// pushed back.
     pub(crate) fn set_effect_value(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
+        let mut e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let i = m.pop_int()?;
         match command {
             SET_EFFECT_INTEGER => {
@@ -365,7 +365,7 @@ impl Functions<'_> {
             }
         }
         let v = match e {
-            Some(e) => crate::game::effects::script_commands::keep_effect(&mut self.game, e),
+            Some(e) => crate::game::effects::script_commands::keep_effect(self.game.world, e),
             None => null_effect(),
         };
         m.push(v);
@@ -380,7 +380,7 @@ impl Functions<'_> {
     /// effect_access.md), and the effect is pushed back; for a null effect nothing is written and the null is pushed
     /// back.
     pub(crate) fn set_effect_engine_value(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
+        let mut e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let i = m.pop_int()?;
         match command {
             SET_EFFECT_ENGINE_INTEGER => {
@@ -409,7 +409,7 @@ impl Functions<'_> {
             }
         }
         let v = match e {
-            Some(e) => crate::game::effects::script_commands::keep_effect(&mut self.game, e),
+            Some(e) => crate::game::effects::script_commands::keep_effect(self.game.world, e),
             None => null_effect(),
         };
         m.push(v);

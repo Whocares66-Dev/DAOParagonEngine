@@ -233,7 +233,7 @@ impl Functions<'_> {
         {
             return false;
         }
-        let Some(i) = crate::game::items::inventory::item(&self.game, item) else {
+        let Some(i) = crate::game::items::inventory::item(self.game.world, item) else {
             return false;
         };
         let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
@@ -275,7 +275,7 @@ impl Functions<'_> {
         let tag = self.game.world.get(creature).map_or("", |o| o.tag.as_str());
         let item_slots = self.base_column(item, "EquippableSlots").unwrap_or(0);
         slot_fits(item_slots, available_slots(d, tag))
-            && crate::game::items::inventory::item(&self.game, item)
+            && crate::game::items::inventory::item(self.game.world, item)
                 .is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
     }
 

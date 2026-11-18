@@ -225,10 +225,10 @@ pub(super) fn apply_effect(
         e.invalid = true; // 0x007A0E80
         return Applied::Refused;
     }
-    follow_with_camera(game, holder, e);
+    follow_with_camera(game.world, game.tables, holder, e);
     let engine_type = EngineType::of(e.kind);
     let applied = match engine_type {
-        Some(_) if !holder_is_active(game, holder) => return Applied::Waits,
+        Some(_) if !holder_is_active(game.world, holder) => return Applied::Waits,
         Some(engine_type) => apply_engine_type(game, engine_type, holder, e, notify, applying),
         None => apply_scripted_type(game, holder, e, notify),
     };
@@ -241,13 +241,17 @@ pub(super) fn apply_effect(
 /// A type whose effects.gda row sets `CameraFollow` puts its holder on the explore camera's follow list, and the
 /// effect is marked so that its removal takes the holder off again (0x007A0EA4 to 0x007A0EE3, before the type's own
 /// step and whether or not the holder is active).
-fn follow_with_camera(game: &mut crate::game::Game<'_>, holder: u32, e: &mut EffectData) {
-    let follows = game
-        .tables
+fn follow_with_camera(
+    world: &mut crate::world::World,
+    tables: Option<&dyn crate::world::game::Data>,
+    holder: u32,
+    e: &mut EffectData,
+) {
+    let follows = tables
         .and_then(|d| d.m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, ""))
         .is_some_and(|f| f != 0);
     if follows {
-        game.world.interface.camera_followed.push(holder);
+        world.interface.camera_followed.push(holder);
         put(&mut e.engine.flags, CAMERA_FOLLOWS_MARK, 0, 1);
     }
 }
@@ -255,8 +259,8 @@ fn follow_with_camera(game: &mut crate::game::Game<'_>, holder: u32, e: &mut Eff
 /// Whether the holder is active, which an engine type's step waits for (the holder's slot 0x6C: `CCObject::IsActive`
 /// 0x00699FA0 for every object class, the active byte set and no deactivation pending; always true for an area,
 /// `Stub::ReturnTrue` 0x004137C0).
-fn holder_is_active(game: &crate::game::Game<'_>, holder: u32) -> bool {
-    game.world
+fn holder_is_active(world: &crate::world::World, holder: u32) -> bool {
+    world
         .get(holder)
         .is_some_and(|o| o.kind == ObjectType::Area || o.is_active())
 }
@@ -277,7 +281,7 @@ fn apply_engine_type(
             MarkerApplied::Stands => Applied::Stands,
             MarkerApplied::Refused => Applied::Refused,
         },
-        EngineType::Visual => apply_visual(game, holder, e, applying),
+        EngineType::Visual => apply_visual(game.world, holder, e, applying),
         EngineType::AreaOfEffect
             if crate::scripting::delivery::through_functions(game, |f| f.apply_area_of_effect(holder, e, notify))
                 .refuses() =>
@@ -298,13 +302,13 @@ fn apply_engine_type(
 /// A visual effect's step: its visual made ([`visuals::make`], `EffectsManager::ApplyVisualEffect` 0x007A00A0). An
 /// effect whose visual is refused for the holder's level of detail is refused with it, when it is handed over;
 /// applied again with the holder's other effects it stands whatever the answer.
-fn apply_visual(game: &mut crate::game::Game<'_>, holder: u32, e: &mut EffectData, applying: Applying) -> Applied {
-    match visuals::make(game.world, holder, e) {
+fn apply_visual(world: &mut crate::world::World, holder: u32, e: &mut EffectData, applying: Applying) -> Applied {
+    match visuals::make(world, holder, e) {
         VisualApplied::Refused if applying == Applying::HandedOver => Applied::Refused,
         // An effect handed over with its visual made already (a copy of one that is on a holder) is shown on this
         // holder too; the exe leaves it with the first holder's visual.
         VisualApplied::Kept if applying == Applying::HandedOver => {
-            visuals::show_kept(game.world, holder, e);
+            visuals::show_kept(world, holder, e);
             Applied::Stands
         }
         _ => Applied::Stands,
@@ -338,7 +342,7 @@ fn apply_death(
     if applying == Applying::Again {
         super::death::stop_innate_visuals(game.world, holder);
     } else {
-        crate::game::effects::death::apply_death_natively(game, holder, e.creator);
+        crate::game::effects::death::apply_death_natively(game.world, holder, e.creator);
     }
     crate::game::effects::animation::execute_effect(game, holder, e);
     Applied::Stands
@@ -371,7 +375,7 @@ fn apply_scripted_type(game: &mut crate::game::Game<'_>, holder: u32, e: &mut Ef
     }
     // The clip's length is taken for an effect refused above as well (0x007A11DC comes before the test at
     // 0x007A1260); an instant effect whose type the holder already lists is refused here.
-    let animated = crate::game::effects::animation::animate_effect(game, holder, e);
+    let animated = crate::game::effects::animation::animate_effect(game.world, game.tables, holder, e);
     if e.invalid || !animated {
         return Applied::Refused;
     }
@@ -379,7 +383,7 @@ fn apply_scripted_type(game: &mut crate::game::Game<'_>, holder: u32, e: &mut Ef
         super::death::on_death(game.world, holder); // the holder's slot 0x78, 0x007A1226
     }
     crate::game::effects::animation::execute_effect(game, holder, e); // the holder's slot 0x1C, 0x007A129E
-    crate::game::effects::sync_pair::start(game, holder, e, notify);
+    crate::game::effects::sync_pair::start(game.world, game.tables, holder, e, notify);
     Applied::Stands
 }
 
@@ -398,7 +402,7 @@ fn raise_apply_effect(game: &mut crate::game::Game<'_>, holder: u32, e: &mut Eff
 /// alone.
 pub(crate) fn remove_effect(game: &mut crate::game::Game<'_>, holder: u32, id: i32) {
     if end_effect(game, holder, id, Notify::Told) == Walked::Drop {
-        drop_ended_effect(game, holder, id);
+        drop_ended_effect(game.world, holder, id);
     }
 }
 
@@ -551,15 +555,15 @@ pub(super) fn raise_remove_effect(game: &mut crate::game::Game<'_>, holder: u32,
 /// Takes an ended effect off its holder's list (`EffectList::RemoveEffect` 0x00A64840, then the holder's slot
 /// 0x34): what the holder's update does for every invalid effect, and a removal does at once on a holder that is
 /// being emptied.
-pub(crate) fn drop_ended_effect(game: &mut crate::game::Game<'_>, holder: u32, id: i32) {
-    let Some(o) = game.world.get_mut(holder) else {
+pub(crate) fn drop_ended_effect(world: &mut crate::world::World, holder: u32, id: i32) {
+    let Some(o) = world.get_mut(holder) else {
         return;
     };
     let Some(at) = o.effects.list.iter().position(|x| x.id == id && x.invalid) else {
         return;
     };
     super::animation::remove_effect(o, at);
-    crate::game::creature_update::mark_effects_dirty(game.world, holder);
+    crate::game::creature_update::mark_effects_dirty(world, holder);
 }
 
 /// Runs an APPLY_EFFECT or REMOVE_EFFECT event at once on the holder's own script, the effect as the event's
@@ -603,8 +607,8 @@ pub(super) fn raise_effect_event(
 /// SetIsCurrentEffectValid (`ScriptCommand::GETCURRENTEFFECT` 0x006604D0, `SETISCURRENTEFFECTVALID` 0x00660580):
 /// the effect of the caller's own current event where that is an APPLY_EFFECT or a REMOVE_EFFECT (0x00660545);
 /// none for a caller that keeps no current event (the party, a world map, a pin).
-pub(crate) fn current_effect<'g>(game: &'g crate::game::Game<'_>, caller: u32) -> Option<&'g EffectData> {
-    game.world
+pub(crate) fn current_effect(world: &crate::world::World, caller: u32) -> Option<&EffectData> {
+    world
         .get(caller)
         .filter(|o| o.kind.has_script_state())
         .and_then(|o| o.current_event.as_ref())

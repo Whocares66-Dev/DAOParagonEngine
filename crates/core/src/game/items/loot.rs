@@ -96,7 +96,7 @@ pub fn create_items_in(f: &mut Functions<'_>, owner: u32, resref: &str, count: i
 ///
 /// The "Click" (row [`ACQUIRE_ITEM_CLICK`], 0x006A7164) plays whenever the item exists, before the move; no item, no sound.
 pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
-    let sound_row = crate::game::items::inventory::item(&f.game, item)
+    let sound_row = crate::game::items::inventory::item(f.game.world, item)
         .is_some()
         .then_some(ACQUIRE_ITEM_CLICK);
     let mut loot = f.with_flags(CREATURE_TAKE, |f| take_one(f, receiver, item));
@@ -122,7 +122,7 @@ pub fn close_container(f: &mut Functions<'_>, container: u32) {
 
 fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
     let mut loot = Loot::default();
-    if !f.possessor(to) || crate::game::items::inventory::item(&f.game, item).is_none() {
+    if !f.possessor(to) || crate::game::items::inventory::item(f.game.world, item).is_none() {
         return loot;
     }
     if f.move_into(item, to) {
@@ -168,7 +168,7 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     }
     let Some(c) = f.game.world.get(creature) else { return };
     let droppable =
-        |f: &Functions<'_>, i: &u32| crate::game::items::inventory::item(&f.game, *i).is_some_and(|i| i.droppable);
+        |f: &Functions<'_>, i: &u32| crate::game::items::inventory::item(f.game.world, *i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530) is a
     // copy of the Backpack's items then the PlotItems' (0x00740566, 0x00740582), so the moves do not disturb it. A copper item

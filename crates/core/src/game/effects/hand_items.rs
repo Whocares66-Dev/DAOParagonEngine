@@ -32,8 +32,8 @@ pub const GHOST_ABILITY: i32 = 150004;
 const HAND_SLOTS: [i32; 3] = [0, 1, 2];
 
 /// The items in a creature's hand slots (the active weapon set's), in the order `ForEachHandSlotItem` visits them.
-fn hand_items(game: &crate::game::Game<'_>, creature: u32) -> Vec<u32> {
-    let Some(o) = game.world.get(creature) else {
+fn hand_items(world: &crate::world::World, creature: u32) -> Vec<u32> {
+    let Some(o) = world.get(creature) else {
         return Vec::new();
     };
     HAND_SLOTS.iter().filter_map(|s| o.equipped.get(s).copied()).collect()
@@ -42,7 +42,7 @@ fn hand_items(game: &crate::game::Game<'_>, creature: u32) -> Vec<u32> {
 /// A type-4 visual effect of duration type 4 on an item, the item its creator (`CGameEffect` made by hand, then
 /// `SEffectsHolder::AddEffect`).
 fn add_hand_item_effect(game: &mut crate::game::Game<'_>, item: u32, row: i32, ability: i32) {
-    let mut e = crate::game::effects::record::new_effect(game, TYPE_VISUAL_EFFECT, item);
+    let mut e = crate::game::effects::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, item);
     e.duration_type = DURATION_EQUIPPED;
     e.ability = ability;
     e.script.ints = vec![row];
@@ -90,7 +90,7 @@ pub(crate) fn hand_item_equipped(game: &mut crate::game::Game<'_>, creature: u32
 /// `SetGhost` (0x006BBFC0) on a change of the flag: the hand items' ghost effect applied or removed. (The pathfinder's
 /// ghost flag and obstacle, `LiftObstacle` and `PlaceObstacle`, are the walk grid's, which reads the state.)
 pub(crate) fn ghost_changed(game: &mut crate::game::Game<'_>, creature: u32, ghost: bool) {
-    for item in hand_items(game, creature) {
+    for item in hand_items(game.world, creature) {
         if ghost {
             apply_ghost_vfx_to_item(game, item);
         } else {
@@ -105,7 +105,7 @@ pub(crate) fn ghost_changed(game: &mut crate::game::Game<'_>, creature: u32, gho
 /// only for an active creature (its byte +0x2C5, tested at 0x006B1B92), slot 0x14 with 0 (`CallVisualSlot5Null`, the
 /// events off: [`apply_all_effects`]). The model's own part (its flag 2, the weapons' meshes) is the host's.
 pub(crate) fn reapply_hand_item_effects(game: &mut crate::game::Game<'_>, creature: u32) {
-    let items = hand_items(game, creature);
+    let items = hand_items(game.world, creature);
     for &item in &items {
         crate::game::effects::suspend::remove_all_effects_keep(game, item);
     }
@@ -165,7 +165,7 @@ pub(crate) fn refresh_hand_item_stealth(game: &mut crate::game::Game<'_>, creatu
     let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
     let in_party = crate::game::party::membership::in_party(game.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
     if in_party {
-        for item in hand_items(game, creature) {
+        for item in hand_items(game.world, creature) {
             if stealth {
                 apply_hand_item_stealth(game, item); // the callback pushed at 0x006BC446 (0x006BC360)
             } else {

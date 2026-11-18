@@ -325,7 +325,7 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
         }
         // The effects' readers (`OnAnimEventDecapitateVFX` 0x006A5C10, `OnAnimEventDeathblowDamage` 0x006A62F0).
         ClipEventKind::DecapitateBlood => {
-            crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(&mut f.game, creature)
+            crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, creature)
         }
         ClipEventKind::DeathblowDamage => {
             crate::game::effects::engine_adds::on_anim_event_deathblow_damage(&mut f.game, creature, text)

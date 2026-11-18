@@ -142,7 +142,7 @@ impl Functions<'_> {
             }
         }
         if flags & NO_NEW_MARK == 0
-            && let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item)
+            && let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item)
         {
             i.newly_acquired = true;
         }
