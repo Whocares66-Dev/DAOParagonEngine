@@ -1,0 +1,423 @@
+//! A placeable's fields: what it holds as made (`InitFields` 0x0074EA90), what its template gives it (`ReadFields`
+//! 0x00750370, `InitFromTemplate` 0x0074BB60), its name set by a script (`ForScript_SetLocName` 0x0074CFC0), and what the
+//! scripts' getters answer of them.
+
+use super::*;
+use crate::scripting::commands::names::{
+    DEPRECATED_GET_MAX_HEALTH, GET_PLACEABLE_AUTO_REMOVE_KEY, GET_PLACEABLE_BASE_TYPE, GET_PLACEABLE_KEY_REQUIRED,
+    GET_PLACEABLE_KEY_TAG, GET_PLACEABLE_PICK_LOCK_LEVEL, GET_PLACEABLE_POPUP_TEXT, GET_PLACEABLE_STATE,
+    GET_PLACEABLE_TREASURE_CATEGORY, GET_PLACEABLE_TREASURE_RANK,
+};
+use crate::world::objects::placeables::{IS_BODY_BAG, for_script_set_loc_name, read_fields};
+
+/// `read_fields` over a template with these fields by label: the writes in order.
+fn read(fields: &[(&str, i64)]) -> Vec<(&'static str, i32)> {
+    read_fields(&|label| fields.iter().find(|f| f.0 == label).map(|f| f.1))
+}
+
+/// The last write of `key` among a read's.
+fn last(state: &[(&'static str, i32)], key: &str) -> Option<i32> {
+    state.iter().rev().find(|s| s.0 == key).map(|s| s.1)
+}
+
+/// When a placeable is made, the placeable shall immediately hold its constructor's fields: AutoRemoveKey 1, a lock of
+/// 10, health 0, state 0, cannot-add 1. [CCPlaceable::InitFields 0x0074EA90: 0x0074EC82, 0x0074EC94, 0x0074ECC8,
+/// 0x0074ECD2, 0x0074ECFC, 0x0074EEC4, 0x0074EED0, 0x0074EEF0]
+#[test]
+fn a_placeable_as_made_holds_the_constructors_fields() {
+    use crate::game::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
+    let (w, p) = made();
+    let o = seen(&w, p);
+    let field = |k: &str| o.state.get(k).copied().unwrap_or(0);
+    let fields = [
+        "auto_remove_key",
+        "pick_lock_level",
+        "key_required",
+        CANNOT_ADD,
+        DESTROY_WHEN_EMPTY,
+    ]
+    .map(field);
+    assert_eq!(fields, [1, 10, 0, 1, 0]);
+    assert!(!o.state.contains_key("body_bag_of"));
+    assert_eq!(
+        (w.health_of(p), stored(&w, p), transition_playing(&w, p)),
+        (0, 0, false)
+    );
+    assert!(w.is_dead(p), "a template giving no Health leaves it dead");
+    assert!(usable_now(&w, p));
+}
+
+/// When a template's fields are read, the placeable shall immediately keep each field the template has, as read, and
+/// leave each it lacks as it was. [CCPlaceable::ReadFields 0x00750370; ReadFieldINT 0x00A37050: 0x00A37088, 0x00A3708F]
+#[test]
+fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
+    struct Case {
+        name: &'static str,
+        field: &'static str,
+        value: i64,
+        key: &'static str,
+        kept: Option<i32>,
+    }
+    const fn row(name: &'static str, field: &'static str, value: i64, key: &'static str, kept: Option<i32>) -> Case {
+        Case {
+            name,
+            field,
+            value,
+            key,
+            kept,
+        }
+    }
+    #[rustfmt::skip]
+    let cases = [
+        row("AutoRemoveKey's low byte", "AutoRemoveKey", 0, "auto_remove_key", Some(0)),
+        row("KeyRequired's low byte", "KeyRequired", 0x101, "key_required", Some(1)),
+        row("TrapFlag's low byte", "TrapFlag", 1, crate::game::traps::TRAP_FLAG, Some(1)),
+        row("PickLock whole", "PickLock", 10000, "pick_lock_level", Some(10000)),
+        row("TrapDisarm whole", "TrapDisarm", -3, "trap_disarm_difficulty", Some(-3)),
+        row("TrapDetection whole", "TrapDetection", 70000, "trap_detection_difficulty", Some(70000)),
+        row("Rank at +0x6BC", "Rank", 3, "rank", Some(3)),
+        row("TreasureCategory at +0x6C0", "TreasureCategory", 13, "treasure_category", Some(13)),
+        row("an INT's 32 bits signed", "PickLock", 0xFFFF_FFFF, "pick_lock_level", Some(-1)),
+        row("a 0 held is read, not taken for absent", "Rank", 0, "rank", Some(0)),
+        row("Health a signed word", "Health", 0x1_0064, "health", Some(100)),
+        row("MaxHealth a signed word", "MaxHealth", 0xFFFF, "max_health", Some(-1)),
+        row("IsBodyBag set", "IsBodyBag", 1, IS_BODY_BAG, Some(1)),
+        row("IsBodyBag clear", "IsBodyBag", 0, IS_BODY_BAG, Some(0)),
+        row("Static 1 makes it plot", "Static", 1, "plot", Some(1)),
+        row("Static 0 leaves plot", "Static", 0, "plot", None),
+        row("Static 2 leaves plot", "Static", 2, "plot", None),
+        row("a field the template lacks", "NotAField", 9, "rank", None),
+    ];
+    for case in cases {
+        let state = read(&[(case.field, case.value), ("Health", 1)]);
+        assert_eq!(last(&state, case.key), case.kept, "{}", case.name);
+    }
+    assert_eq!(read(&[]), [("interactive", 0)], "nothing but the health's call");
+    assert_eq!(read(&[("Health", 5), ("NotAField", 9)]), [("health", 5)]);
+    let absent = read(&[("Health", 1), ("PickLock", 25)]);
+    let keys = [
+        "trap_disarm_difficulty",
+        "trap_detection_difficulty",
+        "rank",
+        "treasure_category",
+    ];
+    assert_eq!(keys.map(|k| last(&absent, k)), [None; 4]);
+}
+
+/// When a template gives DieWhenEmpty, the placeable shall immediately keep it, and a non-zero one shall also stop items
+/// being added. [CCPlaceable::ReadFields 0x00750370: 0x00750813, 0x0075081B]
+#[test]
+fn die_when_empty_is_kept_and_a_set_one_stops_adding() {
+    use crate::game::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
+    for (die, cannot_add) in [(1, Some(1)), (0, None)] {
+        let state = read(&[("DieWhenEmpty", die)]);
+        assert_eq!(
+            (last(&state, DESTROY_WHEN_EMPTY), last(&state, CANNOT_ADD)),
+            (Some(die as i32), cannot_add)
+        );
+    }
+}
+
+/// When a template's fields are read, the placeable shall make them in this order: the health's call, which below 1
+/// clears the interactive byte, then Useable's byte over it, then Static's plot. [CCPlaceable::ReadFields 0x00750370:
+/// 0x00750491, 0x007506F8, 0x007506FF, 0x00750705, 0x00750748]
+#[test]
+fn a_templates_fields_are_written_in_the_functions_order() {
+    #[rustfmt::skip]
+    let cases = [("health 0", vec![("Health", 0)], Some(0)), ("health below 0", vec![("Health", -4)], Some(0)), ("no Health", vec![("MaxHealth", 9)], Some(0)), ("health 1", vec![("Health", 1)], None), ("Useable over a dead health", vec![("Health", 0), ("Useable", 1)], Some(1)), ("Useable 0 over a living one", vec![("Health", 9), ("Useable", 0)], Some(0)), ("Useable 7 is 1", vec![("Health", 9), ("Useable", 7)], Some(1))];
+    for (case, fields, interactive) in cases {
+        assert_eq!(last(&read(&fields), "interactive"), interactive, "{case}");
+    }
+    let order = read(&[("Useable", 1), ("Static", 1), ("Rank", 2), ("AutoRemoveKey", 1)]);
+    assert_eq!(
+        order,
+        [
+            ("auto_remove_key", 1),
+            ("interactive", 0),
+            ("interactive", 1),
+            ("plot", 1),
+            ("rank", 2)
+        ]
+    );
+}
+
+/// When a placeable is made from a template that loads, the placeable shall immediately hold the template's tag, script,
+/// appearance and fields. [CCPlaceable::InitFromTemplate 0x0074BB30, 0x0074BB60]
+#[test]
+fn a_placeable_made_from_its_template_holds_the_templates_fields() {
+    /// A template `lever.utp` with its own tag, script, state and appearance.
+    struct Lever;
+    impl Data for Lever {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+            (resref == "lever.utp").then(|| crate::world::game::ObjectTemplate {
+                tag: "the_lever".into(),
+                script: "lever_script".into(),
+                state: vec![("plot", 1)],
+                appearance: 12,
+                ..Default::default()
+            })
+        }
+    }
+    /// CreateObject's type mask of a placeable.
+    const PLACEABLE_TYPE: i32 = 512;
+    let mut w = World::default();
+    let area = area_of(&mut w);
+    // CreateObject makes nothing without the party's controlled creature in an area (0x00669550).
+    let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
+    crate::game::party::selection::select(&mut no_rules(&mut w), hero, false);
+    let at = crate::game::commands::Location {
+        area,
+        position: Vec3::new(3.0, 4.0, 0.0),
+        facing: 90.0,
+        orientation: None,
+    };
+    let made = functions(&mut w, &Lever, None).create_object(
+        PLACEABLE_TYPE,
+        "lever",
+        at,
+        "",
+        true,
+        crate::scripting::commands::NO_PERM_DEATH_CLEAR,
+    );
+    let o = seen(&w, made);
+    assert_eq!(
+        (o.kind, o.tag.as_str(), o.script.as_str(), o.appearance),
+        (ObjectType::Placeable, "the_lever", "lever_script", 12)
+    );
+    assert_eq!(o.state.get("plot"), Some(&1));
+}
+
+/// When a script sets a placeable's name, the placeable shall immediately hold the LocString's text and string reference
+/// whole, what it lacks gone. [CCPlaceable::ForScript_SetLocName 0x0074CFC0: 0x0074CFEF..0x0074CFF5, 0x0074CFFC]
+#[test]
+fn a_name_set_by_a_script_replaces_the_name_whole() {
+    let (mut w, p) = made();
+    let name = |w: &World| {
+        (
+            seen(w, p).strings.get("name").cloned(),
+            seen(w, p).state.get("name_strref").copied(),
+        )
+    };
+    for_script_set_loc_name(&mut w, p, Some("Corpse".into()), None);
+    assert_eq!(name(&w), (Some("Corpse".into()), None));
+    for_script_set_loc_name(&mut w, p, Some("Old".into()), Some(7));
+    assert_eq!(name(&w), (Some("Old".into()), Some(7)));
+    for_script_set_loc_name(&mut w, p, None, Some(8));
+    assert_eq!(name(&w), (None, Some(8)));
+    for_script_set_loc_name(&mut w, p, Some("New".into()), None);
+    assert_eq!(name(&w), (Some("New".into()), None));
+}
+
+/// Which of a placeable's fields a getter answers.
+#[derive(Clone, Copy, Debug)]
+enum Field {
+    Int(&'static str),
+    Text(&'static str),
+}
+
+/// When a script runs one of the placeable's getters, the script command shall immediately push one value, the
+/// placeable's field as stored, and 0, "" or -1 for anything not a placeable. [GETPLACEABLEAUTOREMOVEKEY 0x0065F020,
+/// GETPLACEABLEKEYREQUIRED 0x0065F080, GETPLACEABLEKEYTAG 0x0065F0E0, GETPLACEABLEPICKLOCKLEVEL 0x0065F1C0,
+/// GETPLACEABLETREASURERANK 0x0065F220, GETPLACEABLETREASURECATEGORY 0x0065F280, GETPLACEABLESTATE 0x0065F590]
+#[test]
+fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
+    use Field::{Int, Text};
+    struct Case {
+        command: u16,
+        field: Field,
+        set: Value,
+        as_made: Value,
+        not_placeable: Value,
+    }
+    const fn row(command: u16, field: Field, set: Value, as_made: Value, not_placeable: Value) -> Case {
+        Case {
+            command,
+            field,
+            set,
+            as_made,
+            not_placeable,
+        }
+    }
+    let text = |s: &str| Value::String(s.into());
+    #[rustfmt::skip]
+    let cases = [
+        row(GET_PLACEABLE_AUTO_REMOVE_KEY, Int("auto_remove_key"), Value::Int(7), Value::Int(1), Value::Int(0)),
+        row(GET_PLACEABLE_KEY_REQUIRED, Int("key_required"), Value::Int(7), Value::Int(0), Value::Int(0)),
+        row(GET_PLACEABLE_PICK_LOCK_LEVEL, Int("pick_lock_level"), Value::Int(70_000), Value::Int(10), Value::Int(0)),
+        row(GET_PLACEABLE_TREASURE_RANK, Int("rank"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
+        row(GET_PLACEABLE_TREASURE_CATEGORY, Int("treasure_category"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
+        row(GET_PLACEABLE_KEY_TAG, Text("key_tag"), text("Lab Key_01"), text(""), text("")),
+    ];
+    for case in cases {
+        let (mut w, p) = made();
+        let ask = |w: &mut World, o: u32| call_bare(w, OBJECT_INVALID, case.command, &[Value::Object(o)]);
+        assert_eq!(
+            ask(&mut w, p),
+            std::slice::from_ref(&case.as_made),
+            "{}: as made",
+            case.command
+        );
+        let area = seen(&w, p).area;
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for o in [p, c, area] {
+            match (case.field, &case.set) {
+                (Int(key), Value::Int(v)) => _ = object(&mut w, o).state.insert(key, *v),
+                (Text(key), Value::String(v)) => _ = object(&mut w, o).strings.insert(key, v.to_string()),
+                _ => unreachable!(),
+            }
+        }
+        assert_eq!(
+            ask(&mut w, p),
+            std::slice::from_ref(&case.set),
+            "{}: as stored",
+            case.command
+        );
+        let module = w.module();
+        for o in [c, area, module, OBJECT_INVALID] {
+            assert_eq!(
+                ask(&mut w, o),
+                std::slice::from_ref(&case.not_placeable),
+                "{}: object {o}",
+                case.command
+            );
+        }
+    }
+    // GetPlaceableState: the state held, 0 never set, -1 for anything not a placeable; one object popped, one int pushed.
+    let (mut w, p) = made();
+    let ask = |w: &mut World, o: u32| call_bare(w, OBJECT_INVALID, GET_PLACEABLE_STATE, &[Value::Object(o)]);
+    assert_eq!(ask(&mut w, p), [Value::Int(0)], "never set");
+    words(&mut w, p).load(3);
+    assert_eq!(ask(&mut w, p), [Value::Int(3)]);
+    let area = seen(&w, p).area;
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let module = w.module();
+    for o in [c, area, module, OBJECT_INVALID] {
+        assert_eq!(ask(&mut w, o), [Value::Int(-1)], "object {o}");
+    }
+}
+
+/// When a template is read, the getters shall answer its fields from then on: a whole int past a short's range.
+/// [CCPlaceable::ReadFields 0x00750370; GETPLACEABLEPICKLOCKLEVEL 0x0065F1C0; GETPLACEABLETREASURECATEGORY 0x0065F280]
+#[test]
+fn the_getters_answer_a_templates_fields() {
+    #[rustfmt::skip]
+    let cases = [(GET_PLACEABLE_AUTO_REMOVE_KEY, "AutoRemoveKey", 0), (GET_PLACEABLE_KEY_REQUIRED, "KeyRequired", 1), (GET_PLACEABLE_PICK_LOCK_LEVEL, "PickLock", 40_000), (GET_PLACEABLE_TREASURE_RANK, "Rank", 40_000), (GET_PLACEABLE_TREASURE_CATEGORY, "TreasureCategory", 40_000)];
+    for (command, field, value) in cases {
+        let (mut w, p) = made();
+        for (key, v) in read(&[(field, value), ("Rank", 3), ("Health", 1)]) {
+            object(&mut w, p).state.insert(key, v);
+        }
+        assert_eq!(
+            call_bare(&mut w, OBJECT_INVALID, command, &[Value::Object(p)]),
+            [Value::Int(value as i32)],
+            "{field}"
+        );
+    }
+}
+
+/// When a script runs GetPlaceableBaseType(o), the script command shall immediately push the placeable's byte if set,
+/// else its BaseType's low 8 bits, else 0. [GETPLACEABLEBASETYPE 0x0065EFC0: 0x0065EFF4, 0x0065EFF6]
+#[test]
+fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
+    let base = |v: i32| crate::test_support::TableRows::default().int(93, "BaseType", 7, v);
+    let ask = |w: &mut World, data: &dyn Data, o: u32| {
+        call_with(w, data, OBJECT_INVALID, GET_PLACEABLE_BASE_TYPE, &[Value::Object(o)])
+    };
+    #[rustfmt::skip]
+    let cases = [("the table's 220", 7, 220, None, 220), ("the low byte of 0x1FF", 7, 0x1FF, None, 0xFF), ("the low byte of 0x105", 7, 0x105, None, 5), ("-1 is 255", 7, -1, None, 255), ("no row for the appearance", 8, 220, None, 0), ("the host's byte first", 7, 220, Some(1), 1)];
+    for (case, appearance, cell, byte, answer) in cases {
+        let (mut w, p) = made_of(appearance);
+        if let Some(b) = byte {
+            object(&mut w, p).state.insert("base_type", b);
+        }
+        assert_eq!(ask(&mut w, &base(cell), p), [Value::Int(answer)], "{case}");
+    }
+    let (mut w, p) = made_of(7);
+    assert_eq!(
+        call_bare(&mut w, OBJECT_INVALID, GET_PLACEABLE_BASE_TYPE, &[Value::Object(p)]),
+        [Value::Int(0)],
+        "no tables"
+    );
+    object(&mut w, p).state.insert("base_type", 1);
+    assert_eq!(
+        call_bare(&mut w, OBJECT_INVALID, GET_PLACEABLE_BASE_TYPE, &[Value::Object(p)]),
+        [Value::Int(1)],
+        "the byte, no tables"
+    );
+    let area = seen(&w, p).area;
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    object(&mut w, c).appearance = 7;
+    object(&mut w, c).state.insert("base_type", 3);
+    for o in [c, area, OBJECT_INVALID] {
+        assert_eq!(ask(&mut w, &base(220), o), [Value::Int(0)], "object {o}");
+    }
+}
+
+/// When a script runs GetPlaceablePopupText(o), the script command shall immediately push the placeable's LocPopupText
+/// resolved through the talk table, else "". [GETPLACEABLEPOPUPTEXT 0x0065F2E0: 0x0065F312, 0x0065F32A, 0x0065F35D,
+/// 0x0065F37F; LocString::Resolve 0x004D1D50, 0x004D1E41]
+#[test]
+fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
+    let talk = crate::test_support::Strings::default().string(77, "Pull the lever");
+    let text = |s: &str| [Value::String(s.into())];
+    let ask = |w: &mut World, data: Option<&dyn Data>, o: u32| {
+        let args = [Value::Object(o)];
+        match data {
+            Some(data) => call_with(w, data, OBJECT_INVALID, GET_PLACEABLE_POPUP_TEXT, &args),
+            None => call_bare(w, OBJECT_INVALID, GET_PLACEABLE_POPUP_TEXT, &args),
+        }
+    };
+    let (mut w, p) = made();
+    let area = seen(&w, p).area;
+    let (q, bare) = (made_in(&mut w, area), made_in(&mut w, area));
+    object(&mut w, p).state.insert("popup_strref", 77);
+    object(&mut w, q).state.insert("popup_strref", 5);
+    assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"));
+    assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"), "asked again");
+    assert_eq!(
+        (
+            seen(&w, p).state.get("popup_strref"),
+            seen(&w, p).strings.get("popup_text")
+        ),
+        (Some(&77), None)
+    );
+    assert_eq!(ask(&mut w, Some(&talk), q), text(""), "a string the table lacks");
+    assert_eq!(ask(&mut w, None, p), text(""), "no talk table");
+    assert_eq!(ask(&mut w, Some(&talk), bare), text(""), "no LocPopupText");
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    object(&mut w, c).state.insert("popup_strref", 77);
+    object(&mut w, area).state.insert("popup_strref", 77);
+    let module = w.module();
+    for o in [c, area, module, OBJECT_INVALID] {
+        assert_eq!(ask(&mut w, Some(&talk), o), text(""), "object {o}");
+    }
+}
+
+/// When a script asks a placeable's maximum health, the placeable shall immediately answer its MaxHealth as kept, 0 as
+/// made, apart from its health. [CCPlaceable::GetMaxHealth 0x00750F60; Deprecated_GetMaxHealth 0x0065A2C0, slot +0x128]
+#[test]
+fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
+    let ask = |w: &mut World, p: u32| call_bare(w, OBJECT_INVALID, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(p)]);
+    let (mut w, p) = made();
+    assert_eq!(ask(&mut w, p), [Value::Int(0)], "as made");
+    object(&mut w, p).state.insert("health", 90);
+    assert_eq!(
+        ask(&mut w, p),
+        [Value::Int(0)],
+        "the health neither replaces nor raises it"
+    );
+    for max in [70, 1, 0, -1, 40_000] {
+        object(&mut w, p).state.insert(crate::world::objects::MAX_HEALTH, max);
+        assert_eq!(ask(&mut w, p), [Value::Int(max)]);
+    }
+    assert_eq!(w.health_of(p), 90);
+}
