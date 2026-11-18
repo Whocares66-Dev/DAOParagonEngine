@@ -69,7 +69,7 @@ fn listing(effects: Vec<EffectData>) -> (World, u32) {
 
 /// The id of the effect that owns the creature's animation.
 fn top_id(w: &World, c: u32) -> Option<i32> {
-    top_animation_effect(object_of(&w, c)).map(|e| e.id)
+    top_animation_effect(object_of(w, c)).map(|e| e.id)
 }
 
 /// A creature in an area of its own world, with no command.
@@ -103,12 +103,12 @@ fn shown_of_duration(duration_type: i32) -> EffectData {
 fn queued_for(w: &mut World, c: u32, e: EffectData) -> CommandData {
     w.get_mut(c).unwrap().effects.push(e);
     assert!(update_execute_effect(w, c));
-    commands_of(&w, c)[0].clone()
+    commands_of(w, c)[0].clone()
 }
 
 /// The kinds of the creature's queued commands, in order.
 fn queue_kinds(w: &World, c: u32) -> Vec<i32> {
-    commands_of(&w, c).iter().map(|q| q.kind).collect()
+    commands_of(w, c).iter().map(|q| q.kind).collect()
 }
 
 // The top: which effect owns the holder's animation.
@@ -1640,17 +1640,17 @@ fn events_told(w: &mut World, step: impl FnOnce(&mut Functions<'_>)) -> Vec<i32>
 
 /// Whether the creature holds a valid effect of the id.
 fn holds(w: &World, creature: u32, id: i32) -> bool {
-    list_of(&w, creature).valid().any(|e| e.id == id)
+    list_of(w, creature).valid().any(|e| e.id == id)
 }
 
 /// How many sweeps the creature's controller counts for, none where it was never set.
 fn controller_counts(w: &World, creature: u32) -> Option<i32> {
-    state_of(&w, creature).get(INTERACTION_COUNT).copied()
+    state_of(w, creature).get(INTERACTION_COUNT).copied()
 }
 
 /// Whether the creature is placed by its root motion alone.
 fn placed_by_root_motion(w: &World, creature: u32) -> bool {
-    state_of(&w, creature).contains_key(MANUAL_PLACEMENT)
+    state_of(w, creature).contains_key(MANUAL_PLACEMENT)
 }
 
 /// What the effect's start took and has not given back, as (clip, tree, controller).
@@ -2728,7 +2728,7 @@ const LOOPS: crate::test_support::Tables = crate::test_support::Tables {
 
 /// How many ExecuteEffect commands an object has, current or queued.
 fn execute_effects(world: &World, object: u32) -> usize {
-    let o = object_of(&world, object);
+    let o = object_of(world, object);
     o.current
         .iter()
         .chain(o.commands.iter())

@@ -292,8 +292,7 @@ fn removing_by_creator_ends_the_creators_effects_in_its_area() {
             c,
             REMOVE_EFFECTS_BY_CREATOR,
             &[Value::Object(c), Value::Int(ability)],
-        )
-        .0;
+        );
         assert_eq!(valid_ids(&w, c), left, "{case}");
         assert_eq!(
             valid_ids(&w, far).len(),
@@ -325,8 +324,7 @@ fn removing_by_creator_stops_the_visuals_holder_by_holder_in_x_order() {
         c,
         REMOVE_EFFECTS_BY_CREATOR,
         &[Value::Object(c), Value::Int(0)],
-    )
-    .0;
+    );
     assert_eq!(w.visuals.stops(), [(left, SECOND_ID, false), (right, FIRST_ID, false)]);
     assert!(effect_on(&w, left).is_empty() && effect_on(&w, right).is_empty());
 }
@@ -442,8 +440,7 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
             item,
             REMOVE_ITEM_VISUAL_EFFECT,
             &[Value::Object(item), Value::Int(id)],
-        )
-        .0;
+        );
         assert_eq!(listed_ids(&w, item), left, "{case}");
         let stops: Vec<(u32, i32, bool)> = if id == FIRST_ID {
             vec![(item, FIRST_ID, true)]
@@ -465,8 +462,7 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
             item,
             REMOVE_ITEM_VISUAL_EFFECT,
             &[Value::Object(item), Value::Int(FIRST_ID)],
-        )
-        .0;
+        );
         assert_eq!(valid_ids(&w, item), [FIRST_ID], "duration type {duration} is spared");
     }
     // What is no item: a creature's visual effect of that id stays, and an id of no object is passed over.
@@ -480,8 +476,7 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
             c,
             REMOVE_ITEM_VISUAL_EFFECT,
             &[Value::Object(o), Value::Int(FIRST_ID)],
-        )
-        .0;
+        );
     }
     assert_eq!(listed_ids(&w, c), [FIRST_ID]);
     assert!(w.visuals.stops().is_empty());
@@ -510,8 +505,7 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
         item,
         REMOVE_ALL_ITEM_VISUAL_EFFECTS,
         &[Value::Object(item)],
-    )
-    .0;
+    );
     assert_eq!(
         listed_ids(&w, item),
         [3, 4, 5, 6],
@@ -530,7 +524,7 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
     hold_visual(&mut w, c, FIRST_ID);
     hold_visual(&mut w, c, SECOND_ID);
     for o in [c, 0xDEAD] {
-        cmd(&mut w, None, c, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[Value::Object(o)]).0;
+        cmd(&mut w, None, c, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[Value::Object(o)]);
     }
     assert_eq!(listed_ids(&w, c), [FIRST_ID, SECOND_ID]);
     assert!(w.visuals.stops().is_empty());

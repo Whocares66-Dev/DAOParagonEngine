@@ -1323,5 +1323,5 @@ fn listing(world: &mut World, effects: Vec<EffectData>) -> u32 {
 
 /// The effect of `id` on the holder's list.
 fn listed_effect(world: &World, holder: u32, id: i32) -> EffectData {
-    list_of(&world, holder).iter().find(|e| e.id == id).unwrap().clone()
+    list_of(world, holder).iter().find(|e| e.id == id).unwrap().clone()
 }

@@ -195,7 +195,7 @@ fn give_death(w: &mut World, c: u32, ints: Vec<i32>) -> Vec<String> {
 
 /// The first death effect listed on `c`.
 fn the_death(w: &World, c: u32) -> EffectData {
-    list_of(&w, c).iter().find(|e| e.kind == TYPE_DEATH).unwrap().clone()
+    list_of(w, c).iter().find(|e| e.kind == TYPE_DEATH).unwrap().clone()
 }
 
 /// An effect of `kind` and `duration_type` whose visual is made from [`CRUST`], with id `id`.
@@ -235,7 +235,7 @@ fn spawn_dead(w: &mut World, c: u32) -> bool {
 
 /// The valid SimulateDeath effects of `c`.
 fn simulated(w: &World, c: u32) -> Vec<EffectData> {
-    let effects = list_of(&w, c).iter();
+    let effects = list_of(w, c).iter();
     effects
         .filter(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid)
         .cloned()
@@ -613,7 +613,7 @@ fn apply_death_kind(w: &mut World, c: u32) -> Vec<String> {
 
 /// An effect of `kind` and `duration_type` handed to `c` by the effects manager's add: what the scripts printed.
 fn hold(w: &mut World, c: u32, kind: i32, duration_type: i32) -> Vec<String> {
-    let id = list_of(&w, c).iter().count() as i32 + 1;
+    let id = list_of(w, c).iter().count() as i32 + 1;
     rule(w, None, |f| f.hold_effect(c, held(kind, duration_type, 0, c, id))).1
 }
 
@@ -913,8 +913,7 @@ fn a_dying_member_stays_selected_until_its_death_runs() {
         hero,
         SET_FOLLOWER_STATE,
         &[Value::Object(friend), Value::Int(ACTIVE)],
-    )
-    .0;
+    );
     assert_eq!(selection(&w), [hero]);
     rule(&mut w, None, |f| f.apply_death_effect(hero));
     play_death(&mut w, hero, 1.0);

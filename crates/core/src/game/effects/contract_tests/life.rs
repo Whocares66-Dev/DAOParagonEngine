@@ -722,7 +722,7 @@ fn an_effect_handed_marks_the_holders_effects_changed_refused_or_not() {
             w.get_mut(c).unwrap().effects = vec![fx(9, BARE, DURATION_DEATH)].into();
         }
         w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
-        rule(&mut w, None, |f| f.hold_effect(c, fx(1, BARE, duration_type))).1;
+        rule(&mut w, None, |f| f.hold_effect(c, fx(1, BARE, duration_type)));
         assert_eq!(ids_valid(&w, c).last(), Some(&(1, stands)), "{case}");
         assert!(object_of(&w, c).creature.timers.effects_dirty, "{case}");
     }
@@ -947,8 +947,7 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
         c,
         ENGINE_APPLY_EFFECT_AT_LOCATION,
         &[I(3), e.clone(), l, F(0.0), O(far), I(0)],
-    )
-    .0;
+    );
     assert!(effect_on(&w, area).is_empty(), "a creator in another area: dropped");
     let l = at(&mut w);
     cmd(
@@ -957,8 +956,7 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
         c,
         ENGINE_APPLY_EFFECT_AT_LOCATION,
         &[I(3), e, l, F(0.0), O(OBJECT_INVALID), I(4)],
-    )
-    .0;
+    );
     let on = effect_on(&w, area);
     assert_eq!(
         (on[0].creator, on[0].ability),
@@ -1015,8 +1013,8 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
     let hero = w.hero();
     let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
     let pooled = w.add(ObjectType::Creature, "p", "", w.module(), Vec3::ZERO);
-    cmd(&mut w, None, hero, SET_FOLLOWER_STATE, &[O(a), I(1)]).0;
-    cmd(&mut w, None, hero, SET_FOLLOWER_STATE, &[O(pooled), I(2)]).0;
+    cmd(&mut w, None, hero, SET_FOLLOWER_STATE, &[O(a), I(1)]);
+    cmd(&mut w, None, hero, SET_FOLLOWER_STATE, &[O(pooled), I(2)]);
     let e = cmd(&mut w, None, hero, EFFECT, &[I(BARE)]).0.remove(0);
     cmd(
         &mut w,
@@ -1024,8 +1022,7 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
         hero,
         ENGINE_APPLY_EFFECT_ON_PARTY,
         &[I(0), e.clone(), F(9.0), O(hero), I(7), I(1)],
-    )
-    .0;
+    );
     assert!(effect_on(&w, hero).is_empty(), "the creator left out");
     assert!(effect_on(&w, pooled).is_empty(), "a member not active");
     let on = effect_on(&w, a);
@@ -1040,8 +1037,7 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
         hero,
         ENGINE_APPLY_EFFECT_ON_PARTY,
         &[I(2), e, F(9.0), O(hero), I(7), I(0)],
-    )
-    .0;
+    );
     let (h, a2) = (effect_on(&w, hero), effect_on(&w, a));
     assert_eq!(
         (h[0].id, a2[1].id, h[0].duration_ms),
@@ -1059,8 +1055,7 @@ fn an_effect_on_the_party_is_listed_on_each_active_member() {
         c,
         ENGINE_APPLY_EFFECT_ON_PARTY,
         &[I(3), e, F(0.0), O(c), I(0), I(0)],
-    )
-    .0;
+    );
     let on = &list_of(&w, hero);
     assert_eq!(
         (on.len(), on[0].kind, on[0].creator, on[0].id),
@@ -1124,7 +1119,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         id: world.keep(EngineData::Effect(all)),
     });
     let one = |command: u16, e: Value| vec![Op::Const(e), Op::Action { command, args: 1 }, Op::Retn];
-    run(&mut world, None, c, one(APPLY_EFFECT_MODIFY_PROPERTY, all.clone())).0;
+    run(&mut world, None, c, one(APPLY_EFFECT_MODIFY_PROPERTY, all.clone()));
     let p = &object_of(&world, c).properties;
     assert_eq!(
         (
@@ -1135,14 +1130,13 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         (5.5, 1.5, 1.5),
         "all attributes"
     );
-    run(&mut world, None, c, one(REMOVE_EFFECT_MODIFY_PROPERTY, all)).0;
+    run(&mut world, None, c, one(REMOVE_EFFECT_MODIFY_PROPERTY, all));
     run(
         &mut world,
         None,
         c,
         one(REMOVE_EFFECT_MODIFY_PROPERTY, stack[0].clone()),
-    )
-    .0;
+    );
     let o = object_of(&world, c);
     assert_eq!(
         (
@@ -1164,13 +1158,12 @@ fn a_type_1_effect_is_held_and_removed_with_nothing_done() {
     w.visuals.forget_shown();
     rule(&mut w, None, |f| {
         f.hold_effect(c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1))
-    })
-    .1;
+    });
     let o = object_of(&w, c);
     assert!(!o.effects[0].invalid, "listed valid");
     assert!(o.current.is_none() && o.commands.is_empty(), "no command");
     assert!(w.visuals.shown().is_empty(), "no visual");
-    rule(&mut w, None, |f| f.remove_effect(c, 1)).1;
+    rule(&mut w, None, |f| f.remove_effect(c, 1));
     assert!(effect_on(&w, c).is_empty(), "removed");
     assert!(w.visuals.stops().is_empty(), "no visual to stop");
 }
@@ -1204,13 +1197,11 @@ fn a_camera_follow_types_holder_is_appended_to_the_follow_list() {
     w.interface.camera_followed.push(other);
     rule(&mut w, Some(&FOLLOW_ROWS), |f| {
         f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 1))
-    })
-    .1;
+    });
     assert_eq!(w.interface.camera_followed, [other, c], "after those listed");
     rule(&mut w, Some(&FOLLOW_ROWS), |f| {
         f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 2))
-    })
-    .1;
+    });
     assert_eq!(
         w.interface.camera_followed,
         [other, c, c],
@@ -1218,8 +1209,7 @@ fn a_camera_follow_types_holder_is_appended_to_the_follow_list() {
     );
     rule(&mut w, None, |f| {
         f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 3))
-    })
-    .1;
+    });
     assert_eq!(w.interface.camera_followed.len(), 3, "no table: no follow");
 }
 
@@ -1288,7 +1278,7 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
         apply(w, None, c, c, e, DURATION_PERMANENT, 0.0);
     };
     let (mut w, c) = holder("");
-    let cost = |w: &World| upkeep_of(&w, c);
+    let cost = |w: &World| upkeep_of(w, c);
     upkeep(&mut w, c, -20.0);
     assert_eq!(cost(&w), -20.0, "the first costs its own");
     upkeep(&mut w, c, -30.0);
@@ -1316,7 +1306,7 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     let mut w = World::default();
     let rejecter = drawn(&mut w, "rejecter");
     w.get_mut(rejecter).unwrap().effects.push(with_cost(rejecter, 2, -30.0));
-    rule(&mut w, None, |f| f.hold_effect(rejecter, with_cost(rejecter, 1, -20.0))).1;
+    rule(&mut w, None, |f| f.hold_effect(rejecter, with_cost(rejecter, 1, -20.0)));
     let o = object_of(&w, rejecter);
     assert!(o.effects.iter().find(|e| e.id == 1).unwrap().invalid);
     assert_eq!(
@@ -1325,7 +1315,7 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     );
     let quiet = drawn(&mut w, "keeper");
     w.get_mut(quiet).unwrap().effects.push(with_cost(quiet, 3, -20.0));
-    rule(&mut w, None, |f| apply_all_effects(f, quiet, Notify::Quiet)).1;
+    rule(&mut w, None, |f| apply_all_effects(f, quiet, Notify::Quiet));
     assert_eq!(upkeep_of(&w, quiet), -20.0, "applied again, counted once");
 
     // A sync upkeep effect refused under a stronger top effect never reaches the sum (0x007A1103).
@@ -1360,7 +1350,7 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
         apply(w, None, c, c, e, DURATION_PERMANENT, 0.0);
     };
     let (mut w, c) = holder("");
-    let speed = |w: &World| speed_of(&w, c);
+    let speed = |w: &World| speed_of(w, c);
     factor(&mut w, c, TYPE_MOVEMENT_RATE, 1.5);
     assert_eq!(speed(&w), Some(1.5));
     factor(&mut w, c, TYPE_MOVEMENT_RATE_DEBUFF, 0.5);
@@ -1703,7 +1693,7 @@ fn updated_creature() -> (World, u32) {
 
 /// Whether the holder's effect `id` is started and the time it has elapsed; none once it is off the list.
 fn started_and_elapsed(w: &World, holder: u32, id: i32) -> Option<(bool, i32)> {
-    let listed = list_of(&w, holder).with_invalid();
+    let listed = list_of(w, holder).with_invalid();
     listed.iter().find(|e| e.id == id).map(|e| (e.started, e.elapsed_ms))
 }
 

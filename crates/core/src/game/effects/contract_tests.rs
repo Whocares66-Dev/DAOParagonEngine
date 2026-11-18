@@ -102,8 +102,8 @@
 //!    death::a_dying_creature_has_dead_played_over_a_standing_loop_or_while_unseen.
 //! 10. A pose's clip and its ability impacts: `PoseClip::passed` raises each animation event 7 once as the clip's time
 //!     passes, and counts a clip as looping only when longer than 0.05 s; neither the raise nor the bound has an exe
-//!     address (the impacts are the animation events' system, not read), and the requirements' clips do not reach the
-//!     bound. Tests: animation::a_pose_clip_raises_each_impact_once_as_it_passes.
+//!     address (the impacts come from the animation events' system, outside this area's readings), and the
+//!     requirements' clips do not reach the bound. Tests: animation::a_pose_clip_raises_each_impact_once_as_it_passes.
 //! 11. A projectile whose model fails: `CProjectile::Start` writes +0x444 = 1 (0x007E8747) over `MarkForRemoval`'s 2
 //!     (0x007E6850) unless the manager's update saw the 2 first; on the threaded load the two race the frame in the
 //!     exe. The requirements take the order Paragon's load gives (the mark kept); the exe's is settled only by a broken

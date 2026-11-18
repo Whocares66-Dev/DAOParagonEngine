@@ -298,7 +298,7 @@ fn a_save_writes_every_effect_not_invalid_in_list_order() {
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_CAMERA_SHAKE, DURATION_PERMANENT, 0.0);
     assert_eq!(listed(&w, c), [(TYPE_DAMAGE, false), (TYPE_CAMERA_SHAKE, true)]);
-    let saved: Vec<i32> = saved_effects(&list_of(&w, c)).map(|e| e.kind).collect();
+    let saved: Vec<i32> = saved_effects(list_of(&w, c)).map(|e| e.kind).collect();
     assert_eq!(saved, [TYPE_DAMAGE], "the refused shake left out");
 }
 

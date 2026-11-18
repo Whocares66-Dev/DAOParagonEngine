@@ -10,8 +10,8 @@
 use super::*;
 use crate::game::effects::life::Notify;
 use crate::game::effects::suspend::{
-    apply_all_effects, apply_requested_effects, keeping, request_equipped_items_effects_active, request_resume_effects,
-    set_effects_active, set_equipped_items_effects_active,
+    apply_all_effects, keeping, request_equipped_items_effects_active, request_resume_effects, set_effects_active,
+    set_equipped_items_effects_active,
 };
 use crate::game::effects::visuals::stop;
 use crate::game::effects::{TYPE_AOE, stop_all_effect_visuals};
@@ -390,7 +390,7 @@ fn a_deactivated_holders_visuals_are_stopped() {
         let c = drawn(&mut w, "");
         setup(&mut w, c);
         let validity = |w: &World| -> Vec<bool> {
-            let effects = list_of(&w, c).with_invalid();
+            let effects = list_of(w, c).with_invalid();
             effects.iter().map(|e| e.invalid).collect()
         };
         let before = validity(&w);
@@ -441,7 +441,7 @@ fn an_activated_holders_visuals_are_made_again() {
             w.visuals.shown().is_empty(),
             "{name}: made at the host's run of the requests"
         );
-        rule(&mut w, None, |f| apply_requested_effects(f));
+        requested(&mut w, None);
         assert_eq!(w.visuals.shown(), [(c, FIRST_ID, row)], "{name}");
         let e = added(&w, c);
         assert!(e.visual.is_made() && !e.invalid, "{name}");
@@ -733,13 +733,13 @@ fn listed_with_visual(kind: i32, creator: u32, id: i32) -> EffectData {
 
 /// Whether the visual of a holder's first effect is stopped.
 fn stopped(world: &World, holder: u32) -> bool {
-    !list_of(&world, holder)[0].visual.is_made()
+    !list_of(world, holder)[0].visual.is_made()
 }
 
 /// A creature wearing items in slots 1 and 4 (2 and 3 empty), each with a visual effect of its own (ids 1 and 2).
 fn wearing_two(world: &mut World) -> (u32, u32, u32) {
     let c = drawn(world, "");
-    let area = area_of(&world, c);
+    let area = area_of(world, c);
     let a = world.add(ObjectType::Item, "a", "a", area, Vec3::ZERO);
     let b = world.add(ObjectType::Item, "b", "b", area, Vec3::ZERO);
     world.get_mut(c).unwrap().equipped.extend([(4, b), (1, a)]);

@@ -887,8 +887,7 @@ fn a_projectiles_own_impact_event_is_raised_in_place_of_the_attack_impact() {
         me,
         SET_PROJECTILE_IMPACT_EVENT,
         &[O(p), custom[0].clone()],
-    )
-    .0;
+    );
     frames_to(&mut w, 5.0);
     let found = due(&mut w);
     let [(to, _, e)] = &found[..] else { panic!("{found:?}") };
@@ -1622,8 +1621,7 @@ fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
         me,
         SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         &[O(caster), O(them), I(12), l, I(0)],
-    )
-    .0;
+    );
     w.now = IMPACT_SPREAD;
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(
@@ -1692,8 +1690,7 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
             me,
             SET_INDIVIDUAL_IMPACT_AOE_EVENT,
             &[O(me), O(me), I(12), l, I(EARLY)],
-        )
-        .0;
+        );
         if at_start {
             w.now += 1000.0;
         }
@@ -1714,8 +1711,7 @@ fn the_individual_impact_is_saved_and_given_as_the_named_script_event() {
         me,
         SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         &[O(me), O(me), I(12), l, I(0)],
-    )
-    .0;
+    );
     let written = w.write_event_queue();
     let [one] = &written[..] else {
         panic!("one event written")
