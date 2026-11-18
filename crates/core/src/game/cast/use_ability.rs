@@ -1262,7 +1262,7 @@ impl Casting {
             let to = super::get_destination(f.game.world, target, &mut hook, kept);
             if self.row.flags & 1 != 0 {
                 // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
-                crate::game::items::shot_fired(f, object);
+                crate::game::items::shot_fired(&mut f.game, object);
             }
             // The record was handed on at the load (0x006B6F60, `Casting::load`, always due by the launch); the launch's
             // event reads it (0x006AFA97), not the use.

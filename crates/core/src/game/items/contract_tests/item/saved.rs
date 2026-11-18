@@ -3,9 +3,7 @@
 
 use super::*;
 use crate::game::items::runes::RUNE_ENABLED;
-use crate::game::items::saved::{
-    Holding, SavedInventory, SavedItem, inventory_load, restore_item, saved_property_vfx, saved_subitems, tag_of,
-};
+use crate::game::items::saved::{Holding, SavedInventory, SavedItem, saved_property_vfx, saved_subitems, tag_of};
 use crate::game::items::{EVENT_INVENTORY_ADDED, ItemProps};
 use crate::game::store::StoreMark;
 use crate::world::state::script_variables::Locals;
@@ -29,7 +27,8 @@ fn potion(tag: &str) -> SavedItem {
 
 /// `saved` restored into the backpack of the creature `c`: the item made.
 fn restored(b: &mut Bench, c: u32, saved: &SavedItem) -> u32 {
-    b.with(|f| restore_item(f, c, saved, Holding::Pack)).unwrap()
+    b.with(|f| crate::game::items::saved::restore_item(&mut f.game, c, saved, Holding::Pack))
+        .unwrap()
 }
 
 /// The INVENTORY_ADDED events queued: (to whom, object 0).
@@ -194,7 +193,7 @@ fn an_item_loaded_from_a_save_enters_its_owner_quietly() {
         assert!(b.w.get(held).unwrap().inventory.contains(&loaded), "{owner:?}");
         assert!(queued_added(&b).is_empty(), "{owner:?}");
         if let Owner::Chest = owner {
-            assert!(b.with(|f| f.add_item(later, chest)));
+            assert!(b.with(|f| crate::game::items::inventory::add_item(&mut f.game, later, chest)));
             assert_eq!(queued_added(&b), [(chest, later)]);
         }
     }
@@ -277,7 +276,7 @@ fn the_partys_inventory_is_loaded_backpack_first_then_plot_items() {
             plot_items: &plot,
             ..SavedInventory::default()
         };
-        b.with(|f| inventory_load(f, party, &list));
+        b.with(|f| crate::game::items::saved::inventory_load(&mut f.game, party, &list));
         let held = b.w.get(b.w.pack_of(party)).unwrap().inventory.clone();
         let tags: Vec<String> = held.iter().map(|&i| b.w.get(i).unwrap().tag.to_string()).collect();
         assert_eq!(tags, pack, "{case}");
@@ -299,7 +298,7 @@ fn the_partys_inventory_load_sets_the_purse_without_marking_it_changed() {
         money: SAVED_MONEY,
         ..SavedInventory::default()
     };
-    b.with(|f| inventory_load(f, party, &list));
+    b.with(|f| crate::game::items::saved::inventory_load(&mut f.game, party, &list));
     assert_eq!(b.w.money(party), SAVED_MONEY);
     assert!(!crate::game::party::member_gui_stats::take_money_changed(
         &mut b.w, party
@@ -321,7 +320,7 @@ fn the_partys_inventory_load_sets_the_limit_to_the_saved_max_items() {
             max_items: saved,
             ..SavedInventory::default()
         };
-        b.with(|f| inventory_load(f, party, &list));
+        b.with(|f| crate::game::items::saved::inventory_load(&mut f.game, party, &list));
         assert_eq!(b.w.max_slots(party), limit, "{case}");
     }
 }
@@ -374,7 +373,7 @@ fn the_partys_inventory_load_replaces_the_known_recipes_with_the_saved_list() {
             recipes: saved,
             ..SavedInventory::default()
         };
-        b.with(|f| inventory_load(f, party, &list));
+        b.with(|f| crate::game::items::saved::inventory_load(&mut f.game, party, &list));
         assert_eq!(b.w.party_recipes(), after, "{case}");
     }
 }

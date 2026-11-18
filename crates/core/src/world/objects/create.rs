@@ -148,7 +148,7 @@ impl Functions<'_> {
                     crate::game::combat::perception::cache_hostility(self.game.world, id);
                 }
                 if k == ObjectType::Creature && self.game.tables.is_some() {
-                    self.load_items_from_template(id, &name, true);
+                    crate::game::items::inventory::load_items_from_template(&mut self.game, id, &name, true);
                 }
                 // The loaded object's slot 0x158, `RestoreState`, runs before SetLocation (0x00686320): a creature's is
                 // 0x006A8AC0 (the AI level, the hero and follower handling, the hostility cache); a placeable's is 0x007500D0,

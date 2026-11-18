@@ -179,7 +179,7 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     // (0x006B9947 `JZ`), and then nothing more.
     let bag = bag.filter(|&b| game.world.get(b).is_some_and(|b| b.kind == ObjectType::Placeable));
     if let Some(bag) = bag {
-        through_functions(game, |f| loot::fill_body_bag(f, bag));
+        loot::fill_body_bag(game, bag);
         init_body_bag_from_creature(game, bag, creature);
         shimmer::add_marker(game, bag); // CALL 0x006B995B
     }
@@ -213,7 +213,7 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
     }) {
         return;
     }
-    through_functions(game, |f| f.emptied(bag));
+    loot::emptied(game, bag);
     if game.world.get(bag).is_none_or(|b| b.destroy_pending) {
         return;
     }

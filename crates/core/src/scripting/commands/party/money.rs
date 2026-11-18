@@ -14,7 +14,7 @@ impl Functions<'_> {
     pub(crate) fn get_creature_money(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetCreatureMoney (0x0066A980): 0 for anything not a creature.
         let o = m.pop_object()?;
-        let v = if self.purse(o).is_some() {
+        let v = if crate::game::items::purse::purse(self.game.world, o).is_some() {
             self.game.world.money(o)
         } else {
             0
@@ -30,7 +30,7 @@ impl Functions<'_> {
         let coppers = m.pop_int()?;
         let o = m.pop_object()?;
         let notify = m.pop_int()? != 0;
-        if self.purse(o).is_some() {
+        if crate::game::items::purse::purse(self.game.world, o).is_some() {
             let old = self.game.world.money(o);
             self.game.world.set_money(o, coppers);
             if notify && coppers != old && in_party(self.game.world, o) {
@@ -53,7 +53,7 @@ impl Functions<'_> {
         let coppers = m.pop_int()?;
         let o = m.pop_object()?;
         let notify = m.pop_int()? != 0;
-        if self.purse(o).is_some() {
+        if crate::game::items::purse::purse(self.game.world, o).is_some() {
             self.game.world.purse_add(o, coppers);
             if notify && coppers != 0 && in_party(self.game.world, o) {
                 self.game

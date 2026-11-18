@@ -385,7 +385,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
         if stack > 1 {
             e.set_attribute("StackSize", stack);
         }
-        let properties = f.item_property_ids(item, true);
+        let properties = crate::game::items::item_props::item_property_ids(f.game.world, item, true);
         if !properties.is_empty() {
             let mut ids = Element::new("ItemPropertyList");
             let mut powers = Element::new("ItemPropertyPowerList");
@@ -396,7 +396,10 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
                 ids.children.push(id);
                 let mut power = Element::new("ItemPropertyPower");
                 power.set_attribute("Index", index);
-                power.set_attribute("ID", f.item_property_power(item, item_property, true));
+                power.set_attribute(
+                    "ID",
+                    crate::game::items::item_props::item_property_power(f.game.world, item, item_property, true),
+                );
                 powers.children.push(power);
             }
             e.children.push(ids);

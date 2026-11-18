@@ -4362,6 +4362,24 @@ mod for_script_is_object_hostile_tests {
     }
 }
 
+/// [`call`] over the tables a sword's equip reads ([`crate::test_support::SWORD_SLOTS`]): a switch's equips test the
+/// slot (`CCCreature::CanEquipItemInSlot` 0x006AF630).
+fn call_with_sword_slots(world: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&crate::test_support::SWORD_SLOTS);
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
 /// A creature with a sword in hand in set 0 and another stored in set 1: (world, creature, first, second).
 fn two_sets() -> (World, u32, u32, u32) {
     use crate::game::items::{ItemData, ItemTemplate, SLOT_MAIN};
@@ -4383,8 +4401,21 @@ fn two_sets() -> (World, u32, u32, u32) {
     let (first, second) = (sword(&mut w), sword(&mut w));
     {
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert!(f.equip(c, first, SLOT_MAIN, -1));
-        assert!(f.equip(c, second, SLOT_MAIN, 1));
+        f.game.tables = Some(&crate::test_support::SWORD_SLOTS);
+        assert!(crate::game::items::equipment::equip(
+            &mut f.game,
+            c,
+            first,
+            SLOT_MAIN,
+            -1
+        ));
+        assert!(crate::game::items::equipment::equip(
+            &mut f.game,
+            c,
+            second,
+            SLOT_MAIN,
+            1
+        ));
     }
     (w, c, first, second)
 }
@@ -4409,7 +4440,7 @@ fn switch_weapon_set_0x0065ccc0_pops_the_object_then_the_set() {
     let (mut w, c, first, second) = two_sets();
     assert!(aborts(&mut w, SWITCH_WEAPON_SET, &[I(1), O(c)]));
     assert_eq!(active_and_hand(&w, c), (0, Some(first)));
-    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+    call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
     assert_eq!(active_and_hand(&w, c), (1, Some(second)));
 }
 
@@ -4418,13 +4449,13 @@ fn switch_weapon_set_0x0065ccc0_pops_the_object_then_the_set() {
 #[test]
 fn switch_weapon_set_0x0065ccc0_switches_a_creature_to_the_set_asked() {
     let (mut w, c, first, second) = two_sets();
-    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+    call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
     assert_eq!(active_and_hand(&w, c), (1, Some(second)));
     assert_eq!(
         w.get(c).unwrap().weapon_sets.get(&(0, crate::game::items::SLOT_MAIN)),
         Some(&first)
     );
-    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(0)]);
+    call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(0)]);
     assert_eq!(active_and_hand(&w, c), (0, Some(first)));
 }
 
@@ -4432,9 +4463,9 @@ fn switch_weapon_set_0x0065ccc0_switches_a_creature_to_the_set_asked() {
 #[test]
 fn switch_weapon_set_0x0065ccc0_minus_one_is_the_next_set_wrapping() {
     let (mut w, c, first, second) = two_sets();
-    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
+    call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
     assert_eq!(active_and_hand(&w, c), (1, Some(second)));
-    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
+    call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
     assert_eq!(active_and_hand(&w, c), (0, Some(first)));
 }
 
@@ -4443,7 +4474,7 @@ fn switch_weapon_set_0x0065ccc0_minus_one_is_the_next_set_wrapping() {
 fn switch_weapon_set_0x0065ccc0_a_set_out_of_range_changes_nothing() {
     for set in [2, 7, -5, i32::MIN] {
         let (mut w, c, first, second) = two_sets();
-        call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(set)]);
+        call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(set)]);
         assert_eq!(active_and_hand(&w, c), (0, Some(first)), "set {set}");
         assert_eq!(
             w.get(c).unwrap().weapon_sets.get(&(1, crate::game::items::SLOT_MAIN)),
@@ -4461,7 +4492,7 @@ fn switch_weapon_set_0x0065ccc0_skips_an_object_not_a_creature() {
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
     for set in [1, -1] {
-        call(&mut w, c, SWITCH_WEAPON_SET, &[O(p), I(set)]);
+        call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(p), I(set)]);
         assert!(
             !w.get(p)
                 .unwrap()
@@ -4482,7 +4513,7 @@ fn switch_weapon_set_0x0065ccc0_pushes_nothing() {
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
     for (o, set) in [(c, 1), (c, 5), (p, 0), (OBJECT_INVALID, 0)] {
         assert!(
-            call(&mut w, c, SWITCH_WEAPON_SET, &[O(o), I(set)]).is_empty(),
+            call_with_sword_slots(&mut w, c, SWITCH_WEAPON_SET, &[O(o), I(set)]).is_empty(),
             "{o} {set}"
         );
     }

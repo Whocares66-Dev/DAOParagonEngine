@@ -26,7 +26,6 @@ use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::{Hand, Swing};
 use crate::game::combat::projectile::{Flying, RESULT_BLOCKED, Struck};
 use crate::math::Vec3;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -148,7 +147,7 @@ pub(crate) fn add_projectile(
 }
 
 /// The attack's half of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60), at the "Projectile Load" event of a
-/// shooter's attack (command type 1): the arrow of prj_base row `row` (the ammunition's, [`Functions::weapon_projectile`](crate::scripting::commands::Functions::weapon_projectile))
+/// shooter's attack (command type 1): the arrow of prj_base row `row` (the ammunition's, [`weapon_projectile`](crate::game::items::equipment::weapon_projectile))
 /// made and held at the shooter's hand. The shooter is its owner (+0x4BC); the main hand's `ProjectileOffset` is how far
 /// along the hold node it sits (+0x4F0, 0x006B70DD), the ammunition's `ITEM_CRUST` its crust effect (+0x4AC, 0x006B7101)
 /// and the ammunition's base item its own (+0x4B0); it was made from ammunition (+0x4BA, so its launch spends one). The
@@ -170,7 +169,11 @@ pub fn load_attack_projectile(
 ) -> Option<u32> {
     let o = world.get(shooter)?;
     let (area, source) = (o.area, crate::game::swing::launch_place(o));
-    let offset = crate::game::items::equipment::weapon_projectile_offset(world, tables, shooter);
+    let offset = crate::game::items::equipment::weapon_projectile_offset(
+        world,
+        tables.unwrap_or(&crate::game::NoTables),
+        shooter,
+    );
     let crust = crate::game::items::equipment::weapon_projectile_crust(world, shooter);
     let base_item = crate::game::items::equipment::ammunition_base_item(world, shooter);
     let record = world.get_mut(shooter).map_or(Hand::RESET, |o| {
@@ -212,7 +215,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
         return;
     }
     if p.from_ammunition && game.world.get(p.owner).is_some_and(|o| o.kind == ObjectType::Creature) {
-        through_functions(game, |f| crate::game::items::shot_fired(f, p.owner));
+        crate::game::items::shot_fired(game, p.owner);
     }
     let Some(owner) = game.world.get(p.owner) else {
         if let Some(p) = game.world.get_mut(id).and_then(|o| o.projectile.as_mut()) {
@@ -710,9 +713,7 @@ fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &Projectile, receiver: u
             hands: [p.record, Hand::RESET],
             ..Swing::default()
         };
-        through_functions(game, |f| {
-            crate::game::items::item_props::landed_blow(f, p.owner, p.record.target, &blow, true)
-        });
+        crate::game::items::item_props::landed_blow(game.world, game.tables(), p.owner, p.record.target, &blow, true);
     }
 }
 

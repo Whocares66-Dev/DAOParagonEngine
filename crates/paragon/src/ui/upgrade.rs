@@ -67,14 +67,16 @@ pub(crate) fn message(
     };
     let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match (attach, n.as_slice()) {
         (true, [rune, slot, ..]) => paragon_core::game::items::runes::attach_rune(
-            f,
+            &mut f.game,
             item,
             *rune as u32,
             usize::try_from(*slot).unwrap_or(usize::MAX),
         ),
-        (false, [slot, ..]) => {
-            paragon_core::game::items::runes::detach_rune(f, item, usize::try_from(*slot).unwrap_or(usize::MAX))
-        }
+        (false, [slot, ..]) => paragon_core::game::items::runes::detach_rune(
+            &mut f.game,
+            item,
+            usize::try_from(*slot).unwrap_or(usize::MAX),
+        ),
         _ => false,
     });
     info!(

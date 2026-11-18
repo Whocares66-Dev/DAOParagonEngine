@@ -6,7 +6,6 @@ use crate::game::combat::attack::combat_anim_table::SyncDeathKey;
 use crate::game::combat::attack::combat_anim_table::pick_random_animation;
 use crate::game::combat::attack::deathblow_sync_position;
 use crate::game::effects::death;
-use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -95,14 +94,19 @@ pub fn deathblow_choice(
         return choice(kind, script_placement(kind), victim, "the script's row".into());
     }
     let data = game.tables();
-    let piercing = match through_functions(game, |f| f.main_hand_piercing(attacker)).or(standin.map(|s| s.0)) {
+    let piercing = match crate::game::items::equipment::main_hand_piercing(game.world, game.tables(), attacker)
+        .or(standin.map(|s| s.0))
+    {
         Some(2) => 0,
         Some(1) => 1,
         // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is neither
         // 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
         other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
     };
-    let style = match (through_functions(game, |f| f.weapon_style(attacker)), standin) {
+    let style = match (
+        crate::game::items::equipment::weapon_style(game.world, attacker),
+        standin,
+    ) {
         (0, Some((_, wield))) => wield,
         (style, _) => style,
     };

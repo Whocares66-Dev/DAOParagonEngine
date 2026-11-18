@@ -117,6 +117,13 @@ impl Tables {
     };
 }
 
+/// bitm_base's EquippableSlots of a longsword (row 2): the main hand and the off hand (3), the cell an equip's slot test
+/// reads (`CCCreature::CanEquipItemInSlot` 0x006AF630), for a test that equips a sword over tables of its own.
+pub(crate) const SWORD_SLOTS: Tables = Tables {
+    ints: &[(crate::game::items::BITM_BASE, "EquippableSlots", 2, 3)],
+    ..Tables::NONE
+};
+
 /// The value of the first of `rows` that fits the cell asked.
 fn cell<T: Copy>(rows: &[(i32, &str, i32, T)], table: i32, column: &str, row: i32) -> Option<T> {
     rows.iter()

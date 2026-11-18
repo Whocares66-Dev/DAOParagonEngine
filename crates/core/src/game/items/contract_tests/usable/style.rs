@@ -124,7 +124,7 @@ fn a_load_works_the_style_out_as_the_on_equip_of_the_active_sets_items() {
         ..Default::default()
     };
     for Restored { case, slot, set, style } in RESTORED {
-        g.with(|f| restore_item(f, c, &saved, Holding::Slot { slot, set }));
+        g.with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &saved, Holding::Slot { slot, set }));
         assert_eq!(weapon_style_of(&mut g, c), style, "{case}");
     }
 }

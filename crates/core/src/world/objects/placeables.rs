@@ -7,6 +7,8 @@ use crate::math::Mat4;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -129,8 +131,8 @@ const ACTION_UNLOCK: i32 = 3;
 /// `RefreshActionLabels(enabled)` (0x006A88E2), so the placeable's two label texts take the disabled variants while it
 /// cannot be done.
 pub fn can_perform_placeable_action(
-    world: &mut crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
+    world: &mut World,
+    data: Option<&dyn Data>,
     creature: u32,
     placeable: u32,
     action: i32,
@@ -143,7 +145,7 @@ pub fn can_perform_placeable_action(
     enabled
 }
 
-fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeable: u32, action: i32) -> bool {
+fn placeable_action_enabled(world: &World, creature: u32, placeable: u32, action: i32) -> bool {
     // The primary action is asked of slot 0x100 with 0 (0x006A8875), whatever key is held: the caller (0x0070CDA0) asks this only
     // when the secondary key is up.
     if action != ACTION_UNLOCK {
@@ -174,7 +176,7 @@ fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeabl
 /// `GUIInventory::OnShow` 0x00731280 calls on the panel's container): placeable_types' (table 93) `OpenContainerSound` (hash
 /// 0x98094859) at the placeable's appearance row (+0x4F0), when the cell is set. The exe starts it with
 /// `ForScript_PlaySound` (0x005BC7F0) with no position, no loop and no parameters: a plain 2D event by name.
-pub(crate) fn open_container_sound(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> Option<String> {
+pub(crate) fn open_container_sound(data: Option<&dyn Data>, appearance: i32) -> Option<String> {
     data?
         .m2da_string(93, "OpenContainerSound", appearance, "")
         .filter(|s| !s.is_empty())
@@ -183,7 +185,7 @@ pub(crate) fn open_container_sound(data: Option<&dyn crate::world::game::Data>, 
 /// `GdaTables::AnimTypeHasFlag` (0x005CA610): true where the animation row is not 0 and the Animations table's `Type` column
 /// (worksheet 0, `CRules::GetInt(0, row, 0x12A02374)`) has a bit of the mask; `CCObject::IsAnimationLooping` (0x00695390) asks
 /// it with mask 1 of an object with no animation base.
-pub(crate) fn anim_type_has_flag(data: &dyn crate::world::game::Data, row: i32, mask: i32) -> bool {
+pub(crate) fn anim_type_has_flag(data: &dyn Data, row: i32, mask: i32) -> bool {
     row != 0 && data.m2da_int(0, "Type", row, "").is_some_and(|t| t & mask != 0)
 }
 
@@ -334,7 +336,9 @@ impl Functions<'_> {
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
         let p = self.game.world.get(o)?;
         let (item, kind) = p.inventory.iter().find_map(|&item| {
-            let row = self.base_column(item, "Projectile").unwrap_or(0);
+            let row =
+                crate::game::items::inventory::base_column(self.game.world, self.game.tables(), item, "Projectile")
+                    .unwrap_or(0);
             (row != 0).then_some((item, row))
         })?;
         let crust = self
@@ -380,11 +384,7 @@ pub fn is_inventory_empty(p: &crate::world::state::object::Object) -> bool {
 /// Part of `CCPlaceable::ShouldShowInteractiveEffect`: `CCPlaceable::ShouldShowInteractiveEffect` (0x0074E940): an interactive placeable that holds items and whose primary action
 /// (`GetAction(0)`, slot 0x100) is 3 or 0xB shows the interactive sparkle (`FinishLoad` 0x007528D0 adds it, or removes the innate
 /// effects, by this). Anything else does not.
-pub fn placeable_should_show_interactive_effect(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    o: u32,
-) -> bool {
+pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return false;
     };
@@ -395,7 +395,7 @@ pub fn placeable_should_show_interactive_effect(
 
 /// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; `placeable_turn`
 /// does the turning each update.
-pub fn placeable_set_facing_angle(world: &mut crate::world::World, o: u32, angle: f32) {
+pub fn placeable_set_facing_angle(world: &mut World, o: u32, angle: f32) {
     if let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) {
         p.state.insert(TURN_TARGET, angle.to_bits() as i32);
         p.state.insert(TURNING, 1);
@@ -409,7 +409,7 @@ const PLACEABLE_TYPES: i32 = 93; // 0x00750370 finds the table
 /// `ReadFields` (0x00750370, at 0x007508BF) finds the cell: `placeable_types` (table 93) `TurnRate` (hash 0x5F75A070, a float) at the
 /// row of the placeable's Appearance (+0x4F0). Only the core's Ballista 2 row gives one (20); a placeable told to turn with none
 /// takes its angle at once.
-pub(crate) fn turn_rate(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
+pub(crate) fn turn_rate(data: Option<&dyn Data>, appearance: i32) -> f32 {
     data.and_then(|d| d.m2da_float(PLACEABLE_TYPES, "TurnRate", appearance, ""))
         .unwrap_or(0.0)
 }
@@ -423,12 +423,7 @@ const TURN_DONE: f32 = 1e-6;
 /// (0x0074CEF0, unordered too), the turn ends on the target itself; else the placeable turns by the rate times `dt`, no further
 /// than the angle left (0x0074CEFB), the way of its sign (0x0074CF1D). The facing is set (`SetOrientation`) on every update that
 /// is turning.
-pub fn placeable_update_turn(
-    world: &mut crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    o: u32,
-    dt: f32,
-) {
+pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32, dt: f32) {
     let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
@@ -488,7 +483,7 @@ pub fn placeable_update_turn(
 ///   answered, for the host to give its model's tint alpha (`GetModelObject` 0x006958D0, slot +0x110 =
 ///   `Object::SetTintAlpha` 0x00546970 at 0x0074D95A, [`crate::rendering::scene_object::ObjectTint::set_tint_alpha`]); none otherwise.
 pub fn placeable_ai_update(
-    world: &mut crate::world::World,
+    world: &mut World,
     rooms: &crate::world::rooms::RoomVisibility,
     o: u32,
     door: bool,
@@ -617,7 +612,7 @@ pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec
 /// (its own place where its model has none), turned to face the placeable: the way from the point to the placeable made unit
 /// (`Vector3::Normalized` 0x00451A30 at 0x007A3DE2), so (1, 0, 0) where the point is the place. [`crate::game::party::follow::jump_spot`] answers
 /// this for a placeable.
-pub fn jump_point_of_placeable(world: &crate::world::World, target: u32) -> Option<(Vec3, Vec3)> {
+pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3)> {
     let t = world.get(target).filter(|t| t.kind == ObjectType::Placeable)?;
     // `GetNearestPointInList` (0x0074F650 at 0x007A3DC0) from the placeable's own place (+0x120, 0x007A3DAF).
     let spot = nearest_use_point(t.position, &t.creature.use_points, t.position);
@@ -628,7 +623,7 @@ pub fn jump_point_of_placeable(world: &crate::world::World, target: u32) -> Opti
 /// [`chosen_ai_level`] gives (the placeable active, alive and in the controlled creature's area: the player must exist,
 /// 0x0074D87E) goes to `ForScript_SetAILevel` (0x0064B480, `CALL` at 0x0074D8AE), which honours the lock (+0x2B4). A placeable holds level 0
 /// from its making (`CCPlaceable::InitFields`, `SetAILevel(this, 0)` at 0x0074EF7A). Not a placeable: nothing.
-pub fn update_ai_level(world: &mut crate::world::World, o: u32) {
+pub fn update_ai_level(world: &mut World, o: u32) {
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
@@ -659,7 +654,7 @@ pub fn chosen_ai_level(active: bool, dead: bool, in_controlled_area: bool) -> i3
 /// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and then the state at once, hidden for a flag and shown
 /// without (0x0074BD7E, 0x0074BD87, and 0x0074BD99, 0x0074BDA2; `SetVisibilityImmediate` 0x00695C20 is the second call), then the flag kept (+0x600). The visibility lock (+0x1C8) that
 /// would stop them is never 1 (`set_visibility_target`).
-pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
+pub fn set_is_body_bag(world: &mut World, o: u32, flag: i32) {
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;
     }
@@ -676,7 +671,7 @@ pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
 /// strref (`state["name_strref"]`, the dword at +4), each replaced or cleared as the given one has it or not. The exe writes
 /// it twice, to the name attribute (+0xD4, its slot +0x54 at 0x0074CFD9) and to the placeable's own copy (+0x454's +0xC,
 /// 0x0074CFEA..0x0074D011), whose notify (slot +0x24, `Stub::ReturnThis` 0x0079AF30) does nothing: one name here.
-pub fn for_script_set_loc_name(world: &mut crate::world::World, o: u32, text: Option<String>, strref: Option<i32>) {
+pub fn for_script_set_loc_name(world: &mut World, o: u32, text: Option<String>, strref: Option<i32>) {
     let Some(p) = world.get_mut(o) else { return };
     match text {
         Some(text) => p.strings.insert("name", text),
@@ -744,11 +739,7 @@ pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2,
 /// The corners are the patch's cells (0, 0), (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0) by
 /// `Pathfinding::Grid::CellPosition` (0x00A49B70: the index times the cell plus the padding plus the base, on the x87 stack,
 /// rounded once to a float); the place (+0x120) and facing (+0x130) are the placeable's own.
-pub fn covers(
-    data: Option<&dyn crate::world::game::Data>,
-    placeable: &crate::world::state::object::Object,
-    point: Vec2,
-) -> bool {
+pub fn covers(data: Option<&dyn Data>, placeable: &crate::world::state::object::Object, point: Vec2) -> bool {
     let state = state_of(placeable);
     let Some(patch) = data.and_then(|d| d.walk_patch(placeable.appearance, state)) else {
         return false;

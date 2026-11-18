@@ -72,7 +72,7 @@ impl Functions<'_> {
         }
         // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
         // stuck projectiles' removal and the visuals stopped, then the model built again with the change.
-        crate::game::items::equipment::set_appearance(self, o, target != before); // CALL at 0x00674E1B
+        crate::game::items::equipment::set_appearance(&mut self.game, o, target != before); // CALL at 0x00674E1B
         Ok(())
     }
 

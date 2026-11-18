@@ -71,7 +71,11 @@ fn with_ability(g: &mut Bench, ability: i32) -> u32 {
 
 /// `item` added to `to` as a mover does, under the global item flags `bits`: whether the move was done.
 fn moved(g: &mut Bench, item: u32, to: u32, bits: u32) -> bool {
-    g.with(|f| f.with_flags(bits, |f| f.move_into(item, to)))
+    g.with(|f| {
+        crate::game::items::inventory::with_flags(&mut f.game, bits, |f| {
+            crate::game::items::inventory::move_into(f, item, to)
+        })
+    })
 }
 
 /// A chest holding one stack of arrows of `stack` (made by CreateItemOnObject), and the stack.

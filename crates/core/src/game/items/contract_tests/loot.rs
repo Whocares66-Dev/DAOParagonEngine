@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use super::Bench;
 use crate::game::items::loot::{
-    ACQUIRE_ITEM_CLICK, BACKPACK_MAX, CANNOT_ADD, Loot, acquire_all_items, acquire_item, close_container,
-    container_acquire_item, fill_body_bag, lootable_body_bag,
+    ACQUIRE_ITEM_CLICK, BACKPACK_MAX, CANNOT_ADD, Loot, container_acquire_item, fill_body_bag, lootable_body_bag,
 };
 use crate::game::items::{EVENT_INVENTORY_ADDED, ItemTemplate, NO_ALERT, NO_MERGE, SLOT_MAIN, SLOT_RANGEDAMMO};
 use crate::math::Vec3;
@@ -153,7 +152,8 @@ fn scene() -> Scene {
 
 impl Scene {
     fn give(&mut self, to: u32, resref: &str, count: i32) -> u32 {
-        self.b.with(|f| f.create_items(resref, to, count, "", true))
+        self.b
+            .with(|f| crate::game::items::inventory::create_items(&mut f.game, resref, to, count, "", true))
     }
 
     /// The hero made a member of the active party.
@@ -210,7 +210,8 @@ impl Scene {
     /// An item made in the corpse's backpack put on it instead, in `slot` of the active set or, with `set`, of that set.
     fn wear(&mut self, corpse: u32, resref: &str, slot: i32, set: Option<i32>) -> u32 {
         let item = self.give(corpse, resref, 1);
-        self.b.with(|f| f.detach(item));
+        self.b
+            .with(|f| crate::game::items::inventory::detach(&mut f.game, item));
         let c = self.b.w.get_mut(corpse).unwrap();
         match set {
             Some(set) => c.weapon_sets.insert((set, slot), item),
@@ -221,7 +222,7 @@ impl Scene {
     }
 
     fn lootable(&self, o: u32) -> Option<u32> {
-        lootable_body_bag(&self.b.w, Some(&self.b.data), o)
+        lootable_body_bag(&self.b.w, &self.b.data, o)
     }
 }
 
@@ -253,7 +254,8 @@ fn a_take_all_moves_the_containers_items_in_its_order() {
         [b, a],
         "alike swords: the second placed first (FindLocationFor 0x007CA5E0)"
     );
-    let (loot, printed) = s.b.with_printed(|f| acquire_all_items(f, hero, chest));
+    let (loot, printed) =
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest));
     assert_eq!(loot, moved(vec![b, a], false));
     assert_eq!((s.b.held(hero), s.b.held(chest)), (vec![a, b], vec![]));
     assert_eq!(
@@ -293,12 +295,17 @@ fn a_refused_move_fails_a_take_all_and_the_rest_go_on() {
                     COPPER_ITEM => 30,
                     _ => 1,
                 };
-                s.b.with_printed(|f| f.with_flags(NO_MERGE, |f| f.create_items(r, chest, n, "", true)))
-                    .0
+                s.b.with_printed(|f| {
+                    crate::game::items::inventory::with_flags(&mut f.game, NO_MERGE, |f| {
+                        crate::game::items::inventory::create_items(f, r, chest, n, "", true)
+                    })
+                })
+                .0
             })
             .collect();
         s.b.w.get_mut(chest).unwrap().inventory = list.clone();
-        let (loot, _) = s.b.with_printed(|f| acquire_all_items(f, hero, chest));
+        let (loot, _) =
+            s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest));
         let want: Vec<u32> = moves.iter().map(|i| list[*i]).collect();
         assert_eq!(loot, moved(want.clone(), true), "{case}");
         let left: Vec<u32> = list.iter().copied().filter(|i| !want.contains(i)).collect();
@@ -313,14 +320,16 @@ fn a_take_all_from_nothing_answers_done_and_from_no_possessor_failed() {
     let mut s = scene();
     let (hero, chest) = (s.hero, s.chest);
     assert_eq!(
-        s.b.with_printed(|f| acquire_all_items(f, hero, chest)).0,
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest))
+            .0,
         Loot::default(),
         "an empty chest"
     );
     let area = s.b.w.get(hero).unwrap().area;
     let waypoint = s.b.w.add(ObjectType::Waypoint, "d", "d", area, Vec3::ZERO);
     assert_eq!(
-        s.b.with_printed(|f| acquire_all_items(f, hero, waypoint)).0,
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, waypoint))
+            .0,
         moved(vec![], true),
         "a waypoint"
     );
@@ -339,7 +348,8 @@ fn a_take_all_from_a_creature_leaves_its_copper() {
     let copper = s.give(corpse, COPPER_ITEM, 30);
     assert_eq!(s.b.held(corpse), [sword, copper]);
     assert_eq!(
-        s.b.with_printed(|f| acquire_all_items(f, hero, corpse)).0,
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, corpse))
+            .0,
         moved(vec![sword], false)
     );
     assert_eq!((s.b.held(corpse), s.b.held(hero)), (vec![copper], vec![sword]));
@@ -366,7 +376,8 @@ fn a_member_takes_into_the_partys_backpack_against_its_size() {
     );
     let sword = s.give(chest, "sword", 1);
     assert_eq!(
-        s.b.with_printed(|f| acquire_all_items(f, follower, chest)).0,
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, follower, chest))
+            .0,
         moved(vec![], true)
     );
     assert_eq!(s.b.held(chest), [sword]);
@@ -378,7 +389,9 @@ fn a_member_takes_into_the_partys_backpack_against_its_size() {
         .state
         .insert(crate::game::items::list_item_location::MAX_SLOTS, size);
     assert_eq!(
-        s.b.with_printed(|f| acquire_all_items(f, hero, chest)).0.moved,
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest))
+            .0
+            .moved,
         [sword],
         "the party's size raised"
     );
@@ -405,9 +418,9 @@ fn a_take_raises_no_items_received_alert() {
         let loot =
             s.b.with_printed(|f| {
                 if take_all {
-                    acquire_all_items(f, hero, chest)
+                    crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest)
                 } else {
-                    acquire_item(f, hero, sword)
+                    crate::game::items::loot::acquire_item(&mut f.game, hero, sword)
                 }
             })
             .0;
@@ -450,10 +463,10 @@ fn a_take_puts_the_inventory_flags_back() {
         let in_pack = s.give(hero, "sword", 1);
         s.b.w.inventory_flags = flags;
         s.b.with_printed(|f| match take {
-            Take::All => acquire_all_items(f, hero, chest),
-            Take::One => acquire_item(f, hero, in_chest),
-            Take::Containers => container_acquire_item(f, chest, in_pack),
-            Take::NoItem => container_acquire_item(f, chest, 99_999),
+            Take::All => crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest),
+            Take::One => crate::game::items::loot::acquire_item(&mut f.game, hero, in_chest),
+            Take::Containers => container_acquire_item(&mut f.game, chest, in_pack),
+            Take::NoItem => container_acquire_item(&mut f.game, chest, 99_999),
         });
         assert_eq!(s.b.w.inventory_flags, flags, "{case}");
     }
@@ -468,7 +481,9 @@ fn a_take_one_moves_the_whole_item_into_the_creatures_backpack() {
         let (hero, chest) = (s.hero, s.chest);
         let item = s.give(chest, resref, n);
         let other = s.give(chest, "vial", 1);
-        let loot = s.b.with_printed(|f| acquire_item(f, hero, item)).0;
+        let loot =
+            s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, item))
+                .0;
         assert_eq!((loot.moved, loot.failed), (vec![item], false), "{resref}");
         assert_eq!((s.b.held(hero), s.b.held(chest)), (vec![item], vec![other]), "{resref}");
         assert_eq!((s.b.owner(item), s.b.stack(item)), (hero, n), "{resref}");
@@ -483,13 +498,16 @@ fn a_take_one_clicks_for_an_item_that_exists() {
     let mut s = scene();
     let (hero, chest) = (s.hero, s.chest);
     let sword = s.give(chest, "sword", 1);
-    let (loot, printed) = s.b.with_printed(|f| acquire_item(f, hero, 99_999));
+    let (loot, printed) =
+        s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, 99_999));
     assert_eq!(
         (loot, printed, s.b.held(chest)),
         (Loot::default(), vec![], vec![sword]),
         "no item"
     );
-    let loot = s.b.with_printed(|f| acquire_item(f, hero, sword)).0;
+    let loot =
+        s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, sword))
+            .0;
     let click = Some(ACQUIRE_ITEM_CLICK);
     assert_eq!(
         loot,
@@ -502,7 +520,9 @@ fn a_take_one_clicks_for_an_item_that_exists() {
     );
     s.fill(false);
     let another = s.give(chest, "sword", 1);
-    let loot = s.b.with_printed(|f| acquire_item(f, hero, another)).0;
+    let loot =
+        s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, another))
+            .0;
     assert_eq!((loot.failed, loot.sound_row), (true, click), "refused");
 }
 
@@ -514,7 +534,9 @@ fn a_take_one_refused_answers_failed() {
     let (hero, chest) = (s.hero, s.chest);
     s.fill(false);
     let sword = s.give(chest, "sword", 1);
-    let loot = s.b.with_printed(|f| acquire_item(f, hero, sword)).0;
+    let loot =
+        s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, sword))
+            .0;
     assert_eq!((loot.failed, loot.moved), (true, vec![]));
     assert_eq!((s.b.held(chest), s.b.owner(sword)), (vec![sword], chest));
 }
@@ -526,7 +548,11 @@ fn a_take_ones_removal_runs_on_the_holder_at_once() {
     let mut s = scene();
     let (hero, chest) = (s.hero, s.chest);
     let sword = s.give(chest, "sword", 1);
-    assert_eq!(s.b.with_printed(|f| acquire_item(f, hero, sword)).1, [REMOVED, "0"]);
+    assert_eq!(
+        s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, sword))
+            .1,
+        [REMOVED, "0"]
+    );
 }
 
 /// When the container's take names an item, the placeable shall immediately move it from its holder into its own
@@ -536,9 +562,9 @@ fn the_containers_take_moves_the_item_into_it() {
     let mut s = scene();
     let (hero, chest) = (s.hero, s.chest);
     let (a, b) = (s.give(chest, "sword", 1), s.give(chest, "sword", 1));
-    s.b.with_printed(|f| acquire_item(f, hero, b));
+    s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, b));
     assert_eq!(
-        s.b.with_printed(|f| container_acquire_item(f, chest, b)).0,
+        s.b.with_printed(|f| container_acquire_item(&mut f.game, chest, b)).0,
         moved(vec![b], false)
     );
     assert_eq!(
@@ -548,7 +574,8 @@ fn the_containers_take_moves_the_item_into_it() {
     );
     let sword = s.give(hero, "sword", 1);
     assert_eq!(
-        s.b.with_printed(|f| container_acquire_item(f, chest, sword)).0,
+        s.b.with_printed(|f| container_acquire_item(&mut f.game, chest, sword))
+            .0,
         moved(vec![sword], false)
     );
     assert_eq!(s.b.owner(sword), chest);
@@ -561,7 +588,9 @@ fn the_containers_addition_runs_on_it_at_once() {
     let mut s = scene();
     let (hero, chest) = (s.hero, s.chest);
     let sword = s.give(hero, "sword", 1);
-    let printed = s.b.with_printed(|f| container_acquire_item(f, chest, sword)).1;
+    let printed =
+        s.b.with_printed(|f| container_acquire_item(&mut f.game, chest, sword))
+            .1;
     assert_eq!(printed, [ADDED, "1"], "no REMOVED from a creature outside the party");
 }
 
@@ -580,7 +609,7 @@ fn the_containers_take_of_nothing_or_into_a_full_container_moves_nothing() {
         let sword = s.give(hero, "sword", 1);
         let stock = s.b.held(chest);
         let named = if full { sword } else { 99_999 };
-        let (loot, printed) = s.b.with_printed(|f| container_acquire_item(f, chest, named));
+        let (loot, printed) = s.b.with_printed(|f| container_acquire_item(&mut f.game, chest, named));
         assert_eq!((loot, printed), (moved(vec![], full), vec![]), "full {full}");
         assert_eq!(
             (s.b.held(hero), s.b.held(chest), s.b.owner(sword)),
@@ -603,7 +632,7 @@ fn a_fill_destroys_every_sets_made_ammunition_first() {
     for ammo in [active, other] {
         s.b.w.get_mut(ammo).unwrap().item.as_mut().unwrap().made = true;
     }
-    s.b.with_printed(|f| fill_body_bag(f, bag));
+    s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert!(s.b.w.get(active).is_none() && s.b.w.get(other).is_none());
     assert!(s.b.held(bag).is_empty());
 }
@@ -623,7 +652,7 @@ fn a_fill_moves_every_droppable_item_into_the_bag() {
     let other_set = s.wear(corpse, "arrows", SLOT_RANGEDAMMO, Some(1));
     let kept_on = s.wear(corpse, "sword", SLOT_MAIN, Some(1));
     s.b.w.get_mut(kept_on).unwrap().item.as_mut().unwrap().droppable = false;
-    s.b.with_printed(|f| fill_body_bag(f, bag));
+    s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     let held = s.b.w.backpack(bag).to_vec();
     assert!(
         [a, b, c, copper, worn, other_set].iter().all(|i| held.contains(i)),
@@ -634,7 +663,7 @@ fn a_fill_moves_every_droppable_item_into_the_bag() {
     let body = s.b.w.get(corpse).unwrap();
     assert!(body.equipped.is_empty());
     assert_eq!(body.weapon_sets.values().copied().collect::<Vec<_>>(), [kept_on]);
-    s.b.with_printed(|f| fill_body_bag(f, corpse));
+    s.b.with_printed(|f| fill_body_bag(&mut f.game, corpse));
     assert_eq!(s.b.held(corpse), [kept], "what is no body bag is filled with nothing");
     // The plot items after the pack's: with room for one, the sword takes it though the vial is first in the list.
     let mut s = scene();
@@ -643,13 +672,13 @@ fn a_fill_moves_every_droppable_item_into_the_bag() {
     let sword = s.give(corpse, "sword", 1);
     s.b.w.get_mut(corpse).unwrap().inventory = vec![vial, sword];
     s.b.w.set_max_slots(bag, 1);
-    s.b.with_printed(|f| fill_body_bag(f, bag));
+    s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert_eq!(
         (s.b.w.backpack(bag), s.b.w.backpack(corpse)),
         (&[sword][..], &[vial][..])
     );
     s.b.w.set_max_slots(bag, BACKPACK_MAX as i32);
-    s.b.with_printed(|f| fill_body_bag(f, bag));
+    s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert!(s.b.w.backpack(bag).contains(&vial), "a droppable plot item moves too");
 }
 
@@ -688,7 +717,7 @@ fn a_fill_moves_the_creatures_money_in_as_copper() {
         for p in purses {
             s.b.w.set_money(corpse, *p);
             crate::game::party::member_gui_stats::take_money_changed(&mut s.b.w, corpse);
-            s.b.with_printed(|f| fill_body_bag(f, bag));
+            s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
         }
         let held = s.b.w.backpack(bag).to_vec();
         let stacks: Vec<i32> = held.iter().map(|i| s.b.stack(*i)).collect();
@@ -713,7 +742,7 @@ fn a_fill_moves_the_creatures_money_in_as_copper() {
     let sword = s.give(bag, "sword", 1);
     s.b.w.set_max_slots(bag, 1);
     s.b.w.set_money(corpse, 50);
-    s.b.with_printed(|f| fill_body_bag(f, bag));
+    s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert_eq!(
         (s.b.held(bag), s.b.w.money(corpse)),
         (vec![sword], 0),
@@ -729,7 +758,7 @@ fn a_fill_queues_the_bags_additions() {
     let (corpse, bag) = s.corpse_and_bag();
     let sword = s.give(corpse, "sword", 1);
     s.b.w.truncate_queue(0);
-    let ((), printed) = s.b.with_printed(|f| fill_body_bag(f, bag));
+    let ((), printed) = s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert!(printed.is_empty());
     let added: Vec<_> =
         s.b.w
@@ -770,7 +799,12 @@ fn an_item_removed_from_a_creature_leaves_its_pack() {
         s.b.w.set_money(corpse, 70);
         let item = s.give(corpse, resref, n);
         let arrows = s.give(corpse, "arrows", 5);
-        assert_eq!(s.b.with_printed(|f| f.remove_item(item, -1)).0, n, "{case}");
+        assert_eq!(
+            s.b.with_printed(|f| crate::game::items::inventory::remove_item(&mut f.game, item, -1))
+                .0,
+            n,
+            "{case}"
+        );
         assert!(s.b.w.get(item).is_none(), "{case}");
         assert_eq!(
             (s.b.w.backpack(corpse), s.b.w.money(corpse)),
@@ -825,9 +859,9 @@ fn an_emptied_body_bag_is_made_not_interactive() {
             s.give(bag, "sword", 1);
         }
         if take_all {
-            s.b.with_printed(|f| acquire_all_items(f, hero, bag));
+            s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, bag));
         } else {
-            s.b.with_printed(|f| close_container(f, bag));
+            s.b.with_printed(|f| crate::game::items::loot::close_container(&mut f.game, bag));
         }
         assert_eq!(
             s.b.w.get(bag).unwrap().state.get("interactive").copied(),
@@ -886,7 +920,7 @@ fn an_emptied_coin_bag_is_destroyed() {
             o.strings.insert("model", COIN_BAG_MODEL.to_owned());
         }
         s.give(bag, "arrows", 3);
-        s.b.with_printed(|f| acquire_all_items(f, hero, bag));
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, bag));
         assert_eq!(s.b.w.get(bag).is_none(), destroyed, "{case}");
     }
 }
@@ -911,11 +945,17 @@ fn an_emptied_body_bags_creature_is_made_not_interactive() {
         s.b.w.get_mut(corpse).unwrap().state.insert("interactive", 1);
         let hero = s.hero;
         match how {
-            How::Emptied => s.b.with_printed(|f| f.emptied(bag)).0,
-            How::Closed => s.b.with_printed(|f| close_container(f, bag)).0,
+            How::Emptied => {
+                s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag))
+                    .0
+            }
+            How::Closed => {
+                s.b.with_printed(|f| crate::game::items::loot::close_container(&mut f.game, bag))
+                    .0
+            }
             How::TakeAll => {
                 s.give(bag, "sword", 1);
-                drop(s.b.with_printed(|f| acquire_all_items(f, hero, bag)));
+                drop(s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, bag)));
             }
         }
         assert_eq!(s.b.w.get(corpse).unwrap().state["interactive"], 0, "{case}");
@@ -940,7 +980,7 @@ fn an_emptied_body_bags_creature_loses_its_innate_type_2_effects() {
         innate(2, TYPE_INTERACTIVE_MARKER + 1),
     ]
     .into();
-    s.b.with_printed(|f| f.emptied(bag));
+    s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
     let effects = &s.b.w.get(corpse).unwrap().effects;
     let left: Vec<i32> = effects.iter().filter(|e| !e.invalid).map(|e| e.id).collect();
     assert_eq!(left, [2]);
@@ -976,7 +1016,7 @@ fn an_emptied_body_bags_creature_starts_decaying_if_it_may() {
             s.b.w.get_mut(corpse).unwrap().state.insert("combatant", 1);
         }
         assert!(!s.b.w.get(corpse).unwrap().creature.decay.delay_set, "{case}");
-        s.b.with_printed(|f| f.emptied(bag));
+        s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
         let c = s.b.w.get(corpse).unwrap();
         assert_eq!(
             (c.creature.decay.delay_set, c.state["interactive"]),
@@ -993,7 +1033,7 @@ fn an_emptied_coin_bags_creature_forgets_it() {
     for coin in [true, false] {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(coin);
-        s.b.with_printed(|f| f.emptied(bag));
+        s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
         let link = s.b.w.get(corpse).unwrap().state.get("body_bag").copied();
         assert_eq!(link, (!coin).then_some(bag as i32), "coin {coin}");
     }
@@ -1030,7 +1070,11 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     s.b.w.get_mut(bag).unwrap().placeable.as_mut().unwrap().load(1);
     assert_eq!(s.lootable(corpse), None, "the bag's state offers no action");
     s.b.w.get_mut(bag).unwrap().placeable.as_mut().unwrap().load(0);
-    assert_eq!(lootable_body_bag(&s.b.w, None, corpse), None, "no state tables");
+    assert_eq!(
+        lootable_body_bag(&s.b.w, &crate::game::NoTables, corpse),
+        None,
+        "no state tables"
+    );
     assert_eq!(s.lootable(bag), None, "no creature");
     let hero = s.hero;
     s.b.w.get_mut(corpse).unwrap().state.insert("body_bag", hero as i32);
@@ -1045,10 +1089,10 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     let (corpse, bag) = s.corpse_with_bag(true);
     s.b.w.get_mut(bag).unwrap().state.insert("interactive", 1);
     s.give(corpse, "sword", 1);
-    s.b.with_printed(|f| fill_body_bag(f, bag));
+    s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert_eq!(s.lootable(corpse), Some(bag), "the loot in the bag");
     let hero = s.hero;
-    s.b.with_printed(|f| acquire_all_items(f, hero, bag));
+    s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, bag));
     assert_eq!(s.lootable(corpse), None, "emptied");
 }
 
@@ -1088,7 +1132,9 @@ fn copper_into_a_party_member_is_the_partys_money() {
     }
     let copper = s.give(chest, COPPER_ITEM, 30);
     assert_eq!(
-        s.b.with_printed(|f| acquire_all_items(f, hero, chest)).0.moved,
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest))
+            .0
+            .moved,
         [copper],
         "taken from a chest"
     );
@@ -1136,7 +1182,7 @@ fn plot_copper_plot_recipes_and_copper_outside_the_pool_stay_items() {
         if plot {
             s.b.w.get_mut(item).unwrap().item.as_mut().unwrap().plot = true;
         }
-        s.b.with_printed(|f| acquire_all_items(f, hero, chest));
+        s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest));
         let pack = s.b.w.pack_of(hero);
         assert!(
             s.b.w.get(item).is_some() && s.b.w.backpack(pack).contains(&item),
@@ -1240,7 +1286,12 @@ fn a_recipe_item_is_learnt_into_its_inventorys_list() {
     s.give(hero, "recipe_5", 1);
     let loot = s.give(chest, "recipe_3", 1);
     assert_eq!(s.b.held(chest), [loot], "a placeable keeps it as an item");
-    assert_eq!(s.b.with_printed(|f| acquire_item(f, hero, loot)).0.moved, [loot]);
+    assert_eq!(
+        s.b.with_printed(|f| crate::game::items::loot::acquire_item(&mut f.game, hero, loot))
+            .0
+            .moved,
+        [loot]
+    );
     assert!(s.b.w.get(loot).is_none());
     assert_eq!(s.b.w.party_recipes(), [5, 3], "in the order learnt");
 }
@@ -1294,13 +1345,27 @@ fn an_arriving_stack_fills_its_like_entries_to_their_size() {
         data.stack = entries[0];
         data.props.infinite = infinite;
         let second =
-            s.b.with_printed(|f| f.with_flags(NO_MERGE, |f| f.create_items("arrows", hero, entries[1], "", true)))
-                .0;
+            s.b.with_printed(|f| {
+                crate::game::items::inventory::with_flags(&mut f.game, NO_MERGE, |f| {
+                    crate::game::items::inventory::create_items(f, "arrows", hero, entries[1], "", true)
+                })
+            })
+            .0;
         let module = s.b.w.module();
         let holder = s.b.w.add(ObjectType::Placeable, "h", "h", module, Vec3::ZERO);
         let item = s.give(holder, "arrows", 1);
         s.b.w.get_mut(item).unwrap().item.as_mut().unwrap().stack = arriving;
-        assert_eq!(s.b.with_printed(|f| f.merge_onto_stacks(hero, item)).0, all, "{case}");
+        assert_eq!(
+            s.b.with_printed(|f| crate::game::items::stacking::merge_onto_stacks(
+                f.game.world,
+                f.game.tables(),
+                hero,
+                item
+            ))
+            .0,
+            all,
+            "{case}"
+        );
         assert_eq!([s.b.stack(first), s.b.stack(second)], after, "{case}");
         if !all {
             assert_eq!(s.b.stack(item), rest, "{case}");
@@ -1366,7 +1431,13 @@ fn an_item_merges_only_onto_its_like() {
         let item = s.give(chest, "arrows", 5);
         change(s.b.w.get_mut(item).unwrap());
         assert_eq!(
-            s.b.with_printed(|f| f.find_location_for_or_invalid(hero, item)).0,
+            s.b.with_printed(|f| crate::game::items::inventory::find_location_for_or_invalid(
+                f.game.world,
+                f.game.tables(),
+                hero,
+                item
+            ))
+            .0,
             merges.then_some(base),
             "{case}"
         );
@@ -1376,12 +1447,24 @@ fn an_item_merges_only_onto_its_like() {
     let own = s.give(hero, "arrows", 1);
     s.b.w.get_mut(own).unwrap().item.as_mut().unwrap().stack = ARROWS_STACK - 1;
     assert_eq!(
-        s.b.with_printed(|f| f.find_location_for_or_invalid(hero, own)).0,
+        s.b.with_printed(|f| crate::game::items::inventory::find_location_for_or_invalid(
+            f.game.world,
+            f.game.tables(),
+            hero,
+            own
+        ))
+        .0,
         Some(own),
         "CanStack says yes to itself"
     );
     assert!(
-        !s.b.with_printed(|f| f.merge_onto_stacks(hero, own)).0,
+        !s.b.with_printed(|f| crate::game::items::stacking::merge_onto_stacks(
+            f.game.world,
+            f.game.tables(),
+            hero,
+            own
+        ))
+        .0,
         "the add never merges an entry onto itself"
     );
     assert_eq!(s.b.stack(own), ARROWS_STACK - 1);

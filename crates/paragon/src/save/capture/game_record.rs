@@ -1197,7 +1197,7 @@ mod tests {
                 ..Default::default()
             };
             paragon_core::game::items::saved::restore_item(
-                &mut f,
+                &mut f.game,
                 store,
                 &item,
                 paragon_core::game::items::saved::Holding::Pack,
@@ -1543,7 +1543,7 @@ mod tests {
             ..Default::default()
         };
         let id = paragon_core::game::items::saved::restore_item(
-            &mut f,
+            &mut f.game,
             store,
             &boots,
             paragon_core::game::items::saved::Holding::Pack,
@@ -1620,7 +1620,7 @@ mod tests {
         };
         let mut f = paragon_core::scripting::delivery::functions(&mut again);
         let w = paragon_core::game::items::saved::restore_item(
-            &mut f,
+            &mut f.game,
             hero,
             &worn,
             paragon_core::game::items::saved::Holding::Slot { slot: 6, set: 0 },
@@ -1652,13 +1652,13 @@ mod tests {
             let party = world.party();
             let mut f = paragon_core::scripting::delivery::functions(world);
             let new = paragon_core::game::items::saved::restore_item(
-                &mut f,
+                &mut f.game,
                 party,
                 &item(0, "gen_im_new"),
                 paragon_core::game::items::saved::Holding::Pack,
             );
             let old = paragon_core::game::items::saved::restore_item(
-                &mut f,
+                &mut f.game,
                 party,
                 &item(0, "gen_im_old"),
                 paragon_core::game::items::saved::Holding::Pack,
@@ -1715,7 +1715,7 @@ mod tests {
             let mut f = paragon_core::scripting::delivery::functions(&mut again);
             for (id, resref) in [(new, "gen_im_new"), (old, "gen_im_old")] {
                 paragon_core::game::items::saved::restore_item(
-                    &mut f,
+                    &mut f.game,
                     party,
                     &item(id, resref),
                     paragon_core::game::items::saved::Holding::Pack,
@@ -1829,7 +1829,7 @@ mod tests {
             let mut f = paragon_core::scripting::delivery::functions(&mut world);
             ["gen_im_plot", "gen_im_new", "gen_im_old"].map(|r| {
                 paragon_core::game::items::saved::restore_item(
-                    &mut f,
+                    &mut f.game,
                     party,
                     &item(r),
                     paragon_core::game::items::saved::Holding::Pack,

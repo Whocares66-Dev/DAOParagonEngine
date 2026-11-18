@@ -109,7 +109,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .selected_char
             .unwrap_or_else(|| paragon_core::game::party::selection::controlled(&world.0));
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-            paragon_core::game::items::loot::acquire_all_items(f, to, id)
+            paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, id)
         });
         flash_if_full(tree, loot.failed);
     } else if let Some(id) = message
@@ -124,7 +124,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .selected_char
             .unwrap_or_else(|| paragon_core::game::party::selection::controlled(&world.0));
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-            paragon_core::game::items::loot::acquire_item(f, to, id)
+            paragon_core::game::items::loot::acquire_item(&mut f.game, to, id)
         });
         tree.0.lock().unwrap().gui_sounds.extend(loot.sound_row);
         flash_if_full(tree, loot.failed);
@@ -134,14 +134,14 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     {
         if let Some(container) = world.0.interface.open_container {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::game::items::loot::container_acquire_item(f, container, id)
+                paragon_core::game::items::loot::container_acquire_item(&mut f.game, container, id)
             });
         }
     } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
         // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
         if let Some(container) = world.0.interface.open_container.take() {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::game::items::loot::close_container(f, container)
+                paragon_core::game::items::loot::close_container(&mut f.game, container)
             });
         }
         let mut tree = tree.0.lock().unwrap();

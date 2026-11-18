@@ -924,7 +924,7 @@ pub(crate) fn save_load_close(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// the same scene, so its close does it too. Then [`inventory_let_go`].
 pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-        paragon_core::game::items::move_lone_off_hands(f)
+        paragon_core::game::items::move_lone_off_hands(&mut f.game)
     });
     inventory_let_go(&mut cx.tree.0.lock().unwrap(), &mut cx.world.0);
 }

@@ -121,8 +121,8 @@ pub(crate) fn party_of_three() -> (World, u32, u32, u32) {
     let here = w.get(hero).unwrap().area;
     let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
     let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
-    crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);
-    crate::game::party::membership::set_follower_state(&mut w, b, crate::game::party::membership::ACTIVE);
+    set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);
+    set_follower_state(&mut w, b, crate::game::party::membership::ACTIVE);
     (w, hero, a, b)
 }
 

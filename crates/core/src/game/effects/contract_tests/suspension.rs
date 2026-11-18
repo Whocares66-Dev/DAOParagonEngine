@@ -307,7 +307,7 @@ fn a_suspensions_stops_are_at_once() {
     let mut w = World::default();
     let (c, a, b) = wearing_two(&mut w);
     hold_visual(&mut w, c, 4);
-    crate::game::effects::suspend::set_effects_active(&mut w, c, false);
+    set_effects_active(&mut w, c, false);
     requested(&mut w, None);
     assert_eq!(
         w.visuals.stops(),
@@ -697,7 +697,7 @@ fn a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_deat
     update(&mut w, None, c);
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
     w.now = 12.0;
-    crate::game::effects::suspend::request_resume_effects(&mut w, c);
+    request_resume_effects(&mut w, c);
     assert!(requested(&mut w, None).is_empty());
     w.now = 14.9;
     assert!(update(&mut w, None, c).is_empty());
@@ -713,7 +713,7 @@ fn a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_deat
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
     write_health(&mut w, c, 0.0);
     w.visuals.forget_shown();
-    crate::game::effects::suspend::request_resume_effects(&mut w, c);
+    request_resume_effects(&mut w, c);
     requested(&mut w, None);
     assert!(
         w.visuals.shown().iter().all(|v| v.2 != VISUAL),
@@ -737,7 +737,7 @@ fn a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it() {
     };
     loaded.engine.set_ints(vec![0, 0, VISUAL]);
     w.get_mut(c).unwrap().effects.push(loaded);
-    crate::game::effects::suspend::request_resume_effects(&mut w, c);
+    request_resume_effects(&mut w, c);
     assert!(requested(&mut w, None).is_empty(), "no APPLY_EFFECT");
     assert_eq!(w.visuals.shown(), [(c, 7, VISUAL)], "applied all the same");
     assert_eq!(listed(&w, c), [(SCRIPTED, false)]);

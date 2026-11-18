@@ -376,7 +376,7 @@ fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save
     // DAOLib's record does not say whether the recipe list was there; each caller loads into a new party, whose list is
     // empty (`World::create_party`), so a list read as present leaves what an absent one would.
     paragon_core::game::items::saved::inventory_load(
-        f,
+        &mut f.game,
         party,
         &paragon_core::game::items::saved::SavedInventory {
             money: saved.money,

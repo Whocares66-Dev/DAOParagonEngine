@@ -23,7 +23,10 @@ fn create_item_on_object_with_no_template_makes_nothing() {
     }
     assert_eq!(b.w.ids().len(), before, "no object is left behind");
     assert!(b.w.backpack(c).is_empty() && b.w.by_tag("named", 0).is_none());
-    assert!(b.with(|f| f.make_item("missing")).is_none());
+    assert!(
+        b.with(|f| crate::game::items::inventory::make_item(&mut f.game, "missing"))
+            .is_none()
+    );
     assert!(!b.w.get(chest).unwrap().state.contains_key("interactive"));
     assert_eq!(b.w.inventory_flags, 0);
 }
@@ -71,7 +74,7 @@ fn create_item_on_object_makes_full_stacks_and_then_the_rest() {
     } in cases
     {
         let mut b = bench();
-        let made = b.with(|f| f.items_from_template(resref, count));
+        let made = b.with(|f| crate::game::items::inventory::items_from_template(&mut f.game, resref, count));
         assert_eq!(stacks(&b, &made), want, "{case}");
     }
 }
@@ -86,7 +89,7 @@ fn every_item_made_after_the_first_is_a_copy_without_the_templates_variables() {
         b.data.items.get_mut(resref).unwrap().locals.ints.insert("x".into(), 1);
     }
     for (resref, count) in [("sword", 3), ("quiver", 150)] {
-        let items = b.with(|f| f.items_from_template(resref, count));
+        let items = b.with(|f| crate::game::items::inventory::items_from_template(&mut f.game, resref, count));
         assert!(items.len() > 1, "{resref}");
         assert_eq!(b.w.get(items[0]).unwrap().locals.ints.get("x"), Some(&1), "{resref}");
         for &copy in &items[1..] {
@@ -534,7 +537,7 @@ fn a_template_item_its_creature_cannot_use_is_carried_and_not_worn() {
 fn a_placeable_loaded_from_its_template_holds_the_templates_items() {
     let mut b = bench();
     let chest = placeable(&mut b, "chest");
-    b.with(|f| crate::game::items::give_placeable_items(f, chest, "chest.utp"));
+    b.with(|f| crate::game::items::give_placeable_items(&mut f.game, chest, "chest.utp"));
     let held = b.w.get(chest).unwrap().inventory.clone();
     assert_eq!(held.len(), 2, "the entry whose item is not there is skipped");
     let first = b.w.get(held[0]).unwrap();
@@ -545,7 +548,7 @@ fn a_placeable_loaded_from_its_template_holds_the_templates_items() {
     );
     assert_eq!(b.w.get(held[1]).unwrap().resref, "robe");
     let c = b.stranger();
-    b.with(|f| crate::game::items::give_placeable_items(f, c, "chest"));
+    b.with(|f| crate::game::items::give_placeable_items(&mut f.game, c, "chest"));
     assert!(b.w.backpack(c).is_empty());
 }
 
@@ -692,7 +695,7 @@ fn a_store_stocks_its_templates_entries_as_an_item_list_does() {
     let area_fields = Default::default();
     b.with(|f| {
         crate::game::store::load::load(
-            f,
+            &mut f.game,
             store,
             Some(&template),
             crate::game::store::load::Source::Area(&area_fields),

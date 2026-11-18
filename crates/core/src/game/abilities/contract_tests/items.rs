@@ -10,7 +10,7 @@ use crate::game::combat::ability::{
 };
 use crate::game::combat::attack::FAILED;
 use crate::game::commands::USE_ABILITY;
-use crate::game::items::saved::{Holding, SavedItem, restore_item};
+use crate::game::items::saved::{Holding, SavedItem};
 use crate::game::party::membership::ACTIVE;
 use crate::scripting::commands::names::UNEQUIP_ITEM;
 
@@ -480,7 +480,10 @@ fn an_item_ability_entering_the_pack_is_every_members_and_told_once() {
                 };
                 rule_with(&mut w, &use_rows(), |f| {
                     tags.iter()
-                        .map(|tag| restore_item(f, party, &saved(tag), Holding::Pack).unwrap())
+                        .map(|tag| {
+                            crate::game::items::saved::restore_item(&mut f.game, party, &saved(tag), Holding::Pack)
+                                .unwrap()
+                        })
                         .collect()
                 })
             }

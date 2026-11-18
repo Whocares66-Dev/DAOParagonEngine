@@ -33,13 +33,9 @@ use paragon_core::gui::full_screen::Screen;
 
 /// The store screen's close (`GUIStore::Close` 0x00729820): core's end of the visit, the store let go.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    crate::scripting::with_functions(
-        cx.world,
-        cx.install,
-        cx.cache,
-        Some(cx.talks),
-        paragon_core::game::store::visit::close,
-    );
+    crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+        paragon_core::game::store::visit::close(&mut f.game)
+    });
     info!("gui: store closed");
 }
 
@@ -83,9 +79,9 @@ pub(crate) fn message(
             let (who, item) = (who as u32, item as u32);
             let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 if name == "Store.BuyItem" {
-                    paragon_core::game::store::trade::buy(f, store, who, item, count)
+                    paragon_core::game::store::trade::buy(&mut f.game, store, who, item, count)
                 } else {
-                    paragon_core::game::store::trade::sell(f, store, who, item, count)
+                    paragon_core::game::store::trade::sell(&mut f.game, store, who, item, count)
                 }
             });
             // The purse as the movie reads it, before the send returns.
@@ -175,12 +171,12 @@ mod tests {
         let mut w = paragon_core::world::World::default();
         let mut f = paragon_core::scripting::delivery::functions(&mut w);
         assert!(!paragon_core::game::items::unequip_item(
-            &mut f,
+            &mut f.game,
             0x7FFF_0001,
             0x7FFF_0000
         ));
         assert!(!paragon_core::game::items::equip_item(
-            &mut f,
+            &mut f.game,
             0x7FFF_0001,
             0x7FFF_0000,
             255
@@ -196,15 +192,15 @@ mod tests {
         let mut f = paragon_core::scripting::delivery::functions(&mut w);
         let none = paragon_core::game::items::GuiItemMove::default();
         assert_eq!(
-            paragon_core::game::items::unequip_item_gui(&mut f, 0x7FFF_0001, 0x7FFF_0000),
+            paragon_core::game::items::unequip_item_gui(&mut f.game, 0x7FFF_0001, 0x7FFF_0000),
             none
         );
         assert_eq!(
-            paragon_core::game::items::drop_item_gui(&mut f, 0x7FFF_0001, 0x7FFF_0000),
+            paragon_core::game::items::drop_item_gui(&mut f.game, 0x7FFF_0001, 0x7FFF_0000),
             none
         );
         assert_eq!(
-            paragon_core::game::items::equip_item_gui(&mut f, 0x7FFF_0001, 0x7FFF_0000, 255),
+            paragon_core::game::items::equip_item_gui(&mut f.game, 0x7FFF_0001, 0x7FFF_0000, 255),
             none
         );
         assert_eq!((none.sound_row, none.flash_full), (None, false));

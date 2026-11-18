@@ -109,7 +109,7 @@ fn get_item_possessed_by_answers_in_the_order_of_the_inventorys_lists() {
     assert!(g.equip_item(c, stored, MAIN, 1));
     for expected in [packed, plot, worn, stored] {
         assert_eq!(g.call(c, GET_ITEM_POSSESSED_BY, &[O(c), s("sword")]), [O(expected)]);
-        g.with(|f| f.take_item(expected));
+        g.with(|f| crate::game::items::inventory::take_item(&mut f.game, expected));
     }
     assert_eq!(
         g.call(c, GET_ITEM_POSSESSED_BY, &[O(c), s("sword")]),

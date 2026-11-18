@@ -1,9 +1,9 @@
 //! An item as a save keeps it (issue #20), and an item restored from a save.
 
 use super::{ItemData, ItemProps, ItemTemplate, WEAPON_SLOTS, active_set, stats_of};
+use crate::game::Game;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -66,13 +66,13 @@ pub enum Holding {
 /// template's, in its owner's slot or backpack. A pack item raises no event; a worn item of the active
 /// set raises EQUIP as the Equipment loader's add does (below). An equipped item's stats are not added to its wearer's modifiers: the
 /// save's properties already hold them; they are only kept to be taken off again.
-pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
+pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
     let mut resref = saved.resref.to_ascii_lowercase();
     // The game makes some items from a base template and a material, naming them for both
     // (gen_im_arm_cht_mas_wms: the massive chest piece in the material wms): no .uti of that name, the
     // base's is the template, the saved material the rest.
     let template = loop {
-        if let Some(t) = f.game.tables.and_then(|d| d.item_template(&resref)) {
+        if let Some(t) = game.tables().item_template(&resref) {
             break Some(t);
         }
         match resref.rfind('_') {
@@ -84,7 +84,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     // object, its slot or place in the backpack, its stack and flags; only what the template adds is missing.
     let no_template = template.is_none();
     let t = template.unwrap_or_else(|| {
-        f.game.print(format!("restore: no template for item {}", saved.resref));
+        game.print(format!("restore: no template for item {}", saved.resref));
         resref = saved.resref.to_ascii_lowercase();
         ItemTemplate {
             stack: saved.stack,
@@ -99,7 +99,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     } else {
         t.tag.clone()
     };
-    let id = f.game.world.add_as(
+    let id = game.world.add_as(
         (saved.id != 0).then_some(saved.id),
         ObjectType::Item,
         &tag,
@@ -190,20 +190,20 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         locals.objects.insert(k.clone(), *v);
     }
     let (base, material) = (data.base_item, data.material);
-    let o = f.game.world.get_mut(id)?;
+    let o = game.world.get_mut(id)?;
     o.item = Some(data);
     o.script = t.script;
     o.locals = locals;
     o.effects = saved.effects.clone().into();
     crate::game::effects::visuals::make_loaded(o);
     // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
-    f.fit_runes(id);
-    f.restore_runes(id, &saved.subitems);
+    crate::game::items::runes::fit_runes(game, id);
+    crate::game::items::runes::restore_runes(game, id, &saved.subitems);
     match holding {
-        Holding::Pack => f.put_in(owner, id),
+        Holding::Pack => crate::game::items::inventory::put_in(game, owner, id),
         Holding::Slot { slot, set } => {
-            let active = active_set(f.game.world, owner);
-            let Some(c) = f.game.world.get_mut(owner) else {
+            let active = active_set(game.world, owner);
+            let Some(c) = game.world.get_mut(owner) else {
                 return Some(id);
             };
             if set == active || !WEAPON_SLOTS.contains(&slot) {
@@ -212,11 +212,12 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
                 c.weapon_sets.insert((set, slot), id);
             }
             let (area, position) = (c.area, c.position);
-            let applied = (set == active || !WEAPON_SLOTS.contains(&slot))
-                .then(|| f.game.tables.map(|d| stats_of(d, base, material)))
-                .flatten()
-                .unwrap_or_default();
-            if let Some(o) = f.game.world.get_mut(id) {
+            let applied = if set == active || !WEAPON_SLOTS.contains(&slot) {
+                stats_of(game.tables(), base, material)
+            } else {
+                Default::default()
+            };
+            if let Some(o) = game.world.get_mut(id) {
                 o.area = area;
                 o.position = position;
                 if let Some(i) = &mut o.item {
@@ -246,7 +247,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
             // `ItemSet_Update` answers (and the enchantment's), which puts a worn set's "Item Set Bonus" (ability 200253)
             // on a creature whose save lists no effect for it: a party-pool member's list is never saved (#422).
             if set == active || !WEAPON_SLOTS.contains(&slot) {
-                f.equip_event(super::EVENT_EQUIP, owner, id, slot);
+                crate::game::items::equipment::equip_event(game, super::EVENT_EQUIP, owner, id, slot);
             }
         }
     }
@@ -280,22 +281,22 @@ pub struct SavedInventory<'a> {
 ///
 /// Not ported: the reference's null test after `GetStructFieldRef` (0x00740817), which `HasField` has already answered;
 /// the list's address (0x00740821) and each id's attribute wrapper (0x00740859, 0x0074088F), the exe's own plumbing.
-pub fn inventory_load(f: &mut Functions<'_>, party: u32, saved: &SavedInventory<'_>) {
+pub fn inventory_load(game: &mut Game<'_>, party: u32, saved: &SavedInventory<'_>) {
     if let Some(slots) = saved.max_items {
-        f.game.world.set_max_slots(party, slots);
+        game.world.set_max_slots(party, slots);
     }
     for item in saved.backpack.iter().chain(saved.plot_items) {
-        restore_item(f, party, item, Holding::Pack);
+        restore_item(game, party, item, Holding::Pack);
     }
-    if let Some(p) = f.game.world.get_mut(party) {
+    if let Some(p) = game.world.get_mut(party) {
         p.state.insert(crate::game::items::money::MONEY, saved.money);
     }
     if let Some(recipes) = saved.recipes {
-        if let Some(p) = f.game.world.get_mut(party) {
+        if let Some(p) = game.world.get_mut(party) {
             p.recipes.clear();
         }
         for &recipe in recipes {
-            crate::game::crafting::learn_recipe(f.game.world, party, recipe);
+            crate::game::crafting::learn_recipe(game.world, party, recipe);
         }
     }
 }

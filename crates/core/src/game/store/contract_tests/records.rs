@@ -2,7 +2,7 @@
 //! 0x0067786B..0x00677936), what a save keeps (`Store::SaveToStruct` 0x007EB510) and what a load makes
 //! (`Store::LoadFromAreaStruct` 0x007EB7F0, `ReadFields` 0x007EBDD0, `LoadFromStruct` 0x007EC0B0).
 
-use super::super::load::{SavedStore, Source, load};
+use super::super::load::{SavedStore, Source};
 use super::*;
 use crate::game::items::saved::SavedItem;
 use crate::math::Vec3;
@@ -179,7 +179,7 @@ fn loaded() -> (Scene, u32, usize) {
     let module = s.b.w.module();
     let store = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
     let queued = s.b.w.pending_events().len();
-    assert!(s.b.with(|f| load(f, store, Some(&template), Source::Save(&saved))));
+    assert!(s.b.with(|f| crate::game::store::load::load(&mut f.game, store, Some(&template), Source::Save(&saved))));
     (s, store, queued)
 }
 
@@ -213,7 +213,12 @@ fn a_store_without_a_template_is_not_made() {
     let mut s = scene(StoreTemplate::default());
     let module = s.b.w.module();
     let store = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
-    assert!(!s.b.with(|f| load(f, store, None, Source::Area(&StoreFields::default()))));
+    assert!(!s.b.with(|f| crate::game::store::load::load(
+        &mut f.game,
+        store,
+        None,
+        Source::Area(&StoreFields::default())
+    )));
 }
 
 /// When a new store is made, the store shall immediately stock its template's entries in order by the ordinary add, like
@@ -253,7 +258,12 @@ fn a_new_store_hears_each_entry_stocked() {
     let module = s.b.w.module();
     let store = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
     let queued = s.b.w.pending_events().len();
-    assert!(s.b.with(|f| load(f, store, Some(&template), Source::Area(&StoreFields::default()))));
+    assert!(s.b.with(|f| crate::game::store::load::load(
+        &mut f.game,
+        store,
+        Some(&template),
+        Source::Area(&StoreFields::default())
+    )));
     assert_eq!(s.b.w.pending_events().len(), queued + 2, "one INVENTORY_ADDED an entry");
 }
 
@@ -293,7 +303,7 @@ fn fields_read_over_a_store_replace_its_numbers_and_append_its_rows() {
         will_only_buy: vec![27],
         ..Default::default()
     };
-    assert!(s.b.with(|f| load(f, id, Some(&template), Source::Area(&area))));
+    assert!(s.b.with(|f| crate::game::store::load::load(&mut f.game, id, Some(&template), Source::Area(&area))));
     assert_eq!(
         marks(&s.b.w, id),
         (150, 60),

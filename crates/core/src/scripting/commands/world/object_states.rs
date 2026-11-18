@@ -374,7 +374,7 @@ impl Functions<'_> {
         }
         let stored = crate::world::creature::appearance::set_gender(v);
         x.state.insert("gender", stored);
-        crate::game::items::equipment::set_appearance(self, o, held != stored); // CALL 0x006C1400 at 0x0065A562
+        crate::game::items::equipment::set_appearance(&mut self.game, o, held != stored); // CALL 0x006C1400 at 0x0065A562
         set_gender(self.game.world, o); // CALL 0x006A68C0 at 0x0065A56E
         Ok(())
     }
@@ -394,7 +394,7 @@ impl Functions<'_> {
             return Ok(());
         }
         x.state.insert("race", v);
-        crate::game::items::equipment::set_appearance(self, o, false); // CALL 0x006C1400 at 0x0065A67E
+        crate::game::items::equipment::set_appearance(&mut self.game, o, false); // CALL 0x006C1400 at 0x0065A67E
         Ok(())
     }
 

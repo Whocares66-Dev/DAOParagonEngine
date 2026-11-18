@@ -3,6 +3,7 @@
 use crate::game_modes::chargen::Picks;
 use crate::game_modes::chargen::gui_char_gen_base::Select;
 use crate::game_modes::chargen::gui_char_gen_base::SelectKind;
+use crate::world::World;
 
 /// `GUI::GUIPaperdoll::HandleMessage_UpdatePortraitMessage` (0x007BC6C0): where the paperdoll has a creature (+0x5C, the
 /// test at 0x007BC6FF), its model's head morph is lent to the creature's portrait renderer (creature +0x7B0, its handle at
@@ -102,7 +103,7 @@ impl PortraitRecord {
 ///
 /// Left: the test of the hero's record (0x007FF4BA). `CCCreature::InitMembers` (0x006B4070) makes every creature its
 /// record (`PortraitProperties::PortraitProperties` 0x006A9F10), so the game cannot reach a hero with none.
-pub fn set_portrait_background(world: &mut crate::world::World, value: f32) -> bool {
+pub fn set_portrait_background(world: &mut World, value: f32) -> bool {
     let hero = world.hero();
     match world
         .get_mut(hero)
@@ -534,7 +535,7 @@ pub fn commit_head_morph(
     };
     // The row is a word in the appearance (+0x58), compared as one (`CMP CX,DX` after 0x006C1469).
     let changed = row as u16 != COMMIT_EMPTIED_APPEARANCE;
-    crate::game::items::equipment::set_appearance(f, hero, changed); // CALL 0x006C1400 at 0x008032AB
+    crate::game::items::equipment::set_appearance(&mut f.game, hero, changed); // CALL 0x006C1400 at 0x008032AB
     true
 }
 

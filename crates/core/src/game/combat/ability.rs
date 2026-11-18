@@ -633,7 +633,7 @@ const STAFF: i32 = 5;
 /// but 2 draws).
 pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32) -> Option<bool> {
     let int = |column: &str| data.m2da_int(TABLE_ABILITIES, column, ability, "").unwrap_or(0);
-    let (main, _, _) = items::hand_types(world, Some(data), caster);
+    let (main, _, _) = items::hand_types(world, data, caster);
     let mode = if main == STAFF {
         i32::from(int("AbilityType") == crate::game::abilities::held::SPELL)
     } else {

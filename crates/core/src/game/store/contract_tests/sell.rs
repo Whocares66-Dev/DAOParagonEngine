@@ -69,7 +69,11 @@ fn a_sale_takes_the_count_for_its_price() {
         let (store, hero) = (s.store, s.hero);
         let arrows = give(&mut s, "arrows", hero, held);
         s.b.w.get_mut(arrows).unwrap().item.as_mut().unwrap().props.infinite = infinite;
-        assert_eq!(s.b.with(|f| sell(f, store, hero, arrows, count)), Ok(price), "{case}");
+        assert_eq!(
+            s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, count)),
+            Ok(price),
+            "{case}"
+        );
         assert_eq!((s.purse(), s.gold()), (PURSE + price, -1), "{case}");
         assert_eq!(s.held(store), [("arrows".to_owned(), sold)], "{case}");
         match left {
@@ -84,7 +88,10 @@ fn a_sale_takes_the_count_for_its_price() {
     let mut s = paying_store(500);
     let (store, hero) = (s.store, s.hero);
     let arrows = give(&mut s, "arrows", hero, 2);
-    assert_eq!(s.b.with(|f| sell(f, store, hero, arrows, 2)), Ok(2 * ARROW));
+    assert_eq!(
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 2)),
+        Ok(2 * ARROW)
+    );
     assert_eq!(
         (s.gold(), s.purse()),
         (500 - 2 * ARROW, PURSE + 2 * ARROW),
@@ -97,7 +104,8 @@ fn a_sale_takes_the_count_for_its_price() {
     }
     let sword = give(&mut s, "sword", hero, 1);
     assert!(
-        s.b.with(|f| sell(f, store, hero, sword, 1)).is_ok(),
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, sword, 1))
+            .is_ok(),
         "a stock of a full pack's count still takes one"
     );
     assert_eq!(s.held(store).len(), FULL + 1);
@@ -115,7 +123,8 @@ fn a_sold_item_is_marked_sold_unless_it_was_bought_in_this_visit() {
             let arrows = give(&mut s, "arrows", hero, 10);
             set_mark(&mut s.b.w, arrows, was);
             assert!(
-                s.b.with(|f| sell(f, store, hero, arrows, count)).is_ok(),
+                s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, count))
+                    .is_ok(),
                 "{lot}, {was:?}"
             );
             assert_eq!(mark(&s, s.b.w.backpack(store)[0]), now, "{lot}, {was:?}");
@@ -130,10 +139,13 @@ fn an_item_bought_and_sold_back_merges_into_the_stock() {
     let mut s = scene(stock_of(&[("arrows", 20, false)], |_| {}));
     let (store, hero) = (s.store, s.hero);
     let arrows = s.b.w.backpack(store)[0];
-    assert!(s.b.with(|f| buy(f, store, hero, arrows, 8)).is_ok());
+    assert!(
+        s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, arrows, 8))
+            .is_ok()
+    );
     let bought = s.b.w.backpack(hero)[0];
     assert_eq!(
-        s.b.with(|f| sell(f, store, hero, bought, 3)),
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, bought, 3)),
         Ok(3 * ARROW_CHARGED),
         "paid at MarkUp"
     );
@@ -151,10 +163,16 @@ fn a_sale_pays_the_messages_creature() {
     let other = s.b.w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
     s.b.w.set_money(other, 0);
     let arrows = give(&mut s, "arrows", other, 2);
-    assert_eq!(s.b.with(|f| sell(f, store, hero, arrows, 2)), Ok(2 * ARROW));
+    assert_eq!(
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 2)),
+        Ok(2 * ARROW)
+    );
     assert_eq!((s.purse(), s.b.w.money(other)), (PURSE + 2 * ARROW, 0), "one sale");
     let made = swords(&mut s, other, &[7.0, 7.0]);
-    assert!(s.b.with(|f| sell(f, store, hero, made[0], 2)).is_ok());
+    assert!(
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, made[0], 2))
+            .is_ok()
+    );
     assert_eq!(
         (s.purse(), s.b.w.money(other)),
         (PURSE + 2 * ARROW + 2 * SWORD_COST, 0),
@@ -207,7 +225,7 @@ fn a_sale_the_store_will_not_buy_changes_nothing() {
         let (store, hero) = (s.store, s.hero);
         let item = give(&mut s, resref, hero, n);
         assert_eq!(
-            s.b.with(|f| sell(f, store, hero, item, count)),
+            s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, item, count)),
             Err(Refused::WillNotBuy),
             "{case}"
         );
@@ -233,13 +251,18 @@ fn a_sell_message_without_its_creature_or_its_item_changes_nothing() {
     let row = |case, seller, item| Row { case, seller, item };
     let cases = [row("no creature", 0x7fff_0001, arrows), row("no item", hero, 987_654)];
     for Row { case, seller, item } in cases {
-        assert!(s.b.with(|f| sell(f, store, seller, item, 1)).is_err(), "{case}");
+        assert!(
+            s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, seller, item, 1))
+                .is_err(),
+            "{case}"
+        );
         assert_eq!((s.purse(), s.gold()), (PURSE, 500), "{case}");
         assert_eq!(s.held(hero), [("arrows".to_owned(), 3)], "{case}");
         assert!(s.held(store).is_empty(), "{case}");
     }
     assert!(
-        s.b.with(|f| sell(f, store, hero, arrows, 1)).is_ok(),
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 1))
+            .is_ok(),
         "the same message with both"
     );
 }
@@ -284,7 +307,11 @@ fn a_count_of_unstackable_items_is_sold_one_at_a_time_from_the_packs_start() {
         let list = s.b.w.backpack(hero).to_vec();
         let group = groups[named];
         let named = made[named];
-        assert!(s.b.with(|f| sell(f, store, hero, named, count)).is_ok(), "{case}");
+        assert!(
+            s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, named, count))
+                .is_ok(),
+            "{case}"
+        );
         let want: Vec<u32> = if count == 1 {
             vec![named]
         } else {
@@ -303,7 +330,8 @@ fn a_count_of_unstackable_items_is_sold_one_at_a_time_from_the_packs_start() {
     let (store, hero) = (s.store, s.hero);
     let arrows = give(&mut s, "arrows", hero, 10);
     assert!(
-        s.b.with(|f| sell(f, store, hero, arrows, 4)).is_ok(),
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, 4))
+            .is_ok(),
         "a stacking item: one sale of a part"
     );
     assert_eq!(
@@ -321,7 +349,10 @@ fn a_refusal_ends_a_sell_messages_walk() {
     let (store, hero) = (s.store, s.hero);
     let made = swords(&mut s, hero, &[7.0, 7.0, 7.0]);
     let list = s.b.w.backpack(hero).to_vec();
-    assert_eq!(s.b.with(|f| sell(f, store, hero, made[0], 3)), Err(Refused::WillNotBuy));
+    assert_eq!(
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, made[0], 3)),
+        Err(Refused::WillNotBuy)
+    );
     assert_eq!(s.b.w.backpack(store), [list[0]]);
     assert_eq!(s.b.w.backpack(hero), &list[1..]);
     assert_eq!((s.gold(), s.purse()), (10 - SWORD_COST, PURSE + SWORD_COST));

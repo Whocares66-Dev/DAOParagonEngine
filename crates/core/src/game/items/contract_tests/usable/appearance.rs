@@ -252,7 +252,7 @@ fn a_changed_rebuild_applies_the_items_effects_again_except_while_loading() {
         });
         g.w.visuals.forget_shown();
         mode.enter(&mut g);
-        g.with(|f| build_model(f, c, true));
+        g.with(|f| crate::game::items::equipment::build_model(&mut f.game, c, true));
         let shown: Vec<u32> = g.w.visuals.shown().iter().map(|shown| shown.0).collect();
         assert_eq!(shown, if made { vec![sword] } else { vec![] }, "{case}");
     }

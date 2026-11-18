@@ -109,12 +109,12 @@ impl Data for NoTrigger {
 /// An item of `resref` with the stack given put in the party's backpack.
 fn give<T: Data>(b: &mut Bench<T>, resref: &str, stack: i32) -> u32 {
     b.with(|f| {
-        let item = f.make_item(resref).unwrap();
+        let item = crate::game::items::inventory::make_item(&mut f.game, resref).unwrap();
         crate::game::items::inventory::item_mut(f.game.world, item)
             .unwrap()
             .stack = stack;
         let party = f.game.world.party();
-        f.put_in(party, item);
+        crate::game::items::inventory::put_in(&mut f.game, party, item);
         item
     })
 }
@@ -137,12 +137,15 @@ fn stock<T: Data>(b: &mut Bench<T>) {
 
 /// The counts of the fixture's four tags in the backpack: elfroot, flask, trigger, poultice.
 fn counts<T: Data>(b: &mut Bench<T>) -> [i32; 4] {
-    b.with(|f| ["elfroot", "flask", "trigger", "poultice"].map(|t| f.backpack_count(t)))
+    b.with(|f| {
+        ["elfroot", "flask", "trigger", "poultice"]
+            .map(|t| crate::game::crafting::backpack_count(f.game.world, f.game.tables(), t))
+    })
 }
 
 /// The screen's Create for `recipe` and `character`: whether anything was made.
 fn craft<T: Data>(b: &mut Bench<T>, recipe: i32, character: u32) -> bool {
-    b.with(|f| craft_item(f, recipe, character))
+    b.with(|f| crate::game::crafting::craft_item(&mut f.game, recipe, character))
 }
 
 /// The module's script in the Create tests.
@@ -248,7 +251,14 @@ fn a_craft_takes_each_ingredients_count_from_the_first_items_of_its_tag() {
         give(&mut b, "elfroot", 1);
         let made: Vec<u32> = pack.iter().map(|(r, n)| give(&mut b, r, *n)).collect();
         let tables: &dyn Data = if no_trigger { &NoTrigger } else { &Tables };
-        assert!(b.with_tables(Some(tables), |f| craft_item(f, 1, hero)), "{case}");
+        assert!(
+            b.with_tables(Some(tables), |f| crate::game::crafting::craft_item(
+                &mut f.game,
+                1,
+                hero
+            )),
+            "{case}"
+        );
         assert_eq!(counts(&mut b), after, "{case}");
         if pack == ONE_THEN_FIVE {
             assert!(b.w.get(made[0]).is_none(), "{case}: the first stack is taken whole");
@@ -358,7 +368,12 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
         b.w.get_mut(i).unwrap().item = Some(data);
         b.w.get_mut(party).unwrap().inventory.push(i);
     }
-    let counted = b.with_tables(None, |f| (f.backpack_count("elfroot"), f.backpack_count("ELFROOT")));
+    let counted = b.with_tables(None, |f| {
+        (
+            crate::game::crafting::backpack_count(f.game.world, f.game.tables(), "elfroot"),
+            crate::game::crafting::backpack_count(f.game.world, f.game.tables(), "ELFROOT"),
+        )
+    });
     assert_eq!(counted, (2, 0));
 }
 
@@ -412,7 +427,7 @@ fn the_create_message_delivers_craft_item_to_the_module() {
             .unwrap()
             .ingredients
             .iter()
-            .map(|(tag, _)| b.with(|f| f.backpack_count(tag)))
+            .map(|(tag, _)| b.with(|f| crate::game::crafting::backpack_count(f.game.world, f.game.tables(), tag)))
             .collect();
         let want = if made || !stocked { vec![0, 0, 0] } else { vec![1, 2, 1] };
         assert_eq!(
@@ -446,8 +461,8 @@ fn a_recipe_item_is_learnt_once_and_leaves_no_item() {
     let party = b.w.party();
     let queued = b.w.pending_events().len();
     let held = b.w.backpack(party).len();
-    b.with(|f| f.create_items("recipe", party, 1, "", true));
-    b.with(|f| f.create_items("recipe", party, 1, "", true));
+    b.with(|f| crate::game::items::inventory::create_items(&mut f.game, "recipe", party, 1, "", true));
+    b.with(|f| crate::game::items::inventory::create_items(&mut f.game, "recipe", party, 1, "", true));
     assert_eq!(b.w.party_recipes(), [1]);
     assert_eq!(b.w.backpack(party).len(), held);
     assert_eq!(b.w.pending_events().len(), queued);

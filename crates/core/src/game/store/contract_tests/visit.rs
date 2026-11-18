@@ -15,7 +15,7 @@ fn party_scene(stock: &[(&str, i32, bool)]) -> (Scene, u32) {
 /// The screen closed over the store it shows.
 fn close_bound(s: &mut Scene) {
     s.b.w.interface.store = Some(s.store);
-    s.b.with(close);
+    s.b.with(|f| close(&mut f.game));
 }
 
 /// When a script opens a store, the store shall immediately be the one the interface shows. [OPENSTORE 0x0065A8B0,
@@ -64,13 +64,25 @@ fn a_trade_undone_in_the_same_visit_returns_the_purse() {
         let (store, hero) = (s.store, s.hero);
         let item = if buy_first {
             let shelf = s.b.w.backpack(store)[0];
-            let price = s.b.with(|f| buy(f, store, hero, shelf, n)).unwrap();
-            assert_eq!(s.b.with(|f| sell(f, store, hero, shelf, n)), Ok(price), "{case}");
+            let price =
+                s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, shelf, n))
+                    .unwrap();
+            assert_eq!(
+                s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, shelf, n)),
+                Ok(price),
+                "{case}"
+            );
             shelf
         } else {
             let own = give(&mut s, resref, hero, n);
-            let price = s.b.with(|f| sell(f, store, hero, own, n)).unwrap();
-            assert_eq!(s.b.with(|f| buy(f, store, hero, own, n)), Ok(price), "{case}");
+            let price =
+                s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, own, n))
+                    .unwrap();
+            assert_eq!(
+                s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, own, n)),
+                Ok(price),
+                "{case}"
+            );
             own
         };
         assert_eq!((s.purse(), s.gold(), mark(&s, item)), (PURSE, 500, Unmarked), "{case}");
@@ -85,9 +97,15 @@ fn a_marked_item_is_an_entry_apart_from_its_like() {
     let (store, hero) = (s.store, s.hero);
     let shelf = s.b.w.backpack(store)[0];
     let own = give(&mut s, "arrows", hero, 5);
-    assert!(s.b.with(|f| sell(f, store, hero, own, 5)).is_ok());
+    assert!(
+        s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, own, 5))
+            .is_ok()
+    );
     assert_eq!(s.b.w.backpack(store), [shelf, own], "sold arrows beside the store's");
-    assert!(s.b.with(|f| buy(f, store, hero, shelf, 4)).is_ok());
+    assert!(
+        s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, shelf, 4))
+            .is_ok()
+    );
     give(&mut s, "arrows", hero, 1);
     assert_eq!(s.b.w.backpack(hero).len(), 2, "the hero's own arrows beside the bought");
 }
@@ -268,7 +286,7 @@ fn closing_the_screen_lets_the_store_go() {
     let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
     let sword = s.world_first(s.store);
     set_mark(&mut s.b.w, sword, Sold);
-    s.b.with(close);
+    s.b.with(|f| close(&mut f.game));
     assert_eq!(
         (s.b.w.interface.store, mark(&s, sword)),
         (None, Sold),

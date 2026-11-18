@@ -263,7 +263,7 @@ impl Host for Hook {
                         &self.install,
                         &mut lent.cache,
                         Some(&self.talks),
-                        |f| f.creature_can_use_item(args),
+                        |f| paragon_core::game::items::can_use::creature_can_use_item(&mut f.game, args),
                     )
                 })??;
                 Some(ExternalValue::Number(f64::from(u8::from(can))).into())
@@ -589,7 +589,7 @@ impl Host for Hook {
                 tree.item(paragon_core::gui::system::gui_external_id(*id))
                     .map_or(ExternalValue::Undefined, |item| {
                         ExternalValue::Bool(paragon_core::game::items::can_use::ignores_requirements(
-                            Some(&data),
+                            &data,
                             &item.properties,
                         ))
                     })

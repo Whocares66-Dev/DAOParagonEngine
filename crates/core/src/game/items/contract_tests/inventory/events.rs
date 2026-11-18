@@ -21,9 +21,12 @@ fn a_placeable_is_told_of_an_item_arriving_and_leaving() {
     let mut g = Bench::new();
     let chest = g.chest();
     let sword = g.loose("sword");
-    g.with(|f| f.add_item(sword, chest));
+    g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, chest));
     assert_eq!(raised(&g, ADDED), [(chest, chest, sword, 0)]);
-    assert_eq!(g.with(|f| f.take_item(sword)), chest);
+    assert_eq!(
+        g.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword)),
+        chest
+    );
     assert_eq!(raised(&g, REMOVED), [(chest, chest, sword, 0)]);
     assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
 }
@@ -59,14 +62,14 @@ fn an_owner_is_not_told_when_the_flags_the_item_or_the_owner_say_so() {
         let chest = g.chest();
         let arriving = g.loose("sword");
         set(&mut g, chest, arriving);
-        g.with(|f| f.add_item(arriving, chest));
+        g.with(|f| crate::game::items::inventory::add_item(&mut f.game, arriving, chest));
         assert!(held(&g, chest).contains(&arriving), "{case}");
         assert!(raised(&g, ADDED).is_empty(), "{case}");
         let mut g = Bench::new();
         let chest = g.chest();
         let leaving = g.create("sword", chest, 1);
         set(&mut g, chest, leaving);
-        g.with(|f| f.take_item(leaving));
+        g.with(|f| crate::game::items::inventory::take_item(&mut f.game, leaving));
         assert!(!held(&g, chest).contains(&leaving), "{case}");
         assert!(raised(&g, REMOVED).is_empty(), "{case}");
     }
@@ -75,7 +78,7 @@ fn an_owner_is_not_told_when_the_flags_the_item_or_the_owner_say_so() {
     g.w.set_event_enabled(chest, ADDED, false);
     g.w.set_event_enabled(chest, ADDED, true);
     let sword = g.loose("sword");
-    g.with(|f| f.add_item(sword, chest));
+    g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, chest));
     assert_eq!(raised(&g, ADDED).len(), 1, "an event switched back on is raised again");
 }
 
@@ -88,13 +91,21 @@ fn an_owner_hears_at_once_under_the_flag_0x400() {
     let chest = g.chest();
     g.w.get_mut(chest).unwrap().script = "rec".into();
     let robe = g.loose("robe");
-    g.with(|f| f.with_flags(DELIVER_NOW, |f| f.add_item(robe, chest)));
+    g.with(|f| {
+        crate::game::items::inventory::with_flags(&mut f.game, DELIVER_NOW, |f| {
+            crate::game::items::inventory::add_item(f, robe, chest)
+        })
+    });
     let at_once = g.heard();
     assert_eq!(
         at_once.iter().map(|h| (h.event, h.int0, h.object)).collect::<Vec<_>>(),
         [(ADDED, 1, robe)]
     );
-    g.with(|f| f.with_flags(DELIVER_NOW, |f| f.take_item(robe)));
+    g.with(|f| {
+        crate::game::items::inventory::with_flags(&mut f.game, DELIVER_NOW, |f| {
+            crate::game::items::inventory::take_item(f, robe)
+        })
+    });
     let at_once = g.heard();
     assert_eq!(
         at_once.iter().map(|h| (h.event, h.int0, h.object)).collect::<Vec<_>>(),
@@ -111,7 +122,7 @@ fn a_queued_inventory_event_waits_while_the_world_is_held() {
     let chest = g.chest();
     g.w.get_mut(chest).unwrap().script = "rec".into();
     let sword = g.loose("sword");
-    g.with(|f| f.add_item(sword, chest));
+    g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, chest));
     assert!(g.printed().is_empty(), "no script runs in the call");
     g.w.set_held(true);
     let held_log = crate::scripting::events::dispatch(&mut g.w, &mut g.scripts, None).log;
@@ -131,8 +142,8 @@ fn the_partys_inventory_events_go_to_the_controlled_creature() {
     let mut g = Bench::new();
     let (party, hero) = (g.w.party(), controlled(&g));
     let sword = g.loose("sword");
-    g.with(|f| f.add_item(sword, party));
-    g.with(|f| f.take_item(sword));
+    g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, party));
+    g.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
     assert_eq!(raised(&g, ADDED), [(hero, hero, sword, 0)]);
     assert_eq!(raised(&g, REMOVED), [(hero, hero, sword, 0)]);
 }
@@ -144,7 +155,7 @@ fn a_creature_outside_the_party_is_told_nothing() {
     let mut g = Bench::new();
     let stranger = g.stranger();
     let sword = g.create("sword", stranger, 1);
-    g.with(|f| f.take_item(sword));
+    g.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
     assert!(raised(&g, ADDED).is_empty() && raised(&g, REMOVED).is_empty());
 }
 
@@ -281,12 +292,12 @@ fn an_item_leaving_the_party_takes_its_ability_from_the_pool() {
     let potion = with_ability(&mut g, ABILITY);
     assert!(moved(&mut g, none, party, 0) && moved(&mut g, potion, party, 0));
     assert!(g.w.get(hero).unwrap().abilities.holds(ABILITY));
-    g.with(|f| f.take_item(none));
+    g.with(|f| crate::game::items::inventory::take_item(&mut f.game, none));
     assert!(
         g.w.get(hero).unwrap().abilities.holds(ABILITY),
         "an item with none takes nothing"
     );
-    g.with(|f| f.take_item(potion));
+    g.with(|f| crate::game::items::inventory::take_item(&mut f.game, potion));
     assert!(!g.w.get(hero).unwrap().abilities.holds(ABILITY));
 }
 
@@ -335,9 +346,17 @@ fn an_event_delivered_at_once_runs_before_the_ability_changes() {
         g.w.get_mut(hero).unwrap().script = "has_ability".into();
         g.scripts.add("has_ability", has_ability_ops());
         if in_pack {
-            g.with_tables(None, |f| f.with_flags(DELIVER_NOW, |f| f.take_item(potion)));
+            g.with_tables(None, |f| {
+                crate::game::items::inventory::with_flags(&mut f.game, DELIVER_NOW, |f| {
+                    crate::game::items::inventory::take_item(f, potion)
+                })
+            });
         } else {
-            assert!(g.with_tables(None, |f| f.with_flags(DELIVER_NOW, |f| f.move_into(potion, party))));
+            assert!(g.with_tables(None, |f| crate::game::items::inventory::with_flags(
+                &mut f.game,
+                DELIVER_NOW,
+                |f| crate::game::items::inventory::move_into(f, potion, party)
+            )));
         }
         let seen: Vec<String> = g
             .printed()
@@ -455,7 +474,7 @@ fn an_item_taken_from_a_placeable_is_forgotten_as_stored() {
         };
         g.w.party_state.stored_items.insert(item, stored);
     }
-    g.with(|f| f.take_item(first));
+    g.with(|f| crate::game::items::inventory::take_item(&mut f.game, first));
     assert!(!g.w.party_state.stored_items.contains_key(&first));
     assert!(g.w.party_state.stored_items.contains_key(&second));
 }
@@ -483,8 +502,8 @@ fn a_placeable_emptied_by_a_removal_loses_its_innate_type_2_effects() {
         let listed = &g.w.get(chest).unwrap().effects;
         listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect()
     };
-    g.with(|f| f.take_item(first));
+    g.with(|f| crate::game::items::inventory::take_item(&mut f.game, first));
     assert_eq!(ids(&g), [1, 2], "still holding an item: nothing done");
-    g.with(|f| f.take_item(second));
+    g.with(|f| crate::game::items::inventory::take_item(&mut f.game, second));
     assert_eq!(ids(&g), [2], "emptied: the innate type-2 effect removed");
 }

@@ -36,118 +36,118 @@
 //! An item in a backpack or in the other weapon set has no wearer, so a rune put in it changes no effects.
 
 use super::{BITM_BASE, MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD};
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::World;
+use crate::world::game::Data;
 
 /// The item variable the slot count asks first (the well-known id 13, above).
 pub const RUNE_ENABLED: &str = "ITEM_RUNE_ENABLED";
 
-impl Functions<'_> {
-    /// How many rune slots an item has now (0x00753D90).
-    pub(crate) fn rune_slot_count(&self, item: u32) -> usize {
-        let Some(o) = self.game.world.get(item) else { return 0 };
-        let Some(i) = o.item.as_ref() else { return 0 };
-        if o.locals.ints.get(RUNE_ENABLED).copied().unwrap_or(0) == 0 {
-            return 0;
-        }
-        let Some(data) = self.game.tables else { return 0 };
-        let base = data.m2da_int(BITM_BASE, "RuneCount", i.base_item, "").unwrap_or(0);
-        let material = data.m2da_int(MATERIAL_TYPES, "Material", i.material, "").unwrap_or(0);
-        let rules = data.m2da_int(MATERIAL_RULES, "RuneCount", material, "").unwrap_or(0);
-        usize::try_from((base + rules).clamp(0, 5)).unwrap_or(0)
+/// How many rune slots an item has now (0x00753D90).
+pub(crate) fn rune_slot_count(world: &World, tables: &dyn Data, item: u32) -> usize {
+    let Some(o) = world.get(item) else { return 0 };
+    let Some(i) = o.item.as_ref() else { return 0 };
+    if o.locals.ints.get(RUNE_ENABLED).copied().unwrap_or(0) == 0 {
+        return 0;
     }
+    let data = tables;
+    let base = data.m2da_int(BITM_BASE, "RuneCount", i.base_item, "").unwrap_or(0);
+    let material = data.m2da_int(MATERIAL_TYPES, "Material", i.material, "").unwrap_or(0);
+    let rules = data.m2da_int(MATERIAL_RULES, "RuneCount", material, "").unwrap_or(0);
+    usize::try_from((base + rules).clamp(0, 5)).unwrap_or(0)
+}
 
-    /// The rune slots sized to the count, as the material's setter does (0x00756540): the runes past it destroyed.
-    pub(crate) fn fit_runes(&mut self, item: u32) {
-        let n = self.rune_slot_count(item);
-        let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) else {
-            return;
-        };
-        if i.runes.len() == n {
-            return;
-        }
-        let gone: Vec<u32> = i
-            .runes
-            .iter()
-            .skip(n)
-            .copied()
-            .filter(|r| *r != OBJECT_INVALID)
-            .collect();
-        i.runes.resize(n, OBJECT_INVALID);
-        for r in gone {
-            self.game.world.destroy(r);
-        }
+/// The rune slots sized to the count, as the material's setter does (0x00756540): the runes past it destroyed.
+pub(crate) fn fit_runes(game: &mut Game<'_>, item: u32) {
+    let n = rune_slot_count(game.world, game.tables(), item);
+    let Some(i) = crate::game::items::inventory::item_mut(game.world, item) else {
+        return;
+    };
+    if i.runes.len() == n {
+        return;
     }
-
-    /// A save's runes (`ItemSubitemsResRefs`, 0x00758340): the slots grown to the list's length, each named rune made
-    /// from its template into its slot.
-    pub(crate) fn restore_runes(&mut self, item: u32, resrefs: &[String]) {
-        if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item)
-            && i.runes.len() < resrefs.len()
-        {
-            i.runes.resize(resrefs.len(), OBJECT_INVALID);
-        }
-        for (slot, resref) in resrefs.iter().enumerate() {
-            if resref.is_empty() {
-                continue;
-            }
-            if let Some(rune) = self.make_item(resref)
-                && let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item)
-            {
-                i.runes[slot] = rune;
-            }
-        }
-    }
-
-    /// A rune's change on an item: the wearer's effects of it off, the slot set, the properties on again.
-    fn set_rune(&mut self, item: u32, slot: usize, rune: u32) {
-        let wearer = crate::game::items::item_props::wearer(self.game.world, item);
-        if let Some(w) = wearer {
-            self.unapply_item_properties(w, item);
-        }
-        if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
-            i.runes[slot] = rune;
-        }
-        if let Some(w) = wearer {
-            self.apply_item_properties(w, item);
-        }
-        // The value counted again, the runes' with it (0x00755430 at 0x00759BF3 and 0x00759DCE).
-        self.recalculate_cost(item);
+    let gone: Vec<u32> = i
+        .runes
+        .iter()
+        .skip(n)
+        .copied()
+        .filter(|r| *r != OBJECT_INVALID)
+        .collect();
+    i.runes.resize(n, OBJECT_INVALID);
+    for r in gone {
+        game.world.destroy(r);
     }
 }
 
+/// A save's runes (`ItemSubitemsResRefs`, 0x00758340): the slots grown to the list's length, each named rune made
+/// from its template into its slot.
+pub(crate) fn restore_runes(game: &mut Game<'_>, item: u32, resrefs: &[String]) {
+    if let Some(i) = crate::game::items::inventory::item_mut(game.world, item)
+        && i.runes.len() < resrefs.len()
+    {
+        i.runes.resize(resrefs.len(), OBJECT_INVALID);
+    }
+    for (slot, resref) in resrefs.iter().enumerate() {
+        if resref.is_empty() {
+            continue;
+        }
+        if let Some(rune) = crate::game::items::inventory::make_item(game, resref)
+            && let Some(i) = crate::game::items::inventory::item_mut(game.world, item)
+        {
+            i.runes[slot] = rune;
+        }
+    }
+}
+
+/// A rune's change on an item: the wearer's effects of it off, the slot set, the properties on again.
+fn set_rune(game: &mut Game<'_>, item: u32, slot: usize, rune: u32) {
+    let wearer = crate::game::items::item_props::wearer(game.world, item);
+    if let Some(w) = wearer {
+        crate::game::items::item_props::unapply_item_properties(game, w, item);
+    }
+    if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+        i.runes[slot] = rune;
+    }
+    if let Some(w) = wearer {
+        crate::game::items::item_props::apply_item_properties(game, w, item);
+    }
+    // The value counted again, the runes' with it (0x00755430 at 0x00759BF3 and 0x00759DCE).
+    crate::game::items::worth::recalculate_cost(game.world, game.tables(), item);
+}
+
 /// `<item>.AttachRuneToItem <rune> <slot>` (0x00759B00): the rune out of the backpack into an empty slot. Whether it was.
-pub fn attach_rune(f: &mut Functions<'_>, item: u32, rune: u32, slot: usize) -> bool {
-    let empty = crate::game::items::inventory::item(f.game.world, item)
+pub fn attach_rune(game: &mut Game<'_>, item: u32, rune: u32, slot: usize) -> bool {
+    let empty = crate::game::items::inventory::item(game.world, item)
         .and_then(|i| i.runes.get(slot))
         .is_some_and(|r| *r == OBJECT_INVALID);
     // The exe has no `rune != item` test (0x00759B00..0x00759BC0): a rune that is the item itself goes through the same
     // removal. The slot is empty (0x00759B72 `CMP [..], -1`) and the rune an item (`GetItemById` non-null, else
     // `ForScript_RemoveItem` 0x00762100 leaves its result byte 0).
-    if !empty || crate::game::items::inventory::item(f.game.world, rune).is_none() {
+    if !empty || crate::game::items::inventory::item(game.world, rune).is_none() {
         return false;
     }
     // ForScript_RemoveItem(rune, -1): out of its holder, the holder told. The attach goes on only where its result byte is 1
     // (0x00759BC0): a rune with no location (+0x4E8 null, 0x00762100 sets the byte) or whose holder lets it go
     // (`CanRemoveChecked` 0x007611E0: flag 0x100, else slot 14, which lets everything through that is read).
-    f.take_item(rune);
-    f.set_rune(item, slot, rune);
+    crate::game::items::inventory::take_item(game, rune);
+    set_rune(game, item, slot, rune);
     true
 }
 
 /// `<item>.DetachRuneFromItem <slot>` (0x00759C60): a slot's rune back into the party's inventory. Whether it was.
-pub fn detach_rune(f: &mut Functions<'_>, item: u32, slot: usize) -> bool {
-    let Some(rune) = crate::game::items::inventory::item(f.game.world, item)
+pub fn detach_rune(game: &mut Game<'_>, item: u32, slot: usize) -> bool {
+    let Some(rune) = crate::game::items::inventory::item(game.world, item)
         .and_then(|i| i.runes.get(slot))
         .copied()
     else {
         return false;
     };
-    let party = f.game.world.party();
+    let party = game.world.party();
     // The slot's id must resolve to an item (`GetItemById` 0x00759D17, null for any other object, 0x00759D1E `JZ`).
     if rune == OBJECT_INVALID
-        || crate::game::items::inventory::item(f.game.world, rune).is_none()
-        || f.game.world.get(party).is_none()
+        || crate::game::items::inventory::item(game.world, rune).is_none()
+        || game.world.get(party).is_none()
     {
         return false;
     }
@@ -157,9 +157,11 @@ pub fn detach_rune(f: &mut Functions<'_>, item: u32, slot: usize) -> bool {
     // on 0x2 alone (0x006313AA: ItemPossessor::OnItemAdded 0x00763390 -> 0x00763100, which returns at 0x00763123; 0x00631415), so they are raised, queued
     // (no 0x400). That 0x00762010 reaches `Inventory::Add` and the Backpack's OnItemAdded is [I] (not followed).
     // The slot is cleared, the effects and the cost made again, only where the add's result byte is 1 (0x00759D9A).
-    if !f.with_flags(NO_CAN_ADD | NO_ALERT, |f| f.add_item(rune, party)) {
+    if !crate::game::items::inventory::with_flags(game, NO_CAN_ADD | NO_ALERT, |game| {
+        crate::game::items::inventory::add_item(game, rune, party)
+    }) {
         return false;
     }
-    f.set_rune(item, slot, OBJECT_INVALID);
+    set_rune(game, item, slot, OBJECT_INVALID);
     true
 }

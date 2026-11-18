@@ -246,7 +246,7 @@ fn a_model_built_for_a_new_appearance_or_loaded_drops_every_claim_and_body() {
         assert_eq!(bodies_on(world, target, 0, 20), [body]);
     };
     held(&mut world);
-    crate::game::items::equipment::build_model(&mut with_book(&mut world), target, false);
+    crate::game::items::equipment::build_model(&mut with_book(&mut world).game, target, false);
     assert_eq!(
         holders(&world, target, 0),
         [attacker],
@@ -254,7 +254,7 @@ fn a_model_built_for_a_new_appearance_or_loaded_drops_every_claim_and_body() {
     );
     assert_eq!(bodies_on(&world, target, 0, 20), [body], "and the body");
     world.get_mut(target).unwrap().appearance = WIDE;
-    crate::game::items::equipment::build_model(&mut with_book(&mut world), target, true);
+    crate::game::items::equipment::build_model(&mut with_book(&mut world).game, target, true);
     assert!(
         holders(&world, target, 0).is_empty(),
         "a new appearance's rings hold no claim"
@@ -266,7 +266,7 @@ fn a_model_built_for_a_new_appearance_or_loaded_drops_every_claim_and_body() {
         "the new appearance's ring: {wide}"
     );
     world.get_mut(target).unwrap().appearance = ALWAYS;
-    crate::game::items::equipment::build_model(&mut with_book(&mut world), target, true);
+    crate::game::items::equipment::build_model(&mut with_book(&mut world).game, target, true);
     held(&mut world);
     crate::world::creature::model_loaded::on_model_loaded(
         &mut with_book(&mut world).game,

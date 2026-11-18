@@ -2,7 +2,6 @@
 
 use crate::game::Game;
 use crate::math::Vec3;
-use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::doors;
 
@@ -143,7 +142,7 @@ pub fn ranged_sight_offset(game: &mut Game<'_>, creature: u32) -> f32 {
         .world
         .get(creature)
         .is_some_and(|o| o.creature.combat.weapons_drawn());
-    match through_functions(game, |f| f.main_hand_type(creature)) {
+    match crate::game::items::equipment::main_hand_type(game.world, game.tables(), creature) {
         // 0x007C3680: Type 6.
         Some(6) if drawn => 0.35,
         // 0x007C3680: Type 5.

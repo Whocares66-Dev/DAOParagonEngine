@@ -273,7 +273,7 @@ pub fn gui_crafting_on_show(
 }
 
 /// `GUI::GUICrafting::HandleMessage_CountIngredientsMessage` (0x007262D0): each listed ingredient's Have is the party
-/// backpack's count of its tag ([`Functions::backpack_count`], the craft's own count); HaveAllIngredients follows from the counts
+/// backpack's count of its tag ([`backpack_count`](crate::game::crafting::backpack_count), the craft's own count); HaveAllIngredients follows from the counts
 /// ([`RecipeView::have_all`](RecipeView::have_all): the exe sets it 1 per recipe and
 /// clears it at an ingredient whose Need is above its Have).
 ///
@@ -283,7 +283,7 @@ pub fn gui_crafting_on_show(
 /// (0x00727B9E, 0x0072651D).
 pub fn handle_message_count_ingredients_message(f: &Functions<'_>, recipes: &mut [RecipeView]) {
     for i in recipes.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
-        i.have = f.backpack_count(&i.tag);
+        i.have = crate::game::crafting::backpack_count(f.game.world, f.game.tables(), &i.tag);
     }
 }
 

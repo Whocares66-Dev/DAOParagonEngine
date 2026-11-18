@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::game::crafting::BASE_ITEM_RECIPE;
-use crate::game::items::runes::{RUNE_ENABLED, attach_rune, detach_rune};
+use crate::game::items::runes::RUNE_ENABLED;
 use crate::scripting::commands::names::{
     ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, GET_ITEM_MATERIAL_PROGRESSION, GET_ITEM_MATERIAL_TYPE, REMOVE_ITEM_SUB_ITEM,
     SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE,
@@ -129,20 +129,20 @@ fn a_material_gives_the_item_its_rune_slots_and_destroys_the_runes_past_them() {
     let rune = b.item_of(RUNE_BASE);
     b.w.get_mut(sword).unwrap().locals.ints.insert(RUNE_ENABLED.into(), 1);
     assert!(b.data(sword).runes.is_empty());
-    b.with(|f| f.set_material(sword, LEATHER));
+    b.with(|f| crate::game::items::inventory::set_material(&mut f.game, sword, LEATHER));
     assert_eq!(b.data(sword).runes, [OBJECT_INVALID; TWO_SLOTS]);
     b.data(sword).runes[0] = rune;
-    b.with(|f| f.set_material(sword, LEATHER));
+    b.with(|f| crate::game::items::inventory::set_material(&mut f.game, sword, LEATHER));
     assert_eq!(
         b.data(sword).runes,
         [rune, OBJECT_INVALID],
         "an unchanged count keeps its runes"
     );
     assert!(b.w.get(rune).is_some());
-    b.with(|f| f.set_material(sword, 61));
+    b.with(|f| crate::game::items::inventory::set_material(&mut f.game, sword, 61));
     assert_eq!(b.data(sword).runes, [rune], "a material of one slot");
     b.data(sword).runes = vec![OBJECT_INVALID, rune];
-    b.with(|f| f.set_material(sword, 61));
+    b.with(|f| crate::game::items::inventory::set_material(&mut f.game, sword, 61));
     assert_eq!(b.data(sword).runes, [OBJECT_INVALID]);
     assert!(b.w.get(rune).is_none(), "the rune past the slots is destroyed");
 }
@@ -250,7 +250,7 @@ fn a_rune_is_refused_a_slot_it_cannot_take_and_stays_where_it_was() {
         let (hero, party) = (b.w.hero(), b.w.party());
         let (sword, rune) = sword_with_two_slots(&mut b);
         let other = b.item_of(RUNE_BASE);
-        b.with(|f| f.put_in(hero, rune));
+        b.with(|f| crate::game::items::inventory::put_in(&mut f.game, hero, rune));
         match kind {
             Sword::Empty => {}
             Sword::Filled => b.data(sword).runes[0] = other,
@@ -262,7 +262,10 @@ fn a_rune_is_refused_a_slot_it_cannot_take_and_stays_where_it_was() {
             Rune::Creature => hero,
             Rune::Absent => ABSENT_ID,
         };
-        assert!(!b.with(|f| attach_rune(f, sword, id, slot)), "{case}");
+        assert!(
+            !b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, id, slot)),
+            "{case}"
+        );
         assert_eq!(b.data(sword).runes, before, "{case}");
         assert!(b.w.backpack(party).contains(&rune), "{case}");
     }
@@ -307,9 +310,12 @@ fn a_rune_attached_to_an_empty_slot_is_held_by_the_item() {
         let (hero, party) = (b.w.hero(), b.w.party());
         let (sword, rune) = sword_with_two_slots(&mut b);
         if in_backpack {
-            b.with(|f| f.put_in(hero, rune));
+            b.with(|f| crate::game::items::inventory::put_in(&mut f.game, hero, rune));
         }
-        assert!(b.with(|f| attach_rune(f, sword, rune, slot)), "{case}");
+        assert!(
+            b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, rune, slot)),
+            "{case}"
+        );
         assert_eq!(b.data(sword).runes, slots(rune), "{case}");
         assert!(!b.w.backpack(party).contains(&rune), "{case}");
     }
@@ -324,8 +330,8 @@ fn an_item_is_not_refused_as_its_own_rune() {
     let sword = b.item_of(LONGSWORD);
     b.data(sword).material = LEATHER;
     b.w.get_mut(sword).unwrap().locals.ints.insert(RUNE_ENABLED.into(), 1);
-    b.with(|f| f.fit_runes(sword));
-    assert!(b.with(|f| attach_rune(f, sword, sword, 0)));
+    b.with(|f| crate::game::items::runes::fit_runes(&mut f.game, sword));
+    assert!(b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, sword, 0)));
     assert_eq!(b.data(sword).runes, [sword, OBJECT_INVALID]);
 }
 
@@ -350,22 +356,22 @@ fn a_runes_effects_belong_to_the_item_it_is_in() {
     let [robe, rune, unworn_robe, other_rune] = [(); 4].map(|()| b.create("wise_robe", c, 1));
     b.data(robe).runes = vec![OBJECT_INVALID];
     b.data(unworn_robe).runes = vec![OBJECT_INVALID];
-    assert!(b.with(|f| attach_rune(f, unworn_robe, other_rune, 0)));
+    assert!(b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, unworn_robe, other_rune, 0)));
     assert!(
         modify_creators(&b, c).is_empty(),
         "an unworn item changes no one's effects"
     );
     assert!(b.equip(c, robe, CHEST, ACTIVE));
     assert_eq!(modify_creators(&b, c), [robe], "the robe's own");
-    assert!(b.with(|f| attach_rune(f, robe, rune, 0)));
+    assert!(b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, robe, rune, 0)));
     assert_eq!(
         modify_creators(&b, c),
         [robe, robe],
         "the rune's effect is the robe's creation"
     );
-    assert!(b.with(|f| detach_rune(f, robe, 0)));
+    assert!(b.with(|f| crate::game::items::runes::detach_rune(&mut f.game, robe, 0)));
     assert_eq!(modify_creators(&b, c), [robe]);
-    assert!(b.with(|f| attach_rune(f, robe, rune, 0)));
+    assert!(b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, robe, rune, 0)));
     assert!(b.unequip(c, robe));
     assert!(modify_creators(&b, c).is_empty());
 }
@@ -390,7 +396,7 @@ enum Arrange {
 impl Arrange {
     fn apply(self, b: &mut Bench, sword: u32, rune: u32) {
         match self {
-            Arrange::Attached => _ = b.with(|f| attach_rune(f, sword, rune, 1)),
+            Arrange::Attached => _ = b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, rune, 1)),
             Arrange::NoSlots => b.data(sword).runes.clear(),
             Arrange::Empty => {}
             Arrange::Absent => b.data(sword).runes = vec![ABSENT_ID, OBJECT_INVALID],
@@ -399,7 +405,7 @@ impl Arrange {
                 b.data(sword).runes = vec![c, OBJECT_INVALID];
             }
             Arrange::PartyGone => {
-                b.with(|f| attach_rune(f, sword, rune, 0));
+                b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, rune, 0));
                 let party = b.w.party();
                 b.w.destroy(party);
             }
@@ -439,7 +445,10 @@ fn a_rune_is_not_detached_from_a_slot_that_holds_none_or_without_a_party() {
         let (sword, rune) = sword_with_two_slots(&mut b);
         arrange.apply(&mut b, sword, rune);
         let before = b.data(sword).runes.clone();
-        assert!(!b.with(|f| detach_rune(f, sword, slot)), "{case}");
+        assert!(
+            !b.with(|f| crate::game::items::runes::detach_rune(&mut f.game, sword, slot)),
+            "{case}"
+        );
         assert_eq!(b.data(sword).runes, before, "{case}");
     }
 }
@@ -452,7 +461,7 @@ fn a_rune_detached_goes_to_the_partys_backpack_quietly() {
     let mut b = bench();
     let (hero, party) = (b.w.hero(), b.w.party());
     let (sword, rune) = sword_with_two_slots(&mut b);
-    assert!(b.with(|f| attach_rune(f, sword, rune, SECOND_SLOT)));
+    assert!(b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, rune, SECOND_SLOT)));
     assert!(!b.w.backpack(party).contains(&rune));
     let added = |b: &Bench| {
         b.w.pending_events()
@@ -462,7 +471,7 @@ fn a_rune_detached_goes_to_the_partys_backpack_quietly() {
             .collect::<Vec<_>>()
     };
     let before = added(&b);
-    assert!(b.with(|f| detach_rune(f, sword, SECOND_SLOT)));
+    assert!(b.with(|f| crate::game::items::runes::detach_rune(&mut f.game, sword, SECOND_SLOT)));
     assert_eq!(b.data(sword).runes, [OBJECT_INVALID; TWO_SLOTS]);
     assert!(b.w.backpack(party).contains(&rune));
     assert!(
@@ -483,7 +492,7 @@ fn a_detach_the_partys_inventory_cannot_add_leaves_the_rune_in_its_slot() {
     b.data(rune).base_item = BASE_ITEM_RECIPE;
     b.data(rune).props.crafting_recipe = 11;
     b.data(sword).runes = vec![rune, OBJECT_INVALID];
-    assert!(!b.with(|f| detach_rune(f, sword, 0)));
+    assert!(!b.with(|f| crate::game::items::runes::detach_rune(&mut f.game, sword, 0)));
     assert_eq!(b.data(sword).runes, [rune, OBJECT_INVALID]);
     assert_eq!(b.w.inventory_flags, 0);
 }
@@ -495,7 +504,7 @@ fn the_sub_item_commands_send_the_item_the_rune_messages() {
     let mut b = bench();
     let (hero, party) = (b.w.hero(), b.w.party());
     let (sword, rune) = sword_with_two_slots(&mut b);
-    b.with(|f| f.put_in(hero, rune));
+    b.with(|f| crate::game::items::inventory::put_in(&mut f.game, hero, rune));
     b.call(hero, ADD_ITEM_SUB_ITEM, &[O(sword), O(rune), I(SECOND_SLOT as i32)]);
     assert_eq!(b.data(sword).runes, [OBJECT_INVALID, rune]);
     b.call(hero, REMOVE_ITEM_SUB_ITEM, &[O(sword), I(SECOND_SLOT as i32)]);
@@ -623,7 +632,7 @@ fn an_items_cost_is_its_base_cost_times_its_material_plus_its_properties() {
         }
         let item = stock.made(&mut b);
         b.data(item).material = COSTED;
-        b.with(|f| f.recalculate_cost(item));
+        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables(), item));
         assert_eq!(b.data(item).value, want, "{case}");
     }
 }
@@ -667,7 +676,7 @@ fn an_items_runes_add_their_own_cost_after_the_rest() {
         b.w.destroy(gone);
         let item = stock.made(&mut b);
         b.data(item).runes = vec![OBJECT_INVALID, worth, gone];
-        b.with(|f| f.recalculate_cost(item));
+        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables(), item));
         assert_eq!(b.data(item).value, want, "{case}");
     }
 }
@@ -724,7 +733,7 @@ fn an_items_cost_matches_the_games_own_figures() {
         let item = b.item_of(if ammunition { ARROWS_BASE } else { LONGSWORD });
         let d = b.data(item);
         (d.base_cost, d.material, d.props.properties, d.props.powers) = (base_cost, COSTED, vec![PRICED], vec![power]);
-        b.with(|f| f.recalculate_cost(item));
+        b.with(|f| crate::game::items::worth::recalculate_cost(f.game.world, f.game.tables(), item));
         assert_eq!(b.data(item).value, want, "{case}");
     }
 }
@@ -761,7 +770,7 @@ fn a_cost_is_counted_again_by_a_material_and_not_by_a_property_or_a_stack() {
     );
     let c = b.stranger();
     let item = b.loose("priced");
-    b.with(|f| f.put_in(c, item));
+    b.with(|f| crate::game::items::inventory::put_in(&mut f.game, c, item));
     let counted = 150 + 2 * PRICED_ONE_COST;
     assert_eq!(value(&mut b, c, item), [I(counted)]);
     b.call(c, ADD_ITEM_PROPERTY, &[O(item), I(ADDED), I(1)]);
@@ -786,10 +795,10 @@ fn a_cost_is_counted_again_by_a_rune_attached_or_detached() {
     let d = b.data(sword);
     (d.material, d.base_cost) = (LEATHER, SWORD_COST);
     b.data(rune).value = BIG_RUNE_WORTH;
-    b.with(|f| f.put_in(hero, rune));
+    b.with(|f| crate::game::items::inventory::put_in(&mut f.game, hero, rune));
     let cost = |b: &mut Bench| value(b, c, sword);
-    assert!(b.with(|f| attach_rune(f, sword, rune, 0)));
+    assert!(b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, rune, 0)));
     assert_eq!(cost(&mut b), [I(3 * SWORD_COST + BIG_RUNE_WORTH)]);
-    assert!(b.with(|f| detach_rune(f, sword, 0)));
+    assert!(b.with(|f| crate::game::items::runes::detach_rune(&mut f.game, sword, 0)));
     assert_eq!(cost(&mut b), [I(3 * SWORD_COST)]);
 }

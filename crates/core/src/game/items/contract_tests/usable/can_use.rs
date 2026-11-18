@@ -373,6 +373,10 @@ fn the_interfaces_can_use_question_names_the_creature_then_the_item() {
             Cell::Missing => NO_SUCH_OBJECT,
         };
         let args = format!("{} {}", id(first), id(second));
-        assert_eq!(g.with(|f| f.creature_can_use_item(&args)), answer, "{case}");
+        assert_eq!(
+            g.with(|f| crate::game::items::can_use::creature_can_use_item(&mut f.game, &args)),
+            answer,
+            "{case}"
+        );
     }
 }

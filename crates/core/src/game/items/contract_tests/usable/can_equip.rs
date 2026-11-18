@@ -68,7 +68,7 @@ fn pool_member(g: &mut Bench) -> u32 {
 
 /// What `CanEquipItemInSlot` answers for `item` in `slot` of `c`.
 fn reason(g: &mut Bench, c: u32, item: u32, slot: i32) -> u8 {
-    g.with(|f| f.can_equip_item_in_slot(c, item, slot))
+    g.with(|f| crate::game::items::equipment::can_equip_item_in_slot(&mut f.game, c, item, slot))
 }
 
 /// An item of the template, a slot, and the answer for a creature outside the pool.
@@ -414,7 +414,11 @@ fn an_equip_under_the_bypass_flag_does_not_ask_the_slot() {
         !g.equip_item(c, heavy, OFF_HAND, -1),
         "refused: the pool member lacks the ability"
     );
-    assert!(g.with(|f| f.with_flags(NO_WRAPPER_CHECK, |f| f.equip(c, heavy, OFF_HAND, -1))));
+    assert!(g.with(
+        |f| crate::game::items::inventory::with_flags(&mut f.game, NO_WRAPPER_CHECK, |f| {
+            crate::game::items::equipment::equip(f, c, heavy, OFF_HAND, -1)
+        })
+    ));
 }
 
 /// A template, and whether its item is two-handed.
@@ -470,7 +474,11 @@ fn an_item_is_two_handed_when_its_slots_word_is_exactly_1() {
             base_int(&mut g, "Type", base, kind);
         }
         let item = g.loose(resref);
-        assert_eq!(g.with(|f| f.two_handed(item)), two_handed, "{case}");
+        assert_eq!(
+            g.with(|f| crate::game::items::equipment::two_handed(f.game.world, f.game.tables(), item)),
+            two_handed,
+            "{case}"
+        );
     }
 }
 

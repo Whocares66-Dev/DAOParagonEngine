@@ -765,7 +765,7 @@ fn make_area_contents(
                 // came out at the template's base. Vanilla's native alpha: Dexterity 18 on base 19, armour
                 // penetration 0.5 (DAOParagonEngine #22).
                 crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
-                    paragon_core::game::items::give_template_items(f, object, &placed.template);
+                    paragon_core::game::items::give_template_items(&mut f.game, object, &placed.template);
                     // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
                     paragon_core::world::creature::restore_state::restore_state(f.game.world, object);
                 });
@@ -860,7 +860,7 @@ fn make_area_contents(
             let template = paragon_data::templates::store_template(&install.0, &st.template);
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 paragon_core::game::store::load::load(
-                    f,
+                    &mut f.game,
                     id,
                     template.as_ref(),
                     paragon_core::game::store::load::Source::Area(&Default::default()),

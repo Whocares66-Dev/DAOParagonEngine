@@ -88,7 +88,7 @@ pub(crate) fn ask_item_property_conditions(
     };
     for (creature, item, property) in wanted {
         let ok = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            paragon_core::game::items::can_use::meets_item_property_condition(f, creature, item, property)
+            paragon_core::game::items::can_use::meets_item_property_condition(&mut f.game, creature, item, property)
         });
         tree.0
             .lock()

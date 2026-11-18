@@ -6,6 +6,8 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::Object;
 
 /// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges
@@ -110,17 +112,14 @@ pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
 /// the state `combat_state`) is not 0: in combat a creature out of the fight, not hostile and not of the party, does not.
 /// The two bytes are read a second time at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads
 /// having found both clear, nothing between them writes either, so that answer is never given.
-pub fn creature_can_glow(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    creature: u32,
-) -> bool {
+pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) -> bool {
     let Some(o) = world.get(creature) else { return false };
     if !can_glow(o, o.shown_in_room) {
         return false;
     }
     if world.creature_dead(creature) {
-        return crate::game::items::loot::lootable_body_bag(world, data, creature).is_some();
+        return crate::game::items::loot::lootable_body_bag(world, data.unwrap_or(&crate::game::NoTables), creature)
+            .is_some();
     }
     creature == crate::game::party::selection::controlled(world)
         || crate::gui::explore_actions::is_hostile(world, creature)
@@ -148,8 +147,8 @@ pub fn creature_can_glow(
 /// The creature's two tests are asked a second time at 0x0070D209 to choose between its own id (+0x4, 0x0070D224) for a
 /// corpse with a bag and the cursor id (0x0070D238): the creature was found by the cursor id, so both are the one id.
 pub fn update_hover_object(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
+    world: &World,
+    data: Option<&dyn Data>,
     selected: Option<u32>,
     hover: Option<u32>,
     cursor: Option<u32>,
@@ -166,7 +165,9 @@ pub fn update_hover_object(
     match o.kind {
         crate::world::state::object::ObjectType::Creature => (o.shown_in_room
             && o.is_active()
-            && (!world.creature_dead(id) || crate::game::items::loot::lootable_body_bag(world, data, id).is_some()))
+            && (!world.creature_dead(id)
+                || crate::game::items::loot::lootable_body_bag(world, data.unwrap_or(&crate::game::NoTables), id)
+                    .is_some()))
         .then_some(id),
         crate::world::state::object::ObjectType::Placeable => can_glow(o, o.shown_in_room).then_some(id),
         _ => None,
@@ -222,7 +223,7 @@ pub fn update_glow(o: &Object, can_glow: bool, in_view: bool, marks: GlowMarks) 
 /// `GetPlaceableById` 0x005D5B40: a placeable still there) where the bag's body-bag flag (+0x600,
 /// [`crate::world::objects::placeables::IS_BODY_BAG`]) is set (`CMP dword ptr [EAX + 0x600], 0x0` at 0x006A0019), whether
 /// the creature is dead or not and whatever the bag holds.
-pub fn set_mouse_over(world: &crate::world::World, hovered: u32, id: u32) -> bool {
+pub fn set_mouse_over(world: &World, hovered: u32, id: u32) -> bool {
     if hovered == id {
         return true;
     }
@@ -246,7 +247,7 @@ pub fn set_mouse_over(world: &crate::world::World, hovered: u32, id: u32) -> boo
 /// one (0x007125AB-0x007125C5) and clears it at the release and while no drag is on (0x007125CF, 0x00712639), so the
 /// caller hands an empty list then. Each id of the list that is a creature (`GetCreatureById`, 0x0070C940; any other id
 /// is skipped, 0x0070C947) has its byte written (0x0070C94B); one outside the list is not touched.
-pub fn set_drag_select_highlight(world: &crate::world::World, marked: &[u32], id: u32) -> bool {
+pub fn set_drag_select_highlight(world: &World, marked: &[u32], id: u32) -> bool {
     marked.contains(&id)
         && world
             .get(id)

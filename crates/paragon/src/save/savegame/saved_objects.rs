@@ -370,10 +370,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         ); // 0x00797420
         let holding = Holding::Slot { slot, set };
         let saved = item_of(item);
-        paragon_core::game::items::saved::restore_item(f, id, &saved, holding);
+        paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, holding);
     }
     // Made ammunition is never saved: the equipment's adds make it again.
-    paragon_core::game::items::make_ammo(f, id);
+    paragon_core::game::items::make_ammo(&mut f.game, id);
     // `CAppearance::LoadFromStruct` (0x0074A890, reached at 0x006BF007 after the equipment's load at 0x006BEF69): the saved
     // heraldry list (0x3FC6) over what the equips wrote.
     if let Some(o) = f.game.world.get_mut(id) {
@@ -383,7 +383,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if !paragon_core::game::party::membership::pool(f.game.world).contains(&id) && id != f.game.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {
             let saved = item_of(item);
-            paragon_core::game::items::saved::restore_item(f, id, &saved, Holding::Pack);
+            paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, Holding::Pack);
         }
     }
     // Its commands and, for a party member, its tactics (the creature's restore, 0x006BE980, after its stats).
@@ -503,7 +503,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     paragon_core::world::creature::immortal::restore_immortal(f.game.world, id, p.immortal.into());
     for item in &p.items {
         let saved = item_of(item);
-        paragon_core::game::items::saved::restore_item(f, id, &saved, Holding::Pack);
+        paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, Holding::Pack);
     }
     crate::save::savecommand::restore_commands(
         f.game.world,
@@ -555,7 +555,12 @@ pub fn apply_store(
         max_items: *max_items,
         items: &items,
     };
-    paragon_core::game::store::load::load(f, id, template, paragon_core::game::store::load::Source::Save(&saved))
+    paragon_core::game::store::load::load(
+        &mut f.game,
+        id,
+        template,
+        paragon_core::game::store::load::Source::Save(&saved),
+    )
 }
 
 /// A saved creature or placeable restored onto an object just made for it.

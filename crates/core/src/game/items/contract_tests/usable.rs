@@ -13,7 +13,6 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::game::items::ItemTemplate;
-use crate::game::items::equipment::build_model;
 use crate::scripting::commands::names::{
     CAN_USE_ITEM, SET_APPEARANCE_TYPE, SET_CAN_USE_ITEM, SET_CREATURE_GENDER, SET_CREATURE_RACIAL_TYPE,
     SET_ITEM_HERALDRY, SET_ITEM_MATERIAL_TYPE, SET_LOCAL_INT,
@@ -314,12 +313,12 @@ fn make_change(g: &mut Bench, c: u32, sword: u32, change: Change) {
         Change::WornHeraldry => _ = g.call(c, SET_ITEM_HERALDRY, &[O(sword), I(HERALDRY)]),
         Change::WornMaterial => _ = g.call(c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(MATERIAL)]),
         Change::SpareHeraldry => _ = g.call(c, SET_ITEM_HERALDRY, &[O(spare), I(HERALDRY)]),
-        Change::RebuildChanged => g.with(|f| build_model(f, c, true)),
-        Change::RebuildUnchanged => g.with(|f| build_model(f, c, false)),
+        Change::RebuildChanged => g.with(|f| crate::game::items::equipment::build_model(&mut f.game, c, true)),
+        Change::RebuildUnchanged => g.with(|f| crate::game::items::equipment::build_model(&mut f.game, c, false)),
     }
 }
 
 /// The weapon style the creature `c` has now.
 fn weapon_style_of(g: &mut Bench, c: u32) -> i32 {
-    g.with(|f| f.weapon_style(c))
+    g.with(|f| crate::game::items::equipment::weapon_style(f.game.world, c))
 }

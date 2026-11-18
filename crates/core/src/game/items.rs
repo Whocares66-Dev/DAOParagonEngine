@@ -19,6 +19,9 @@
 //! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. An item's heraldry is
 //! kept (SetItemHeraldry); the model it repaints is the host's.
 
+use crate::game::Game;
+use crate::scripting::delivery::through_functions;
+
 pub mod can_use;
 pub(crate) mod equipment;
 pub(crate) mod inventory;
@@ -44,7 +47,6 @@ mod tests;
 
 pub(crate) use inventory::NO_ITEM_LIMIT;
 
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -140,8 +142,10 @@ pub(crate) const ADD_ITEM_TO: u32 = 0x8;
 /// ([`ADD_ITEM_TO`], read by no rule ported), so an item that can stack merges onto what is there. No `can_add` test of its own: the
 /// caller's flags say (0x10 skips it); what does not fit is placed. The store's close (0x007EC8B0) adds each item it took out so, under
 /// the flags 0x10 (its calls at 0x007ECD6D and 0x007ECE33).
-pub(crate) fn add_item_to(f: &mut crate::scripting::commands::Functions<'_>, item: u32, to: u32) -> bool {
-    f.with_flags(ADD_ITEM_TO, |f| f.add_item(item, to))
+pub(crate) fn add_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
+    crate::game::items::inventory::with_flags(game, ADD_ITEM_TO, |game| {
+        crate::game::items::inventory::add_item(game, item, to)
+    })
 }
 pub(crate) const NO_WRAPPER_CHECK: u32 = 0x100;
 /// The party's OnItemAdded does not mark the item newly acquired.
@@ -398,7 +402,7 @@ pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
         .get(item)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Item)
     {
-        world.with_installed_tables(|f| f.take_item(item));
+        world.with_installed_tables(|f| crate::game::items::inventory::take_item(&mut f.game, item));
     }
 }
 
@@ -438,14 +442,14 @@ pub(crate) fn active_set(world: &World, creature: u32) -> i32 {
 /// active one, a set past the creature's two (compared unsigned) nothing. With the caller's scripts and
 /// tables, so the switch's UNEQUIP and EQUIP reach the creature's script: player_core's handlers take a
 /// conditioned mode off and put the item set's bonus on (#321).
-pub fn switch_weapon_set(f: &mut Functions<'_>, creature: u32, set: i32) {
+pub fn switch_weapon_set(game: &mut Game<'_>, creature: u32, set: i32) {
     let next = if set == -1 {
-        (active_set(f.game.world, creature) + 1) % SETS
+        (active_set(game.world, creature) + 1) % SETS
     } else {
         set
     };
     if (next as u32) < SETS as u32 {
-        f.switch_weapon_set(creature, next);
+        crate::game::items::equipment::switch_weapon_set(game, creature, next);
     }
 }
 
@@ -478,16 +482,12 @@ fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
 /// What a creature holds in its active set's main and off hands, each by bitm_base's `Type` and whether its
 /// `EquippableSlots` is 1, the main hand's bit alone (`CItem::IsTwoHanded`, 0x00A664C0); none for an empty hand. Over the
 /// world and the tables alone.
-pub(crate) fn hands_of(
-    world: &World,
-    data: Option<&dyn Data>,
-    creature: u32,
-) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
+pub(crate) fn hands_of(world: &World, tables: &dyn Data, creature: u32) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
     let set = active_set(world, creature);
     let of = |slot| {
         let item = in_slot(world, creature, slot, set)?;
         let base = world.get(item)?.item.as_ref()?.base_item;
-        let column = |c: &str| data.and_then(|d| d.m2da_int(BITM_BASE, c, base, ""));
+        let column = |c: &str| tables.m2da_int(BITM_BASE, c, base, "");
         Some((column("Type").unwrap_or(0), column("EquippableSlots") == Some(1)))
     };
     (of(SLOT_MAIN), of(SLOT_OFFHAND))
@@ -495,8 +495,8 @@ pub(crate) fn hands_of(
 
 /// The hands' `Type`s (0 for an empty hand) and whether the main hand's item is two-handed: the use conditions' read
 /// (combat.rs).
-pub(crate) fn hand_types(world: &World, data: Option<&dyn Data>, creature: u32) -> (i32, i32, bool) {
-    let (main, off) = hands_of(world, data, creature);
+pub(crate) fn hand_types(world: &World, tables: &dyn Data, creature: u32) -> (i32, i32, bool) {
+    let (main, off) = hands_of(world, tables, creature);
     (
         main.map_or(0, |h| h.0),
         off.map_or(0, |h| h.0),
@@ -568,8 +568,8 @@ fn stats_of(data: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f3
 /// same as `LoadItemsFromTemplate` with bReplaceInventory): the equipped ones in their slots and
 /// the backpack's. `utc` is the template's resref, with or without ".utc"; nothing where the
 /// functions have no data or the template is not there.
-pub fn give_template_items(f: &mut Functions<'_>, creature: u32, utc: &str) {
-    f.load_items_from_template(creature, utc, true);
+pub fn give_template_items(game: &mut Game<'_>, creature: u32, utc: &str) {
+    crate::game::items::inventory::load_items_from_template(game, creature, utc, true);
 }
 
 /// Gives a placeable its template's items as its load does: the template's `ItemList` read by the same
@@ -577,8 +577,8 @@ pub fn give_template_items(f: &mut Functions<'_>, creature: u32, utc: &str) {
 /// 0x007503a0, whose own StackSize, Droppable and Stealable the item takes), before its SPAWN. A load
 /// from a save does not call this: the save's inventory is the placeable's. `utp` is the template's
 /// resref, with or without ".utp".
-pub fn give_placeable_items(f: &mut Functions<'_>, placeable: u32, utp: &str) {
-    f.load_placeable_items(placeable, utp);
+pub fn give_placeable_items(game: &mut Game<'_>, placeable: u32, utp: &str) {
+    crate::game::items::inventory::load_placeable_items(game, placeable, utp);
 }
 
 /// What an equip or unequip from the interface asks of the host: whether it was done, and the `sound_gui` row to play
@@ -617,10 +617,10 @@ pub fn unequip_sound_row(item_type: i32, variation: i32) -> i32 {
     }
 }
 
-fn sound_cells(f: &Functions<'_>, item: u32) -> (i32, i32) {
+fn sound_cells(world: &World, tables: &dyn Data, item: u32) -> (i32, i32) {
     (
-        f.base_column(item, "Type").unwrap_or(0),
-        f.base_column(item, "SoundVariation").unwrap_or(0),
+        crate::game::items::inventory::base_column(world, tables, item, "Type").unwrap_or(0),
+        crate::game::items::inventory::base_column(world, tables, item, "SoundVariation").unwrap_or(0),
     )
 }
 
@@ -629,12 +629,14 @@ fn sound_cells(f: &Functions<'_>, item: u32) -> (i32, i32) {
 /// (`CCCreature::Equip`) with the equip-by-player bit (0x80) set in the global item flags for the call, so the EQUIP
 /// event tells the scripts the player did it. The click plays only where the equip was done. An item that is not found
 /// is neither equipped nor sounded.
-pub fn equip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32) -> GuiItemMove {
-    if f.game.world.get(item).is_none() {
+pub fn equip_item_gui(game: &mut Game<'_>, creature: u32, item: u32, slot: i32) -> GuiItemMove {
+    if game.world.get(item).is_none() {
         return GuiItemMove::default();
     }
-    let (kind, variation) = sound_cells(f, item);
-    let done = f.with_flags(EQUIP_EVENT_FLAG, |f| f.equip(creature, item, slot, -1));
+    let (kind, variation) = sound_cells(game.world, game.tables(), item);
+    let done = crate::game::items::inventory::with_flags(game, EQUIP_EVENT_FLAG, |game| {
+        crate::game::items::equipment::equip(game, creature, item, slot, -1)
+    });
     GuiItemMove {
         done,
         sound_row: done.then(|| equip_sound_row(kind, variation)),
@@ -645,16 +647,16 @@ pub fn equip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32
 /// `GUI.SelectedChar.UnequipItem <item>` (`UnequipItemMessage`, 0x006BC050): the click plays first, whatever comes of the
 /// unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`). An id
 /// that is not an item's (`GetItemById` 0x005D5870: an object of type 7 alone) is neither unequipped nor sounded.
-pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
-    if f.game
+pub fn unequip_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiItemMove {
+    if game
         .world
         .get(item)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Item)
     {
         return GuiItemMove::default();
     }
-    let (kind, variation) = sound_cells(f, item);
-    let done = f.unequip(creature, item);
+    let (kind, variation) = sound_cells(game.world, game.tables(), item);
+    let done = crate::game::items::equipment::unequip(game, creature, item);
     GuiItemMove {
         done,
         sound_row: Some(unequip_sound_row(kind, variation)),
@@ -667,8 +669,8 @@ pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiI
 /// `GUI::RepairItemMessage`, whose `Create` 0x00607BD0 has no caller but the by-name registration (0x006130EF, from
 /// `DragonAgeGUISystem` 0x00613B40): nothing in the exe's code posts it, so the shipped game never sends it. The handler is
 /// ported for the by-name path alone (ledger: left).
-pub fn repair_item_gui(f: &mut Functions<'_>, item: u32) -> GuiItemMove {
-    let Some(data) = f.game.world.get_mut(item).and_then(|o| o.item.as_mut()) else {
+pub fn repair_item_gui(world: &mut World, item: u32) -> GuiItemMove {
+    let Some(data) = world.get_mut(item).and_then(|o| o.item.as_mut()) else {
         return GuiItemMove::default();
     };
     data.damaged = false;
@@ -683,13 +685,13 @@ pub fn repair_item_gui(f: &mut Functions<'_>, item: u32) -> GuiItemMove {
 pub const REPAIR_SOUND_ROW: i32 = 0x4D;
 
 /// `CCCreature::Equip` for a script or a caller with no interface in it: [`equip_item_gui`] without the player bit.
-pub fn equip_item(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32) -> bool {
-    f.equip(creature, item, slot, -1)
+pub fn equip_item(game: &mut Game<'_>, creature: u32, item: u32, slot: i32) -> bool {
+    crate::game::items::equipment::equip(game, creature, item, slot, -1)
 }
 
 /// `CCCreature::Unequip` (0x006B7690): the item into the creature's backpack.
-pub fn unequip_item(f: &mut Functions<'_>, creature: u32, item: u32) -> bool {
-    f.unequip(creature, item)
+pub fn unequip_item(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
+    crate::game::items::equipment::unequip(game, creature, item)
 }
 
 /// The inventory's close (`GUIInventory::Close` 0x007315E0, 0x007317B9-0x0073189E): for each active party member whose
@@ -698,41 +700,43 @@ pub fn unequip_item(f: &mut Functions<'_>, creature: u32, item: u32) -> bool {
 /// (`CCCreature::Equip(item, 0, -1)` 0x006BC7F0), so its UNEQUIP and EQUIP reach the scripts. The unequip's result is not
 /// looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass 0x100): a
 /// main hand that does not take the item leaves it in the backpack.
-pub fn move_lone_off_hands(f: &mut Functions<'_>) {
-    for member in crate::game::party::membership::members(f.game.world) {
-        let set = active_set(f.game.world, member);
+pub fn move_lone_off_hands(game: &mut Game<'_>) {
+    for member in crate::game::party::membership::members(game.world) {
+        let set = active_set(game.world, member);
         let (main, off) = (
-            in_slot(f.game.world, member, SLOT_MAIN, set),
-            in_slot(f.game.world, member, SLOT_OFFHAND, set),
+            in_slot(game.world, member, SLOT_MAIN, set),
+            in_slot(game.world, member, SLOT_OFFHAND, set),
         );
-        let (_, off_type, _) = hand_types(f.game.world, f.game.tables, member);
+        let (_, off_type, _) = hand_types(game.world, game.tables(), member);
         if let (None, Some(item)) = (main, off)
             && off_type != 3
         {
-            f.unequip(member, item);
-            f.equip(member, item, SLOT_MAIN, -1);
+            crate::game::items::equipment::unequip(game, member, item);
+            crate::game::items::equipment::equip(game, member, item, SLOT_MAIN, -1);
         }
     }
 }
 
 /// Ammunition made again for a creature's weapon sets where a load restored its equipment (made ammunition is never
 /// saved): the ammunition step of every add to the equipment (`Equipment::OnItemAdded` 0x00797D10), for each set's items.
-pub fn make_ammo(f: &mut Functions<'_>, creature: u32) {
+pub fn make_ammo(game: &mut Game<'_>, creature: u32) {
     for set in 0..2 {
-        f.default_ammo(creature, set);
+        crate::game::items::equipment::default_ammo(game, creature, set);
     }
 }
 
 /// A weapon shot's Projectile Fire: the shooter's real ammunition spent one, ammunition made where the slot is empty.
-pub fn shot_fired(f: &mut Functions<'_>, creature: u32) {
-    f.shot_fired(creature);
+pub fn shot_fired(game: &mut Game<'_>, creature: u32) {
+    crate::game::items::equipment::shot_fired(game, creature);
 }
 
 /// `GUI.SelectedChar.DropItem <item>`: the item out of whoever holds it and destroyed (the panel's destroy;
 /// `CCCreature::HandleMessage_DropItemMessage` 0x006A72E0): `ForScript_RemoveItem(item, -1)` with the global flag 0x400 set, so
 /// its INVENTORY_REMOVED and UNEQUIP are delivered at once. The store's sale and purchase destroy an item the same way.
-pub fn destroy_item(f: &mut Functions<'_>, item: u32) {
-    f.with_flags(DELIVER_NOW, |f| f.remove_and_destroy(item));
+pub fn destroy_item(game: &mut Game<'_>, item: u32) {
+    crate::game::items::inventory::with_flags(game, DELIVER_NOW, |game| {
+        crate::game::items::inventory::remove_and_destroy(game, item)
+    });
 }
 
 /// `CCCreature::HandleMessage_DropItemMessage` (0x006A72E0) on the creature the screen shows: the item destroyed
@@ -741,12 +745,12 @@ pub fn destroy_item(f: &mut Functions<'_>, item: u32) {
 /// An id that is no item (`GetItemById` answering 0, 0x006A732A) is neither destroyed nor answered done. The removal itself
 /// cannot refuse for an item that exists: `CanRemoveChecked` passes any non-null item (`ItemLocation::CanRemove`
 /// answers `item != 0`), and `ForScript_RemoveItem` (0x00762100) answers success for one with no holder.
-pub fn drop_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
-    if crate::game::items::inventory::item(f.game.world, item).is_none() {
+pub fn drop_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiItemMove {
+    if crate::game::items::inventory::item(game.world, item).is_none() {
         return GuiItemMove::default();
     }
-    destroy_item(f, item);
-    crate::gui::quickbar::update_quickbar_usable(f, creature);
+    destroy_item(game, item);
+    through_functions(game, |f| crate::gui::quickbar::update_quickbar_usable(f, creature));
     GuiItemMove {
         done: true,
         ..Default::default()

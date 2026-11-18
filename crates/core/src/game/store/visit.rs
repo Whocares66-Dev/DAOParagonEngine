@@ -15,8 +15,8 @@
 //! telemetry of what was bought (sent only to the online service) is not part of the game.
 
 use super::{StoreMark, get, mark_of, set_mark};
-use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_EVENTS, add_item_to};
-use crate::scripting::commands::Functions;
+use crate::game::Game;
+use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_EVENTS};
 use crate::world::World;
 
 /// The flags the close's moves run under (`g_inventoryFlags |= 6`, 0x007ECB09): no inventory events, no notice.
@@ -34,24 +34,26 @@ pub fn open(world: &mut World, store: u32) -> bool {
 
 /// The store screen closed: the visit ended over the bound store, and the binding cleared. With no store bound the message
 /// reaches nothing (`Messages::Send` 0x004D20C6) and the binding is cleared all the same.
-pub fn close(f: &mut Functions<'_>) {
-    if let Some(store) = f.game.world.interface.store.take() {
-        end_visit(f, store);
+pub fn close(game: &mut Game<'_>) {
+    if let Some(store) = game.world.interface.store.take() {
+        end_visit(game, store);
     }
 }
 
 /// The visit's end over one store (the close handler's rule).
-fn end_visit(f: &mut Functions<'_>, store: u32) {
-    let party = f.game.world.party();
-    let sold = unmark(f.game.world, store, StoreMark::Sold);
-    let bought = unmark(f.game.world, party, StoreMark::Bought);
-    f.with_flags(SILENT, |f| {
+fn end_visit(game: &mut Game<'_>, store: u32) {
+    let party = game.world.party();
+    let sold = unmark(game.world, store, StoreMark::Sold);
+    let bought = unmark(game.world, party, StoreMark::Bought);
+    crate::game::items::inventory::with_flags(game, SILENT, |game| {
         for (items, to) in [(bought, party), (sold, store)] {
             for &item in &items {
-                f.take_item(item);
+                crate::game::items::inventory::take_item(game, item);
             }
             for &item in &items {
-                f.with_flags(NO_CAN_ADD, |f| add_item_to(f, item, to));
+                crate::game::items::inventory::with_flags(game, NO_CAN_ADD, |game| {
+                    crate::game::items::add_item_to(game, item, to)
+                });
             }
         }
     });

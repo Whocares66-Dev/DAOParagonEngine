@@ -3,7 +3,6 @@
 //! happens to an item whose stack is used up.
 
 use super::*;
-use crate::game::items::repair_item_gui;
 use crate::scripting::commands::names::{
     ADD_ITEM_PROPERTY, ADD_ITEM_VISUAL_EFFECT, GET_BASE_ITEM_TYPE, GET_ITEM_ABILITY_ID, GET_ITEM_HERALDRY,
     GET_ITEM_MATERIAL_PROGRESSION, GET_ITEM_MATERIAL_TYPE, GET_ITEM_STACK_SIZE, GET_ITEM_STAT, GET_ITEM_SUB_ITEMS,
@@ -414,7 +413,7 @@ impl Change {
             Change::PropertyRemoved => _ = t.call(chest, REMOVE_ITEM_PROPERTY, &[O(b), I(PROPERTY)]),
             Change::PropertyAdded => _ = t.call(chest, ADD_ITEM_PROPERTY, &[O(a), I(PROPERTY), I(POWER)]),
             Change::Damaged => _ = t.call(chest, SET_ITEM_DAMAGED, &[O(a), I(1)]),
-            Change::Repair => _ = t.with(|f| repair_item_gui(f, b)),
+            Change::Repair => _ = t.with(|f| crate::game::items::repair_item_gui(f.game.world, b)),
         }
     }
 }
@@ -553,7 +552,7 @@ fn a_repair_message_mends_the_item_and_clicks() {
         let mut b = bench();
         let sword = b.loose("sword");
         b.data(sword).damaged = damaged;
-        let moved = b.with(|f| repair_item_gui(f, sword));
+        let moved = b.with(|f| crate::game::items::repair_item_gui(f.game.world, sword));
         assert!(!b.data(sword).damaged, "{case}");
         assert_eq!(
             (moved.done, moved.sound_row, moved.flash_full),
@@ -698,9 +697,9 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
         let c = b.stranger();
         let item = b.loose("sword");
         b.data(item).stack = stack;
-        b.with(|f| f.put_in(c, item));
+        b.with(|f| crate::game::items::inventory::put_in(&mut f.game, c, item));
         let before = b.data(item).clone();
-        b.with(|f| f.consume_one(item));
+        b.with(|f| crate::game::items::inventory::consume_one(&mut f.game, item));
         match left {
             Some(n) => {
                 assert_eq!(b.data(item).clone(), ItemData { stack: n, ..before }, "{case}");
@@ -735,7 +734,7 @@ fn a_destroy_event_destroys_an_unheld_item_and_leaves_one_that_cannot_be_destroy
     let hero = b.w.hero();
     let unheld = b.loose("sword");
     let kept = b.loose("sword");
-    b.with(|f| f.put_in(hero, kept));
+    b.with(|f| crate::game::items::inventory::put_in(&mut f.game, hero, kept));
     b.w.get_mut(kept).unwrap().state.insert("destroyable", 0);
     b.w.take_due_events_for_test();
     for item in [unheld, kept] {
@@ -949,8 +948,8 @@ fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
     let theirs = b.loose("sword");
     assert!(b.equip(hero, worn, MAIN, ACTIVE));
     b.with(|f| {
-        f.put_in(hero, packed);
-        f.put_in(other, theirs);
+        crate::game::items::inventory::put_in(&mut f.game, hero, packed);
+        crate::game::items::inventory::put_in(&mut f.game, other, theirs);
     });
     for c in [hero, other] {
         crate::world::creature::restore_state::restore_state(&mut b.w, c);

@@ -765,7 +765,7 @@ pub(super) fn death_effects(w: &World, c: u32) -> usize {
 /// An item of base `base` put in `c`'s backpack, as a template's inventory leaves it.
 pub(super) fn carried_item(w: &mut World, c: u32, base: i32) -> u32 {
     let i = item(w, "i", base);
-    rule(w, |f| f.put_in(c, i));
+    rule(w, |f| crate::game::items::inventory::put_in(&mut f.game, c, i));
     i
 }
 
@@ -776,12 +776,24 @@ pub(super) fn in_slot(w: &mut World, o: u32, slot: i32, i: u32) {
 
 /// The equip of `i` into `slot` of `c`'s active set (`CCCreature::Equip` 0x006BC7F0), with `rows`.
 pub(super) fn equip(w: &mut World, rows: &TableRows, c: u32, i: u32, slot: i32) {
-    assert!(rule_with(w, rows, |f| f.equip(c, i, slot, -1)), "the equip was refused");
+    assert!(
+        rule_with(w, rows, |f| crate::game::items::equipment::equip(
+            &mut f.game,
+            c,
+            i,
+            slot,
+            -1
+        )),
+        "the equip was refused"
+    );
 }
 
 /// The unequip of `i` from `c` (`CCCreature::Unequip` 0x006B7690), with `rows`.
 pub(super) fn unequip(w: &mut World, rows: &TableRows, c: u32, i: u32) {
-    assert!(rule_with(w, rows, |f| f.unequip(c, i)), "the unequip was refused");
+    assert!(
+        rule_with(w, rows, |f| crate::game::items::equipment::unequip(&mut f.game, c, i)),
+        "the unequip was refused"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -30,7 +30,7 @@ impl Functions<'_> {
         // The pending flag's test and set are the base slot's (`destroy::queue`, 0x00696A60..0x00696A6F).
         let at = self.game.world.now + f64::from(delay.max(0)) / 1000.0;
         if item {
-            self.for_script_destroy_object(o, delay, at); // slot 0x198, CALL EDX at 0x00659A37
+            crate::game::items::inventory::for_script_destroy_object(&mut self.game, o, delay, at); // slot 0x198, CALL EDX at 0x00659A37
         } else {
             crate::world::destroy::queue(self.game.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
         }

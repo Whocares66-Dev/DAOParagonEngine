@@ -23,7 +23,6 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
-use paragon_core::game::crafting;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::crafting::{
     BITM_BASE_TABLE, ItemDisplay, RecipeView, TemplateFields, gui_crafting_on_show, read_display,
@@ -147,7 +146,7 @@ pub(crate) fn message(
         return true;
     };
     let (made, listed) = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-        let made = crafting::craft_item(f, recipe as i32, character as u32);
+        let made = paragon_core::game::crafting::craft_item(&mut f.game, recipe as i32, character as u32);
         (made, recipes(f, install, talks))
     });
     info!(

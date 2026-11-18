@@ -192,7 +192,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::saved::{Holding, SavedItem, restore_item};
+use super::saved::{Holding, SavedItem};
 use super::{
     BITM_BASE, DELIVER_NOW, ITEM_STAT_DEFINES, ITEM_STATS, ItemData, ItemTemplate, MATERIAL_RULES, MATERIAL_TYPES,
     NO_EVENTS, NO_NEW_MARK, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, TemplateItem, TemplateItems,
@@ -819,7 +819,8 @@ impl<T: Data> Bench<T> {
 
     /// An item made from its template, in no place.
     pub(crate) fn loose(&mut self, resref: &str) -> u32 {
-        self.with(|f| f.make_item(resref)).unwrap()
+        self.with(|f| crate::game::items::inventory::make_item(&mut f.game, resref))
+            .unwrap()
     }
 
     /// An item of a base item row the tables have no template for, in no place.
@@ -849,7 +850,7 @@ impl<T: Data> Bench<T> {
 
     /// The creature's equip of `item` into `slot` of `set` (`CCCreature::Equip`): whether it went in.
     pub(crate) fn equip(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> bool {
-        self.with(|f| f.equip(creature, item, slot, set))
+        self.with(|f| crate::game::items::equipment::equip(&mut f.game, creature, item, slot, set))
     }
 
     /// The script command EquipItem(creature, item, slot, set): its answer.
@@ -859,12 +860,12 @@ impl<T: Data> Bench<T> {
 
     /// The creature's unequip of `item` (`CCCreature::Unequip`): whether it came off.
     pub(crate) fn unequip(&mut self, creature: u32, item: u32) -> bool {
-        self.with(|f| f.unequip(creature, item))
+        self.with(|f| crate::game::items::equipment::unequip(&mut f.game, creature, item))
     }
 
     /// The creature switched to the weapon set `set`.
     pub(crate) fn switch_to(&mut self, creature: u32, set: i32) {
-        self.with(|f| f.switch_weapon_set(creature, set));
+        self.with(|f| crate::game::items::equipment::switch_weapon_set(&mut f.game, creature, set));
     }
 
     /// The backpack of `creature` made full: room for one entry, and that one taken by an item nothing stacks onto.
@@ -1025,8 +1026,8 @@ pub(crate) fn scene(template: StoreTemplate) -> Scene {
     world.get_mut(hero).unwrap().state.insert("money", 1000);
     let mut b = Bench::over(world, area, StoreTables);
     b.with(|f| {
-        store_load::load(
-            f,
+        crate::game::store::load::load(
+            &mut f.game,
             store,
             Some(&template),
             store_load::Source::Area(&StoreFields::default()),

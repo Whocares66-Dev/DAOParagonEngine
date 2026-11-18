@@ -55,7 +55,12 @@ impl Functions<'_> {
         // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`0x00669CB2 CMP argc,0x3`,
         // `0x00669CBB JL`), else -1.
         let set = if args >= 3 { m.pop_int()? } else { -1 };
-        m.push(Value::Object(self.item_in_equip_slot(creature, slot, set)));
+        m.push(Value::Object(crate::game::items::equipment::item_in_equip_slot(
+            self.game.world,
+            creature,
+            slot,
+            set,
+        )));
         Ok(())
     }
 

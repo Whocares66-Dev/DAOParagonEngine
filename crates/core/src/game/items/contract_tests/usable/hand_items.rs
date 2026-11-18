@@ -159,7 +159,9 @@ fn a_loads_on_equip_gives_a_ghosts_hand_item_the_ghost_effect() {
             ..Default::default()
         };
         let item = g
-            .with(|f| restore_item(f, c, &saved, Holding::Slot { slot: MAIN, set }))
+            .with(|f| {
+                crate::game::items::saved::restore_item(&mut f.game, c, &saved, Holding::Slot { slot: MAIN, set })
+            })
             .unwrap();
         let held = effect_abilities(&g, item)
             .iter()

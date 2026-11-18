@@ -94,7 +94,7 @@ fn an_item_stored_in_a_stowed_set_gives_its_wearer_nothing() {
     assert!(b.data(sword).applied.is_empty());
     assert_eq!(b.w.get(c).unwrap().equipped.len(), 0);
     b.heard();
-    b.with(|f| f.take_item(sword));
+    b.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
     assert!(b.told().is_empty(), "no UNEQUIP either");
 }
 
@@ -228,7 +228,7 @@ fn an_item_choosing_its_slot_takes_the_first_it_fits_that_it_may_have() {
         if matches!(r.held, Damaged) {
             b.data(item).damaged = true;
         }
-        let found = b.with(|f| f.find_location_for(c, item));
+        let found = b.with(|f| crate::game::items::equipment::find_location_for(&mut f.game, c, item));
         assert_eq!(found, r.expect.map(|slot| (slot, SET_0)), "{}", r.case);
     }
 }
@@ -276,8 +276,14 @@ fn an_equipment_has_the_slots_0_to_19_and_no_more() {
         .insert((BITM_BASE, "equippableslots".into(), PAST_SLOT_BASE), 1 << slots);
     let c = b.stranger();
     let [last, past] = [b.item_of(LAST_SLOT_BASE), b.item_of(PAST_SLOT_BASE)];
-    assert_eq!(b.with(|f| f.find_location_for(c, last)), Some((slots - 1, SET_0)));
-    assert_eq!(b.with(|f| f.find_location_for(c, past)), None);
+    assert_eq!(
+        b.with(|f| crate::game::items::equipment::find_location_for(&mut f.game, c, last)),
+        Some((slots - 1, SET_0))
+    );
+    assert_eq!(
+        b.with(|f| crate::game::items::equipment::find_location_for(&mut f.game, c, past)),
+        None
+    );
 }
 
 /// When a creature is made, its equipment shall hold nothing in any slot of either weapon set, and set 0 shall be the active

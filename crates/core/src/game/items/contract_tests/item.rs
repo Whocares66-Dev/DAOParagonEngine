@@ -200,7 +200,7 @@ fn loaded_from_list(entries: &[TemplateItem]) -> Vec<ItemData> {
     let chest = w.add(ObjectType::Placeable, "box", "box", OBJECT_INVALID, Vec3::ZERO);
     let module = w.module();
     let mut b = Bench::over(w, module, stock_of(entries));
-    b.with(|f| crate::game::items::give_placeable_items(f, chest, "box"));
+    b.with(|f| crate::game::items::give_placeable_items(&mut f.game, chest, "box"));
     let w = &b.w;
     w.get(chest)
         .unwrap()

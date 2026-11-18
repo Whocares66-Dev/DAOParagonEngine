@@ -7,21 +7,21 @@ use crate::scripting::value::Value;
 impl Functions<'_> {
     /// AddItemProperty (`ScriptCommand::ADDITEMPROPERTY` 0x00665290): the item, the property and its power popped;
     /// on an item (`GetItemById`), with both above 0, the property is added (`CCItem::AddProperty`, and the wearer's
-    /// `ForScript_AddItemProperty` where a creature wears it): [`Self::add_item_property`].
+    /// `ForScript_AddItemProperty` where a creature wears it): [`add_item_property`](crate::game::items::item_props::add_item_property).
     pub(crate) fn add_item_property_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let (id, power) = (m.pop_int()?, m.pop_int()?);
-        self.add_item_property(item, id, power);
+        crate::game::items::item_props::add_item_property(&mut self.game, item, id, power);
         Ok(())
     }
 
     /// RemoveItemProperty (`ScriptCommand::REMOVEITEMPROPERTY` 0x00665370): the item and the property popped; on an
     /// item the property is removed (`CCItem::RemoveProperty`, and the wearer's `ForScript_RemoveItemProperty`):
-    /// [`Self::remove_item_property`].
+    /// [`remove_item_property`](crate::game::items::item_props::remove_item_property).
     pub(crate) fn remove_item_property_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let id = m.pop_int()?;
-        self.remove_item_property(item, id);
+        crate::game::items::item_props::remove_item_property(&mut self.game, item, id);
         Ok(())
     }
 
@@ -32,7 +32,7 @@ impl Functions<'_> {
         let item = m.pop_object()?;
         let id = m.pop_int()?;
         let sub_items = m.pop_int()? != 0;
-        let power = self.item_property_power(item, id, sub_items);
+        let power = crate::game::items::item_props::item_property_power(self.game.world, item, id, sub_items);
         m.push(Value::Int(power));
         Ok(())
     }
@@ -42,8 +42,7 @@ impl Functions<'_> {
     pub(crate) fn get_item_properties(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let sub_items = m.pop_int()? != 0;
-        let ids = self
-            .item_property_ids(item, sub_items)
+        let ids = crate::game::items::item_props::item_property_ids(self.game.world, item, sub_items)
             .into_iter()
             .map(Value::Int)
             .collect();
@@ -81,7 +80,11 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 0, 10, 3);
-        assert!(!f.remove_item_property(item, 11));
+        assert!(!crate::game::items::item_props::remove_item_property(
+            &mut f.game,
+            item,
+            11
+        ));
         assert_eq!(
             crate::game::items::item_props::item_properties(f.game.world, item),
             [(10, 3), (12, 1)]
@@ -111,7 +114,11 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        assert!(f.remove_item_property(item, 12));
+        assert!(crate::game::items::item_props::remove_item_property(
+            &mut f.game,
+            item,
+            12
+        ));
         assert_eq!(on_hero(f.game.world, hero), [100]);
         assert_eq!(
             crate::game::items::inventory::item(f.game.world, item)
@@ -134,7 +141,11 @@ mod tests {
         crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 1, 10, 3);
         assert_eq!(shown(f.game.world, item), [12, 10]);
         let kept = crate::game::effects::property_vfx::property_vfx_id(f.game.world, item, 1);
-        assert!(f.remove_item_property(item, 12));
+        assert!(crate::game::items::item_props::remove_item_property(
+            &mut f.game,
+            item,
+            12
+        ));
         assert_eq!(shown(f.game.world, item), [10]);
         assert_eq!(
             crate::game::effects::property_vfx::property_vfx_id(f.game.world, item, 0),
@@ -157,7 +168,11 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        assert!(f.remove_item_property(item, 13));
+        assert!(crate::game::items::item_props::remove_item_property(
+            &mut f.game,
+            item,
+            13
+        ));
         assert_eq!(
             crate::game::items::item_props::item_properties(f.game.world, item),
             [(12, 2), (13, 3)]
@@ -183,7 +198,11 @@ mod tests {
         f.game.tables = Some(&data);
         crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 0, 10, 3);
         assert_eq!(shown(f.game.world, item), [10]);
-        assert!(f.remove_item_property(item, 10));
+        assert!(crate::game::items::item_props::remove_item_property(
+            &mut f.game,
+            item,
+            10
+        ));
         assert_eq!(shown(f.game.world, item), [11]);
         assert!(crate::game::effects::property_vfx::is_current_vfx_property(
             f.game.world,
@@ -203,7 +222,11 @@ mod tests {
         f.game.tables = Some(&data);
         crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 1, 10, 3);
         let kept = crate::game::effects::property_vfx::property_vfx_id(f.game.world, item, 1);
-        assert!(f.remove_item_property(item, 13));
+        assert!(crate::game::items::item_props::remove_item_property(
+            &mut f.game,
+            item,
+            13
+        ));
         assert_eq!(shown(f.game.world, item), [10]);
         assert!(crate::game::effects::property_vfx::is_current_vfx_property(
             f.game.world,
@@ -245,7 +268,10 @@ mod tests {
             crate::game::items::item_props::item_properties(f.game.world, item),
             [(12, 1), (14, 5)]
         );
-        assert_eq!(f.item_property_power(item, 14, false), 5);
+        assert_eq!(
+            crate::game::items::item_props::item_property_power(f.game.world, item, 14, false),
+            5
+        );
     }
 
     /// With no wearer (`GetCreatureById` of +0x4A8 null, the JZ at 0x0066532A) only AddProperty runs: nothing is applied,
@@ -491,7 +517,12 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        assert!(f.add_item_property(item, 13, 4));
+        assert!(crate::game::items::item_props::add_item_property(
+            &mut f.game,
+            item,
+            13,
+            4
+        ));
         assert_eq!(
             crate::game::items::item_props::item_properties(f.game.world, item),
             [(14, 2), (13, 4)]
@@ -519,7 +550,12 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        assert!(f.add_item_property(item, 12, 1));
+        assert!(crate::game::items::item_props::add_item_property(
+            &mut f.game,
+            item,
+            12,
+            1
+        ));
         assert!(f.game.world.get(hero).unwrap().effects.is_empty());
         assert_eq!(shown(f.game.world, item), [12]);
         assert!(crate::game::effects::property_vfx::property_vfx_id(f.game.world, item, 1) > 0);
@@ -541,7 +577,12 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        assert!(f.add_item_property(item, 14, 3));
+        assert!(crate::game::items::item_props::add_item_property(
+            &mut f.game,
+            item,
+            14,
+            3
+        ));
         let effects = &f.game.world.get(hero).unwrap().effects;
         assert_eq!(effects.len(), 1);
         assert_eq!(effects[0].creator, item);
@@ -563,8 +604,14 @@ mod tests {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(13, 2), (12, 7), (13, 5)]);
         let f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(f.item_property_power(item, 13, false), 7);
-        assert_eq!(f.item_property_power(item, 12, false), 7);
+        assert_eq!(
+            crate::game::items::item_props::item_property_power(f.game.world, item, 13, false),
+            7
+        );
+        assert_eq!(
+            crate::game::items::item_props::item_property_power(f.game.world, item, 12, false),
+            7
+        );
     }
 
     /// An id the item lacks adds nothing to the caller's 0.
@@ -573,7 +620,10 @@ mod tests {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(13, 2)]);
         let f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(f.item_property_power(item, 14, false), 0);
+        assert_eq!(
+            crate::game::items::item_props::item_property_power(f.game.world, item, 14, false),
+            0
+        );
     }
 
     /// Without sub-items the runes are not walked (the CMP with 1 at 0x00755767).
@@ -583,7 +633,10 @@ mod tests {
         let (_, item) = unworn(&mut w, &[(13, 2)]);
         rune(&mut w, item, &[(13, 4)]);
         let f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(f.item_property_power(item, 13, false), 2);
+        assert_eq!(
+            crate::game::items::item_props::item_property_power(f.game.world, item, 13, false),
+            2
+        );
     }
 
     /// With sub-items each rune's power for the id is added, a rune's own runes' too (the recursion passes 1, 0x007557C9).
@@ -595,8 +648,14 @@ mod tests {
         rune(&mut w, first, &[(13, 8)]);
         rune(&mut w, item, &[(13, 16)]);
         let f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(f.item_property_power(item, 13, true), 30);
-        assert_eq!(f.item_property_power(first, 13, true), 12);
+        assert_eq!(
+            crate::game::items::item_props::item_property_power(f.game.world, item, 13, true),
+            30
+        );
+        assert_eq!(
+            crate::game::items::item_props::item_property_power(f.game.world, first, 13, true),
+            12
+        );
     }
 
     /// A rune slot whose id is no item adds nothing (`GetItemById` null, the JZ at 0x007557BF); the runes after it count.
@@ -607,7 +666,10 @@ mod tests {
         w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(hero);
         rune(&mut w, item, &[(13, 4)]);
         let f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(f.item_property_power(item, 13, true), 6);
+        assert_eq!(
+            crate::game::items::item_props::item_property_power(f.game.world, item, 13, true),
+            6
+        );
     }
 
     /// Through the command: any non-zero flag includes the runes (`local_10 != 0`), and an object that is no item gets the

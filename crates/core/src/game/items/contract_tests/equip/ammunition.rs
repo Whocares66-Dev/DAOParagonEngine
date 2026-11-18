@@ -287,7 +287,11 @@ fn a_launcher_makes_no_ammunition_under_the_switchs_flag() {
     let mut b = Bench::new();
     let c = b.stranger();
     let bow = b.loose("bow");
-    assert!(b.with(|f| f.with_flags(NO_AMMO, |f| f.equip(c, bow, MAIN, ACTIVE))));
+    assert!(b.with(
+        |f| crate::game::items::inventory::with_flags(&mut f.game, NO_AMMO, |f| crate::game::items::equipment::equip(
+            f, c, bow, MAIN, ACTIVE
+        ))
+    ));
     assert_eq!(b.slot(c, AMMO), None);
 }
 
@@ -300,7 +304,7 @@ fn a_load_makes_the_ammunition_as_an_add_does() {
     let bow = b.loose("bow");
     b.data(bow).owner = c;
     b.w.get_mut(c).unwrap().equipped.insert(MAIN, bow);
-    b.with(|f| crate::game::items::make_ammo(f, c));
+    b.with(|f| crate::game::items::make_ammo(&mut f.game, c));
     let ammo = b.slot(c, AMMO).expect("arrows made for the restored bow");
     assert_eq!((b.is_made(ammo), b.data(ammo).base_item), (true, ARROWS));
 }
@@ -428,7 +432,11 @@ fn made_ammunition_is_destroyed_with_nothing_told() {
         assert!(b.equip(c, active_bow, MAIN, SET_0) && b.equip(c, stowed_bow, MAIN, SET_1));
         let (active, stowed) = (b.slot(c, AMMO).unwrap(), b.stowed(c, SET_1, AMMO).unwrap());
         b.heard();
-        b.with(|f| f.with_flags(r.flags, |f| f.destroy_made_ammo(c, r.set)));
+        b.with(|f| {
+            crate::game::items::inventory::with_flags(&mut f.game, r.flags, |f| {
+                crate::game::items::equipment::destroy_made_ammo(f, c, r.set)
+            })
+        });
         assert_eq!(!b.gone(active), r.set0_left || r.flags == NO_AMMO, "{}", r.case);
         assert_eq!(!b.gone(stowed), r.set1_left || r.flags == NO_AMMO, "{}", r.case);
         assert!(!b.in_pack(c, active) && !b.in_pack(c, stowed), "{}", r.case);
@@ -447,7 +455,7 @@ fn only_made_ammunition_is_destroyed() {
         let slot = if real { AMMO } else { MAIN };
         assert!(b.equip(c, held, slot, SET_0), "{name}");
         b.heard();
-        b.with(|f| f.destroy_made_ammo(c, SET_0));
+        b.with(|f| crate::game::items::equipment::destroy_made_ammo(&mut f.game, c, SET_0));
         assert_eq!(b.slot(c, slot), Some(held), "{name}");
         assert!(!b.gone(held), "{name}");
         assert!(b.told().is_empty(), "{name}");
@@ -531,18 +539,18 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
             crate::game::items::remove_before_destroy(&mut b.w, launcher);
         }
         b.with(|f| {
-            f.with_flags(r.flags, |f| match r.how {
+            crate::game::items::inventory::with_flags(&mut f.game, r.flags, |f| match r.how {
                 Removal => {
-                    f.take_item(launcher);
+                    crate::game::items::inventory::take_item(f, launcher);
                 }
                 Unequip => {
-                    f.unequip(c, launcher);
+                    crate::game::items::equipment::unequip(f, c, launcher);
                 }
                 DisplacedByAnEquip => {
-                    f.equip(c, replacement, MAIN, r.set);
+                    crate::game::items::equipment::equip(f, c, replacement, MAIN, r.set);
                 }
                 SplitOffPart => {
-                    f.remove_item(launcher, 1);
+                    crate::game::items::inventory::remove_item(f, launcher, 1);
                 }
                 Destroyed => {}
             })
@@ -569,7 +577,7 @@ fn a_launcher_leaving_leaves_real_ammunition_and_an_item_with_no_ammo_leaves_non
     let bow = b.loose("bow");
     let arrows = b.loose("arrows");
     assert!(b.equip(c, bow, MAIN, ACTIVE) && b.equip(c, arrows, AMMO, ACTIVE));
-    b.with(|f| f.take_item(bow));
+    b.with(|f| crate::game::items::inventory::take_item(&mut f.game, bow));
     assert_eq!(b.slot(c, AMMO), Some(arrows));
 
     let c = b.stranger();
@@ -580,7 +588,7 @@ fn a_launcher_leaving_leaves_real_ammunition_and_an_item_with_no_ammo_leaves_non
     b.data(sword).owner = c;
     b.data(bow).owner = OBJECT_INVALID;
     b.w.get_mut(c).unwrap().equipped.insert(MAIN, sword);
-    b.with(|f| f.take_item(sword));
+    b.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
     assert_eq!(b.slot(c, AMMO), Some(made));
 }
 
@@ -595,7 +603,7 @@ fn the_launchers_unequip_is_heard_before_its_made_ammunition_is_destroyed() {
     let ammo = b.slot(c, AMMO).unwrap();
     b.scripts.add("rec", watch_ops(ammo));
     b.printed();
-    b.with(|f| f.take_item(bow));
+    b.with(|f| crate::game::items::inventory::take_item(&mut f.game, bow));
     let printed = b.printed();
     let at = printed
         .iter()
@@ -691,7 +699,7 @@ fn a_shot_spends_one_real_arrow_from_a_stack() {
             None => b.slot(c, AMMO).unwrap(),
         };
         let before = b.data(slot).stack;
-        b.with(|f| f.shot_fired(c));
+        b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
         assert_eq!(b.slot(c, AMMO), Some(slot), "{}", r.case);
         let spent = i32::from(r.resref == Some("arrows") && !r.infinite);
         assert_eq!(b.data(slot).stack, before - spent, "{}", r.case);
@@ -708,7 +716,7 @@ fn a_shots_removal_names_the_split_copy() {
     b.data(arrows).stack = 5;
     assert!(b.equip(hero, arrows, AMMO, ACTIVE));
     crate::test_support::events(&mut b.w);
-    b.with(|f| f.shot_fired(hero));
+    b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, hero));
     let removed: Vec<u32> = crate::test_support::events(&mut b.w)
         .into_iter()
         .filter(|e| e.1 == crate::game::items::EVENT_INVENTORY_REMOVED)
@@ -750,7 +758,7 @@ fn a_shot_that_spends_the_last_arrow_makes_the_launchers_in_its_place() {
         }
         let arrows = b.loose("arrows");
         assert!(b.equip(c, arrows, AMMO, ACTIVE), "{}", r.case);
-        b.with(|f| f.shot_fired(c));
+        b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
         assert!(b.w.get(arrows).is_none(), "{}", r.case);
         match b.slot(c, AMMO) {
             Some(ammo) => assert!(
@@ -773,7 +781,7 @@ fn a_shot_into_an_empty_slot_makes_nothing() {
     assert!(b.equip(c, bow, MAIN, ACTIVE));
     let made = b.slot(c, AMMO).unwrap();
     assert!(b.unequip(c, made));
-    b.with(|f| f.shot_fired(c));
+    b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
     assert_eq!(b.slot(c, AMMO), None);
 }
 
@@ -805,7 +813,12 @@ fn the_weapons_projectile_is_its_ammunitions() {
         let c = b.stranger();
         let held = b.loose(r.resref);
         assert!(b.equip(c, held, MAIN, ACTIVE), "{}", r.case);
-        assert_eq!(b.with(|f| f.weapon_projectile(c)), r.want, "{}", r.case);
+        assert_eq!(
+            b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables(), c)),
+            r.want,
+            "{}",
+            r.case
+        );
     }
 }
 
@@ -854,7 +867,12 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
             .locals
             .ints
             .insert(PROJECTILE_OVERRIDE.into(), r.value);
-        assert_eq!(b.with(|f| f.weapon_projectile(c)), r.want, "{}", r.case);
+        assert_eq!(
+            b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables(), c)),
+            r.want,
+            "{}",
+            r.case
+        );
     }
     let mut b = Bench::new();
     let c = b.stranger();
@@ -873,7 +891,7 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
         .insert(PROJECTILE_OVERRIDE.into(), 3);
     assert!(b.unequip(c, ammo));
     assert_eq!(
-        b.with(|f| f.weapon_projectile(c)),
+        b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables(), c)),
         None,
         "no ammunition item, no projectile"
     );

@@ -553,7 +553,7 @@ pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
     ) {
         f.game.world.clear_all_commands_hard(o);
     }
-    crate::game::items::switch_weapon_set(f, o, -1);
+    crate::game::items::switch_weapon_set(&mut f.game, o, -1);
     update_quickbar_usable(f, o);
 }
 

@@ -137,7 +137,7 @@ pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHo
         Err(failure) => failure,
         Ok(false) => SUCCESSFUL,
         Ok(true) => {
-            crate::game::items::loot::fill_body_bag(cx.f, target);
+            crate::game::items::loot::fill_body_bag(&mut cx.f.game, target);
             let action =
                 cx.f.game
                     .world

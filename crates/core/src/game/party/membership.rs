@@ -548,9 +548,9 @@ impl Functions<'_> {
         if let Some(c) = self.game.world.get_mut(o) {
             c.inventory = items.clone();
         }
-        self.with_flags(crate::game::items::NO_EVENTS, |f| {
+        crate::game::items::inventory::with_flags(&mut self.game, crate::game::items::NO_EVENTS, |game| {
             for item in items {
-                f.move_into(item, party);
+                crate::game::items::inventory::move_into(game, item, party);
             }
         });
         // The old Inventory deleted (0x006A8CCF): what it still lists is listed nowhere after.

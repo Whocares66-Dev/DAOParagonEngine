@@ -17,7 +17,6 @@ use crate::game::items::item_props;
 use crate::game::performing;
 use crate::math::Vec3;
 use crate::scripting::delivery;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
 use crate::scripting::events::Queued;
 use crate::world::World;
@@ -63,9 +62,7 @@ pub fn on_anim_event_attack_impact(game: &mut Game<'_>, attacker: u32, event_tex
     };
     blow.hands[hand] = record;
     attack_impact(game.world, attacker, record.target, &blow);
-    through_functions(game, |f| {
-        item_props::landed_blow(f, attacker, record.target, &blow, false)
-    });
+    item_props::landed_blow(game.world, game.tables(), attacker, record.target, &blow, false);
     Some((record.target, record.result))
 }
 

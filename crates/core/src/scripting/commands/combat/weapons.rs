@@ -13,7 +13,10 @@ impl Functions<'_> {
         // spells_combat.md): the style of its combat animation set, 0 for anything not a
         // creature. The set is not kept: it is taken from the weapons in hand (items.rs).
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        m.push(Value::Int(self.weapon_style(o)));
+        m.push(Value::Int(crate::game::items::equipment::weapon_style(
+            self.game.world,
+            o,
+        )));
         Ok(())
     }
 
@@ -49,8 +52,20 @@ impl Functions<'_> {
         m.push(match (command, valid) {
             (699, false) => Value::Int(-1),
             (_, false) => Value::Float(WEAPON_DEFAULT),
-            (699, true) => Value::Int(self.weapon_column(o, main_hand, command) as i32),
-            _ => Value::Float(self.weapon_column(o, main_hand, command)),
+            (699, true) => Value::Int(crate::game::items::equipment::weapon_column(
+                self.game.world,
+                self.game.tables(),
+                o,
+                main_hand,
+                command,
+            ) as i32),
+            _ => Value::Float(crate::game::items::equipment::weapon_column(
+                self.game.world,
+                self.game.tables(),
+                o,
+                main_hand,
+                command,
+            )),
         });
         Ok(())
     }
@@ -76,7 +91,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let set = m.pop_int()?;
         if crate::game::combat::is_creature(self.game.world, o) {
-            crate::game::items::switch_weapon_set(self, o, set);
+            crate::game::items::switch_weapon_set(&mut self.game, o, set);
         }
         Ok(())
     }

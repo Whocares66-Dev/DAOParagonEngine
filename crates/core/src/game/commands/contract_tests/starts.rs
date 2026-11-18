@@ -262,12 +262,25 @@ fn sword(w: &mut World) -> u32 {
 /// as `drawn` says: the stage, the creature, the two swords.
 fn armed(drawn: bool) -> (Stage, u32, u32, u32) {
     let (mut s, c) = alone();
+    s.data = Some(&crate::test_support::SWORD_SLOTS);
     s.w.get_mut(c).unwrap().script = "creature_core".into();
     let (first, second) = (sword(&mut s.w), sword(&mut s.w));
     {
         let mut f = s.functions();
-        assert!(f.equip(c, first, SLOT_MAIN, -1));
-        assert!(f.equip(c, second, SLOT_MAIN, 1));
+        assert!(crate::game::items::equipment::equip(
+            &mut f.game,
+            c,
+            first,
+            SLOT_MAIN,
+            -1
+        ));
+        assert!(crate::game::items::equipment::equip(
+            &mut f.game,
+            c,
+            second,
+            SLOT_MAIN,
+            1
+        ));
     }
     s.w.get_mut(c)
         .unwrap()

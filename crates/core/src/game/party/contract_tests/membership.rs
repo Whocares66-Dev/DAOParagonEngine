@@ -1200,7 +1200,7 @@ fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
                 stack: 1,
                 ..Default::default()
             };
-            crate::game::items::saved::restore_item(&mut f, party, &item, crate::game::items::saved::Holding::Pack)
+            crate::game::items::saved::restore_item(&mut f.game, party, &item, crate::game::items::saved::Holding::Pack)
                 .unwrap()
         })
     };

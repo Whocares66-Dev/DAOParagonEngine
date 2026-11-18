@@ -16,9 +16,9 @@
 //! `ItemLocation::LoadItemsFromTemplate` 0x00761EC0 (the stock).
 
 use super::{StoreFields, StoreStock, StoreTemplate, get, get_mut};
-use crate::game::items::saved::{Holding, SavedItem, restore_item};
+use crate::game::Game;
+use crate::game::items::saved::{Holding, SavedItem};
 use crate::game::items::{NO_EVENTS, NO_ITEM_LIMIT, TemplateItem};
-use crate::scripting::commands::Functions;
 
 /// Where a store's own state comes from once its template is read.
 pub enum Source<'a> {
@@ -42,39 +42,39 @@ pub struct SavedStore<'a> {
 }
 
 /// `store` loaded from its template and `source`. False where it has no template, or is no store: the area deletes it.
-pub fn load(f: &mut Functions<'_>, store: u32, template: Option<&StoreTemplate>, source: Source<'_>) -> bool {
+pub fn load(game: &mut Game<'_>, store: u32, template: Option<&StoreTemplate>, source: Source<'_>) -> bool {
     let Some(template) = template else {
         return false;
     };
-    if get(f.game.world, store).is_none() {
+    if get(game.world, store).is_none() {
         return false;
     }
     match source {
         Source::Area(fields) => {
-            read_template(f, store, template, true);
-            if let Some(s) = get_mut(f.game.world, store) {
+            read_template(game, store, template, true);
+            if let Some(s) = get_mut(game.world, store) {
                 s.read_fields(fields);
             }
         }
         // The save's path runs under the flag 0x2 (0x007EB862): nothing it adds is heard.
-        Source::Save(saved) => f.with_flags(NO_EVENTS, |f| {
-            read_template(f, store, template, false);
-            read_save(f, store, saved);
+        Source::Save(saved) => crate::game::items::inventory::with_flags(game, NO_EVENTS, |game| {
+            read_template(game, store, template, false);
+            read_save(game, store, saved);
         }),
     }
-    f.game.world.set_max_slots(store, NO_ITEM_LIMIT);
+    game.world.set_max_slots(store, NO_ITEM_LIMIT);
     true
 }
 
 /// The template's fields read over the store, and its stock made where `with_stock` (`ReadFields`' flags 9 leave it out,
 /// the test at 0x007EBFFC).
-fn read_template(f: &mut Functions<'_>, store: u32, template: &StoreTemplate, with_stock: bool) {
-    if let Some(s) = get_mut(f.game.world, store) {
+fn read_template(game: &mut Game<'_>, store: u32, template: &StoreTemplate, with_stock: bool) {
+    if let Some(s) = get_mut(game.world, store) {
         s.read_fields(&template.fields);
     }
     if with_stock {
         for entry in &template.items {
-            stock(f, store, entry);
+            stock(game, store, entry);
         }
     }
 }
@@ -82,9 +82,9 @@ fn read_template(f: &mut Functions<'_>, store: u32, template: &StoreTemplate, wi
 /// One stock entry made and added to the stock by the ordinary add (`AddItemFindingPlace` 0x00761940): it merges onto a
 /// like stack, and the store hears INVENTORY_ADDED. The entry's StackSize and Infinite are read over the item's own; a store's
 /// entry has no Droppable or Stealable, so a stocked item is neither (the template's own, which no `.uti` sets).
-fn stock(f: &mut Functions<'_>, store: u32, entry: &StoreStock) {
-    let Some(item) = f.make_item(&entry.resref) else {
-        f.game.print(format!("store: no item {}", entry.resref));
+fn stock(game: &mut Game<'_>, store: u32, entry: &StoreStock) {
+    let Some(item) = crate::game::items::inventory::make_item(game, &entry.resref) else {
+        game.print(format!("store: no item {}", entry.resref));
         return;
     };
     let fields = TemplateItem {
@@ -93,25 +93,25 @@ fn stock(f: &mut Functions<'_>, store: u32, entry: &StoreStock) {
         infinite: Some(entry.infinite),
         ..TemplateItem::default()
     };
-    f.read_entry_fields(item, &fields);
-    f.add_item(item, store);
+    crate::game::items::inventory::read_entry_fields(game.world, item, &fields);
+    crate::game::items::inventory::add_item(game, item, store);
 }
 
 /// The save's state read over the template's (`Store::LoadFromStruct` 0x007EC0B0): the event script, the fields, then the
 /// stock with its MaxItems.
-fn read_save(f: &mut Functions<'_>, store: u32, saved: &SavedStore<'_>) {
-    if let Some(o) = f.game.world.get_mut(store)
+fn read_save(game: &mut Game<'_>, store: u32, saved: &SavedStore<'_>) {
+    if let Some(o) = game.world.get_mut(store)
         && !saved.event_script.is_empty()
     {
         o.script = saved.event_script.to_owned();
     }
-    if let Some(s) = get_mut(f.game.world, store) {
+    if let Some(s) = get_mut(game.world, store) {
         s.read_fields(&saved.fields);
     }
     if let Some(slots) = saved.max_items {
-        f.game.world.set_max_slots(store, slots);
+        game.world.set_max_slots(store, slots);
     }
     for item in saved.items {
-        restore_item(f, store, item, Holding::Pack);
+        crate::game::items::saved::restore_item(game, store, item, Holding::Pack);
     }
 }

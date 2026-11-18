@@ -377,7 +377,7 @@ pub(super) fn screen_message(
         "RepairItem" | "RepairItemMessage" => {
             let Some(&item) = n.first() else { return true };
             let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::game::items::repair_item_gui(f, item as u32)
+                paragon_core::game::items::repair_item_gui(f.game.world, item as u32)
             });
             tree.0.lock().unwrap().gui_sounds.extend(moved.sound_row);
         }
@@ -388,9 +388,9 @@ pub(super) fn screen_message(
             // EquipItemMessage (0x006BE330) and UnequipItemMessage (0x006BC050): the click by the item's type, and
             // the inventory's full overlay for an unequip the backpack refused.
             let moved = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
-                "SelectedChar.EquipItem" => paragon_core::game::items::equip_item_gui(f, who, item, slot),
-                "SelectedChar.UnequipItem" => paragon_core::game::items::unequip_item_gui(f, who, item),
-                _ => paragon_core::game::items::drop_item_gui(f, who, item),
+                "SelectedChar.EquipItem" => paragon_core::game::items::equip_item_gui(&mut f.game, who, item, slot),
+                "SelectedChar.UnequipItem" => paragon_core::game::items::unequip_item_gui(&mut f.game, who, item),
+                _ => paragon_core::game::items::drop_item_gui(&mut f.game, who, item),
             });
             {
                 let mut t = tree.0.lock().unwrap();
@@ -412,7 +412,7 @@ pub(super) fn screen_message(
         "SelectedChar.SwitchWeaponSetNow" => {
             if let Some(&set) = n.first() {
                 crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                    paragon_core::game::items::switch_weapon_set(f, who, set);
+                    paragon_core::game::items::switch_weapon_set(&mut f.game, who, set);
                 });
             }
         }

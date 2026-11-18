@@ -171,7 +171,7 @@ impl Functions<'_> {
         {
             return WeaponStyle::NoStyle;
         }
-        let (main, off, two_handed) = crate::game::items::hand_types(self.game.world, self.game.tables, creature);
+        let (main, off, two_handed) = crate::game::items::hand_types(self.game.world, self.game.tables(), creature);
         WeaponStyle::of_hands(main, off, two_handed)
     }
 

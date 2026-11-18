@@ -84,7 +84,7 @@ fn add_property_vfx_effect(game: &mut Game<'_>, holder: u32, outer: u32, row: i3
 /// The passive property's visual (`ApplyProperty` 0x00759190 at 0x007594EB): its row's `VFX`, when it has one, put on the
 /// item whose list it is, and its id kept at the index (-1 where there is none: the exe stores it either way).
 pub(crate) fn apply_passive_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, index: usize, property: i32) {
-    let row = crate::game::items::item_props::property_int(game.tables, property, COLUMN_VFX);
+    let row = crate::game::items::item_props::property_int(game.tables(), property, COLUMN_VFX);
     let id = if row != 0 {
         add_property_vfx_effect(game, item, outer, row, property)
     } else {
@@ -124,7 +124,7 @@ pub(crate) fn apply_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, ind
         set_property_vfx_id(game.world, item, index, -1);
         return;
     }
-    let row = crate::game::items::item_props::property_int(game.tables, property, COLUMN_VFX);
+    let row = crate::game::items::item_props::property_int(game.tables(), property, COLUMN_VFX);
     if row == 0 {
         return;
     }
@@ -142,7 +142,7 @@ pub(crate) fn apply_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, ind
 pub(crate) fn apply_last_on_hit_property_vfx(game: &mut Game<'_>, item: u32, outer: u32) -> bool {
     let list = crate::game::items::item_props::item_properties(game.world, item);
     for (index, (property, power)) in list.iter().enumerate().rev() {
-        if crate::game::items::item_props::property_int(game.tables, *property, "IPType") == IP_ON_HIT {
+        if crate::game::items::item_props::property_int(game.tables(), *property, "IPType") == IP_ON_HIT {
             apply_property_vfx(game, item, outer, index, *property, *power);
             return true;
         }

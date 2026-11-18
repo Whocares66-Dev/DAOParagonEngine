@@ -74,14 +74,14 @@ impl Functions<'_> {
         let found: Vec<u32> = match self.game.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
                 let equipped = if option > 0 {
-                    self.held(o, OPTION_EQUIPPED)
+                    crate::game::items::inventory::held(self.game.world, o, OPTION_EQUIPPED)
                 } else {
                     Vec::new()
                 };
                 let backpack = if option != OPTION_EQUIPPED {
                     // The Inventory attribute (+0xBF0, 0x00672660). Without bIgnorePlotItems its iterator
                     // (`Inventory::CreateIterator` 0x00740530): the Backpack's items, then the PlotItems', no Money.
-                    let mut listed = self.location_items(o);
+                    let mut listed = crate::game::items::inventory::location_items(self.game.world, o);
                     if ignore_plot {
                         // The Inventory's Backpack (+0x8) alone, iterated by itself (0x00672676).
                         listed.retain(|&i| {
@@ -103,11 +103,12 @@ impl Functions<'_> {
                 };
                 equipped.into_iter().chain(backpack).filter(|&i| wanted(i)).collect()
             }
-            Some(ObjectType::Placeable | ObjectType::Store) => self
-                .held(o, OPTION_BACKPACK)
-                .into_iter()
-                .filter(|&i| self.game.world.get(i).is_some_and(matches_tag))
-                .collect(),
+            Some(ObjectType::Placeable | ObjectType::Store) => {
+                crate::game::items::inventory::held(self.game.world, o, OPTION_BACKPACK)
+                    .into_iter()
+                    .filter(|&i| self.game.world.get(i).is_some_and(matches_tag))
+                    .collect()
+            }
             _ => Vec::new(),
         };
         m.push(Value::array(0x43, found.into_iter().map(Value::Object).collect()));
@@ -120,7 +121,7 @@ impl Functions<'_> {
         let item = m.pop_object()?;
         let slot = m.pop_int()?;
         let set = m.pop_int()?;
-        let done = self.equip(creature, item, slot, set);
+        let done = crate::game::items::equipment::equip(&mut self.game, creature, item, slot, set);
         m.push(Value::Int(done.into()));
         Ok(())
     }
@@ -129,7 +130,7 @@ impl Functions<'_> {
         let creature = m.pop_object()?;
         let item = m.pop_object()?;
         // UnequipItem 0x0065CDA0: `CCCreature::Unequip(item)` on the creature, whatever holds the item (0x006B7690).
-        let done = self.unequip(creature, item);
+        let done = crate::game::items::equipment::unequip(&mut self.game, creature, item);
         m.push(Value::Int(done.into()));
         Ok(())
     }
@@ -145,7 +146,9 @@ impl Functions<'_> {
         // DAOLib dev/ITEMS.md): 0x4 keeps the party's "Items received" alert back (OnItemAdded 0x006313A0).
         let bits = if suppress { NO_CAN_ADD | NO_ALERT } else { NO_CAN_ADD };
         // The made list's back (`VectorBackOrDefault` 0x0066DF50 at 0x0067385E), or OBJECT_INVALID (EBX, 0x00673767).
-        let last = self.with_flags(bits, |f| f.create_items(&resref, target, count, &tag, droppable));
+        let last = crate::game::items::inventory::with_flags(&mut self.game, bits, |game| {
+            crate::game::items::inventory::create_items(game, &resref, target, count, &tag, droppable)
+        });
         m.push(Value::Object(last)); // StackPushObject, 0x006738B9
         Ok(())
     }
@@ -154,7 +157,7 @@ impl Functions<'_> {
         let creature = m.pop_object()?;
         let template = m.pop_string()?;
         let replace = m.pop_int()? != 0;
-        self.load_items_from_template(creature, &template, replace);
+        crate::game::items::inventory::load_items_from_template(&mut self.game, creature, &template, replace);
         Ok(())
     }
 
@@ -163,7 +166,7 @@ impl Functions<'_> {
         // REMOVEITEMFROMINVENTORY 0x0066C400 (RemoveItem): the count is popped for 2 or more arguments alone, else it stays
         // -1, the whole item (`CMP argc,2 / JL` at 0x0066C45D, the -1 set at 0x0066C455).
         let n = if args >= 2 { m.pop_int()? } else { -1 };
-        self.remove_item(item, n);
+        crate::game::items::inventory::remove_item(&mut self.game, item, n);
         Ok(())
     }
 
@@ -189,7 +192,7 @@ impl Functions<'_> {
         let all = n == -1;
         // The tag match is exact, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30, reached by the slot-8 call at 0x006661A1; `held_by_tag_in` ignores case.
         let exact = |f: &Self, option| {
-            let mut items = f.held_by_tag_in(o, &tag, option);
+            let mut items = crate::game::items::inventory::held_by_tag_in(f.game.world, o, &tag, option);
             items.retain(|&i| f.game.world.get(i).is_some_and(|i| *i.tag == *tag));
             items
         };
@@ -215,7 +218,7 @@ impl Functions<'_> {
         let equipment = exact(self, OPTION_EQUIPPED);
         let in_backpack: i32 = backpack
             .iter()
-            .filter(|&&i| !self.is_made(i))
+            .filter(|&&i| !crate::game::items::equipment::is_made(self.game.world, i))
             .map(|&i| crate::game::items::inventory::item(self.game.world, i).map_or(0, |i| i.stack))
             .sum();
         let short = !all && in_backpack < n;
@@ -228,12 +231,16 @@ impl Functions<'_> {
             // is (`ItemPossessor::TakeItemsByTag` 0x00763070), and the command destroys every item in it.
             let dropped = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
             let mut out = |f: &mut Self, item: u32| {
-                f.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
+                crate::game::items::inventory::take_item(&mut f.game, item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
                 if !dropped {
                     moved.push(item);
                 }
             };
-            let taken: Vec<u32> = backpack.iter().copied().filter(|&i| !self.is_made(i)).collect();
+            let taken: Vec<u32> = backpack
+                .iter()
+                .copied()
+                .filter(|&i| !crate::game::items::equipment::is_made(self.game.world, i))
+                .collect();
             for item in taken {
                 out(self, item);
             }
@@ -252,7 +259,7 @@ impl Functions<'_> {
                 // below the stack splits that many off (0x00761AAE), else the whole item is taken.
                 let have = if infinite { i32::MAX } else { stack };
                 if left < have {
-                    if let Some(copy) = self.split_off(item, left) {
+                    if let Some(copy) = crate::game::items::stacking::split_off(&mut self.game, item, left) {
                         out(self, copy);
                     }
                     left = 0;
@@ -279,7 +286,7 @@ impl Functions<'_> {
             if (n <= 0 && !all) || (worn && all) {
                 break;
             }
-            let Some((taken, removed)) = self.take_count(item, n) else {
+            let Some((taken, removed)) = crate::game::items::inventory::take_count(&mut self.game, item, n) else {
                 continue;
             };
             moved.extend(taken);
@@ -287,7 +294,7 @@ impl Functions<'_> {
                 n -= removed;
             }
         }
-        self.for_script_remove_items_by_tag(moved); // 0x007621E0, CALL at 0x006661AF
+        crate::game::items::inventory::for_script_remove_items_by_tag(&mut self.game, moved); // 0x007621E0, CALL at 0x006661AF
         Ok(())
     }
 
@@ -298,7 +305,10 @@ impl Functions<'_> {
         // with none answering 0 and an empty move: the same walk over what it holds.
         let o = m.pop_object()?;
         let tag = m.pop_string()?;
-        let count = self.held_by_tag(o, &tag).into_iter().map(|i| self.count_of(i)).sum();
+        let count = crate::game::items::inventory::held_by_tag(self.game.world, o, &tag)
+            .into_iter()
+            .map(|i| crate::game::items::inventory::count_of(self.game.world, self.game.tables(), i))
+            .sum();
         m.push(Value::Int(count));
         Ok(())
     }
@@ -320,9 +330,9 @@ impl Functions<'_> {
         // +0x19C is the party's +0x20C, the Inventory itself (stored at 0x0063A9AC). A placeable's
         // (`CCPlaceable::FindItemByTag` 0x0074CFA0) and a store's (`Store::FindItemByTag` 0x007EB4E0) walk their one
         // list as it is.
-        let backpack = self.held_by_tag_in(o, &tag, OPTION_BACKPACK);
+        let backpack = crate::game::items::inventory::held_by_tag_in(self.game.world, o, &tag, OPTION_BACKPACK);
         let backpack = if self.game.world.is_inventory(o) {
-            let mut listed = self.backpack_then_plot(backpack);
+            let mut listed = crate::game::items::inventory::backpack_then_plot(self.game.world, backpack);
             listed.retain(|&i| {
                 crate::game::items::inventory::item(self.game.world, i)
                     .is_none_or(|i| InventoryList::of(i) != InventoryList::Money)
@@ -333,7 +343,12 @@ impl Functions<'_> {
         };
         let first = backpack
             .into_iter()
-            .chain(self.held_by_tag_in(o, &tag, OPTION_EQUIPPED))
+            .chain(crate::game::items::inventory::held_by_tag_in(
+                self.game.world,
+                o,
+                &tag,
+                OPTION_EQUIPPED,
+            ))
             .find(|&i| self.game.world.get(i).is_some_and(|i| *i.tag == *tag));
         m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
         Ok(())
@@ -347,12 +362,14 @@ impl Functions<'_> {
         let from = m.pop_object()?;
         let to = m.pop_object()?;
         let item = m.pop_object()?;
-        if self.possessor(from)
-            && self.possessor(to)
+        if crate::game::items::inventory::possessor(self.game.world, from)
+            && crate::game::items::inventory::possessor(self.game.world, to)
             && crate::game::items::inventory::item(self.game.world, item).is_some()
         {
             // g_inventoryFlags (0x00C371B4) is OR'd with 0x10 (NO_CAN_ADD) around ForScript_MoveItem and restored (0x00665FCF); the move is `ForScript_MoveItem`'s call at 0x00665FE4, whose `MoveItemToSlot` is called at 0x00763462.
-            self.with_flags(NO_CAN_ADD, |f| f.move_into(item, to)); // MoveItemToSlot's call, 0x00763462
+            crate::game::items::inventory::with_flags(&mut self.game, NO_CAN_ADD, |game| {
+                crate::game::items::inventory::move_into(game, item, to)
+            }); // MoveItemToSlot's call, 0x00763462
         }
         Ok(())
     }
@@ -365,11 +382,11 @@ impl Functions<'_> {
         // not the whole Inventory: its PlotItems (+0x18) and Money (+0x28) are neither walked nor moved, so a plot
         // item and copper stay, unnoted; what is worn is a separate location and stays too.
         let chest = m.pop_object()?;
-        if !self.is_placeable(chest) {
+        if !crate::game::items::inventory::is_placeable(self.game.world, chest) {
             return Ok(());
         }
         let party = self.game.world.party();
-        let mut items: Vec<u32> = self.held(party, OPTION_BACKPACK);
+        let mut items: Vec<u32> = crate::game::items::inventory::held(self.game.world, party, OPTION_BACKPACK);
         items.retain(|&i| {
             crate::game::items::inventory::item(self.game.world, i)
                 .is_some_and(|d| InventoryList::of(d) == InventoryList::Backpack)
@@ -387,9 +404,9 @@ impl Functions<'_> {
         }
         // Then the whole list moved under the inventory flags' 0x100 (0x00638E2E, restored at 0x00638E8A):
         // `ItemLocation::MoveAllItems` 0x00762E90, CALL at 0x00638E52, each item by `MoveItemToSlot` (0x00762D60).
-        self.with_flags(NO_WRAPPER_CHECK, |f| {
+        crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
             for item in items {
-                f.move_into(item, chest);
+                crate::game::items::inventory::move_into(game, item, chest);
             }
         });
         crate::game::effects::shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
@@ -406,7 +423,7 @@ impl Functions<'_> {
         // the live slots (+0x24), then set 0's and set 1's storage (+0x48, +0x68), so every set's go.
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
-        if !self.is_placeable(chest)
+        if !crate::game::items::inventory::is_placeable(self.game.world, chest)
             || self
                 .game
                 .world
@@ -432,7 +449,9 @@ impl Functions<'_> {
                     weapon_set: set as u32,
                 },
             );
-            self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
+            crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
+                crate::game::items::inventory::move_into(game, item, chest)
+            });
         }
         crate::game::effects::shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70
         Ok(())
@@ -444,12 +463,14 @@ impl Functions<'_> {
         // as the party's back into its backpack; what the player added,
         // or a member's stored equipment, stays.
         let chest = m.pop_object()?;
-        if !self.is_placeable(chest) {
+        if !crate::game::items::inventory::is_placeable(self.game.world, chest) {
             return Ok(());
         }
         let party = self.game.world.party();
-        for item in self.stored_in(chest, party) {
-            self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, party));
+        for item in crate::game::items::inventory::stored_in(self.game.world, chest, party) {
+            crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
+                crate::game::items::inventory::move_into(game, item, party)
+            });
         }
         Ok(())
     }
@@ -460,7 +481,7 @@ impl Functions<'_> {
         // with the follower back to their slot and set, the slot's refusal not asked (g_inventoryFlags |= 0x100 at 0x00639467).
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
-        if !self.is_placeable(chest)
+        if !crate::game::items::inventory::is_placeable(self.game.world, chest)
             || self
                 .game
                 .world
@@ -469,7 +490,7 @@ impl Functions<'_> {
         {
             return Ok(());
         }
-        for item in self.stored_in(chest, follower) {
+        for item in crate::game::items::inventory::stored_in(self.game.world, chest, follower) {
             // Placed as a move is (0x00762990: the slot's test first, then out of the chest, then in): the chest's
             // removal is `CCPlaceable::OnItemRemoved` (0x0074FC60: REMOVED, the party forgets the item as
             // stored, the emptied check), which `take_item` is. The moves run with the inventory flags' 0x100 held
@@ -477,9 +498,9 @@ impl Functions<'_> {
             // 346 and 347 run theirs, so an item the follower could no longer equip goes back all the same.
             if let Some(at) = self.game.world.party_state.stored_items.get(&item).copied() {
                 let (slot, set) = (at.slot as i32, at.weapon_set as i32);
-                self.with_flags(NO_WRAPPER_CHECK, |f| {
-                    f.take_item(item); // MoveItemTo's RemoveItem call, 0x00762AC5
-                    f.equip(follower, item, slot, set);
+                crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
+                    crate::game::items::inventory::take_item(game, item); // MoveItemTo's RemoveItem call, 0x00762AC5
+                    crate::game::items::equipment::equip(game, follower, item, slot, set);
                 });
             }
         }
@@ -496,9 +517,12 @@ impl Functions<'_> {
         let to = m.pop_object()?;
         // The handler (0x00666020) moves nothing unless both are item possessors (GetItemPossessorById 0x005D5C20,
         // the JZs at 0x0066608A and 0x0066608E): an area or an item, as source or target, is left as it is.
-        if from != to && self.possessor(from) && self.possessor(to) {
-            for item in self.location_items(from) {
-                self.move_into(item, to);
+        if from != to
+            && crate::game::items::inventory::possessor(self.game.world, from)
+            && crate::game::items::inventory::possessor(self.game.world, to)
+        {
+            for item in crate::game::items::inventory::location_items(self.game.world, from) {
+                crate::game::items::inventory::move_into(&mut self.game, item, to);
             }
         }
         Ok(())

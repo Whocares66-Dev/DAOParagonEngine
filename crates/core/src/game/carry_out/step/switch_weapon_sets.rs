@@ -21,6 +21,6 @@ pub(super) fn switch_weapon_set(cx: &mut StepCx<'_, '_>, set: i32) -> Answer {
     if !creature {
         return Answer::Failed(INVALID_DATA);
     }
-    crate::game::items::switch_weapon_set(cx.f, cx.object, set);
+    crate::game::items::switch_weapon_set(&mut cx.f.game, cx.object, set);
     Answer::Done
 }

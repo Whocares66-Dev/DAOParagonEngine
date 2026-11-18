@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::game::effects::EffectData;
-use crate::game::items::drop_item_gui;
 use crate::world::destroy::{DESTROY_EVENT, due_at};
 
 /// Whether a stack is infinite.
@@ -64,7 +63,11 @@ fn a_count_removed_from_a_stack_is_a_part_or_the_whole_item() {
         let mut g = Bench::new();
         let (chest, item) = chest_of_arrows(&mut g, stack);
         g.data(item).props.infinite = infinite;
-        assert_eq!(g.with(|f| f.remove_item(item, n)), count, "{case}");
+        assert_eq!(
+            g.with(|f| crate::game::items::inventory::remove_item(&mut f.game, item, n)),
+            count,
+            "{case}"
+        );
         match left {
             Some(rest) => {
                 assert_eq!((g.stack(item), held(&g, chest)), (rest, vec![item]), "{case}");
@@ -75,7 +78,7 @@ fn a_count_removed_from_a_stack_is_a_part_or_the_whole_item() {
     let mut g = Bench::new();
     let (_, endless) = chest_of_arrows(&mut g, 5);
     g.data(endless).props.infinite = true;
-    g.with(|f| f.remove_item(endless, -1));
+    g.with(|f| crate::game::items::inventory::remove_item(&mut f.game, endless, -1));
     assert!(g.gone(endless), "-1 takes an infinite item whole");
 }
 
@@ -86,13 +89,13 @@ fn a_count_removed_from_a_stack_is_a_part_or_the_whole_item() {
 fn a_removal_tells_the_holder_of_the_item_taken() {
     let mut g = Bench::new();
     let (chest, arrows) = chest_of_arrows(&mut g, 10);
-    g.with(|f| f.remove_item(arrows, 3));
+    g.with(|f| crate::game::items::inventory::remove_item(&mut f.game, arrows, 3));
     let told = queued(&g, REMOVED);
     assert_eq!(told.len(), 1);
     assert_eq!(told[0].0, chest);
     assert_ne!(told[0].1, arrows, "the part, not the stack");
     assert!(g.gone(told[0].1), "the part is destroyed");
-    g.with(|f| f.remove_item(arrows, -1));
+    g.with(|f| crate::game::items::inventory::remove_item(&mut f.game, arrows, -1));
     assert_eq!(queued(&g, REMOVED).last(), Some(&(chest, arrows, 0)));
 }
 
@@ -102,7 +105,10 @@ fn a_removal_tells_the_holder_of_the_item_taken() {
 fn a_removal_of_no_item_takes_nothing() {
     let mut g = Bench::new();
     let (chest, arrows) = chest_of_arrows(&mut g, 10);
-    assert_eq!(g.with(|f| f.remove_item(OBJECT_INVALID, -1)), 0);
+    assert_eq!(
+        g.with(|f| crate::game::items::inventory::remove_item(&mut f.game, OBJECT_INVALID, -1)),
+        0
+    );
     assert_eq!(held(&g, chest), [arrows]);
     assert!(queued(&g, REMOVED).is_empty());
 }
@@ -162,7 +168,7 @@ fn a_split_makes_an_item_of_n_and_takes_n_from_a_finite_stack() {
         let mut g = Bench::new();
         let (chest, item) = chest_of_arrows(&mut g, 10);
         g.data(item).props.infinite = infinite;
-        let made = g.with(|f| f.split_off(item, n));
+        let made = g.with(|f| crate::game::items::stacking::split_off(&mut f.game, item, n));
         assert_eq!(made.map(|c| g.stack(c)), copy, "{case}");
         assert!(made != Some(item), "{case}: a new item");
         assert_eq!(g.stack(item), left, "{case}");
@@ -201,7 +207,9 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
     d.material_progress = 3;
     d.unique = true;
     d.props.crafting_recipe = 9;
-    let copy = g.with(|f| f.copy_from(source)).unwrap();
+    let copy = g
+        .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
+        .unwrap();
     assert_ne!(copy, source);
     let (a, b) = (g.w.get(source).unwrap(), g.w.get(copy).unwrap());
     assert_eq!(
@@ -248,7 +256,9 @@ fn a_copy_has_no_script_variables_runes_or_reservations() {
     d.runes = vec![rune, OBJECT_INVALID];
     d.made = true;
     d.reservations = vec![42];
-    let copy = g.with(|f| f.copy_from(source)).unwrap();
+    let copy = g
+        .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
+        .unwrap();
     let c = g.w.get(copy).unwrap();
     assert!(c.locals.ints.is_empty() && c.locals.strings.is_empty());
     let d = c.item.as_ref().unwrap();
@@ -272,7 +282,9 @@ fn a_copy_takes_only_the_sources_valid_effects() {
         })
         .into_iter()
         .collect();
-    let copy = g.with(|f| f.copy_from(source)).unwrap();
+    let copy = g
+        .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
+        .unwrap();
     let ids: Vec<i32> = g.w.get(copy).unwrap().effects.iter().map(|e| e.id).collect();
     assert_eq!(ids, [1, 3]);
 }
@@ -288,7 +300,9 @@ fn a_copys_properties_have_no_kept_effect_or_visual() {
     d.props.powers = vec![1, 1];
     d.props.property_effects = vec![900, 901];
     d.property_vfx.effects = vec![70, 71];
-    let copy = g.with(|f| f.copy_from(source)).unwrap();
+    let copy = g
+        .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
+        .unwrap();
     let b = g.data(copy);
     assert_eq!(
         (&b.props.property_effects, &b.property_vfx.effects),
@@ -305,7 +319,11 @@ fn an_item_taken_from_its_holder_exists_held_by_no_one() {
     let mut g = Bench::new();
     let chest = g.chest();
     let sword = g.create("sword", chest, 1);
-    assert_eq!(g.with(|f| f.take_item(sword)), chest, "the holder is answered");
+    assert_eq!(
+        g.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword)),
+        chest,
+        "the holder is answered"
+    );
     assert!(held(&g, chest).is_empty());
     assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
     assert!(g.w.get(sword).is_some_and(|o| o.item.is_some()), "not destroyed");
@@ -320,7 +338,10 @@ fn a_worn_item_taken_leaves_its_slot() {
     let c = g.stranger();
     let sword = g.loose("sword");
     assert!(g.equip_item(c, sword, MAIN, -1));
-    assert_eq!(g.with(|f| f.take_item(sword)), c);
+    assert_eq!(
+        g.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword)),
+        c
+    );
     assert_eq!(g.slot(c, MAIN), None);
     assert!(!g.w.get(c).unwrap().inventory.contains(&sword));
     assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
@@ -332,8 +353,14 @@ fn a_worn_item_taken_leaves_its_slot() {
 fn taking_an_item_held_by_no_one_does_nothing() {
     let mut g = Bench::new();
     let loose = g.loose("sword");
-    assert_eq!(g.with(|f| f.take_item(loose)), OBJECT_INVALID);
-    assert_eq!(g.with(|f| f.take_item(OBJECT_INVALID)), OBJECT_INVALID);
+    assert_eq!(
+        g.with(|f| crate::game::items::inventory::take_item(&mut f.game, loose)),
+        OBJECT_INVALID
+    );
+    assert_eq!(
+        g.with(|f| crate::game::items::inventory::take_item(&mut f.game, OBJECT_INVALID)),
+        OBJECT_INVALID
+    );
     assert!(g.w.get(loose).is_some());
     assert!(queued(&g, REMOVED).is_empty());
 }
@@ -344,9 +371,9 @@ fn taking_an_item_held_by_no_one_does_nothing() {
 fn a_consumed_item_leaves_its_holder_one_at_a_time() {
     let mut g = Bench::new();
     let (chest, potion) = chest_of_arrows(&mut g, 2);
-    g.with(|f| f.consume_one(potion));
+    g.with(|f| crate::game::items::inventory::consume_one(&mut f.game, potion));
     assert_eq!(g.stack(potion), 1);
-    g.with(|f| f.consume_one(potion));
+    g.with(|f| crate::game::items::inventory::consume_one(&mut f.game, potion));
     assert!(g.gone(potion));
     assert!(held(&g, chest).is_empty());
     assert_eq!(queued(&g, REMOVED).last().map(|e| (e.0, e.1)), Some((chest, potion)));
@@ -635,7 +662,7 @@ fn an_item_not_destroyable_is_taken_out_and_kept() {
     let chest = g.chest();
     let sword = g.create("sword", chest, 1);
     g.w.get_mut(sword).unwrap().state.insert("destroyable", 0);
-    g.with(|f| f.for_script_remove_items_by_tag(vec![sword]));
+    g.with(|f| crate::game::items::inventory::for_script_remove_items_by_tag(&mut f.game, vec![sword]));
     assert!(held(&g, chest).is_empty());
     g.w.destroy_due();
     assert!(g.w.get(sword).is_some());
@@ -673,12 +700,19 @@ fn a_dropped_item_is_deleted_wherever_it_is() {
         let hero = g.w.hero();
         let sword = g.loose("sword");
         if packed {
-            assert!(g.with(|f| f.add_item(sword, hero)), "{case}");
+            assert!(
+                g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, hero)),
+                "{case}"
+            );
         }
         if let Some(slot) = slot {
             assert!(g.equip_item(hero, sword, slot, -1), "{case}");
         }
-        assert!(g.with(|f| drop_item_gui(f, hero, sword)).done, "{case}");
+        assert!(
+            g.with(|f| crate::game::items::drop_item_gui(&mut f.game, hero, sword))
+                .done,
+            "{case}"
+        );
         assert!(g.w.get(sword).is_none(), "{case}");
         assert!(
             !g.w.backpack(hero).contains(&sword) && g.slot(hero, MAIN).is_none(),
@@ -689,7 +723,8 @@ fn a_dropped_item_is_deleted_wherever_it_is() {
     let hero = g.w.hero();
     let sword = g.create("sword", hero, 1);
     assert!(
-        !g.with(|f| drop_item_gui(f, hero, 99_999)).done,
+        !g.with(|f| crate::game::items::drop_item_gui(&mut f.game, hero, 99_999))
+            .done,
         "an id that is no item"
     );
     assert!(g.w.backpack(hero).contains(&sword));
@@ -702,13 +737,16 @@ fn a_drops_removal_is_told_to_the_holder_at_once() {
     let mut g = Bench::new();
     let hero = g.w.hero();
     let (plain, dropped) = (g.create("sword", hero, 1), g.create("sword", hero, 1));
-    g.with(|f| f.take_item(plain));
+    g.with(|f| crate::game::items::inventory::take_item(&mut f.game, plain));
     let queued_by_a_plain_removal = queued(&g, REMOVED).len();
     assert_eq!(
         queued_by_a_plain_removal, 1,
         "fixture: a plain removal queues its event"
     );
-    assert!(g.with(|f| drop_item_gui(f, hero, dropped)).done);
+    assert!(
+        g.with(|f| crate::game::items::drop_item_gui(&mut f.game, hero, dropped))
+            .done
+    );
     assert_eq!(queued(&g, REMOVED).len(), queued_by_a_plain_removal);
 }
 

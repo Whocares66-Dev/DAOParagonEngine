@@ -143,11 +143,11 @@ fn an_emptied_bag_ends_the_corpses_interaction_and_starts_its_fade() {
     // The body bag template's "nothing may be added" (+0x618), which a bag's emptying asks.
     template_field(&mut w, bag, crate::game::items::loot::CANNOT_ADD, 1);
     let mut f = crate::scripting::delivery::functions(&mut w);
-    crate::game::items::loot::fill_body_bag(&mut f, bag);
+    crate::game::items::loot::fill_body_bag(&mut f.game, bag);
     for item in f.game.world.backpack(bag).to_vec() {
         f.game.world.destroy(item);
     }
-    f.emptied(bag);
+    crate::game::items::loot::emptied(&mut f.game, bag);
     let o = f.game.world.get(c).unwrap();
     assert_eq!(o.state.get("interactive").copied().unwrap_or(0), 0, "not interactive");
     assert!(o.creature.decay.fade.is_none(), "no fade before the next decay update");

@@ -8,7 +8,7 @@
 //! - learning: an item of base item 108 (a recipe) that is not a plot item, arriving in any `Inventory`, is not placed:
 //!   its recipe id is added to that inventory's list if absent and the item deleted, with no event and no notice (the
 //!   inventory's add routes it: `Inventory::Add` 0x00740A58, `Inventory::LearnRecipe` 0x007408B0, [`learn_recipe`]; the items' add);
-//! - crafting ([`craft_item`], the screen's Create): the recipe made from the party's backpack ([`Functions::craft_recipe`]),
+//! - crafting ([`craft_item`], the screen's Create): the recipe made from the party's backpack ([`craft_recipe`](crate::game::crafting::craft_recipe)),
 //!   then the module's script runs EVENT_TYPE_CRAFT_ITEM at once with the crafting character as object 0, whether
 //!   anything was made or not.
 //!
@@ -22,10 +22,10 @@
 //! ingredients are there (Crafting.as). What the screen lists is the interface's ([`crate::gui::panels::crafting`]).
 //!
 //! The exe's: `GUI::GUICrafting::HandleMessage_CraftItemMessage` 0x00726430 ([`craft_item`]), `Inventory::CraftRecipe`
-//! 0x0073FE00 ([`Functions::craft_recipe`]), `ItemLocation::CountByTag` 0x007615F0 ([`Functions::backpack_count`]),
+//! 0x0073FE00 ([`craft_recipe`](crate::game::crafting::craft_recipe)), `ItemLocation::CountByTag` 0x007615F0 ([`backpack_count`](crate::game::crafting::backpack_count)),
 //! `ItemLocation::FindByTag` 0x007613A0.
 
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::game::Data;
@@ -106,18 +106,18 @@ pub fn recipe_row(data: &dyn Data, id: i32) -> Option<RecipeRow> {
 /// once to the module, from the module, with the character as object 0 (`AIMaster::DeliverNow` 0x0064AD80 at 0x0072649C).
 /// Nothing without the party's `Inventory`. Whether an item was made; the event is raised either way, the craft's answer
 /// not being read (0x00726478).
-pub fn craft_item(f: &mut Functions<'_>, recipe: i32, character: u32) -> bool {
-    if f.game.world.get(f.game.world.party()).is_none() {
+pub fn craft_item(game: &mut Game<'_>, recipe: i32, character: u32) -> bool {
+    if game.world.get(game.world.party()).is_none() {
         return false;
     }
-    let made = f.craft_recipe(recipe);
-    let module = f.game.world.module();
+    let made = craft_recipe(game, recipe);
+    let module = game.world.module();
     let mut e = EventData::new(EVENT_CRAFT_ITEM);
     e.creator = module;
     e.target = module;
-    e.data.set_objects(vec![character]);
-    if let Err(error) = f.run_on_object(module, e) {
-        f.game.print(format!("CRAFT_ITEM {recipe}: {error}"));
+    e.objects = vec![character];
+    if let Err(error) = crate::scripting::delivery::run_on_object(game, module, e) {
+        game.print(format!("CRAFT_ITEM {recipe}: {error}"));
     }
     made
 }
@@ -139,72 +139,70 @@ fn backpack(world: &World) -> Vec<u32> {
         .collect()
 }
 
-impl Functions<'_> {
-    /// How many of a tag the party's backpack holds (`ItemLocation::CountByTag` 0x007615F0): a stack's size where it stacks,
-    /// else 1 each; the tag compared exactly, case included (0x00761657).
-    pub fn backpack_count(&self, tag: &str) -> i32 {
-        backpack(self.game.world)
-            .into_iter()
-            .filter(|&i| self.game.world.get(i).is_some_and(|o| o.tag == tag))
-            .map(|i| {
-                if self.stacks(i) {
-                    crate::game::items::inventory::item(self.game.world, i).map_or(0, |d| d.stack)
-                } else {
-                    1
-                }
-            })
-            .sum()
-    }
-
-    /// One recipe made from the party's backpack (`Inventory::CraftRecipe` 0x0073FE00). False where nothing was made: a
-    /// recipe not learnt (0x0073FE5D) or not in the table, an ingredient short (0x0073FF98), a product that cannot be made
-    /// (0x0074002F); nothing has changed then.
-    fn craft_recipe(&mut self, id: i32) -> bool {
-        if !self.game.world.party_recipes().contains(&id) {
-            return false;
-        }
-        let Some(row) = self.game.tables.and_then(|d| recipe_row(d, id)) else {
-            return false;
-        };
-        if row
-            .ingredients
-            .iter()
-            .any(|(tag, need)| self.backpack_count(tag) < *need)
-        {
-            return false;
-        }
-        let Some(product) = self.make_item(&row.product) else {
-            return false;
-        };
-        for (tag, need) in &row.ingredients {
-            self.use_up(tag, *need);
-        }
-        // The backpack's own add (`ItemLocation::AddItemFindingPlace` 0x00761940 at 0x0074014F), not the inventory's: the
-        // product is not routed as a recipe, money or a plot item would be.
-        let party = self.game.world.party();
-        self.add_to_location(product, party);
-        true
-    }
-
-    /// `count` of a tag taken from the backpack and destroyed, from the first item of the tag on (`FindByTag` 0x007613A0):
-    /// a stack gives what is still needed up to its size, anything else goes whole and counts 1 (0x00740093..0x00740128).
-    fn use_up(&mut self, tag: &str, count: i32) {
-        let mut left = count;
-        while left > 0 {
-            let Some(item) = backpack(self.game.world)
-                .into_iter()
-                .find(|&i| self.game.world.get(i).is_some_and(|o| o.tag == tag))
-            else {
-                break;
-            };
-            if self.stacks(item) {
-                let n = left.min(crate::game::items::inventory::item(self.game.world, item).map_or(0, |d| d.stack));
-                left -= n;
-                self.remove_item(item, n);
+/// How many of a tag the party's backpack holds (`ItemLocation::CountByTag` 0x007615F0): a stack's size where it stacks,
+/// else 1 each; the tag compared exactly, case included (0x00761657).
+pub fn backpack_count(world: &World, tables: &dyn Data, tag: &str) -> i32 {
+    backpack(world)
+        .into_iter()
+        .filter(|&i| world.get(i).is_some_and(|o| o.tag == tag))
+        .map(|i| {
+            if crate::game::items::stacking::stacks(world, tables, i) {
+                crate::game::items::inventory::item(world, i).map_or(0, |d| d.stack)
             } else {
-                left -= 1;
-                self.remove_item(item, -1);
+                1
             }
+        })
+        .sum()
+}
+
+/// One recipe made from the party's backpack (`Inventory::CraftRecipe` 0x0073FE00). False where nothing was made: a
+/// recipe not learnt (0x0073FE5D) or not in the table, an ingredient short (0x0073FF98), a product that cannot be made
+/// (0x0074002F); nothing has changed then.
+fn craft_recipe(game: &mut Game<'_>, id: i32) -> bool {
+    if !game.world.party_recipes().contains(&id) {
+        return false;
+    }
+    let Some(row) = recipe_row(game.tables(), id) else {
+        return false;
+    };
+    if row
+        .ingredients
+        .iter()
+        .any(|(tag, need)| backpack_count(game.world, game.tables(), tag) < *need)
+    {
+        return false;
+    }
+    let Some(product) = crate::game::items::inventory::make_item(game, &row.product) else {
+        return false;
+    };
+    for (tag, need) in &row.ingredients {
+        use_up(game, tag, *need);
+    }
+    // The backpack's own add (`ItemLocation::AddItemFindingPlace` 0x00761940 at 0x0074014F), not the inventory's: the
+    // product is not routed as a recipe, money or a plot item would be.
+    let party = game.world.party();
+    crate::game::items::inventory::add_to_location(game, product, party);
+    true
+}
+
+/// `count` of a tag taken from the backpack and destroyed, from the first item of the tag on (`FindByTag` 0x007613A0):
+/// a stack gives what is still needed up to its size, anything else goes whole and counts 1 (0x00740093..0x00740128).
+fn use_up(game: &mut Game<'_>, tag: &str, count: i32) {
+    let mut left = count;
+    while left > 0 {
+        let Some(item) = backpack(game.world)
+            .into_iter()
+            .find(|&i| game.world.get(i).is_some_and(|o| o.tag == tag))
+        else {
+            break;
+        };
+        if crate::game::items::stacking::stacks(game.world, game.tables(), item) {
+            let n = left.min(crate::game::items::inventory::item(game.world, item).map_or(0, |d| d.stack));
+            left -= n;
+            crate::game::items::inventory::remove_item(game, item, n);
+        } else {
+            left -= 1;
+            crate::game::items::inventory::remove_item(game, item, -1);
         }
     }
 }

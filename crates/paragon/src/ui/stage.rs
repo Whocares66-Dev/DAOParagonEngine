@@ -184,7 +184,7 @@ fn end_intro(tree: Res<SharedTree>, mut cutscenes: ResMut<crate::conversation::c
 pub(crate) fn dress_as_default_player(world: &mut paragon_core::world::World, install: &daolib_sys::Index, hero: u32) {
     // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
     crate::scripting::install_data::with_install_data(world, install, |f| {
-        paragon_core::game::items::give_template_items(f, hero, "default_player");
+        paragon_core::game::items::give_template_items(&mut f.game, hero, "default_player");
         // `CCPlayer::LoadCreatureFromTemplate` ends in `RestoreState` (0x006A8AC0).
         paragon_core::world::creature::restore_state::restore_state(f.game.world, hero);
     });

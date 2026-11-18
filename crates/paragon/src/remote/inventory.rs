@@ -55,7 +55,7 @@ pub(super) fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             let made = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::game::items::loot::create_items_in(f, object, &item, count)
+                paragon_core::game::items::loot::create_items_in(&mut f.game, object, &item, count)
             });
             Ok(json!({ "object": object, "item": made }))
         })
@@ -95,11 +95,15 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 let sold = sell.map(|i| {
                     format!(
                         "{:?}",
-                        paragon_core::game::store::trade::sell(f, store, buyer, i, count)
+                        paragon_core::game::store::trade::sell(&mut f.game, store, buyer, i, count)
                     )
                 });
-                let bought =
-                    buy.map(|i| format!("{:?}", paragon_core::game::store::trade::buy(f, store, buyer, i, count)));
+                let bought = buy.map(|i| {
+                    format!(
+                        "{:?}",
+                        paragon_core::game::store::trade::buy(&mut f.game, store, buyer, i, count)
+                    )
+                });
                 (sold, bought)
             })
         })
@@ -146,7 +150,7 @@ pub(super) fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             let equipped = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_core::game::items::equip_item_gui(f, object, item, slot).done
+                paragon_core::game::items::equip_item_gui(&mut f.game, object, item, slot).done
             });
             Ok(json!({ "object": object, "item": item, "slot": slot, "equipped": equipped }))
         })
@@ -383,7 +387,7 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
             let taken =
                 crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
                     match (container, item) {
-                        (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(f, to, c)),
+                        (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, c)),
                         (c, Some(i)) => {
                             if let Some(c) = c
                                 && !f.game.world.backpack(c).contains(&i)
@@ -391,9 +395,9 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
                                 return Err(bad("the container does not hold that item"));
                             }
                             Ok(if placeable {
-                                paragon_core::game::items::loot::container_acquire_item(f, to, i)
+                                paragon_core::game::items::loot::container_acquire_item(&mut f.game, to, i)
                             } else {
-                                paragon_core::game::items::loot::acquire_item(f, to, i)
+                                paragon_core::game::items::loot::acquire_item(&mut f.game, to, i)
                             })
                         }
                         (None, None) => Err(bad("loot wants a container or an item")),

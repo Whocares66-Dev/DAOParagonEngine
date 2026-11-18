@@ -148,7 +148,7 @@ fn a_creature_read_from_a_save_holds_the_saved_lists_and_modes() {
 /// the constructor 0x0071EA8F]
 #[test]
 fn a_restored_creature_takes_its_conditional_passives_from_its_weapons() {
-    use crate::game::items::saved::{Holding, SavedItem, restore_item};
+    use crate::game::items::saved::{Holding, SavedItem};
     let (mut w, c) = scene();
     restored_modifiers(&mut w, c, &[(ATTACK, 6.0), (ARMOUR, 10.0)]);
     let tables = WithSwords(rows());
@@ -164,7 +164,7 @@ fn a_restored_creature_takes_its_conditional_passives_from_its_weapons() {
                 stack: 1,
                 ..Default::default()
             };
-            restore_item(f, c, &sword, Holding::Slot { slot, set: 0 });
+            crate::game::items::saved::restore_item(&mut f.game, c, &sword, Holding::Slot { slot, set: 0 });
         }
     });
     assert_eq!(style(&w, c), WeaponStyle::DualWeapons);

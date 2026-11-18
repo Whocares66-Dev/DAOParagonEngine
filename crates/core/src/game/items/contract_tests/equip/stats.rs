@@ -295,7 +295,7 @@ fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
     b.w.set_dead_for_test(c, true);
     b.w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
     let loot = b.loose("sword");
-    b.with(|f| f.put_in(bag, loot));
+    b.with(|f| crate::game::items::inventory::put_in(&mut f.game, bag, loot));
     assert!(b.unequip(c, sword));
     assert_eq!(look(&b), super::LONGSWORD as u16, "the slot keeps the sword's look");
 }
@@ -330,7 +330,7 @@ fn an_unequip_sheathes_a_drawn_weapon_unless_a_lootable_corpse() {
     b.w.set_dead_for_test(c, true);
     b.w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
     let loot = b.loose("sword");
-    b.with(|f| f.put_in(bag, loot));
+    b.with(|f| crate::game::items::inventory::put_in(&mut f.game, bag, loot));
     assert!(b.unequip(c, sword));
     let o = b.w.get(c).unwrap();
     assert!(o.creature.combat.main_hand_drawn() && o.creature.tree_orders.is_empty());
@@ -347,11 +347,11 @@ fn an_ammunition_equip_keeps_a_drawn_hand() {
     let bolt = b.slot(c, AMMO).unwrap();
     crate::world::creature::drawn_weapons::equip_animation_event(b.w.get_mut(c).unwrap(), 3);
     assert!(b.unequip(c, bolt), "the made bolt destroyed, the slot emptied");
-    b.with(|f| f.shot_fired(c));
+    b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
     assert_eq!(b.slot(c, AMMO), None, "nothing is made with the slot empty");
     let real = b.loose("staff_bolt");
     assert!(b.equip(c, real, AMMO, ACTIVE));
-    b.with(|f| f.shot_fired(c));
+    b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
     assert!(
         b.slot(c, AMMO).is_some_and(|made| b.is_made(made)),
         "a bolt made again once the real one is spent"

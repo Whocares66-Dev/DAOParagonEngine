@@ -298,10 +298,6 @@ fn an_item_ignores_requirements_by_the_id_the_global_table_names() {
         if let Some(value) = cell {
             set_ignore_global(&mut d, value);
         }
-        assert_eq!(
-            ignores_requirements(Some(&d), &[OTHER_PROPERTY, property]),
-            ignores,
-            "{case}"
-        );
+        assert_eq!(ignores_requirements(&d, &[OTHER_PROPERTY, property]), ignores, "{case}");
     }
 }

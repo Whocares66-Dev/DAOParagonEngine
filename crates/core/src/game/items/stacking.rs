@@ -7,19 +7,19 @@
 //! item's StackSize; an infinite stack (a store's endless stock) takes everything and stays as it was.
 //!
 //! What happens, in order:
-//! - an item arriving where stacks are ([`Functions::merge_onto`], the merge of `ItemLocation::Add` 0x00762240) is offered
-//!   to each stack of the list in turn ([`Functions::merge_stack`], `CCItem::MergeStack` 0x00755D10): a stack with room for
+//! - an item arriving where stacks are ([`merge_onto`](crate::game::items::stacking::merge_onto), the merge of `ItemLocation::Add` 0x00762240) is offered
+//!   to each stack of the list in turn ([`merge_stack`](crate::game::items::stacking::merge_stack), `CCItem::MergeStack` 0x00755D10): a stack with room for
 //!   all of it takes it whole and the arriving object is used up; a stack with room for part is filled and the walk goes
 //!   on with the rest; what is left over is the caller's to place;
 //! - a removal of a count from a stack ([`Removal::of`], the size rule of `ItemLocation::Remove` 0x007619E0) takes the whole
-//!   item, or splits the count off as a new item ([`Functions::split_off`], 0x00759740), which keeps the stack's
+//!   item, or splits the count off as a new item ([`split_off`](crate::game::items::stacking::split_off), 0x00759740), which keeps the stack's
 //!   properties and store mark but none of its script variables or runes.
 //!
 //! Whether two items are alike is [`ItemRecords::can_merge_with`] (`CCItem::CanMergeWith` 0x00755A70); whether one may go
 //! onto the other is [`ItemRecords::can_stack`] (`CCItem::CanStack` 0x00755CB0).
 
 use super::{BITM_BASE, ItemData, ItemProps, NO_MERGE};
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -27,7 +27,7 @@ use crate::world::game::Data;
 #[derive(Clone, Copy)]
 pub(crate) struct ItemRecords<'a> {
     pub(crate) world: &'a World,
-    pub(crate) data: Option<&'a dyn Data>,
+    pub(crate) data: &'a dyn Data,
 }
 
 impl ItemRecords<'_> {
@@ -38,7 +38,7 @@ impl ItemRecords<'_> {
     /// bitm_base's StackSize of an item's base item; 0 where it has none.
     pub(crate) fn max_stack(&self, item: u32) -> i32 {
         let base = self.item(item).map(|i| i.base_item);
-        base.and_then(|base| self.data?.m2da_int(BITM_BASE, "StackSize", base, ""))
+        base.and_then(|base| self.data.m2da_int(BITM_BASE, "StackSize", base, ""))
             .unwrap_or(0)
     }
 
@@ -127,98 +127,93 @@ impl Removal {
     }
 }
 
-impl Functions<'_> {
-    /// bitm_base's StackSize of an item's base item; 0 where it has none.
-    pub(crate) fn max_stack(&self, item: u32) -> i32 {
-        self.records().max_stack(item)
-    }
+/// bitm_base's StackSize of an item's base item; 0 where it has none.
+pub(crate) fn max_stack(world: &World, tables: &dyn Data, item: u32) -> i32 {
+    records(world, tables).max_stack(item)
+}
 
-    /// Whether an item stacks (`IsStackable` 0x00753C60).
-    pub(crate) fn stacks(&self, item: u32) -> bool {
-        self.records().stacks(item)
-    }
+/// Whether an item stacks (`IsStackable` 0x00753C60).
+pub(crate) fn stacks(world: &World, tables: &dyn Data, item: u32) -> bool {
+    records(world, tables).stacks(item)
+}
 
-    /// The records the stacking rules read, over this world and its tables.
-    pub(crate) fn records(&self) -> ItemRecords<'_> {
-        ItemRecords {
-            world: self.game.world,
-            data: self.game.tables,
-        }
-    }
+/// The records the stacking rules read, over this world and its tables.
+pub(crate) fn records<'a>(world: &'a World, tables: &'a dyn Data) -> ItemRecords<'a> {
+    ItemRecords { world, data: tables }
+}
 
-    /// `arriving` offered to `stack` (`CCItem::MergeStack` 0x00755D10): refused where they do not stack; an infinite stack
-    /// takes it whole as it is; a stack the sum fits takes it whole; any other is filled to its StackSize and the rest left
-    /// on the arriving item.
-    pub(crate) fn merge_stack(&mut self, stack: u32, arriving: u32) -> Merge {
-        if !self.records().can_stack(arriving, stack) {
-            return Merge::Refused;
-        }
-        let (Some(there), Some(coming)) = (
-            crate::game::items::inventory::item(self.game.world, stack),
-            crate::game::items::inventory::item(self.game.world, arriving),
-        ) else {
-            return Merge::Refused;
-        };
-        if there.props.infinite {
-            return Merge::Whole;
-        }
-        let most = self.max_stack(stack);
-        let sum = there.stack + coming.stack;
-        if let Some(s) = crate::game::items::inventory::item_mut(self.game.world, stack) {
-            s.stack = sum.min(most);
-        }
-        if sum <= most {
-            return Merge::Whole;
-        }
-        if let Some(a) = crate::game::items::inventory::item_mut(self.game.world, arriving) {
-            a.stack = sum - most;
-        }
-        Merge::Part
+/// `arriving` offered to `stack` (`CCItem::MergeStack` 0x00755D10): refused where they do not stack; an infinite stack
+/// takes it whole as it is; a stack the sum fits takes it whole; any other is filled to its StackSize and the rest left
+/// on the arriving item.
+pub(crate) fn merge_stack(world: &mut World, tables: &dyn Data, stack: u32, arriving: u32) -> Merge {
+    if !records(world, tables).can_stack(arriving, stack) {
+        return Merge::Refused;
     }
+    let (Some(there), Some(coming)) = (
+        crate::game::items::inventory::item(world, stack),
+        crate::game::items::inventory::item(world, arriving),
+    ) else {
+        return Merge::Refused;
+    };
+    if there.props.infinite {
+        return Merge::Whole;
+    }
+    let most = max_stack(world, tables, stack);
+    let sum = there.stack + coming.stack;
+    if let Some(s) = crate::game::items::inventory::item_mut(world, stack) {
+        s.stack = sum.min(most);
+    }
+    if sum <= most {
+        return Merge::Whole;
+    }
+    if let Some(a) = crate::game::items::inventory::item_mut(world, arriving) {
+        a.stack = sum - most;
+    }
+    Merge::Part
+}
 
-    /// Whether `item` merged whole onto the stacks of `to`'s list ([`Self::merge_onto`]).
-    pub(crate) fn merge_onto_stacks(&mut self, to: u32, item: u32) -> bool {
-        self.merge_onto(to, item).is_some()
-    }
+/// Whether `item` merged whole onto the stacks of `to`'s list ([`merge_onto`]).
+pub(crate) fn merge_onto_stacks(world: &mut World, tables: &dyn Data, to: u32, item: u32) -> bool {
+    merge_onto(world, tables, to, item).is_some()
+}
 
-    /// The merge of `ItemLocation::Add` (0x00762240): unless the global flags hold [`NO_MERGE`] (0x0076231D), `item` is
-    /// offered to each entry of the list of `to` it goes to, in order ([`super::inventory::ListItemLocation`]: in an
-    /// `Inventory` the list of the item's kind alone, so an item never merges onto a plot item's stack), never to itself
-    /// (`Add`'s walk skips the item's own index, 0x00762240's loop). Answers the stack that took the last of it, none where
-    /// something is left for the caller to place.
-    pub(super) fn merge_onto(&mut self, to: u32, item: u32) -> Option<u32> {
-        if self.game.world.inventory_flags & NO_MERGE != 0 {
-            return None;
-        }
-        let entries = super::inventory::ListItemLocation::of(self.records(), to, item).entries();
-        entries
-            .into_iter()
-            .filter(|&stack| stack != item)
-            .find(|&stack| self.merge_stack(stack, item) == Merge::Whole)
+/// The merge of `ItemLocation::Add` (0x00762240): unless the global flags hold [`NO_MERGE`] (0x0076231D), `item` is
+/// offered to each entry of the list of `to` it goes to, in order ([`super::inventory::ListItemLocation`]: in an
+/// `Inventory` the list of the item's kind alone, so an item never merges onto a plot item's stack), never to itself
+/// (`Add`'s walk skips the item's own index, 0x00762240's loop). Answers the stack that took the last of it, none where
+/// something is left for the caller to place.
+pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u32) -> Option<u32> {
+    if world.inventory_flags & NO_MERGE != 0 {
+        return None;
     }
+    let entries = super::inventory::ListItemLocation::of(records(world, tables), to, item).entries();
+    entries
+        .into_iter()
+        .filter(|&stack| stack != item)
+        .find(|&stack| merge_stack(world, tables, stack, item) == Merge::Whole)
+}
 
-    /// `n` of an item as an item of its own (0x00759740, the split of `ItemLocation::Remove` 0x00761AAE): a copy of the item
-    /// ([`Self::copy_from`]) holding `n`, put where the item is, silently, for the caller to move on. The item's stack falls
-    /// by `n`, unless it is infinite (+0x650), which keeps its count and gives any `n`, neither clamped to StackSize nor cut
-    /// into stacks. None for a count that is no part of the stack ([`Removal::of`]): the caller takes the whole item.
-    pub(crate) fn split_off(&mut self, item: u32, n: i32) -> Option<u32> {
-        let data = crate::game::items::inventory::item(self.game.world, item)?;
-        let (infinite, stack, holder) = (data.props.infinite, data.stack, data.owner);
-        if Removal::of(stack, infinite, n) == Removal::Whole {
-            return None;
-        }
-        let id = self.copy_from(item)?; // 0x007597AE, 0x00759825
-        if let Some(c) = crate::game::items::inventory::item_mut(self.game.world, id) {
-            c.stack = n;
-        }
-        if !infinite && let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
-            i.stack -= n;
-        }
-        if self.game.world.get(holder).is_some() {
-            self.put_in(holder, id);
-        }
-        Some(id)
+/// `n` of an item as an item of its own (0x00759740, the split of `ItemLocation::Remove` 0x00761AAE): a copy of the item
+/// ([`copy_from`](crate::game::items::inventory::copy_from)) holding `n`, put where the item is, silently, for the caller to move on. The item's stack falls
+/// by `n`, unless it is infinite (+0x650), which keeps its count and gives any `n`, neither clamped to StackSize nor cut
+/// into stacks. None for a count that is no part of the stack ([`Removal::of`]): the caller takes the whole item.
+pub(crate) fn split_off(game: &mut Game<'_>, item: u32, n: i32) -> Option<u32> {
+    let data = crate::game::items::inventory::item(game.world, item)?;
+    let (infinite, stack, holder) = (data.props.infinite, data.stack, data.owner);
+    if Removal::of(stack, infinite, n) == Removal::Whole {
+        return None;
     }
+    let id = crate::game::items::inventory::copy_from(game, item)?; // 0x007597AE, 0x00759825
+    if let Some(c) = crate::game::items::inventory::item_mut(game.world, id) {
+        c.stack = n;
+    }
+    if !infinite && let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+        i.stack -= n;
+    }
+    if game.world.get(holder).is_some() {
+        crate::game::items::inventory::put_in(game, holder, id);
+    }
+    Some(id)
 }
 
 #[cfg(test)]

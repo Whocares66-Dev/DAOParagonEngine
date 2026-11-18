@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::game::items::ITEM_PROPERTIES;
-use crate::game::items::can_use::meets_item_property_condition;
 use crate::scripting::commands::names::SET_CAN_USE_ITEM;
 
 /// What a restriction's script is, or is not.
@@ -154,7 +153,7 @@ fn a_property_of_another_type_runs_no_script() {
 fn meets(g: &mut Bench, c: u32, item: u32) -> bool {
     let sheets = sheets();
     g.with_tables(Some(&sheets), |f| {
-        meets_item_property_condition(f, c, item, RESTRICTION_PROPERTY)
+        crate::game::items::can_use::meets_item_property_condition(&mut f.game, c, item, RESTRICTION_PROPERTY)
     })
 }
 

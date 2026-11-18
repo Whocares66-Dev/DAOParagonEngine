@@ -9,8 +9,9 @@
 //! stack, or this one among them. The places are made at an item ability's pending step and let go at its end (below).
 
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
+use crate::game::Game;
 use crate::game::combat::{TOTAL, read_unsigned};
-use crate::scripting::commands::Functions;
+use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -30,8 +31,8 @@ pub(crate) const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 
 /// `CCItem::IgnoresRequirements` (0x00755E50): whether the item's properties (+0x680) hold the global
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS` (`CRules::GetGlobalFloat(0x12, Value, 0.0)` truncated by `_ftol2_sse`, 0x00755E6C).
-pub fn ignores_requirements(d: Option<&dyn Data>, properties: &[i32]) -> bool {
-    let property = crate::global_float(d, IGNORE_REQUIREMENTS_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
+pub fn ignores_requirements(tables: &dyn Data, properties: &[i32]) -> bool {
+    let property = crate::global_float(Some(tables), IGNORE_REQUIREMENTS_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
     properties.contains(&property)
 }
 /// `equipmentlayout`, GDA table 161 (`CCCreature::LoadEquipmentLayout` 0x006A3EB0).
@@ -157,36 +158,34 @@ pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
 /// +0xC70 cleared, the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1 the creature, int 0
 /// the property), and what the script set with SetCanUseItem answered. A script that does not load leaves it 0.
 ///
-/// The event goes through `CCObject::DeliverEventScript` (0x006985F0, the call at 0x006AD0D3; [`Functions::deliver`]): a
+/// The event goes through `CCObject::DeliverEventScript` (0x006985F0, the call at 0x006AD0D3; [`Functions::deliver`](crate::scripting::commands::Functions::deliver)): a
 /// creature that has switched event 70 off, or a row with no script name, runs nothing and the answer stays 0; the event's
 /// target, left none, becomes the creature; and the creature's listeners for event 70 are told after the script.
 ///
 /// Not ported: the exe answers false with no `itemprps` table (0x006ACFAF, the install always has it) and for an index
 /// past the item's property list (0x006ACFDB; `GetItemRequirements` 0x00715440 walks the item's own list, and Paragon
 /// passes the property's id from that list, not an index).
-pub fn item_restriction_answer(f: &mut Functions<'_>, creature: u32, item: u32, property: i32) -> i32 {
-    if let Some(o) = f.game.world.get_mut(creature) {
+pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, property: i32) -> i32 {
+    if let Some(o) = game.world.get_mut(creature) {
         o.state.insert(CAN_USE_ITEM, 0);
     }
-    let script = f
-        .game
-        .tables
-        .and_then(|d| d.m2da_string(ITEM_PROPERTIES, "ConditionScript", property, ""))
+    let script = game
+        .tables()
+        .m2da_string(ITEM_PROPERTIES, "ConditionScript", property, "")
         .unwrap_or_default();
     let mut e = EventData::new(EVENT_RESTRICTION);
     e.creator = creature;
-    e.data.set_objects(vec![item, creature]);
-    e.data.set_ints(vec![property]);
-    if f.game.scripts.is_some() {
-        if let Err(error) = f.deliver(creature, e, &script) {
-            f.game.print(format!("an item's restriction: {error}"));
+    e.objects = vec![item, creature];
+    e.ints = vec![property];
+    if game.scripts.is_some() {
+        if let Err(error) = through_functions(game, |f| f.deliver(creature, e, &script)) {
+            game.print(format!("an item's restriction: {error}"));
         }
     } else if !script.is_empty() {
         // No script machine in this call's hands: the world's own runs the row's script, inside this call.
-        f.game.world.deliver_now(creature, e, Some(script));
+        game.world.deliver_now(creature, e, Some(script));
     }
-    f.game
-        .world
+    game.world
         .get(creature)
         .and_then(|o| o.state.get(CAN_USE_ITEM).copied())
         .unwrap_or(0)
@@ -195,8 +194,8 @@ pub fn item_restriction_answer(f: &mut Functions<'_>, creature: u32, item: u32, 
 /// `CCCreature::MeetsItemPropertyCondition` (0x006ACF60), the interface's question for one of an item's restrictions
 /// (`GuiFSCommand::GetItemRequirements` 0x00715440): [`item_restriction_answer`], passing only where the script set exactly 1
 /// (the `CMP [EBP+0xC70], 1` / SETZ at 0x006AD0E6); a 0, another value or a script that does not load fails.
-pub fn meets_item_property_condition(f: &mut Functions<'_>, creature: u32, item: u32, property: i32) -> bool {
-    item_restriction_answer(f, creature, item, property) == 1
+pub fn meets_item_property_condition(game: &mut Game<'_>, creature: u32, item: u32, property: i32) -> bool {
+    item_restriction_answer(game, creature, item, property) == 1
 }
 
 /// Whether the quickbar's lock keeps a creature from an item with an ability (0x006AE93B): the bar locked (`LockQuickslotBar`, its
@@ -216,95 +215,75 @@ pub fn has_item_ability(ability: i32) -> bool {
     ability >= 0 && ability != NO_ITEM_ABILITY
 }
 
-impl Functions<'_> {
-    /// `CCCreature::ForScript_CanUseItem` (0x006AE8B0), its steps in order: no creature or no item, or a damaged item, fails; an
-    /// item with an ability under a locked quickbar; the base item's requirements unless the item ignores them; each
-    /// restriction's script, which fails on a 0 (0x006AEB4C); then the tail, [`slot_fits`] and [`stack_free_to`].
-    ///
-    /// Not ported: the restrictions skipped with no `itemprps` table (0x006AE99B, the install always has it); the
-    /// default element read for an index past the property list (0x006AE9F8, only if a restriction's script shortened
-    /// the list mid-loop: the count is fixed at 0x006AE9C3, and the list is copied here before the loop); the null
-    /// check of the event's allocation (0x006AEA8F, C++ storage).
-    pub(crate) fn can_use_item(&mut self, creature: u32, item: u32) -> bool {
-        if self
-            .game
-            .world
-            .get(creature)
-            .is_none_or(|o| o.kind != ObjectType::Creature)
-        {
-            return false;
-        }
-        let Some(i) = crate::game::items::inventory::item(self.game.world, item) else {
-            return false;
-        };
-        let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
-        let properties = i.props.properties.clone();
-        // Only the one value is no ability here (`CMP EAX, 0x30D40` at 0x006AE916): any other, a negative one too, is held by the lock.
-        if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(self.game.world, creature)) {
-            return false;
-        }
-        let Some(d) = self.game.tables else {
-            return true;
-        };
-        if !ignores_requirements(Some(d), &properties) {
-            let in_pool = crate::game::party::membership::in_pool(self.game.world, creature);
-            for index in 0..requirement_count(d, base) {
-                let has_magic = self
-                    .game
-                    .world
-                    .get(creature)
-                    .is_some_and(|o| o.abilities.holds(COMBAT_MAGIC));
-                let strength =
-                    crate::world::creature::life::property(self.game.world, self.game.tables(), creature, 1, TOTAL)
-                        .unwrap_or(0.0);
-                let magic =
-                    crate::world::creature::life::property(self.game.world, self.game.tables(), creature, 4, TOTAL)
-                        .unwrap_or(0.0);
-                let has = |a: i32| a == COMBAT_MAGIC && has_magic;
-                let total = |p: i32| if p == 1 { strength } else { magic };
-                let (property, value) = item_requirement(d, base, material, index, Some((&has, &total)));
-                let total = crate::world::creature::life::property(
-                    self.game.world,
-                    self.game.tables(),
-                    creature,
-                    property,
-                    TOTAL,
-                )
-                .unwrap_or(0.0);
-                if !meets_item_requirement(total, value, in_pool) {
-                    return false;
-                }
-            }
-        }
-        for property in properties {
-            if d.m2da_int(ITEM_PROPERTIES, "IPType", property, "") == Some(RESTRICTION)
-                && item_restriction_answer(self, creature, item, property) == 0
-            {
+/// `CCCreature::ForScript_CanUseItem` (0x006AE8B0), its steps in order: no creature or no item, or a damaged item, fails; an
+/// item with an ability under a locked quickbar; the base item's requirements unless the item ignores them; each
+/// restriction's script, which fails on a 0 (0x006AEB4C); then the tail, [`slot_fits`] and [`stack_free_to`].
+///
+/// Not ported: the restrictions skipped with no `itemprps` table (0x006AE99B, the install always has it); the
+/// default element read for an index past the property list (0x006AE9F8, only if a restriction's script shortened
+/// the list mid-loop: the count is fixed at 0x006AE9C3, and the list is copied here before the loop); the null
+/// check of the event's allocation (0x006AEA8F, C++ storage).
+pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
+    if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        return false;
+    }
+    let Some(i) = crate::game::items::inventory::item(game.world, item) else {
+        return false;
+    };
+    let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
+    let properties = i.props.properties.clone();
+    // Only the one value is no ability here (`CMP EAX, 0x30D40` at 0x006AE916): any other, a negative one too, is held by the lock.
+    if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(game.world, creature)) {
+        return false;
+    }
+    let d = game.tables();
+    if !ignores_requirements(d, &properties) {
+        let in_pool = crate::game::party::membership::in_pool(game.world, creature);
+        for index in 0..requirement_count(d, base) {
+            let has_magic = game
+                .world
+                .get(creature)
+                .is_some_and(|o| o.abilities.holds(COMBAT_MAGIC));
+            let strength = through_functions(game, |f| f.property(creature, 1, TOTAL)).unwrap_or(0.0);
+            let magic = through_functions(game, |f| f.property(creature, 4, TOTAL)).unwrap_or(0.0);
+            let has = |a: i32| a == COMBAT_MAGIC && has_magic;
+            let total = |p: i32| if p == 1 { strength } else { magic };
+            let (property, value) = item_requirement(d, base, material, index, Some((&has, &total)));
+            let total = through_functions(game, |f| f.property(creature, property, TOTAL)).unwrap_or(0.0);
+            if !meets_item_requirement(total, value, in_pool) {
                 return false;
             }
         }
-        // The tail: a slot the creature can equip it in, then a stack not used in full by others (0x006AEB7C).
-        let tag = self.game.world.get(creature).map_or("", |o| o.tag.as_str());
-        let item_slots = self.base_column(item, "EquippableSlots").unwrap_or(0);
-        slot_fits(item_slots, available_slots(d, tag))
-            && crate::game::items::inventory::item(self.game.world, item)
-                .is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
     }
+    for property in properties {
+        if d.m2da_int(ITEM_PROPERTIES, "IPType", property, "") == Some(RESTRICTION)
+            && item_restriction_answer(game, creature, item, property) == 0
+        {
+            return false;
+        }
+    }
+    // The tail: a slot the creature can equip it in, then a stack not used in full by others (0x006AEB7C).
+    let tag = game.world.get(creature).map_or("", |o| o.tag.as_str());
+    let item_slots =
+        crate::game::items::inventory::base_column(game.world, game.tables(), item, "EquippableSlots").unwrap_or(0);
+    slot_fits(item_slots, available_slots(d, tag))
+        && crate::game::items::inventory::item(game.world, item)
+            .is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
+}
 
-    /// `GuiFSCommand::CreatureCanUseItem` 0x00715180, the interface's "<creature> <item>": [`Self::can_use_item`], the number
-    /// 1 or 0 the movie gets back (type 3, the byte widened, 0x0071527D..0x00715297). Both ids come in turn from one wide
-    /// stringstream's `operator>>` ([`read_unsigned`], 0x00715230 and 0x00715246), each preset 0xFFFFFFFF (0x00715228 and
-    /// 0x0071523E), which `operator>>` leaves as it is when it finds no number: 0xFFFFFFFF is no object, so no answer. The
-    /// creature is any object of the world of type creature (`CClientExoApp::GetCreatureById` 0x005D58C0), the item any of
-    /// type item (`GetItemById` 0x005D5870, which asks the type byte alone, 0x005D589F); either missing, no answer
-    /// (0x0071526F, 0x00715273).
-    pub fn creature_can_use_item(&mut self, args: &str) -> Option<bool> {
-        let mut rest = args;
-        let creature = read_unsigned(&mut rest)?;
-        let item = read_unsigned(&mut rest)?;
-        let is = |id: u32, kind: ObjectType| self.game.world.get(id).is_some_and(|o| o.kind == kind);
-        (is(creature, ObjectType::Creature) && is(item, ObjectType::Item)).then(|| self.can_use_item(creature, item))
-    }
+/// `GuiFSCommand::CreatureCanUseItem` 0x00715180, the interface's "<creature> <item>": [`can_use_item`], the number
+/// 1 or 0 the movie gets back (type 3, the byte widened, 0x0071527D..0x00715297). Both ids come in turn from one wide
+/// stringstream's `operator>>` ([`read_unsigned`], 0x00715230 and 0x00715246), each preset 0xFFFFFFFF (0x00715228 and
+/// 0x0071523E), which `operator>>` leaves as it is when it finds no number: 0xFFFFFFFF is no object, so no answer. The
+/// creature is any object of the world of type creature (`CClientExoApp::GetCreatureById` 0x005D58C0), the item any of
+/// type item (`GetItemById` 0x005D5870, which asks the type byte alone, 0x005D589F); either missing, no answer
+/// (0x0071526F, 0x00715273).
+pub fn creature_can_use_item(game: &mut Game<'_>, args: &str) -> Option<bool> {
+    let mut rest = args;
+    let creature = read_unsigned(&mut rest)?;
+    let item = read_unsigned(&mut rest)?;
+    let is = |id: u32, kind: ObjectType| game.world.get(id).is_some_and(|o| o.kind == kind);
+    (is(creature, ObjectType::Creature) && is(item, ObjectType::Item)).then(|| can_use_item(game, creature, item))
 }
 
 /// `properties` (GDA table 0x62, the immediate at 0x0071569C), whose rows name a requirement's property.
@@ -368,7 +347,7 @@ pub fn get_item_requirements(
             .map_or(0.0, |a| a.1)
     };
     let mut out = String::new();
-    if !ignores_requirements(Some(d), &item.properties) {
+    if !ignores_requirements(d, &item.properties) {
         let names = d.m2da_rows(PROPERTIES, "").is_some(); // GdaStore::FindTable(0x62), 0x0071569E
         let requires = d.string(REQUIRES).unwrap_or_default();
         for index in 0..requirement_count(d, item.base_item) {

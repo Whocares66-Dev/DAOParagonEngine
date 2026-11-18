@@ -137,9 +137,9 @@ fn restore_party_inventory_returns_the_partys_noted_items_only() {
     let follower = p.g.stranger();
     p.g.call(p.hero, STORE_PARTY_INVENTORY, &[O(p.chest)]);
     let added = p.g.loose("robe");
-    p.g.with(|f| f.add_item(added, p.chest));
+    p.g.with(|f| crate::game::items::inventory::add_item(&mut f.game, added, p.chest));
     let theirs = p.g.loose("boots");
-    p.g.with(|f| f.add_item(theirs, p.chest));
+    p.g.with(|f| crate::game::items::inventory::add_item(&mut f.game, theirs, p.chest));
     let theirs_note = StoredItem {
         owner: follower,
         slot: 0,
@@ -165,7 +165,7 @@ fn restore_party_inventory_given_a_store_restores_nothing() {
         g.w.add(ObjectType::Store, "shop", "shop", g.area, Vec3::ZERO),
     );
     let sword = g.loose("sword");
-    g.with(|f| f.add_item(sword, shop));
+    g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, shop));
     let party = g.w.party();
     g.w.party_state.stored_items.insert(
         sword,
@@ -188,7 +188,7 @@ fn restore_follower_inventory_puts_each_noted_item_back_in_its_slot_and_set() {
     let mut f = follower_scene();
     f.g.call(f.c, STORE_FOLLOWER_INVENTORY, &[O(f.c), O(f.chest)]);
     let added = f.g.loose("robe");
-    f.g.with(|g| g.add_item(added, f.chest));
+    f.g.with(|g| crate::game::items::inventory::add_item(&mut g.game, added, f.chest));
     let party = f.g.w.party();
     let partys = StoredItem {
         owner: party,
@@ -196,7 +196,7 @@ fn restore_follower_inventory_puts_each_noted_item_back_in_its_slot_and_set() {
         weapon_set: 0,
     };
     let theirs = f.g.loose("boots");
-    f.g.with(|g| g.add_item(theirs, f.chest));
+    f.g.with(|g| crate::game::items::inventory::add_item(&mut g.game, theirs, f.chest));
     f.g.w.party_state.stored_items.insert(theirs, partys);
     assert!(
         f.g.call(f.c, RESTORE_FOLLOWER_INVENTORY, &[O(f.c), O(f.chest)])

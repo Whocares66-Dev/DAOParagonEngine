@@ -44,13 +44,13 @@ pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, plac
     let data = InstallData::new(install, None);
     let mut functions = paragon_core::scripting::delivery::functions(world);
     functions.game.tables = Some(&data);
-    paragon_core::game::items::give_placeable_items(&mut functions, placeable, utp);
+    paragon_core::game::items::give_placeable_items(&mut functions.game, placeable, utp);
 }
 
 /// A dead creature's lootable body bag ([`paragon_core::game::items::loot::lootable_body_bag`]) with the install's state controllers.
 pub(crate) fn lootable_body_bag(world: &World, install: &daolib_sys::Index, creature: u32) -> Option<u32> {
     let data = InstallData::new(install, None);
-    paragon_core::game::items::loot::lootable_body_bag(world, Some(&data), creature)
+    paragon_core::game::items::loot::lootable_body_bag(world, &data, creature)
 }
 
 impl<'a> InstallData<'a> {

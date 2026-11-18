@@ -549,10 +549,14 @@ fn a_lootable_corpses_unequip_still_moves_the_passives() {
     let loot = item(&mut w, "loot", MELEE);
     w.set_dead_for_test(cr, true);
     w.get_mut(cr).unwrap().state.insert("body_bag", bag as i32);
-    rule(&mut w, |f| f.put_in(bag, loot));
+    rule(&mut w, |f| {
+        crate::game::items::inventory::put_in(&mut f.game, bag, loot)
+    });
     let bag_usable = BagUsable(rows);
     assert!(
-        rule_on(&mut w, Some(&bag_usable), None, |f| f.unequip(cr, second)),
+        rule_on(&mut w, Some(&bag_usable), None, |f| {
+            crate::game::items::equipment::unequip(&mut f.game, cr, second)
+        }),
         "the unequip was refused"
     );
     assert_eq!(look(&w), worn, "the skipped block: the look kept");

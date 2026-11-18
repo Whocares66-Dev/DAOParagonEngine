@@ -79,7 +79,7 @@ pub trait ActionHost {
 
 /// A creature's body bag with something to take (`CCCreature::HasLootableBodyBag` 0x006AB100), for the primary kind.
 fn lootable_bag(world: &World, host: &dyn ActionHost, creature: u32) -> Option<u32> {
-    crate::game::items::loot::lootable_body_bag(world, host.data(), creature)
+    crate::game::items::loot::lootable_body_bag(world, host.data().unwrap_or(&crate::game::NoTables), creature)
 }
 
 /// The creature's body bag at all, where it is still in the world, for a use of the corpse.
@@ -464,7 +464,7 @@ pub fn use_ability(
         return AbilityOrder::ModeOff;
     }
     let is_item = f.game.world.get(item).is_some_and(|o| o.kind == ObjectType::Item);
-    if is_item && !f.can_use_item(creature, item) {
+    if is_item && !crate::game::items::can_use::can_use_item(&mut f.game, creature, item) {
         return AbilityOrder::Nothing;
     }
     let process = f

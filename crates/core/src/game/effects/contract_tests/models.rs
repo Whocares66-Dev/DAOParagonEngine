@@ -102,7 +102,7 @@ fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effect
         w.get_mut(item).unwrap().effects.push(unmade(item));
         w.game_mode_controller.set_mode_for_test(mode);
         rule(&mut w, None, |f| {
-            crate::game::items::equipment::build_model(f, creature, changed)
+            crate::game::items::equipment::build_model(&mut f.game, creature, changed)
         });
         assert_eq!(
             list_of(&w, creature)[0].visual.is_made(),
@@ -153,7 +153,7 @@ fn a_model_build_resumes_a_combat_humanoids_hand_items_unless_its_model_type_is_
         });
         w.visuals.forget_shown();
         rule(&mut w, Some(&rows), |f| {
-            crate::game::items::equipment::build_model(f, creature, false)
+            crate::game::items::equipment::build_model(&mut f.game, creature, false)
         });
         assert_eq!(!w.visuals.shown().is_empty(), resumed, "{case}");
     }

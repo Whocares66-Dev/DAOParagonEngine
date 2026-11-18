@@ -35,7 +35,10 @@ fn an_item_added_is_held_told_and_makes_the_placeable_interactive() {
             object(&mut w, p).state.insert("interactive", b);
         }
         let item = loose_item(&mut w, 1);
-        assert!(no_rules(&mut w).add_item(item, p), "before {before:?}");
+        assert!(
+            crate::game::items::inventory::add_item(&mut no_rules(&mut w).game, item, p),
+            "before {before:?}"
+        );
         assert!(seen(&w, p).inventory.contains(&item));
         let mut added = 0;
         while let Some((to, q)) = w.next_due_to() {
@@ -67,7 +70,7 @@ fn a_placeable_as_made_emptied_stops_being_interactive_and_stays() {
     let (mut w, p) = made();
     let area = seen(&w, p).area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    no_rules(&mut w).emptied(p);
+    crate::game::items::loot::emptied(&mut no_rules(&mut w).game, p);
     assert_eq!(interactive_byte(&w, p), Some(0), "it cannot be added to");
     assert!(w.get(p).is_some(), "not destroyed when empty");
     assert_eq!(interactive_byte(&w, c), None, "no body-bag creature");

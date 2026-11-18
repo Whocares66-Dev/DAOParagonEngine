@@ -11,7 +11,7 @@
 //! Adding or removing a property, and a stack's size, leave the cost as it was: a script that adds a property to an item
 //! sells it at its old price until one of the three above happens.
 //!
-//! The count, in order ([`Functions::recalculate_cost`], `CCItem::RecalculateCost` 0x00755430):
+//! The count, in order ([`recalculate_cost`](crate::game::items::worth::recalculate_cost), `CCItem::RecalculateCost` 0x00755430):
 //! 1. the base cost times the cost multiplier of the item's material (materialtypes' `Material` names a materialrules row,
 //!    row 1 where it names none; its `CostMultiplier`, 1 where there is none), truncated;
 //! 2. where the property and power lists are of one length, each property's itemprps `BaseCost` times its power added;
@@ -22,7 +22,8 @@
 
 use super::equipment::TYPE_AMMO;
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
-use crate::scripting::commands::Functions;
+use crate::world::World;
+use crate::world::game::Data;
 
 /// The materialrules row a material that names none counts with (`local_18 = 1`, 0x00755443).
 const DEFAULT_MATERIAL_RULE: i32 = 1;
@@ -34,43 +35,39 @@ const AMMUNITION_SHARE: f32 = 0.33;
 /// The least an ammunition item with a positive count is worth (0x00755642).
 const LEAST_AMMUNITION_COST: i32 = 1;
 
-impl Functions<'_> {
-    /// An item's cost counted again from its base cost, material, properties and runes; nothing where there are no tables.
-    pub(crate) fn recalculate_cost(&mut self, item: u32) {
-        let (Some(data), Some(i)) = (
-            self.game.tables,
-            crate::game::items::inventory::item(self.game.world, item),
-        ) else {
-            return;
-        };
-        let rule = data
-            .m2da_int(MATERIAL_TYPES, "Material", i.material, "")
-            .unwrap_or(DEFAULT_MATERIAL_RULE);
-        let multiplier = data
-            .m2da_float(MATERIAL_RULES, "CostMultiplier", rule, "")
-            .unwrap_or(DEFAULT_COST_MULTIPLIER);
-        let properties: Option<Vec<PropertyCost>> = (i.props.properties.len() == i.props.powers.len()).then(|| {
-            i.props
-                .properties
-                .iter()
-                .zip(&i.props.powers)
-                .map(|(&id, &power)| PropertyCost {
-                    base_cost: data.m2da_int(ITEM_PROPERTIES, "BaseCost", id, "").unwrap_or(0),
-                    power,
-                })
-                .collect()
-        });
-        let ammunition = data.m2da_int(BITM_BASE, "Type", i.base_item, "") == Some(TYPE_AMMO);
-        let runes = i
-            .runes
+/// An item's cost counted again from its base cost, material, properties and runes; nothing where there are no tables.
+pub(crate) fn recalculate_cost(world: &mut World, tables: &dyn Data, item: u32) {
+    let data = tables;
+    let Some(i) = crate::game::items::inventory::item(world, item) else {
+        return;
+    };
+    let rule = data
+        .m2da_int(MATERIAL_TYPES, "Material", i.material, "")
+        .unwrap_or(DEFAULT_MATERIAL_RULE);
+    let multiplier = data
+        .m2da_float(MATERIAL_RULES, "CostMultiplier", rule, "")
+        .unwrap_or(DEFAULT_COST_MULTIPLIER);
+    let properties: Option<Vec<PropertyCost>> = (i.props.properties.len() == i.props.powers.len()).then(|| {
+        i.props
+            .properties
             .iter()
-            .filter_map(|&rune| crate::game::items::inventory::item(self.game.world, rune))
-            .map(|rune| rune.value)
-            .fold(0, i32::saturating_add);
-        let value = cost_of(i.base_cost, multiplier, properties.as_deref(), ammunition).saturating_add(runes);
-        if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
-            i.value = value;
-        }
+            .zip(&i.props.powers)
+            .map(|(&id, &power)| PropertyCost {
+                base_cost: data.m2da_int(ITEM_PROPERTIES, "BaseCost", id, "").unwrap_or(0),
+                power,
+            })
+            .collect()
+    });
+    let ammunition = data.m2da_int(BITM_BASE, "Type", i.base_item, "") == Some(TYPE_AMMO);
+    let runes = i
+        .runes
+        .iter()
+        .filter_map(|&rune| crate::game::items::inventory::item(world, rune))
+        .map(|rune| rune.value)
+        .fold(0, i32::saturating_add);
+    let value = cost_of(i.base_cost, multiplier, properties.as_deref(), ammunition).saturating_add(runes);
+    if let Some(i) = crate::game::items::inventory::item_mut(world, item) {
+        i.value = value;
     }
 }
 

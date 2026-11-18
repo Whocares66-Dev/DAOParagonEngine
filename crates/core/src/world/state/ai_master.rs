@@ -151,7 +151,7 @@ impl World {
 
     /// The plain events due by now, taken off the queue in its order (`AIMaster::ProcessEvent` 0x0064A8C0 delivers and frees
     /// each): the 0x10 ones are `CCItem::EventHandler`'s (0x00753B10): an item that is in
-    /// the world loses one of its stack ([`crate::vm::functions::Functions::consume_one`](crate::scripting::commands::Functions::consume_one), the stack set through the slot
+    /// the world loses one of its stack ([`consume_one`](crate::game::items::inventory::consume_one), the stack set through the slot
     /// 0x1CC, 0x00752BA0), or, below 2, is taken from its holder and its destroy queued (slot 0x198 with 0, 0x00752C90). A target that is not
     /// there is dropped, as `AIMaster::ProcessEvent` drops an event no object answers (0x0064A9B5), and one that is not an
     /// item gets the base handler's nothing. The others do nothing here (see [`World::restore_plain_event`]). The event
@@ -167,7 +167,7 @@ impl World {
         self.queue = kept;
         for (target, q, ..) in due {
             if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
-                self.with_installed_tables(|f| f.consume_one(target));
+                self.with_installed_tables(|f| crate::game::items::inventory::consume_one(&mut f.game, target));
             }
         }
     }

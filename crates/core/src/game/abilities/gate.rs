@@ -76,7 +76,7 @@ fn can_use_item(f: &mut Functions<'_>, creature: u32, ability: i32, tag: &str) -
     if f.game.world.get(item).is_none_or(|o| o.item.is_none()) {
         return false;
     }
-    f.can_use_item(creature, item)
+    crate::game::items::can_use::can_use_item(&mut f.game, creature, item)
 }
 
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
@@ -190,7 +190,7 @@ pub(crate) fn use_conditions(
         return (true, written);
     }
     if mask & 0xC7 != 0 {
-        let (main, off, two_handed) = crate::game::items::hand_types(world, data, o);
+        let (main, off, two_handed) = crate::game::items::hand_types(world, data.unwrap_or(&crate::game::NoTables), o);
         let melee = |t: i32| t == 2;
         if mask & 0x4 != 0 {
             if main != 6 {

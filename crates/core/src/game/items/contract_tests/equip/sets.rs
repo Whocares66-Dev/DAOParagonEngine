@@ -10,7 +10,7 @@ use super::{
     NO_SLOT, OFF_HAND, OUTSIDER, SAVED_GROUP, SET_0, SET_1, SLAB_BASE, STOWED, TwoSets, UNEQUIP, WORN, entry, saved,
     two_sets,
 };
-use crate::game::items::saved::{Holding, SavedItem, restore_item};
+use crate::game::items::saved::{Holding, SavedItem};
 use crate::game::items::{
     BITM_BASE, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, NO_ALERT, TemplateItem, TemplateItems,
 };
@@ -325,7 +325,7 @@ fn a_slot_of_a_set_answers_the_live_slot_or_the_sets_own_storage() {
             Nothing => None,
         };
         assert_eq!(crate::game::items::in_slot(&b.w, c, r.slot, r.set), want, "{}", r.case);
-        let asked = b.with(|f| f.item_in_equip_slot(c, r.slot, r.set));
+        let asked = b.with(|f| crate::game::items::equipment::item_in_equip_slot(f.game.world, c, r.slot, r.set));
         assert_eq!(asked, want.unwrap_or(OBJECT_INVALID), "{}: GetItemInEquipSlot", r.case);
     }
 }
@@ -421,7 +421,8 @@ fn a_load_raises_equip_for_the_worn_items_of_the_active_set_only() {
     ] {
         let mut b = Bench::new();
         let c = b.stranger();
-        b.with(|f| restore_item(f, c, &saved("sword"), r.holding)).unwrap();
+        b.with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &saved("sword"), r.holding))
+            .unwrap();
         let equips = b.heard().into_iter().filter(|h| h.event == EQUIP).count();
         assert_eq!(equips, r.heard, "{}", r.case);
     }
@@ -438,8 +439,12 @@ fn a_load_sets_the_active_set_before_the_items() {
         .state
         .insert(crate::world::state::object::WEAPON_SET, SET_1);
     let in_set = |set| Holding::Slot { slot: MAIN, set };
-    let stowed = b.with(|f| restore_item(f, c, &saved("sword"), in_set(SET_0))).unwrap();
-    let worn = b.with(|f| restore_item(f, c, &saved("sword"), in_set(SET_1))).unwrap();
+    let stowed = b
+        .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &saved("sword"), in_set(SET_0)))
+        .unwrap();
+    let worn = b
+        .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &saved("sword"), in_set(SET_1)))
+        .unwrap();
     assert_eq!((b.slot(c, MAIN), b.stowed(c, SET_0, MAIN)), (Some(worn), Some(stowed)));
 }
 
@@ -470,7 +475,9 @@ fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_the_equipment() 
         let c = b.stranger();
         let mut item = saved("sword");
         item.props.stacking_group = SAVED_GROUP;
-        let restored = b.with(|f| restore_item(f, c, &item, r.holding)).unwrap();
+        let restored = b
+            .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &item, r.holding))
+            .unwrap();
         assert_eq!(b.data(restored).props.stacking_group, r.kept, "{}", r.case);
     }
 }
@@ -527,7 +534,7 @@ fn a_restored_worn_item_is_not_checked_and_adds_no_stats() {
         set: SET_0,
     };
     let id = b
-        .with(|f| restore_item(f, hero, &damaged_boots, worn))
+        .with(|f| crate::game::items::saved::restore_item(&mut f.game, hero, &damaged_boots, worn))
         .expect("restored");
     assert_eq!(b.slot(hero, BOOTS), Some(id), "worn though unusable");
     assert_eq!(totals(&b), before);
@@ -655,7 +662,9 @@ fn a_template_wears_each_entry_its_slot_takes_and_packs_the_rest() {
                 .collect(),
             backpack: r.backpack.iter().map(|&resref| entry(resref, CHOOSE, ACTIVE)).collect(),
         };
-        b.with(|f| f.load_equip_item_list(c, &list, r.load == Load::Replacing));
+        b.with(|f| {
+            crate::game::items::inventory::load_equip_item_list(&mut f.game, c, &list, r.load == Load::Replacing)
+        });
         let mut slots: Vec<i32> = b.w.get(c).unwrap().equipped.keys().copied().collect();
         slots.sort_unstable();
         assert_eq!(slots, r.worn, "{}", r.case);
@@ -697,7 +706,7 @@ fn a_template_entry_goes_to_its_set_and_carries_its_fields() {
         ],
         backpack: vec![],
     };
-    b.with(|f| f.load_equip_item_list(c, &list, false));
+    b.with(|f| crate::game::items::inventory::load_equip_item_list(&mut f.game, c, &list, false));
     let o = b.w.get(c).unwrap();
     assert!(
         o.weapon_sets.contains_key(&(SET_1, MAIN)) && !o.equipped.contains_key(&MAIN),
@@ -722,7 +731,7 @@ fn a_refused_template_entry_is_added_to_a_pool_members_backpack_as_any_add_is() 
         equipped: vec![entry("boots", CHEST, ACTIVE)],
         backpack: vec![],
     };
-    b.with(|f| f.load_equip_item_list(hero, &list, false));
+    b.with(|f| crate::game::items::inventory::load_equip_item_list(&mut f.game, hero, &list, false));
     let packed = b.w.backpack(hero).to_vec();
     assert_eq!(packed.len(), 1);
     assert!(b.data(packed[0]).newly_acquired);
@@ -803,7 +812,7 @@ fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
             }
         }
         b.heard();
-        b.with(crate::game::items::move_lone_off_hands);
+        b.with(|f| crate::game::items::move_lone_off_hands(&mut f.game));
         let resref = |b: &Bench, slot| {
             b.slot(c, slot)
                 .map(|i| b.w.get(i).unwrap().resref.clone())
