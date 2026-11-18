@@ -4,17 +4,13 @@ use crate::game::party::membership;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// script.ldf's `EVENT_TYPE_GAMEMODE_CHANGE`, raised to the module when the game mode changes.
-/// An inventory owner's state key: its backpack's most slots (`SetMaxInventorySize`, 0x007CA4F0).
-pub(crate) const MAX_SLOTS: &str = "max_inventory";
-
 impl World {
     /// The object that holds a creature's backpack and purse: the party object for a member of the party
     /// pool (`CCParty`+0x20C, the one `Inventory` the creature's +0xBF0 is replaced with on joining the pool,
     /// 0x0063A020 to 0x006A8C10: DAOLib dev/script_commands/inventory.md), else the object itself (a
     /// creature outside the pool, a placeable, a store). The party's `inventory` is its backpack and plot
     /// items (a plot item's flag sends it to the `Inventory`'s +0x18 location; one list here, told apart by
-    /// the flag), its state "money" the purse (+0x28, copper), its state `MAX_SLOTS` the backpack's +0x28.
+    /// the flag), its [`Purse`](crate::world::state::object::Purse) the purse (+0x28, copper) and the backpack's +0x28.
     /// Equipment stays on each creature (+0xBE0).
     pub fn pack_of(&self, o: u32) -> u32 {
         if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && membership::in_pool(self, o) {
@@ -33,23 +29,15 @@ impl World {
     /// location's +0x28 before its list).
     pub fn set_max_slots(&mut self, o: u32, slots: i32) {
         if let Some(p) = self.get_mut(o) {
-            p.insert_state(MAX_SLOTS, slots);
+            p.purse.max_slots = slots;
         }
     }
 
     /// The backpack's most slots (`GetMaxInventorySize`; the `ListItemLocation` constructor 0x007CAAE0
     /// gives 0x60 = 96, which a script's `SetMaxInventorySize` changes).
     pub fn max_slots(&self, o: u32) -> i32 {
-        let Some(p) = self.get(self.pack_of(o)) else {
-            return crate::game::items::loot::BACKPACK_MAX as i32;
-        };
-        // A store's template load sets its repository's limit to -1, unlimited (`Store::ReadFields` 0x007EBDD0, ITEMS.md).
-        let default = if p.kind == ObjectType::Store {
-            -1
-        } else {
-            crate::game::items::loot::BACKPACK_MAX as i32
-        };
-        p.state.get(MAX_SLOTS).copied().unwrap_or(default)
+        self.get(self.pack_of(o))
+            .map_or(crate::game::items::loot::BACKPACK_MAX as i32, |p| p.purse.max_slots)
     }
 
     /// Whether an object's items are kept in an `Inventory` (a creature's, the party's: with the plot items' and the

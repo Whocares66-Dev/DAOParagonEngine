@@ -259,6 +259,8 @@ pub struct Object {
     pub placement: Placement,
     /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
     pub name: TlkString,
+    /// Its purse and its backpack's size, where its items are kept in an `Inventory` or an `ItemRepository`.
+    pub purse: Purse,
     /// The keys a write by name was refused, because a record owns them ([`Object::insert_state`]), for the host's log;
     /// it goes with the state kept by name.
     pub refused: Vec<&'static str>,
@@ -433,6 +435,46 @@ crate::record! { Placement {
     manual: Flag;
 } }
 
+/// An item holder's purse and its backpack's size (the `Inventory`'s money, +0x28, and its backpack's `ListItemLocation`):
+/// a creature's own, the party's for a member of the pool ([`World::pack_of`]), a placeable's or a store's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Purse {
+    /// The money in copper (`Money` +0x90, an `Attribute<int>`): 0 as made (`Money::Money` 0x007CA240, at 0x007CA2FF).
+    pub money: i32,
+    /// The backpack's most slots (the `ListItemLocation`'s +0x28): 0x60 as made (`ListItemLocation::ListItemLocation`
+    /// 0x007CAAE0, [`crate::game::items::loot::BACKPACK_MAX`]); a store's template read makes it -1, unlimited
+    /// (`Store::ReadFields` 0x007EBDD0), SetMaxInventorySize and a save's MaxItems write it.
+    pub max_slots: i32,
+}
+
+impl Purse {
+    /// A store's: a store's template read sets its repository's limit to -1, unlimited (`Store::ReadFields` 0x007EBDD0,
+    /// ITEMS.md), and every store is made from its template.
+    pub fn store() -> Self {
+        Self {
+            max_slots: STORE_UNLIMITED_SLOTS,
+            ..Self::default()
+        }
+    }
+}
+
+/// A store's backpack limit: -1, unlimited (`Store::ReadFields` 0x007EBDD0).
+pub const STORE_UNLIMITED_SLOTS: i32 = -1;
+
+impl Default for Purse {
+    fn default() -> Self {
+        Self {
+            money: 0,
+            max_slots: crate::game::items::loot::BACKPACK_MAX as i32,
+        }
+    }
+}
+
+crate::record! { Purse {
+    money: Int;
+    max_slots: Int;
+} }
+
 impl Object {
     /// The object's records, each by its name and as its fields' view ([`record::view`]): what the remote control prints.
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {
@@ -447,6 +489,7 @@ impl Object {
             ("placement", R(view(&self.placement))),
             ("scene", R(view(&self.scene))),
             ("name", record::Value::Tlk(self.name.clone())),
+            ("purse", R(view(&self.purse))),
         ]
         .into_iter()
         .chain(
@@ -474,6 +517,9 @@ impl Object {
             "placement" => record::set(&mut self.placement, rest, value),
             "scene" => record::set(&mut self.scene, rest, value),
             "name" => self.name.set(rest, value),
+            "purse" => record::set(&mut self.purse, rest, value),
+            // A creature's records: nothing for an object that is not one, as `GetCreatureById` answers for it.
+            "creature" => self.kind == ObjectType::Creature && self.creature.set_field(rest, value),
             // A placeable's records: nothing for an object that is not one, as `GetPlaceableById` answers for it.
             "placeable" => self.placeable.as_mut().is_some_and(|p| p.set_field(rest, value)),
             _ => false,
@@ -494,6 +540,8 @@ impl Object {
             "placement" => record::get(&self.placement, rest),
             "scene" => record::get(&self.scene, rest),
             "name" => self.name.get(rest),
+            "purse" => record::get(&self.purse, rest),
+            "creature" => (self.kind == ObjectType::Creature).then(|| self.creature.field(rest))?,
             "placeable" => self.placeable.as_ref()?.field(rest),
             _ => None,
         }
@@ -552,6 +600,7 @@ impl Object {
             .or_else(|| find::<AiLevel>("ai_level", key))
             .or_else(|| find::<Placement>("placement", key))
             .or_else(|| find::<crate::world::objects::scene::Scene>("scene", key))
+            .or_else(|| find::<Purse>("purse", key))
             .or_else(|| {
                 ["name", "name.strref", "name.text"]
                     .contains(&key)
@@ -869,6 +918,9 @@ mod object_rule_tests {
             "plot",
             "always_visible",
             "name.strref",
+            "rank",
+            "creature.profile.rank",
+            "money",
         ];
         for key in owned {
             let mut x = o.clone();

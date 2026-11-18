@@ -294,7 +294,7 @@ pub fn inventory_load(game: &mut Game<'_>, party: u32, saved: &SavedInventory<'_
         restore_item(game, party, item, Holding::Pack);
     }
     if let Some(p) = game.world.get_mut(party) {
-        p.insert_state(crate::game::items::money::MONEY, saved.money);
+        p.purse.money = saved.money;
     }
     if let Some(recipes) = saved.recipes {
         if let Some(p) = game.world.get_mut(party) {

@@ -389,10 +389,7 @@ fn a_member_takes_into_the_partys_backpack_against_its_size() {
     assert_eq!(s.b.held(chest), [sword]);
     let party = s.b.w.party();
     let size = BACKPACK_MAX as i32 + 1;
-    s.b.w
-        .get_mut(party)
-        .unwrap()
-        .insert_state(crate::game::items::list_item_location::MAX_SLOTS, size);
+    s.b.w.get_mut(party).unwrap().purse.max_slots = size;
     assert_eq!(
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest))
             .0

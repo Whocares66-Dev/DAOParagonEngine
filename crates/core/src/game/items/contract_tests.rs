@@ -929,7 +929,7 @@ impl<T: Data> Bench<T> {
 
     /// The money `o` holds (a creature's or a store's purse; 0 where it has none).
     pub(crate) fn money(&self, o: u32) -> i32 {
-        self.w.get(o).unwrap().state.get("money").copied().unwrap_or(0)
+        self.w.get(o).unwrap().purse.money
     }
 
     /// Whether the item is gone: destroyed, or its destruction pending.
@@ -1020,7 +1020,7 @@ pub(crate) fn scene(template: StoreTemplate) -> Scene {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
     let store = world.add(ObjectType::Store, "store", "store", area, Vec3::ZERO);
-    world.get_mut(hero).unwrap().insert_state("money", 1000);
+    world.get_mut(hero).unwrap().purse.money = 1000;
     let mut b = Bench::over(world, area, StoreTables);
     b.with(|f| {
         crate::game::store::load::load(

@@ -105,6 +105,11 @@ impl World {
                 ai_level: Default::default(),
                 placement: Default::default(),
                 name: Default::default(),
+                purse: if kind == ObjectType::Store {
+                    crate::world::state::object::Purse::store()
+                } else {
+                    Default::default()
+                },
                 refused: Vec::new(),
             },
         );

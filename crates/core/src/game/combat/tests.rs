@@ -1861,14 +1861,7 @@ fn has_lootable_items_0x006a90d0_a_pool_members_purse_and_backpack_are_the_party
     w.get_mut(party).unwrap().inventory.retain(|&x| x != shared);
     assert!(!super::body_bag::has_loot(&w, w.get(hero).unwrap()));
     w.set_money(hero, 3);
-    assert_eq!(
-        w.get(party)
-            .unwrap()
-            .state
-            .get(crate::game::items::money::MONEY)
-            .copied(),
-        Some(3)
-    );
+    assert_eq!(Some(w.get(party).unwrap().purse.money), Some(3));
     assert!(super::body_bag::has_loot(&w, w.get(hero).unwrap()));
 }
 

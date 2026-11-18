@@ -2,8 +2,6 @@
 
 use crate::world::World;
 
-/// The state key of a creature's or the party's purse, in copper (`World::money`).
-pub(crate) const MONEY: &str = "money";
 /// The coppers in a gold coin: `Money::UpdateDenominations`' divisor of the total (0x007C9F6B, the reciprocal 0x68DB8BAD
 /// shifted by 12; the IDIV's 0x2710 at 0x007C9F92).
 pub const COPPERS_PER_GOLD: i32 = 10_000;
@@ -37,16 +35,14 @@ impl World {
     /// A creature's or the party's money in copper (the Inventory's purse, +0x28 -> +0x90): the party's for a pool
     /// member.
     pub fn money(&self, who: u32) -> i32 {
-        self.get(self.pack_of(who))
-            .and_then(|p| p.state.get(MONEY).copied())
-            .unwrap_or(0)
+        self.get(self.pack_of(who)).map(|p| p.purse.money).unwrap_or(0)
     }
 
     /// The purse set as given (no clamp).
     pub fn set_money(&mut self, who: u32, coppers: i32) {
         let purse = self.pack_of(who);
         if let Some(p) = self.get_mut(purse) {
-            p.insert_state(MONEY, coppers);
+            p.purse.money = coppers;
             // The attribute's change byte (+0x5C), set by every write, equal value or not.
             self.party_state.money_changed.insert(purse);
         }

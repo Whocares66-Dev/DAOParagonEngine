@@ -542,7 +542,7 @@ pub(crate) fn join_party_group(world: &mut World, o: u32) {
 fn join_inventory(game: &mut Game<'_>, o: u32) {
     let party = game.world.party();
     let (items, money) = match game.world.get_mut(o) {
-        Some(c) => (std::mem::take(&mut c.inventory), c.state.remove("money").unwrap_or(0)),
+        Some(c) => (std::mem::take(&mut c.inventory), std::mem::take(&mut c.purse.money)),
         None => return,
     };
     // The move of every other take, under 0x2 (the creature is in the pool already: its own list is walked, each

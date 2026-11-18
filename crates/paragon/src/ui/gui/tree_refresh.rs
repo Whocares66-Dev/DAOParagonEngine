@@ -344,10 +344,7 @@ pub(super) fn refresh_tree(
             .collect();
         paragon_core::gui::panels::upgrade::UpgradeView { backpack, inactive }
     });
-    tree.money = w
-        .get(w.party())
-        .and_then(|p| p.state.get("money").copied())
-        .unwrap_or(0);
+    tree.money = w.get(w.party()).map(|p| p.purse.money).unwrap_or(0);
     if fake_loot() {
         tree.money = 50_425;
     }

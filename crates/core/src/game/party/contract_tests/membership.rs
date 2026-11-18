@@ -123,7 +123,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         w.party_state.item_abilities.insert(hero, vec![instance]);
         let a = follower(&mut w, "a", AVAILABLE);
         let c = stranger(&mut w, "c");
-        w.get_mut(c).unwrap().insert_state(crate::game::items::money::MONEY, 50);
+        w.get_mut(c).unwrap().purse.money = 50;
         assert!(!w.interface.quickbars.contains_key(&c));
         match number {
             Some(n) => set_state(&mut w, c, n),
@@ -141,11 +141,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         );
         assert_eq!(w.pack_of(c), party, "{case}: the party's inventory");
         assert_eq!(w.money(party), 60, "{case}: its money the party's");
-        assert_eq!(
-            w.get(c).unwrap().state.get(crate::game::items::money::MONEY),
-            None,
-            "{case}"
-        );
+        assert_eq!(w.get(c).unwrap().purse.money, 0, "{case}");
         assert!(w.interface.quickbars.contains_key(&c), "{case}: party data");
         let held = w.party_state.item_abilities.get(&c).cloned().unwrap_or_default();
         assert!(
@@ -364,7 +360,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         let party = w.party();
         let a = follower(&mut w, "a", AVAILABLE);
         let f = stranger(&mut w, "f");
-        w.get_mut(f).unwrap().insert_state(crate::game::items::money::MONEY, 50);
+        w.get_mut(f).unwrap().purse.money = 50;
         set_state(&mut w, f, before);
         let c = follower(&mut w, "c", AVAILABLE);
         PartyTactics::restore(&mut w, f, &used_tactics());
