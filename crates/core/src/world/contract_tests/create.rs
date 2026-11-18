@@ -1,0 +1,158 @@
+//! An object a script makes (CreateObject): what is made, where, and from what.
+
+use super::*;
+use crate::scripting::value::OBJECT_INVALID;
+
+#[derive(Debug)]
+struct Kind {
+    name: &'static str,
+    bits: i32,
+    template: &'static str,
+    made: Option<ObjectType>,
+}
+
+/// When a script asks CreateObject, the object shall immediately make a creature or a placeable of the mask's highest
+/// set bit from its template, and nothing otherwise. [`CREATEOBJECT` 0x00669550: `(int)(log(nType) / log(2)) + 1` at
+/// 0x006696A3-0x006696C4; `CCArea::CreateObjectFromTemplate` 0x006861F0: 0x0068622C, 0x00686232, 0x0068627C,
+/// 0x00686388]
+#[test]
+fn create_object_makes_a_creature_or_a_placeable_of_the_masks_highest_bit() {
+    #[rustfmt::skip]
+    let rows = [
+        Kind { name: "a creature from its utc", bits: CREATURE_BIT, template: "wolf", made: Some(ObjectType::Creature) },
+        Kind { name: "a placeable from its utp", bits: PLACEABLE_BIT, template: "chest", made: Some(ObjectType::Placeable) },
+        Kind { name: "creature and placeable bits: a placeable", bits: CREATURE_BIT | PLACEABLE_BIT, template: "chest", made: Some(ObjectType::Placeable) },
+        Kind { name: "creature and a lower bit: a creature", bits: CREATURE_BIT | 4, template: "wolf", made: Some(ObjectType::Creature) },
+        Kind { name: "a placeable of a name with only a utc", bits: PLACEABLE_BIT, template: "wolf", made: None },
+        Kind { name: "a creature whose utc does not load", bits: CREATURE_BIT, template: "nobody", made: None },
+        Kind { name: "a placeable whose utp does not load", bits: PLACEABLE_BIT, template: "nobody", made: None },
+        Kind { name: "an item", bits: ObjectType::Item.bit(), template: "wolf", made: None },
+        Kind { name: "a waypoint", bits: ObjectType::Waypoint.bit(), template: "wolf", made: None },
+        Kind { name: "a trigger", bits: ObjectType::Trigger.bit(), template: "wolf", made: None },
+        Kind { name: "a type of 0", bits: 0, template: "wolf", made: None },
+        Kind { name: "a type of -1", bits: -1, template: "wolf", made: None },
+        Kind { name: "the lowest int", bits: i32::MIN, template: "wolf", made: None },
+    ];
+    for row in rows {
+        let (mut w, here) = creating_world();
+        let before = object_count(&w);
+        let id = create(&mut w, Some(&Templates), Made::of(row.bits, row.template), spot(here));
+        match row.made {
+            Some(kind) => assert_eq!(made_as(&w, id).0, kind, "{}", row.name),
+            None => {
+                assert_eq!(id, OBJECT_INVALID, "{}", row.name);
+                assert_eq!(object_count(&w), before, "{}: nothing left behind", row.name);
+            }
+        }
+    }
+}
+
+/// When CreateObject makes an object, the object shall immediately put it in the controlled creature's area on the
+/// ground at the location's x and y, facing its vector as given, active as asked. [`CCArea::CreateObject` 0x00687830 at
+/// 0x0068793B; `CreateObjectFromTemplate` 0x006861F0: 0x00686322-0x00686370, `RestoreState` 0x006A8AC0 at 0x00686320;
+/// `CREATEOBJECT` 0x00669550: 0x00669714-0x00669734, 0x00669739-0x0066974B]
+#[test]
+fn a_made_object_stands_on_the_ground_at_the_location_in_the_controlled_creatures_area() {
+    let (mut w, here) = creating_world();
+    let elsewhere = area(&mut w, "elsewhere");
+    let tilted = Vec3::new(0.0, 2.0, 1.0);
+    let mut at = spot(elsewhere).with_vector(tilted);
+    at.position.z = 100.0;
+    for active in [true, false] {
+        let made = Made {
+            active,
+            ..Made::of(PLACEABLE_BIT, "chest")
+        };
+        let id = create(&mut w, Some(&Templates), made, at);
+        assert_eq!(
+            area_of(&w, id),
+            here,
+            "the controlled creature's area, not the location's"
+        );
+        assert_eq!(position_of(&w, id), Vec3::new(3.0, 4.0, GROUND_Z));
+        assert_eq!(orientation_of(&w, id), tilted, "not normalized");
+        assert_eq!(activity(&w, id).0, active);
+    }
+    let c = create(&mut w, Some(&Templates), Made::of(CREATURE_BIT, "wolf"), spot(here));
+    assert!(state_of(&w, c, "ai_level").is_some(), "its state restored");
+}
+
+/// When CreateObject is given an event script, the object shall immediately take it in place of its template's; an empty
+/// one leaves the template's. [`CREATEOBJECT` 0x00669550: 0x0066974D-0x00669754, `SetEventScript`; 0x00651A90]
+#[test]
+fn create_objects_script_takes_the_templates_place_unless_empty() {
+    let (mut w, here) = creating_world();
+    let own = create(&mut w, Some(&Templates), Made::of(PLACEABLE_BIT, "lever"), spot(here));
+    let made = Made {
+        script: "mine",
+        ..Made::of(PLACEABLE_BIT, "lever")
+    };
+    let over = create(&mut w, Some(&Templates), made, spot(here));
+    assert_eq!(made_as(&w, own).2, "lever_script");
+    assert_eq!(made_as(&w, over).2, "mine");
+    let made = Made {
+        script: "wolf_script",
+        ..Made::of(CREATURE_BIT, "wolf")
+    };
+    let wolf = create(&mut w, None, made, spot(here));
+    assert_eq!(
+        made_as(&w, wolf).2,
+        "wolf_script",
+        "a creature made without a template's script"
+    );
+}
+
+/// When CreateObject makes a creature new, the object shall never keep a non-zero bNoPermDeath on it, a new creature
+/// having no pool reference. [`CREATEOBJECT` 0x00669550 at 0x0066977A: +0xB60 null]
+#[test]
+fn a_new_creature_never_keeps_no_perm_death() {
+    let (mut w, here) = creating_world();
+    let made = Made {
+        no_perm_death: 1,
+        ..Made::of(CREATURE_BIT, "wolf")
+    };
+    let id = create(&mut w, None, made, spot(here));
+    assert_ne!(id, OBJECT_INVALID);
+    assert_eq!(state_of(&w, id, "no_perm_death"), None);
+}
+
+/// If the controlled creature is in no area, then CreateObject shall immediately make nothing and answer OBJECT_INVALID.
+/// [`CREATEOBJECT` 0x00669550: `CClientExoApp::GetControlledCreatureArea` 0x005D6B30 null, the jump to 0x0066979B]
+#[test]
+fn create_object_without_a_controlled_creature_makes_nothing() {
+    let mut w = bare_world();
+    let here = area(&mut w, "area");
+    let before = object_count(&w);
+    assert_eq!(
+        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(here)),
+        OBJECT_INVALID
+    );
+    assert_eq!(object_count(&w), before);
+}
+
+/// When a script makes a creature with CreateObject's command, the object shall immediately push its id, the creature
+/// tagged by its template's name at the location given, facing the location's facing. [`CREATEOBJECT` 0x00669550]
+#[test]
+fn the_create_object_command_pushes_the_creature_made_at_the_location() {
+    use crate::scripting::commands::names::CREATE_OBJECT;
+    let (mut w, here) = creating_world();
+    let hero = w.hero();
+    let at = location_command(&mut w, hero, here, Vec3::new(1.0, 2.0, 0.0), 90.0);
+    let resource = Value::Resource(Arc::from("gen00fl_dog.utc"));
+    let cells = [
+        Value::Int(CREATURE_BIT),
+        resource,
+        at[0].clone(),
+        text(""),
+        Value::Int(1),
+        Value::Int(0),
+    ];
+    let made = call(&mut w, here, CREATE_OBJECT, &cells);
+    let [Value::Object(dog)] = made[..] else {
+        panic!("{made:?}")
+    };
+    let (kind, tag, _, _) = made_as(&w, dog);
+    assert_eq!((kind, tag.as_str()), (ObjectType::Creature, "gen00fl_dog"));
+    assert_eq!(position_of(&w, dog), Vec3::new(1.0, 2.0, 0.0));
+    assert!((facing_of(&w, dog) - 90.0).abs() < 1e-3);
+}

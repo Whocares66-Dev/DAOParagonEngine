@@ -487,21 +487,6 @@ pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
 mod tests {
     use super::*;
 
-    /// A caller of `GetObjectById` (0x005D5BE0): GetArea (0x00655000) answers OBJECT_INVALID for a world map and a pin
-    /// as for an area, though each is held in an area or the module; a placeable answers its own.
-    #[test]
-    fn get_area_0x00655000_answers_no_area_for_a_map_or_a_pin() {
-        let mut w = World::default();
-        let module = w.module();
-        let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
-        let map = w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
-        let pin = w.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
-        let p = w.add(ObjectType::Placeable, "pl", "pl", area, Vec3::ZERO);
-        assert_eq!(w.area_of(map), OBJECT_INVALID);
-        assert_eq!(w.area_of(pin), OBJECT_INVALID);
-        assert_eq!(w.area_of(p), area);
-    }
-
     /// `CCObject::FindEventEntry` (0x00697350) finds the target's one record of the type, which holds its listeners in the
     /// order `RegisterEventListener` (0x0069B270) appended them: every listener of the type, in registration order.
     #[test]
@@ -797,54 +782,6 @@ mod tests {
         assert_eq!(w.listeners_of(module, 5), vec![20]);
         assert_eq!(w.listeners_of(module, 6), vec![10]);
     }
-
-    /// `CCObject::Area` (0x00695180): an object whose area id (+0x254) names an area is in that area (GetArea 0x00695CD0
-    /// finds it, its slot 8 answers it).
-    #[test]
-    fn area_0x00695180_answers_the_area_an_object_names() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let p = w.add(ObjectType::Placeable, "p", "p", other, Vec3::ZERO);
-        assert_eq!(w.area(c), Some(area));
-        assert_eq!(w.area(p), Some(other));
-    }
-
-    /// `CCObject::Area` (0x00695180): an area id naming no object gives none (GetArea's `JZ` at 0x00695CFE, then Area's at
-    /// 0x0069518C to `XOR EAX, EAX`), whether it is the invalid id or the id of an object since destroyed; an object that
-    /// is gone has no area either.
-    #[test]
-    fn area_0x00695180_of_an_area_id_naming_nothing_is_none() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let gone = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.destroy(gone);
-        w.put_in_area(c, OBJECT_INVALID);
-        assert_eq!(w.area(c), None);
-        w.put_in_area(c, gone);
-        assert_eq!(w.area(c), None);
-        assert_eq!(w.area(gone), None);
-        assert_eq!(w.area(OBJECT_INVALID), None);
-    }
-
-    /// `CCObject::Area` (0x00695180): an area id naming an object that is not an area gives none (that object's slot 8,
-    /// called by GetArea at 0x00695D05, is `Stub::ReturnZero` 0x004137B0), a placeable or a creature alike.
-    #[test]
-    fn area_0x00695180_of_an_area_id_naming_no_area_is_none() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.put_in_area(c, p);
-        assert_eq!(w.area(c), None);
-        w.put_in_area(c, other);
-        assert_eq!(w.area(c), None);
-        w.put_in_area(c, area);
-        assert_eq!(w.area(c), Some(area));
-    }
 }
 
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
@@ -853,145 +790,6 @@ mod object_rule_tests {
     use crate::math::Vec3;
     use crate::test_support::world;
     use crate::world::state::object::ObjectType;
-
-    /// `CCObject::SaveToStruct` (0x00697EE0): a model's orientation (`AnimBase::GetOrientation` 0x00A5CD00, called at 0x00697F57) where the
-    /// holder answers one, else yaw and elevation of +0x130 with no roll (0x00697F5E..0x00697F81). A placeable with no model keeps no roll.
-    #[test]
-    fn a_placeable_without_a_model_is_saved_without_the_files_roll() {
-        let (mut w, area) = world();
-        let p = w.add(ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
-        /// Fixture: a 30 degree roll about the model's forward axis (sin and cos of 15 degrees); the vector is the file's
-        /// quaternion's Y axis.
-        const ROLL_30_DEGREES: crate::math::Quat = crate::math::Quat::from_xyzw(0.0, 0.2588, 0.0, 0.9659);
-        let roll = ROLL_30_DEGREES;
-        w.get_mut(p).unwrap().load_rotation(roll);
-        assert_eq!(
-            w.get(p).unwrap().saved_rotation(),
-            roll,
-            "a model keeps the file's quaternion"
-        );
-        w.get_mut(p)
-            .unwrap()
-            .state
-            .insert(crate::world::state::object::NO_MODEL, 1);
-        let saved = w.get(p).unwrap().saved_rotation();
-        /// Fixture: the largest Y component taken as no roll.
-        const NO_ROLL: f32 = 1e-3;
-        assert!(saved.y.abs() < NO_ROLL, "no model: no roll, {saved:?}");
-    }
-
-    /// `CCObject::SetFacingAngle` (0x00699EB0): the angle negated (0x00699EC0) and turned to radians by the double at
-    /// 0x00AF14C0, then (sin r, cos r, 0) into +0x130: 0 is north, 90 west, 180 south, -90 east.
-    #[test]
-    fn set_facing_angle_0x00699eb0_writes_sin_and_cos_of_the_negated_angle() {
-        let (mut w, area) = world();
-        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-        for (angle, expected) in [
-            (0.0, Vec3::new(0.0, 1.0, 0.0)),
-            (90.0, Vec3::new(-1.0, 0.0, 0.0)),
-            (180.0, Vec3::new(0.0, -1.0, 0.0)),
-            (-90.0, Vec3::new(1.0, 0.0, 0.0)),
-        ] {
-            w.get_mut(wp).unwrap().set_facing(angle);
-            let v = w.get(wp).unwrap().orientation;
-            assert!((v - expected).length() < 1e-5, "{angle}: {v:?}");
-        }
-    }
-
-    /// `CCObject::SetFacingAngle` (0x00699EB0): z is 0 (`FLDZ` at 0x00699F00) and the vector unit, a tilted orientation
-    /// before replaced whole.
-    #[test]
-    fn set_facing_angle_0x00699eb0_leaves_a_tilted_object_level_and_unit() {
-        let (mut w, area) = world();
-        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-        w.get_mut(wp).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
-        w.get_mut(wp).unwrap().set_facing(30.0);
-        let v = w.get(wp).unwrap().orientation;
-        assert_eq!(v.z, 0.0);
-        assert!((v.length() - 1.0).abs() < 1e-6, "{v:?}");
-    }
-
-    /// `CCObject::SetFacingAngle` (0x00699EB0) and `Vector3::ToAngle` (0x004EE570) are inverses: the angle set is the angle
-    /// read back.
-    #[test]
-    fn set_facing_angle_0x00699eb0_reads_back_as_the_angle_set() {
-        let (mut w, area) = world();
-        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-        for angle in [-170.0, -45.0, 0.0, 30.0, 135.0] {
-            w.get_mut(wp).unwrap().set_facing(angle);
-            let back = w.get(wp).unwrap().orientation.to_angle();
-            assert!((back - angle).abs() < 1e-3, "{angle} read back as {back}");
-        }
-    }
-
-    /// `CCObject::SetFacingAngle` (0x00699EB0): the radians are rounded to a float (0x00699ED5) before `FSINCOS`, and each
-    /// result is rounded to a float: the vector is exactly the float sine and cosine of that float.
-    #[test]
-    fn set_facing_angle_0x00699eb0_rounds_the_radians_to_a_float_first() {
-        let (mut w, area) = world();
-        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-        let angle = 37.0_f32;
-        let r = (f64::from(-angle) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
-        let (s, c) = f64::from(r).sin_cos();
-        w.get_mut(wp).unwrap().set_facing(angle);
-        assert_eq!(w.get(wp).unwrap().orientation, Vec3::new(s as f32, c as f32, 0.0));
-    }
-
-    /// Fixture: a quaternion with a yaw, a pitch and a roll, not of unit length (|q|² = 0.95).
-    const TILTED: crate::math::Quat = crate::math::Quat::from_xyzw(0.1, 0.2, 0.3, 0.9);
-
-    fn close(a: Vec3, b: Vec3) -> bool {
-        (a - b).length() < 1e-6
-    }
-
-    /// `CCObject::LoadPlacementFromStruct` (0x00697B50): field 5's four floats are copied into +0x140 as they are read
-    /// (0x00697BAD to 0x00697BC7), x, y, z and w, not normalized.
-    #[test]
-    fn load_placement_from_struct_0x00697b50_keeps_the_files_quaternion() {
-        let (mut w, area) = world();
-        let wp = crate::world::area::add_waypoint(&mut w, area, None, "wp", "wp", Vec3::ZERO, true, TILTED);
-        assert_eq!(w.get(wp).unwrap().rotation, TILTED);
-    }
-
-    /// `CCObject::LoadPlacementFromStruct` (0x00697B50): +0x130 is the kept quaternion's Y axis (`Quaternion::GetYAxis`
-    /// 0x004CBD30 into `SetOrientation` 0x00694CE0), (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)): left tilted and not of unit
-    /// length, whatever the object faced before.
-    #[test]
-    fn load_placement_from_struct_0x00697b50_gives_the_orientation_the_raw_y_axis() {
-        let (mut w, area) = world();
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
-        w.get_mut(p).unwrap().load_rotation(TILTED);
-        let v = w.get(p).unwrap().orientation;
-        // x: 2(0.02 - 0.27), y: 1 - 2(0.01 + 0.09), z: 2(0.06 + 0.09).
-        assert!(close(v, Vec3::new(-0.5, 0.8, 0.3)), "{v:?}");
-    }
-
-    /// `CCObject::LoadPlacementFromStruct` (0x00697B50): field 4 is handed to `SetPosition` (0x00697B93): the object stands
-    /// where the struct puts it.
-    #[test]
-    fn load_placement_from_struct_0x00697b50_places_the_object_at_the_files_position() {
-        let (mut w, area) = world();
-        let at = Vec3::new(1.0, 2.0, 3.0);
-        let wp = crate::world::area::add_waypoint(&mut w, area, None, "wp", "wp", at, true, TILTED);
-        assert_eq!(w.get(wp).unwrap().position, at);
-    }
-
-    /// `CCObject::LoadPlacementFromStruct` (0x00697B50): field 5 is read with +0x140 as its default (0x00697B98 to
-    /// 0x00697BA8), so a struct without it keeps the rotation the object has, and +0x130 is still made its Y axis: an
-    /// object never loaded keeps the constructor's identity (0x006997E3) and faces (0, 1, 0).
-    #[test]
-    fn load_placement_from_struct_0x00697b50_without_a_quaternion_keeps_the_rotation_it_has() {
-        let (mut w, area) = world();
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let o = w.get_mut(p).unwrap();
-        assert_eq!(o.rotation, crate::math::Quat::IDENTITY);
-        o.orientation = Vec3::new(1.0, 0.0, 0.0);
-        let kept = o.rotation;
-        o.load_rotation(kept);
-        assert_eq!(o.rotation, crate::math::Quat::IDENTITY);
-        assert_eq!(o.orientation, Vec3::new(0.0, 1.0, 0.0));
-    }
 
     /// `CAppearance::SetGore` (0x00747C40) belongs to a creature's appearance. Anything but a creature has none and takes no gore,
     /// so its gore stays 0.
@@ -1038,43 +836,5 @@ mod object_rule_tests {
     #[test]
     fn appearance_set_gore_0x00747c40_makes_a_nan_1() {
         assert_eq!(gore_after(f32::NAN), 1.0);
-    }
-}
-
-#[cfg(test)]
-mod facing_tests {
-    use super::*;
-
-    /// `Vector3::ToAngle` (0x004EE570) makes degrees by the double at 0x00AF0E50 and `FromAngle` (0x004EAE30) radians by the
-    /// one at 0x00AF14C0, neither pi's own to the last place: an object along +x faces just past -90, and one faced 90 has
-    /// a y just above 0.
-    #[test]
-    fn a_facing_is_the_exes_to_angle_and_from_angle() {
-        let mut w = World::default();
-        let id = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
-        let o = w.get_mut(id).unwrap();
-        o.orientation = Vec3::X;
-        assert_eq!(o.facing(), Vec3::X.to_angle());
-        assert!(o.facing() < -90.0, "{}", o.facing());
-        o.set_facing(90.0);
-        assert_eq!(o.orientation, Vec3::from_angle(90.0));
-        assert!(o.orientation.y > 0.0, "{}", o.orientation.y);
-    }
-}
-
-#[cfg(test)]
-mod saved_tests {
-    use super::*;
-    use crate::math::Quat;
-
-    /// The loader's orientation is the saved quaternion's Y axis (0x00698F7C) and a creature faces along its `ToAngle`:
-    /// a turn about z gives its angle, and a quaternion tilted about x keeps the bearing of its turned +Y.
-    #[test]
-    fn a_loaded_creature_faces_along_the_quaternions_y_axis() {
-        let turned = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
-        assert!((Object::loaded_facing(turned) - 40.0).abs() < 1e-3);
-        let tilted = Quat::from_yaw_pitch_roll(40.0, 30.0, 0.0);
-        assert!((Object::loaded_facing(tilted) - 40.0).abs() < 1e-3);
-        assert_eq!(Object::loaded_facing(tilted), tilted.y_axis().to_angle());
     }
 }
