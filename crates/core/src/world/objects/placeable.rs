@@ -28,6 +28,8 @@ use crate::world::objects::walk_patch::PatchWrite;
 use crate::world::state::object::{Object, ObjectType};
 
 #[cfg(test)]
+pub(crate) mod contract_support;
+#[cfg(test)]
 mod contract_tests;
 
 /// The run-time words of a placeable (`CCPlaceable`): its state and what follows it. Only a placeable holds one
