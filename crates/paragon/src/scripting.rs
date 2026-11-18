@@ -674,6 +674,7 @@ impl Plugin for ScriptPlugin {
                     run_scripts,
                     // Each creature's update whole in turn (World_Update 0x0064B010, world_pass.rs).
                     world_pass::update_creatures,
+                    mode_update,
                     apply_requested_effects,
                     log_notes,
                     evade,
@@ -745,7 +746,6 @@ impl Plugin for ScriptPlugin {
                 (
                     test_move,
                     new_game,
-                    module_update,
                     show_active,
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
                     move_weapons,
@@ -784,10 +784,12 @@ impl Plugin for ScriptPlugin {
     }
 }
 
-/// What runs each frame beside the creatures: `CCModule::Update` as the mode's update reaches it (core's `update_module`: the
-/// army's plot-action cooldowns, `ArmyControl::UpdateCooldowns` 0x006FC7B0, gated on the mode at 0x006946B9 of
-/// `GameMode::Update` 0x00694640). The purse's money event is the party's GUI pass's (`update_quickbars`).
-fn module_update(
+/// Core's part of the mode's update (the mode's slot +0x20, CALL at 0x00641FEA, after `World_Update` at 0x00641FD1): the
+/// explore mode lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F), and `CCModule::Update` as the
+/// mode's update reaches it (core's `update_module`: the army's plot-action cooldowns, `ArmyControl::UpdateCooldowns`
+/// 0x006FC7B0, gated on the mode at 0x006946B9 of `GameMode::Update` 0x00694640). The purse's money event is the party's
+/// GUI pass's (`update_quickbars`).
+fn mode_update(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
@@ -795,6 +797,9 @@ fn module_update(
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
     let dt = time.delta_secs();
+    if world.0.game_mode_controller.mode().is_explore_or_combat() {
+        world.0.frame_effects.explore_colour_fade(dt);
+    }
     with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
         f.update_module(dt)
     });
@@ -1042,10 +1047,6 @@ pub(crate) fn run_scripts(
     mut trace: ResMut<ScriptTrace>,
     talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
 ) {
-    // The explore mode's update lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F).
-    if world.0.game_mode_controller.mode().is_explore_or_combat() {
-        world.0.frame_effects.explore_colour_fade(time.delta_secs());
-    }
     // CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead).
     for object in std::mem::take(&mut world.0.spawn_dead_pending) {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {

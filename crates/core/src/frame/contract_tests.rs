@@ -93,3 +93,35 @@ fn the_client_pass_and_the_projectiles_run_before_the_drain() {
         .collect();
     assert_eq!(kinds, [("client", 1), ("projectiles", 1), ("step", 0)]);
 }
+
+/// Fixture: a plot action of the shown set, its cooldown, seconds.
+const ACTION: i32 = 1;
+const ACTION_COOLDOWN: f32 = 10.0;
+
+/// When a frame runs, the game shall run the mode's update after the world's: the module's plot-action cooldown counts
+/// down by the frame's seconds after the last object's update, not before it. [GameModeController::Update 0x00641F90:
+/// World_Update at 0x00641FD1, then the mode's slot +0x20 at 0x00641FEA; GameMode::Update 0x00694640, the module at
+/// 0x006946AC; ArmyControl::UpdateCooldowns 0x006FC7B0]
+#[test]
+fn the_modes_update_runs_after_the_objects_updates() {
+    let mut w = World::default();
+    let c = creature(&mut w, 0);
+    w.party_state.selection.put(&[w.hero()]);
+    w.plot_actions.load_table([(ACTION, 1)]);
+    w.plot_actions.set_state(ACTION, 1);
+    w.plot_actions.set_set(1);
+    w.plot_actions
+        .set_plot_action_cooldown(ACTION, ACTION_COOLDOWN, 0, 0, 0, "");
+    let mut at_step = None;
+    walk(&mut w, &mut |w, part| {
+        if matches!(part, HostPart::Step(turn) if turn.id == c) {
+            at_step = Some(w.plot_actions.cooldowns[&ACTION].remaining);
+        }
+    });
+    assert_eq!(at_step, Some(ACTION_COOLDOWN), "not yet at the object's update");
+    assert_eq!(
+        w.plot_actions.cooldowns[&ACTION].remaining,
+        ACTION_COOLDOWN - SECONDS,
+        "counted down after it"
+    );
+}
