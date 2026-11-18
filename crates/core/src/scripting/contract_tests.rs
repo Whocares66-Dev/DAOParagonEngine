@@ -34,16 +34,20 @@
 //! # Lodged here, and lodged elsewhere
 //!
 //! Taken over: the events' own commands from the command chain's `game/commands/contract_tests/places.rs` (an event's
-//! location, resource and script, the listeners, EnableEvent); the listener records' tests the world's rollout left in
-//! `world/state/object.rs`; the creature's event handler and the AI queue's save, read and load tests the abilities'
-//! rollout left in `game/combat/ability.rs`.
+//! location, resource and script, the listeners, EnableEvent; the file emptied and went); the listener records' tests
+//! the world's rollout left in `world/state/object.rs`; the creature's event handler and the AI queue's save, read and
+//! load tests the abilities' rollout left in `game/combat/ability.rs`. Handed on: the AddAbility and modal tests of
+//! `commands/world/creature_abilities.rs` and the SetCooldown tests of `game/commands/queue.rs`, folded into the
+//! abilities' requirements (`game/abilities/contract_tests`).
+//!
+//! Shared with the world: the AI master's list, its clock and its save are the world's requirements
+//! (`world/contract_tests/queue.rs`); here are the delivery's orders and the receivers.
 //!
 //! Left for their areas, their rule another's: the command families under `commands/` whose handler acts on another
-//! area (combat, effects, gui, items, party, world, creature_commands); the machine family's local variables
+//! area (combat, effects, gui, items, party, world, creature_commands) and the tests of other areas still in
+//! `commands.rs`, `events.rs`, `strings.rs` and `commands/machine/events.rs`; the machine family's local variables
 //! (`commands/machine/local_variables.rs`, `ScriptVariableTable`'s) and object identity
-//! (`commands/machine/object_identity.rs`, the object table's), both the world's; the AddAbility and modal tests of
-//! `commands/world/creature_abilities.rs` and the SetCooldown tests of `game/commands/queue.rs`, the abilities' to take
-//! as rows once its contract tree is on master.
+//! (`commands/machine/object_identity.rs`, the object table's), both the world's.
 //!
 //! # Open list
 //!

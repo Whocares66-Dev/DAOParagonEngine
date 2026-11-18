@@ -22,6 +22,20 @@ enum Act {
     Listen(Who, Who, i32),
 }
 
+/// A case of the listener records: the calls made in order, then each (target, type, the listeners it holds).
+struct Listens {
+    case: &'static str,
+    acts: &'static [Act],
+    checks: &'static [(Who, i32, &'static [Who])],
+}
+
+/// A case of EnableEvent: its calls (object, bEnable, type) in order, then each (object, type, held back).
+struct Enables {
+    case: &'static str,
+    calls: &'static [(Who, i32, i32)],
+    checks: &'static [(Who, i32, bool)],
+}
+
 /// Who listens to `target`'s events of `kind`, in the order they are told.
 fn listening(p: &Stage, target: u32, kind: i32) -> Vec<u32> {
     p.w.listeners_of(target, kind)
@@ -68,115 +82,31 @@ fn listeners_case(case: &str, acts: &[Act], checks: &[(Who, i32, &[Who])]) {
 fn register_event_listener_appends_the_listener_to_the_targets_type() {
     use Act::Register as R;
     use Who::*;
-    // (case, steps, checks: target, type, listeners)
-    let cases: [(&str, &[Act], &[(Who, i32, &[Who])]); 21] = [
-        (
-            "on a creature, its type alone",
-            &[R(C, Placeable, HEARD)],
-            &[(C, HEARD, &[Placeable]), (Placeable, HEARD, &[]), (C, 13, &[])],
-        ),
-        (
-            "EVENT_TYPE_LISTENER is never registered",
-            &[R(C, Placeable, LISTENER)],
-            &[(C, LISTENER, &[])],
-        ),
-        ("105 is ignored", &[R(C, Placeable, 105)], &[(C, 105, &[])]),
-        (
-            "a script's type is ignored",
-            &[R(C, Placeable, 1000)],
-            &[(C, 1000, &[])],
-        ),
-        ("104 is taken", &[R(C, Placeable, 104)], &[(C, 104, &[Placeable])]),
-        (
-            "a negative type passes the signed test",
-            &[R(C, Placeable, -1)],
-            &[(C, -1, &[Placeable])],
-        ),
-        (
-            "an area and the module",
-            &[R(Area, C, HEARD), R(Module, C, HEARD)],
-            &[(Area, HEARD, &[C]), (Module, HEARD, &[C])],
-        ),
-        ("the party", &[R(Party, C, HEARD)], &[(Party, HEARD, &[])]),
-        ("a world map", &[R(Map, C, HEARD)], &[(Map, HEARD, &[])]),
-        ("a pin", &[R(Pin, C, HEARD)], &[(Pin, HEARD, &[])]),
-        ("an id of nothing", &[R(Missing, C, HEARD)], &[(Missing, HEARD, &[])]),
-        (
-            "a listener of no object, twice",
-            &[R(C, Missing, HEARD), R(C, Missing, HEARD)],
-            &[(C, HEARD, &[Missing, Missing])],
-        ),
-        (
-            "an area's in registration order",
-            &[R(Area, L2, 5), R(Area, L0, 5), R(Area, L1, 5)],
-            &[(Area, 5, &[L2, L0, L1])],
-        ),
-        (
-            "an area keeps copies and any id",
-            &[
-                R(Area, L0, 5),
-                R(Area, L1, 5),
-                R(Area, L0, 5),
-                R(Area, Area, 5),
-                R(Area, Missing, 5),
-            ],
-            &[(Area, 5, &[L0, L1, L0, Area, Missing])],
-        ),
-        (
-            "an area's record per type",
-            &[
-                R(Area, L0, 9),
-                R(Area, L1, 2),
-                R(Area, L2, 5),
-                R(Area, L2, 9),
-                R(Area, L0, 2),
-            ],
-            &[
-                (Area, 9, &[L0, L2]),
-                (Area, 2, &[L1, L0]),
-                (Area, 5, &[L2]),
-                (Area, 7, &[]),
-            ],
-        ),
-        (
-            "a creature's in registration order",
-            &[R(C, L2, 5), R(C, L0, 5), R(C, L1, 5), R(C, Placeable, 5)],
-            &[(C, 5, &[L2, L0, L1, Placeable])],
-        ),
-        ("a creature's twice", &[R(C, L0, 5), R(C, L0, 5)], &[(C, 5, &[L0, L0])]),
-        (
-            "a creature's record per type, before or after the others",
-            &[R(C, L0, 5), R(C, L1, 9), R(C, L2, 2), R(C, Placeable, 7)],
-            &[
-                (C, 5, &[L0]),
-                (C, 9, &[L1]),
-                (C, 2, &[L2]),
-                (C, 7, &[Placeable]),
-                (C, 6, &[]),
-            ],
-        ),
-        (
-            "the target's own: another target has none",
-            &[R(C, L0, 5), R(L1, L2, 5)],
-            &[(C, 5, &[L0]), (L1, 5, &[L2]), (L2, 5, &[])],
-        ),
-        (
-            "the module's in registration order, other types between",
-            &[R(Module, L2, 5), R(Module, L0, 7), R(Module, L0, 5), R(Module, L1, 5)],
-            &[
-                (Module, 5, &[L2, L0, L1]),
-                (Module, 7, &[L0]),
-                (Module, 6, &[]),
-                (Area, 5, &[]),
-            ],
-        ),
-        (
-            "the module's twice",
-            &[R(Module, L0, 5), R(Module, L0, 5)],
-            &[(Module, 5, &[L0, L0])],
-        ),
+    #[rustfmt::skip]
+    let cases = [
+        Listens { case: "on a creature, its type alone", acts: &[R(C, Placeable, HEARD)], checks: &[(C, HEARD, &[Placeable]), (Placeable, HEARD, &[]), (C, 13, &[])] },
+        Listens { case: "EVENT_TYPE_LISTENER is never registered", acts: &[R(C, Placeable, LISTENER)], checks: &[(C, LISTENER, &[])] },
+        Listens { case: "105 is ignored", acts: &[R(C, Placeable, 105)], checks: &[(C, 105, &[])] },
+        Listens { case: "a script's type is ignored", acts: &[R(C, Placeable, 1000)], checks: &[(C, 1000, &[])] },
+        Listens { case: "104 is taken", acts: &[R(C, Placeable, 104)], checks: &[(C, 104, &[Placeable])] },
+        Listens { case: "a negative type passes the signed test", acts: &[R(C, Placeable, -1)], checks: &[(C, -1, &[Placeable])] },
+        Listens { case: "an area and the module", acts: &[R(Area, C, HEARD), R(Module, C, HEARD)], checks: &[(Area, HEARD, &[C]), (Module, HEARD, &[C])] },
+        Listens { case: "the party", acts: &[R(Party, C, HEARD)], checks: &[(Party, HEARD, &[])] },
+        Listens { case: "a world map", acts: &[R(Map, C, HEARD)], checks: &[(Map, HEARD, &[])] },
+        Listens { case: "a pin", acts: &[R(Pin, C, HEARD)], checks: &[(Pin, HEARD, &[])] },
+        Listens { case: "an id of nothing", acts: &[R(Missing, C, HEARD)], checks: &[(Missing, HEARD, &[])] },
+        Listens { case: "a listener of no object, twice", acts: &[R(C, Missing, HEARD), R(C, Missing, HEARD)], checks: &[(C, HEARD, &[Missing, Missing])] },
+        Listens { case: "an area's in registration order", acts: &[R(Area, L2, 5), R(Area, L0, 5), R(Area, L1, 5)], checks: &[(Area, 5, &[L2, L0, L1])] },
+        Listens { case: "an area keeps copies and any id", acts: &[R(Area, L0, 5), R(Area, L1, 5), R(Area, L0, 5), R(Area, Area, 5), R(Area, Missing, 5)], checks: &[(Area, 5, &[L0, L1, L0, Area, Missing])] },
+        Listens { case: "an area's record per type", acts: &[R(Area, L0, 9), R(Area, L1, 2), R(Area, L2, 5), R(Area, L2, 9), R(Area, L0, 2)], checks: &[(Area, 9, &[L0, L2]), (Area, 2, &[L1, L0]), (Area, 5, &[L2]), (Area, 7, &[])] },
+        Listens { case: "a creature's in registration order", acts: &[R(C, L2, 5), R(C, L0, 5), R(C, L1, 5), R(C, Placeable, 5)], checks: &[(C, 5, &[L2, L0, L1, Placeable])] },
+        Listens { case: "a creature's twice", acts: &[R(C, L0, 5), R(C, L0, 5)], checks: &[(C, 5, &[L0, L0])] },
+        Listens { case: "a creature's record per type, before or after the others", acts: &[R(C, L0, 5), R(C, L1, 9), R(C, L2, 2), R(C, Placeable, 7)], checks: &[(C, 5, &[L0]), (C, 9, &[L1]), (C, 2, &[L2]), (C, 7, &[Placeable]), (C, 6, &[])] },
+        Listens { case: "the target's own: another target has none", acts: &[R(C, L0, 5), R(L1, L2, 5)], checks: &[(C, 5, &[L0]), (L1, 5, &[L2]), (L2, 5, &[])] },
+        Listens { case: "the module's in registration order, other types between", acts: &[R(Module, L2, 5), R(Module, L0, 7), R(Module, L0, 5), R(Module, L1, 5)], checks: &[(Module, 5, &[L2, L0, L1]), (Module, 7, &[L0]), (Module, 6, &[]), (Area, 5, &[])] },
+        Listens { case: "the module's twice", acts: &[R(Module, L0, 5), R(Module, L0, 5)], checks: &[(Module, 5, &[L0, L0])] },
     ];
-    for (case, acts, checks) in cases {
+    for Listens { case, acts, checks } in cases {
         listeners_case(case, acts, checks);
     }
 }
@@ -191,131 +121,25 @@ fn register_event_listener_appends_the_listener_to_the_targets_type() {
 fn unregister_event_listener_removes_every_copy_from_the_targets_type() {
     use Act::{Listen as L, Register as R, Unregister as U};
     use Who::*;
-    // (case, steps, checks: target, type, listeners)
-    let cases: [(&str, &[Act], &[(Who, i32, &[Who])]); 15] = [
-        (
-            "every copy goes, the rest in order",
-            &[
-                R(Area, L0, 5),
-                R(Area, L1, 5),
-                R(Area, L0, 5),
-                R(Area, L2, 5),
-                R(Area, L1, 5),
-                U(Area, L0, 5),
-            ],
-            &[(Area, 5, &[L1, L2, L1])],
-        ),
-        (
-            "emptied one by one",
-            &[
-                R(Area, L0, 5),
-                R(Area, L1, 5),
-                R(Area, L0, 5),
-                R(Area, L2, 5),
-                R(Area, L1, 5),
-                U(Area, L0, 5),
-                U(Area, L1, 5),
-                U(Area, L2, 5),
-            ],
-            &[(Area, 5, &[])],
-        ),
-        (
-            "an emptied record is appended to again",
-            &[R(Area, L0, 5), U(Area, L0, 5), R(Area, L1, 5), R(Area, L0, 5)],
-            &[(Area, 5, &[L1, L0])],
-        ),
-        ("no record of the type", &[U(Area, L0, 5)], &[(Area, 5, &[])]),
-        (
-            "a listener the record does not hold",
-            &[R(Area, L0, 5), R(Area, L1, 5), U(Area, L2, 5), U(Area, Invalid, 5)],
-            &[(Area, 5, &[L0, L1])],
-        ),
-        (
-            "only its type on its area",
-            &[
-                R(Area, L0, 5),
-                R(Area, L0, 6),
-                R(Area, L1, 6),
-                R(There, L0, 5),
-                U(Area, L0, 5),
-            ],
-            &[(Area, 5, &[]), (Area, 6, &[L0, L1]), (There, 5, &[L0])],
-        ),
-        (
-            "the target popped first, then the listener",
-            &[R(Area, L1, 5), R(L1, Area, 5), U(Area, L1, 5)],
-            &[(Area, 5, &[]), (L1, 5, &[Area])],
-        ),
-        (
-            "a creature loses every copy",
-            &[R(L0, L1, 5), R(L0, L2, 5), R(L0, L1, 5), U(L0, L1, 5)],
-            &[(L0, 5, &[L2])],
-        ),
-        (
-            "a creature's others kept in order",
-            &[
-                R(C, L2, 5),
-                R(C, L0, 5),
-                R(C, L1, 5),
-                R(C, L0, 5),
-                R(C, Placeable, 5),
-                U(C, L0, 5),
-            ],
-            &[(C, 5, &[L2, L1, Placeable])],
-        ),
-        (
-            "a creature with no record, or not the listener",
-            &[U(C, L0, 5), R(C, L1, 5), U(C, L0, 5), U(C, L1, 9)],
-            &[(C, 5, &[L1])],
-        ),
-        (
-            "the module's alone",
-            &[
-                R(Area, L0, 5),
-                R(Area, L1, 5),
-                R(Module, L0, 5),
-                R(Module, L1, 5),
-                U(Module, L0, 5),
-            ],
-            &[(Module, 5, &[L1]), (Area, 5, &[L0, L1])],
-        ),
-        (
-            "an area's alone",
-            &[R(Area, L0, 5), R(Area, L1, 5), R(Module, L0, 5), U(Area, L0, 5)],
-            &[(Area, 5, &[L1]), (Module, 5, &[L0])],
-        ),
-        (
-            "a creature's type alone",
-            &[R(L0, L1, 5), R(L0, L2, 5), R(L0, L1, 6), U(L0, L1, 5)],
-            &[(L0, 5, &[L2]), (L0, 6, &[L1])],
-        ),
-        (
-            "no type filter",
-            &[
-                L(L0, L1, LISTENER),
-                L(L0, L1, 0x69),
-                L(L0, L1, 1000),
-                L(L0, L1, -1),
-                U(L0, L1, LISTENER),
-                U(L0, L1, 0x69),
-                U(L0, L1, 1000),
-                U(L0, L1, -1),
-            ],
-            &[(L0, LISTENER, &[]), (L0, 0x69, &[]), (L0, 1000, &[]), (L0, -1, &[])],
-        ),
-        (
-            "the party, an id of nothing, none",
-            &[
-                R(Area, L1, 5),
-                R(PartyObject, L1, 5),
-                U(PartyObject, L1, 5),
-                U(Missing, L1, 5),
-                U(Invalid, L1, 5),
-            ],
-            &[(PartyObject, 5, &[]), (Area, 5, &[L1])],
-        ),
+    #[rustfmt::skip]
+    let cases = [
+        Listens { case: "every copy goes, the rest in order", acts: &[R(Area, L0, 5), R(Area, L1, 5), R(Area, L0, 5), R(Area, L2, 5), R(Area, L1, 5), U(Area, L0, 5)], checks: &[(Area, 5, &[L1, L2, L1])] },
+        Listens { case: "emptied one by one", acts: &[R(Area, L0, 5), R(Area, L1, 5), R(Area, L0, 5), R(Area, L2, 5), R(Area, L1, 5), U(Area, L0, 5), U(Area, L1, 5), U(Area, L2, 5)], checks: &[(Area, 5, &[])] },
+        Listens { case: "an emptied record is appended to again", acts: &[R(Area, L0, 5), U(Area, L0, 5), R(Area, L1, 5), R(Area, L0, 5)], checks: &[(Area, 5, &[L1, L0])] },
+        Listens { case: "no record of the type", acts: &[U(Area, L0, 5)], checks: &[(Area, 5, &[])] },
+        Listens { case: "a listener the record does not hold", acts: &[R(Area, L0, 5), R(Area, L1, 5), U(Area, L2, 5), U(Area, Invalid, 5)], checks: &[(Area, 5, &[L0, L1])] },
+        Listens { case: "only its type on its area", acts: &[R(Area, L0, 5), R(Area, L0, 6), R(Area, L1, 6), R(There, L0, 5), U(Area, L0, 5)], checks: &[(Area, 5, &[]), (Area, 6, &[L0, L1]), (There, 5, &[L0])] },
+        Listens { case: "the target popped first, then the listener", acts: &[R(Area, L1, 5), R(L1, Area, 5), U(Area, L1, 5)], checks: &[(Area, 5, &[]), (L1, 5, &[Area])] },
+        Listens { case: "a creature loses every copy", acts: &[R(L0, L1, 5), R(L0, L2, 5), R(L0, L1, 5), U(L0, L1, 5)], checks: &[(L0, 5, &[L2])] },
+        Listens { case: "a creature's others kept in order", acts: &[R(C, L2, 5), R(C, L0, 5), R(C, L1, 5), R(C, L0, 5), R(C, Placeable, 5), U(C, L0, 5)], checks: &[(C, 5, &[L2, L1, Placeable])] },
+        Listens { case: "a creature with no record, or not the listener", acts: &[U(C, L0, 5), R(C, L1, 5), U(C, L0, 5), U(C, L1, 9)], checks: &[(C, 5, &[L1])] },
+        Listens { case: "the module's alone", acts: &[R(Area, L0, 5), R(Area, L1, 5), R(Module, L0, 5), R(Module, L1, 5), U(Module, L0, 5)], checks: &[(Module, 5, &[L1]), (Area, 5, &[L0, L1])] },
+        Listens { case: "an area's alone", acts: &[R(Area, L0, 5), R(Area, L1, 5), R(Module, L0, 5), U(Area, L0, 5)], checks: &[(Area, 5, &[L1]), (Module, 5, &[L0])] },
+        Listens { case: "a creature's type alone", acts: &[R(L0, L1, 5), R(L0, L2, 5), R(L0, L1, 6), U(L0, L1, 5)], checks: &[(L0, 5, &[L2]), (L0, 6, &[L1])] },
+        Listens { case: "no type filter", acts: &[L(L0, L1, LISTENER), L(L0, L1, 0x69), L(L0, L1, 1000), L(L0, L1, -1), U(L0, L1, LISTENER), U(L0, L1, 0x69), U(L0, L1, 1000), U(L0, L1, -1)], checks: &[(L0, LISTENER, &[]), (L0, 0x69, &[]), (L0, 1000, &[]), (L0, -1, &[])] },
+        Listens { case: "the party, an id of nothing, none", acts: &[R(Area, L1, 5), R(PartyObject, L1, 5), U(PartyObject, L1, 5), U(Missing, L1, 5), U(Invalid, L1, 5)], checks: &[(PartyObject, 5, &[]), (Area, 5, &[L1])] },
     ];
-    for (case, acts, checks) in cases {
+    for Listens { case, acts, checks } in cases {
         listeners_case(case, acts, checks);
     }
 }
@@ -328,116 +152,32 @@ fn unregister_event_listener_removes_every_copy_from_the_targets_type() {
 #[test]
 fn enable_event_holds_back_the_type_on_the_object() {
     use Who::*;
-    // (case, EnableEvent calls: object, bEnable, type; checks: object, type, held back)
-    let cases: [(&str, &[(Who, i32, i32)], &[(Who, i32, bool)]); 22] = [
-        (
-            "a type never switched off",
-            &[],
-            &[(C, 0, false), (C, HEARD, false), (C, 25, false), (C, 100, false)],
-        ),
-        ("0 switches a type off", &[(C, 0, HEARD)], &[(C, HEARD, true)]),
-        (
-            "1 switches it on, after two offs",
-            &[(C, 0, HEARD), (C, 0, HEARD), (C, 1, HEARD)],
-            &[(C, HEARD, false)],
-        ),
-        (
-            "2 switches it on",
-            &[(C, 0, HEARD), (C, 0, HEARD), (C, 2, HEARD)],
-            &[(C, HEARD, false)],
-        ),
-        (
-            "-1 switches it on",
-            &[(C, 0, HEARD), (C, 0, HEARD), (C, -1, HEARD)],
-            &[(C, HEARD, false)],
-        ),
-        (
-            "the flag popped before the type: 7 on type 0",
-            &[(C, 7, 0)],
-            &[(C, 0, false), (C, 7, false)],
-        ),
-        (
-            "the flag popped before the type: 0 on type 7",
-            &[(C, 0, 7)],
-            &[(C, 7, true), (C, 0, false)],
-        ),
-        ("an area off", &[(Area, 0, SCRIPTS_OWN)], &[(Area, SCRIPTS_OWN, true)]),
-        (
-            "an area on again",
-            &[(Area, 0, SCRIPTS_OWN), (Area, 1, SCRIPTS_OWN)],
-            &[(Area, SCRIPTS_OWN, false)],
-        ),
-        (
-            "the module off",
-            &[(Module, 0, SCRIPTS_OWN)],
-            &[(Module, SCRIPTS_OWN, true)],
-        ),
-        (
-            "the module on again",
-            &[(Module, 0, SCRIPTS_OWN), (Module, 1, SCRIPTS_OWN)],
-            &[(Module, SCRIPTS_OWN, false)],
-        ),
-        (
-            "the module: 2 switches it on",
-            &[(Module, 0, ENTER), (Module, 2, ENTER)],
-            &[(Module, ENTER, false)],
-        ),
-        (
-            "the module: -1 switches it on",
-            &[(Module, 0, ENTER), (Module, -1, ENTER)],
-            &[(Module, ENTER, false)],
-        ),
-        (
-            "the module: on, never off",
-            &[(Module, 1, ENTER)],
-            &[(Module, ENTER, false)],
-        ),
-        (
-            "the module: two offs, one on",
-            &[(Module, 0, ENTER), (Module, 0, ENTER), (Module, 1, ENTER)],
-            &[(Module, ENTER, false)],
-        ),
-        (
-            "the module: that type alone",
-            &[(Module, 0, ENTER + 1), (Module, 0, ENTER), (Module, 1, ENTER)],
-            &[
-                (Module, ENTER, false),
-                (Module, ENTER + 1, true),
-                (Module, ENTER - 1, false),
-            ],
-        ),
-        (
-            "the module: any type",
-            &[(Module, 0, -5), (Module, 0, 1000), (Module, 0, 0)],
-            &[(Module, -5, true), (Module, 1000, true), (Module, 0, true)],
-        ),
-        (
-            "the party, a map, a pin: nothing",
-            &[(Party, 0, HEARD), (Map, 0, HEARD), (Pin, 0, HEARD)],
-            &[(Party, HEARD, false), (Map, HEARD, false), (Pin, HEARD, false)],
-        ),
-        (
-            "an id of nothing: nothing, the caller neither",
-            &[(Missing, 0, HEARD)],
-            &[(Missing, HEARD, false), (C, HEARD, false)],
-        ),
-        (
-            "that type on that object alone",
-            &[(C, 0, HEARD)],
-            &[(C, HEARD - 1, false), (C, HEARD + 1, false), (Placeable, HEARD, false)],
-        ),
-        (
-            "a negative type, off and on, another kept off",
-            &[(C, 0, HEARD), (C, 0, -5), (C, 1, -5)],
-            &[(C, -5, false), (C, HEARD, true)],
-        ),
-        (
-            "a script's type, off",
-            &[(C, 0, HEARD), (C, 0, 1000)],
-            &[(C, 1000, true), (C, HEARD, true)],
-        ),
+    #[rustfmt::skip]
+    let cases = [
+        Enables { case: "a type never switched off", calls: &[], checks: &[(C, 0, false), (C, HEARD, false), (C, 25, false), (C, 100, false)] },
+        Enables { case: "0 switches a type off", calls: &[(C, 0, HEARD)], checks: &[(C, HEARD, true)] },
+        Enables { case: "1 switches it on, after two offs", calls: &[(C, 0, HEARD), (C, 0, HEARD), (C, 1, HEARD)], checks: &[(C, HEARD, false)] },
+        Enables { case: "2 switches it on", calls: &[(C, 0, HEARD), (C, 0, HEARD), (C, 2, HEARD)], checks: &[(C, HEARD, false)] },
+        Enables { case: "-1 switches it on", calls: &[(C, 0, HEARD), (C, 0, HEARD), (C, -1, HEARD)], checks: &[(C, HEARD, false)] },
+        Enables { case: "the flag popped before the type: 7 on type 0", calls: &[(C, 7, 0)], checks: &[(C, 0, false), (C, 7, false)] },
+        Enables { case: "the flag popped before the type: 0 on type 7", calls: &[(C, 0, 7)], checks: &[(C, 7, true), (C, 0, false)] },
+        Enables { case: "an area off", calls: &[(Area, 0, SCRIPTS_OWN)], checks: &[(Area, SCRIPTS_OWN, true)] },
+        Enables { case: "an area on again", calls: &[(Area, 0, SCRIPTS_OWN), (Area, 1, SCRIPTS_OWN)], checks: &[(Area, SCRIPTS_OWN, false)] },
+        Enables { case: "the module off", calls: &[(Module, 0, SCRIPTS_OWN)], checks: &[(Module, SCRIPTS_OWN, true)] },
+        Enables { case: "the module on again", calls: &[(Module, 0, SCRIPTS_OWN), (Module, 1, SCRIPTS_OWN)], checks: &[(Module, SCRIPTS_OWN, false)] },
+        Enables { case: "the module: 2 switches it on", calls: &[(Module, 0, ENTER), (Module, 2, ENTER)], checks: &[(Module, ENTER, false)] },
+        Enables { case: "the module: -1 switches it on", calls: &[(Module, 0, ENTER), (Module, -1, ENTER)], checks: &[(Module, ENTER, false)] },
+        Enables { case: "the module: on, never off", calls: &[(Module, 1, ENTER)], checks: &[(Module, ENTER, false)] },
+        Enables { case: "the module: two offs, one on", calls: &[(Module, 0, ENTER), (Module, 0, ENTER), (Module, 1, ENTER)], checks: &[(Module, ENTER, false)] },
+        Enables { case: "the module: that type alone", calls: &[(Module, 0, ENTER + 1), (Module, 0, ENTER), (Module, 1, ENTER)], checks: &[(Module, ENTER, false), (Module, ENTER + 1, true), (Module, ENTER - 1, false)] },
+        Enables { case: "the module: any type", calls: &[(Module, 0, -5), (Module, 0, 1000), (Module, 0, 0)], checks: &[(Module, -5, true), (Module, 1000, true), (Module, 0, true)] },
+        Enables { case: "the party, a map, a pin: nothing", calls: &[(Party, 0, HEARD), (Map, 0, HEARD), (Pin, 0, HEARD)], checks: &[(Party, HEARD, false), (Map, HEARD, false), (Pin, HEARD, false)] },
+        Enables { case: "an id of nothing: nothing, the caller neither", calls: &[(Missing, 0, HEARD)], checks: &[(Missing, HEARD, false), (C, HEARD, false)] },
+        Enables { case: "that type on that object alone", calls: &[(C, 0, HEARD)], checks: &[(C, HEARD - 1, false), (C, HEARD + 1, false), (Placeable, HEARD, false)] },
+        Enables { case: "a negative type, off and on, another kept off", calls: &[(C, 0, HEARD), (C, 0, -5), (C, 1, -5)], checks: &[(C, -5, false), (C, HEARD, true)] },
+        Enables { case: "a script's type, off", calls: &[(C, 0, HEARD), (C, 0, 1000)], checks: &[(C, 1000, true), (C, HEARD, true)] },
     ];
-    for (case, calls, checks) in cases {
+    for Enables { case, calls, checks } in cases {
         let mut p = stage();
         for &(who, enable, kind) in calls {
             let id = p.id(who);
