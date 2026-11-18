@@ -4,6 +4,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{GET_M2DA_FLOAT, GET_M2DA_INT, GET_M2DA_RESOURCE};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::tables::by_script;
 use std::sync::Arc;
 
 impl Functions<'_> {
@@ -24,17 +25,20 @@ impl Functions<'_> {
         // GetM2DAString's `JZ` at 0x0065400F: the lookup is skipped, not the push).
         let data = self.game.tables;
         m.push(match command {
-            GET_M2DA_INT => Value::Int(data.and_then(|d| d.m2da_int(table, column, row, &file)).unwrap_or(0)),
+            GET_M2DA_INT => Value::Int(
+                data.and_then(|d| by_script::int(d, table, column, row, &file))
+                    .unwrap_or(0),
+            ),
             GET_M2DA_FLOAT => Value::Float(
-                data.and_then(|d| d.m2da_float(table, column, row, &file))
+                data.and_then(|d| by_script::float(d, table, column, row, &file))
                     .unwrap_or(0.0),
             ),
             GET_M2DA_RESOURCE => Value::Resource(Arc::from(
-                data.and_then(|d| d.m2da_string(table, column, row, &file))
+                data.and_then(|d| by_script::string(d, table, column, row, &file))
                     .unwrap_or_default(),
             )),
             _ => Value::String(Arc::from(
-                data.and_then(|d| d.m2da_string(table, column, row, &file))
+                data.and_then(|d| by_script::string(d, table, column, row, &file))
                     .unwrap_or_default(),
             )),
         });
@@ -45,7 +49,7 @@ impl Functions<'_> {
     // GetM2DAColumns 0x00654AE0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_m2da_columns(&mut self, m: &mut Machine) -> Result<(), String> {
         let table = m.pop_int()?;
-        let columns = self.game.tables.and_then(|d| d.m2da_columns(table));
+        let columns = self.game.tables.and_then(|d| by_script::columns(d, table));
         m.push(Value::Int(columns.unwrap_or(0)));
         Ok(())
     }

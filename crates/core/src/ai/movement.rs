@@ -1373,6 +1373,7 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(Vec3, Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tables::column_hash;
 
     /// The appearance row the `load_appearance` tests read.
     const ROW: i32 = 7;
@@ -1420,12 +1421,6 @@ mod tests {
             strings: vec![(MOVEMENT_TREE_COLUMN, "mh.anb"), (COMBAT_MOVE_TREE_COLUMN, "cmh.anb")],
             ..Default::default()
         }
-    }
-
-    /// The hash the exe finds a column by: the CRC-32 of its name lowered, each character two bytes.
-    fn column_hash(name: &str) -> u32 {
-        let lowered: Vec<u16> = name.to_ascii_lowercase().encode_utf16().collect();
-        crate::world::pool::crc_32_wide(&lowered)
     }
 
     /// 0x00A6B4C6..0x00A6B4FB: the seven speeds are 1 before any is read, and `GetFloat` leaves a cell not found alone.

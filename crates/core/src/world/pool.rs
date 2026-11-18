@@ -58,8 +58,8 @@ pub fn pool_key(name: &str) -> String {
 }
 
 /// `Crc32Wide`'s start value and the reflected polynomial of its table (0x00AF07E0, whose entry 1 is 0x77073096): `OR EAX,-1` at 0x004CA9A4.
-const CRC_START: u32 = u32::MAX;
-const CRC_POLYNOMIAL: u32 = -306_674_912_i32 as u32; // entry 0x80 of the table at 0x00AF09E0 (0x00AF07E0 + 0x80 * 4), 0xEDB88320
+pub(crate) const CRC_START: u32 = u32::MAX;
+pub(crate) const CRC_POLYNOMIAL: u32 = -306_674_912_i32 as u32; // entry 0x80 of the table at 0x00AF09E0 (0x00AF07E0 + 0x80 * 4), 0xEDB88320
 /// An insert grows the map when `maxidx <= size / 4` (0x004C6A5B: `maxidx <= (size) >> 2`).
 const MAP_LOAD_SHIFT: u32 = 2; // 0x004C6A50
 /// The mask doubles as `2 mask + 1` (0x004C6A8F).

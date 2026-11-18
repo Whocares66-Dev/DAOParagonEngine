@@ -3,6 +3,7 @@
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::tables::by_script;
 use crate::world::objects::script_commands::HASHED_M2DA_NO_TABLE;
 use std::sync::Arc;
 
@@ -13,7 +14,7 @@ impl Functions<'_> {
         let table = m.pop_int()?;
         // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
         let file = if args >= 2 { m.pop_string()? } else { Arc::from("") };
-        let rows = self.game.tables.and_then(|d| d.m2da_rows(table, &file));
+        let rows = self.game.tables.and_then(|d| by_script::rows(d, table, &file));
         m.push(Value::Int(rows.unwrap_or(0)));
         Ok(())
     }
@@ -34,7 +35,7 @@ impl Functions<'_> {
         // GETM2DAROWIDFROMROWINDEX 0x006543B0: the file name is popped for more than 2 arguments alone (`0065441f CMP
         // argc,0x2 / JLE`), else it stays the empty name (constructed at 0x0065441A).
         let file = if args > 2 { m.pop_string()? } else { Arc::from("") };
-        let id = self.game.tables.and_then(|d| d.m2da_row_id(table, index, &file));
+        let id = self.game.tables.and_then(|d| by_script::row_id(d, table, index, &file));
         m.push(Value::Int(id.unwrap_or(-1)));
         Ok(())
     }
@@ -56,7 +57,7 @@ impl Functions<'_> {
             .game
             .tables
             .filter(|_| table != HASHED_M2DA_NO_TABLE)
-            .and_then(|d| d.m2da_int_hashed(table, hash, row));
+            .and_then(|d| by_script::int_hashed(d, table, hash, row));
         m.push(Value::Int(v.unwrap_or(0)));
         Ok(())
     }

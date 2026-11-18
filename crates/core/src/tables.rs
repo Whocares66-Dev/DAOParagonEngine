@@ -1,0 +1,341 @@
+//! The game's data tables, each column a rule reads declared once: its table, its name, its type and what the exe's read
+//! answers where the row or the column is absent.
+//!
+//! # What it is for the game
+//!
+//! In the exe every table read is one call at the point of use: `CRules::GetInt` 0x00A2CCC0, `GetFloat` 0x00A2CC80,
+//! `GetString` 0x00A2CC40 and `GetBool` 0x00A2CD00 take the table's id, the row's id, the column's hash and an
+//! out-parameter, find the table (`GdaStore::FindTable` 0x004DF580) and call the table's getter (slots +0x28, +0x24, +0x20,
+//! +0x2C), which finds the row and the column (`C2DASource::FindRowAndColumn` 0x004EBBF0) and reads the cell at the
+//! getter's type (`M2DA::GetIntByIndices` 0x004EC420 `ReadDwordById`, `GetFloatByIndices` 0x004EC370 `ReadFloatById`,
+//! `GetBoolByIndices` 0x004EC4D0 `ReadByteById(..) != 0`). The column's name never appears in the exe: the hash is a
+//! constant pushed at the call (`GetAnimState` 0x005CA710 pushes 0xE991BD51), the CRC-32 of the name lowered, two bytes
+//! a character (`Crc32Wide` 0x004CA9A0; `CCItem::GetStatColumnHash` 0x007530A0 lowers a Label before hashing it).
+//!
+//! The getter answers true or false and writes the out-parameter only on true. A missing table, row id, column hash, or
+//! a row whose struct has fewer fields than the column's index all answer false and leave the out-parameter as the
+//! caller set it (0x004EC420: `columnIndex < GetFieldCount()`). So what a read gives where the cell is absent is decided
+//! by the reader in the exe, in one of two ways:
+//! - **the value it stored first**: `CItem::GetInventorySize` 0x00A66570 stores -1 in both outs and calls `GetInt` twice
+//!   ignoring the answer; `CCItem::RecalculateCost` 0x00755430 stores 1 and 1.0 before reading `Material` and
+//!   `CostMultiplier`;
+//! - **a branch on the answer**: `GdaTables::GetAnimState` 0x005CA710 returns -1 where `GetInt` answers false.
+//!
+//! Two exe readers of one column can differ, and do: materialtypes' `Material` is 1 in `RecalculateCost` (0x00755443)
+//! and 0 in `CCItem::GetMaterialTypeMaterial` 0x00753C90. So the absent answer belongs to the exe's read; it is a
+//! property of the column only where every reader of it agrees, which is the common case.
+//!
+//! # The one design
+//!
+//! **A module a table, a line a column, in one `table!` block.** The module is named as the game's file is
+//! ([`bitm_base`], [`materialtypes`]), so a reader who knows the GDA finds it. The block gives the table's m2da_base id
+//! once, and a line a column the rules read: the getter's name (the column's own, in snake case), the column's type as
+//! the exe's getter reads it, its name as the files spell it, the hash the exe pushes where an exe read is the evidence,
+//! and what the read answers where the cell is absent. The line's doc is the requirement sentence and its evidence.
+//!
+//! ```ignore
+//! table! { bitm_base = 6 {
+//!     /// Where the row or the column is absent, `inv_slot_width` shall answer -1: `CItem::GetInventorySize` 0x00A66570
+//!     /// stores -1 before its read (0x00A66579).
+//!     inv_slot_width: Int "InvSlotWidth" 0xABC4B477, absent -1;
+//!     armour_penetration: Float "ArmourPenetration" 0x16731BCD, absent 0.0, not shipped;
+//! } }
+//! ```
+//!
+//! A line expands to:
+//! - the getter, `pub fn inv_slot_width(tables: &dyn Data, row: i32) -> i32` (`-> Option<i32>` for `absent by reader`),
+//!   which a rule calls by its path: `bitm_base::inv_slot_width(tables, base_item)`;
+//! - a [`Column`] in the module's `COLUMNS`, which the install test and the absent test read; [`ALL`] lists every
+//!   module's;
+//! - where a hash is given, a compile-time assertion that [`column_hash`] of the name is that hash: a name that is not
+//!   the exe's does not compile.
+//!
+//! The block also gives the table's `ID` (no bare table number outside this module). A module's own functions, written
+//! by hand beside the block, cover what a line cannot: a loop over the rows (`ids`), a column named by another table's
+//! data ([`itemstats::stat`]), numbered columns the exe picks by a number ([`ts_material::material`]), a table chosen
+//! by data ([`item_variations`]).
+//!
+//! The types are the exe's four getters: [`Kind::Int`] an `i32` (`GetInt` over an `s32` column), [`Kind::Float`] an
+//! `f32` (`GetFloat` over an `f32` column), [`Kind::Bool`] a `bool` (`GetBool` over a `u8` column, true where the byte
+//! is not 0, 0x004EC4D0), [`Kind::Text`] a `String` (`GetString` over a `string` column). A column the exe reads with
+//! another getter than its file's type is read in the exe before it is declared (#169).
+//!
+//! **What a read answers where the cell is absent: the exe's, stated once.** A line says one of:
+//! - `absent V`: every exe reader of the column holds V where its getter answers false, by the value it stored first or
+//!   by its branch's return. The getter answers V, and the rule has no `unwrap_or`.
+//! - `absent by reader`: the exe's readers differ, or a reader branches to do something other than take a value. The
+//!   getter answers an `Option`, and the only `unwrap_or`, `let Some(..) else` or `?` on it is in the port of that exe
+//!   function, with its address. The column's doc lists the exe's readers and what each holds.
+//! - `not shipped` beside the absent value: the exe reads a column that the shipped table lacks. The getter still reads
+//!   it (a mod may add it); the install test asserts the column is missing, so it is known and not a misspelling.
+//!
+//! **The scripts' own reads.** `GetM2DAInt`, `GetM2DAFloat`, `GetM2DAString`, `GetHashedM2DAInt`, `GetM2DARows`,
+//! `GetM2DARowIdFromRowIndex` and `GetM2DAColumns` read a column a script names at run time. They go through
+//! [`by_script`], the only module that takes a column from outside a declaration.
+//!
+//! **The trait under it.** The getters read through the [`Data`] trait's by-name readers, so every fixture that answers
+//! today answers the same; the test fixtures answer a by-name read from a row given by hash by hashing the asked name.
+
+use crate::world::game::Data;
+
+pub mod apr_base;
+pub mod areadata;
+pub mod bitm_base;
+pub mod by_script;
+pub mod crafting_recipes;
+pub mod equipmentlayout;
+pub mod item_variations;
+pub mod itemprps;
+pub mod itemstatdefines;
+pub mod itemstats;
+pub mod materialrules;
+pub mod materialtypes;
+pub mod properties;
+pub mod ts_material;
+
+/// Every declared column, a table's at a time.
+pub const ALL: &[&[Column]] = &[
+    apr_base::COLUMNS,
+    areadata::COLUMNS,
+    bitm_base::COLUMNS,
+    crafting_recipes::COLUMNS,
+    equipmentlayout::COLUMNS,
+    item_variations::COLUMNS,
+    itemprps::COLUMNS,
+    itemstatdefines::COLUMNS,
+    itemstats::COLUMNS,
+    materialrules::COLUMNS,
+    materialtypes::COLUMNS,
+    properties::COLUMNS,
+    ts_material::COLUMNS,
+];
+
+/// A column's type, as the exe's getter of it reads the cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// `CRules::GetInt` 0x00A2CCC0 over an `s32` column.
+    Int,
+    /// `CRules::GetFloat` 0x00A2CC80 over an `f32` column.
+    Float,
+    /// `CRules::GetBool` 0x00A2CD00 over a `u8` column, true where the byte is not 0 (0x004EC4D0).
+    Bool,
+    /// `CRules::GetString` 0x00A2CC40 over a `string` column.
+    Text,
+}
+
+/// What a column's getter answers where the row or the column is absent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Absent {
+    Int(i32),
+    Float(f32),
+    Bool(bool),
+    Text(&'static str),
+    /// The exe's readers hold different values, or branch: the getter answers none, and each reader's port says its own.
+    ByReader,
+}
+
+/// A cell as a column's getter answers it ([`Column::read`]); [`Cell::None`] is an `absent by reader` getter's none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cell {
+    Int(i32),
+    Float(f32),
+    Bool(bool),
+    Text(String),
+    None,
+}
+
+impl From<i32> for Cell {
+    fn from(v: i32) -> Self {
+        Cell::Int(v)
+    }
+}
+
+impl From<f32> for Cell {
+    fn from(v: f32) -> Self {
+        Cell::Float(v)
+    }
+}
+
+impl From<bool> for Cell {
+    fn from(v: bool) -> Self {
+        Cell::Bool(v)
+    }
+}
+
+impl From<String> for Cell {
+    fn from(v: String) -> Self {
+        Cell::Text(v)
+    }
+}
+
+impl<T: Into<Cell>> From<Option<T>> for Cell {
+    fn from(v: Option<T>) -> Self {
+        v.map_or(Cell::None, Into::into)
+    }
+}
+
+/// One declared column.
+#[derive(Clone, Copy, Debug)]
+pub struct Column {
+    /// The table's base file, as its module is named: `bitm_base`.
+    pub file: &'static str,
+    /// The table's m2da_base id; none for a family of tables a rule chooses by data ([`item_variations`]).
+    pub table: Option<i32>,
+    /// The column's name as the files spell it.
+    pub name: &'static str,
+    /// [`column_hash`] of the name: what the exe's getter is given.
+    pub hash: u32,
+    pub kind: Kind,
+    pub absent: Absent,
+    /// False for a column the exe reads that the shipped table lacks.
+    pub shipped: bool,
+    /// The getter, at a table (where [`Column::table`] is none) and a row.
+    pub read: fn(&dyn Data, i32, i32) -> Cell,
+}
+
+/// `Crc32Wide` (0x004CA9A0) of a column's name lowered, as the exe hashes a column: each ASCII character lowered and
+/// widened to two bytes, low first (`CCItem::GetStatColumnHash` 0x007530A0 lowers a Label before hashing it, and the
+/// scripts' `GetM2DA*` lower the column they pop). The names of the game's tables are ASCII; any other byte fails the
+/// build where it is asked at compile time.
+pub const fn column_hash(name: &str) -> u32 {
+    let bytes = name.as_bytes();
+    let mut crc = crate::world::pool::CRC_START;
+    let mut i = 0;
+    while i < bytes.len() {
+        assert!(bytes[i].is_ascii(), "a column's name is ASCII");
+        // The character's low byte, then its high byte (0 for ASCII).
+        let mut unit = [bytes[i].to_ascii_lowercase(), 0];
+        let mut b = 0;
+        while b < unit.len() {
+            crc ^= unit[b] as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ crate::world::pool::CRC_POLYNOMIAL
+                } else {
+                    crc >> 1
+                };
+                bit += 1;
+            }
+            unit[b] = 0;
+            b += 1;
+        }
+        i += 1;
+    }
+    !crc
+}
+
+/// A table's row ids in index order (`m2da_rows`, then `m2da_row_id` of each index), as the exe's loops over a table's
+/// rows walk them (slot +0x14 the count, then a row by index); none where there is no such table.
+fn row_ids(tables: &dyn Data, table: i32) -> Option<Vec<i32>> {
+    let count = tables.m2da_rows(table, "")?;
+    Some((0..count).filter_map(|i| tables.m2da_row_id(table, i, "")).collect())
+}
+
+/// Whether a table is there, as `GdaStore::FindTable` 0x004DF580 finds one by its id.
+fn present(tables: &dyn Data, table: i32) -> bool {
+    tables.m2da_rows(table, "").is_some()
+}
+
+/// A table's block: its `ID`, a getter a column, and `COLUMNS` (the module's doc says how a line reads).
+macro_rules! table {
+    ($file:ident = $id:literal { $($body:tt)* }) => {
+        /// The table's m2da_base id.
+        pub const ID: i32 = $id;
+        $crate::tables::table!(@columns $file [] $($body)*);
+    };
+    (@columns $file:ident [$($done:tt)*]) => {
+        /// Every column of the table a rule reads.
+        pub const COLUMNS: &[$crate::tables::Column] = &[$($done)*];
+    };
+    (@columns $file:ident [$($done:tt)*]
+        $(#[$doc:meta])* $getter:ident : $kind:ident $name:literal $($hash:literal)?, absent by reader
+        $(, not $shipped:ident)?; $($rest:tt)*) => {
+        $(#[$doc])*
+        pub fn $getter(tables: &dyn $crate::world::game::Data, row: i32) -> Option<$crate::tables::table!(@type $kind)> {
+            $crate::tables::table!(@read $kind tables, $name, row)
+        }
+        $(const _: () = assert!($crate::tables::column_hash($name) == $hash);)?
+        $crate::tables::table!(@columns $file [$($done)* $crate::tables::Column {
+            file: stringify!($file),
+            table: Some(ID),
+            name: $name,
+            hash: $crate::tables::column_hash($name),
+            kind: $crate::tables::Kind::$kind,
+            absent: $crate::tables::Absent::ByReader,
+            shipped: $crate::tables::table!(@shipped $($shipped)?),
+            read: |tables, _, row| $crate::tables::Cell::from($getter(tables, row)),
+        },] $($rest)*);
+    };
+    (@columns $file:ident [$($done:tt)*]
+        $(#[$doc:meta])* $getter:ident : $kind:ident $name:literal $($hash:literal)?, absent $absent:expr
+        $(, not $shipped:ident)?; $($rest:tt)*) => {
+        $(#[$doc])*
+        pub fn $getter(tables: &dyn $crate::world::game::Data, row: i32) -> $crate::tables::table!(@type $kind) {
+            $crate::tables::table!(@or $kind $crate::tables::table!(@read $kind tables, $name, row), $absent)
+        }
+        $(const _: () = assert!($crate::tables::column_hash($name) == $hash);)?
+        $crate::tables::table!(@columns $file [$($done)* $crate::tables::Column {
+            file: stringify!($file),
+            table: Some(ID),
+            name: $name,
+            hash: $crate::tables::column_hash($name),
+            kind: $crate::tables::Kind::$kind,
+            absent: $crate::tables::Absent::$kind($absent),
+            shipped: $crate::tables::table!(@shipped $($shipped)?),
+            read: |tables, _, row| $crate::tables::Cell::from($getter(tables, row)),
+        },] $($rest)*);
+    };
+    (@type Int) => { i32 };
+    (@type Float) => { f32 };
+    (@type Bool) => { bool };
+    (@type Text) => { String };
+    (@read Int $tables:ident, $name:literal, $row:ident) => { $tables.m2da_int(ID, $name, $row, "") };
+    (@read Float $tables:ident, $name:literal, $row:ident) => { $tables.m2da_float(ID, $name, $row, "") };
+    (@read Bool $tables:ident, $name:literal, $row:ident) => { $tables.m2da_int(ID, $name, $row, "").map(|v| v != 0) };
+    (@read Text $tables:ident, $name:literal, $row:ident) => { $tables.m2da_string(ID, $name, $row, "") };
+    (@or Text $read:expr, $absent:expr) => { $read.unwrap_or_else(|| String::from($absent)) };
+    (@or $kind:ident $read:expr, $absent:expr) => { $read.unwrap_or($absent) };
+    (@shipped) => { true };
+    (@shipped shipped) => { false };
+}
+pub(crate) use table;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Tables;
+
+    /// `column_hash` is `Crc32Wide` (0x004CA9A0) of the name lowered and widened, the exe's own hashing.
+    #[test]
+    fn column_hash_is_crc_32_wide_of_the_name_lowered() {
+        for name in [
+            "InvSlotWidth",
+            "Material",
+            "ID",
+            "Variation_Worksheet",
+            "ReqProp1Mod",
+            "",
+        ] {
+            let wide: Vec<u16> = name.to_ascii_lowercase().encode_utf16().collect();
+            assert_eq!(column_hash(name), crate::world::pool::crc_32_wide(&wide), "{name}");
+        }
+    }
+
+    /// Where the row or the column is absent, each column's getter shall answer the absent value its line declares, and
+    /// an `absent by reader` getter none: over no cell at all, every declared column at once.
+    #[test]
+    fn every_getter_answers_its_declared_absent_where_no_cell_is() {
+        for column in ALL.iter().flat_map(|columns| columns.iter()) {
+            let answer = (column.read)(&Tables::NONE, column.table.unwrap_or(0), 0);
+            let expected = match column.absent {
+                Absent::Int(v) => Cell::Int(v),
+                Absent::Float(v) => Cell::Float(v),
+                Absent::Bool(v) => Cell::Bool(v),
+                Absent::Text(v) => Cell::Text(v.to_owned()),
+                Absent::ByReader => Cell::None,
+            };
+            assert_eq!(answer, expected, "{}.{}", column.file, column.name);
+        }
+    }
+}

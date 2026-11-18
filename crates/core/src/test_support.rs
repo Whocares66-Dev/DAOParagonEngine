@@ -148,7 +148,8 @@ impl crate::world::game::Data for Tables {
 /// The data tables as a test builds them at run time: [`Tables`]' rows owned, and with them the rest of what the trait
 /// asks of a table: its row ids in index order (which give its row count), its cells by a column's hash, its column
 /// count. A cell is the first row given that fits, [`ANY`] and [`ANY_COLUMN`] fitting every table, row or column; a
-/// column is compared as written.
+/// column is compared as written. A read by a column's name that no named row answers is answered by a row given by
+/// the name's hash ([`crate::tables::column_hash`]), as the install finds a column by its name's hash.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TableRows {
     pub(crate) ints: Vec<(i32, String, i32, i32)>,
@@ -233,12 +234,27 @@ fn hashed<T: Clone>(rows: &[(i32, i32, i32, T)], table: i32, column_hash: i32, r
 impl crate::world::game::Data for TableRows {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         named(&self.ints, table, column, row)
+            .or_else(|| hashed(&self.hashed_ints, table, crate::tables::column_hash(column) as i32, row))
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        named(&self.floats, table, column, row)
+        named(&self.floats, table, column, row).or_else(|| {
+            hashed(
+                &self.hashed_floats,
+                table,
+                crate::tables::column_hash(column) as i32,
+                row,
+            )
+        })
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        named(&self.texts, table, column, row)
+        named(&self.texts, table, column, row).or_else(|| {
+            hashed(
+                &self.hashed_texts,
+                table,
+                crate::tables::column_hash(column) as i32,
+                row,
+            )
+        })
     }
     fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
         self.row_ids(table).map(|ids| ids.len() as i32)
