@@ -1,24 +1,201 @@
-//! The items area's contract, asked at its boundary: the twelve properties of the area's page (items and inventory as the
-//! exe has them, GOG 1.05), in the page's order. A test makes, moves, equips and removes items as a script does (the script
-//! commands) or as a taker does (the one add, the one move, the one removal every taker goes through), and reads what a
-//! script, the player or a save is given: what a place holds, a stack's count, the events a script hears, the wearer's
-//! numbers, an item's cost, the party's money.
+//! The items and trade area's requirements (items, inventory, equipment, loot, stores and crafting as the exe has them,
+//! GOG 1.05), each the description of the one test that checks it, a file a mechanism:
+//! `contract_tests/{inventory,equip,usable,item,loot}` here, and the store's and crafting's own `contract_tests` beside
+//! their modules. A test changes the world as a script does (the script commands), as the player does (the interface's
+//! messages: equip, take, buy, sell, close, craft), as a load does, and reads what a script, the player, the interface
+//! or a save is given.
 //!
-//! The scripts' recorder ("rec") prints, for each event its object runs: the event's number, its ints 0 and 1, its object 0,
-//! and the object's active weapon set, as five lines.
+//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
+//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
+//! returns), `at the next update`, `within N updates`, `for`, `until`, `before`, `after`, `never`, `in this order`.
+//! Several cases of one requirement are one test with a table of named rows. The fixtures of each group are one
+//! Fixtures section at the top of its root file.
+//!
+//! The components, a closed list, each the exe's owner of the rule: the inventory (`Inventory`, `Backpack`, `Money`),
+//! the item location (`ItemLocation`, `ListItemLocation`), the equipment (`Equipment`), the creature (`CCCreature`'s
+//! item handlers, can-use, the weapon style and appearance), the item (`CCItem`), the placeable (`CCPlaceable`'s
+//! container), the store (`Store`), the crafting screen (`GUICrafting`), the item script commands (the handlers' own
+//! pops, pushes and answers). A requirement whose rule is another area's module (the party's `CCParty`, the
+//! interface's, the tutorial's, the quickbar's) says it is lodged here and moves whole at that area's rollout.
+//!
+//! The scripts' recorder ("rec") prints, for each event its object runs: the event's number, its ints 0 and 1, its
+//! object 0, and the object's active weapon set, as five lines.
+//!
+//! # Open list
+//!
+//! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
+//! none of them is a test until it is settled. A test that states Paragon's own side of one names it by its number.
+//!
+//! Loot and trade:
+//!
+//! L1. The price's precision. The per-unit product is x87 arithmetic with no store to memory (`GetBuyPrice`
+//!     0x007EB740..0x007EB746), so it runs at the game thread's precision control; `store.rs` `price` states 24 bits
+//!     (an `f32` each step), the trade page says the control was not read. The pairs differ in about 3 of 1,000 (MarkUp
+//!     115 on a cost of 100: 115 at 24 bits, 114 at 53). The old row "115 percent of 100 at 24 bits" is taken out of
+//!     the price requirements until it is settled: by reading where the game thread sets the control word, or by buying
+//!     an item of cost 100 at a store of MarkUp 115 in the running game.
+//! L2. The store's buy and sell messages reach the rule a frame after the movie sends them (the app's `ui/store.rs`);
+//!     in the exe the handler runs inside the send (`Messages::Send` 0x004D20C0), so the movie's check of the purse
+//!     right after its buy sees the trade done. The trade's requirements are core's and immediate; the app's put-off is
+//!     no core requirement until the app's message path is core's.
+//! L3. A sale's placement refused: Paragon destroys the split copy and adds its count back to the stack by hand
+//!     (`store/trade.rs`), the exe moves the taken item back into the seller's inventory by the ordinary move, which
+//!     merges it and tells the owner (0x007EC454). Neither is reached in play (the stock has no limit after either
+//!     load), so no requirement states it.
+//! L4. `sell` refuses an item the store holds or no one holds and `buy` an item this store does not hold; the exe has
+//!     neither test (`WillBuy` 0x007EBD00, `RemoveItemFromItsLocation` 0x00762100, `BuyItem` 0x007ECF8F). Only the
+//!     remote control reaches them; no requirement states them.
+//! L5. The store template's StoreGold and MaxBuyPrice are not read (the app's `world/area.rs`), and the area file's own
+//!     store fields are not read over the template (0x007EB7F0, flags 2); the requirement on fields read over a store
+//!     asks core's reader alone.
+//! L6. The crafted item is added through the inventory's routing add (`crafting.rs`, `add_item`), the exe through the
+//!     backpack's own add (0x0074014F): a product that is a plot item, money or a recipe would be routed in Paragon and
+//!     kept as an item in the exe. No shipped recipe makes one; no requirement states it.
+//! L7. The loot rules of the inventory (copper, recipes, merges) are also the inventory group's (items page contract 1
+//!     and 5); the loot file states them as the loot tests asked them, and the inventory group may fold its own tests
+//!     into them rather than state them twice.
+//!
+//! The inventory:
+//!
+//! N1. The alike rules (`CanMergeWith` 0x00755A70) beyond loot.rs's table. Old tests of stacking.rs
+//!     (two_items_stack_only_when_nothing_tells_them_apart, two_items_property_lists_are_compared_from_the_asking_side,
+//!     whether_an_item_goes_onto_a_stack_is_the_arriving_items_question) check the irremovable flag, the property
+//!     lists' lengths, the same ids in another order, an id repeated on one side and a missing power reading as 0.
+//!     loot.rs's `an_item_merges_only_onto_its_like` has none of these rows; they are folded to it by name, and the
+//!     loot/trade worker owns the file, so they are not added. What a player or save sees is only "these two stack or
+//!     not"; a template never repeats a property id, so the asking-side rule is reachable only by scripted
+//!     AddItemProperty. Not put exactly: the exe's walk (each of the asking item's ids looked up at its first place in
+//!     the other's list) is a statement about a function, not a behaviour at a boundary.
+//! N2. `Inventory::RemoveByTag` 0x00740430 and `CCCreature::TakeItemsByTag` 0x006B3410 leave items in a state no script
+//!     expects: with the backpack short of the count the backpack's matches are taken out of the pack and destroyed by
+//!     no one (they exist, held by no one), and only the equipment's move is destroyed; the plot items are asked for
+//!     the whole count again, not the remainder. The requirements state it
+//!     (`remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks`,
+//!     `remove_items_by_tag_asks_the_plot_items_for_the_whole_count_when_the_backpack_is_short`), as the exe does and
+//!     Paragon matches; it looks like a vanilla bug (a leaked item) and is a candidate for an issue (vanilla-bugs
+//!     rule), not for a change of the requirement. Both tests cite this number in their docs. cite this number in their
+//!     docs.
+//! N3. The at-once delivery of INVENTORY_REMOVED/INVENTORY_ADDED under the flag 0x400 is asserted for the owner's
+//!     script hearing it inside the call; the old tests also asserted what the handler then counts (the item gone at a
+//!     departure, 0x007633D0 before 0x007633D8). The area's recorder ("rec") prints the event's numbers and the active
+//!     set, not a count of items held, so "the handler counts the item gone" is not asserted. A recorder extension in
+//!     contract_tests.rs's head (the coordinating worker's) would give it.
+//! N4. `CCItem::SplitOff` 0x00759740: Paragon's `Functions::split_off` puts the copy in the original's holder,
+//!     silently, for the caller to move on (its doc comment). The exe's copy is made by `CopyFrom` with no holder (the
+//!     copy tests assert "held by no one"). The requirement on the split asserts only the copy's stack and the
+//!     original's; where the copy stands between the split and the removal that takes it is not asserted, because it
+//!     was not read from the exe for this group. The split's test cites this number in its doc.
+//! N5. The interactive marker after StorePartyInventory, StoreFollowerInventory and CreateItemOnObject on a placeable
+//!     (`SetObjectInteractive` 0x0069BA70 asking the placeable's slot 0x94): the three old tests were mapped
+//!     `elsewhere` (placeables). The requirements here assert the interactive byte only.
+//! N6. `GetItemPossessedBy` (0x0065CBA0) and `FindItemByTag` (0x006A2E60) share one walk in Paragon; the requirement is
+//!     stated for the script command only. The exe has two functions (the creature's and the possessor's); not
+//!     distinguished here.
+//!
+//! Equipping:
+//!
+//! E1. The creator of EQUIP and UNEQUIP. The old test asserted the event's creator is the creature (`OnItemEquipped`
+//!     0x006C18D2 to 0x006C196F: +0x24 of the event). The area's recorder ("rec", items/contract_tests.rs) prints the
+//!     event's type, ints 0 and 1, object 0 and the active set, not the creator, so the requirement tests assert the
+//!     item, the slot and int 1 only. Needs a recorder that prints GetEventCreator, which is the head's (the
+//!     coordinating worker's) to extend.
+//! E2. The ability projectile's Flags bit 0 (old `the_ammunition_slot_is_the_engines_and_gives_the_projectile`, its
+//!     last assert: an ability with Flags bit 0 flies the weapon's projectile, another its own, `ability_projectile`).
+//!     It reads the abilities' row type (`AbilityRow`) and belongs with the abilities' contract, not the equipment's;
+//!     the old assert is lost when the old test is cut unless the abilities' area takes it.
+//! E3. Requirements lodged here whose rule is another area's module (their docs say so; they move whole at that area's
+//!     rollout): the tutorial's step test (`the_tutorial_hears_an_equip_and_an_unequip_with_their_slot`,
+//!     `TutorialControl::SendEvent` 0x00693290), the quickbar's step
+//!     (`an_equip_or_unequip_steps_the_quickbar_done_or_not`, `UpdateQuickbarUsable` 0x0071D4A0), the interface's
+//!     inventory close (`closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand`, `GUIInventory::Close`
+//!     0x007315E0) and the party's forgetting of a stored item
+//!     (`a_followers_stored_equipment_goes_back_to_its_slot_and_is_then_forgotten`, `ForgetStoredItem` 0x00636250).
+//!
+//! Use and the hand:
+//!
+//! U1. The attack command's reads of a weapon (old `the_weapon_style_and_the_weapons_columns`, its asserts after the
+//!     style rows): `ranged_attack_range` (a bow in the main hand: its `Range`; a melee weapon, whatever its Range
+//!     column says: none), `weapon_projectile` (the bow's arrows' prj_base row, none for a melee weapon) and
+//!     `swing_hand_mask` (an off-hand-only blow asks for the off hand's rows). They are the attack command's
+//!     (`Commands::AttackStart` 0x00742FD0 and the swing's `GetSwingResults`) and belong with combat's contract; the
+//!     old asserts are lost when the old test is cut unless combat takes them.
+//! U2. A creature never given a weapon style answers 0 (old assert of the same test: "a dragon's creature, never given
+//!     a style by the gate"). It is the constructor's default; no exe address was found for the `CCCombatData` field,
+//!     so no requirement is written.
+//! U3. `GetWeaponArmorPenetration`'s cell: the production doc of `weapon_column` (items/equipment.rs) says bitm_base
+//!     has no ArmourPenetration column, so the answer is always 0 (seen in play: 0 for a longsword and a dagger), while
+//!     `GetHandWeaponArmourPenetration` 0x006A87E0 reads the cell by hash 0x16731BCD and the requirement
+//!     `hand_1_is_the_main_hand_and_any_other_hand_the_off_hand` rows it as a cell. The install's column should be
+//!     looked at (ghilana `table`) to settle whether the requirement's cell exists; until then the penetration rows
+//!     rest on the exe's read, not on a measurement.
+//! U4. What the restriction answer does not port (production doc of `item_restriction_answer`): the exe answers false
+//!     with no `itemprps` table (0x006ACFAF) and for an index past the item's property list (0x006ACFDB); Paragon
+//!     passes the property's id, not an index, so neither case can be asked. Not a requirement until the call is
+//!     reshaped.
+//! U5. The restrictions' event: the area's recorder ("rec") prints no creator and no object 1, so the usable group
+//!     writes its own scripts that keep the event in the creature's locals (`notes_event`,
+//!     items/contract_tests/usable.rs). When the head's recorder prints GetEventCreator and object 1 these can use it.
+//! U6. Requirements written from the production code's documents, not from an old test:
+//!     `a_use_of_an_item_that_is_not_the_creatures_own_fails` (`UseAbilityPending` 0x007A8600 at
+//!     0x007A8715..0x007A8790, as `reserve_for_use` documents it). It has no old test and no measurement in the running
+//!     game.
+//! U7. The weapon set record of a greatsword, a bow and an off-hand sword alone is not asserted (the old test asserted
+//!     the record only for a longsword 0, with a shield 1, two swords 3); the exe's choice (`ChooseWeaponSetRecord`
+//!     inside 0x006B8D40) for them was not read for this group.
+//!
+//! The item:
+//!
+//! I1. The "no wearer" branch of `CCItem::ApplyPropertyVfx` (0x00758FD0 at 0x00759006: an item whose wearer field
+//!     +0x4A8 is -1 shows none). The old row of `which_on_hit_property_is_shown` ("an item nobody wears shows none")
+//!     called the function by hand. Through a script or an equip it cannot be reached: AddItemProperty runs
+//!     `ForScript_AddItemProperty` only for an item with a wearer (0x00665290), and an equip gives the item its wearer
+//!     first. The requirement `which_on_hit_property_is_shown` therefore has nine rows, not ten; the tenth is a branch
+//!     of the exe no input reaches.
+//! I2. The cost of a loaded item. `CCItem::LoadFromStruct` reads the saved cost (0x007586DA) and then sets the saved
+//!     material through the setter (0x00758778), which counts the cost again while the rune list is still empty, so in
+//!     the exe a loaded item's cost is counted from its base cost, multiplier and properties and lacks its runes'
+//!     (items page, part 7); Paragon's `restore_item` keeps the saved cost (DAOLib's note inferred it).
+//!     `a_loaded_item_holds_the_saved_stack_recipe_and_cost` and
+//!     `a_loaded_item_is_put_back_silently_with_its_saved_cost` state Paragon's side (the saved value read back) and
+//!     name this item. To be checked in the running game (a save of an item with a rune, loaded in Eluvian and in
+//!     Paragon, GetItemValue compared) before either side is changed.
+//! I3. Requirements lodged here whose rule is another area's module (their docs say so; they move whole at that area's
+//!     rollout): the movie's stat text (`a_movie_asking_an_items_stat_is_answered_as_the_script_command_answers`,
+//!     `GuiFSCommand::GetItemStat` 0x007152F0, the interface's), the restored player character's droppable items
+//!     (`a_restored_player_character_has_every_item_droppable_and_others_do_not`, `CCCreature::RestoreState`
+//!     0x006A8AC0, the creature's), the ghost's hand-item visual and the stealth end's put-back of the last on-hit
+//!     visual (`a_ghosts_hand_item_wears_the_ghost_visual_beside_what_it_holds`,
+//!     `stealth_hides_the_on_hit_visual_until_it_ends`, `ApplyGhostVfxToItem` 0x006A6690 and `ClearHandItemStealth`
+//!     0x006BC340, the effects'), and the store's stock list
+//!     (`a_store_stocks_its_templates_entries_as_an_item_list_does`, `Store::ReadFields` 0x007EBDD0, the store's).
+//! I4. `apply_last_on_hit_property_vfx` and `apply_ghost_vfx_to_item` are asked by hand (the old tests did): their exe
+//!     callers (the equip's replay for a hand item and the stealth clear for the first, the ghost effect's apply for
+//!     the second) are the effects area's, and a requirement at their boundary needs that area's helpers; the sentences
+//!     state the functions' own rules and cite their addresses.
+//! I5. `GetItemAttackRating`'s old assert (`stack_sizes_ratings_and_abilities`, the CombatRating of a base item) is the
+//!     hand weapons' numbers and is not stated here; it is the usable group's if it is stated anywhere.
+//! I6. The party byte and the stealth flag apart. The old rows of `which_on_hit_property_is_shown` ("stealth alone does
+//!     not hide it", "the party byte alone does not hide it") set the two flags apart on the hero and called
+//!     `ApplyPropertyVfx` by hand (0x00759020 to 0x00759032: hidden only when both are set). Through an equip the
+//!     engine derives the party byte from the stealth flag, so the two cannot be given apart; the requirement has one
+//!     stealth row (the item then shows the stealth visual, `STEALTH_ABILITY`, and no on-hit property).
+//! I7. The keep byte after a property's removal. The old `taking_a_property_off_takes_its_visual_off_the_item_at_once`
+//!     ended with a visual put on again and taken off by `remove_effect`, which played its cessation (the byte at +0x75
+//!     off again after the removal, 0x00757E04 to 0x00757E0D). The script command RemoveItemVisualEffect cannot take a
+//!     property's visual off (the effect is protected, duration type 4), so no script, player or save reaches that
+//!     half; it is the effects area's (`SEffectsHolder::RemoveEffect`) and is not stated here.
 
 use std::sync::Arc;
 
 use super::saved::{Holding, SavedItem, restore_item};
-use super::tests::{Tables, armour, r, s};
-use super::{DELIVER_NOW, NO_EVENTS, NO_NEW_MARK, equip_item_gui};
+use super::tests::{Tables, r, s};
+use super::{DELIVER_NOW, NO_EVENTS, NO_NEW_MARK};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADD_ITEM_PROPERTY, CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_ACTIVE_WEAPON_SET, GET_CURRENT_EVENT, GET_EVENT_INTEGER,
-    GET_EVENT_OBJECT, GET_EVENT_TYPE, GET_ITEM_VALUE, GET_MAX_INVENTORY_SIZE, MOVE_ITEM, PRINT_INTEGER, PRINT_OBJECT,
-    SET_CREATURE_MONEY, SET_FOLLOWER_STATE, SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE, SET_MAX_INVENTORY_SIZE,
-    SWITCH_WEAPON_SET, UNEQUIP_ITEM,
+    GET_EVENT_OBJECT, GET_EVENT_TYPE, GET_MAX_INVENTORY_SIZE, PRINT_INTEGER, PRINT_OBJECT, SET_CREATURE_MONEY,
+    SET_FOLLOWER_STATE, SET_MAX_INVENTORY_SIZE, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
 };
 use crate::scripting::events::Scripts;
 use crate::scripting::machine::{Machine, Op, Script};
@@ -36,12 +213,8 @@ const BOOTS: i32 = 6;
 /// The inventory events and the equip events (script.ldf's `EVENT_TYPE_*`).
 const ADDED: i32 = 6;
 const REMOVED: i32 = 7;
-const EQUIP: i32 = 11;
-const UNEQUIP: i32 = 12;
 /// The default size of a backpack (`ListItemLocation`'s constructor 0x007CAAE0: 0x60).
 const DEFAULT_BACKPACK: i32 = 96;
-/// The duration type of an effect an item puts on its wearer (`ApplyProperty` 0x00759190: 4).
-const DURATION_EQUIPPED: i32 = 4;
 /// A recipe the "recipe" template teaches.
 const RECIPE: i32 = 7;
 
@@ -251,444 +424,10 @@ impl Game {
     fn slot(&self, creature: u32, slot: i32) -> Option<u32> {
         self.w.get(creature).unwrap().equipped.get(&slot).copied()
     }
-
-    /// The INVENTORY_ADDED events queued: (to whom, object 0, int 0).
-    fn queued_added(&self) -> Vec<(u32, u32, i32)> {
-        self.w
-            .pending_events()
-            .into_iter()
-            .filter(|(_, q)| q.event.kind == ADDED)
-            .map(|(to, q)| (to, q.event.objects[0], q.event.ints[0]))
-            .collect()
-    }
 }
 
-/// Property 1: An arriving stack grows the entry it is alike to up to bitm_base's StackSize (99 for arrows), the arriving object is
-/// destroyed and the owner is told of the entry; what does not fit is placed as a new entry, or refused where the list has
-/// no room for one (`CanMergeWith` 0x00755A70, `CanStack` 0x00755CB0, `MergeStack` 0x00755D10, `ItemLocation::Add`
-/// 0x00762240).
-#[test]
-fn an_arriving_stack_merges_onto_its_like_and_the_rest_needs_room() {
-    let mut g = Game::new();
-    let chest = g.chest();
-    let quiver = g.create("arrows", chest, 90);
-    let five = g.create("arrows", chest, 5);
-    assert_eq!(g.stack(quiver), 95);
-    assert!(g.gone(five), "merged whole: the arriving object is destroyed");
-    assert_eq!(g.queued_added().last(), Some(&(chest, quiver, 0)), "told of the entry");
-    let ten = g.create("arrows", chest, 10);
-    assert_eq!((g.stack(quiver), g.stack(ten)), (99, 6), "filled; the rest placed");
-    assert_eq!(g.w.get(chest).unwrap().inventory, [quiver, ten]);
-    // No room for a third entry: a full stack of 99 fills the second entry and its rest is refused.
-    g.w.set_max_slots(chest, 2);
-    let more = g.loose("arrows");
-    g.data(more).stack = 99;
-    assert!(!g.with(|f| f.move_into(more, chest)));
-    assert_eq!(g.stack(ten), 99);
-    assert_eq!(g.stack(more), 6);
-    assert_eq!(g.w.get(chest).unwrap().inventory, [quiver, ten]);
-}
-
-/// Property 2: A backpack holds 96 entries unless set; at its limit an item needing a new entry is refused and stays where it was,
-/// one that merges whole is taken, and a mover under the flag 0x10 (CreateItemOnObject, MoveItem) is never refused for room;
-/// a plot item does not count (`ListItemLocation::CanAdd` 0x007CA890, `Inventory::CanAdd` 0x0073F600, MoveItem's 0x10 at
-/// 0x00665FC8).
-#[test]
-fn a_full_backpack_refuses_a_new_entry_except_to_the_movers_that_skip_the_test() {
-    let mut g = Game::new();
-    let c = g.stranger();
-    assert_eq!(g.call(c, GET_MAX_INVENTORY_SIZE, &[O(c)]), [I(DEFAULT_BACKPACK)]);
-    g.call(c, SET_MAX_INVENTORY_SIZE, &[I(1), O(c)]);
-    g.create("sword", c, 1);
-    let chest = g.chest();
-    let shield = g.create("shield", chest, 1);
-    assert!(!g.with(|f| f.move_into(shield, c)), "a new entry is refused");
-    assert!(
-        g.w.get(chest).unwrap().inventory.contains(&shield),
-        "and stays where it was"
-    );
-    let plot = g.loose("robe");
-    g.data(plot).plot = true;
-    assert!(g.with(|f| f.move_into(plot, c)), "a plot item does not count");
-    let arrows = g.create("arrows", c, 3);
-    assert!(
-        g.w.backpack(c).contains(&arrows),
-        "CreateItemOnObject is never refused for room"
-    );
-    let more = g.loose("arrows");
-    assert!(g.with(|f| f.move_into(more, c)), "one that merges whole is taken");
-    assert_eq!(g.stack(arrows), 4);
-    g.call(c, MOVE_ITEM, &[O(chest), O(c), O(shield)]);
-    assert!(g.w.backpack(c).contains(&shield), "MoveItem is never refused for room");
-}
-
-/// Property 3: A removal of n from a stack: 0 < n < the stack makes a new item of n that keeps the stack's store mark and properties
-/// but not its script variables or runes; any other n is the item itself; an infinite item always gives a copy and keeps its
-/// count (`ItemLocation::Remove` 0x007619E0, `SplitOff` 0x00759740, `CopyFrom` 0x007589D0).
-#[test]
-fn a_removal_from_a_stack_splits_off_a_new_item_or_takes_the_whole() {
-    let mut g = Game::new();
-    let chest = g.chest();
-    let arrows = g.create("arrows", chest, 5);
-    let rune = g.loose("sword");
-    g.data(arrows).store_mark = crate::game::store::StoreMark::Bought;
-    g.data(arrows).props.properties = vec![1002];
-    g.data(arrows).props.powers = vec![2];
-    g.data(arrows).runes = vec![rune];
-    g.w.get_mut(arrows).unwrap().locals.ints.insert("kept".into(), 1);
-    let (part, count) = g.with(|f| f.take_count(arrows, 2)).unwrap();
-    let part = part.unwrap();
-    assert_ne!(part, arrows);
-    assert_eq!((count, g.stack(part), g.stack(arrows)), (2, 2, 3));
-    let copy = g.w.get(part).unwrap();
-    let data = copy.item.as_ref().unwrap();
-    assert_eq!(
-        data.store_mark,
-        crate::game::store::StoreMark::Bought,
-        "the store mark is kept"
-    );
-    assert_eq!(data.props.properties, [1002]);
-    assert!(copy.locals.ints.is_empty(), "no script variables");
-    assert!(data.runes.iter().all(|&r| r == OBJECT_INVALID), "no runes");
-    assert!(!g.w.get(chest).unwrap().inventory.contains(&part), "taken out");
-    let (whole, count) = g.with(|f| f.take_count(arrows, 3)).unwrap();
-    assert_eq!((whole, count), (Some(arrows), 3), "the whole stack is the item itself");
-
-    let endless = g.create("arrows", chest, 5);
-    g.data(endless).props.infinite = true;
-    let (copy, count) = g.with(|f| f.take_count(endless, 40)).unwrap();
-    assert_ne!(copy, Some(endless));
-    assert_eq!((count, g.stack(copy.unwrap()), g.stack(endless)), (40, 40, 5));
-}
-
-/// Property 4: A world object owning a place hears INVENTORY_ADDED with the item as object 0: queued with int 0 = 0, or inside the
-/// call with int 0 = 1 under the flag 0x400; none under the flag 0x2, or for an addition to a creature outside the party
-/// (`RaiseInventoryAddedEvent` 0x00763100, `CCCreature::OnItemAdded` 0x006A2EE0).
-#[test]
-fn a_world_object_hears_an_item_arrive() {
-    let mut g = Game::new();
-    let chest = g.chest();
-    g.w.get_mut(chest).unwrap().script = "rec".into();
-    let sword = g.create("sword", chest, 1);
-    assert_eq!(g.queued_added(), [(chest, sword, 0)]);
-    let robe = g.loose("robe");
-    g.with(|f| f.with_flags(DELIVER_NOW, |f| f.add_item(robe, chest)));
-    let now = g.take_log();
-    assert_eq!(
-        (now.len(), now[0].event, now[0].int0, now[0].object),
-        (1, ADDED, 1, robe)
-    );
-    let boots = g.loose("boots");
-    g.with(|f| f.with_flags(NO_EVENTS, |f| f.add_item(boots, chest)));
-    let c = g.stranger();
-    g.create("sword", c, 1);
-    assert_eq!(g.queued_added().len(), 1, "nothing under 0x2, nothing to a stranger");
-}
-
-/// Property 5: An item entering the party's inventory: INVENTORY_ADDED to the controlled creature alone, never to the taker or the
-/// party (0x00631415, 0x00763145); the item newly acquired unless 0x40; the notice unless 0x2 or 0x4. Party money and a
-/// recipe leave no item and raise no event: the money rises by the stack, the recipe is learnt (0x00740A07, 0x00740A58).
-#[test]
-fn an_item_entering_the_partys_inventory_is_told_to_the_controlled_creature() {
-    let mut g = Game::new();
-    let hero = g.w.hero();
-    let follower = g.stranger();
-    g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(1)]);
-    let sword = g.create("sword", follower, 1);
-    assert_eq!(g.queued_added(), [(hero, sword, 0)]);
-    assert!(g.data(sword).newly_acquired);
-    assert!(g.w.interface.items_alert);
-
-    let shield = g.loose("shield");
-    g.with(|f| f.with_flags(NO_NEW_MARK, |f| f.add_item(shield, follower)));
-    assert!(!g.data(shield).newly_acquired);
-    g.w.interface.items_alert = false;
-    let made = g.call(
-        hero,
-        CREATE_ITEM_ON_OBJECT,
-        &[r("robe"), O(hero), I(1), s(""), I(1), I(1)],
-    );
-    assert_eq!(made.len(), 1);
-    assert!(
-        !g.w.interface.items_alert,
-        "bSuppressNotification holds the notice back"
-    );
-
-    let party = g.w.party();
-    let (money, events, held) = (g.w.money(hero), g.queued_added().len(), g.w.backpack(party).len());
-    g.create("copper", follower, 1);
-    g.create("recipe", hero, 1);
-    assert_eq!(g.w.money(hero), money + 25);
-    assert!(g.w.party_recipes().contains(&RECIPE));
-    assert_eq!((g.queued_added().len(), g.w.backpack(party).len()), (events, held));
-}
-
-/// Property 6: An item put in a slot of the active set gives its wearer, before `Equip` returns, its stat modifiers (itemstats times
-/// the material's factor) and one effect per passive property with the item as creator and duration type 4, and runs
-/// EQUIP on the wearer with the item, the slot, and int 1 = 1 only when the interface asked; taking it off removes exactly
-/// those and runs UNEQUIP. In the set not in use: no event and no numbers (0x006C16E0, 0x0071B3C0, 0x00759190, 0x006C19F0,
-/// 0x00757B90, 0x00797D10).
-#[test]
-fn an_item_worn_in_the_active_set_gives_its_numbers_and_tells_the_wearer() {
-    let mut g = Game::new();
-    let c = g.stranger();
-    let bare = armour(&g.w, c);
-    let boots = g.loose("boots");
-    assert!(g.equip(c, boots, BOOTS, -1));
-    assert!(
-        (armour(&g.w, c) - bare - 0.75 * 1.2).abs() < 1e-4,
-        "itemstats Armor 0.75 times leather's 1.2"
-    );
-    let robe = g.loose("wise_robe");
-    assert!(g.with(|f| equip_item_gui(f, c, robe, CHEST)).done);
-    let worn_effects = |g: &Game| -> Vec<i32> {
-        let listed = &g.w.get(c).unwrap().effects;
-        listed
-            .iter()
-            .filter(|e| !e.invalid && e.creator == robe)
-            .map(|e| e.duration_type)
-            .collect()
-    };
-    assert_eq!(
-        worn_effects(&g),
-        [DURATION_EQUIPPED],
-        "one passive property, one effect"
-    );
-    let told = g.take_log();
-    assert_eq!(
-        told.iter()
-            .filter(|h| [EQUIP, UNEQUIP].contains(&h.event))
-            .map(|h| (h.event, h.int0, h.int1, h.object))
-            .collect::<Vec<_>>(),
-        [(EQUIP, BOOTS, 0, boots), (EQUIP, CHEST, 1, robe)],
-        "the interface's equip carries int 1 = 1"
-    );
-    assert!(g.call(c, UNEQUIP_ITEM, &[O(c), O(robe)]) == [I(1)]);
-    assert!(g.call(c, UNEQUIP_ITEM, &[O(c), O(boots)]) == [I(1)]);
-    assert!(worn_effects(&g).is_empty());
-    assert!((armour(&g.w, c) - bare).abs() < 1e-4);
-    let told = g.take_log();
-    assert_eq!(
-        told.iter()
-            .filter(|h| [EQUIP, UNEQUIP].contains(&h.event))
-            .map(|h| (h.event, h.int0, h.object))
-            .collect::<Vec<_>>(),
-        [(UNEQUIP, CHEST, robe), (UNEQUIP, BOOTS, boots)]
-    );
-    // The set not in use: stored, nothing told, no numbers.
-    let sword = g.loose("sword");
-    assert!(g.equip(c, sword, MAIN, 1));
-    assert_eq!(g.w.get(c).unwrap().weapon_sets.get(&(1, MAIN)), Some(&sword));
-    assert!(g.take_log().is_empty());
-}
-
-/// Property 7: An equip is refused where the slot's bit is not in the item's mask, the slot's occupant is irremovable, a two-hander
-/// meets an irremovable off hand, or the creature cannot use the item (a damaged one). A two-hander puts the off hand out,
-/// an off-hand item a two-handed main hand; what is put out reaches the backpack even when it is full (0x006AF630,
-/// 0x006AE8B0, 0x006C16E0, 0x006BCA68).
-#[test]
-fn an_equip_is_refused_by_the_slot_and_puts_out_what_it_displaces() {
-    let mut g = Game::new();
-    let c = g.stranger();
-    let sword = g.loose("sword");
-    assert!(!g.equip(c, sword, CHEST, -1), "no chest bit in a sword's mask");
-    assert!(g.equip(c, sword, MAIN, -1));
-    g.data(sword).irremovable = true;
-    let other = g.loose("sword");
-    assert!(!g.equip(c, other, MAIN, -1), "an irremovable occupant");
-    let mut g = Game::new();
-    let c = g.stranger();
-    let shield = g.loose("shield");
-    assert!(g.equip(c, shield, OFF_HAND, -1));
-    g.data(shield).irremovable = true;
-    let greatsword = g.loose("greatsword");
-    assert!(
-        !g.equip(c, greatsword, MAIN, -1),
-        "a two-hander against an irremovable off hand"
-    );
-    let boots = g.loose("boots");
-    g.data(boots).damaged = true;
-    assert!(!g.equip(c, boots, BOOTS, -1), "a damaged item cannot be used");
-
-    let mut g = Game::new();
-    let c = g.stranger();
-    g.call(c, SET_MAX_INVENTORY_SIZE, &[I(1), O(c)]);
-    g.create("robe", c, 1);
-    let shield = g.loose("shield");
-    assert!(g.equip(c, shield, OFF_HAND, -1));
-    let greatsword = g.loose("greatsword");
-    assert!(g.equip(c, greatsword, MAIN, -1));
-    assert_eq!(g.slot(c, OFF_HAND), None);
-    assert!(
-        g.w.backpack(c).contains(&shield),
-        "the off hand put out, into a full backpack"
-    );
-    let second = g.loose("shield");
-    assert!(g.equip(c, second, OFF_HAND, -1));
-    assert_eq!(g.slot(c, MAIN), None);
-    assert!(
-        g.w.backpack(c).contains(&greatsword),
-        "the two-handed main hand put out"
-    );
-}
-
-/// Property 8: A weapon-set switch: the scripts hear UNEQUIP for each old hand item, then EQUIP for each new one, GetActiveWeaponSet
-/// answering the old set throughout; only the slots 0, 1 and 2 change; no made ammunition is made or destroyed during it
-/// (`SwitchToSet` 0x007977D0, the set written at 0x00797A79, 0x006A0780).
-#[test]
-fn a_weapon_set_switch_unequips_the_old_hands_then_equips_the_new() {
-    let mut g = Game::new();
-    let c = g.stranger();
-    let (sword, shield, boots) = (g.loose("sword"), g.loose("shield"), g.loose("boots"));
-    assert!(g.equip(c, sword, MAIN, -1) && g.equip(c, shield, OFF_HAND, -1) && g.equip(c, boots, BOOTS, -1));
-    let bow = g.loose("bow");
-    assert!(g.equip(c, bow, MAIN, 1));
-    let made =
-        g.w.get(c)
-            .unwrap()
-            .weapon_sets
-            .get(&(1, AMMO))
-            .copied()
-            .expect("the stowed bow's made arrows");
-    g.take_log();
-    g.call(c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
-    let told: Vec<(i32, i32, u32, i32)> = g
-        .take_log()
-        .into_iter()
-        .map(|h| (h.event, h.int0, h.object, h.active_set))
-        .collect();
-    assert_eq!(
-        told,
-        [
-            (UNEQUIP, MAIN, sword, 0),
-            (UNEQUIP, OFF_HAND, shield, 0),
-            (EQUIP, MAIN, bow, 0)
-        ]
-    );
-    assert_eq!(g.call(c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
-    assert_eq!(
-        (g.slot(c, MAIN), g.slot(c, AMMO), g.slot(c, BOOTS)),
-        (Some(bow), Some(made), Some(boots))
-    );
-    assert!(g.data(made).made, "the same made arrows, brought over");
-    g.call(c, SWITCH_WEAPON_SET, &[O(c), I(0)]);
-    assert!(!g.gone(made), "not destroyed by the switch back");
-    assert_eq!(g.slot(c, MAIN), Some(sword));
-}
-
-/// Property 9: A launcher in a set's main hand has ammunition of its kind in slot 2: made arrows, not droppable, raising no
-/// event, destroyed (not packed) when the launcher comes off (0x00797D10, `MakeAmmunition` 0x006A0750, `DestroyMadeAmmo`
-/// 0x006A5CD0, 0x0076316E).
-#[test]
-fn a_launcher_has_made_ammunition_that_leaves_with_it() {
-    let mut g = Game::new();
-    let c = g.stranger();
-    let bow = g.loose("bow");
-    assert!(g.equip(c, bow, MAIN, -1));
-    let made = g.slot(c, AMMO).expect("made arrows");
-    let data = g.data(made).clone();
-    assert!(data.made && !data.droppable);
-    assert_eq!(
-        g.take_log().iter().map(|h| h.object).collect::<Vec<_>>(),
-        [bow],
-        "no event for the made arrows"
-    );
-    assert!(g.call(c, UNEQUIP_ITEM, &[O(c), O(bow)]) == [I(1)]);
-    assert!(g.gone(made));
-    assert!(!g.w.backpack(c).contains(&made));
-}
-
-/// Property 10: An item's cost per unit is its base cost times its material's CostMultiplier, truncated, plus each property's
-/// BaseCost times its power; it is counted again when the material changes, and not when a property is added or the stack
-/// changes (`CCItem::RecalculateCost` 0x00755430 and its callers).
-#[test]
-fn an_items_cost_follows_its_material_and_not_a_property_added_later() {
-    let mut g = Game::new();
-    let lower = |c: &str| c.to_ascii_lowercase();
-    g.data
-        .floats
-        .insert((super::MATERIAL_RULES, lower("CostMultiplier"), 2), 1.5);
-    g.data
-        .ints
-        .insert((super::ITEM_PROPERTIES, lower("BaseCost"), 1002), 10);
-    g.data
-        .ints
-        .insert((super::ITEM_PROPERTIES, lower("BaseCost"), 4001), 1000);
-    g.data.items.insert(
-        "priced".into(),
-        super::ItemTemplate {
-            base_item: 2,
-            material: 60,
-            stack: 1,
-            cost: 100,
-            tag: "priced".into(),
-            ability: -1,
-            properties: vec![(1002, 2)],
-            ..Default::default()
-        },
-    );
-    let c = g.stranger();
-    let item = g.create("priced", c, 1);
-    let value = |g: &mut Game| g.call(c, GET_ITEM_VALUE, &[O(item)]);
-    assert_eq!(value(&mut g), [I(150 + 20)]);
-    g.call(c, ADD_ITEM_PROPERTY, &[O(item), I(4001), I(1)]);
-    g.call(c, SET_ITEM_STACK_SIZE, &[O(item), I(3)]);
-    assert_eq!(value(&mut g), [I(170)], "not counted again");
-    g.call(c, SET_ITEM_MATERIAL_TYPE, &[O(item), I(82)]);
-    assert_eq!(value(&mut g), [I(100 + 20 + 1000)], "a material with no multiplier: 1");
-}
-
-/// Property 11: A load puts an item back under the flag 0x40, with no event and no newly-acquired mark; the store mark is not saved,
-/// and the saved cost is kept (`ItemLocation::LoadItemList` 0x007626C0, `CCItem::LoadFromStruct` 0x00758340).
-#[test]
-fn a_loaded_item_is_put_back_silently_with_its_saved_cost() {
-    let mut g = Game::new();
-    let hero = g.w.hero();
-    let saved = SavedItem {
-        resref: "sword".into(),
-        tag: "sword".into(),
-        stack: 1,
-        value: 77,
-        ..Default::default()
-    };
-    let item = g.with(|f| restore_item(f, hero, &saved, Holding::Pack)).unwrap();
-    let data = g.data(item).clone();
-    assert!(!data.newly_acquired);
-    assert_eq!(
-        (data.store_mark, data.value),
-        (crate::game::store::StoreMark::Unmarked, 77)
-    );
-    assert!(g.queued_added().is_empty());
-    assert!(g.w.backpack(hero).contains(&item));
-}
-
-/// Property 12: A creature joining the party pool brings its items and money into the party's inventory with no events; what does
-/// not fit is deleted (0x006A8C10, 0x006A29A0).
-#[test]
-fn a_creature_joining_the_pool_brings_its_items_and_money_silently() {
-    let mut g = Game::new();
-    let hero = g.w.hero();
-    let party = g.w.party();
-    let follower = g.stranger();
-    let (sword, shield) = (g.create("sword", follower, 1), g.create("shield", follower, 1));
-    g.call(hero, SET_CREATURE_MONEY, &[I(50), O(follower), I(0)]);
-    let money = g.w.money(hero);
-    let room = g.w.backpack_entries(party) as i32 + 1;
-    g.w.get_mut(party)
-        .unwrap()
-        .state
-        .insert(super::list_item_location::MAX_SLOTS, room);
-    let inventory_events = |g: &Game| {
-        let pending = g.w.pending_events();
-        pending
-            .iter()
-            .filter(|(_, q)| [ADDED, REMOVED].contains(&q.event.kind))
-            .count()
-    };
-    let events = inventory_events(&g);
-    g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(1)]);
-    assert_eq!(g.w.money(hero), money + 50);
-    assert!(g.w.backpack(party).contains(&sword));
-    assert!(!g.w.backpack(party).contains(&shield), "what does not fit is deleted");
-    assert_eq!(inventory_events(&g), events, "no events");
-}
+mod equip;
+mod inventory;
+mod item;
+mod loot;
+mod usable;
