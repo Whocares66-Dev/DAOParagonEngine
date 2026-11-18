@@ -425,7 +425,7 @@ pub fn action_set_gore_update(
     }
 }
 
-/// One place a stage camera looks at, for `look_at_lift`: its ground delta (`GetGroundDelta` 0x007DC890) and the height of the actor
+/// One place a stage camera looks at, for [`apply_look_at_height`]: its ground delta (`GetGroundDelta` 0x007DC890) and the height of the actor
 /// that jumped to it (`FindActorJumpedToPlaceAt` 0x007D0360 then `GetHeight`), none when no actor did.
 #[derive(Clone, Copy, Debug)]
 pub struct LookPlace {

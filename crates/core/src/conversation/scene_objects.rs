@@ -12,9 +12,18 @@
 //! Before that, a participant a line's cut had bound with an ambient pattern has its ambient behaviour restored
 //! ([`restore_ambient`], `Conversation::ReleaseParticipant` 0x007F0790).
 
+use crate::animation::sync_align;
+use crate::frame;
 use crate::game::Game;
+use crate::game::effects::{animation, death};
+use crate::game::party::{membership, player};
+use crate::math::Vec3;
 use crate::scripting::delivery::through_functions;
+use crate::scripting::events::EventData;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS;
+use crate::world::state::object::ObjectType;
 
 /// The number of the ambient-continue event (`CScriptEvent` 0x402, EVENT_TYPE_AMBIENT_CONTINUE).
 pub const AMBIENT_CONTINUE: i32 = 1026;
@@ -35,15 +44,15 @@ pub const AMBIENT_CONTINUE: i32 = 1026;
 /// Left out: the returns with no application or no AIMaster (0x007F2729, 0x007F2737), which a running game always has.
 /// The update is not run inside this call but at the head of the next world pass, whose hosts hold its parts.
 pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
-    if creature == crate::scripting::value::OBJECT_INVALID {
+    if creature == OBJECT_INVALID {
         return;
     }
-    let mut e = crate::scripting::events::EventData::new(AMBIENT_CONTINUE);
+    let mut e = EventData::new(AMBIENT_CONTINUE);
     e.target = creature;
     e.creator = creature;
     e.data.set_objects(vec![creature]);
     through_functions(game, |f| f.run_event_script(creature, e));
-    crate::frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
+    frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
 }
 
 /// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at 0x004E85F2, registers it
@@ -63,10 +72,7 @@ pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
     if ambient <= 0 {
         return false;
     }
-    let Some(o) = world
-        .get_mut(creature)
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-    else {
+    let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
         return false;
     };
     let state = o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0) | AMBIENT_ENABLED;
@@ -119,40 +125,28 @@ pub struct ReleaseShown {
 pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
     // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
     game.world.restore_lod_state(creature);
-    if game.world.get(creature)?.kind == crate::world::state::object::ObjectType::Placeable {
+    if game.world.get(creature)?.kind == ObjectType::Placeable {
         game.world.slice.object_timer_update(creature); // 0x007F2B50
         game.world.update_object_timer(creature); // the same call, for the timer its effects count by
         through_functions(game, |f| f.snap_to_current_state(creature)); // 0x007F2B57
         return None;
     }
-    let o = game
-        .world
-        .get(creature)
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
+    let o = game.world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
     let (place, state) = (
         o.position,
         o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
     );
-    let crate::math::Vec3 { x, y, z } = place;
-    let pooled = crate::game::party::membership::in_pool(game.world, creature);
-    let area = crate::game::party::player::controlled_area(game.world);
+    let Vec3 { x, y, z } = place;
+    let pooled = membership::in_pool(game.world, creature);
+    let area = player::controlled_area(game.world);
     if game.world.get(area).is_some() {
         let to = if pooled {
-            game.tables
-                .and_then(|d| {
-                    d.safe_location(
-                        place,
-                        crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS,
-                        &through_functions(game, |f| f.safe_probe(creature, false)),
-                    )
-                })
+            let probe = through_functions(game, |f| f.safe_probe(creature, false));
+            game.tables()
+                .safe_location(place, GET_SAFE_LOCATION_RADIUS, &probe)
                 .flatten()
         } else if game.world.area(creature).is_some() {
-            Some(crate::math::Vec3::new(
-                x,
-                y,
-                game.tables.and_then(|d| d.ground_height(place)).unwrap_or(z),
-            ))
+            Some(Vec3::new(x, y, game.tables().ground_height(place).unwrap_or(z)))
         } else {
             // SnapToGround leaves the place as it is for a creature in no area of its own (its slot 0xA0 `GetArea`
             // 0x00695CD0, the JZ at 0x006A5E1F): SetPosition then finds it unmoved.
@@ -173,15 +167,15 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     // counts from the release, not from before it was held.
     game.world.slice.object_timer_update(creature);
     game.world.update_object_timer(creature); // the same call, for the timer its effects count by
-    let play_pause = crate::game::effects::death::spawn_dead(game, creature);
+    let play_pause = death::spawn_dead(game, creature);
     let shown = ReleaseShown {
         pause: !ambient,
-        replay: crate::game::effects::animation::replay_effect_animation(game.world, game.tables, creature, play_pause),
+        replay: animation::replay_effect_animation(game.world, Some(game.tables()), creature, play_pause),
     };
     // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and 0x00696566), which
     // lets go of the pair; the clip is the host's.
     if let Some(row) = shown.replay {
-        crate::animation::sync_align::after_play(game.world, creature, row, true);
+        sync_align::after_play(game.world, creature, row, true);
     }
     game.world.release_shown.push((creature, shown, current));
     Some(shown)

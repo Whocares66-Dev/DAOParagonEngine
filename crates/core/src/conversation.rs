@@ -8,7 +8,7 @@
 //!
 //! The flow, as the exe has it:
 //! 1. a script asks ([`asking`], `CCObject::BeginConversation` 0x006976B0): the request for mode 4 is filed, nothing runs;
-//! 2. the game mode controller takes it (`dialogue_mode::DialogueMode::take_request`): the start line is probed, the mode
+//! 2. the game mode controller takes it (its take asks [`dialogue_mode::DialogueMode::accept`]): the start line is probed, the mode
 //!    entered and the start line played, or the conversation refused, or played as a bark;
 //! 3. the walk ([`walk::Conversation`]): each line played, shown or passed over, its replies offered when its time is up, a
 //!    reply taken and the next line played;

@@ -22,7 +22,9 @@ pub fn covers(start: f32, stop: f32, t: f32) -> bool {
 }
 
 /// The follower pose's end `Actor::CollectStepTimes` (0x007D8B00, 0x007D8CED..0x007D8D0B) adds as a step time: its start (+0x4D8,
-/// `PoseTimer::start`) plus its length (+0x4D0, the transition clip's, `PoseTimer::length`), for an actor that has a pose
+/// [`PoseTimer::start`](crate::conversation::cutscene::follower_ani_hack::PoseTimer::start)) plus its length (+0x4D0, the
+/// transition clip's, [`PoseTimer::length`](crate::conversation::cutscene::follower_ani_hack::PoseTimer::length)), for an
+/// actor that has a pose
 /// (+0x450) and a length above 0.
 pub fn follower_pose_end(has_pose: bool, length: f32, start: f32) -> Option<f32> {
     (has_pose && 0.0 < length).then_some(start + length)
