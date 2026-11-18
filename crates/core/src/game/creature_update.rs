@@ -25,8 +25,8 @@ use crate::world::World;
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_HEARTBEAT2` and `EVENT_TYPE_ROAM_DIST_EXCEEDED`.
-pub const HEARTBEAT2: i32 = 81;
-pub const ROAM_DIST_EXCEEDED: i32 = 97;
+pub const HEARTBEAT2: i32 = crate::scripting::event_types::heartbeat2::KIND;
+pub const ROAM_DIST_EXCEEDED: i32 = crate::scripting::event_types::roam_dist_exceeded::KIND;
 
 /// `CheckRoamDistance` (0x006A2D30) looks once its timer (+0xCE8) is past this many milliseconds.
 const ROAM_CHECK_MS: f32 = 2000.0;
@@ -171,13 +171,8 @@ fn state(world: &World, id: u32, key: &str) -> i32 {
 }
 
 /// Queues an event to the creature through `AIMaster::AddEventDeltaTime` (0x0064ACE0) with no delay, the creature the
-/// entry's caller and its addressee; the event's creator `creator` (ROAM_DIST_EXCEEDED names none, 0x006A2DF5; HEARTBEAT2
-/// the creature, 0x006BE901) and no target field (the delivery, `CCObject::DeliverEventScript` 0x006985F0, makes it the
-/// creature).
-pub(crate) fn raise(world: &mut World, creature: u32, kind: i32, creator: u32, floats: Vec<f32>) {
-    let mut event = EventData::new(kind);
-    event.creator = creator;
-    event.data.set_floats(floats);
+/// entry's caller and its addressee.
+pub(crate) fn raise(world: &mut World, creature: u32, event: EventData) {
     world.add_event_delta_time_by(creature, creature, 0, 0, event, None);
 }
 
@@ -242,9 +237,7 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
         raise(
             world,
             id,
-            ROAM_DIST_EXCEEDED,
-            crate::scripting::value::OBJECT_INVALID,
-            Vec::new(),
+            crate::scripting::event_types::roam_dist_exceeded::left_radius(),
         );
     }
 }
@@ -264,7 +257,7 @@ pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
     if t.heartbeat_s > interval {
         let sum = t.heartbeat_s;
         t.heartbeat_s = 0.0;
-        raise(world, id, HEARTBEAT2, id, vec![sum]);
+        raise(world, id, crate::scripting::event_types::heartbeat2::beat(id, sum));
     }
 }
 
@@ -289,8 +282,7 @@ pub(crate) fn raise_update_events(world: &mut World, ms: f32) {
     }
 }
 
-/// script events_h's `EVENT_TYPE_AMBIENT_CONTINUE`, and sys_ambient_h's state bits.
-const AMBIENT_CONTINUE: i32 = 1026;
+/// sys_ambient_h's state bits.
 const AMBIENT_ENABLED: i32 = 0x01;
 const AMBIENT_SPAWNSTART: i32 = 0x02;
 const AMBIENT_RUNNING: i32 = 0x40;
@@ -368,10 +360,7 @@ pub fn ambient(
     let Some(member) = member_within_range_2d(world, at, AMBIENT_RANGE_SQUARED) else {
         return;
     };
-    let mut event = EventData::new(AMBIENT_CONTINUE);
-    event.target = id;
-    event.creator = id;
-    event.data.set_objects(vec![member]);
+    let event = crate::scripting::event_types::ambient_continue::party_near(id, member);
     crate::scripting::events::run_event_now(world, scripts, data, done, id, event);
 }
 

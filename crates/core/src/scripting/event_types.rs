@@ -24,12 +24,16 @@
 
 pub mod ability_cast_impact;
 pub mod ability_cast_start;
+pub mod ambient_continue;
 pub mod apply_effect;
 pub mod attack_impact;
 pub mod command_pending;
 pub mod death;
 pub mod heartbeat;
+pub mod heartbeat2;
+pub mod mana_stam_depleted;
 pub mod perception;
 pub mod projectile_launched;
 pub mod region;
 pub mod remove_effect;
+pub mod roam_dist_exceeded;

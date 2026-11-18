@@ -41,7 +41,7 @@ use crate::world::properties::{CURRENT, MODIFIER, PropertyValue};
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`.
-pub(crate) const MANA_STAM_DEPLETED: i32 = 64;
+pub(crate) const MANA_STAM_DEPLETED: i32 = crate::scripting::event_types::mana_stam_depleted::KIND;
 
 /// What a write of health did to a creature's life, from the current before it (a float, as `OnHealthChanged` compares
 /// it) and whether the creature is dead after it (`GetHealth`, the current truncated).
@@ -219,7 +219,7 @@ pub(crate) fn mana_changed(world: &mut World, tables: &dyn Data, o: u32, p: i32,
     if matches!(now.partial_cmp(&0.0), Some(Greater) | None) || events::gated(&*world, o, MANA_STAM_DEPLETED) {
         return;
     }
-    creature_update::raise(world, o, MANA_STAM_DEPLETED, o, Vec::new());
+    creature_update::raise(world, o, crate::scripting::event_types::mana_stam_depleted::depleted(o));
 }
 
 /// The effects holder's `RemoveDeathEffects` (0x007A0D30, through `RemoveMatchingEffects` with the protection off): every
