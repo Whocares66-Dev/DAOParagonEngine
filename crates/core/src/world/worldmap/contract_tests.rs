@@ -6,8 +6,6 @@
 //! (`gui::panels::fog::Grid`) and asked here; what needs the record on the area is marked ignored with what must change.
 
 use crate::gui::panels::fog::{Grid, SEEN};
-use crate::gui::screens::world_map_refused;
-use crate::gui::tree::Screen;
 use crate::scripting::commands::names::{
     OPEN_FADE_MAP, SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY,
     SET_WORLD_MAP_SECONDARY, WORLD_MAP_START_TRAVELLING,
@@ -161,9 +159,14 @@ fn a_scripts_player_pin_must_be_the_maps_own() {
 /// (0x007000A0): its request is made whatever the status.
 #[test]
 fn a_gui_status_of_0_refuses_the_world_map_alone() {
-    assert!(world_map_refused(Some(Screen::WorldMap), 0));
-    assert!(!world_map_refused(Some(Screen::WorldMap), 1));
-    assert!(!world_map_refused(Some(Screen::FadeMap), 0));
+    let refused = |name: &str, status| {
+        let mut t = crate::gui::tree::Tree::default();
+        t.handle_message_set_full_screen_gui_message(name, status, crate::gui::GameMode::Gui)
+            .is_none()
+    };
+    assert!(refused("WorldMap", 0));
+    assert!(!refused("WorldMap", 1));
+    assert!(!refused("FadeMap", 0));
     let (mut w, _) = campaign();
     w.world_map.set_gui_status(0);
     command(&mut w, OPEN_FADE_MAP, &[], 0).expect("ran");

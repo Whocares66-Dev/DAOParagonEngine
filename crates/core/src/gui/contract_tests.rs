@@ -1,0 +1,391 @@
+//! The interface's contract, its system half, asked at its boundary: what a script, a player or a save observes of the
+//! scenes, the full-screen stack and the messages that open and close screens (the area page's part 5, properties 4 to
+//! 10; the token mailbox's 1 to 3 and the pointer's half of 10 are paragon-gui's, where the movies are).
+
+use crate::gui::full_screen::{GuiModeFollow, Screen, Toggled};
+use crate::gui::panels::popup::{show_pending_dialog_box, show_popup};
+use crate::gui::scenes;
+use crate::gui::tree::{Hud, HudCall, IN_GAME, Invoke, Tree};
+use crate::gui::{GameMode, Interface, Popup};
+use crate::world::World;
+
+/// A world in `mode`, switched to it at once.
+fn world_in(mode: GameMode) -> World {
+    let mut w = World::default();
+    w.set_game_mode(GameMode::Explore, true);
+    w.switch_mode_now();
+    if mode != GameMode::Explore {
+        w.set_game_mode(mode, true);
+        w.switch_mode_now();
+    }
+    w
+}
+
+/// A tree in the game with these scenes shown and pushed, in order, the closes they made taken.
+fn in_game(stack: &[Screen]) -> Tree {
+    let mut t = Tree {
+        front_end: IN_GAME,
+        ..Default::default()
+    };
+    for s in stack {
+        t.full_screens.show_and_push(*s);
+    }
+    t.full_screens.take_closed();
+    t
+}
+
+/// The ids `scenes_up` lists, plain.
+fn ids_up(t: &Tree) -> Vec<i32> {
+    t.scenes_up().into_iter().map(|(id, _)| id).collect()
+}
+
+/// Property 4 (0x0060AEB0): every scene shown by id is one the scripts are told of, with its id as the event's integer:
+/// the HUD's seven in explore, the book's back with a book screen, the loading screen, character creation's; and 2 marks
+/// the inventory as a container's view. Nothing at the start menu, which has no module.
+#[test]
+fn every_scene_shown_by_id_is_told_with_its_id() {
+    let mut t = in_game(&[]);
+    t.game_mode = GameMode::Explore;
+    let up = ids_up(&t);
+    for id in scenes::HUD {
+        assert!(up.contains(&id), "HUD scene {id:#x}");
+    }
+    t.bookback.back_up = true;
+    t.loading_up = true;
+    let up = ids_up(&t);
+    assert!(up.contains(&scenes::BOOK_BACK));
+    assert!(up.contains(&scenes::LOADING));
+    t.container = Some(Default::default());
+    assert!(t.scenes_up().contains(&(scenes::INVENTORY, true)));
+    let creation = Tree {
+        front_end: 1,
+        ..Default::default()
+    };
+    assert!(ids_up(&creation).contains(&scenes::CHARGEN));
+    let mut menu = Tree::default();
+    menu.full_screens.show_and_push(Screen::Credits);
+    assert!(menu.scenes_up().is_empty(), "the start menu: no module to tell");
+}
+
+/// Property 4: a scene shown is told once; a scene already shown is told nothing more (`ShowScene` refuses it); shown
+/// again after a close, it is told again.
+#[test]
+fn a_scene_is_told_once_per_show() {
+    let mut w = World::default();
+    let mut f = crate::scripting::commands::Functions::new(&mut w);
+    assert!(crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
+    assert!(!crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
+    crate::gui::system::gui_closed(f.world, Screen::Journal.id());
+    let mut f = crate::scripting::commands::Functions::new(&mut w);
+    assert!(crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
+}
+
+/// Property 5 (0x00A55910, 0x00523FF0): a scene closed is not shown from the call on, and its movie is to be told
+/// `FinishSceneFromGame` (the closes in the order made, the top first); a hidden HUD scene is kept, not closed.
+#[test]
+fn a_scene_closed_is_down_at_once_and_its_movie_finished() {
+    let mut t = in_game(&[Screen::MainMenu, Screen::SaveLoad, Screen::Options]);
+    t.full_screens.pop_all();
+    assert!(!t.any_screen());
+    for s in [Screen::MainMenu, Screen::SaveLoad, Screen::Options] {
+        assert!(!t.up(s) && !t.screen_open(s.movie()), "{s:?}");
+    }
+    assert_eq!(
+        t.full_screens.take_closed(),
+        [Screen::Options, Screen::SaveLoad, Screen::MainMenu]
+    );
+    assert!(crate::gui::screens::hidden_not_closed("quickbar"));
+    assert!(!crate::gui::screens::hidden_not_closed("conversation"));
+}
+
+/// Property 5: the outro scenes go by their Outro (Loading, Saving, FadeToBlackLoading), the others at once.
+#[test]
+fn the_outro_scenes_play_out_and_the_rest_close_at_once() {
+    for s in &scenes::SCENES {
+        let outro = matches!(s.id, scenes::LOADING | scenes::SAVING | 0x22);
+        assert_eq!(s.behaviour.outro(), outro, "{}", s.name);
+    }
+}
+
+/// Property 6 (0x0060B260, 0x00611740): a scene set full screen closes every scene up, top first, and is alone on the
+/// stack; it is asked of the GUI mode, which the screens up ask for.
+#[test]
+fn set_full_screen_leaves_the_scene_alone_on_the_stack() {
+    let mut t = in_game(&[Screen::MainMenu, Screen::SaveLoad]);
+    let shown = t.handle_message_set_full_screen_gui_message("Journal", 1, GameMode::Gui);
+    assert_eq!(shown, Some(Screen::Journal));
+    assert_eq!(t.full_screens.ids(), [Screen::Journal]);
+    assert_eq!(t.full_screens.take_closed(), [Screen::SaveLoad, Screen::MainMenu]);
+    let mut w = world_in(GameMode::Explore);
+    let mut follow = GuiModeFollow::default();
+    t.follow_gui_mode(&mut w, &mut follow);
+    w.tick(0.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
+}
+
+/// Property 6: the world map is refused at its GUI status 0, nothing changed; a name that is no scene pops every screen.
+#[test]
+fn set_full_screen_refuses_the_world_map_at_status_0_and_pops_all_for_no_scene() {
+    let mut t = in_game(&[Screen::Journal]);
+    assert_eq!(
+        t.handle_message_set_full_screen_gui_message("WorldMap", 0, GameMode::Gui),
+        None
+    );
+    assert_eq!(t.full_screens.ids(), [Screen::Journal]);
+    assert_eq!(
+        t.handle_message_set_full_screen_gui_message("NoSuch", 0, GameMode::Gui),
+        None
+    );
+    assert!(!t.any_screen());
+}
+
+/// Property 6: under a conversation or a cutscene the scene asked waits for the mode's end, the last asked wins.
+#[test]
+fn set_full_screen_under_a_conversation_waits_for_its_end() {
+    let mut t = in_game(&[]);
+    for mode in [GameMode::Dialog, GameMode::Cutscene] {
+        assert_eq!(t.handle_message_set_full_screen_gui_message("Journal", 1, mode), None);
+        assert_eq!(t.handle_message_set_full_screen_gui_message("Map", 1, mode), None);
+        assert!(!t.any_screen());
+        assert_eq!(t.full_screens.take_waiting(), Some(Screen::Map), "{mode:?}");
+    }
+}
+
+/// Property 6 (0x0060F2A0, 0x0060B2E0): the toggle of the scene on top hides every screen and finishes the GUI mode; of
+/// another, the set; of a name that is no scene, not handled.
+#[test]
+fn toggle_of_the_top_hides_all_and_ends_the_gui_mode() {
+    let mut w = world_in(GameMode::Gui);
+    let mut t = in_game(&[Screen::Inventory]);
+    assert_eq!(
+        t.handle_message_toggle_full_screen_gui_message(&mut w, "Journal", 1),
+        Toggled::Shown(Screen::Journal)
+    );
+    assert!(!w.mode_finished());
+    assert_eq!(
+        t.handle_message_toggle_full_screen_gui_message(&mut w, "Journal", 1),
+        Toggled::Hidden
+    );
+    assert!(!t.any_screen());
+    assert!(w.mode_finished());
+    assert_eq!(
+        t.handle_message_toggle_full_screen_gui_message(&mut w, "NoSuch", 1),
+        Toggled::NotHandled
+    );
+}
+
+/// Property 6 (0x00610D20, 0x00610CE0): a push leaves the scenes under it up and asks no mode; a scene pushed while up is
+/// on the stack twice, closed by the first pop.
+#[test]
+fn push_keeps_the_scenes_under_it_and_a_second_push_stacks_twice() {
+    let mut w = world_in(GameMode::Gui);
+    let mut t = in_game(&[Screen::MainMenu]);
+    assert!(t.handle_message_push_gui_screen_message("SaveLoad"));
+    assert!(t.up(Screen::MainMenu) && t.up(Screen::SaveLoad));
+    assert!(!t.handle_message_push_gui_screen_message("NoSuch"));
+    assert!(t.handle_message_push_gui_screen_message("SaveLoad"));
+    assert_eq!(
+        t.full_screens.ids(),
+        [Screen::MainMenu, Screen::SaveLoad, Screen::SaveLoad]
+    );
+    t.handle_message_pop_gui_screen_message(&mut w);
+    assert!(!t.up(Screen::SaveLoad));
+    t.handle_message_pop_gui_screen_message(&mut w);
+    assert_eq!(t.top(), Screen::MainMenu);
+    assert!(t.up(Screen::MainMenu));
+    assert!(!w.mode_finished());
+}
+
+/// Property 6 (0x0060F270, 0x0060FAF0): the pop or the hide by name that empties the stack finishes the GUI mode; one
+/// that leaves a scene keeps it; a hide by a name that is no scene does nothing.
+#[test]
+fn emptying_the_stack_by_pop_or_hide_ends_the_gui_mode() {
+    let mut w = world_in(GameMode::Gui);
+    let mut t = in_game(&[Screen::MainMenu, Screen::SaveLoad, Screen::Options]);
+    t.handle_message_hide_gui_screen_message(&mut w, "SaveLoad");
+    assert_eq!(t.full_screens.ids(), [Screen::MainMenu, Screen::Options]);
+    t.handle_message_hide_gui_screen_message(&mut w, "NoSuch");
+    assert_eq!(t.full_screens.ids().len(), 2);
+    t.handle_message_pop_gui_screen_message(&mut w);
+    assert!(!w.mode_finished());
+    t.handle_message_hide_gui_screen_message(&mut w, "MainMenu");
+    assert!(!t.any_screen());
+    assert!(w.mode_finished());
+
+    let mut w = world_in(GameMode::Gui);
+    let mut t = in_game(&[Screen::Inventory]);
+    t.handle_message_pop_gui_screen_message(&mut w);
+    assert!(w.mode_finished());
+}
+
+/// Property 6 (0x006117B0, 0x00611890, 0x00613B40): Tab cycles only a lone ring scene, wrapping both ways, and shows the
+/// neighbour alone; the ring is 0, 8, 9, 0xF, 0x11, 0x14; the last ring scene shown starts at the inventory.
+#[test]
+fn tab_cycles_only_a_lone_ring_scene() {
+    let cases = [
+        (Screen::CharacterRecord, true, Some(Screen::Inventory)),
+        (Screen::MainMenu, true, Some(Screen::CharacterRecord)),
+        (Screen::CharacterRecord, false, Some(Screen::MainMenu)),
+        (Screen::Map, false, Some(Screen::Journal)),
+        (Screen::Skills, true, None),
+        (Screen::Store, false, None),
+    ];
+    for (from, right, next) in cases {
+        let mut t = in_game(&[from]);
+        assert_eq!(
+            t.handle_message_cycle_full_screen_gui_message(right),
+            next,
+            "{from:?} {right}"
+        );
+        if let Some(next) = next {
+            assert_eq!(t.full_screens.ids(), [next]);
+        }
+    }
+    let mut t = in_game(&[Screen::MainMenu, Screen::Options]);
+    assert_eq!(
+        t.handle_message_cycle_full_screen_gui_message(true),
+        None,
+        "two scenes up"
+    );
+    let ids: Vec<i32> = crate::gui::full_screen::CYCLE.iter().map(|s| s.id()).collect();
+    assert_eq!(ids, [0, 8, 9, 0xF, 0x11, 0x14]);
+    let mut t = in_game(&[]);
+    assert_eq!(
+        t.handle_message_display_last_full_screen_gui_message(),
+        Screen::Inventory
+    );
+    let mut t = in_game(&[Screen::Journal, Screen::Store]);
+    assert_eq!(t.handle_message_display_last_full_screen_gui_message(), Screen::Journal);
+}
+
+/// Property 7 (0x0060BC60): the HUD's seven shown in explore and combat, five kept over a panel or a box in the GUI mode
+/// and in a save's load, all hidden in the GUI mode otherwise, closed in any other mode.
+#[test]
+fn the_hud_follows_the_mode_change() {
+    let mut ui = Interface::default();
+    for (mode, panel, popup, kind, hud, closed) in [
+        (GameMode::Explore, false, false, 0, Hud::Up, false),
+        (GameMode::Combat, false, false, 0, Hud::Up, false),
+        (GameMode::Gui, true, false, 0, Hud::Panel, false),
+        (GameMode::Gui, false, true, 0, Hud::Panel, false),
+        (GameMode::Gui, false, false, 0, Hud::Down, false),
+        (GameMode::Loading, false, false, 2, Hud::Down, true),
+        (GameMode::Dialog, false, false, 0, Hud::Down, true),
+    ] {
+        ui.full_screen_panel = panel;
+        ui.popup_up = popup;
+        ui.loading_kind = kind;
+        ui.on_game_mode_changed(mode);
+        assert_eq!(
+            (ui.hud, ui.hud_closed),
+            (hud, closed),
+            "{mode:?} panel {panel} popup {popup}"
+        );
+    }
+}
+
+/// Property 7 (0x00606720): the interface key hides the seven and keeps them, the next shows them again.
+#[test]
+fn the_interface_key_hides_and_shows_the_huds_seven() {
+    let mut t = in_game(&[]);
+    t.game_mode = GameMode::Explore;
+    assert_eq!(t.toggle_main_interface(), HudCall::Hide);
+    for id in scenes::HUD {
+        let movie = scenes::by_id(id).unwrap().movie;
+        assert!(!t.screen_open(movie), "{movie}");
+        assert!(crate::gui::screens::hidden_not_closed(movie), "{movie} is kept");
+    }
+    assert_eq!(t.toggle_main_interface(), HudCall::Show);
+    assert!(t.screen_open("quickbar"));
+}
+
+/// Property 8 (0x00606BD0): a box asked while one is pending or up is refused, not queued.
+#[test]
+fn a_box_over_a_box_is_refused() {
+    let text = |_: u32| Some("text".to_owned());
+    let boxed = |message| Popup {
+        message,
+        kind: 0,
+        owner: 0,
+        input: false,
+        default_input: 0,
+        notice: None,
+        argument: None,
+    };
+    let mut asked = vec![boxed(1), boxed(2)];
+    assert_eq!(
+        show_popup(&mut asked, false, text),
+        1,
+        "the second behind the first: refused"
+    );
+    assert_eq!(asked, [boxed(1)]);
+    let mut asked = vec![boxed(3)];
+    assert_eq!(show_popup(&mut asked, true, text), 1, "one is up");
+    assert!(asked.is_empty());
+}
+
+/// Property 8 (0x0060BA80, 0x0060FB50): a box shown in explore puts the popup layer alone on the stack in the GUI mode;
+/// its close takes the layer off with no close of its scene and ends the mode when nothing else is stacked.
+#[test]
+fn a_box_in_explore_runs_the_gui_mode_until_it_closes() {
+    let mut w = world_in(GameMode::Explore);
+    let mut t = in_game(&[]);
+    let mut waiting = vec![7];
+    let shown = show_pending_dialog_box(&mut waiting, &mut t.popup, GameMode::Explore).unwrap();
+    assert!(shown.switch_to_gui && t.popup);
+    t.show_popup_layer_alone();
+    let mut follow = GuiModeFollow::default();
+    t.follow_gui_mode(&mut w, &mut follow);
+    w.tick(0.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui);
+    assert_eq!(t.full_screens.ids(), [Screen::PopupLayer]);
+    t.handle_message_dialog_box_closed_message(&mut w);
+    assert!(!t.popup && !t.any_screen());
+    assert!(
+        t.full_screens.take_closed().is_empty(),
+        "the layer is taken off, not closed"
+    );
+    assert!(w.mode_finished());
+}
+
+/// Property 9 (0x0060ED40): `InvokeCallbackMessage movie function argument` calls the function in that movie with one
+/// trimmed string.
+#[test]
+fn invoke_callback_calls_the_function_with_one_trimmed_string() {
+    let call =
+        Invoke::invoke_callback("Portraits SharedLibrary.Portrait.DisplayPortraitMessage   hello there  ").unwrap();
+    assert_eq!(call.movie, "portraits");
+    assert_eq!(
+        (call.object.as_str(), call.method.as_str()),
+        ("SharedLibrary.Portrait", "DisplayPortraitMessage")
+    );
+    assert_eq!(call.argument.as_deref(), Some("hello there"));
+}
+
+/// Property 10 (0x0060C830, 0x0060C890): `SetSelectedChar` makes the creature the screens' and has its quickbar rebuilt;
+/// the GUI mode's enter selects the follower a message left, once, else the controlled creature.
+#[test]
+fn the_selected_character_is_set_and_its_quickbar_rebuilt() {
+    let mut t = in_game(&[]);
+    t.set_selected_char(Some(5));
+    assert_eq!(t.selected_char, Some(5));
+    assert_eq!(t.selected_asks, [5]);
+    t.gui_follower = Some(4);
+    t.select_default_character(None);
+    assert_eq!(t.selected_char, Some(4));
+    t.select_default_character(None);
+    assert_eq!(t.selected_char, None, "the follower is taken once");
+}
+
+/// Property 7 (0x00606DB0): what keeps part of the HUD in the GUI mode is one of the twelve panels shown, whether it is the
+/// stack's base or pushed over another, and the loot panel (the inventory's scene in its container view); the menus keep
+/// none.
+#[test]
+fn a_panel_shown_anywhere_on_the_stack_or_the_loot_panel_keeps_the_hud() {
+    assert!(!in_game(&[]).is_full_screen_panel_shown());
+    assert!(!in_game(&[Screen::MainMenu, Screen::Options]).is_full_screen_panel_shown());
+    assert!(in_game(&[Screen::MainMenu, Screen::Journal]).is_full_screen_panel_shown());
+    let mut t = in_game(&[]);
+    t.container = Some(Default::default());
+    assert!(t.is_full_screen_panel_shown());
+}

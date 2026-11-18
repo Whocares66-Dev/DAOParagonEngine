@@ -3,8 +3,9 @@
 //! where a case of the contract does not reach them.
 
 use crate::gui::GameMode;
+use crate::gui::full_screen::Screen;
 use crate::gui::panels::world_map::{Leg, TravelPoll, WorldMapView, message_with, travel};
-use crate::gui::tree::{Screen, Tree};
+use crate::gui::tree::Tree;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     CLOSE_PRIMARY_WORLD_MAP, OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_GUI_STATUS, SET_WORLD_MAP_LOCATION_LOC_NAME,
@@ -464,17 +465,17 @@ fn the_loads_end_takes_the_map_down() {
         let mut t = Tree {
             map_movie: true,
             map_leg: leg,
-            screen,
             ..Default::default()
         };
+        t.full_screens.show_and_push(screen);
         let mut w = World::default();
         w.game_mode_controller.set_mode_for_test(GameMode::Loading);
         let mut poll = TravelPoll::default();
         travel(&mut t, &mut w, &mut poll, &mut Vec::new());
-        assert!(!t.closing, "{case}: still loading");
+        assert_eq!(t.up(screen), screen != Screen::None, "{case}: still loading");
         w.game_mode_controller.set_mode_for_test(GameMode::Explore);
         travel(&mut t, &mut w, &mut poll, &mut Vec::new());
-        assert_eq!(t.closing, closes, "{case}");
+        assert_eq!(!t.up(screen) && screen != Screen::None, closes, "{case}");
         assert_eq!(t.map_leg, Leg::None, "{case}");
     }
 }
