@@ -4,7 +4,7 @@
 use crate::ui::gui::InterfaceFrame;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::gui::tree::{Screen, Tree};
+use paragon_core::gui::tree::Tree;
 use paragon_gui::atlas::Atlases;
 use paragon_gui::player::{ExternalValue, Gui, InitValue};
 use paragon_gui::pointer::StopCall;
@@ -185,9 +185,6 @@ pub(super) struct Movie {
     pub(super) hid: bool,
     /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer (`MoviesUnderPoint`).
     pub(super) over: bool,
-    /// The screen the movie was made for, where two scenes share it (the skills' and the spells', `abilities`): the other's
-    /// show closes it and makes it again, as the engine's full-screen switch pops the one and shows the other.
-    pub(super) shown_for: Screen,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
@@ -269,7 +266,6 @@ pub(super) fn spawn_nodes(
             outro_played: false,
             finished: false,
             hid: false,
-            shown_for: Screen::None,
             over: false,
         });
     }

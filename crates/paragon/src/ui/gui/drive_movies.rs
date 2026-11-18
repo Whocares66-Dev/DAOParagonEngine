@@ -3,7 +3,7 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::chargen_messages::CharGenState;
-use crate::ui::gui::hook::{Hook, names_have};
+use crate::ui::gui::hook::Hook;
 use crate::ui::gui::lend::{Lend, Lending};
 use crate::ui::gui::movies::{
     GUI_MOVIE_CURSOR, HUD, Movie, MovieView, Movies, PAPERDOLL_ART, atlases, blank_image, button_up, converted,
@@ -17,9 +17,9 @@ use crate::world::level::Install;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::gui::screens::{HIDDEN_NOT_CLOSED, MAIN_INTERFACE};
+use paragon_core::gui::screens::{hidden_not_closed, is_hud_movie};
 use paragon_core::gui::system::unescape;
-use paragon_core::gui::tree::{Invoke, Screen};
+use paragon_core::gui::tree::Invoke;
 use paragon_gui::keys::RawKey;
 use paragon_gui::player::{ExternalValue, Gui};
 use paragon_gui::pointer::{ButtonCall, Call, HideCall, MovieInfo, Pointer, Viewport, ViewportCache};
@@ -257,7 +257,6 @@ pub(super) fn drive(
             *took = false;
         }
     }
-    let movie_names: Vec<String> = movies.0.iter().map(|m| m.name.clone()).collect();
     let device = shared.0.device.lock().unwrap().clone();
     // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up.
     let popup = tree.0.lock().unwrap().popup;
@@ -351,12 +350,17 @@ pub(super) fn drive(
             }
         })
         .collect();
-    // A popped screen whose movie is not played has nothing to tell.
-    tree.0
+    // The full-screen scenes closed since the last frame (`CloseScene` 0x00606650 → `GUISystem::CloseScreen` 0x00523FF0):
+    // each movie is told below; a scene whose movie is not played has nothing to tell.
+    let closed: Vec<&'static str> = tree
+        .0
         .lock()
         .unwrap()
-        .finishing
-        .retain(|s| names_have(&movie_names, s.movie()));
+        .full_screens
+        .take_closed()
+        .iter()
+        .map(|s| s.movie())
+        .collect();
     // The external drag's begin and end (`StartDraggingMessage` 0x0060F3D0, `StopDraggingMessage` 0x0060F5E0) are settled with
     // the movie in front now: the last movie the pointer is over.
     {
@@ -373,34 +377,17 @@ pub(super) fn drive(
         t.loading_up && !t.loading_outro
     };
     for (i, movie) in movies.0.iter_mut().enumerate() {
-        // A screen being closed is told so first, as `GUISystem::CloseScreen` tells it (0x00511940 → 0x00518CD0,
-        // `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's `FinishScene_<label>`, where
-        // it pops its input contexts (PopContext), then its class's `FinishScene` (a level-up sends its end there, an
-        // abort its refunds).
-        {
-            let mut t = tree.0.lock().unwrap();
-            let top = t.top();
-            if t.closing && !t.finished && top != Screen::None {
-                if movie.name == top.movie() {
-                    t.finished = true;
-                    drop(t);
-                    stop_movie(movie, at);
-                } else if !names_have(&movie_names, top.movie()) {
-                    // The screen's movie is not among those played: nothing to tell.
-                    t.finished = true;
-                }
-            }
-        }
-        // A screen a mode's leave popped is told so as it goes (`_root.FinishSceneFromGame`, as a hide by message tells
-        // it): the world map's `FinishScene` sends `WorldMapClosed`, which ends the travel (0x00700610).
-        {
-            let mut t = tree.0.lock().unwrap();
-            if let Some(place) = t.finishing.iter().position(|s| s.movie() == movie.name) {
-                t.finishing.remove(place);
-                if !t.screen_open(&movie.name) {
-                    drop(t);
-                    stop_movie(movie, at);
-                }
+        // A scene closed is told so first, as `GUISystem::CloseScreen` tells it (`StopMovie` 0x00511940 → 0x00518CD0,
+        // `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's `FinishScene_<label>`, where it
+        // pops its input contexts, then its class's `FinishScene` (a level-up sends its end there, the world map
+        // `WorldMapClosed`). A scene shown again since (the skills' movie as the spells' scene comes up over it, a screen
+        // shown alone again) finds its record finished and starts it again (`GuiMovie::Rewind` 0x00518E00: a record not
+        // shown has `StartSceneFromGame` called); one that stays closed is dropped below.
+        if closed.contains(&movie.name.as_str()) && movie.started && !movie.finished {
+            stop_movie(movie, at);
+            if tree.0.lock().unwrap().screen_open(&movie.name) {
+                movie.started = false;
+                movie.finished = false;
             }
         }
         // Which movies are drawn is `IGraphicsInternal::DisplayMovies` (0x00528640): nothing while the screenshot's hide-the-interface
@@ -415,15 +402,10 @@ pub(super) fn drive(
         // again when shown. A screen the engine closes is gone (`CloseScreen` 0x00523FF0): its movie told
         // `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made again when it is
         // opened.
-        let (open, screen_now) = {
-            let t = tree.0.lock().unwrap();
-            (t.screen_open(&movie.name), t.screen)
-        };
-        let switched = movie.name == "abilities" && movie.started && movie.shown_for != screen_now;
+        let open = tree.0.lock().unwrap().screen_open(&movie.name);
         // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
-        let hud_closed = MAIN_INTERFACE.contains(&movie.name.as_str()) && hud_was_closed;
-        if !open && !switched && !hud_closed && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some()
-        {
+        let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
+        if !open && !hud_closed && hidden_not_closed(&movie.name) && movie.gui.is_some() {
             if !movie.hid {
                 movie.held = [false; 3];
                 for call in pointer::hide_movie(movie.gui.is_some()) {
@@ -438,11 +420,18 @@ pub(super) fn drive(
                     }
                 }
             }
+            // A hidden movie is still given its tokens (`DeliverTokens` 0x00519B00 has no test of the record's active byte,
+            // and the observers' tick is the whole game's): its callbacks run while it is frozen.
+            if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
+                && let Some(gui) = movie.gui.as_mut()
+            {
+                gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().observed(path));
+            }
             shared.0.frames.lock().unwrap()[i] = None;
             continue;
         }
         movie.hid = false;
-        if !open || switched {
+        if !open {
             if movie.gui.is_some() || movie.started {
                 // `CloseScreen` 0x00523FF0: the movie stopped, then removed. The movie here is a scene's, made by
                 // the manager, so both are there; every definition is kept, as a cached scene's is (`CONVERTED`).
@@ -475,11 +464,8 @@ pub(super) fn drive(
                 movie.outro_played = false;
                 shared.0.frames.lock().unwrap()[i] = None;
             }
-            if !switched {
-                continue;
-            }
+            continue;
         }
-        movie.shown_for = screen_now;
         let failed = movie.gui.is_none() && movie.started;
         let asked = create_movie_view(movie.gui.is_some(), failed, device.is_some());
         if asked == MovieView::NoManager {

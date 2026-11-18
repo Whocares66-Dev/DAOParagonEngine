@@ -648,10 +648,6 @@ impl Host for Hook {
     }
 }
 
-pub(super) fn names_have(names: &[String], wanted: &str) -> bool {
-    names.iter().any(|n| n == wanted)
-}
-
 #[cfg(test)]
 mod tests {
     use crate::ui::gui::scene_host::quit_asked;
