@@ -55,20 +55,17 @@
 //! 3. A stealthed hostile the leader tracks past its own range counts as a stealthed hostile met (0x006B890A), so the
 //!    stealth countdown is not zeroed (`find_newcomers`, game/combat/perception.rs). No requirement states it yet: the
 //!    case needs the leader, a Survival range, a running countdown and a later stealthed APPEAR's timing in one row.
-//! 4. LeaveCombat's sheathe or exit command is queued before SetCombatState returns in the exe (`LeaveCombat`
-//!    0x006ABBF0 from `SetCombatState` 0x006AE0A0: command 39 with int 0 = 0); Paragon files the leave for the
-//!    creature's next turn (`World::combat_changes`, game/carry_out.rs), only the enter's command queued inside the
-//!    call. combat_state::leaving_combat_clears_the_attack_target_inside_the_call asserts only what both agree on.
-//! 5. A pair of groups where one is negative: the exe orders a pair's groups as unsigned (`ForScript_SetGroupHostility`
+//! 4. A pair of groups where one is negative: the exe orders a pair's groups as unsigned (`ForScript_SetGroupHostility`
 //!    0x0064C060), so group -1 is the higher; Paragon keys the pair by signed min and max (`World::set_hostile`,
 //!    world/creature/group_hostility.rs) and writes rows only for groups 0 to a-1 (`saved_hostility_rows`), so a pair
 //!    with a negative group is lost across a save. Settled by reading `ForScript_GetGroupHostility` 0x0064B9A0's
 //!    compare and by a negative group set and saved in the running game.
-//! 6. An Update called directly (`Conversation::SendAmbientContinue` 0x007F26F0, the call at 0x007F27B3): the exe runs
+//! 5. An Update called directly (`Conversation::SendAmbientContinue` 0x007F26F0, the call at 0x007F27B3): the exe runs
 //!    `CCCreature::Update` 0x006BE4B0 inside the call; Paragon files it as owed (`frame.rs` `update_out_of_turn`) and
 //!    runs it whole at the head of the next pass (`update_creatures`, `take_owed`). They differ in what a script
 //!    reading the creature right after AMBIENT_CONTINUE sees. The code's reason: the host holds parts of the update
-//!    (the twitch, the approach timer, the commands' step).
+//!    (the twitch, the approach timer, the commands' step). The caller is the conversation's
+//!    (conversation/scene_objects.rs, `send_ambient_continue`), which holds the game but none of those parts.
 
 use crate::frame::{CreatureHost, update_creatures};
 use crate::math::Vec3;
