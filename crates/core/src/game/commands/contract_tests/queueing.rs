@@ -491,6 +491,72 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
     );
 }
 
+/// When the player orders a creature to attack an object, the command queue shall immediately run the creature's
+/// PLAYER_COMMAND_ADDED, clear as commands.gda's row 1 says (softly in the game's table), and put the attack, object 0
+/// the target, at the front of the queue; then the creature's script shall immediately run ORDER_RECEIVED (90), creator
+/// the creature and target the object, with the attack in the queue. An order to an object that is no creature shall
+/// queue nothing and run nothing. [Orders::Attack 0x007F6410: GetCreatureById at 0x007F6445, then QueuePlayerCommand(1,
+/// data, front 1); CCObject::QueuePlayerCommand 0x0073D060; Orders::OrderReceived 0x007F6370: type 0x5A, the creator the
+/// creature's id, the target the object]
+#[test]
+fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_creature() {
+    use crate::gui::explore_actions::{ORDER_RECEIVED, attack_order};
+    use crate::scripting::commands::names::{GET_EVENT_TARGET, SET_LOCAL_OBJECT};
+    // The event's target, kept by the creature's script as it runs ORDER_RECEIVED (the recorder keeps its creator).
+    let tail = on(
+        ORDER_RECEIVED,
+        vec![
+            event(),
+            Op::Action {
+                command: GET_EVENT_TARGET,
+                args: 1,
+            },
+            Op::Const(Value::String("order target".into())),
+            Op::SelfObject,
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
+        ],
+    );
+    // (case, the ordered is a creature)
+    const CASES: [(&str, bool); 2] = [("a creature", true), ("the area, no creature", false)];
+    for (case, creature) in CASES {
+        let (mut s, c) = alone();
+        s.data = Some(&CommandsGda);
+        let target = s.creature(Vec3::new(20.0, 0.0, 0.0));
+        let ordered = if creature { c } else { s.area };
+        // A draw under way (it gives way to no soft clear), a plain wait, a static one and another plain one queued.
+        s.drawing(c);
+        let (plain, kept, other) = (wait_ms(&mut s, c, 1000), wait_ms(&mut s, c, 2000), wait_ms(&mut s, c, 3000));
+        s.add(c, &plain, 0, 0, 0);
+        s.add(c, &kept, 0, 1, 0);
+        s.add(c, &other, 0, 0, 0);
+        s.listen(ordered, tail.clone());
+        attack_order(&mut s.functions(), ordered, target);
+        if !creature {
+            assert_eq!(
+                (s.ran(ordered, PLAYER_COMMAND_ADDED), s.ran(ordered, ORDER_RECEIVED)),
+                (0, 0),
+                "{case}"
+            );
+            assert_eq!(queue_ms(&mut s, c), [1000, 2000, 3000], "{case}: the creature's queue as it was");
+            continue;
+        }
+        assert_eq!((s.ran(c, PLAYER_COMMAND_ADDED), s.ran(c, ORDER_RECEIVED)), (1, 1), "{case}");
+        // ORDER_RECEIVED ran last, the soft clear done and the attack queued: the draw goes on, the static wait behind
+        // the attack.
+        assert_eq!(s.seen(c, "kind"), ORDER_RECEIVED, "{case}");
+        assert_eq!((s.seen(c, "cur"), s.seen(c, "queued")), (SHEATHING, 2), "{case}");
+        let o = s.w.get(c).unwrap();
+        assert_eq!(o.locals.objects.get("creator").copied(), Some(c), "{case}");
+        assert_eq!(o.locals.objects.get("order target").copied(), Some(target), "{case}");
+        assert_eq!((s.current(c), s.waiting(c)), (SHEATHING, vec![ATTACK, WAIT]), "{case}");
+        assert_eq!(queue_ms(&mut s, c)[1], 2000, "{case}: the static wait kept");
+        assert_eq!(s.completes(c), [], "{case}: the queued waits freed with no event");
+    }
+}
+
 /// When a clear runs, the command queue shall immediately drop each queued command whose static word is 0, with no
 /// event and not as the previous command, and keep the static ones in their order.
 /// [CCObject::ForScript_ClearAllCommands 0x0073C930: 0x0073C985..0x0073C9A3]
