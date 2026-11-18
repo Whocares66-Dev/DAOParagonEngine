@@ -113,7 +113,9 @@ fn a_conjures_first_run_answers_in_order() {
     for row in rows {
         let (mut w, area) = world();
         let c = living(&mut w, area);
-        let id = rule_with(&mut w, &rows_used, |f| add_conjure_effect(f, c, 12, USE_SPELL, 1500));
+        let id = rule_with(&mut w, &rows_used, |f| {
+            add_conjure_effect(&mut f.game, c, 12, USE_SPELL, 1500)
+        });
         flags(&mut w, c, row.flags);
         let owner = match row.owner {
             Owner::Creature => c,
@@ -150,7 +152,9 @@ fn a_conjure_drops_the_walk_plays_its_clip_then_sets_the_weapons() {
     let mut id = 0;
     let (left, host, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 2.4, |w, c, s| {
         s.stance = Some(false);
-        id = rule_with(w, &TableRows::default(), |f| add_conjure_effect(f, c, 12, 1, 1500));
+        id = rule_with(w, &TableRows::default(), |f| {
+            add_conjure_effect(&mut f.game, c, 12, 1, 1500)
+        });
         s.conjure_effect = id;
     });
     let order: Vec<&str> = host
@@ -179,7 +183,9 @@ fn a_conjure_with_no_conjure_anim_starts_nothing() {
     let mut id = 0;
     let (left, host, world, caster) = first_conjure(0, 0.5, 1.0, |w, c, s| {
         s.stance = Some(true);
-        id = rule_with(w, &TableRows::default(), |f| add_conjure_effect(f, c, 12, 1, 1500));
+        id = rule_with(w, &TableRows::default(), |f| {
+            add_conjure_effect(&mut f.game, c, 12, 1, 1500)
+        });
         s.conjure_effect = id;
     });
     assert!(!host.asked.contains(&"drop_walk") && !host.asked.contains(&"overlay_stance"));
@@ -441,7 +447,9 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
             .visuals
             .iter()
             .map(|&(ability, engine_row, script_int0)| {
-                let id = rule_with(&mut w, &tables, |f| add_conjure_effect(f, c, engine_row, ability, 1500));
+                let id = rule_with(&mut w, &tables, |f| {
+                    add_conjure_effect(&mut f.game, c, engine_row, ability, 1500)
+                });
                 with_effect_ints(&mut w, c, id, engine_row, script_int0);
                 id
             })

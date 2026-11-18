@@ -604,9 +604,13 @@ fn the_start_adds_the_held_conjure_effect_at_once() {
     let rows_used = use_rows();
     let (mut w, area) = world();
     let c = living(&mut w, area);
-    let none = rule_with(&mut w, &rows_used, |f| add_conjure_effect(f, c, 0, USE_SPELL, 1000));
+    let none = rule_with(&mut w, &rows_used, |f| {
+        add_conjure_effect(&mut f.game, c, 0, USE_SPELL, 1000)
+    });
     assert_eq!(none, 0, "ConjureVFX 0: no effect");
-    let id = rule_with(&mut w, &rows_used, |f| add_conjure_effect(f, c, 12, USE_SPELL, 1500));
+    let id = rule_with(&mut w, &rows_used, |f| {
+        add_conjure_effect(&mut f.game, c, 12, USE_SPELL, 1500)
+    });
     let visual = crate::game::effects::TYPE_VISUAL_EFFECT;
     assert_eq!(
         conjure_effect(&w, c, id),
