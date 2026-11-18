@@ -437,7 +437,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         body_bag: _,
         lootable_object: _,
         lootable_appearance: _,
-        interaction_radius: _, // read with the object's fields as the area's placeables are made (`Placed::fields`)
+        interaction_radius,
         effects: _,
         vars: _,
         commands: _,
@@ -462,6 +462,11 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.protection.plot = p.plot;
         o.map_marker.plot_giver = p.plot_giver;
         o.allegiance.team = p.team;
+        // InteractionRadius (16262, +0x3CC) where the struct has it, over the instance's (`CCObject::LoadFromStruct`
+        // 0x00698ED0: `HasField`, then `GetFloat` with the current value as the default).
+        if let Some(radius) = *interaction_radius {
+            o.interaction_radius = radius;
+        }
         o.interaction.interactive = p.useable;
         // Its state (+0x658, read first by `LoadFromStruct` 0x0074FE30) and a trap found (+0x5EC, 16259): the glow and
         // the trap's getters follow it.
@@ -1180,6 +1185,27 @@ mod tests {
             Some(1)
         );
         assert_eq!(state_of(&world, id, "interaction.interactive"), Some(1));
+    }
+
+    /// When a saved placeable is loaded, its interaction radius shall be the struct's where the struct has the field, and
+    /// the one it had where it has none. [CCObject::LoadFromStruct 0x00698ED0: HasField 0x3F86, GetFloat]
+    #[test]
+    fn a_loaded_placeables_interaction_radius_is_the_saves() {
+        for (saved, after) in [(Some(2.5), 2.5), (None, 1.0)] {
+            let (mut world, id) = placeable_in_world();
+            world.get_mut(id).unwrap().interaction_radius = 1.0;
+            let record = SavedPlaceable {
+                active: true,
+                interaction_radius: saved,
+                ..Default::default()
+            };
+            apply_placeable(
+                &mut paragon_core::scripting::delivery::functions(&mut world),
+                id,
+                &record,
+            );
+            assert_eq!(world.get(id).unwrap().interaction_radius, after, "saved {saved:?}");
+        }
     }
 
     /// A world with an area and one creature in it, the object a save's creature record is restored onto.
