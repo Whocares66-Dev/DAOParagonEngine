@@ -83,7 +83,7 @@ impl Tree {
         }
         let game = tree.front_end == IN_GAME;
         match name {
-            "inventory" => game && (tree.container.is_some() || tree.up(Screen::Inventory)),
+            "inventory" => game && tree.up(Screen::Inventory),
             "abilities" => game && tree.abilities_up(),
             // Pushed over the start menu by the pregame mode's enter or the menu's Credits.
             "credits" => tree.front_end == START_MENU && tree.up(Screen::Credits),
@@ -150,15 +150,11 @@ impl Tree {
             Screen::PopupLayer => false,
             screen => self.up(screen),
         };
-        let mut up: Vec<(i32, bool)> = scenes::SCENES
+        scenes::SCENES
             .iter()
             .filter(|s| shown(s))
-            .map(|s| (s.id, false))
-            .collect();
-        if self.container.is_some() && !self.up(Screen::Inventory) {
-            up.push((scenes::INVENTORY, true));
-        }
-        up
+            .map(|s| (s.id, s.id == scenes::INVENTORY && self.container.is_some()))
+            .collect()
     }
 
     /// `GuiFSCommand::SetValue` 0x0051BD40: the path up to the first space, the rest the value (with no space both the

@@ -172,15 +172,10 @@ pub(super) fn refresh_tree(
         debug!("gui: reply icons {:?}", c.responses);
     }
     // The loot panel's container and its canAdd: what OpenInventory opened, while it is still there.
+    // (The movie's own write of GUIInventory.ShowContainer 0 at its last close gives way when OpenInventory's message is
+    // handled, core's `Tree::handle_screen_ask`.)
     let shown = handle_message_show_container_gui_message(w);
-    let open = shown.map(|(c, _)| c);
-    // A container opened anew: the movie's own write of GUIInventory.ShowContainer 0 at its last close (Container.as:88)
-    // is the engine's to replace, as OpenInventory sets it again; kept, it hid every later container (the equipment page,
-    // no Take All).
     let shown_before = tree.container.take();
-    if open.is_some() && shown_before.as_ref().map(|c| c.id) != open {
-        tree.written.remove("GUIInventory.ShowContainer");
-    }
     tree.container = shown.map(|(c, can_add)| {
         let o = w.get(c);
         let held: Vec<_> = w

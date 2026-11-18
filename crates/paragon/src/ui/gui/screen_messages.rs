@@ -510,7 +510,8 @@ pub(super) fn script_screen_asks(
     for ask in paragon_core::gui::panels::openers::take_screen_asks(&mut world.0) {
         let shown = tree.0.lock().unwrap().handle_screen_ask(&mut world.0, ask);
         info!("gui: {ask:?}: {shown:?}");
-        if let Some(screen) = shown {
+        // The container's own inventory is its view: shown, it keeps the container the others let go.
+        if let Some(screen) = shown.filter(|_| ask != paragon_core::gui::panels::openers::ScreenAsk::Container) {
             full_screen_shown(&tree, &mut world, &install.0, &mut cache, &talks, screen);
         }
     }
@@ -601,9 +602,7 @@ pub(super) fn make_chains(
         "level-up: {} abilities of type {kind} listed for {creature} (mode {mode})",
         views.len()
     );
-    let mut t = tree.0.lock().unwrap();
-    t.chains.insert(kind, views);
-    t.chains_made = t.chains_made.wrapping_add(1);
+    tree.0.lock().unwrap().chains_found(kind, views);
 }
 
 /// The skills' or the spells' list for a creature, made now where that screen is up (gui_abilities.rs).

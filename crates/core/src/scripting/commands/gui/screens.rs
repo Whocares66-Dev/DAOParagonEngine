@@ -127,6 +127,9 @@ impl Functions<'_> {
             }
             self.world.interface.open_container = Some(container);
             self.world.interface.open_container_can_add = can_add;
+            // `ShowContainerGUIMessage` sent to the GUI system (0x0060C670), which shows the inventory as the
+            // container's view (0x0060C530).
+            crate::gui::panels::openers::ask(self.world, crate::gui::panels::openers::ScreenAsk::Container);
             // The panel's opening plays the placeable's sound (`GUIInventory::OnShow` 0x00731280 ->
             // `CCPlaceable::PlayOpenContainerSound` 0x0074C2B0).
             let sound = self

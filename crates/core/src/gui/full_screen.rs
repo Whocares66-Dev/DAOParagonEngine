@@ -22,9 +22,9 @@
 //! Where Paragon departs: in the exe the screen follows the mode (`SetFullScreenGUIMessage` asks for mode 3 and stores
 //! the screen in `GameModeGUI`, whose enter shows it, 0x007183C0, 0x007187D0); here a message shows its screen at once
 //! and the mode follows the screens ([`Tree::follow_gui_mode`] asks for it when one is up and finishes it when none is).
-//! The panels a script opens send their message once (panels/openers.rs), so the screen could follow the mode as the
-//! exe's does; the loot panel still opens from the world's open container each frame it stands, which a screen shown only
-//! at the mode's enter would ask again in the frame between. The screen is up one frame sooner than the exe's.
+//! Every screen a script opens, the loot panel among them (the inventory set full screen), is one message
+//! (panels/openers.rs), so the screen could follow the mode as the exe's does; the keys' and the movies' messages and the
+//! death screen's push still show a screen at once. The screen is up one frame sooner than the exe's.
 
 use super::scenes;
 use super::tree::Tree;
@@ -414,7 +414,7 @@ impl Tree {
         self.full_screens.top()
     }
 
-    /// Whether any id is on the stack (not the loot panel's container).
+    /// Whether any id is on the stack.
     pub fn any_screen(&self) -> bool {
         !self.full_screens.is_empty()
     }
@@ -426,13 +426,12 @@ impl Tree {
 
     /// Whether a book screen is up in the game (the loot panel or a full-screen one): the book is drawn, the world blurred.
     pub fn book_up(&self) -> bool {
-        self.front_end == super::tree::IN_GAME
-            && (self.container.is_some() || self.full_screens.ids().iter().any(|s| self.up(*s) && s.book()))
+        self.front_end == super::tree::IN_GAME && self.full_screens.ids().iter().any(|s| self.up(*s) && s.book())
     }
 
-    /// `IsFullScreenPanelShown` (0x00606DB0): any of its twelve scenes shown; the loot panel is the inventory's scene.
+    /// `IsFullScreenPanelShown` (0x00606DB0): any of its twelve scenes shown (the loot panel is the inventory's).
     pub fn is_full_screen_panel_shown(&self) -> bool {
-        PANELS.iter().any(|s| self.up(*s)) || self.container.is_some()
+        PANELS.iter().any(|s| self.up(*s))
     }
 
     /// What `OnGameModeChanged` (0x0060BC60) asks of the screens, told to the interface before a switch: one of the twelve
@@ -575,7 +574,7 @@ impl Tree {
     ///
     /// Which screens ask: not the party picker's (its own mode, 12) nor the level-up's (character creation's, 11, shown by
     /// that mode's enter); and not the death screen's load screen, pushed with no mode asked (`PushGUIScreenMessage`), whose
-    /// dead mode stays under it until its leave pops it. The loot panel asks as the inventory's container view does
+    /// dead mode stays under it until its leave pops it. The loot panel is the inventory on the stack
     /// (`ShowInventoryGUIMessage` 0x0060C530 sets "Inventory" full screen).
     pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) {
         let mode = world.game_mode_controller.mode();
@@ -583,7 +582,8 @@ impl Tree {
         let asks = self.front_end == super::tree::IN_GAME
             && (self.up(Screen::PopupLayer)
                 || (!matches!(self.full_screens.base(), Screen::PartyPicker | Screen::LevelUp)
-                    && ((self.any_screen() && !follow.over_death) || self.container.is_some())));
+                    && self.any_screen()
+                    && !follow.over_death));
         // The screens as they stand now, which the switch's `OnGameModeChanged` asks of them.
         self.report_screens(&mut world.interface);
         if std::mem::replace(&mut follow.asked, asks) != asks {

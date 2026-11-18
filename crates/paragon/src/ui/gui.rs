@@ -174,7 +174,9 @@ impl Plugin for GuiPlugin {
                     screen_keys,
                     levelup_chains,
                     crate::ui::popup::show,
-                    script_screen_asks,
+                    // The scripts' screens shown before the refresh builds their views: the loot panel's inventory
+                    // has its container's view the frame it opens, which the scene's event reads.
+                    script_screen_asks.before(refresh_tree),
                     (crate::ui::fademap::refresh, crate::ui::army::sync).chain(),
                     (
                         crate::ui::party::open,
@@ -189,7 +191,7 @@ impl Plugin for GuiPlugin {
                     appearance_head,
                     portrait_talk,
                     screens,
-                    scene_events,
+                    scene_events.after(refresh_tree),
                     (book_scene, book_blur).chain(),
                     screen_pause,
                     explore_select_default,

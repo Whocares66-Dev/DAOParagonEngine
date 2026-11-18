@@ -1,7 +1,8 @@
-//! The panels a script opens: the store, the Chanter's board, crafting, the item upgrade and the Fade map. Each script
-//! command sends the GUI system one message, once, in the call (`Messages::Send`): `SetFullScreenGUIMessage` with the
-//! scene's name, or for crafting `ShowCraftingGUIMessage` with its skill; the system shows the scene alone in the GUI
-//! mode, or keeps it as the mode's screen while a conversation or a cutscene holds the mode's request.
+//! The panels a script opens: the store, the Chanter's board, crafting, the item upgrade, the Fade map and the loot
+//! panel. Each script command sends the GUI system one message, once, in the call (`Messages::Send`):
+//! `SetFullScreenGUIMessage` with the scene's name, for crafting `ShowCraftingGUIMessage` with its skill, for a container
+//! `ShowContainerGUIMessage`; the system shows the scene alone in the GUI mode, or keeps it as the mode's screen while a
+//! conversation or a cutscene holds the mode's request.
 //!
 //! What happens, in order:
 //! 1. the command does its own part (OpenStore binds the store as the data tree's `Store`, 0x007EB9D0; ShowChantersGUI
@@ -28,6 +29,9 @@ pub enum ScreenAsk {
     FullScreen(Screen),
     /// `ShowCraftingGUIMessage` (ShowCraftingGUI 0x00663AB0) with the crafting skill the screen opens on.
     Crafting { skill: i32 },
+    /// `ShowContainerGUIMessage` (OpenInventory 0x0065FA40), its container the world's open one
+    /// (`Interface::open_container`).
+    Container,
 }
 
 /// The message filed for the host, as the command's `Messages::Send` to the GUI system.
@@ -42,8 +46,11 @@ pub fn take_screen_asks(world: &mut World) -> Vec<ScreenAsk> {
 
 impl Tree {
     /// One script's message handled by the GUI system: answers the scene it showed, none where nothing was shown (a
-    /// screen refused, kept for the end of a conversation, or crafting up already). A screen shown alone closes the loot
-    /// panel with the rest of the stack (it is the inventory's view, popped by `ShowOnlyFullScreen` 0x00611740).
+    /// screen refused, kept for the end of a conversation, or crafting up already). A container's is
+    /// `HandleMessage_ShowInventoryGUIMessage` (0x0060C530, through `ShowContainerGUIMessage` 0x0060C670):
+    /// `GUIInventory.ShowContainer` set (the movie's own write of it at its last close gives way), then the inventory set
+    /// full screen. Any other screen shown alone closes the loot panel with the rest of the stack (`ShowOnlyFullScreen`
+    /// 0x00611740 pops the inventory, its view).
     pub fn handle_screen_ask(&mut self, world: &mut World, ask: ScreenAsk) -> Option<Screen> {
         let status = world.world_map.gui_status();
         let mode = world.game_mode_controller.mode();
@@ -52,6 +59,10 @@ impl Tree {
                 self.handle_message_set_full_screen_gui_message(screen.name(), status, mode)
             }
             ScreenAsk::Crafting { skill } => self.handle_message_show_crafting_gui_message(skill, status, mode),
+            ScreenAsk::Container => {
+                self.written.remove(super::inventory::SHOW_CONTAINER);
+                return self.handle_message_set_full_screen_gui_message(Screen::Inventory.name(), status, mode);
+            }
         };
         if shown.is_some() {
             world.interface.open_container = None;
