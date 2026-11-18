@@ -80,7 +80,7 @@ pub fn set_shown_in_room(world: &mut crate::world::World, creature: u32, shown: 
 /// The client update's own call of it (`CCCreature::RefreshIsInParty` 0x006BD4D0, 0x006BD591-0x006BD5D0, after the corpse decay):
 /// a creature whose +0x23D is set has the flag made again, on when it has a room (+0x41C, `CCObject::SetRoom` 0x00695D10) whose
 /// darkness (`CRoom::GetDarknessLevel` 0x005D33E0, the room's vtable +0x6C) is below 0.7 (0x00B58750,
-/// [`world::rooms::DARK_SEEN_BEFORE`]): a room in view, or one fading in. A room seen before is dimmed to exactly 0.7 and so is not,
+/// [`world::rooms::DARK_SEEN_BEFORE`](crate::world::rooms::DARK_SEEN_BEFORE)): a room in view, or one fading in. A room seen before is dimmed to exactly 0.7 and so is not,
 /// and one never seen is at 1.0: what stands in them is not shown. `darkness` is the room's now, none for a creature with no room.
 /// Answers whether it was turned on (see [`set_shown_in_room`]).
 pub fn refresh_shown_in_room(world: &mut crate::world::World, creature: u32, darkness: Option<f32>) -> bool {

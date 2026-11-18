@@ -178,7 +178,7 @@ impl WalkGrid {
             .map(|(cells, _)| cells)
     }
 
-    /// [`WalkGrid::search`], and where the goal cannot be reached the cells to the nearest one that can: the fine search
+    /// `WalkGrid::search`, and where the goal cannot be reached the cells to the nearest one that can: the fine search
     /// (0x00A555B0) ends a failed search by building its path from the best node it kept (read: the path is built from
     /// a node kept at the end, and 0x00A4D1F0 walks it, counting the failure, instead of answering 5). That node is the
     /// pushed node of the smallest heuristic, the first found among equals (lib-agent-2): the search starts with the

@@ -117,7 +117,7 @@ impl crate::game::combat::CreatureData {
 
 impl crate::world::state::object::Object {
     /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities` (`partyData`,
-    /// `has_party_data`, [`crate::interface::quickbar::has_party_data`]) and `FindInstance` found an instance of the ability
+    /// `has_party_data`, [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)) and `FindInstance` found an instance of the ability
     /// (`found`, [`crate::game::combat::ability::find_instance`]), the instance's Status (`Attribute<int>::Set`) is the value, which the
     /// interface reads ([`CreatureData::ability_gui`](crate::game::combat::CreatureData)); else nothing is written. Whether it wrote.
     /// Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A).
@@ -141,7 +141,7 @@ pub const MODE_NO_INSTANCE: i32 = -1;
 /// `CCCreatureStats::IsModeOn` (0x0071A1A0): the Status of the ability's instance (`Attribute<int>::Get` of its +0x68,
 /// [`CreatureData::ability_status`](crate::game::combat::CreatureData)), which `FindInstance(ability, 0)` (0x0062AF90,
 /// [`crate::game::combat::ability::find_instance`]) finds in the stats' `CreatureAbilities` (+0x1B4,
-/// [`crate::interface::quickbar::has_party_data`]); [`MODE_NO_INSTANCE`] without them or without the instance. The order
+/// [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)); [`MODE_NO_INSTANCE`] without them or without the instance. The order
 /// (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1 (0x00711CD3).
 pub fn is_mode_on(
     world: &crate::world::World,

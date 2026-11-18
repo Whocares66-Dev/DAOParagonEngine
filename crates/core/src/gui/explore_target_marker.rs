@@ -18,7 +18,7 @@ pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
 }
 
 /// The target every selected member attacks, as `UpdateSelectedTargetMarker` (0x00712700) finds it: over the selection with the members
-/// that [`MARKER_FILTER`] bars left out (0x00712747), the first member's [`attack_target_unless_dead`] (0x00712787), none (-1)
+/// that [`MARKER_FILTER`] bars left out (0x00712747), the first member's `attack_target_unless_dead` (0x00712787), none (-1)
 /// as soon as any other's differs (0x007127A6), a dead member's counting as -1 so that it breaks the agreement; none with no
 /// member left or no party.
 pub fn common_attack_target(world: &World, data: Option<&dyn Data>) -> Option<u32> {

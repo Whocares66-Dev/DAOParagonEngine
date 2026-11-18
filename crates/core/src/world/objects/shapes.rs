@@ -113,8 +113,8 @@ fn within(at: Vec3, space: f32, centre: Vec3, reach: f32) -> bool {
 
 /// `Geometry::InCone2D` (0x004EB3B0): whether a circle of `space` about `q` is in the cone from `apex` along `orientation`,
 /// `angle` its whole width in degrees and `length` its reach. Refused for a width below 0, above [`CONE_WIDEST`] or NaN
-/// (0x004EB3C9, 0x004EB3DD), and unless the circle is within `length` of the apex ([`crate::math::angle::within_radius_2d`],
-/// 0x004EB3F9). The bearing is [`crate::math::angle::to_angle`] of `orientation` as given (0x004EB40A), the half width the
+/// (0x004EB3C9, 0x004EB3DD), and unless the circle is within `length` of the apex (`crate::math::angle::within_radius_2d`,
+/// 0x004EB3F9). The bearing is `crate::math::angle::to_angle` of `orientation` as given (0x004EB40A), the half width the
 /// width times [`CONE_HALF`] rounded to a float; the edges run `length` from the apex ([`direction`], each product with
 /// `length` rounded to a float, added to the apex in single precision: `ADDPS`), the left at the half plus the bearing,
 /// the right at the bearing less the half, each angle rounded to a float. In when the centre lies strictly on the inner

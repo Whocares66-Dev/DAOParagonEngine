@@ -198,7 +198,7 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
 /// `CCCreature::HasLootableBodyBag` (0x006AB100; DAOLib dev/ITEMS.md, "0x006AB100"): a dead creature's body bag, when it
 /// has one worth a click. The exe asks: the creature dead (its vtable +0x1D0); its bag (+0x790) a placeable
 /// (`GetPlaceableById` 0x005D5B40); the bag's vtable +0x100(0) non-zero, `CCPlaceable::GetAction` 0x0074C720: the primary
-/// action its current state offers ([`placeable_action`]), not its interactive flag (a bag made not interactive that still holds
+/// action its current state offers ([`placeable_action`](crate::world::objects::placeable::placeable_action)), not its interactive flag (a bag made not interactive that still holds
 /// items is lootable, and a state with no action never is); and something to take: the creature's money above 0 or an item of
 /// its equipment or backpack for which the predicate 0x006A4440 holds (`CCItem::IsDroppableByte`: item +0x4B0, what the
 /// bag's fill moves, `fill_body_bag`), or the bag's own inventory not empty. A host with no state tables (`data` none) has

@@ -346,7 +346,7 @@ pub trait Data {
     /// `ObjectNodeUsePoint` (0x005B0720), and `GraphicsStructures::Object::GetUsePointCount` (0x0054BBC0) gathers the
     /// object's nodes of kind 0xF, in the order of its node list, into the list `GetUsePointNode` (0x00547FA0) indexes.
     /// `CCPlaceable::CollectNodePoints` (0x00751EA0) places them as the model is made
-    /// ([`crate::vm::functions::Functions::on_model_ready`]).
+    /// ([`crate::vm::functions::Functions::on_model_ready`](crate::scripting::commands::Functions::on_model_ready)).
     fn use_points(&self, _appearance: i32) -> Vec<Vec3> {
         Vec::new()
     }

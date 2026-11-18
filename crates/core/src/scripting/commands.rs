@@ -185,7 +185,7 @@ impl<'a> Functions<'a> {
     /// [`Self::run_event_script`] for an event that carries its own script (`own`, the event's +0x2C; none or empty for
     /// none), as `AIMaster::DeliverNow` (0x0064AD80) hands it on: the script run in place of the object's own. The
     /// delivery is made inside this call: by this call's machine as a nested run where it has one (a script command's
-    /// handler), else by the world's installed one ([`World::deliver_now`]).
+    /// handler), else by the world's installed one ([`World::deliver_now`](crate::world::World::deliver_now)).
     pub fn run_event_script_with(&mut self, object: u32, e: EventData, own: Option<&str>) {
         let own = own.filter(|s| !s.is_empty());
         // An object with no event handler (the party, a world map, a pin: `AIMaster::ProcessEvent` 0x0064A8C0 finds no

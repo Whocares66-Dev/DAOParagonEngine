@@ -477,7 +477,7 @@ impl World {
     /// [`crate::game::end_shared::CommandEnd::drop_walk`]):
     /// - the creature's place on the ring of the command's object 0 let go (`CCCreature::ReleaseMeleeRingClaim` 0x006A3610,
     ///   `MeleeRings::ReleaseClaim`), for the id the command's data gives at 0x00A5A2B0(0);
-    /// - both hands' attack records put back, and the combat data's two times zeroed ([`AttackRecord::end_command`]);
+    /// - both hands' attack records put back, and the combat data's two times zeroed ([`AttackRecord::end_command`](crate::game::combat::attack::attack_record::AttackRecord::end_command));
     /// - the cast record's reset (`CastRecord::Reset` 0x00695420, at 0x00746AB8).
     ///
     /// The rest of it is the host's, each as the surrounding code models it: the look-at resumed

@@ -31,7 +31,7 @@ pub fn stop_sound_matches(instance: &str, asked: &str) -> bool {
 
 /// The music controller's ducking: the track it last saw sounding (+0x93 whether a theme played, +0x00 its track's name)
 /// and the instances of the ducking events playing, each by its own number: the music's own, and the game modes'
-/// ([`Ducking::update_ducking`]), which the manager plays and stops the same way.
+/// ([`Ducking::update_ducking`](crate::audio::ducking::Ducking::update_ducking)), which the manager plays and stops the same way.
 #[derive(Default, Debug)]
 pub struct MusicDucks {
     pub track: Option<String>,
@@ -49,7 +49,7 @@ impl MusicDucks {
     /// a disabled music is -60, the float at 0x00AFEBBC) both music ducking events are stopped (`ForScript_StopSound`
     /// 0x005BA100 of `OnCombatMusic`, then `OnExploreMusic`, 0x005BC77E and 0x005BC7AD). The option comes here as its gain
     /// (`DecibelsToGain` 0x005B6110 of that dB, the controller's +0x84), which is 0 exactly where the dB is -60 or less
-    /// ([`decibels_to_gain`]'s floor of 0.001), so a silent gain stands for the test; a change between two silent options
+    /// ([`decibels_to_gain`](crate::audio::event_properties::decibels_to_gain)'s floor of 0.001), so a silent gain stands for the test; a change between two silent options
     /// stops what is already stopped, as [`MusicDucks::update_ducks`] plays neither while the gain is 0.
     pub fn apply_volume_options(&mut self, music_gain: f32) {
         if self.options_gain == Some(music_gain) {

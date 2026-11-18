@@ -175,7 +175,7 @@ pub fn animation_loops(world: &World, tables: Option<&dyn Data>, creature: u32, 
 /// the row it plays on the creature at once (`vfunction45(row, 1.0, -1.0)` then `SetNextAnimation`; blend -1.0 is the
 /// weight set at once, DAOLib dev/ANIMATION.md), if any. The top effect's animation (`EffectsHolder::GetTopEffectAnimation`
 /// 0x0079F240, its +0x34) followed along TransitionTo (`GdaTables::GetAnimTransitionTo`) until a looping row
-/// ([`Self::animation_loops`], 0x00695390), at most five steps, and played only if it ends on one; with no top effect
+/// ([`Self::animation_loops`](crate::game::effects::animation::animation_loops), 0x00695390), at most five steps, and played only if it ends on one; with no top effect
 /// animation, the pause (1) where `play_pause` is set, else nothing.
 pub(crate) fn replay_effect_animation(
     world: &World,
@@ -232,7 +232,7 @@ pub(super) fn execute_effect(game: &mut Game<'_>, target: u32, e: &EffectData) {
 /// priority above 0): an INSTANT one becomes TEMPORARY, its duration the animation's clip in the target's own tree (the
 /// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
 /// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
-/// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the test is [`Self::animation_loops`], 0x00695390; DAOLib
+/// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the test is [`Self::animation_loops`](crate::game::effects::animation::animation_loops), 0x00695390; DAOLib
 /// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0. An effect applied again, on the list
 /// already, is lengthened again: the manager adds the clip to the duration (+0x2C, 0x007A1203) and leaves the elapsed
 /// time, so its end moves by the clip.
@@ -390,7 +390,7 @@ pub fn executing_effect(world: &World, object: u32) -> bool {
 
 /// The pending-effect block of a creature's update (`CCCreature::Update` 0x006BE6FF-0x006BE76F), at its turn: a 32 queued
 /// for a standing top effect where it has none ([`update_execute_effect`]), only at the creature's own update (its turn,
-/// [`crate::world_update::turn_of`]); then [`death_hold`]. `playing` is the creature's playing animation row
+/// `crate::world_update::turn_of`); then [`death_hold`]. `playing` is the creature's playing animation row
 /// (`CCObject::GetPlayingAnimation` 0x006956B0), the host's.
 pub fn pending_effect(world: &mut World, object: u32, data: &dyn Data, playing: Option<i32>) {
     update_execute_effect(world, object);

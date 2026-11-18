@@ -6,7 +6,7 @@
 //!   it to the event's content (vtable slot +0x8C; the name is the content's +0x70), `SoundEventInstance::ApplyReverbInstance`
 //!   (0x005B69D0) is that content's slot +0x88 (0x005C1B40, [`crate::audio::reverb_groups::reverb_send`]), and
 //!   `SoundManager::SetReverbPresets` (0x005B6B80) the renderer's slot +0x3C (0x005C37F0,
-//!   [`crate::audio::reverb_groups::ReverbGroups::set_presets`]); each is a forward to the renderer, none holds a rule of its own.
+//!   `crate::audio::reverb_groups::ReverbGroups::set_presets`); each is a forward to the renderer, none holds a rule of its own.
 //! - A group's FMOD properties (the 31-dword `FMOD_REVERB_PROPERTIES`) come from the event system's preset of that name
 //!   (vtable +0x64), else "off" (Room -10000), and go to FMOD's global reverb instance `group - 1` (vtable +0x5C): FMOD
 //!   itself is the effect. There is no DSP of the game's: `ReverbChannelGroup_CreateGroupAndDSP` (0x005BFB40) makes a

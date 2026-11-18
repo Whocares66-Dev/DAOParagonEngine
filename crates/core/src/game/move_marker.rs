@@ -2,7 +2,7 @@
 //! controlled creature was ordered to walk to.
 //!
 //! `CCCreature::UpdatePartyAreaSlot` (0x006AE780), run for each creature by its update: a creature in the party that is the
-//! controlled one and not dead (slot 0x1D0) and whose [`move_target`] answers has its place held in an **area slot**;
+//! controlled one and not dead (slot 0x1D0) and whose `move_target` answers has its place held in an **area slot**;
 //! otherwise any slot it holds is released. A held slot is kept while the target stays the same; a new target releases it
 //! (`ReleaseAreaSlot` 0x006A0D40: `CCArea::StopVfxByKey` 0x0067D110 hides the pooled visual and frees its entry) and reserves
 //! another (`ReserveAreaSlot` 0x006A0CE0: `CCArea::PlacePooledVfx` 0x00685E50 takes a free pooled visual of the area, else

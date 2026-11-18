@@ -32,7 +32,7 @@ impl std::fmt::Debug for Clock {
     }
 }
 
-/// An A* call's stopwatch ([`Mover::budget`]): started with the call, out once its limit is below the time elapsed (the
+/// An A* call's stopwatch ([`Mover::budget`](crate::ai::movement::path_search::Mover::budget)): started with the call, out once its limit is below the time elapsed (the
 /// comparison after each neighbour, `limit < elapsed`, in `AbstractSearch::Search` 0x00A53440).
 pub(super) struct Stopwatch {
     started: f64,

@@ -3,7 +3,7 @@
 //!
 //! - **The kind** of action an object offers: `GetPrimaryActionKind` (0x0070CAD0) and `GetSecondaryActionKind` (0x0070CC50),
 //!   by the object's type byte (+0x14): 6 a creature, 7 an item (kind 7, which nothing carries out), 10 a placeable;
-//!   [`primary_kind`] and [`secondary_kind`].
+//!   `primary_kind` and `secondary_kind`.
 //! - **Carrying it out**: `PerformActionOnTarget` (0x00712830), by the kind: 3 talks, 4 attacks, 5 selects, 6 deselects, 8 uses;
 //!   [`perform_action_on_target`]. Its callers are the primary click under the cursor (0x007132B0), the secondary one (0x00713300),
 //!   the default and secondary action messages on the selected target (`g_selectedTarget`; 0x00713350, 0x00713390), and
@@ -15,7 +15,7 @@
 //! the game data a placeable's action is read through.
 //!
 //! The fields the kinds read (2026-11-06): a creature's +0x4E8 is its cached IsHostile ([`is_hostile`]); a placeable's +0x42C
-//! is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`]); the combat word +0xC60[0] is
+//! is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`]); the combat word +0xC60\[0\] is
 //! GetCombatState's (`0065de0e MOV EDX,[EAX+0xc60] / MOV ESI,[EDX]`, the combat record's state); a creature's +0x7F0 is its
 //! stealth flag (the state "stealth"), tested by the primary kind alone; a placeable's +0x2C4 is its Plot byte
 //! (`placeable_action`). `PerformActionOnTarget` also sends the online
@@ -499,7 +499,7 @@ pub fn use_ability(
 
 /// `GameModeExplore::UseAbility` (0x00711680): the player's order given as [`use_ability`] (`Orders::UseAbility`
 /// 0x007F6690, the five arguments passed through as they came, 0x00711689..0x007116AE), then the aim ended
-/// (`EndTargeting` 0x007113F0 at 0x007116B5, [`crate::interface::explore_targeting::end_targeting`]) whatever the order did. `aim` is the
+/// (`EndTargeting` 0x007113F0 at 0x007116B5, [`crate::interface::explore_targeting::end_targeting`](crate::gui::explore_targeting::end_targeting)) whatever the order did. `aim` is the
 /// host's aim (`g_abilityTargeting`); returned with what the order did is the cursor the end sets, for the GUI system.
 pub fn game_mode_explore_use_ability<A>(
     f: &mut Functions<'_>,

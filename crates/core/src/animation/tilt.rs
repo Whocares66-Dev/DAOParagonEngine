@@ -156,7 +156,7 @@ pub fn limits_of(p: &Params, lying: bool) -> ((f32, f32), i32) {
 /// The target is not found every frame: `UpdateTerrainTilt` (0x006A7520) takes it only while the mark is set, on a full update
 /// outside the dialog and cutscene modes, and clears it at its end (0x006A7ACB). The mark is set by
 /// [`mark_placement_dirty`](Self::mark_placement_dirty) (`CCCreature::MarkPlacementDirty` 0x0069EE60, the only setter), which
-/// the exe calls from `Play` on a change of the animation's `State` ([`played`](Self::played), 0x006AA884), from
+/// the exe calls from `Play` on a change of the animation's `State` (`played`, 0x006AA884), from
 /// `OnPositionChanged` (0x006B60F1) and `OnOrientationChanged` (0x006A019C) with no snap, and from `BuildModel` (0x006BE1E1)
 /// with it ([`built`](Self::built)). With the snap set the weights are left alone and `UpdateBodyTilt` (0x006A7AE0) puts the
 /// tilt on its target (0x006A7BCD, 0x006A7C57) instead of slewing; the snap flag is never cleared but by the next mark.
@@ -186,7 +186,7 @@ impl Tilt {
     }
 
     /// Part of `CCCreature::Play`: `CCCreature::Play` (0x006AA7E0) of an animation the creature has: the mark (0x006AA884, no snap) when the new animation's
-    /// `State` is 1 (`iVar3 == 1`) or is not the one of the animation it leaves (`GetAnimState`, [`super::rows::state_of`]).
+    /// `State` is 1 (`iVar3 == 1`) or is not the one of the animation it leaves (`GetAnimState`, [`super::rows::state_of`](crate::world::objects::placeable::state_of)).
     /// Left: the app calls this for each play its clip set records, which counts a replacement's clip played for a row the
     /// creature lacks (no mark in the exe, the JZ at 0x006AA852) and the plays made on the animation base without this
     /// function; telling them apart needs each of the clip set's callers read against its own exe function.

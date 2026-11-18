@@ -27,7 +27,7 @@ pub fn aim_point(position: Vec3, node: Option<[f32; 4]>) -> Vec3 {
 /// 0x0074F9D0 passes it at 0x0074FA1F for the new state's idle).
 const SAME_STATE: u16 = 0xFFFF;
 
-/// `PlaceableStateTable::GetTransitionAnimation` (0x00A3BA80): the animation of a state controller table's cell [from][to],
+/// `PlaceableStateTable::GetTransitionAnimation` (0x00A3BA80): the animation of a state controller table's cell \[from\]\[to\],
 /// `cell` reading it from a table of `count` rows. Both states are taken as their 16 bits (`ushort` arguments, the caller's
 /// `PUSH EBP` of the whole state), a "to" of 0xFFFF (so -1 too) being the from state itself (0x00A3BA91). Either state not
 /// below the count answers nothing (the `JGE`s at 0x00A3BA9C and 0x00A3BAA3), and an animation of 0 is none: the 0 the

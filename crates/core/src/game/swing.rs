@@ -298,7 +298,7 @@ pub struct Shot {
     pub load_at: Option<f32>,
     pub launch_at: f32,
     pub seconds: f32,
-    /// The arrow made at the load ([`crate::scripting::commands::Functions::load_attack_projectile`]), its own object from
+    /// The arrow made at the load ([`load_attack_projectile`](crate::game::effects::projectiles::load_attack_projectile)), its own object from
     /// then on.
     pub projectile: Option<u32>,
 }
@@ -323,7 +323,7 @@ pub fn past_aim_cone(orientation: Vec3, to: Vec3) -> bool {
 /// answers the zero vector where there is none, and `QueueAimFireIfSeen` 0x007A4DD0 stores the zero vector it is given by
 /// `ShotPending` 0x007A6490, a shooter's attack), so with none the point is the origin and is tested like any other.
 /// The line of sight is `sees`, asked only of a target that exists; of a point (`Combat::LineOfSightToPoint` 0x0067C700, called
-/// at 0x007A252D with ignore id -1) it is `sees_point` over [`point_sight_ray`], and a shooter in no area fails it (0x0067C713),
+/// at 0x007A252D with ignore id -1) it is `sees_point` over [`point_sight_ray`](crate::game::combat::attack::line_of_sight::point_sight_ray), and a shooter in no area fails it (0x0067C713),
 /// before the cone (0x007A2537), which is measured from `orientation`, the shooter's orientation vector (+0x130).
 pub fn aim_wait_failure(
     world: &World,

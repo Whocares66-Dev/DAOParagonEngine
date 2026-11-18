@@ -804,7 +804,7 @@ pub fn stand_radius(radius: f32, space: f32, offset: f32) -> f32 {
 }
 
 /// The places each side of the one under a creature of width `space` that its run takes on a ring whose stand radius is
-/// `den` ([`stand_radius`]): the m of the run's 1 + 2m (`0x007CB9E0`). The run is free as a whole in [`claim_in_ring`]
+/// `den` ([`stand_radius`]): the m of the run's 1 + 2m (`0x007CB9E0`). The run is free as a whole in `claim_in_ring`
 /// (`MeleeRing::RunFree` `0x007CB010`: places c+k and c-k free for k up to half the run, with the place itself).
 fn run_half(centre: Vec3, radius: f32, space: f32, den: f32) -> i32 {
     // The width `MeleeRing::Claim` passes (0x007CC317..0x007CC320): the ring's radius over the stored stand radius, times the

@@ -72,7 +72,7 @@ pub fn crust_step(
 /// RemoveAnimation (+0x18, 0x00766B4B), each read once (`GdaTables::GetAnimTransitionTo` 0x005CA6B0,
 /// [`crate::game::performing::row_transition`]); a row with no `TransitionTo` (0) opens in the pause (0x00766BCC). The clone plays
 /// the row at once (slot 0xB0 at 0x00766BF5: speed 1.0, blend -1.0 from 0x00AE2E00), which is the caller's. The tint
-/// (`RefreshTint`, [`refresh_tint`]) and a chosen or locked entry's effect, placed and ended at once ([`crust_step`]'s
+/// (`RefreshTint`, [`refresh_tint`](crate::game::party::picker_entry::refresh_tint)) and a chosen or locked entry's effect, placed and ended at once ([`crust_step`]'s
 /// `opening`), are its other work.
 ///
 /// Left: the move of the row's root tree to the front of the clone's tree list (`AnimBase::MoveTreeToPosition`, 0x00766BC7),

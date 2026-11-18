@@ -366,7 +366,7 @@ impl Alerts {
     }
 
     /// `Notifications::AddUberAbilityAlert` (0x006291C0; creature, an unused second argument, ability; no mode test): with the
-    /// ability's record present and its category not 12 (the caller's test, as in [`Alerts::ability`]), a new type 7 alert at
+    /// ability's record present and its category not 12 (the caller's test, as in `Alerts::ability`), a new type 7 alert at
     /// the end of `UberAlerts` (+0x84): `ObjectID` the creature, `IntegerArg` the ability's id, `Portrait` the creature's
     /// portrait (its +0x4C0 string, if the creature exists), `CustomText` the ability's name and `CustomIcon` its icon; the
     /// uber list notified.

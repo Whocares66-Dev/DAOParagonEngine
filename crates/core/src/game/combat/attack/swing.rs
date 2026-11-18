@@ -338,7 +338,7 @@ pub fn movement_disabled(f: &Functions<'_>, object: u32) -> bool {
 /// `CSSubActionHandler::AttackPrepare`'s turn-attack branch (0x007A6150 at 0x007A62C4, read 2026-11-06): a melee attacker whose
 /// apr_base `HasTurnAttacks` is set (`GetAppearanceHasTurnAttacks` 0x006A8AA0) and whose target's strike point (slot 0x74 from
 /// its place) lies between 45 and 135 degrees off its facing, both ends taken (|angle - 90| <= 45: the x87 compare's `<` and
-/// `==` read together, DAOLib 2920c1d), attacks with the side turn ([`attack_pending_turn`], sub-action 13) in place of the turn
+/// `==` read together, DAOLib 2920c1d), attacks with the side turn ([`attack_pending_turn`](crate::game::combat::attack::turn_toward::attack_pending_turn), sub-action 13) in place of the turn
 /// to face and the swing (39 and 1).
 pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
     let (Some(a), Some(data)) = (f.game.world.get(attacker), f.game.tables) else {
@@ -359,7 +359,7 @@ pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool
     (angle - 90.0).abs() <= 45.0
 }
 
-/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed ([`crate::math::angle::elevation`]).
+/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed ([`crate::math::angle::elevation`](crate::game::combat::attack::swing::elevation)).
 fn elevation(from: Vec3, to: Vec3) -> f32 {
     (to - from).elevation()
 }

@@ -10,7 +10,7 @@ pub const GIFT_ITEM: i32 = 82;
 /// the follower's `rules_core` reckons the approval and the module's handler moves the item (approval_h's
 /// Approval_HandleGift, sp_module_item_acq). The exe delivers it at once (`AIMaster::DeliverNow`, the CALL at 0x007182A6), so
 /// its handler has run when the message returns, then drains the events due (`AIMaster::Update(0)`, the CALL at 0x007182B8:
-/// the unbudgeted drain, [`crate::vm::events::dispatch`]), which the frame's own drain would otherwise do later.
+/// the unbudgeted drain, [`crate::vm::events::dispatch`](crate::scripting::events::dispatch)), which the frame's own drain would otherwise do later.
 pub fn gift_item(f: &mut Functions<'_>, follower: u32, item: u32) {
     let mut event = crate::scripting::events::EventData::new(GIFT_ITEM);
     event.creator = f.game.world.hero();

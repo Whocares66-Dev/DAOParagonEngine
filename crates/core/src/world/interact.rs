@@ -105,7 +105,7 @@ pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
 /// 0x006A3660, answering 1 at 0x006AD21A) glows when it has a lootable body bag (the tail jump to
 /// `CCCreature::HasLootableBodyBag` 0x006AB100, [`crate::game::items::loot::lootable_body_bag`]). A living one glows when it is the controlled
 /// creature (`IsControlled` 0x006A7D30), its cached IsHostile byte is set (+0x4E8,
-/// [`crate::interface::explore_actions::is_hostile`]), it is in the party (+0x4F8, [`crate::game::party::membership::in_party`]), the game mode
+/// [`crate::interface::explore_actions::is_hostile`](crate::gui::explore_actions::is_hostile)), it is in the party (+0x4F8, [`crate::game::party::membership::in_party`]), the game mode
 /// (`CClientExoApp::GetGameMode` 0x005D5E70) is not combat (the CMP with 1 at 0x006AD27E), or its combat word (`[[+0xC60]]`,
 /// the state `combat_state`) is not 0: in combat a creature out of the fight, not hostile and not of the party, does not.
 /// The two bytes are read a second time at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads
@@ -290,7 +290,7 @@ pub fn placeable_set_glow(level: GlowLevel) -> [f32; 3] {
 
 /// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
 /// EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
-/// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`], which makes its
+/// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`](crate::gui::explore_actions::attack_order), which makes its
 /// own creature test). Any other, for a creature user (`GetCreatureById` 0x005D58C0, `007f65b0 CMP EDI,ESI / JZ 0x007f666e`): a
 /// use-object command of the player's (`QueuePlayerCommand(0x1f, object 0, int 0 the action & 0xFFFF, front 0)`, `007f65f6 PUSH
 /// 0x0 / PUSH ESI / PUSH 0x1f / CALL 0x0073d060`, so PLAYER_COMMAND_ADDED is raised, with row 31's add behaviour clearing what the

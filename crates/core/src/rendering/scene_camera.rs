@@ -21,7 +21,7 @@ pub fn set_env_model_cut_away_override(over: bool, meshes: &mut [Option<bool>], 
 /// passes it to the render camera's slot 0x24, `ICameraInternal::SetFloat138` 0x00465690: the camera's +0x138). In a
 /// cutscene or a conversation (`GetGameMode` 0x005D5E70 answering 5 or 4) it is 0. In any other mode, while the rig holds
 /// an orbit (`CameraRig::HasOrbit` 0x006C3260), it is 1 less the rig's eased zoom (+0x24, 0 tactical to 1 close:
-/// [`Camera::scene`]), which is `orbit_zoom` here. With no orbit the camera is given nothing (`None`) and keeps the float it
+/// `Camera::scene`), which is `orbit_zoom` here. With no orbit the camera is given nothing (`None`) and keeps the float it
 /// has. `ShadowMaps::UpdateSplits` (0x00453740) reads it back and moves the sun's maps out as the view zooms out
 /// (`shadow_maps::update_splits_widened`).
 pub fn frame_update_split_blend(mode: crate::gui::GameMode, orbit_zoom: Option<f32>) -> Option<f32> {

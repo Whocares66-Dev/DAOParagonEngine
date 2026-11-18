@@ -84,9 +84,9 @@ impl LoadKind {
 }
 
 /// The loading mode's small answers, from its data: `IsFinished` (0x006C51E0) is the state's active byte (+0xAC +4) clear;
-/// `IsInterruptible` (0x006C58C0) is +0xC4, set in [`LoadPhase::NewSave`] for a new game with no start cutscene and cleared in
-/// [`LoadPhase::AreaList`]. `ShouldUpdateLod` (0x006C58E0) is the mode's byte +0x14B, kept as
-/// [`crate::interface::Interface::loading_lod`] (`GameMode::should_update_lod`).
+/// `IsInterruptible` (0x006C58C0) is +0xC4, set in `LoadPhase::NewSave` for a new game with no start cutscene and cleared in
+/// `LoadPhase::AreaList`. `ShouldUpdateLod` (0x006C58E0) is the mode's byte +0x14B, kept as
+/// `crate::interface::Interface::loading_lod` (`GameMode::should_update_lod`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoadingFlags {
     /// The load is under way (the state's byte set by `GameModeLoadingState::Begin` 0x006C50B0, which also clears its fields).

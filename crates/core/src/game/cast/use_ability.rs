@@ -1,5 +1,5 @@
 //! One CommandUseAbility carried out (DAOLib dev/ABILITIES.md, read in the exe by lib-agent-2; dev/TURN_BASED.md, "A
-//! command's timed phases"), for the hero and the placed creatures alike. Its phases: the checks ([`crate::can_use`], the
+//! command's timed phases"), for the hero and the placed creatures alike. Its phases: the checks ([`crate::can_use`](crate::game::items::can_use), the
 //! queuing step 0x00743F50); the approach, into melee reach for a Range 0 ability, else to ranges.gda's PrimaryRange; the
 //! turn; COMMAND_PENDING on the caster's script ([`crate::game::combat::ability::ability_pending`]); the conjure, ConjureAnim and loops of its
 //! loop clip ([`crate::game::combat::ability::conjure_seconds`]); ABILITY_CAST_START on ability_core ([`crate::game::combat::ability::cast_start`]: the scripts take the
@@ -285,7 +285,7 @@ impl UseAbility {
 }
 
 /// A projectile a use launched (the engine's object made by the creature's slot 61, `0x006B6F60`): what its making needs
-/// ([`crate::scripting::commands::Functions::launch_ability_projectile`]) and its launch's sound.
+/// ([`launch_ability_projectile`](crate::game::effects::projectiles::launch_ability_projectile)) and its launch's sound.
 #[derive(Clone, Debug)]
 pub struct Launched {
     pub caster: u32,

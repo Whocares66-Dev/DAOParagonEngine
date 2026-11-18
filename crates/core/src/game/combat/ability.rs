@@ -1,7 +1,7 @@
 //! The use-ability command, the scripts' side (milestone S5; DAOLib dev/ABILITIES.md, read in the
 //! exe by lib-agent-2, and dev/TURN_BASED.md, "A command's timed phases"). One
 //! `CommandUseAbility` (582, `COMMAND_TYPE_USE_ABILITY` 25) is one use: the engine checks the
-//! caster may use it ([`can_use`], the step at `0x00743F50`), walks into its range and turns, runs
+//! caster may use it ([`can_use`](crate::game::items::can_use), the step at `0x00743F50`), walks into its range and turns, runs
 //! `EVENT_TYPE_COMMAND_PENDING` at once on the caster's own script ([`ability_pending`];
 //! `rules_core` hands it to `ability_core`, which answers with `SetCommandResult`), conjures, runs
 //! `EVENT_TYPE_ABILITY_CAST_START` at once on `ability_core` ([`cast_start`]; the scripts take the
@@ -750,8 +750,8 @@ pub fn get_ability_gui_info(world: &World, data: Option<&dyn Data>, who: u32, ab
 /// `CSSubActionHandler::QueueAimFireIfSeen`'s test (0x007A4DD0): whether the caster sees what the use is aimed at, which decides that
 /// the pending step queues the Aim (animation 0xF9), the aim's wait (sub-action 6) and Fire (0xF3) steps (the caller does that
 /// only for an ability whose rules column 0xD97C90C5 has bit 0, abi_base `Flags` & 1, 0x007A8752). A target that exists:
-/// `Combat::LineOfSight(caster, target, target id, 0)` (0x007A4DF3), [`attack_sight_ray`]; none: `Combat::LineOfSightToPoint(caster,
-/// point, -1)` (0x007A4DE1), [`point_sight_ray`]. Seen where the host has no collision; not where the caster is in no area or gone.
+/// `Combat::LineOfSight(caster, target, target id, 0)` (0x007A4DF3), [`attack_sight_ray`](crate::game::combat::attack::line_of_sight::attack_sight_ray); none: `Combat::LineOfSightToPoint(caster,
+/// point, -1)` (0x007A4DE1), [`point_sight_ray`](crate::game::combat::attack::line_of_sight::point_sight_ray). Seen where the host has no collision; not where the caster is in no area or gone.
 pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point: Vec3) -> bool {
     let ray = if f.game.world.get(target).is_some() {
         crate::game::combat::attack::line_of_sight::attack_sight_ray(f, caster, target).map(|r| (r, target))

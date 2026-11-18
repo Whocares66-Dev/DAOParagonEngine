@@ -140,7 +140,7 @@ pub fn gui_movie_set_time_scale(scale: f32) -> f32 {
 }
 
 /// `GuiFSCommand::SetTimeScale` 0x0051BEE0, a movie's "<scale>": the whole argument made a wide string (0x0051BF1C) and read
-/// by `ForScript_StringToFloat` (0x0051BF2D, [`wcstod_f32`](crate::vm::strings::wcstod_f32): a number then junk is the
+/// by `ForScript_StringToFloat` (0x0051BF2D, [`wcstod_f32`](crate::scripting::strings::wcstod_f32): a number then junk is the
 /// number, no number is 0), the movie's scale set to it ([`gui_movie_set_time_scale`], 0x0051BF38). The movie's step runs
 /// its dt times the scale (`MovieRecord::Step` 0x0051ADA0, `FMUL` at 0x0051AE26).
 pub fn gui_fs_command_set_time_scale(args: &str) -> f32 {
@@ -177,7 +177,7 @@ const GET_TLK_STRING_SEPARATOR: char = '\u{20}';
 
 /// `GuiFSCommand::GetTlkString` 0x0051EAE0, a movie's "<string id> ...": the whole argument made a wide string
 /// (0x0051EB2A), cut at its first space (0x0051EB42), the text before it (`substr(0, pos)`, 0x0051EB55; the whole argument
-/// with no space, npos) read by `String::WideToLong` (0x0051EB64, [`wcstoul`](crate::vm::strings::wcstoul) base 0: blanks
+/// with no space, npos) read by `String::WideToLong` (0x0051EB64, [`wcstoul`](crate::scripting::strings::wcstoul) base 0: blanks
 /// skipped, the base from the prefix, junk after ignored, 0 for no digits). The text after the space is taken
 /// (0x0051EB8B) but never read. A `LocString` of the id (0x0051EB9D) is resolved through the talk table (`string`); its text
 /// (`GetText` 0x0051EBAE) is answered where it resolved (`EnsureResolved` 0x0051EBB9), else the empty string
@@ -641,7 +641,7 @@ pub fn levelup_target(
 /// scene shown (+0xBC, 0x006C6077) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C6092): then the leave
 /// pops nothing. Any other load's pops every screen. The same answer is `UseWorldMapAsScreen`'s own (1 at 0x006C60DA, else 0
 /// at 0x006C60DE). When it is true, the world map is the load's screen (`SetScreen(0x10)` 0x006C60B3; the host's load
-/// screen asks this function) and the book backing's ShowBlack is set (0x006C60D5, [`crate::interface::tree::Tree::book_scene`]).
+/// screen asks this function) and the book backing's ShowBlack is set (0x006C60D5, [`crate::interface::tree::Tree::book_scene`](crate::gui::tree::Tree::book_scene)).
 pub fn keeps_world_map_up(world_map_kind: bool, map_shown: bool, travel_state: u8) -> bool {
     world_map_kind && map_shown && travel_state != 0
 }

@@ -136,11 +136,11 @@ pub enum ObjectField {
     MinBBox,
     /// The greatest corner of the object's box, its +0x150 (0x0055DC46).
     MaxBBox,
-    /// The object's turn, its +0x120 (0x0055DC14): [`crate::rendering::scene_object::ObjectPlacement::orientation`].
+    /// The object's turn, its +0x120 (0x0055DC14): `crate::rendering::scene_object::ObjectPlacement::orientation`.
     Rotation,
-    /// The object's place, its +0x100 (0x0055DC21): [`crate::rendering::scene_object::ObjectPlacement::place`].
+    /// The object's place, its +0x100 (0x0055DC21): `crate::rendering::scene_object::ObjectPlacement::place`.
     Translation,
-    /// The object's uniform scale, its +0x5C (0x0055DC2E): [`crate::rendering::scene_object::ObjectPlacement::scale`].
+    /// The object's uniform scale, its +0x5C (0x0055DC2E): `crate::rendering::scene_object::ObjectPlacement::scale`.
     Scale,
 }
 

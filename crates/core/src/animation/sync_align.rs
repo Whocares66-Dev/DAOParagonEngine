@@ -492,7 +492,7 @@ pub fn after_play(world: &mut crate::world::World, owner: u32, animation: i32, f
 }
 
 /// Where `ApplyRootMotion` (0x006A3150) has the creature's controller take it this frame when its sync-align has a rate
-/// ([`World::sync_root_pose`]), the exe's goal (`[ESP+0x40]`, 0x006A3485-0x006A34BD) and orientation.
+/// ([`World::sync_root_pose`](crate::world::World::sync_root_pose)), the exe's goal (`[ESP+0x40]`, 0x006A3485-0x006A34BD) and orientation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SyncMove {
     /// The place the controller moves it to (`MoveTo`, vtable +0x11C), its z the ground cache's the host puts in (0x006A3492).

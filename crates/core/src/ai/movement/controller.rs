@@ -1,7 +1,7 @@
 //! A creature's character controller (#72): the capsule the engine walks each creature by, what it asks of each frame's
 //! move, and what the move leaves.
 //!
-//! **What DAOrigins.exe asks of it** [C]: the capsule is made by `CCCreature::CreatePhysicsController` 0x006B1ED0 through
+//! **What DAOrigins.exe asks of it** \[C\]: the capsule is made by `CCCreature::CreatePhysicsController` 0x006B1ED0 through
 //! `Physics::PhysicsScene::CreateController` 0x00821B40 (slope limit 0.5000017, skin 0.1 m, step 0.5 m, z up,
 //! constrained climbing; other creatures met while their interaction is on, walk.rs `obstacles`), and moved each frame by
 //! 0x006B6880 ([`displacement`], then the controller's move); 0x006B2220 reads its place back into the creature.

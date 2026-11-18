@@ -15,7 +15,7 @@ pub(crate) const AI_MEMBER: i32 = 3;
 /// dev/script_commands/objects.md): any level but -1 pins the one set until a -1.
 pub(crate) const AI_LOCK: &str = "ai_level_lock";
 
-/// What the band adds to the chooser's base (0x007C49B0, [C]): band 0 +2, band 2 +1, the others 0.
+/// What the band adds to the chooser's base (0x007C49B0, \[C\]): band 0 +2, band 2 +1, the others 0.
 fn band_bonus(band: Option<i32>) -> i32 {
     match band {
         Some(0) => 2,

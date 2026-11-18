@@ -21,7 +21,7 @@ pub struct SoundSettings {
     /// maxchannels at `EventSystem::init`, FMOD's bound on the sounds playing at once.
     pub virtual_channels: Option<usize>,
     /// Row 14, "Sound radius multiplier for conversations" (+0x2C): what a cutscene's sound's max distance is widened by
-    /// (`SoundEventInstance::Start` 0x005BAC80, [`cutscene_start`]).
+    /// (`SoundEventInstance::Start` 0x005BAC80, [`cutscene_start`](crate::audio::sound_manager::cutscene_start)).
     pub conversation_scale: Option<f32>,
     /// Row 17 (+0x38): the share of the way from the controlled creature to the camera the listener stands
     /// (`SoundManager::SetListenerPosition` 0x005B6390, DAOLib dev/AUDIO.md, "The sound manager's forwarders").

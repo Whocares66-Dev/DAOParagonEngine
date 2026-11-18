@@ -16,7 +16,7 @@ use crate::world::World;
 ///
 /// Left to the host, which is where Paragon keeps them: the party's selection refresh the player's character ends with
 /// (`CCParty::OnSelectionChanged` 0x00637220, 0x006A8B4D: the selected flags (+0xB70) and the controlled creature are read from
-/// [`selection`] here, never cached, and the camera's focus on a change of control is the camera's, `camera.rs`), and the
+/// [`selection`](crate::game::party::selection) here, never cached, and the camera's focus on a change of control is the camera's, `camera.rs`), and the
 /// animation the exe replays (`CCCreature::Play` of `GetNextAnimation` with blend -1.0, 0x006A8B85), which the creature's
 /// own animation state holds. A hero outside the pool is made ACTIVE where the exe's `IsInPartyPool` finds it outside
 /// (0x006A8B38); the hero has no such state here, as `RemoveFromPartyPool` (0x0063B8B0) refuses it (0x0063B90E) and

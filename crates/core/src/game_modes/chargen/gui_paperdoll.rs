@@ -258,7 +258,7 @@ impl CharData {
 
     /// `WriteCharFile` (0x007BE490), what it puts in the file: nothing unless the paper creature, its stats, its appearance
     /// and the head's recipe are all there (`has_head`); the hero's choices; the picks (attributes in the id's order); the
-    /// seven portrait floats; the preset the Preset slider stands on ([`preset_name`]).
+    /// seven portrait floats; the preset the Preset slider stands on ([`preset_name`](crate::game_modes::chargen::gui_char_gen::preset_name)).
     ///
     /// Not ported, the file itself: past the guard the exe first builds the head and queues it on the paper creature
     /// (`BuildAndApplyHeadMorph(1)` 0x00809D50 at 0x007BE518), then makes a GFF4 `CHAR` `V0.1` file (0x007BE51D) whose

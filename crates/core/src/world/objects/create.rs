@@ -269,7 +269,7 @@ impl Functions<'_> {
     }
 
     /// `CCArea::CreatePool` (0x00687410) for the script's `CreatePool` (0x006598D0, DAOLib dev/script_commands/objects.md), in
-    /// the controlled creature's area: the pool opened with its slots empty ([`World::open_pool`]; the creatures come at the
+    /// the controlled creature's area: the pool opened with its slots empty (`World::open_pool`; the creatures come at the
     /// load's step 5, [`Self::create_pool_creatures`]). Answers whether it made one.
     pub fn create_pool(&mut self, area: u32, template: &str, size: i32) -> bool {
         self.game.world.get(area).is_some() && self.game.world.create_pool(area, template, size)

@@ -70,7 +70,7 @@ pub struct ClothWindBlock {
     pub world_direction: [f32; 3],
 }
 
-/// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream ([0x00C32238],
+/// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream (\[0x00C32238\],
 /// 0x00586770), never seeded in the game; the seed is inferred.
 #[derive(Debug, Clone)]
 pub struct ClothRandom(u32);

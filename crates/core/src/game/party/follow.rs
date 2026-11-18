@@ -1,5 +1,5 @@
 //! The party following its controlled creature while exploring (#34): the engine's, not the
-//! scripts' (ai_main_h_2.nss:750-757 leaves a follower out of combat alone "as [commands] will
+//! scripts' (ai_main_h_2.nss:750-757 leaves a follower out of combat alone "as [commands](crate::game::commands) will
 //! conflict with the engine follow commands"). As lib-agent-2 read the exe (2026-10-18, the party
 //! update 0x00630F60 and the follow update 0x00760DC0, ShouldMove 0x00760980, WouldBeLocation
 //! 0x00760810; not seen in play):

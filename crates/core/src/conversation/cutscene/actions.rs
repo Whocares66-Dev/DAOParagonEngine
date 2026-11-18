@@ -138,7 +138,7 @@ const FIRST_RUN_WINDOW: f32 = 0.001;
 /// Left to the host or out: a line cut's first run hands the same text to the conversation's GUI instead
 /// (`GameModeDialog::SetNPCLine` 0x0068CED0, CALL 0x007CFAB7, mode 4), which the conversation's own view of its line
 /// already shows (`ConversationView::line`); the log at 0x007CFABC is behind `Stub::ReturnFalse`; the face's seek at
-/// 0x007CFB59 needs the player's state 5 while seeking, where the step leaves a spoken line out ([`skips_when_seeking`]);
+/// 0x007CFB59 needs the player's state 5 while seeking, where the step leaves a spoken line out ([`skips_when_seeking`](crate::conversation::cutscene::actor::skips_when_seeking));
 /// with no movie capture (`IsCapturingMovie` 0x0068CD60, CALL 0x007CF96F) the face is always handed the line's event.
 pub fn action_speak_line_update(text: u32) -> Option<u32> {
     (text != u32::MAX).then_some(text)
@@ -280,7 +280,7 @@ pub fn movie_step(started: bool, t_local: f32, dt: f32, length: f32) -> MovieSte
 /// action's started byte (+0x44) cleared (0x007CE909: `action`, its actor and action, out of the cut's `started`), so a
 /// later run in its start window starts the movie again. It never reads the started byte: it acts on a movie action
 /// that never started as on one that plays. Three callers reach it:
-/// - `ActionPlayMovie::Update` (0x007CE740) at the movie's length (0x007CE867), for that action ([`player::starts`], which
+/// - `ActionPlayMovie::Update` (0x007CE740) at the movie's length (0x007CE867), for that action ([`player::starts`](crate::conversation::cutscene::player::starts), which
 ///   has cleared the byte within its own run already);
 /// - `Actor::ResetActions` (0x007D0B20, slot +0xC of every action) as the clock seeks to a skip marker
 ///   (`CutscenePlayer::Update` 0x007E3D30 in state 3, CALLs at 0x007E4354 and 0x007E4365, before the seek's `Step`), for
@@ -305,7 +305,7 @@ pub fn action_play_movie_stop(
 /// `EC::Cutscene::Actor::ActionSound::Stop` (0x007CD2D0), a sound action's slot +0xC, as a seek's `Actor::ResetActions`
 /// (0x007D0B20) runs it on every action before the seek's step: its instance is stopped (`SoundEventInstance::Stop`, CALL
 /// 0x005B9330: the host's) and its started byte (+0x48) cleared (0x007CD2E1: `action`, its actor and action, out of the cut's
-/// `started`), so the sound's next live run ([`player::starts`], `ActionSound::Update` 0x007D3100) starts it again from its
+/// `started`), so the sound's next live run ([`player::starts`](crate::conversation::cutscene::player::starts), `ActionSound::Update` 0x007D3100) starts it again from its
 /// beginning: a run of a frame's step after the seek, the seek's own step running none of it. An action with no instance (no event path: the constructor 0x007DA670 makes none) is left as it is, and its
 /// update leaves at its own test of the instance (`TEST ECX, ECX` at 0x007D3233, `JZ` at 0x007D3235) before the byte's
 /// compare at 0x007D324A.
@@ -327,8 +327,8 @@ pub struct FaceStop {
 /// `EC::Cutscene::Actor::ActionAnimateFace::~ActionAnimateFace` (0x007D98D0), for every face action of a cut let go: its
 /// actor's face player (`GetFacialAnimationPlayer` 0x007CE3A0), whatever face it plays, a voice's or the cut's, is stopped
 /// (`StopAnimation`, slot 0x1C, CALL at 0x007D9932) with its first argument 0 and its second set where the player's skipped
-/// byte (+0x119, [`skip`]) is clear (`SETZ` at 0x007D992A), so a voice attached to a playing face is stopped unless the cut
-/// was skipped past its run time; then where the player's +0x1B4 byte (`stop_on_release`, [`player::shows_continue`]) is
+/// byte (+0x119, [`skip`](crate::conversation::cutscene::cutscene_player::CutscenePlayer::skip)) is clear (`SETZ` at 0x007D992A), so a voice attached to a playing face is stopped unless the cut
+/// was skipped past its run time; then where the player's +0x1B4 byte (`stop_on_release`, [`player::shows_continue`](crate::conversation::cutscene::player::shows_continue)) is
 /// set (0x007D9944) its fade is cancelled. A second face action of the same actor finds the face stopped already and only
 /// sets the rest flag and cancels again, which changes nothing.
 ///
@@ -348,7 +348,7 @@ pub fn action_animate_face_destructor(skipped: bool, stop_on_release: bool) -> F
 /// cut's sounds) is emptied and the instances to stop are answered. Each action holding an instance (+0x28, the JZ at
 /// 0x007D91DE) takes it off its actor's list (`VectorRemoveValue` at 0x007D91F4) and lets go of it (0x007D922E) on both
 /// branches, so the cut holds none after and a later cut's seek, release or emitter never reaches a sound of this one.
-/// Where the player's +0x1B4 byte is set (`stop`, the "(Continue.)" flag, [`player::shows_continue`]; the JNZ at
+/// Where the player's +0x1B4 byte is set (`stop`, the "(Continue.)" flag, [`player::shows_continue`](crate::conversation::cutscene::player::shows_continue); the JNZ at
 /// 0x007D9209) the instance is destroyed (`~SoundEventInstance` 0x005BA350, which stops it with the event's fade): every
 /// sound is answered. Where it is clear the instance is pinned (`PinProject(true)` 0x005BAF30: its +0xBE byte, by which
 /// `SoundManager::Update` 0x005BD880 destroys it once it has stopped) and plays out with no owner: none is answered but
@@ -425,7 +425,7 @@ pub fn action_set_gore_update(
     }
 }
 
-/// One place a stage camera looks at, for [`look_at_lift`]: its ground delta (`GetGroundDelta` 0x007DC890) and the height of the actor
+/// One place a stage camera looks at, for `look_at_lift`: its ground delta (`GetGroundDelta` 0x007DC890) and the height of the actor
 /// that jumped to it (`FindActorJumpedToPlaceAt` 0x007D0360 then `GetHeight`), none when no actor did.
 #[derive(Clone, Copy, Debug)]
 pub struct LookPlace {
@@ -472,7 +472,7 @@ pub struct PitchPlaces {
 /// from it into a double (0x007DE3C5); the horizontal's squared sum is rounded to a float before `_CIsqrt` (0x007DE3D7), and the
 /// double vertical over it rounded to a float before `_CIatan` (0x007DE3F0), which works it wide and whose answer is rounded
 /// to a float (0x007DE3FD). The places come in as world positions: the caller puts each stage place by the stage's pose
-/// with [`set_stage_place`], this function's `RotateVector` and `ADDPS` (0x007DE2E3..0x007DE329). Its fourth lane (+0xAC,
+/// with [`set_stage_place`](crate::conversation::cutscene::actor::set_stage_place), this function's `RotateVector` and `ADDPS` (0x007DE2E3..0x007DE329). Its fourth lane (+0xAC,
 /// 0x007DE2E8) is summed and never read, and the z's `FLDZ` square (0x007DE3D1) adds nothing: neither is written here.
 pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -> (Vec3, Quat) {
     let wide = f64::from;

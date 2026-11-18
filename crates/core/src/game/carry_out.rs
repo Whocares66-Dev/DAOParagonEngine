@@ -240,12 +240,12 @@ pub fn fly(
 pub const FLY_NOT_A_CREATURE: i32 = -1;
 
 /// `CSSubActionHandler::Fly` (sub-action 47, 0x007A2B60) of `creature` toward `place`, the command's location as `FlyStart`
-/// (0x00742C30) copies it into the sub-action: vector 0 the point, vector 1 the orientation ([`Location::vector`]). A creature
+/// (0x00742C30) copies it into the sub-action: vector 0 the point, vector 1 the orientation ([`Location::vector`](crate::game::commands::Location::vector)). A creature
 /// missing from the world, or an object that is not one, answers [`FLY_NOT_A_CREATURE`]. Otherwise the inputs of [`fly`]:
 ///
 /// - the distance on the ground: the creature's position less the point (`SUBPS` at 0x007A2BFF), its x and y squared and
 ///   summed, its z multiplied out as `0 * 0` (`FLDZ; FMUL` at 0x007A2C1A), the sum's square root (`_CIsqrt` at 0x007A2C28);
-/// - `to_facing`, the orientation's bearing (`ToAngle` at 0x007A2BEA, [`crate::math::angle::to_angle`]);
+/// - `to_facing`, the orientation's bearing (`ToAngle` at 0x007A2BEA, `crate::math::angle::to_angle`);
 /// - the angle, `SignedAngleBetween` (0x004D4D10, at 0x007A2C8D) of the flat direction of that bearing, (sin -a, cos -a, 0)
 ///   with a in radians by the double 0x00AF14C0 rounded to a float (0x007A2C4F to 0x007A2C89), against the creature's
 ///   orientation vector (+0x130);

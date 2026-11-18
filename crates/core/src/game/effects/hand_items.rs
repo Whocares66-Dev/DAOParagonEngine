@@ -105,7 +105,7 @@ pub(crate) fn ghost_changed(game: &mut Game<'_>, creature: u32, ghost: bool) {
 /// it, each hand item's holder slot 0x18 (`ForEachHandSlotItem` 0x006A0ED0, CALL at 0x006B1A07, with `CCItem::CallVisualSlot6`,
 /// `SEffectsHolder::RemoveAllEffects` 0x007A1710: the remove handlers run, the effects kept; the visuals stop); after it, and
 /// only for an active creature (its byte +0x2C5, tested at 0x006B1B92), slot 0x14 with 0 (`CallVisualSlot5Null`, the
-/// events off: [`apply_all_effects`]). The model's own part (its flag 2, the weapons' meshes) is the host's.
+/// events off: [`apply_all_effects`](crate::game::effects::suspend::apply_all_effects)). The model's own part (its flag 2, the weapons' meshes) is the host's.
 pub(crate) fn reapply_hand_item_effects(game: &mut Game<'_>, creature: u32) {
     let items = hand_items(game.world, creature);
     for &item in &items {

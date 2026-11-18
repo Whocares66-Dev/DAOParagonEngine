@@ -391,7 +391,7 @@ impl SliceState {
     /// the value written here is overwritten first, so this frame's grant is left as it is.
     ///
     /// Answers what it writes to +8, the whole milliseconds since the timer was last set (`SubtractTimes` 0x00A35ED0 at
-    /// 0x006FA240), which the creature's update out of the pass reads (0x006BE59A, [`crate::world_update::update_out_of_turn`]);
+    /// 0x006FA240), which the creature's update out of the pass reads (0x006BE59A, [`crate::world_update::update_out_of_turn`](crate::frame::update_out_of_turn));
     /// 0 for a timer not yet set, whose first branch writes no +8 (0x006FA211). Only the milliseconds of `SubtractTimes`'
     /// (day, ms) difference are kept (+8 takes its `outMs` alone, 0x006FA252): whole world-timer days ([`crate::world::state::timer::DAY_MS`])
     /// apart drop out, as [`crate::world::state::timer::ObjectTimer::update`] has them. The world clock here never runs back, so its
@@ -429,7 +429,7 @@ impl SliceState {
         }
     }
 
-    /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged ([`crate::game::creature_throttle::flagged`]).
+    /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged (`crate::game::creature_throttle::flagged`).
     pub fn set_flagged(&mut self, ids: impl IntoIterator<Item = u32>) {
         self.flagged = Some(ids.into_iter().collect());
     }

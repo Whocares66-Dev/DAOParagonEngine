@@ -405,7 +405,7 @@ impl WorldIds {
 
     /// The id a new object is given (`AddObjectWithId`, `AddObject` 0x004D6760): the one asked for when its pool grants it
     /// (`TakeId`), else the pool's next free one (`TakeNextId` 0x004D5DC0); an unasked one takes the first pool's next. `None`
-    /// when the pool is full (the exe's -1). An id of -1 ([`crate::vm::value::OBJECT_INVALID`]) is none asked for
+    /// when the pool is full (the exe's -1). An id of -1 ([`crate::vm::value::OBJECT_INVALID`](crate::scripting::value::OBJECT_INVALID)) is none asked for
     /// (`CMP EAX, -0x1` at 0x004D6626), as `AddObject` passes its caller's id through to `AddObjectWithId` unchanged.
     pub fn take(&mut self, asked: Option<u32>, exists: impl Fn(u32) -> bool) -> Option<u32> {
         let asked = asked.filter(|&id| id != crate::scripting::value::OBJECT_INVALID);

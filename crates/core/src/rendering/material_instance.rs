@@ -485,8 +485,8 @@ pub fn apply_declared_textures<'a>(requests: &'a [TextureRequest], infix: &str) 
 /// given a bias of its group's distance in groups from `TransparentGeometry`, `GROUP_STEP` a group, past any depth a level
 /// has: a water plane's middle can lie behind the camera (the Fade's, 1000 m square, put it after the anvil's fire and over
 /// the flames, #212). `group` is the group the program puts the material in, the one that claims it
-/// ([`daolib_sys::Materials::draw_group`]; a `keep copy` class draws it in an earlier group too) among `groups`
-/// ([`daolib_sys::Materials::draw_groups`]); 0 where it is in none or the program has no `TransparentGeometry`.
+/// (`daolib_sys::Materials::draw_group`; a `keep copy` class draws it in an earlier group too) among `groups`
+/// (`daolib_sys::Materials::draw_groups`); 0 where it is in none or the program has no `TransparentGeometry`.
 pub fn order_bias(groups: &[String], group: Option<usize>) -> f32 {
     let Some(transparent) = groups.iter().position(|g| g == "TransparentGeometry") else {
         return 0.0;
@@ -528,25 +528,25 @@ pub fn family_shader(pixel_shader: &str) -> &str {
     }
 }
 
-/// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's hair cards (Hair0.psh).
+/// `DaoCharacterParams::variant`'s x for HairAlpha.mat's hair cards (Hair0.psh).
 pub const HAIR_VARIANT: u8 = 3;
 
-/// [`DaoCharacterParams::variant`]'s x for Eye.mat's eyeball (Eye0.psh) and its lashes (Eyelash0.psh).
+/// `DaoCharacterParams::variant`'s x for Eye.mat's eyeball (Eye0.psh) and its lashes (Eyelash0.psh).
 pub const EYE_VARIANT: u8 = 6;
 
 pub const EYELASH_VARIANT: u8 = 7;
 
-/// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's LOD2 and LOD3 semantics (Hair2.vsh with Hair2.psh,
+/// `DaoCharacterParams::variant`'s x for HairAlpha.mat's LOD2 and LOD3 semantics (Hair2.vsh with Hair2.psh,
 /// Character.sta: opaque), a head's lower hair (model_lod.rs).
 pub const HAIR2_VARIANT: u8 = 8;
 
-/// [`DaoCharacterParams::variant`]'s x for Cloth.mat's Cloth1.psh with Cloth1.vsh (DAOElgaraShaders out-asm cloth1.vsh.fxo
+/// `DaoCharacterParams::variant`'s x for Cloth.mat's Cloth1.psh with Cloth1.vsh (DAOElgaraShaders out-asm cloth1.vsh.fxo
 /// and cloth1.psh.fxo, fxc /dumpbin, read 2026-10-24), on a level's banners, flags and tent cloth: Ch1 (variant 5)'s four
 /// tints with the vertex's normal in place of the normal map (as Ch2), a heraldry map (smpHeraldry, s6) under the colour.
 /// DAMshOpqe2S.sta and, for the Blend semantic, DAMshNorm2S.sta: both cull nothing.
 pub const CLOTH_VARIANT: u8 = 9;
 
-/// [`DaoCharacterParams::variant`]'s x for the `multnt` shaders (Ch1MulTnt.psh and its Ch2, Alph and Em twins; listing of
+/// `DaoCharacterParams::variant`'s x for the `multnt` shaders (Ch1MulTnt.psh and its Ch2, Alph and Em twins; listing of
 /// ch1multnt.psh from the install's shaders.erf, read against ch1notnt.psh and ch1.psh): Ch1ArmTnt's skin and tinted colours
 /// multiplied on the texture, `decal x skin x (1 + (tinted - 1) x (w.r + w.g + w.b))`, and Ch1's four-channel tinted highlight.
 pub const MULTNT_VARIANT: u8 = 10;
@@ -621,10 +621,10 @@ pub const MODEL_OPACITY_FULL: f32 = 1.0;
 pub enum ModelOpacity {
     /// A model's below 1, a tile's away from 1: mml_fOpacityMultiplier is the opacity itself (`SetMaterialOpacity`
     /// 0x004F4900 -> `SetOpacity` 0x004F43C0 writes it over the instance's own), the pass blended under mode 4
-    /// ([`FadeMode::Model`]) or mode 5 ([`FadeMode::Tile`]).
+    /// (`FadeMode::Model`) or mode 5 (`FadeMode::Tile`).
     Faded(f32),
     /// A model's at 1 or more, or NaN; a tile's within 0.001 of 1: `MaterialStateOverride::End` (0x004F3200): the pass's
-    /// own state again, the multiplier [`ENDED_MULTIPLIER`].
+    /// own state again, the multiplier `ENDED_MULTIPLIER`.
     Ended,
 }
 
@@ -716,7 +716,7 @@ pub fn apply_cutoff_to_mesh(cutoff: f32) -> CutoffToMesh {
     }
 }
 
-/// Which of the game's static shaders a [`DaoStatic`] is.
+/// Which of the game's static shaders a `DaoStatic` is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaticVariant {
     /// Static1.psh: opaque.
@@ -798,7 +798,7 @@ impl StaticVariant {
     }
 }
 
-/// Which of the game's terrain pixel shaders a [`DaoTerrain`] is, `DaoTerrainParams::model`'s x.
+/// Which of the game's terrain pixel shaders a `DaoTerrain` is, `DaoTerrainParams::model`'s x.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerrainModel {
     /// Terrain1.psh with Terrain2.vsh (detail 2 and 3).

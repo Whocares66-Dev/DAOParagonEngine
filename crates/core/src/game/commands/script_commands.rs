@@ -41,7 +41,7 @@ impl Functions<'_> {
     /// of effect). Then its orientation vector (+0x130) where one is given, stored as it is (`SetOrientation`, CALL
     /// 0x0065B4A3). A move within the area it is in, or to a location whose area is not one (OBJECT_INVALID, a creature's
     /// id), is the position and the orientation alone.
-    /// The object is `GetObjectById`'s (0x005D5BE0 at 0x0065B403, [`World::object`]): an id not found, or the module's, an
+    /// The object is `GetObjectById`'s (0x005D5BE0 at 0x0065B403, [`World::object`](crate::world::World::object)): an id not found, or the module's, an
     /// area's or the party's, changes nothing (`JZ` at 0x0065B40C).
     pub fn set_location(&mut self, object: u32, area: u32, position: Vec3, orientation: Option<Vec3>) {
         let Some(current) = self.game.world.object(object).map(|o| o.area) else {

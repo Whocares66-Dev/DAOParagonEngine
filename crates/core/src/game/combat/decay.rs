@@ -1,7 +1,7 @@
 //! Corpse decay (DAOLib dev/COMBAT.md "The body bag", lib-agent-2's reading of 0x006BC670, 0x006A3AD0,
 //! 0x0069F360 and 0x006A3A80): a dead creature that may decay counts the time since its death, fades over
 //! the last two seconds of [`Decays::total_ms`], moves its loot into its body bag 1.5 s before the end and is
-//! destroyed (a `DestroyObject` queued 1.5 s ahead) as the fade ends. The host calls [`decay_corpses`] each frame and draws the fade from
+//! destroyed (a `DestroyObject` queued 1.5 s ahead) as the fade ends. The host calls `decay_corpses` each frame and draws the fade from
 //! `CreatureData::decay.fade` (the creature's alpha, +0x190); it draws nothing here.
 //!
 //! The constants are lib-agent-2's (2026-10-20): 60000 ms in all (`SetCreaturesGlobalMaxTimeBeforeDecay`),

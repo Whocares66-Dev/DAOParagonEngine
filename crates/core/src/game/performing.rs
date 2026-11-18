@@ -741,7 +741,7 @@ pub fn is_long_path<P: Copy + Into<Vec3>>(start: Vec3, goal: Vec3, path: &[P], l
     false
 }
 
-/// The band distance's factor for a creature's size over a man's (0x006170F0: [0x00C33B10] = 1.8848, DAOLib dev/
+/// The band distance's factor for a creature's size over a man's (0x006170F0: \[0x00C33B10\] = 1.8848, DAOLib dev/
 /// PARTY.md): x1.5 under 0.7, x0.5 over 2, none for no size.
 pub fn size_factor(size: f32) -> f32 {
     if size <= 1e-6 {

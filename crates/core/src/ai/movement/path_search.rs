@@ -32,7 +32,7 @@ impl Default for Mover {
     }
 }
 
-/// What the melee-ring spot of a placeable depends on besides its patch ([`WalkGrid::melee_ring_spot`]): the user's
+/// What the melee-ring spot of a placeable depends on besides its patch ([`WalkGrid::melee_ring_spot`](crate::ai::pathfinding::grid::WalkGrid::melee_ring_spot)): the user's
 /// PersonalSpace, the placeable template's InteractRadius, and whether it is a door (`placeable_types.BaseType` 1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UseRing {
@@ -59,7 +59,7 @@ impl Mover {
     /// which is the stamp's radius 0.6 x PersonalSpace (0x00A62730), is over the grid's cell size (0x00A46980), and never
     /// cleared in a path's life; DAOLib's dev/PATHFINDING.md section 12. So a mover is wide when `0.6 * size > cell`,
     /// PersonalSpace over 0.83 on a 0.5 m grid: bears and drakes, not humans, wolves or Mabari. (The straight walk's own
-    /// `wide` is the full PersonalSpace over the cell, World +0xC8: [`WalkGrid::direct`].)
+    /// `wide` is the full PersonalSpace over the cell, World +0xC8: [`WalkGrid::direct`](crate::ai::pathfinding::grid::WalkGrid::direct).)
     pub fn is_wide(self, cell: f32) -> bool {
         RADIUS_FACTOR * self.size > cell
     }

@@ -20,7 +20,7 @@ impl World {
     }
 
     /// Adds an object under the id a save kept for it (issue #20), else the next free one (`WorldDatabase::AddObject` 0x004D6760,
-    /// `AddObjectWithId` 0x004D6610: [`area_index::WorldIds::take`]): the pool's cursor moves up to a saved id, so what is made
+    /// `AddObjectWithId` 0x004D6610: [`area_index::WorldIds::take`](crate::world::area_index::WorldIds::take)): the pool's cursor moves up to a saved id, so what is made
     /// later never takes it.
     pub fn add_as(
         &mut self,

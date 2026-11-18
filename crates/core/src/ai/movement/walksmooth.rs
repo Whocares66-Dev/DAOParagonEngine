@@ -13,7 +13,7 @@
 //! [`Smoother::step`] is the driver's choice (0x00A4E1B0) between a leg and a pass on each call. The smoother is kept with
 //! its search between RequestPath's calls (`crate::ai::pathfinding::request_path::PathSearch`), and each call first takes the
 //! walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0) into W.44 ([`Smoother::follow`]):
-//! the passes work just ahead of the walker and end once it has walked them to the end ([`Smoother::is_settled`]).
+//! the passes work just ahead of the walker and end once it has walked them to the end (`Smoother::is_settled`).
 //!
 //! P+0x8C, the far-goal byte (`MovementPath::IsGoalFarFromCameraFocus` 0x007C4B80, stored by `MovementPath::Step` 0x00A62640
 //! before each driver call: `crate::game::approach::goal_far_from_camera_focus`), is each call's `far`: set, the driver skips
@@ -141,7 +141,7 @@ impl Smoother {
     /// start, which is `new_points[0]`, and is smoothed from 0, a later one from the last index before the append.
     /// The last leg's exact goal, `goal`, is appended after its Smooth (0x00A4D888), so it is outside the leg's
     /// smoothed range: the window slide and the tail's collapse of the driver's later calls take it in
-    /// ([`Smoother::step`]). The leg's goal cell is not among `new_points` (cut 0: V[0] is never appended).
+    /// ([`Smoother::step`]). The leg's goal cell is not among `new_points` (cut 0: V\[0\] is never appended).
     pub fn leg(&mut self, grid: &WalkGrid, new_points: impl IntoIterator<Item = Vec3>, goal: Option<Vec3>) {
         let first = self.points.is_empty();
         let old_last = (self.len() - 1).max(0);

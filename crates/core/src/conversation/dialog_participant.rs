@@ -32,7 +32,7 @@ impl World {
     /// `CCCreature::Update`'s ask (0x006BE500) in the pass is [`Self::is_frozen`], the list without the two flags: the pass
     /// updates no creature inside the leave or the deletion, both made within one switch. The update a release calls there
     /// itself (`SendAmbientContinue` 0x007F26F0 at 0x007F27B3) asks this, flags included
-    /// ([`crate::world_update::update_out_of_turn`]).
+    /// ([`crate::world_update::update_out_of_turn`](crate::frame::update_out_of_turn)).
     pub fn is_participant(&self, o: u32) -> bool {
         !self.modes.dialog.leaving
             && !self.conversation_ending

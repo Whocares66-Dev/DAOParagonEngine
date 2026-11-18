@@ -2,28 +2,28 @@
 //! DAOLib dev/PATHFINDING.md and dev/COLLISION.md section 5, #233, 64955be, issue #144): the creature's body is put at the ground's
 //! z, and where its capsule would overlap a shape there, at the nearest safe place instead.
 //!
-//! - **The overlap test** (0x006B1600 over `PhysicsScene::OverlapCapsule` 0x0082EC20, mask 0x02011134) [C]: a vertical
+//! - **The overlap test** (0x006B1600 over `PhysicsScene::OverlapCapsule` 0x0082EC20, mask 0x02011134) \[C\]: a vertical
 //!   capsule from (x, y, c - h/2) to (x, y, c + h/2), c the feet's z plus the creature's +0x784, its radius the
 //!   controller's (+0x64) and h its height (+0x6C); true when any shape the mask meets overlaps it. The mask has the
 //!   creatures' controllers' bit (0x10); the mover's own is excluded by id (below). False with no controller or no area.
-//! - **The search** [C]: on an overlap, GetSafeLocation (0x0073E370, 10 m, snapped to the ground; at 0x006B18E0), for a
+//! - **The search** \[C\]: on an overlap, GetSafeLocation (0x0073E370, 10 m, snapped to the ground; at 0x006B18E0), for a
 //!   moving creature NearestFree (0x0073E7F0; at 0x006B18A9). With no overlap only the ground z is taken.
-//! - **The capsule's size** (0x006B1ED0, PATHFINDING.md:523-528) [C]: h = min(the creature's
+//! - **The capsule's size** (0x006B1ED0, PATHFINDING.md:523-528) \[C\]: h = min(the creature's
 //!   height, 1.7) (slot 0x1B0 through 0x0069EE10: apr_base Height), r = apr_base PerSpace; a member of the active party
 //!   (the "big kind" 0x006A2CE0 is IsFollower 0x00631830 == 1 on the party's +0x234 map) has the floors h >= 1.426 and
 //!   r >= 0.35 (0x00B0F280, 0x00B0F284). With s = 0.6 r: cr = max(s, 0.1) (+0x77C, 0x006B2024..0x006B207A), ch =
 //!   max(h - 2 s - 0.2, cr + 0.1) (+0x780), the centre above the feet s + ch/2 + 0.1 (+0x784, 0x006B20B7). The controller's
 //!   radius is cr and its height ch.
-//! - **The mover is excluded by id** [C] (PATHFINDING.md:361, COLLISION.md section 5 :247, :263, :291): 0x006B1600 pushes the creature's own id (0x006F1340, 0x006B16AF..0x006B16C8)
+//! - **The mover is excluded by id** \[C\] (PATHFINDING.md:361, COLLISION.md section 5 :247, :263, :291): 0x006B1600 pushes the creature's own id (0x006F1340, 0x006B16AF..0x006B16C8)
 //!   into the exclusion list given to OverlapCapsule, whose report (0x00827690, callback 0x008276B0) skips any shape whose
 //!   GetActorObjectId (0x0081C970) is in it. The mover's own controller never counts, wherever it still stands; only other
 //!   creatures' controllers (0x10), static shapes and placeables do. A short move onto free ground runs no search.
 //!
-//! - **IsLocationSafe** [C] (PATHFINDING.md :61, 266466d): the grid's IsFree and one diagonal ray from pos + (-s, -s, 0) to
+//! - **IsLocationSafe** \[C\] (PATHFINDING.md :61, 266466d): the grid's IsFree and one diagonal ray from pos + (-s, -s, 0) to
 //!   pos + (s, s, 2 s) (:409, mask 0x02011134, s = max(0.6 PerSpace, 0.1)); with creatureCheck also 0x0073D780, a 2-D segment
 //!   against creatures' discs (:415). The snap passes creatureCheck 0 (:423); the script SetPosition's 5 m search (safe
 //!   flag, 0x006554B0, :808) passes 1, so `safe_probe(object, true)` there. Their `mc` is creature+0xA40, not +0xA30.
-//! - **The search's kind** [C] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving" (0x00A630E0: not bound by
+//! - **The search's kind** \[C\] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving" (0x00A630E0: not bound by
 //!   a scene or conversation, and its movement state +0xF0 not 0, walking, running, stopping, turning in place, or its drawn
 //!   figure's movement tree not yet faded), else GetSafeLocation. `World::moving` is kept by walk.rs; `World::movement_off`
 //!   is the bind.
@@ -545,7 +545,7 @@ impl Functions<'_> {
 
     /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
     /// (`CCCreature::CreatePhysicsController` 0x006B1ED0): it builds one for a creature that is active (slot 0x6C, the JZ at
-    /// 0x006B1F13; +0x2C5 set and +0x421 clear: [`Object::is_active`]), not a corpse (`IsDead` slot 0x1D0 and a
+    /// 0x006B1F13; +0x2C5 set and +0x421 clear: [`Object::is_active`](crate::world::state::object::Object::is_active)), not a corpse (`IsDead` slot 0x1D0 and a
     /// `DecayBehaviour` other than 2, 0x006B1F29..0x006B1F3E, the same test `DEATH` destroys it by: `World::physics_released`),
     /// not playing dead (`HasSimulateDeath` 0x006B1F49), with script local int 11 clear (0x006B1F6E), in an area (slot 0xA0
     /// and the area's slot 8, 0x006B1F94 and 0x006B1FB1: [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at
@@ -569,10 +569,10 @@ impl Functions<'_> {
 
     /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
     /// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
-    /// controller's move direction, [`World::move_direction`], flat here), a zero one being the normalizer's (1, 0, 0). None for a
+    /// controller's move direction, `World::move_direction`, flat here), a zero one being the normalizer's (1, 0, 0). None for a
     /// creature that is not moving (`MovementController::IsMoving` 0x00A630E0, called at 0x006B183B): GetSafeLocation. The
-    /// controller's off byte is asked as it stands now ([`World::movement_enabled`]: a bind or a release changes it
-    /// between two updates of the walker), the rest as the walker last answered ([`World::moving`]).
+    /// controller's off byte is asked as it stands now ([`World::movement_enabled`](crate::world::World::movement_enabled): a bind or a release changes it
+    /// between two updates of the walker), the rest as the walker last answered ([`World::moving`](crate::world::World::moving)).
     fn toward(&self, object: u32) -> Option<Vec2> {
         if !self.game.world.movement_enabled(object) || !self.game.world.moving.contains(&object) {
             return None;

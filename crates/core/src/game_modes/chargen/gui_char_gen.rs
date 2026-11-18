@@ -24,9 +24,9 @@ pub enum AppearanceAndSoundSetStep {
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00736EC0).
     DeliverNow(Box<crate::scripting::events::EventData>),
     /// The screen's paperdoll writes the paper creature's portrait record to the save
-    /// (`GUIPaperdoll::SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x00736ECF, [`PortraitRecord::save_portrait_settings_to_player_char`]).
+    /// (`GUIPaperdoll::SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x00736ECF, [`PortraitRecord::save_portrait_settings_to_player_char`](crate::game_modes::chargen::gui_paperdoll::PortraitRecord::save_portrait_settings_to_player_char)).
     SavePortraitSettingsToPlayerChar,
-    /// Then commits the head (`GUIPaperdoll::CommitHeadMorph` 0x00803000 at 0x00736EDA, [`commit_head_morph`]).
+    /// Then commits the head (`GUIPaperdoll::CommitHeadMorph` 0x00803000 at 0x00736EDA, [`commit_head_morph`](crate::game_modes::chargen::gui_paperdoll::commit_head_morph)).
     CommitHeadMorph,
 }
 
@@ -250,10 +250,10 @@ pub enum SaveInfoStep {
     ShowScene(i32),
     /// The creation screen's paperdoll writes the hero's pictures (`GameModeCharGen::RefreshPaperdoll` 0x00719490 at
     /// 0x00737249: where the GUI system's screen 1 is there with its byte +0xBC set, its paperdoll's
-    /// `UpdateCharacterPortrait` 0x007B2AF0, [`crate::interface::paperdoll::update_character_portrait`]).
+    /// `UpdateCharacterPortrait` 0x007B2AF0, [`crate::interface::paperdoll::update_character_portrait`](crate::gui::paperdoll::update_character_portrait)).
     RefreshPaperdoll,
     /// The screen's paperdoll (+0x110) writes the character file to this path (`GUIPaperdoll::WriteCharFile` 0x007BE490
-    /// at 0x0073739F, [`CharData::for_writing`]); none where the hero's name cannot be a file's ([`chr_path`]), for which
+    /// at 0x0073739F, [`CharData::for_writing`](crate::game_modes::chargen::gui_paperdoll::CharData::for_writing)); none where the hero's name cannot be a file's ([`chr_path`]), for which
     /// the writer's `fopen` fails.
     WriteCharFile(Option<std::path::PathBuf>),
     /// The scene closed (the GUI system's slot +0x38 at 0x007373FD): [`SAVE_INFO_SCENE`].
@@ -281,7 +281,7 @@ pub enum SaveInfoStep {
 /// Left: the app with no save-game object (+0x14C null, the `JZ` at 0x0073723A) skips the folder's making and then
 /// reads the folder's name through the null (`ADD ESI,0x18` at 0x00737305); the client is made with its `SaveGame`
 /// and the message comes from a creation screen inside a game, so the game cannot reach it (as for
-/// [`crate::interface::paperdoll::update_character_portrait`]).
+/// [`crate::interface::paperdoll::update_character_portrait`](crate::gui::paperdoll::update_character_portrait)).
 pub fn handle_message_char_gen_save_info_message(
     world: &crate::world::World,
     chargen_mode: bool,
@@ -436,7 +436,7 @@ pub struct ImportHero {
 /// - The online telemetry ('GAME' 'PIMP' with the hero's name, `ForScript_SendOnlineTelemetry` 0x0047D4D0 at
 ///   0x0073880E, only with an `EclipseGame`, 0x007387C9) changes no game state.
 /// - In game mode 0xB the hero's model is allowed to be built (hero +0x7B4 set at 0x00738836): the script world keeps
-///   no such byte, its creatures' models may always be built (as in [`commit_head_morph`]).
+///   no such byte, its creatures' models may always be built (as in [`commit_head_morph`](crate::game_modes::chargen::gui_paperdoll::commit_head_morph)).
 ///
 /// The token's name looked up for the clear (slot +0x18 at 0x00738712) is the token manager's bookkeeping: the host keeps
 /// the token as one value.

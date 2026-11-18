@@ -5,7 +5,7 @@
 //! - Every table of one action is the same noise, restarted from the same seed: only the curve at `start + k x 0.01` (0x007D30B0,
 //!   multiplied at 0x007DAC45) tells the axes apart. n = trunc(duration / 0.01) + 1 samples at 100 Hz, the CRT's `rand()` (0x008E6A8E,
 //!   `x = x * 0x343FD + 0x269EC3`) turned to `rand() / 16383.5 - 1` (0x00A3C030), so -1 to 1.
-//! - Type 0 is white; correlated it is filtered (0x00A3C110): out[k] = (1 / 2m) x the sum over i < 2m of exp(-((m - i) / m)^2) x
+//! - Type 0 is white; correlated it is filtered (0x00A3C110): out\[k\] = (1 / 2m) x the sum over i < 2m of exp(-((m - i) / m)^2) x
 //!   noise[k + i], m = max(1, trunc(1 / (0.01 f))), over n + 2m white values. It divides by 2m, not by the weights' sum, so the
 //!   amplitude falls.
 //! - Types 1 and 2 are one routine (0x00A3C1E0): octaves 0 for a type 1, for a type 2 clamp(trunc(log2(1 / (0.01 f))) + 1, 3, 100); the

@@ -140,7 +140,7 @@ impl Platform {
 ///   mode, and an open console keeps the characters from the typed ones; WM_KEYDOWN 0x00414C19-0x00414C3D: the up
 ///   and down arrows to its slot +0x18). All of WM_CHAR's part is behind the game's +0x270 byte, which only the
 ///   command line's option at 0x00ADEB3C sets (`ProcessCommandLineOption` 0x00404B10, 0x00404F56); Paragon takes no
-///   such option and has no console object ([`crate::interface::console`] runs its commands only), so the
+///   such option and has no console object (`crate::interface::console` runs its commands only), so the
 ///   console is never open and every character other than 0 is a typed one.
 /// - The print-screen key's hot key (`RegisterHotKey` on activation, 0x00414B48, dropped on deactivation, 0x00414B5F;
 ///   WM_HOTKEY 0x312 the press of key 0xB7, 0x00415019-0x004150B6, and WM_KEYUP with VK_SNAPSHOT its release,

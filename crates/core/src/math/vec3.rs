@@ -150,7 +150,7 @@ impl Vec3 {
     }
 
     /// `Vector3::RotateAboutAxis` (0x0053DFA0): the vector turned by `angle` radians about `axis`, right-handed, by the
-    /// matrix c I + (1 - c) a a^T + s [a]x. The axis is taken as given, not normalised. The sine and cosine of the float
+    /// matrix c I + (1 - c) a a^T + s \[a\]x. The axis is taken as given, not normalised. The sine and cosine of the float
     /// angle are each rounded to a float (`FSINCOS` at 0x0053DFB7, stored at 0x0053DFBD and 0x0053DFC3), and 1 - c too
     /// (0x0053DFD9); the products and sums after stay in the x87's width, in the exe's order, and each component is rounded
     /// to a float once (0x0053E031, 0x0053E06A, 0x0053E0A9).

@@ -329,7 +329,7 @@ impl Functions<'_> {
     /// projectile: nothing is made.
     ///
     /// The function writes no target, point or source and does not launch it (+0x448 stays the constructor's 0): it is held,
-    /// not flown ([`crate::game::effects::projectiles::fly_projectiles`]), until a launch pops the queue. Left to their own ports: the
+    /// not flown (`crate::game::effects::projectiles::fly_projectiles`), until a launch pops the queue. Left to their own ports: the
     /// placeable's animation event that calls this (the host raises only a placeable's sound events) and its launch.
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
         let p = self.game.world.get(o)?;
@@ -393,7 +393,7 @@ pub fn placeable_should_show_interactive_effect(
         && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
 }
 
-/// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; [`placeable_turn`]
+/// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; `placeable_turn`
 /// does the turning each update.
 pub fn placeable_set_facing_angle(world: &mut crate::world::World, o: u32, angle: f32) {
     if let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) {

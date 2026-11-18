@@ -52,8 +52,8 @@ pub const ALL_CATEGORIES: &str = "";
 /// A category that holds nothing here holds what the last empty-name write gave, 1 before any.
 ///
 /// Left: the options' volume (+0x24, written with no compare to the category and its children, 0x005C3BC3 and 0x005C3C85),
-/// which `ApplyVolumeOptions` (0x005BC2F0) alone passes and [`voice_category_gain`] gives; the pitch (+0x28, the largest
-/// magnitude kept, 0x005C3BF0), which no duck the game plays has ([`parse_duck_order`]); and the answer, false for a
+/// which `ApplyVolumeOptions` (0x005BC2F0) alone passes and [`voice_category_gain`](crate::audio::mixer::voice_category_gain) gives; the pitch (+0x28, the largest
+/// magnitude kept, 0x005C3BF0), which no duck the game plays has ([`parse_duck_order`](crate::audio::ducking::parse_duck_order)); and the answer, false for a
 /// name the category table lacks (0x005C3B7C), which no caller reads (0x005BD571): such a name is held here and no
 /// voice reads it.
 pub fn set_category(ducks: &mut std::collections::HashMap<String, f32>, name: &str, gain: f32) {

@@ -83,7 +83,7 @@ impl ListScripts {
 /// The module's shared character stage, where creation and the party picker stand (module +0x350's name, default
 /// `char_stage` at 0x00C35E00; DAOLib dev/CHARGEN.md). The exe builds it as a `SharedCharacterStage` (0x007072E0, held
 /// at module +0x388), not as a `CSAreaList`, so entering it makes no list and runs no list scripts. That the module's
-/// +0x350 is the default in the single player campaign is [I].
+/// +0x350 is the default in the single player campaign is \[I\].
 const SHARED_STAGE: &str = "char_stage";
 
 /// Whether an area (by its tag) is the module's shared character stage.

@@ -399,8 +399,8 @@ pub fn gui_death_close(interface: &mut Interface) {
 /// `GameModeDead::Leave` (0x0076E2D0), as the mode is left: the death scene closed (the GUI system's slot +0x104 at
 /// 0x0076E309, `CloseDeathScreen` 0x00610A90, `CloseScene(0x13)`: the scene is up while the mode lasts, so its Close runs,
 /// [`gui_death_close`], and the movie's hint text goes with it), then every full-screen screen popped (slot +0x40 at
-/// 0x0076E31C, `PopAllFullScreens` 0x0060F240, [`crate::interface::tree::Tree::pop_all_full_screens`]): a load screen
-/// the death screen pushed over itself goes too. The scene is the mode's ([`crate::interface::tree::Tree::screen_open`]'s
+/// 0x0076E31C, `PopAllFullScreens` 0x0060F240, `crate::interface::tree::Tree::pop_all_full_screens`): a load screen
+/// the death screen pushed over itself goes too. The scene is the mode's ([`crate::interface::tree::Tree::screen_open`](crate::gui::tree::Tree::screen_open)'s
 /// `deathscreen`), down once the mode is another.
 ///
 /// Left: the input group `GameModeDead` taken from the game mode's slot (`InputModes::Deactivate` 0x00890DB0 at 0x0076E347),

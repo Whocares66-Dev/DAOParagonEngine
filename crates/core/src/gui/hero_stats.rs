@@ -46,7 +46,7 @@ const HEROIC_FIRST_ROW: i32 = 1;
 
 /// What follows the hero's folder in the `Portrait` attribute (0x00B21CA4, pushed at 0x007B939D) and in the `Avatar`
 /// attribute (0x00B21C90, pushed at 0x007B9459): the names of the two pictures `UpdateCharacterPortrait` (0x007B2AF0,
-/// [`crate::interface::paperdoll::update_character_portrait`]) writes in the same folder.
+/// [`crate::interface::paperdoll::update_character_portrait`](crate::gui::paperdoll::update_character_portrait)) writes in the same folder.
 const PORTRAIT_SUFFIX: &str = "_portrait.png";
 const AVATAR_SUFFIX: &str = ".jpg";
 /// What follows the folder in the file's own name (0x00AF2B74, appended at 0x007B904A).

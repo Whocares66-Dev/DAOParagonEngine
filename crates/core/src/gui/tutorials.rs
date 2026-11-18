@@ -8,15 +8,15 @@
 //!   first adds them all.
 //! - An entry goes before the first one with another codex resref, else at the end; there is no dedupe (`AddTutorial` loops over
 //!   the list, comparing each entry's codex resref to the new one's with `0x004C0E50`, the inverse of the equality test `0x004C0DE0`,
-//!   and on the first true inserts at that index, `0x006CE860`, else appends, `0x006F1340`; the compare's return convention is [I],
+//!   and on the first true inserts at that index, `0x006CE860`, else appends, `0x006F1340`; the compare's return convention is \[I\],
 //!   as `0x00414170` was not read). The order after the add (PLOTS.md, "After the add"): the list's change notice and the open of
-//!   scene 0x1E (the popup layer; the call's identity is [I]) come first, then the pause test: the plot's AllowPausing (its field
-//!   read, `0x0075F350`, is [I]) and the game mode (`0x005D5E70`) 0 or 1.
+//!   scene 0x1E (the popup layer; the call's identity is \[I\]) come first, then the pause test: the plot's AllowPausing (its field
+//!   read, `0x0075F350`, is \[I\]) and the game mode (`0x005D5E70`) 0 or 1.
 //! - `ConsumeTutorial` (0x00693630): 0 removes the head, 1 clears all; once the list is empty the game is unpaused if the control
 //!   paused it. Nothing is marked seen and no codex entry is made.
 //! - `Tutorials.Enabled`, the control's +0x74 (`SetEnabled` 0x00692E60): 1 on entering explore (0x0070E820) or combat, 0 on leaving
 //!   explore (`GameModeExplore` slot 8, `0x00711480`: nothing when the mode left for is 3; when it is 9, nothing only if a controller
-//!   call, `(*(*(*(app+0x114)+0x58)+0x24))->vtable[0x34]`, answers 3, what that means [I]; else 0), on leaving the GUI mode
+//!   call, `(*(*(*(app+0x114)+0x58)+0x24))->vtable[0x34]`, answers 3, what that means \[I\]; else 0), on leaving the GUI mode
 //!   (0x007188C0) and on the Escape menu's show (`GUIMainMenu::OnShow` 0x0072E130, `World::gui_main_menu_on_show`, in any
 //!   mode: the menu is a full-screen screen, so it is up in the GUI mode, whose enter keeps the flag). A full-screen screen is the GUI mode
 //!   (`World::ask_gui_mode` / `leave_gui_mode`, #202), and the first stacked switch under it leaves that mode (#200: the

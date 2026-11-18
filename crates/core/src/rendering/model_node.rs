@@ -94,7 +94,7 @@ impl LodUndrawn {
     }
 }
 
-/// [`lod_file`]'s rule over what the resource manager has (`ECResMan::ResMan::HasResource` 0x004C5E40, asked each
+/// `lod_file`'s rule over what the resource manager has (`ECResMan::ResMan::HasResource` 0x004C5E40, asked each
 /// `.mmh` name).
 pub fn model_file_for_level(
     undrawn: &LodUndrawn,

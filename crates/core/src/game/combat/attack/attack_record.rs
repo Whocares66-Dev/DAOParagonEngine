@@ -45,7 +45,7 @@ pub struct AttackRecord {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Swing {
     pub hands: [Hand; 2],
-    /// The impact event's string has "|Left" in it ([`swing_is_main_hand`] false, `0x0069E690` testing the string at the
+    /// The impact event's string has "|Left" in it ([`swing_is_main_hand`](crate::game::combat::attack::swing::swing_is_main_hand) false, `0x0069E690` testing the string at the
     /// event's +0x1C): its on-hit weapon is the off hand's item ([`crate::game::items::item_props::landed_blow`]).
     pub left: bool,
 }

@@ -447,7 +447,7 @@ pub fn has_top_death_effect(o: &crate::world::state::object::Object, require_fla
 /// The death effect's removal putting a creature's crust back (`EffectsManager::RemoveDeathEffectHandler` 0x007A1410, after
 /// its REMOVE_EFFECT, `Functions::raise_remove_effect`): each valid innate visual effect applied again, by its walk over the
 /// effects of duration type 5 and type 4 that are not invalid (the matchers pushed at 0x007A1460..0x007A14BC), with the
-/// apply 0x007A0E30 as the callback (PUSH at 0x007A14C1; [`apply_listed_effect`]: a visual stopped by the death's apply is
+/// apply 0x007A0E30 as the callback (PUSH at 0x007A14C1; [`apply_listed_effect`](crate::game::effects::suspend::apply_listed_effect): a visual stopped by the death's apply is
 /// made again, 0x007A00A0). The apply reads the holder's events byte (+4, [`Notify`]) as any apply does: a quiet removal's
 /// (0x007A16F0) leaves it off for the walk too.
 pub(super) fn restart_innate_visuals(game: &mut Game<'_>, holder: u32, notify: Notify) {

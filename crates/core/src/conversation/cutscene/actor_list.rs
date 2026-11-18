@@ -52,9 +52,9 @@ pub fn step_times(
 }
 
 /// Where a step's window starts (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, 0x007DA145..0x007DA154): the time less the
-/// step's seconds (`Step`'s `dt`, the clock's [`ClockStep::dt`]), rounded to a float, which each actor's `CollectStepTimes`
+/// step's seconds (`Step`'s `dt`, the clock's `ClockStep::dt`), rounded to a float, which each actor's `CollectStepTimes`
 /// (0x007D8B00) is given as the time before ([`step_times`]' `before`). A cut's first step is by none (the clock's warm-up,
-/// [`Clock::update`]), so its window is its time alone.
+/// [`Clock::update`](crate::conversation::cutscene::clock::Clock::update)), so its window is its time alone.
 pub fn step_window_start(t: f32, dt: f32) -> f32 {
     t - dt
 }
@@ -160,7 +160,7 @@ pub fn actor_dependencies(ids: &[i32], camera_targets: &[Option<i32>], links: &[
 }
 
 /// The order a cut's actors are bound in, as the player's list (+0x1CC) stands when its state 1 binds them (`CutscenePlayer::
-/// Update` 0x007E3D30, state 0 at 0x007E3DD8 and 0x007E3DDF): [`move_henchmen_to_end`], then [`move_crust_to_end`] over what
+/// Update` 0x007E3D30, state 0 at 0x007E3DD8 and 0x007E3DDF): `move_henchmen_to_end`, then `move_crust_to_end` over what
 /// that left. `tags[a]` is actor `a`'s mapping tag and `has_crust[a]` whether it has a crust parent; each answer is a list of
 /// the actors' indices.
 pub fn bind_order(tags: &[String], has_crust: &[bool]) -> Vec<usize> {

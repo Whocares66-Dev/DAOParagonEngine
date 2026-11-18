@@ -125,7 +125,7 @@ pub struct PendingTurn {
 
 /// `CSSubActionHandler::AttackPendingTurn` (0x007A3440): -3 for an owner that is not a creature; -8 where its effects' flags say it
 /// cannot swing (bit 4) or turn (bit 2); -7 for a target that is gone. Then `COMMAND_PENDING` (35) runs on the owner's script
-/// (ints 1 and 1, objects the owner and the target, as [`attack_pending`]'s) and the owner's command result (+0x3D4, what
+/// (ints 1 and 1, objects the owner and the target, as [`attack_pending`](crate::game::combat::attack::swing::attack_pending)'s) and the owner's command result (+0x3D4, what
 /// `SetCommandResult` last left, not reset here) must be 1, else -1. Then the turn: the direction to the target's strike point,
 /// its side against the owner's right (facing x up) picking the clip (right 179, left 180), and the facing the perpendicular to
 /// it that `ToAngle` reads (`atan2(-x, y)`).

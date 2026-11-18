@@ -47,7 +47,7 @@ pub struct SightRay {
 /// - The start: `start` where the caller gives one (0x0067C789, a use spot's ground, `CCPlaceable::MeleeRingSpot` 0x0074F240),
 ///   as given. Else the attacker's place; for a creature (0x0067C7B1) moved along its right by `shift`: the right is
 ///   normalize(normalize(dir) x (0, 0, 1)) (0x0067C7D7, the cross, 0x0067C827), each `Vector3::Normalized` (0x00451A30,
-///   [`crate::math::angle::normalized`]) giving (1, 0, 0) for a vector of squared length 1e-6 or less, so a target straight above
+///   [`crate::math::angle::normalized`](crate::math::Vec3::normalized)) giving (1, 0, 0) for a vector of squared length 1e-6 or less, so a target straight above
 ///   or below shifts it along +x and one at the same place along -y.
 /// - A creature target (0x0067C88C not taken): to its place raised by its own `GetHeight(1)` (0x0067C89A), the start raised by
 ///   the attacker's (0x0067C8AC), mask 0x24; the end is the target's unraised place.

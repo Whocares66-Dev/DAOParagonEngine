@@ -76,7 +76,7 @@ pub struct PartyData {
     /// The hero's names and the dog's (names.rs).
     pub names: names::PartyNames,
     /// The purses written since `CCParty::UpdateMemberGuiStats` (0x0062FD60) last looked, by the purse's owner
-    /// ([`World::pack_of`]): each is the change byte (+0x5C) of an Inventory's Money attribute, which a write sets and the
+    /// ([`World::pack_of`](crate::world::World::pack_of)): each is the change byte (+0x5C) of an Inventory's Money attribute, which a write sets and the
     /// pass clears (0x0062FEB2).
     pub money_changed: std::collections::BTreeSet<u32>,
     /// Items taken out of a member and kept to be put back (the map at +0x434, `PartyStoredItem`; saved as 16288), by item id.

@@ -5,7 +5,7 @@
 //!   other mode nothing) to `BeginScriptTargeting` (0x0070BB70). That keeps `A` (+0x54, the target-type mask the aim is
 //!   judged by in place of an ability's), `D` (+0x5C, the event number), the calling object (+0x60), `E` (+0x64, the event's
 //!   recipient) and the string (+0x68); the aim's size is `B` (0x00C35F78) and its length 0, a circle where `B` is not 0. `C` is
-//!   not used. [`ScriptTarget`] is that record and [`Interface::request_target`] the command's side of it.
+//!   not used. [`ScriptTarget`] is that record and [`Interface::request_target`](crate::gui::Interface::request_target) the command's side of it.
 //! - **`DeliverTargetEvent`** (0x0070D8D0): when the player picks, the aim ends with an event of number `D` made by the controlled
 //!   creature, object 0 the target (or none), vector 0 the point, the string (where it has one) its own script, delivered at once
 //!   (`AIMaster::DeliverNow(caller, E, 10, event)`): [`ScriptTarget::event`].

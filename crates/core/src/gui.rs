@@ -418,7 +418,7 @@ pub struct Interface {
     /// The graphics detail option (`VideoOptions.GraphicsDetailLevel`, the ClientOptions attribute at +0x4F0 that
     /// `GetGraphicsDetailLevel`, 0x00654CE0, answers; DAOLib dev/script_commands/actionsys.md), which the host sets from its
     /// options. `_EffectDOT` (effect_dot2_h.nss:154) puts a damage over time's crust (fire's 10) in its EFFECT_INTEGER_VFX
-    /// only above 0. Until the host sets it, 3, the game's highest ([I]: CClientOptions' own default is not read).
+    /// only above 0. Until the host sets it, 3, the game's highest (\[I\]: inferred, pending CClientOptions' own default).
     pub graphics_detail_level: i32,
     /// How far from the camera a creature is shown (`g_creatureShowDistance`, 0x00BFD440), which `SetGraphicsDetailLevel`
     /// (0x00458EB0, the store at 0x00459042) writes for the level it applies ([`crate::world::objects::scene::creature_show_distance`]);
@@ -467,11 +467,11 @@ pub struct Interface {
     pub movie: MovieMode,
     /// The party picker mode's finished byte (`GameModePartyPicker` +0x98): clear as the mode is entered, set when its closing step
     /// ends (`PartyPickerPhase::update`), which `IsFinished` (0x0076AAB0, slot 11) answers by; the picker is no base mode and not
-    /// interruptible, so the controller's take waits for it ([`Self::takes_request_now`]).
+    /// interruptible, so the controller's take waits for it ([`Self::takes_request_now`](crate::world::World::takes_request_now)).
     pub picker_finished: bool,
     /// Character creation's data (`GameModeCharGen`): its level-up byte (+0x84) is StartCharGen's (0x0066B377); its finished byte
-    /// (+0x86) is cleared by the mode's enter (0x00719540, [`crate::world::World::switch_game_mode`]) and set by the full screen's finish
-    /// ([`Self::finish_chargen`]); `IsFinished` (0x00719250, slot 11) and `IsInterruptible` (0x00719260, slot 12) answer by it
+    /// (+0x86) is cleared by the mode's enter (0x00719540, `crate::world::World::switch_game_mode`) and set by the full screen's finish
+    /// ([`Self::finish_chargen`](crate::world::World::finish_chargen)); `IsFinished` (0x00719250, slot 11) and `IsInterruptible` (0x00719260, slot 12) answer by it
     /// ([`mode_effects::CharGenMode::is_interruptible`]).
     pub chargen: crate::gui::mode_effects::CharGenMode,
     /// Whether the game was already paused when `GameModeGUI` was entered (the mode's +0x94, 0x00718870): its leave unpauses

@@ -156,7 +156,7 @@ fn appearance_of(world: &World, id: u32, look: Option<i32>) -> Option<i32> {
 /// - its temporary trees are taken off (`RemoveTemporaryAnimationTrees` 0x006B5D00 at 0x00745EF9), then the row, the placement
 ///   and the victim chosen ([`crate::game::combat::attack::deathblow_start::deathblow_choice`]); a refused one ends there;
 /// - the record's dwarf offset back to 1.0 where it has one (0x0074618F), victim or not;
-/// - with a victim: its death ([`Functions::deathblow_death`], 0x007461A6-0x00746234), and where its apr_base row names a sync
+/// - with a victim: its death (`Functions::deathblow_death`, 0x007461A6-0x00746234), and where its apr_base row names a sync
 ///   tree (`GetSyncTreeName` 0x006A51C0 at 0x0074625D) the attacker is lent it: sub-action 5 at the front (0x007462C7) applying it
 ///   first and temporary (int 1 = 1, flag 1, `ApplyAnimationTree(1, name, 1)`), the command's string 0 the name (0x007462DA);
 ///   then the pair bound and the cast placed ([`deathblow_bind`], 0x0074631D-0x007463D9).

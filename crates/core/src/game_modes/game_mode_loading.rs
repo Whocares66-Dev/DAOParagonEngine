@@ -314,9 +314,9 @@ impl World {
     /// `GameModeLoading::FailLoad` (0x006C5A60): a load failed with `code` (the game load's, the area list swap's and the
     /// area transition's routines call it). The box's string is chosen from the kind the mode runs (its slot +0x34,
     /// `GetLoadKind`, read at 0x006C5AA1 before the kind is cleared) and the code
-    /// ([`crate::interface::mode_effects::fail_load`]); the code is stored as the state's error (0x006C5B3D); the kind is set
+    /// ([`crate::interface::mode_effects::fail_load`](crate::gui::mode_effects::fail_load)); the code is stored as the state's error (0x006C5B3D); the kind is set
     /// to 0 through slot +0x38 (`SetLoadKind` at 0x006C5B49), which ends the load, so the controller's next update takes
-    /// what waits ([`crate::gui::World::takes_request_now`]); and GM_PREGAME (8) is filed unforced (`SetGameMode(8, 0, data)`
+    /// what waits ([`crate::gui::World::takes_request_now`](crate::world::World::takes_request_now)); and GM_PREGAME (8) is filed unforced (`SetGameMode(8, 0, data)`
     /// at 0x006C5BD5) with a `GameModePregameData` of scene -1 (0x006C5BC0) and the box, or none where no string applies
     /// (0x006C5BC3), which the pregame mode shows as it is entered ([`crate::gui::Interface::pregame_popup`]). Nothing switches in
     /// the call. Answers the failure, whose reason the exe only assigns to a local string it then destroys (0x006C5B22,
@@ -338,10 +338,10 @@ impl World {
 
     /// `GameModeLoading::UpdateAreaTransition` (0x006C7380), the routine of the area transition's kind (7): nothing where the
     /// load has failed already (the state's error, +0, nonzero: `JNZ` at 0x006C738C); a load failed with
-    /// [`FAIL_LOAD_AREA`](crate::interface::mode_effects::FAIL_LOAD_AREA) where the request names no area (its tag's length,
+    /// [`FAIL_LOAD_AREA`](crate::gui::mode_effects::FAIL_LOAD_AREA) where the request names no area (its tag's length,
     /// +0xE8, zero: `JZ` at 0x006C7395, `FailLoad` at 0x006C73B8); else `read_arrival_point` runs (`ReadArrivalPoint`
     /// 0x006C7080, CALL at 0x006C73A0), which sets the next kind itself where it finds the arrival and answers whether it did,
-    /// and where it set none the kind becomes [`LOAD_KIND_NO_ARRIVAL`](crate::interface::mode_effects::LOAD_KIND_NO_ARRIVAL)
+    /// and where it set none the kind becomes [`LOAD_KIND_NO_ARRIVAL`](crate::gui::mode_effects::LOAD_KIND_NO_ARRIVAL)
     /// through slot +0x38 (`SetLoadKind`, 0x006C73B2), which ends the load. Answers the failure where the load failed here.
     ///
     /// The host's `read_arrival_point` answers false for the area the party is in (0x006C7246,
@@ -367,7 +367,7 @@ impl World {
 
     /// `GameModeLoading::UpdateAreaListSwap` (0x006C8800), the routine of the area list swap's kind (4), step 1: the world's
     /// part once the party has left its area (`RemovePartyFromArea` 0x006C8720 and `AIMaster::Update` 0x0064AF00 at
-    /// 0x006C8AF0..0x006C8B06, [`crate::vm::events::controlled_exits_area`]): the game paused (`SetPaused(1, 0)`, the CALL at
+    /// 0x006C8AF0..0x006C8B06, [`crate::vm::events::controlled_exits_area`](crate::scripting::events::controlled_exits_area)): the game paused (`SetPaused(1, 0)`, the CALL at
     /// 0x006C8B15) for the swap's steps. The host makes the routine's steps at once: the list left written and let go (steps 3
     /// to 5), the new list read and its areas loaded (6 to 9), the arrival area switched to and its objects restored (0xA,
     /// 0xB), the party placed (0xD), then [`Self::update_area_list_swap_end`]. Step 1 also logs, sends the online telemetry
@@ -393,7 +393,7 @@ impl World {
 
     /// A load's routine has ended and the area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0) follow: the routine
     /// sets the kind 6 through the mode's slot +0x38 (`SetLoadKind`) as its last work, a game load's last phase at 0x006C8328
-    /// ([`LoadPhase::Finish`](crate::interface::mode_effects::LoadPhase)), the light loading's at 0x006C868D and the area list
+    /// (`LoadPhase::Finish`), the light loading's at 0x006C868D and the area list
     /// swap's at 0x006C8E57. The host makes the routines' work at once and then queues the steps' events, so it calls this
     /// before them. Only the loading mode sets a kind: an area shown with no load (a level from the command line) has none.
     /// Answers whether `BeginFade`'s camera work is due ([`Self::set_load_kind`]).
@@ -417,7 +417,7 @@ impl World {
     }
 
     /// Whether the current mode's frame tail runs `LodManager::Update` ([`GameMode::should_update_lod`]), the loading mode's
-    /// gate being [`Interface::loading_lod`].
+    /// gate being `Interface::loading_lod`.
     pub fn should_update_lod(&self, movie_playing: bool) -> bool {
         self.game_mode_controller
             .mode()

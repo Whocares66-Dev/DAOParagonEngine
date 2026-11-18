@@ -40,7 +40,7 @@ const REPATH_EPSILON: f32 = 1e-6;
 /// (`0x007A9130`, `0x007A9812`-`0x007A9830`). The byte (`CCCreature::UpdateByte0xCFC` `0x006A42E0`, read whole) is
 /// cleared; then, the creature's model object (0x006958D0) being non-null (else it stays clear), it is set when that object's
 /// flag word has bit 0x20, or the `CAppearance` (`+0x7B0`) has apr_base row 14 (Wisp), or the selection ring's effect has that
-/// bit ([`crate::game::creature_throttle::flagged`]). The byte also lets the creature skip the update throttle (`0x006A5200`,
+/// bit (`crate::game::creature_throttle::flagged`). The byte also lets the creature skip the update throttle (`0x006A5200`,
 /// [`crate::game::creature_throttle`]). The throttle takes the byte as the host makes it (the model drawn this frame, creature/update_gate.rs)
 /// ([`crate::ai::ai_slice::SliceState::set_flagged`]).
 ///
@@ -425,7 +425,7 @@ pub fn look_ahead_approach(
 
 /// `MovementPath::IsGoalFarFromCameraFocus` (0x007C4B80, called by `MovementPath::Step` 0x00A62640 each time the search steps, which
 /// stores it in the path's byte +0x8C): the walk's goal is farther in the plane than `FAR_FROM_FOCUS` from the camera rig's focus
-/// ([`crate::interface::mode_effects::distance_to_focus_2d`], `GameModes::DistanceToFocus2D` 0x007C4A10) while the mover's
+/// ([`crate::interface::mode_effects::distance_to_focus_2d`](crate::gui::mode_effects::distance_to_focus_2d), `GameModes::DistanceToFocus2D` 0x007C4A10) while the mover's
 /// parameter word +0xC (`MovementController` +0x2C, -1 from `MovementParameters`' constructor 0x00A62845) is above 2
 /// (0x007C4B8F). Its readers: the leg's corner commit (0x00A4D4A5: a leg commits part of its path only where the byte is clear),
 /// the driver's choice of the window and corner passes, and `IsSmoothingDone` (0x00A4C4A0: a done path with the byte set is

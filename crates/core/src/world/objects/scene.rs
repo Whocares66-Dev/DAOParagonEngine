@@ -30,7 +30,7 @@ pub struct Scene {
     listed: bool,
     /// A hidden object whose fade has ended (`UpdateFade`'s else branch: the target alpha is not below the alpha, so the
     /// alpha is set to the target, the object unregistered and taken out of the scene) and is not shown again. Usually at
-    /// alpha 0; at 1 for a creature hidden while nobody is controlled ([`fade_target`]), which then stays drawn but unlisted.
+    /// alpha 0; at 1 for a creature hidden while nobody is controlled (`fade_target`), which then stays drawn but unlisted.
     settled: bool,
     /// A creature's byte +0xAA4, its movement controller's +0x74 ("drawn"): `CCCreature::SetVisible` (0x006AA890) stores its
     /// argument there at 0x006AA8E2 on a change of the visible byte, and nothing else writes it but the controller's
@@ -276,7 +276,7 @@ pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
 }
 
 /// The band a deactivated scene-controlled object is handed: the `3` pushed to slot 0x144 at 0x00698DE9, the last band the
-/// pass gives (the last: [`band_of`]'s fall-through).
+/// pass gives (the last: [`band_of`](crate::rendering::lod_band::band_of)'s fall-through).
 pub(crate) const DEACTIVATED_BAND: i32 = 3;
 
 /// The scene-controlled objects' list (0x00C33C6C) that `CCObject::SetSceneControlled` (0x00698E50) keeps, which the LodManager's

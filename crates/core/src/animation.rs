@@ -139,7 +139,7 @@ pub fn get_deathblow_attack_animation_id(record: crate::game::combat::combat_dat
 }
 
 /// `CCCreature::GetKillerDeathAnimation` (0x006BF8A0) for a killer with this weapon-set record: 0x16C, 0x16D or 0x16E as
-/// [`deathblow_attack_row`]'s 0x150 to 0x152; 0 for any other record (the exe's EDI cleared at 0x006BF8D2).
+/// `deathblow_attack_row`'s 0x150 to 0x152; 0 for any other record (the exe's EDI cleared at 0x006BF8D2).
 pub fn get_killer_death_animation(record: crate::game::combat::combat_data::WeaponSet) -> i32 {
     match get_deathblow_attack_animation_id(record) {
         0 => 0,

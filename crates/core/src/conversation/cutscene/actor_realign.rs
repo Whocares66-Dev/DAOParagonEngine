@@ -19,7 +19,7 @@ pub fn has_realign_cont_at(tracks: &[(bool, f32, f32)], time: f32) -> bool {
 
 /// The double 1e-4 at 0x00B10B98 a time is compared with for the cut's start (`UpdateBetweenCategories` 0x007D8687, 0x007D86D0),
 /// the margin a step's own time must clear past its last other time to be added (`CutscenePlayer::CollectStepTimes` 0x007DA1B7),
-/// and an action's liveness margin either side of its interval (`Actor::Advance` 0x007DA388 and 0x007DA3C8, [`live`]).
+/// and an action's liveness margin either side of its interval (`Actor::Advance` 0x007DA388 and 0x007DA3C8, [`live`](crate::conversation::cutscene::actor::live)).
 pub const SEEK_NEAR: f64 = 1e-4;
 
 /// The angle `RealignOrientation` (0x007D0850) holds the offset to, in degrees: the float at 0x00C111DC (10.0 in the exe's image,

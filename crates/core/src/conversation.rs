@@ -8,14 +8,14 @@
 //!
 //! The flow, as the exe has it:
 //! 1. a script asks ([`asking`], `CCObject::BeginConversation` 0x006976B0): the request for mode 4 is filed, nothing runs;
-//! 2. the game mode controller takes it ([`dialogue_mode::DialogueMode::take_request`]): the start line is probed, the mode
+//! 2. the game mode controller takes it (`dialogue_mode::DialogueMode::take_request`): the start line is probed, the mode
 //!    entered and the start line played, or the conversation refused, or played as a bark;
 //! 3. the walk ([`walk::Conversation`]): each line played, shown or passed over, its replies offered when its time is up, a
 //!    reply taken and the next line played;
 //! 4. barks ([`ambient::AmbientDialogs`]): their own walk, a line at a time, while the game goes on;
 //! 5. the end ([`walk::Conversation::end`]): the end action, the participants given back.
 //!
-//! The mechanisms, a file each: [`file`] (the `.dlg` as read), [`asking`], [`tags`] (who a tag names), [`line_rules`] (a line's
+//! The mechanisms, a file each: [`file`](mod@file) (the `.dlg` as read), [`asking`], [`tags`] (who a tag names), [`line_rules`] (a line's
 //! condition, action and switches), [`walk`], [`dialogue_mode`], [`ambient`], [`participants`] (the participant list and the
 //! binding of objects into a line's cut), [`scene_objects`] (an object given back by a scene), [`voice`] (a line's voice
 //! name), [`text`] (a line's text as drawn), [`globals`] (the two values a line's scripts read), [`dialog_participant`]

@@ -40,7 +40,7 @@ pub struct CodexEntry {
     pub resref: String,
     /// Its name's string id (the TlkString at +0x84).
     pub name: u32,
-    /// Its place in the whole sorted codex, from 1 (`Index`, set by [`Codex::sort`]); 0 before a sort.
+    /// Its place in the whole sorted codex, from 1 (`Index`, set by `Codex::sort`); 0 before a sort.
     pub index: i32,
     /// `Locked`, true from the constructor until a description is set.
     pub locked: bool,

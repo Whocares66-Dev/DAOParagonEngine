@@ -15,7 +15,7 @@
 //! it again; a later call of an approach's search is timed out by the approach's countdown; the first call of a fresh
 //! search switches off the auto-cancel modes, chooses the goal (made safe), stops the walker and settles its blocked
 //! state; then RequestPath runs once. A 4 leaves the walker standing on what it had, to ask again next update; a path is
-//! set walking (a partial one made longer by [`grow_path`]); a 6 or a 5 is the walk's to answer ([`Searched::NoPath`]).
+//! set walking (a partial one made longer by [`grow_path`]); a 6 or a 5 is the walk's to answer (`Searched::NoPath`).
 //!
 //! In the exe: `CSSubActionHandler::MoveUpdate` 0x007A9130's search block (0x007A9240-0x007A93D5) with the first runs of
 //! MoveToLocation 0x007A99B0, ApproachRanged 0x007AA200 and ApproachMelee 0x007AA560; the mover, the call and the goal's
@@ -190,7 +190,7 @@ impl Walk {
 /// dev/PATHFINDING.md, "The move update's calls of RequestPath"), which runs one slice of the search kept on the controller.
 /// While it answers 4 the walker stands, its standing not counted, and asks again on the next update with the search's ends.
 /// Then: a path is walked as the call leaves it (the answers 1, 2, 3 and 7 walk, 0x007A935F), and while it is not done
-/// the later updates' calls make it longer ([`grow_path`]); a 6 or a 5 is the walk's to answer ([`Searched::NoPath`]):
+/// the later updates' calls make it longer ([`grow_path`]); a 6 or a 5 is the walk's to answer (`Searched::NoPath`):
 /// a 6 fails the command with -9 and the creature's PathBlocker (0x007A92F8), the scripts' to answer
 /// (AI_DeterminePathBlockedAction's use of the door and the command put back, DAOLib dev/PLACEABLES.md (b)), a 5 or 8 with
 /// -4. The search reads the live grid at each call, so a door opened by its USE before the call that would have barred it

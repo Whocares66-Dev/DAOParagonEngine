@@ -52,7 +52,7 @@ pub struct AoeData {
     pub stationary: bool,
     /// Its placing at its owner pending (+0x4C4, saved as 16611): 0 from the constructor and the apply; set by slot 87
     /// (0x007E6410, which also lists it among the creature's own, +0xB98) for an owner that is a creature; the update
-    /// (0x007E4AF0) then places it at the owner's area and position and clears it ([`update_areas_of_effect`]).
+    /// (0x007E4AF0) then places it at the owner's area and position and clears it (`update_areas_of_effect`).
     pub linked: bool,
     /// The rectangle's four corners in the area's axes, laid by the add to the area (+0x4C8, 0x007E60D0) and not again:
     /// the containment test reads them where they were laid, though the area of effect has been moved since
@@ -63,7 +63,7 @@ pub struct AoeData {
     /// use +0x118; the decompiler's `offset_0x114`, which DAOLib's aoe.md copies, is the same word, its member offsets
     /// being 4 short; only the older save format's `LinkedToObject` is read into it, by the load 0x007E5060). The area
     /// for one at a location, else the object. A new-format load does not give it back: the owner's effect, applied
-    /// again, attaches it where it is still -1 (0x007A0230 at 0x007A0360, [`update_areas_of_effect`]).
+    /// again, attaches it where it is still -1 (0x007A0230 at 0x007A0360, `update_areas_of_effect`).
     pub owner: u32,
     /// The id of the effect that made it (+0x49C), -1 for none.
     pub effect: i32,
@@ -724,7 +724,7 @@ impl Functions<'_> {
     /// `EffectsManager::RemoveAreaOfEffect` (0x007A0520), EFFECT_TYPE_AOE's remove handler (DAOLib
     /// dev/script_commands/aoe.md): the area of effect the effect's object 0 names (+0x78; one that is not an area of effect,
     /// slot 0xC null, is left alone, 0x007A0568) has its +0x49C set to -1 and its destroy asked (slot +0x198, 0x00696A60:
-    /// `DestroyObject(0)`, nothing where one is pending), whose event then ends it ([`update_areas_of_effect`]); then,
+    /// `DestroyObject(0)`, nothing where one is pending), whose event then ends it (`update_areas_of_effect`); then,
     /// whatever object 0 named, the effect's object 0 is -1 (`SetObject(0, -1)` at 0x007A058F, with +0x78 at 0x007A0588), so
     /// an effect kept and applied again makes a new area of effect; an effect with no object yet (its +0x78 -1: it never
     /// made one) gets its object 0 all the same, `SetObject` (0x00A5B950) growing the array to hold it (0x00A5B9CF). Its

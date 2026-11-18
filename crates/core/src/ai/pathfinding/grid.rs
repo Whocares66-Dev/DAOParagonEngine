@@ -83,7 +83,7 @@ pub struct WalkGrid {
     pub(super) heights: Arc<Vec<i16>>,
     pub(super) height_unit: f32,
     /// AreaGridClearance as written (the engine's grid +0x34): the most RequestPath's physics line climbs
-    /// ([`Scene::walk_line`]).
+    /// ([`Scene::walk_line`](crate::ai::pathfinding::placement::Scene::walk_line)).
     pub clearance: f32,
     /// The pathfinder's coarse levels, for matching the engine's searches.
     pub levels: Arc<Vec<GridLevel>>,
@@ -124,7 +124,7 @@ impl WalkGrid {
         }
     }
 
-    /// The grid with the host's clock for its searches' stopwatches ([`Mover::budget`]).
+    /// The grid with the host's clock for its searches' stopwatches ([`Mover::budget`](crate::ai::movement::path_search::Mover::budget)).
     pub fn with_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
         self
@@ -206,7 +206,7 @@ impl WalkGrid {
 
     /// Open ground in the plain sense (kind under 7: a creature's stamp, 5 and 6, is not a wall): for what is not the engine's own test, the
     /// overlay, the camera's stop and a first look for ground; a path, an end or a ring place asks
-    /// [`WalkGrid::search`], [`WalkGrid::is_free`] and the rest instead.
+    /// `WalkGrid::search`, [`WalkGrid::is_free`] and the rest instead.
     pub fn walkable(&self, row: i32, column: i32) -> bool {
         // A creature's stamp (5 and 6) is not ground the level lacks.
         self.kind(row, column) < 7

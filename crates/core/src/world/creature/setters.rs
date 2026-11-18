@@ -21,7 +21,7 @@ pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
 /// played again from its start (slot 0xB0 `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1) and its speed set to 0 (slot 0x58 at
 /// 0x0069F500); made a creature again, it is unpaused (0x0069F515) and its speed set back to 1 (0x0069F524). The clips are the
 /// host's: the change is queued for it ([`crate::world::World::statues`]). The update's statue block, which a statue skips, is the turn's
-/// [`crate::world_update::Turn::statue_block`]. Nothing for a thing that is not a creature.
+/// `crate::world_update::Turn::statue_block`. Nothing for a thing that is not a creature.
 pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
     let Some(x) = world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
         return;

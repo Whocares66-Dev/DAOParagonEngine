@@ -784,7 +784,7 @@ pub fn angles(eye: Vec3, facing: f32, p: Vec3) -> (f32, f32) {
 /// Update` 0x006CAD80, 0x006CAFBA to 0x006CB0A8: (0, 1, 0) turned by the orientation times the eye offset, [`Aim::place`]) and the
 /// unit direction to the object's eyes (`Vector3::Normalized` 0x00451A30, so a direction under 1 mm is (1, 0, 0)) is above 0. Each
 /// slot comes with its object's eyes (none for an empty slot). The place of the one chosen is what the look-at is given as its
-/// target (`SetTargetPosition` 0x006CA100); [`Aim::recompute`] makes the angles.
+/// target (`SetTargetPosition` 0x006CA100); `Aim::recompute` makes the angles.
 pub fn pick(eye: Vec3, forward: Vec3, slots: [Option<Vec3>; 4], limits: [f32; 4]) -> Option<Vec3> {
     slots.into_iter().zip(limits).find_map(|(place, limit)| {
         let p = place?;

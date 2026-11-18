@@ -175,7 +175,7 @@ pub fn play_clip_once(
 /// the exe's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClipRequest {
-    /// +0: the partner's object id (-1, [`OBJECT_INVALID`], for none).
+    /// +0: the partner's object id (-1, [`OBJECT_INVALID`](crate::scripting::value::OBJECT_INVALID), for none).
     pub partner: u32,
     /// +4: the actor is the initiator of the pair (the attacker, the holder that made the effect).
     pub initiator: bool,

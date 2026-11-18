@@ -16,7 +16,7 @@
 //!   weapon-state argument `CSCommandHandler::GetMovementMode` 0x00745250 as integer 2: [`drive_start`], whose mode [`drive`]
 //!   hands on at the first run). The host keeps no list of
 //!   sub-actions, so the command's own data stands for its sub-action's (`CommandData::floats` and `flags`).
-//! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`].
+//! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`](crate::ai::in_way::step).
 
 pub mod steering;
 

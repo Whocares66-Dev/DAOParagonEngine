@@ -6,7 +6,7 @@
 //! `SetAttackDuration` (353). The swing played, its impact sends the attacker
 //! `EVENT_TYPE_ATTACK_IMPACT` per hand, whose handler fetches the damage with
 //! `GetAttackImpactDamageEffect` (695) and applies it. The host walks, turns and plays the swing
-//! ([`attack_pending`] and [`attack_impact`] are its calls); the records are kept here.
+//! ([`attack_pending`](crate::game::combat::attack::swing::attack_pending) and [`attack_impact`](crate::game::combat::attack::swing::attack_impact) are its calls); the records are kept here.
 
 pub mod attack_record;
 pub mod combat_anim_table;

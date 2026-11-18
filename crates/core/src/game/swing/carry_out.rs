@@ -5,7 +5,7 @@
 //! and the command ends with COMMAND_SUCCESSFUL, after which the AI queues the next. A ranged weapon's attacker (Type 5 or
 //! 6, a bow or a staff) approaches into its band and shoots; a melee one walks to its place on the target's melee ring
 //! (the places' layout: DAOLib dev/TURN_BASED.md:201-247). A large creature with turn attacks strikes to the side. A
-//! shot's arrow flies as its own object once loosed ([`super::fly_arrows`]).
+//! shot's arrow flies as its own object once loosed (`super::fly_arrows`).
 //!
 //! The command is its steps on its owner's list ([`crate::game::carry_out::sub_actions`]), in order:
 //! 1. the approach (sub-action 4, `CSSubActionHandler::ApproachMelee` 0x007AA560, to the attacker's place on the
@@ -20,7 +20,7 @@
 //! and the side turn attack with byte 1 and the turn and the shot with byte 0, so a soft clear ends the attack but for
 //! its swing and its draw. A step's failure is its answer, with which the runner ends the command; the attack's end on
 //! the body (`Commands::AttackEnd` 0x00746B30) is the command's end's, at the owner's next step
-//! ([`crate::game::carry_out::step`]).
+//! (`crate::game::carry_out::step`(crate::game::carry_out::step)).
 //!
 //! What a step asks of the attacker's body (its clips, its walk, its turn, its root motion) and of the scene (the level's
 //! rays, the walk grid, the arrows shown and heard) it asks of its [`AttackHost`], which the app answers with Bevy's

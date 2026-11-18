@@ -33,7 +33,7 @@ impl KeepOut {
     }
 
     /// A line's cut sets it from the stage (`CutscenePlayer::GetStageBounds` 0x007D2CA0, written straight into +0x2D0 and +0x2E0
-    /// at 0x0068E5A5, the call at 0x0068E5B9): [`stage_bounds`]' answer; where the stage has none (it answers false), the box stands as it was.
+    /// at 0x0068E5A5, the call at 0x0068E5B9): [`stage_bounds`](crate::conversation::cutscene::actor_list::stage_bounds)' answer; where the stage has none (it answers false), the box stands as it was.
     pub fn from_stage(&mut self, bounds: Option<(Vec3, Vec3)>) {
         if let Some((min, max)) = bounds {
             self.min = Vec2::new(min.x, min.y);

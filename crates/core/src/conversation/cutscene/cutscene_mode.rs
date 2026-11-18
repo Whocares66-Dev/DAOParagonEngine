@@ -14,7 +14,7 @@
 //! 4. When the player's update answers false the mode is finished (`MarkFinished` 0x00691F40,
 //!    [`crate::world::World::mark_cutscene_finished`]) and the controller's next update leaves it
 //!    ([`crate::game_modes::enter_leave`]): the subtitle cleared, then inside the leave the player torn down
-//!    and the end script run with the mode still 5 and the world held (the host's [`FrameHost::end_cutscene`]), then the
+//!    and the end script run with the mode still 5 and the world held (the host's [`FrameHost::end_cutscene`](crate::game_modes::game_mode_controller::FrameHost::end_cutscene)), then the
 //!    clocks let go and the next mode entered.
 //!
 //! The camera pose the enter saves and the leave puts back is the camera's (the app's rig driver); the cut's view is the

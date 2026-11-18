@@ -49,7 +49,7 @@ impl World {
     /// against 0 and `TEST AH, 0x41` at 0x0064A4D2-0x0064A4DB, which a NaN fails too). None either where the update does not
     /// come that far: its paused branch returns before it (0x0064A307-0x0064A314), and a mode that does not run the world
     /// runs none of it ([`World::client_update_held`]). A frame with none flies no projectile, lands none and takes none
-    /// away, one marked for removal included: the host runs [`crate::game::effects::projectiles::fly_projectiles`] and its own
+    /// away, one marked for removal included: the host runs `crate::game::effects::projectiles::fly_projectiles` and its own
     /// projectiles' flight only with this.
     ///
     /// Left of the update, with the reason: the drain of the client master's own delayed events (0x0064A31C-0x0064A413,

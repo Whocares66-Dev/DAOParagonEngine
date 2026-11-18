@@ -22,7 +22,7 @@ pub fn covers(start: f32, stop: f32, t: f32) -> bool {
 }
 
 /// The follower pose's end `Actor::CollectStepTimes` (0x007D8B00, 0x007D8CED..0x007D8D0B) adds as a step time: its start (+0x4D8,
-/// [`PoseTimer::start`]) plus its length (+0x4D0, the transition clip's, [`PoseTimer::length`]), for an actor that has a pose
+/// `PoseTimer::start`) plus its length (+0x4D0, the transition clip's, `PoseTimer::length`), for an actor that has a pose
 /// (+0x450) and a length above 0.
 pub fn follower_pose_end(has_pose: bool, length: f32, start: f32) -> Option<f32> {
     (has_pose && 0.0 < length).then_some(start + length)
@@ -43,7 +43,7 @@ pub fn get_stage_local_position(world: Vec3, stage_position: Vec3, stage_orienta
 
 /// `Actor::SetStagePlace` (0x007D0660): the world place of a stage-local one, the stage's place plus the local place turned
 /// by the stage's orientation (`RotateVector` CALL 0x007D0683, `ADDPS` at 0x007D069D), which the caller hands on as the
-/// model's place (`SetModelPlace` 0x007CF450, [`step::set_model_place`]).
+/// model's place (`SetModelPlace` 0x007CF450, [`step::set_model_place`](crate::conversation::cutscene::step::set_model_place)).
 pub fn set_stage_place(local: Vec3, stage_position: Vec3, stage_orientation: Quat) -> Vec3 {
     stage_position + stage_orientation.rotate(local)
 }
@@ -54,7 +54,7 @@ pub fn get_stage_local_orientation(world: Quat, stage_orientation: Quat) -> Quat
 }
 
 /// `Actor::DispatchMappedCreatureAnimationSounds` (0x007CE560): a mapped creature's clip events are dispatched, sounds only,
-/// while the player's flag +0x11B is set ([`load_fires_clip_events`]).
+/// while the player's flag +0x11B is set ([`load_fires_clip_events`](crate::conversation::cutscene::actor_list::load_fires_clip_events)).
 pub fn dispatch_mapped_sounds(mapped: bool, player_flag: bool) -> bool {
     mapped && player_flag
 }

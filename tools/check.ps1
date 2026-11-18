@@ -36,6 +36,11 @@ try {
         Write-Host 'lint: flags above are warnings (-Lint makes them fail)' -ForegroundColor Yellow
     }
     Invoke-Step 'clippy' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')
+    # Core's docs, with a link that names nothing an error: a rule moved or renamed leaves its old name in the docs that
+    # point at it, which no compile sees (about 15 s warm).
+    $env:RUSTDOCFLAGS = '-D rustdoc::broken_intra_doc_links'
+    try { Invoke-Step 'core doc links' @('doc', '-p', 'paragon-core', '--no-deps', '--document-private-items') }
+    finally { Remove-Item Env:RUSTDOCFLAGS -ErrorAction SilentlyContinue }
     Invoke-Step 'tests' @('test', '--workspace')
     # clippy only checks and the tests build their own binaries: build the app too, so what is run
     # after a check is what was checked.

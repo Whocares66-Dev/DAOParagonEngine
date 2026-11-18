@@ -71,7 +71,7 @@ impl Functions<'_> {
     /// FireProjectile alone, the target object for FireHomingProjectile alone (else (0, 0, 0) and none); the crust
     /// effect; the wide-angle flag for FireProjectile alone (else 0); the event's target. A type of 0 makes no
     /// projectile and pushes no object; else the projectile is made in the area, flying, and its id pushed
-    /// ([`Self::fire_projectile`]). The target object is not checked.
+    /// ([`Self::fire_projectile`](crate::game::effects::projectiles::fire_projectile)). The target object is not checked.
     pub(crate) fn fire_projectile_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let kind = m.pop_int()?;
         let source = m.pop_vector()?;

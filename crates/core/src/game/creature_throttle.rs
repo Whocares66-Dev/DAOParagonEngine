@@ -4,7 +4,7 @@
 //! 0x006A5200", read 2026-11-06 by lib-agent-3).
 //!
 //! The rule, as the exe has it (the creature's `+0xD00` is [`UpdateThrottle`]'s accumulator, the dt a pointer in and out):
-//! 1. the byte +0xCFC is made again ([`flagged`]'s inputs, `UpdateByte0xCFC` 0x006A42E0);
+//! 1. the byte +0xCFC is made again (`flagged`'s inputs, `UpdateByte0xCFC` 0x006A42E0);
 //! 2. an accumulator below zero (the wake-up value, [`UpdateThrottle::wake`]) is replaced by this frame's dt, and the update runs
 //!    with it; otherwise dt is added to it;
 //! 3. a creature with +0xCFC set, or in the party, or with the global byte 0x00C021C0 clear, runs;

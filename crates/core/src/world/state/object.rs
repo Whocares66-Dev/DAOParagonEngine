@@ -145,7 +145,7 @@ pub struct Object {
     /// Its row of apr_base (a creature's appearance), 0 for none.
     pub appearance: i32,
     /// Its LOD class (`CCObject` +0x240, which `LodManager::UpdateObjectBand` 0x00618A90 files its distances under): 2 as
-    /// constructed (0x00699AB2, [`LOD_CLASS_CONSTRUCTED`]), 0 once in the party or the non-party followers (`CCParty::Add`
+    /// constructed (0x00699AB2, [`LOD_CLASS_CONSTRUCTED`](crate::rendering::model_lod_level::LOD_CLASS_CONSTRUCTED)), 0 once in the party or the non-party followers (`CCParty::Add`
     /// 0x00637760, `AddNonPartyFollower` 0x00634352), 1 once removed from either (`CCParty::Remove` 0x0063791A,
     /// `RemoveNonPartyFollower` 0x00631E80) or given an appearance (`CCCreature::SetAppearance` 0x006C1551).
     pub lod_class: i32,
@@ -203,7 +203,7 @@ pub struct Object {
     /// The event its script is handling now (`CCObject +0x2A8`, `currentScriptEvent`, which `GetCurrentEvent` 0x00658210 reads
     /// for the object running the script; an area's is +0x3C4, the module's +0x390): `DeliverEventScript` (0x006985F0) sets it
     /// before the script runs (0x00698669) and puts back what it was after (0x00698828), so a script run on another object
-    /// reads that object's own, none outside a delivery. Set by [`crate::vm::events::run_event`].
+    /// reads that object's own, none outside a delivery. Set by [`crate::vm::events::run_event`](crate::scripting::events::run_event).
     pub current_event: Option<crate::scripting::events::EventData>,
     /// The effects on it (their ids the game's, effects.rs).
     pub effects: crate::game::effects::EffectList,
@@ -215,7 +215,7 @@ pub struct Object {
     /// Its text fields by name: its name as `SetName` gave it, a placeable's key tag and popup
     /// text (objects.rs), the template's where the host gives them.
     pub strings: HashMap<&'static str, String>,
-    /// The destroy-pending flag (+0x2BD), set by `DestroyObject` (0x00696A60) with its event 0xB in the queue ([`destroy`]).
+    /// The destroy-pending flag (+0x2BD), set by `DestroyObject` (0x00696A60) with its event 0xB in the queue ([`destroy`](crate::world::destroy)).
     pub destroy_pending: bool,
     /// Its threat table, cooldowns, perception list, tactics and heartbeat (combat.rs, party.rs).
     pub creature: crate::game::combat::CreatureData,
@@ -469,7 +469,7 @@ impl Object {
 }
 
 /// An object's activity set while the game runs: the byte's write of `CCObject::SetActive` (0x00698CD0; `CMP` at 0x00698CFC,
-/// `MOV` at 0x00698D02), and a change handed to the host's pictures ([`Pictures::activity`]). Whether it changed. The whole
+/// `MOV` at 0x00698D02), and a change handed to the host's pictures (`Pictures::activity`). Whether it changed. The whole
 /// function is [`World::set_active`].
 pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     let Some(o) = world.objects.get_mut(&id) else {

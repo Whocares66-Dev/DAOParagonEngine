@@ -289,7 +289,7 @@ impl World {
     ///   ring is the host's, from the object's activity ([`crate::world::creature::selection_ring::set_active`]).
     /// - The capsule `CreatePhysicsController` (0x006B1ED0) builds (+0x770, +0x77C to +0x784, the PhysX calls) and
     ///   `DestroyPhysicsController` (0x0069EDC0 at 0x006B5ED7) frees: whether a creature has one is computed from its state
-    ///   ([`crate::vm::functions::Functions::has_controller`]), an inactive creature having none.
+    ///   ([`crate::vm::functions::Functions::has_controller`](crate::scripting::commands::Functions::has_controller)), an inactive creature having none.
     /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
     ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
     ///   objects' activity when they are read (gui/panels/map.rs).
@@ -300,7 +300,7 @@ impl World {
     ///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
     ///
     /// [`HolderEffects::RemoveSync`]: crate::world::state::effects_holder::HolderEffects::RemoveSync
-    /// [`Functions::set_active`]: crate::vm::functions::Functions::set_active
+    /// [`Functions::set_active`]: crate::scripting::commands::Functions::set_active
     pub fn set_active(&mut self, o: u32, active: bool) {
         self.set_active_with(None, o, active);
     }

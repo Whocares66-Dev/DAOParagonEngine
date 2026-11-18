@@ -282,7 +282,7 @@ impl CharGenEnd {
 pub enum CharGenEndStep {
     /// The loading mode asked for, forced, with an area transition's loading data (`SetGameMode(9, 1, data)` at 0x007FCB35,
     /// the data `GameModeLoadingData_transition(7, ...)` 0x006C5640 at 0x007FCB1D): [`GameMode::Loading`](crate::gui::GameMode)
-    /// and [`LoadKind::AreaTransition`](crate::interface::mode_effects::LoadKind).
+    /// and [`LoadKind::AreaTransition`](crate::gui::mode_effects::LoadKind).
     SetGameModeLoading,
     /// The online telemetry ([`CHAR_GEN_END_TELEMETRY_GROUP`], [`CHAR_GEN_END_TELEMETRY_KIND`],
     /// [`CHAR_GEN_END_TELEMETRY_VALUE`]; `ForScript_SendOnlineTelemetry` 0x0047D4D0 at 0x007FCB8E).
@@ -295,7 +295,7 @@ pub enum CharGenEndStep {
     UpdateCharacterPortrait,
     /// Then the hero's stats written (`WriteHeroStatsXml` 0x007B8ED0 at 0x007FCD0D).
     WriteHeroStatsXml,
-    /// The events due drained, unbudgeted (`AIMaster::Update(0)` 0x0064AF00 at 0x007FCD26, [`crate::vm::events::dispatch`]).
+    /// The events due drained, unbudgeted (`AIMaster::Update(0)` 0x0064AF00 at 0x007FCD26, [`crate::vm::events::dispatch`](crate::scripting::events::dispatch)).
     AiMasterUpdate,
     /// The `CharGenCreature` token cleared (`TokenManager::ClearObject` 0x005C6710 at 0x007FCD5B).
     ClearCharGenCreature,

@@ -118,7 +118,7 @@ pub struct CreatureData {
     /// are centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md).
     pub crust_nodes: Vec<(i32, Vec3)>,
     /// A placeable's use points (+0x698): where its model's use-point nodes stood, in the game's space, when the model was
-    /// made (`CCPlaceable::CollectNodePoints` 0x00751EA0, [`crate::world::objects::placeables::collect_node_points`]),
+    /// made (`CCPlaceable::CollectNodePoints` 0x00751EA0, [`crate::world::objects::placeables::collect_node_points`](crate::scripting::commands::Functions::collect_node_points)),
     /// in the model's order. Nothing moves them after: a placeable moved since keeps the points of where it was made.
     pub use_points: Vec<Vec3>,
     /// Its melee rings (`CCCreature+0xB44`): the places round it its melee attackers stand on, made at its model's build
@@ -183,7 +183,7 @@ pub struct CreatureData {
     /// `original_appearance`, which `bSetAsOriginal` moves.
     pub first_appearance: Option<i32>,
     /// Its heartbeat's interval in seconds, while it beats (`InitHeartbeat`, +0xC98); the update raises
-    /// EVENT_TYPE_HEARTBEAT2 ([`crate::game::creature_update::raise_update_events`]).
+    /// EVENT_TYPE_HEARTBEAT2 (`crate::game::creature_update::raise_update_events`).
     pub heartbeat: Option<f32>,
     /// The update's own timers: the heartbeat's and the roam check's.
     pub timers: crate::game::creature_update::UpdateTimers,
@@ -369,7 +369,7 @@ impl Functions<'_> {
     /// each attribute's slot +0x54 at 0x0062CAFE-0x0062CB54, in that order. And the combat-training test
     /// (0x0071BFA9-0x0071C057): when AbilityType (hash 0xE1A8F4EA) is 1 and the GUIType's guitypes row (table 111) has
     /// CombatTraining, the record's +0x1F8 must be at most the rank (skill 100103 gives 4, 100102 3, 100101 2, 100100 1, else
-    /// 0). +0x1F8 is the PrereqAbility tree's depth [C] (DAOLib dev/CHARGEN.md "The trees": 0x0062DB40 writes it at
+    /// 0). +0x1F8 is the PrereqAbility tree's depth \[C\] (DAOLib dev/CHARGEN.md "The trees": 0x0062DB40 writes it at
     /// 0x0062DC4D..54; the depth adds 1 unless the row's GUIType (+0x1B8) is 12, 0x0062DC64, recursing into the children at
     /// 0x0062DCAC; 0x0062E050 starts each AbilityType tree at depth 1, so a root is 1 and the next 2). Whether it has the
     /// ability already is
@@ -410,7 +410,7 @@ impl Functions<'_> {
     }
 
     /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
-    /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`]
+    /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`](crate::game::abilities::gate::use_conditions)
     /// passed.
     pub(crate) fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
         self.read_property_tables();
@@ -567,7 +567,7 @@ const GUI_TYPE_HIDDEN: i32 = 12;
 /// record's depth is its PrereqAbility's plus one unless that parent is a GUIType 12 row.
 ///
 /// A record the walk never reaches keeps the 0 `Ability::Ability` (0x0075AD40) gives +0x1F8 (`XOR EBX, EBX` at 0x0075AD76,
-/// stored at 0x0075AF9B): one not in a tree ([`crate::interface::chains::build`]), or whose line of prerequisites leaves
+/// stored at 0x0075AF9B): one not in a tree ([`crate::interface::chains::build`](crate::gui::chains::build)), or whose line of prerequisites leaves
 /// its type's tree (a PrereqAbility not in it, or of another AbilityType) or comes back on itself before reaching a
 /// PrereqAbility of 0.
 fn ability_depth(d: &dyn crate::world::game::Data, ability: i32) -> i32 {

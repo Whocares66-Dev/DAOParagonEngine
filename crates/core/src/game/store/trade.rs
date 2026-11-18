@@ -4,14 +4,14 @@
 //! 1. a count of one, or an item that stacks, is one lot ([`buy_lot`]); a count of several items that do not stack (shown as
 //!    one entry) is one lot of one for each item of the item's stacking group in the stock, until the count is met or one
 //!    is refused, an item in endless supply giving the whole rest;
-//! 2. a lot is priced for the count asked ([`Store::charges`]) and refused if the buyer's purse is below the price;
+//! 2. a lot is priced for the count asked ([`Store::charges`](crate::game::store::Store::charges)) and refused if the buyer's purse is below the price;
 //! 3. the count is taken off the stock ([`take`]: the whole item, or a part split off; an endless item always gives a part
 //!    and stays), the part marked bought (or unmarked where it had been sold in this visit) and no longer endless;
 //! 4. it is moved into the buyer's inventory (the party's for a member), merging onto a like stack, its owners told at once
 //!    and no "items received" notice made; placed, the money changes hands; not placed, it goes back to the stock (an
 //!    endless item's part is destroyed) and nothing else changes.
 //!
-//! A sale is the mirror: the store must take the item at the price ([`Store::will_buy`]) where a purchase asks the purse; the
+//! A sale is the mirror: the store must take the item at the price ([`Store::will_buy`](crate::game::store::Store::will_buy)) where a purchase asks the purse; the
 //! part is marked sold (or unmarked where it had been bought in this visit) before it is placed, so that it merges only
 //! with what it is alike; the walk for items that do not stack is over the item's own list; an item the stock cannot place
 //! goes back to the seller.

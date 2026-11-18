@@ -158,7 +158,7 @@ impl Tree {
     }
 
     /// `GuiFSCommand::SetValue` 0x0051BD40: the path up to the first space, the rest the value (with no space both the
-    /// whole argument; [`super::gui::gui_fs_command_set_value`]), set on the attribute (nothing for a path the tree lacks);
+    /// whole argument; [`super::gui::gui_fs_command_set_value`](crate::gui::system::gui_fs_command_set_value)), set on the attribute (nothing for a path the tree lacks);
     /// nothing is answered. What a player's or party's attribute needs of the world is the message returned.
     pub fn set_value(&mut self, args: &str) -> Option<String> {
         let (path, value) = super::system::gui_fs_command_set_value(args);
@@ -166,7 +166,7 @@ impl Tree {
     }
 
     /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0: the UTF-8 argument, to its first NUL, cut as `SetValue` cuts it and the
-    /// value decoded to 16-bit units ([`super::gui::gui_fs_command_set_value_unicode`]), set on the attribute as
+    /// value decoded to 16-bit units ([`super::gui::gui_fs_command_set_value_unicode`](crate::gui::system::gui_fs_command_set_value_unicode)), set on the attribute as
     /// [`Self::set_value`] sets it (slot +0x28, 0x0051F872; nothing for a path the tree lacks); nothing is answered.
     pub fn set_value_unicode(&mut self, args: &str) -> Option<String> {
         let (path, value) = super::system::gui_fs_command_set_value_unicode(args);

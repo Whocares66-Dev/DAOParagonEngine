@@ -62,7 +62,7 @@ pub struct DeathblowChoice {
 ///     `Neck_Model` in the target's apr_base row; the option's byte 0x00838210 is not identified, the game's default is on),
 ///     `PiercingType`, `Position`,
 ///     `Appearance` (0 for a combat-humanoid target; else apr_base `ValidDeathBlows`: below 0 no row, 0 or 1 itself, 2 is 1 with
-///     Position `max(FindDeathblowSyncPlacement, 1)`, [`deathblow_position`]) and `WeaponWield` (the attacker's weapon style, 0
+///     Position `max(FindDeathblowSyncPlacement, 1)`, [`deathblow_position`](crate::game::combat::attack::deathblow_sync_position::deathblow_position)) and `WeaponWield` (the attacker's weapon style, 0
 ///     at a Position).
 /// - `target_look` is the host's apr_base row for a target the world has none for; `standin` the host's (piercing, style) for a
 ///   creature whose weapons the script world does not hold.

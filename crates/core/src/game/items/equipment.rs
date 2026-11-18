@@ -566,7 +566,7 @@ impl Functions<'_> {
     /// rebuild (`SetAppearance`, 0x006C1ABF) and the wielded weapons (0x006C1AC7); the passives for the weapon condition
     /// (0x006C1AD5); then the event where the creature has type 12 enabled (0x006C1ADE) and the item is not made ammunition
     /// (+0x5D0, 0x006C1AF2), with the slot its only int (0x006C1B59). What comes before, the wearer cleared (0x006C1A28: the
-    /// item is out of its slot, [`Self::wearer`]) and the effects and stats off, is the removal's ([`Self::remove_stats`]).
+    /// item is out of its slot, [`Self::wearer`](crate::game::items::item_props::wearer)) and the effects and stats off, is the removal's ([`Self::remove_stats`]).
     /// Left as for EQUIP: the attribute's slot +0x24 (0x006C1A37), `SetAppearance`'s weapon-slot byte (0x006C1A9A to
     /// 0x006C1AB9), the party's byte +0x4AA for the hero (0x006C1BD2) and the event's allocation (0x006C1B01).
     ///

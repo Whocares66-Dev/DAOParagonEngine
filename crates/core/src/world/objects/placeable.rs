@@ -56,7 +56,7 @@ pub struct Placeable {
 }
 
 /// What a state change asks of the placeable's model (`ForScript_SetPlaceableState` 0x0074F9D0, the play calls at 0x0074FA3E
-/// and 0x0074FA9E): the transition [from][to] then the idle [to][to], or the idle alone at once.
+/// and 0x0074FA9E): the transition \[from\]\[to\] then the idle \[to\]\[to\], or the idle alone at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
     /// A script's change: the transition from the state left, then the new state's idle (`SetNextAnimation`).
@@ -292,7 +292,7 @@ impl Functions<'_> {
     /// `CCPlaceable::ForScript_SetPlaceableState(state, atOnce)` (0x0074F9D0): the whole of a state change, every effect made
     /// before it returns, in this order:
     /// 1. Nothing for a placeable with no state table, or for the state it is in unless at once.
-    /// 2. The model asked to play: not at once, the transition [old][new] then the idle (the transition byte set when the
+    /// 2. The model asked to play: not at once, the transition \[old\]\[new\] then the idle (the transition byte set when the
     ///    transition does not loop, cleared when it does); at once, the idle alone, and a dead placeable of a type removed
     ///    when dead destroyed at once.
     /// 3. A placeable naming a room (either RoomID not -1) in an area sets the area's rooms to be worked out again

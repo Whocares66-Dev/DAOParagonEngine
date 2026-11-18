@@ -224,7 +224,7 @@ pub fn heading_blend(step: f32) -> f32 {
 }
 
 /// How near a waypoint that is not the last the follower looks past it, at the next one (`AdvanceAlongPath` 0x00A63F40 tests
-/// the distance against [0x00AE7104], 0.5).
+/// the distance against \[0x00AE7104\], 0.5).
 pub const LOOK_PAST: f32 = 0.5;
 
 /// How far under the run speed a speed still counts as a run: the double 1e-6 at 0x00AE09B0, which `IsRunSpeed` subtracts
@@ -326,7 +326,7 @@ impl AppearanceMovement {
 ///   controller's own field, reset where a figure is built again.
 /// - The movement tree's own weight sent to 0 at 4 a second (slot +0x88 of the model's animation at +0x10, with the current
 ///   tree's name +0x178; `ActivateTree` 0x00A69CC0 is the same slot with weight 1): Paragon keeps no weight of the tree
-///   itself, only its leaves' ([`movement_controller::MovementController::weights`]).
+///   itself, only its leaves' (`movement_controller::MovementController::weights`).
 /// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four characters again:
 ///   here a column not found is an empty name, the first load's.
 pub fn load_appearance(
@@ -1122,7 +1122,7 @@ pub const MANUAL_PLACEMENT: &str = "manual_placement";
 
 impl crate::world::World {
     /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and the creature
-    /// snapped to the ground (`SnapToGround(0)`), which the host's pass asks of the walk grid ([`World::placement_snaps`],
+    /// snapped to the ground (`SnapToGround(0)`), which the host's pass asks of the walk grid (`World::placement_snaps`,
     /// `Functions::snap_ended_placements`).
     pub fn end_manual_placement(&mut self, creature: u32) {
         let Some(o) = self.get_mut(creature) else { return };

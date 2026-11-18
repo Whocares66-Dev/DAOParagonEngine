@@ -209,7 +209,7 @@ impl Functions<'_> {
 
     /// `AddItemProperty` (`ScriptCommand::ADDITEMPROPERTY` 0x00665290): false where nothing was added. The command adds through
     /// `CCItem::AddProperty` (0x00756800; a duplicate id is dropped) and only when the item has a wearer (the creature at
-    /// +0x4A8, [`Self::wearer`]) goes through `CCCreature::ForScript_AddItemProperty` (0x006AC9A0, whose one caller it is),
+    /// +0x4A8, [`Self::wearer`](crate::game::items::item_props::wearer)) goes through `CCCreature::ForScript_AddItemProperty` (0x006AC9A0, whose one caller it is),
     /// which adds and then applies the new last property to that creature (`CCItem::ApplyProperty`, creator the item). An
     /// item with no wearer only has the property stored, to be applied when it is put on (0x00759A40).
     pub(crate) fn add_item_property(&mut self, item: u32, id: i32, power: i32) -> bool {
@@ -283,7 +283,7 @@ impl Functions<'_> {
     /// IPType-2 properties and posted by `CCItem::QueueOnHitEvents` 0x00758180 (`AddEventDeltaTime(0, 0, item, item, 10,
     /// ev)`, 0x00758210): addressed to the ITEM, receiver and sender, queued now through AddEventNow and so held with
     /// the world. `creator` is the attacker's id for a weapon (0x006A61D4; the id
-    /// held at ebp is [I]) and the STRUCK creature's own for an armour proc (0x006A620C, its slot-4 chest item); the
+    /// held at ebp is \[I\]) and the STRUCK creature's own for an armour proc (0x006A620C, its slot-4 chest item); the
     /// target field is `[record+4]`, the struck creature; object 0 the creator, object 1 the item, int 0 the id, int 1
     /// the power (the two `SetInteger`s, 0x007580DA and 0x00758118: no int 2). The script that runs is engineevents.gda's row 65, `rules_core`
     /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).

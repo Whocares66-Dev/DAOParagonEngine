@@ -64,7 +64,7 @@ pub(crate) const DEATHBLOW_BLOOD_EFFECT: i32 = 0x3F7;
 /// duration type 1 and duration 0 (0x006A63B5, 0x006A63BC), its int 0 the row (`SetInteger(0, row)`) and the creature its
 /// creator, added to its effects holder (`SEffectsHolder::AddEffect`). The row is [`DEATHBLOW_BLOOD_EFFECT`] unless the
 /// event's string (an event given, 0x006A633B) parses (`ForScript_StringToInt`, `wcstol` base 0) to a non-zero one
-/// (0x006A635D). The effect is instant, so it goes to the host to play once ([`visuals::Order::PlayOnce`]).
+/// (0x006A635D). The effect is instant, so it goes to the host to play once ([`visuals::Order::PlayOnce`](crate::game::effects::visuals::Order::PlayOnce)).
 pub fn on_anim_event_deathblow_damage(game: &mut Game<'_>, object: u32, text: &str) {
     let Some(appearance) = game
         .world

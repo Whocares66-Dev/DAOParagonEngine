@@ -7,7 +7,7 @@
 //! 0x007ADA40 has one caller, `EntryOf` 0x007ADCF0, whose callers are the script handlers).
 //!
 //! What happens, in order:
-//! 1. A creature that joins the party's pool is given a new [`PartyTactics`] (`CCCreature::EnsurePartyTactics` 0x006A9030
+//! 1. A creature that joins the party's pool is given a new [`PartyTactics`](crate::ai::tactics::party_tactics::PartyTactics) (`CCCreature::EnsurePartyTactics` 0x006A9030
 //!    from `CCParty::AddToPool`): the party AI on, four empty rows, three custom slots of four rows. One that leaves the
 //!    pool loses it (`DestroyTactics` 0x006A3710). A load gives it back to a creature whose save has one.
 //! 2. The scripts fill it ([`script_commands`]): the slot count (a level-up grants slots), a row at a time, and the

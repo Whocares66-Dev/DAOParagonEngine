@@ -18,7 +18,7 @@
 //!    ([`super::life::Applying::Again`]): what was made once (a visual, a creature's dying) is not made twice; then the
 //!    holder told its effects changed, once. An object's resume ([`resume_effects`]) then plays its top effect's
 //!    animation again and queues the execute-effect command for it.
-//! 3. **Emptied** ([`remove_all_effects_and_drop_quiet`], an object's destruction): every effect ended
+//! 3. **Emptied** (`remove_all_effects_and_drop_quiet`, an object's destruction): every effect ended
 //!    quietly and dropped, the protected ones too.
 //!
 //! In the exe: `SEffectsHolder::RemoveAllEffects` 0x007A1710 (`RemoveAllEffectsKeep` 0x007A15E0, the callback

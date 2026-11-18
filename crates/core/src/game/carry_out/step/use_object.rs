@@ -11,7 +11,7 @@
 //! the target's place when it was) and its move update's [`Walk`].
 //!
 //! What happens, in order: the start ([`use_object_start`]) puts the walk and the use on the list (the use alone for a
-//! user that is no creature). The walk's first run ([`approach`]) tests the target, asks its use spot (none: -5), has
+//! user that is no creature). The walk's first run ([`approach`](fn@approach)) tests the target, asks its use spot (none: -5), has
 //! arrived where the user is in reach already, else sets the weapon state and asks its search. Each later run tests the
 //! target (-7) and the user's movement (-8), has arrived on slot 33's test at the spot, asks the spot again where it is
 //! due (none: -5; a spot moved is searched afresh), then runs the move update. A path barred by the target itself asks

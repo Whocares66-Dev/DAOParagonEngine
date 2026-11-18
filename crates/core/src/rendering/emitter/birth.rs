@@ -186,8 +186,8 @@ fn sample_volume(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
 /// `GraphicsStructures::SpawnVolumeMesh::Sample` (0x0053F440), the volume's own points (+0x4, count +0x8) and triangles
 /// (+0x20..+0x24, three u16 each):
 /// - within, with points: two draws pick points i and j, each rand % (count - 1) (the last never picked; one point is a
-///   divide fault in the exe, here the surface's path), and a third u = rand / 32767 gives u * p[i] + (1 - u) * p[j]; the
-///   normal is p[j] - p[i] normalised (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for coincident points);
+///   divide fault in the exe, here the surface's path), and a third u = rand / 32767 gives u * p\[i\] + (1 - u) * p\[j\]; the
+///   normal is p\[j\] - p\[i\] normalised (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for coincident points);
 /// - else, with no triangle, the origin and unit z, with no draw;
 /// - else a triangle rand % T, then three draws w1, w2, w3, each scaled by 1 / (w1 + w2 + w3) (that reciprocal a float);
 ///   the point is the weighed corners, and the normal the weighed vertex normals (+0x10), not normalised.

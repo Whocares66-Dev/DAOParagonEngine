@@ -59,7 +59,7 @@ pub struct World {
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
     /// The world timer (`EC::WorldTimer`, DAOLib dev/SAVES.md "the world timer"): its total in milliseconds when `now`
-    /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`]. A load sets it (`SetTime`, 0xA35A80: the
+    /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`](crate::world::state::timer::DAY_MS). A load sets it (`SetTime`, 0xA35A80: the
     /// offsets, the running total, which is the host's `now`, left alone). A new game's is the constructor's date.
     pub timer_offset_ms: f64,
     /// The world timer's frozen reading, (day, milliseconds), while it is frozen (`WorldTimer::Freeze` 0x00A35DE0 saves
@@ -154,7 +154,7 @@ pub struct World {
     /// selection ring again (0x006B6DE3).
     pub located: Vec<u32>,
     /// Where each creature's map icon is drawn (`CCCreature` +0xD10), which `UpdateMapIconPosition` (0x006A9480,
-    /// [`crate::interface::panels::map::update_map_icon_position`]) moves toward its real place each time the map's batch is
+    /// [`crate::interface::panels::map::update_map_icon_position`](crate::gui::panels::map::update_map_icon_position)) moves toward its real place each time the map's batch is
     /// built, and `CCCreature::SetLocation` (0x006B6BC0, the `MOVAPS` at 0x006B6E43) sets to its place, so a creature
     /// placed is drawn there at once. None is a creature the map has not drawn yet.
     pub map_icons: HashMap<u32, Option<(f32, f32)>>,
@@ -207,7 +207,7 @@ pub struct World {
     /// The holders whose effects the exe applies again (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its argument 0, holder
     /// slot 0x14) or removes with their handlers run and kept (`SEffectsHolder::RemoveAllEffects` 0x007A1710, slot 0x18), in the
     /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::world::objects::scene::set_visible`]), one activated or whose
-    /// conversation was left (`CCObject::ResumeEffects` 0x006978F0, [`crate::game::effects::resume_effects`]), a creature's equipped items' on its show, hide and
+    /// conversation was left (`CCObject::ResumeEffects` 0x006978F0, `crate::game::effects::resume_effects`), a creature's equipped items' on its show, hide and
     /// removal from an area (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0) and a cutscene actor's hide and show
     /// (`CCCreature::SetEffectsActive` 0x006A0F10), and a placeable's shimmer at a conversation's or a cutscene's enter
     /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::game::effects::suspend::apply_requested_effects`], which needs the install's
@@ -345,7 +345,7 @@ pub struct World {
     pub release_shown: Vec<(u32, crate::conversation::scene_objects::ReleaseShown, Option<i32>)>,
     /// The creatures' updates called out of the pass's order (`CCCreature::Update` 0x006BE4B0 through the creature's slot
     /// 0x15C, as `Conversation::SendAmbientContinue` 0x007F26F0 calls it at 0x007F27B3), each with the time its `ObjectTimer`
-    /// read at the call: the world pass runs them whole before its levels' walk ([`crate::world_update::take_owed`]).
+    /// read at the call: the world pass runs them whole before its levels' walk ([`crate::world_update::take_owed`](crate::frame::take_owed)).
     pub(crate) owed_updates: Vec<crate::frame::Owed>,
     /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`, an
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks

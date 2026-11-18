@@ -106,7 +106,7 @@ pub struct Pannable {
 
 impl Pannable {
     /// `CCSoundObjectPannable::AIUpdate` (0x007C2EE0), with an event instance and a region (else nothing, not even the
-    /// timer): the timer gains `seconds`, then the base tick runs ([`SoundObjectState::ai_update_plays`], the host's).
+    /// timer): the timer gains `seconds`, then the base tick runs ([`SoundObjectState::ai_update_plays`](crate::audio::sound_object::SoundObjectState::ai_update_plays), the host's).
     /// Not while loading ([`GameMode::Loading`], the manager's +0x5C), and only while the listener is within the event's
     /// `max_distance` (instance +0x10) of the region's radius (distance to its place less `max_distance` not above the
     /// radius; a NaN passes): with the listener inside the region (`inside`, the area's list at +0x368 of the sounds

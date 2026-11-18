@@ -537,7 +537,7 @@ impl<N> MovementController<N> {
 
     /// `MovementController::UpdateAnimController` (0x00A63CE0): the anim input pushed ([`Self::push_anim_input`], 0x00A63CE9),
     /// then, only with an anim controller (`animated`, the byte +0x74 tested again at 0x00A63CEE), its `Update` (0x00A6BF00)
-    /// with the flags it acts on ([`super::anim_move_flags`]: none in states 0 and 3) kept ([`Self::update_anim_flags`]).
+    /// with the flags it acts on ([`super::anim_move_flags`]: none in states 0 and 3) kept (`Self::update_anim_flags`).
     /// Without one nothing is pushed or updated. Answers the input pushed.
     ///
     /// `Update`'s argument is the frame's whole milliseconds (the frame's +0x30, 0x00A63CF4), which only its weights take

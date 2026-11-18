@@ -71,7 +71,7 @@ pub fn cut_line_length(run_time: f32, play_until_vo: bool, no_vo: bool) -> f32 {
 /// The line's timer, `GameModeDialog` +0x2C4: the seconds until the line's replies are offered, below 0 once they are (the
 /// offer writes -1.0, 0x00AE2E00). Zero from the constructor (0x00691011) and `ResetConversationState` (0x0068F420).
 ///
-/// - `ShowLine` (0x0068E250) writes the line's length ([`line_timer`]'s or [`cut_line_length`]'s) and its common tail takes
+/// - `ShowLine` (0x0068E250) writes the line's length (`line_timer`'s or [`cut_line_length`]'s) and its common tail takes
 ///   [`LINE_LEAD`] off, none below 0 (0x0068EC1F). A slideshow's line (the conversation forced, +0x20D, 0x0068E485) and a line
 ///   whose speaker object does not exist (0x0068E728) write no length: the tail takes the lead off what the timer held.
 /// - `GameModeDialog::Update` (0x0068DDD0) offers at once when the line's cut has finished and the timer is not below 0

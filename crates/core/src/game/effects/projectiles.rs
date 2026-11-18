@@ -252,7 +252,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
 /// An ability's projectile, made flying at its use's launch with the cast record the load handed on (+0x488, `fromAbility`
 /// +0x4B8: the caster's record moved in at 0x006B724E's other branch): its caster the owner, the ability's `Crust_ID` the
 /// caster's hook it leaves from (+0x4B4), its target and the point it was aimed at. The host puts it at that hook as it
-/// leaves ([`crate::game::carry_out::step::CommandHost::launched`]). The exe makes it at the load and holds it until the
+/// leaves (`crate::game::carry_out::step::CommandHost::launched`). The exe makes it at the load and holds it until the
 /// launch, as an arrow; the use's steps start it at the launch (`crate::game::cast::use_ability`).
 pub fn launch_ability_projectile(
     world: &mut World,

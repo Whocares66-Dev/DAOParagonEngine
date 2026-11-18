@@ -102,7 +102,7 @@ pub fn picks_twitch(mode: GameMode) -> bool {
 /// the back of its queue, in order:
 /// - while the combat trees are on (the mover's byte +0xF9, creature +0xB29, which `SetCombatTrees` sets through
 ///   `MovementController::SetCombatSpeed` 0xA631D0), a PlayAnimation 111 `unarmed_exit` with flag 3 set;
-/// - the twitch `row`, [`pick_pause_twitch`]'s, where it is not 0 (0x006AB848): a PlayAnimation with int 2 (nLoops) -1, int
+/// - the twitch `row`, `pick_pause_twitch`'s, where it is not 0 (0x006AB848): a PlayAnimation with int 2 (nLoops) -1, int
 ///   5 (the lead) 400 ms, flag 4 (play next) and flag 7 (interruptible) set. Here the commands' ints are [animation,
 ///   nLoops, play next, blend in, next, lead] (`PlayingAnimation::new`).
 pub fn queued_commands(combat_trees: bool, row: i32) -> Vec<CommandData> {
@@ -150,7 +150,7 @@ pub fn pick_pause_twitch_animation(mode: GameMode, random: &mut crate::random::R
 /// (`GetPlayingAnimation` 0x006956B0, the row `SetCurrentAnimation` 0x00A5FCC0 recorded: the movement controller's 0 while
 /// it moves, a death's row once dead), whether its combat trees are on, whether a command of it ended since the last
 /// pass (`World::twitch_resets`). Which of its two calls this is (the ambient branch's or the statue block's) is the turn's
-/// ([`crate::world_update::Turn`]), not the twitch's.
+/// (`crate::world_update::Turn`), not the twitch's.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub elapsed_ms: i32,
@@ -182,8 +182,8 @@ const TWITCH_RANGE_SQUARED: f32 = 2500.0;
 /// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50 m
 /// on the ground (0x006AB749: 0x00630120, squared 2500); the countdown ([`countdown_ms`],
 /// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
-/// not lost. It is called only where the creature's turn calls it ([`crate::world_update::Turn::twitch_in_ambient`],
-/// [`crate::world_update::Turn::twitch_in_statue_block`]), and tests none of the update's own conditions. `elapsed_ms` is the
+/// not lost. It is called only where the creature's turn calls it ([`crate::world_update::Turn::twitch_in_ambient`](crate::frame::Turn::twitch_in_ambient),
+/// [`crate::world_update::Turn::twitch_in_statue_block`](crate::frame::Turn::twitch_in_statue_block)), and tests none of the update's own conditions. `elapsed_ms` is the
 /// update's `ObjectTimer` milliseconds, all the time since its last update.
 ///
 /// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end

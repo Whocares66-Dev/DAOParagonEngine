@@ -203,7 +203,7 @@ pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
 }
 
 /// The head of the statue block for one creature, at its turn (`CCCreature::Update` 0x006BE4B0), which its
-/// [`crate::world_update::Turn`] runs: the party byte refreshed ([`party_byte`]). 0x006BE7BC (the in-party attribute) `JNZ`
+/// `crate::world_update::Turn` runs: the party byte refreshed ([`party_byte`]). 0x006BE7BC (the in-party attribute) `JNZ`
 /// or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
 pub(crate) fn statue_party_byte(world: &mut World, id: u32) {
     refresh_party_byte(world, id);
@@ -248,7 +248,7 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
 
 /// The heartbeat of one creature's update (outside both blocks, 0x006BE889): with an interval (+0xC98) above 0, the update's
 /// seconds are added to +0xC9C and, once strictly past the interval, HEARTBEAT2 (81) is queued with that sum as its float 0
-/// and the sum reset to 0. Run for every creature whose update runs ([`crate::world_update::turn_of`]).
+/// and the sum reset to 0. Run for every creature whose update runs (`crate::world_update::turn_of`).
 pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get_mut(id) else { return };
@@ -564,7 +564,7 @@ pub fn ambient_idle_row(
 
 /// `CCCreature::RefreshHandItemStealth` (0x006BC420) for one creature, as the client update runs it (`RefreshIsInParty`
 /// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute, [`client_update_combatant_block`]):
-/// see [`crate::game::effects::refresh_hand_item_stealth`].
+/// see `crate::game::effects::refresh_hand_item_stealth`.
 pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
     if client_update_combatant_block(world, id) {
         world.with_installed_tables(|f| crate::game::effects::hand_items::refresh_hand_item_stealth(&mut f.game, id));
