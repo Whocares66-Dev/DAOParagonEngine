@@ -114,7 +114,12 @@ use crate::scripting::commands::Functions;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
 
-/// What the creatures' updates ask of the host: its level's rooms and sight, and its animation.
+/// What the creatures' updates ask of the host: its level's rooms and sight, and its animation. It only answers
+/// questions and acts on nothing: what the host does is its [`HostPart`]s, which the walk hands back rather than calls.
+/// Each answer is of the game as it stands at the question: a door a script of the frame's drain or an earlier object's
+/// update opened is open to every later sight test of the frame (the room walk 0x00687EC0 reads the door's state at its
+/// test, `CCPlaceable::DoorBlocks` 0x0074BCC0; the requirement is perception's
+/// `a_door_blocks_sight_while_closed_and_active`, whose `immediately` this is).
 pub trait CreatureHost {
     /// Whether the second creature stands in a room the first's room sees (perception's room part, 0x00685B50).
     fn views(&self, _world: &World, _a: u32, _b: u32) -> bool {
