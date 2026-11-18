@@ -270,7 +270,7 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
         for o in [p, c, area] {
             match (case.field, &case.set) {
                 (Int(key), Value::Int(v)) => object(&mut w, o).set_word(key, *v),
-                (Text(key), Value::String(v)) => _ = object(&mut w, o).strings.insert(key, v.to_string()),
+                (Text(key), Value::String(v)) => _ = object(&mut w, o).insert_string(key, v.to_string()),
                 _ => unreachable!(),
             }
         }
@@ -374,7 +374,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     for (case, appearance, cell, byte, answer) in cases {
         let (mut w, p) = made_of(appearance);
         if let Some(b) = byte {
-            object(&mut w, p).state.insert("base_type", b);
+            object(&mut w, p).insert_state("base_type", b);
         }
         assert_eq!(ask(&mut w, &base(cell), p), [Value::Int(answer)], "{case}");
     }
@@ -390,7 +390,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
         [Value::Int(0)],
         "no tables"
     );
-    object(&mut w, p).state.insert("base_type", 1);
+    object(&mut w, p).insert_state("base_type", 1);
     assert_eq!(
         call_with(
             &mut w,
@@ -405,7 +405,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let area = seen(&w, p).area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     object(&mut w, c).appearance = 7;
-    object(&mut w, c).state.insert("base_type", 3);
+    object(&mut w, c).insert_state("base_type", 3);
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, &base(220), o), [Value::Int(0)], "object {o}");
     }
@@ -424,8 +424,8 @@ fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
     let (mut w, p) = made();
     let area = seen(&w, p).area;
     let (q, bare) = (made_in(&mut w, area), made_in(&mut w, area));
-    object(&mut w, p).state.insert("popup_strref", 77);
-    object(&mut w, q).state.insert("popup_strref", 5);
+    object(&mut w, p).insert_state("popup_strref", 77);
+    object(&mut w, q).insert_state("popup_strref", 5);
     assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"));
     assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"), "asked again");
     assert_eq!(
@@ -439,8 +439,8 @@ fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
     assert_eq!(ask(&mut w, None, p), text(""), "no talk table");
     assert_eq!(ask(&mut w, Some(&talk), bare), text(""), "no LocPopupText");
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    object(&mut w, c).state.insert("popup_strref", 77);
-    object(&mut w, area).state.insert("popup_strref", 77);
+    object(&mut w, c).insert_state("popup_strref", 77);
+    object(&mut w, area).insert_state("popup_strref", 77);
     let module = w.module();
     for o in [c, area, module, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, Some(&talk), o), text(""), "object {o}");
@@ -455,14 +455,14 @@ fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
         |w: &mut World, p: u32| call_with(w, None, OBJECT_INVALID, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(p)]);
     let (mut w, p) = made();
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "as made");
-    object(&mut w, p).state.insert("health", 90);
+    object(&mut w, p).insert_state("health", 90);
     assert_eq!(
         ask(&mut w, p),
         [Value::Int(0)],
         "the health neither replaces nor raises it"
     );
     for max in [70, 1, 0, -1, 40_000] {
-        object(&mut w, p).state.insert(crate::world::objects::MAX_HEALTH, max);
+        object(&mut w, p).insert_state(crate::world::objects::MAX_HEALTH, max);
         assert_eq!(ask(&mut w, p), [Value::Int(max)]);
     }
     assert_eq!(w.health_of(p), 90);

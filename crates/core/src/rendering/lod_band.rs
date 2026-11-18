@@ -72,7 +72,7 @@ pub fn set_band(world: &mut World, o: u32, band: Option<i32>) {
         return;
     }
     match level {
-        Some(l) => c.state.insert(AI_BAND, l),
+        Some(l) => c.insert_state(AI_BAND, l),
         None => c.state.remove(AI_BAND),
     };
     update_ai_level(world, o);

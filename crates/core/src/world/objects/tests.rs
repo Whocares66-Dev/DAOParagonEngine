@@ -464,7 +464,7 @@ fn a_creature_destroyed_takes_its_body_bag() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    world.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
     crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 1);
     world.destroy(c);
     assert!(world.get(bag).is_none());
@@ -531,7 +531,7 @@ fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    world.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
     crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 0);
     world.destroy(c);
     assert!(world.get(bag).is_some());
@@ -595,7 +595,7 @@ fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
     let (module, party) = (world.module(), world.party());
     for o in [area, module, party] {
         if let Some(x) = world.get_mut(o) {
-            x.state.insert("has_conversation", 1);
+            x.insert_state("has_conversation", 1);
         }
         assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(o)]), [I(0)]);
     }
@@ -1225,7 +1225,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
             let x = world.get_mut(o).unwrap();
             x.allegiance.group = 1;
-            x.state.insert("stealth", 1);
+            x.insert_state("stealth", 1);
         }
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(&mut world);
@@ -1365,7 +1365,7 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
     let stealthed_at = |x: f32| {
         let (mut world, area, me, ids) =
             cluster_world(&[(Vec3::new(x, 0.0, 0.0), 1), (Vec3::new(3.5, 0.5, 0.0), 1)], true);
-        world.get_mut(ids[0]).unwrap().state.insert("stealth", 1);
+        world.get_mut(ids[0]).unwrap().insert_state("stealth", 1);
         (cluster_with(&mut world, &param1(1.0), me, 2, 0).area, area)
     };
     let (found, area) = stealthed_at(STEALTH_RADIUS);
@@ -1648,7 +1648,7 @@ fn a_visual_effects_location_and_the_traps() {
     let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
     let trigger = world.add(ObjectType::Trigger, "g", "g", area, Vec3::ZERO);
     for o in [trap, trigger] {
-        world.get_mut(o).unwrap().state.insert("trap_detection_difficulty", 12);
+        world.get_mut(o).unwrap().insert_state("trap_detection_difficulty", 12);
         run(
             &mut world,
             me,
@@ -2005,8 +2005,7 @@ fn begin_conversation_answers_whether_the_file_opens() {
     world
         .get_mut(talker)
         .unwrap()
-        .strings
-        .insert("dialog", "talker_own".into());
+        .insert_string("dialog", "talker_own".into());
     assert_eq!(ask(&mut world, ""), [Value::Int(1)]);
     assert_eq!(
         ask(&mut world, "missing.dlg"),
@@ -2049,7 +2048,7 @@ fn talker_and_initiator(world: &mut World) -> (u32, u32) {
     let area = area_with(world);
     let talker = world.add(ObjectType::Creature, "talker", "talker", area, Vec3::ZERO);
     world.set_dead_for_test(talker, false);
-    world.get_mut(talker).unwrap().strings.insert("dialog", "own".into());
+    world.get_mut(talker).unwrap().insert_string("dialog", "own".into());
     let initiator = world.add(ObjectType::Creature, "asker", "asker", area, Vec3::new(1.0, 0.0, 0.0));
     world.set_dead_for_test(initiator, false);
     (talker, initiator)
@@ -2169,7 +2168,7 @@ fn begin_conversation_0x0065d9a0_of_an_area_answers_0() {
     let (_, initiator) = talker_and_initiator(&mut world);
     let area = world.add(ObjectType::Area, "a2", "a2", world.module(), Vec3::ZERO);
     world.set_dead_for_test(area, false);
-    world.get_mut(area).unwrap().strings.insert("dialog", "own".into());
+    world.get_mut(area).unwrap().insert_string("dialog", "own".into());
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, area, ""),
         [Value::Int(0)]
@@ -2252,7 +2251,7 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     w.get_mut(man).unwrap().appearance = 1;
     let woman = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(woman).unwrap().appearance = 1;
-    w.get_mut(woman).unwrap().state.insert("gender", 2);
+    w.get_mut(woman).unwrap().insert_state("gender", 2);
     let unknown = creature(&mut w, area, 0, Vec3::ZERO);
     w.get_mut(unknown).unwrap().appearance = 99;
     let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));

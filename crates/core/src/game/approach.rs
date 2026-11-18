@@ -1848,7 +1848,7 @@ mod approach_tests {
         const ABOVE: Vec3 = Vec3::new(0.0, 0.0, 2.0);
         assert!(!use_arrived(&w, chest, ABOVE, NEARER_SPOT));
         assert!(reach_asked(&w, true, chest));
-        w.get_mut(chest).unwrap().state.insert("base_type", 1);
+        w.get_mut(chest).unwrap().insert_state("base_type", 1);
         assert!(!use_arrived(&w, chest, INSIDE, FAR_SPOT));
         assert!(!reach_asked(&w, true, chest));
         assert!(reach_asked(&w, false, chest), "the first run always asks");

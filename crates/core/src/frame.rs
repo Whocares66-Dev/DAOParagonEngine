@@ -1340,16 +1340,16 @@ mod tests {
         assert!(turn.combatant_block && turn.statue_block && !turn.ambient && !turn.controlled);
         assert!(turn.twitch_in_statue_block() && !turn.twitch_in_ambient() && !turn.party_update());
         // A statue: perception still, nothing of the statue block, so no twitch's second call.
-        w.get_mut(c).unwrap().state.insert("statue", 1);
+        w.get_mut(c).unwrap().insert_state("statue", 1);
         let turn = turn_of(&w, c).unwrap();
         assert!(turn.combatant_block && !turn.statue_block && !turn.twitch_in_statue_block());
         // A non-combatant: neither block.
-        w.get_mut(c).unwrap().state.insert("statue", 0);
-        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        w.get_mut(c).unwrap().insert_state("statue", 0);
+        w.get_mut(c).unwrap().insert_state("combatant", 1);
         let turn = turn_of(&w, c).unwrap();
         assert!(!turn.combatant_block && !turn.statue_block);
         // The ambient flag: the twitch's first call, never its second.
-        w.get_mut(c).unwrap().state.insert("combatant", 0);
+        w.get_mut(c).unwrap().insert_state("combatant", 0);
         w.get_mut(c)
             .unwrap()
             .locals
@@ -1407,8 +1407,8 @@ mod tests {
         w.slice.set_clock(|| 0);
         let statue = creature(&mut w, "s", 1);
         let idle = creature(&mut w, "n", 1);
-        w.get_mut(statue).unwrap().state.insert("statue", 1);
-        w.get_mut(idle).unwrap().state.insert("combatant", 1);
+        w.get_mut(statue).unwrap().insert_state("statue", 1);
+        w.get_mut(idle).unwrap().insert_state("combatant", 1);
         for c in [statue, idle] {
             w.get_mut(c).unwrap().creature.heartbeat = Some(0.05);
         }

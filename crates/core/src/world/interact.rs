@@ -376,7 +376,7 @@ mod tests {
         crate::game::party::selection::set_selection(w, c, false);
         crate::game::party::membership::set_follower_state(w, c, crate::game::party::membership::ACTIVE);
         let o = w.get_mut(c).unwrap();
-        o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
+        o.insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
         o.creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
@@ -412,7 +412,7 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
         w.get_mut(bag).unwrap().inventory.push(item);
-        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
         assert!(creature_can_glow(&w, Some(&bag_tables()), c), "a bag holding an item");
         // The state tables give the bag's action: with none, the bag offers no use and the corpse does not glow.
         assert!(!creature_can_glow(&w, None, c), "no state controller");
@@ -507,7 +507,7 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
         w.get_mut(bag).unwrap().inventory.push(item);
-        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
         assert_eq!(
             update_hover_object(&w, Some(&bag_tables()), None, None, Some(c), false),
             Some(c),
@@ -636,8 +636,7 @@ mod tests {
         assert!(!creature_can_glow(&w, None, c));
         w.get_mut(c)
             .unwrap()
-            .state
-            .insert(crate::game::combat::perception::IS_HOSTILE, 1);
+            .insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
         assert!(creature_can_glow(&w, None, c));
     }
 
@@ -1010,7 +1009,7 @@ mod tests {
     fn creature_with_bag(world: &mut World, flag: i32) -> (u32, u32) {
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let bag = world.add(ObjectType::Placeable, "bag", "bag", 0, Vec3::ZERO);
-        world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        world.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
         crate::world::objects::placeables::set_is_body_bag(world, bag, flag);
         (c, bag)
     }
@@ -1101,9 +1100,8 @@ mod tests {
         world
             .get_mut(not_bag)
             .unwrap()
-            .state
-            .insert(crate::world::objects::placeables::IS_BODY_BAG, 1);
-        world.get_mut(lone).unwrap().state.insert("body_bag", not_bag as i32);
+            .insert_state(crate::world::objects::placeables::IS_BODY_BAG, 1);
+        world.get_mut(lone).unwrap().insert_state("body_bag", not_bag as i32);
         assert!(!set_mouse_over(&world, lone, not_bag));
         // The bag destroyed: the recorded id names nothing.
         let _ = world.destroy(bag);

@@ -139,8 +139,8 @@ impl crate::world::state::object::Object {
 
     /// A sound object's two flags written: Active and playing.
     pub fn set_sound_flags(&mut self, active: bool, playing: bool) {
-        self.state.insert(SOUND_ACTIVE, active.into());
-        self.state.insert(SOUND_PLAYING, playing.into());
+        self.insert_state(SOUND_ACTIVE, active.into());
+        self.insert_state(SOUND_PLAYING, playing.into());
     }
 }
 
@@ -641,7 +641,7 @@ mod tests {
         let module = world.module();
         let mut ops = Vec::new();
         for o in [creature, placeable, trigger, area, module] {
-            world.get_mut(o).unwrap().state.insert(SOUND_PLAYING, 1);
+            world.get_mut(o).unwrap().insert_state(SOUND_PLAYING, 1);
             ops.push(Op::Const(Value::Object(o)));
             ops.push(stop_sound_object());
         }

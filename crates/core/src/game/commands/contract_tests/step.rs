@@ -1872,7 +1872,7 @@ fn a_flight_or_effect_end_leaves_an_object_that_is_no_creature() {
             let (mut w, area, c) = owner();
             let p = placeable(&mut w, area);
             let o = w.get_mut(p).unwrap();
-            o.state.insert(INTERACTION_COUNT, COUNT);
+            o.insert_state(INTERACTION_COUNT, COUNT);
             o.placement.manual = true;
             running_rate(&mut w, p, c);
             w.command_ended(p, &of(kind), status, false);

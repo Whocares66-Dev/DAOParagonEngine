@@ -28,7 +28,7 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
     let Some(x) = world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
         return;
     };
-    x.state.insert("statue", i32::from(statue)); // MOV byte [ESI + 0xC94], AL at 0x0069F4A9
+    x.insert_state("statue", i32::from(statue)); // MOV byte [ESI + 0xC94], AL at 0x0069F4A9
     if statue {
         // PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3: hard and and_static, a static command under way ended too.
         world.clear_all_commands_with(o, true, true);

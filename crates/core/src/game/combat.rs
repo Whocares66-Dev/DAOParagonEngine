@@ -266,7 +266,7 @@ pub(crate) const CONJURING: &str = "conjuring";
 pub fn set_conjuring(world: &mut World, o: u32, conjuring: Option<i32>) {
     if let Some(c) = world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
         match conjuring {
-            Some(ability) => c.state.insert(CONJURING, ability),
+            Some(ability) => c.insert_state(CONJURING, ability),
             None => c.state.remove(CONJURING),
         };
     }

@@ -620,9 +620,9 @@ mod tests {
         let hero = w.hero();
         {
             let h = w.get_mut(hero).unwrap();
-            h.state.insert("race", 3);
-            h.state.insert("gender", 2);
-            h.strings.insert(
+            h.insert_state("race", 3);
+            h.insert_state("gender", 2);
+            h.insert_string(
                 crate::world::creature::set_sound_set::SOUND_SET,
                 "ss_pc_fhuman_wise".to_owned(),
             );
@@ -812,7 +812,7 @@ mod tests {
             h.weapon_sets.insert((1, SLOT_MAIN), set1);
             h.weapon_sets.insert((0, SLOT_OFFHAND), set0);
             h.equipped.insert(5, worn);
-            h.state.insert(crate::world::state::object::WEAPON_SET, 1);
+            h.insert_state(crate::world::state::object::WEAPON_SET, 1);
         }
         let root = player(&mut w, &Fixture::default());
         let equipped = root.child("EquippedItems").unwrap();
@@ -839,7 +839,7 @@ mod tests {
                 h.equipped.insert(SLOT_RANGEDAMMO, arrows);
                 h.equipped.insert(3, armour);
                 h.weapon_sets.insert((1 - active, SLOT_OFFHAND), bow);
-                h.state.insert(crate::world::state::object::WEAPON_SET, active);
+                h.insert_state(crate::world::state::object::WEAPON_SET, active);
             }
             let root = player(&mut w, &Fixture::default());
             let equipped = root.child("EquippedItems").unwrap();

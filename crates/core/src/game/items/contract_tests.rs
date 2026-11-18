@@ -1020,7 +1020,7 @@ pub(crate) fn scene(template: StoreTemplate) -> Scene {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
     let store = world.add(ObjectType::Store, "store", "store", area, Vec3::ZERO);
-    world.get_mut(hero).unwrap().state.insert("money", 1000);
+    world.get_mut(hero).unwrap().insert_state("money", 1000);
     let mut b = Bench::over(world, area, StoreTables);
     b.with(|f| {
         crate::game::store::load::load(

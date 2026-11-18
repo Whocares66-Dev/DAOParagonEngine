@@ -231,8 +231,7 @@ mod tests {
         );
         w.get_mut(a)
             .unwrap()
-            .state
-            .insert(crate::game::creature_update::SUMMONED_CREATURE_ID, b as i32);
+            .insert_state(crate::game::creature_update::SUMMONED_CREATURE_ID, b as i32);
         assert_eq!(select_adjacent_character(&w, false, a, true), Some(hero));
         assert_eq!(
             select_adjacent_character(&w, false, hero, false),

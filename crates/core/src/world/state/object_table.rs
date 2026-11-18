@@ -105,6 +105,7 @@ impl World {
                 ai_level: Default::default(),
                 placement: Default::default(),
                 name: Default::default(),
+                refused: Vec::new(),
             },
         );
         if kind.is_object() {
@@ -116,7 +117,7 @@ impl World {
         if kind == ObjectType::Placeable
             && let Some(p) = self.objects.get_mut(&id)
         {
-            crate::world::objects::placeables::init_fields(&mut p.state);
+            crate::world::objects::placeables::init_fields(p);
         }
         // `AIMaster::SetAILevel(this, 0)` as each is made (`CCPlaceable::InitFields` at 0x0074EF7A, `CCTrigger::CCTrigger` at
         // 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085): on list 0 from now, behind those listed

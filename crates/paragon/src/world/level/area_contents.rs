@@ -316,8 +316,7 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
     }
     // The area's minimum creature importance (+0x23C), which its save writes (`CCArea::WriteToSave` 0x00683C80).
     if let (Some(min), Some(a)) = (area.min_importance, world.get_mut(id)) {
-        a.state
-            .insert(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, min);
+        a.insert_state(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, min);
     }
     // The rooms the party had seen in it (field 0x3E92, read by `CCArea::Load` 0x0068B1B0).
     if area.saved_id.is_some() {
@@ -476,10 +475,10 @@ fn make_area_contents(
                 placeable.load(placed.state.max(0));
             }
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
-            o.state.insert(paragon_core::world::rooms::ROOM_1, placed.rooms.0);
-            o.state.insert(paragon_core::world::rooms::ROOM_2, placed.rooms.1);
+            o.insert_state(paragon_core::world::rooms::ROOM_1, placed.rooms.0);
+            o.insert_state(paragon_core::world::rooms::ROOM_2, placed.rooms.1);
             if bare {
-                o.state.insert(paragon_core::world::state::object::NO_MODEL, 1);
+                o.insert_state(paragon_core::world::state::object::NO_MODEL, 1);
             }
         }
         // Its template's items, made by the template's load before the object is added to the area (exe 0x007503a0
@@ -496,21 +495,23 @@ fn make_area_contents(
             // 0x0069AAD0), which BeginConversation with none named plays, and HasConversation's answer (paragon-core's
             // has_conversation), which placeable_core asks before BeginConversation (the basement's talking statue).
             if !t.dialog.is_empty() {
-                o.strings.insert("dialog", t.dialog.clone());
-                o.state.insert("has_conversation", 1);
+                o.insert_string("dialog", t.dialog.clone());
+                o.insert_state("has_conversation", 1);
             }
             o.script = t.script;
             o.locals = t.locals;
             for (key, v) in t.state {
                 o.set_word(key, v);
             }
-            o.strings.extend(t.strings);
+            for (key, text) in t.strings {
+                o.insert_string(key, text);
+            }
             // Its Appearance, for its state controller (paragon-core's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
             // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
             // slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
             if let Some(base) = paragon_data::placeable_types::base_type(&install.0, o.appearance) {
-                o.state.insert("base_type", base);
+                o.insert_state("base_type", base);
             }
             placed.set_vars(&mut o.locals);
         }
@@ -617,7 +618,7 @@ fn make_area_contents(
         if let Some(o) = world.0.get_mut(id) {
             o.load_rotation(t.placed.turn.core());
             if t.kind == paragon_core::world::area::MUSIC_REGION {
-                o.state.insert(paragon_core::gui::sound::MUSIC_VOLUME_TRIGGER, 1);
+                o.insert_state(paragon_core::gui::sound::MUSIC_VOLUME_TRIGGER, 1);
             }
         }
         if let Some(saved) = &t.placed.saved {
@@ -680,7 +681,9 @@ fn make_area_contents(
             o.active = placed.active;
             o.appearance = appearance.unwrap_or(0);
             if let Some(a) = appearance {
-                o.state.extend(paragon_data::install_data::body_states(&install.0, a));
+                for (key, v) in paragon_data::install_data::body_states(&install.0, a) {
+                    o.insert_state(key, v);
+                }
             }
             if let Some(t) = template {
                 // sf-creatures (#18): kept with the object, as CreateObject keeps a made one's, so that it is drawn
@@ -716,8 +719,7 @@ fn make_area_contents(
             // Its Importance (+0xCF8): the instance's (`CCCreature::ReadFields` 0x006C06F0, 0x006C076A) or the save's
             // (`LoadFromStruct` 0x006BE980, 0x3F87), which its save writes again (`SaveToStruct` 0x006B2470).
             if let Some(importance) = placed.importance {
-                o.state
-                    .insert(paragon_core::world::area_index::CREATURE_IMPORTANCE, importance);
+                o.insert_state(paragon_core::world::area_index::CREATURE_IMPORTANCE, importance);
             }
             // Its WeaponsDrawn (the instance's, combat data +0xA): read by `CCCreature::ReadFields` (0x006C06F0, the store at
             // 0x006C0AE5); its model's load (`OnModelLoaded` 0x006C04C0) then draws its weapons at once with no clip

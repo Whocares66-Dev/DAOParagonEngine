@@ -427,7 +427,7 @@ mod tests {
         );
         let woman = w.add(ObjectType::Creature, "woman", "woman", area, Vec3::ZERO);
         w.get_mut(woman).unwrap().appearance = 1;
-        w.get_mut(woman).unwrap().state.insert("gender", 2);
+        w.get_mut(woman).unwrap().insert_state("gender", 2);
         assert_eq!(
             probes(&w, woman),
             [Vec3::new(0.0, 0.25, 3.5), Vec3::new(0.0, -0.25, 3.5)]

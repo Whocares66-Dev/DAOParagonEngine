@@ -444,7 +444,7 @@ impl World {
         ) {
             return;
         }
-        let first = o.state.insert(SPAWNED, 1).unwrap_or(0) == 0;
+        let first = o.insert_state(SPAWNED, 1).unwrap_or(0) == 0;
         if first && !o.disabled_events.contains(&crate::scripting::events::SPAWN) {
             let mut spawn = EventData::new(crate::scripting::events::SPAWN);
             spawn.target = object;
@@ -521,7 +521,7 @@ impl World {
     /// area sends no SPAWN (DAOLib dev/LOAD_EVENTS.md "Never resent").
     pub fn mark_spawned(&mut self, object: u32) {
         if let Some(o) = self.objects.get_mut(&object) {
-            o.state.insert(SPAWNED, 1);
+            o.insert_state(SPAWNED, 1);
         }
     }
 

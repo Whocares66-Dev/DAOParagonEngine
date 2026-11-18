@@ -127,7 +127,7 @@ fn a_release_drops_the_cuts_worn_set() {
         ("no saved look", None),
     ] {
         if let Some(worn) = worn {
-            w.get_mut(c).unwrap().state.insert(CUT_WORN, worn);
+            w.get_mut(c).unwrap().insert_state(CUT_WORN, worn);
         }
         let before = w.get(c).unwrap().state.clone();
         let_go(&mut w, &release);
@@ -193,7 +193,7 @@ fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
 fn a_released_participant_is_released_inside_the_call() {
     let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
     let o = w.get_mut(c).unwrap();
-    o.state.insert(CUT_WORN, 1);
+    o.insert_state(CUT_WORN, 1);
     o.locals.ints.insert(AMBIENT_SYSTEM_STATE.into(), AMBIENT_ENABLED);
     let shown = release_bound(&mut w, &mut Watch::default(), &[(c, -1)]);
     assert_eq!(shown.len(), 1);

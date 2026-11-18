@@ -509,8 +509,8 @@ mod tests {
         w.set_dead_for_test(c, true);
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-        w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
+        w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         // The test's data reads an appearance as its DecayBehaviour: 3 decays.
         w.get_mut(c).unwrap().appearance = DECAYING_APPEARANCE;
@@ -546,7 +546,7 @@ mod tests {
         // CanCorpseDecay 0x006A3AD0: the template's Combatant (+0xBD4) refuses before the behaviour is asked.
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        w.get_mut(c).unwrap().insert_state("combatant", 1);
         run(&mut w, 10.0, 7);
         assert!(w.get(c).is_some());
         set_decay_delay(&mut w, c, 0.0);
@@ -559,7 +559,7 @@ mod tests {
         // The NoPermDeath refusal needs +0xB60 clear: a pooled creature escapes it (CanCorpseDecay 0x006A3AD0).
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
+        w.get_mut(c).unwrap().insert_state("no_perm_death", 1);
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
@@ -681,9 +681,9 @@ mod tests {
         let dying = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         for p in [bag, plain] {
             let o = w.get_mut(p).unwrap();
-            o.state.insert("body_bag_of", c as i32);
-            o.state.insert(crate::game::items::loot::CANNOT_ADD, 1);
-            o.state.insert(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
+            o.insert_state("body_bag_of", c as i32);
+            o.insert_state(crate::game::items::loot::CANNOT_ADD, 1);
+            o.insert_state(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
         }
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         crate::world::objects::placeables::set_is_body_bag(&mut w, dying, 1);
@@ -729,7 +729,7 @@ mod tests {
                 area,
                 Vec3::new(4.0, 0.0, 9.0),
             );
-            w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+            w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
             crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
             bags.push(bag);
         }
@@ -766,7 +766,7 @@ mod tests {
             let c = corpse(&mut w, 0);
             let area = w.get(c).unwrap().area;
             let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-            w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+            w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
             crate::world::objects::placeables::set_is_body_bag(&mut w, bag, flag);
             w.destroy(c);
             pairs.push(bag);
@@ -802,9 +802,9 @@ mod tests {
     fn bagged(w: &mut World, c: u32) -> u32 {
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-        w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+        w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
         crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
-        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
         bag
     }
 
@@ -860,7 +860,7 @@ mod tests {
     fn a_bag_recorded_as_invalid_is_no_bag_to_the_decay_step() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().state.insert("body_bag", -1);
+        w.get_mut(c).unwrap().insert_state("body_bag", -1);
         w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS - 1.0;
         decay_corpse(&mut w, c, false);
         assert!(!stepped(&w, c));
@@ -872,7 +872,7 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         bagged(&mut w, c);
-        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        w.get_mut(c).unwrap().insert_state("combatant", 1);
         w.set_money(c, PURSE);
         decay_corpse(&mut w, c, false);
         assert!(!stepped(&w, c));
@@ -971,8 +971,8 @@ mod tests {
         let area = w.get(c).unwrap().area;
         // A creature under the recorded id, linked back as a bag would be.
         let not_bag = w.add(ObjectType::Creature, "x", "x", area, Vec3::ZERO);
-        w.get_mut(not_bag).unwrap().state.insert("body_bag_of", c as i32);
-        w.get_mut(c).unwrap().state.insert("body_bag", not_bag as i32);
+        w.get_mut(not_bag).unwrap().insert_state("body_bag_of", c as i32);
+        w.get_mut(c).unwrap().insert_state("body_bag", not_bag as i32);
         w.set_money(c, PURSE);
         decay_corpse(&mut w, c, false);
         assert!(stepped(&w, c));
@@ -1123,7 +1123,7 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         let partner = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        w.get_mut(c).unwrap().insert_state("combatant", 1);
         let r = w.sync_align_mut(c).record_mut();
         r.creature = Some(partner);
         r.rate = 1.0;
@@ -1138,7 +1138,7 @@ mod tests {
     fn update_corpse_decay_counts_nothing_for_a_corpse_that_may_not_decay() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        w.get_mut(c).unwrap().insert_state("combatant", 1);
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
         assert!(w.decay.pending.is_empty());
@@ -1382,7 +1382,7 @@ mod tests {
         w.get_mut(c).unwrap().set_facing(1.25);
         let area = w.get(c).unwrap().area;
         let plain = w.add(ObjectType::Placeable, "box", "box", area, Vec3::new(6.0, 3.0, 20.0));
-        w.get_mut(plain).unwrap().state.insert("body_bag_of", c as i32);
+        w.get_mut(plain).unwrap().insert_state("body_bag_of", c as i32);
         let facing = w.get(plain).unwrap().facing();
         w.placed.clear();
         let data = Behaviours;
@@ -1421,8 +1421,8 @@ mod tests {
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         let b = w.get_mut(bag).unwrap();
         b.inventory.push(item);
-        b.state.insert(crate::game::items::loot::CANNOT_ADD, 1);
-        b.state.insert(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
+        b.insert_state(crate::game::items::loot::CANNOT_ADD, 1);
+        b.insert_state(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, c);
         let b = w.get(bag).unwrap();
@@ -1643,7 +1643,7 @@ mod corpse_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+        w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
         assert_eq!(
             w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
             None,
@@ -1666,7 +1666,7 @@ mod corpse_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(orphan).unwrap().state.insert("body_bag_of", GONE);
+        w.get_mut(orphan).unwrap().insert_state("body_bag_of", GONE);
         cache_body_bag_appearance_type(&mut w, orphan, None);
         assert_eq!(w.get(orphan).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&0));
     }
@@ -1694,7 +1694,7 @@ mod corpse_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(bag).unwrap().state.insert("body_bag_of", held as i32);
+        w.get_mut(bag).unwrap().insert_state("body_bag_of", held as i32);
         cache_body_bag_appearance_type(&mut w, bag, Some(passed));
         assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&WORD));
     }

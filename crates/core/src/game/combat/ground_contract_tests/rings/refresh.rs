@@ -658,13 +658,13 @@ fn a_ring_is_refreshed_only_in_its_owners_update() {
     let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
     let body = narrow_on(&mut world, owner, 10, human_ring());
     perceive(&mut world, owner, &[body]);
-    world.get_mut(owner).unwrap().state.insert("statue", 1);
+    world.get_mut(owner).unwrap().insert_state("statue", 1);
     refresh_bodies(&mut with_book(&mut world), &RingWalls::open());
     assert!(
         places_of(&world, owner, body).is_empty(),
         "a statue's update does not reach the block"
     );
-    world.get_mut(owner).unwrap().state.insert("statue", 0);
+    world.get_mut(owner).unwrap().insert_state("statue", 0);
     refresh_bodies(&mut with_book(&mut world), &RingWalls::open());
     assert_eq!(places_of(&world, owner, body), [10]);
 }

@@ -46,7 +46,7 @@ impl World {
     pub fn set_money(&mut self, who: u32, coppers: i32) {
         let purse = self.pack_of(who);
         if let Some(p) = self.get_mut(purse) {
-            p.state.insert(MONEY, coppers);
+            p.insert_state(MONEY, coppers);
             // The attribute's change byte (+0x5C), set by every write, equal value or not.
             self.party_state.money_changed.insert(purse);
         }

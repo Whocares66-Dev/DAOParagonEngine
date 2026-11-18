@@ -39,8 +39,8 @@ impl Functions<'_> {
         };
         let texts = (label(first, s0, l0), label(second, "StrRef", "Label"));
         if let Some(p) = self.game.world.get_mut(o) {
-            p.strings.insert("action_label", texts.0);
-            p.strings.insert("action_label_2", texts.1);
+            p.insert_string("action_label", texts.0);
+            p.insert_string("action_label_2", texts.1);
         }
     }
 
@@ -201,10 +201,10 @@ pub fn is_pickable(o: &crate::world::state::object::Object) -> bool {
 /// LootableObjectId (+0x664) -1 is an absent "body_bag_of", the rooms (+0x6A8, +0x6AC) -1 none, the health (+0x66C), turn rate
 /// (+0x63C) and treasure (+0x6BC, +0x6C0) 0 an absent state. The constructor 0x00750CE0 adds only the attribute +0x444 true and
 /// +0x6D4 0, read against it 2026-11-06.)
-pub(crate) fn init_fields(state: &mut std::collections::HashMap<&'static str, i32>) {
-    state.insert("auto_remove_key", 1);
-    state.insert("pick_lock_level", 10);
-    state.insert(crate::game::items::loot::CANNOT_ADD, 1);
+pub(crate) fn init_fields(p: &mut crate::world::state::object::Object) {
+    p.insert_state("auto_remove_key", 1);
+    p.insert_state("pick_lock_level", 10);
+    p.insert_state(crate::game::items::loot::CANNOT_ADD, 1);
 }
 
 /// `CCPlaceable::ReadFields` (0x00750370) over a placeable's template, the pass its making runs on the object as the
@@ -302,7 +302,7 @@ impl Functions<'_> {
         }
         self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
         if let Some(p) = self.game.world.get_mut(o) {
-            p.state.insert("health", health);
+            p.insert_state("health", health);
         }
     }
 
@@ -533,7 +533,7 @@ pub fn placeable_ai_update(
         {
             kept.room_darkness = d; // 0x0074D944
         }
-        p.state.insert(ROOM_SEEN_STATE, state.number());
+        p.insert_state(ROOM_SEEN_STATE, state.number());
     }
     tint_alpha
 }
@@ -660,7 +660,7 @@ pub fn set_is_body_bag(world: &mut World, o: u32, flag: i32) {
     // 0x00695C34: SetVisibilityImmediate stores the shown state and its target alpha at once.
     crate::world::objects::scene::set_visibility_immediate(world, o, flag == 0);
     if let Some(p) = world.get_mut(o) {
-        p.state.insert(IS_BODY_BAG, flag);
+        p.insert_state(IS_BODY_BAG, flag);
     }
 }
 

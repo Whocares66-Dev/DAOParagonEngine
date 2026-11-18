@@ -81,7 +81,7 @@ fn opened(case: &Open) -> (World, Vec<u32>) {
         crate::game::party::membership::for_script_set_party_leader(&mut w, all[l]);
     }
     if let Some(s) = case.summoned {
-        w.get_mut(all[s]).unwrap().state.insert(IS_SUMMONED_CREATURE, 1);
+        w.get_mut(all[s]).unwrap().insert_state(IS_SUMMONED_CREATURE, 1);
     }
     (w, all)
 }

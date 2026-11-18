@@ -242,8 +242,7 @@ fn an_unbind_without_a_conversation_gives_back_only_the_hold_its_bind_made() {
     }
     w.get_mut(free)
         .unwrap()
-        .state
-        .insert(crate::animation::character::CUT_WORN, 1);
+        .insert_state(crate::animation::character::CUT_WORN, 1);
     let_go(
         &mut w,
         &Released {

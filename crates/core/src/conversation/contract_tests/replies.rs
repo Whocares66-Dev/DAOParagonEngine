@@ -583,9 +583,9 @@ fn a_lines_voice_follows_the_party_leaders_gender() {
         ("a female leader, a male hero", FEMALE, 1, true),
     ];
     for (case, leader_gender, hero_gender, female) in cases {
-        world.get_mut(leader).unwrap().state.insert("gender", leader_gender);
+        world.get_mut(leader).unwrap().insert_state("gender", leader_gender);
         if let Some(h) = world.get_mut(hero) {
-            h.state.insert("gender", hero_gender);
+            h.insert_state("gender", hero_gender);
         }
         assert_eq!(voice_female(&world), female, "{case}");
     }

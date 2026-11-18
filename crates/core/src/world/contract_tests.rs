@@ -1589,8 +1589,7 @@ pub(super) fn rotations(w: &World, o: u32) -> (crate::math::Quat, crate::math::Q
 pub(super) fn modelless(w: &mut World, p: u32) {
     w.get_mut(p)
         .expect("the placeable")
-        .state
-        .insert(crate::world::state::object::NO_MODEL, 1);
+        .insert_state(crate::world::state::object::NO_MODEL, 1);
 }
 
 /// The facing a creature loaded with `rotation` takes (`CCObject` +0x130 from the quaternion's Y axis, 0x00698F7C).
@@ -1805,8 +1804,7 @@ pub(super) fn tag_of(w: &World, o: u32) -> String {
 pub(super) fn of_char_type(w: &mut World, o: u32, t: i32) {
     w.get_mut(o)
         .expect("the object")
-        .state
-        .insert(crate::world::creature::char_type::CHAR_TYPE, t);
+        .insert_state(crate::world::creature::char_type::CHAR_TYPE, t);
 }
 
 /// A script command of one object argument run by `caller`: the one cell it answers.
@@ -2200,7 +2198,7 @@ pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off
     obj.protection.plot = true;
     obj.allegiance.group = group;
     obj.disabled_events.insert(off);
-    obj.strings.insert("dialog", dialog.into());
+    obj.insert_string("dialog", dialog.into());
 }
 
 /// An object's state value under `key`, as the script command that reads it answers.
@@ -2581,8 +2579,8 @@ pub(super) fn door(w: &mut World, area: u32, state: i32) -> u32 {
     let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     let o = w.get_mut(id).expect("the door");
     o.appearance = 1;
-    o.state.insert(crate::world::rooms::ROOM_1, 2);
-    o.state.insert(crate::world::rooms::ROOM_2, 3);
+    o.insert_state(crate::world::rooms::ROOM_1, 2);
+    o.insert_state(crate::world::rooms::ROOM_2, 3);
     o.placeable.as_mut().expect("a placeable's").load(state);
     w.enter_waiting_objects(&[area], Some(&Doors));
     id
@@ -3340,8 +3338,8 @@ pub(super) fn door_in(w: &mut World, area: u32, pair: (i32, i32), state: i32) ->
     let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     let o = w.get_mut(id).expect("the door");
     o.appearance = 1;
-    o.state.insert(crate::world::rooms::ROOM_1, pair.0);
-    o.state.insert(crate::world::rooms::ROOM_2, pair.1);
+    o.insert_state(crate::world::rooms::ROOM_1, pair.0);
+    o.insert_state(crate::world::rooms::ROOM_2, pair.1);
     o.placeable.as_mut().expect("a placeable's").load(state);
     w.enter_waiting_objects(&[area], Some(&Doors));
     id

@@ -164,8 +164,8 @@ pub struct Object {
     /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
     /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
     pub scene: crate::world::objects::scene::Scene,
-    /// Its state by name (group, team, combat state, rank, ...: creature.rs), the template's
-    /// where the host gives it.
+    /// Its state by name (combat state, rank, ...: creature.rs), the template's where the host gives it, the fields no
+    /// record holds yet. Written through [`Object::insert_state`] alone, which refuses a key a record owns.
     pub state: HashMap<&'static str, i32>,
     /// Where it roams about and how far.
     pub roam: Option<Location>,
@@ -259,6 +259,9 @@ pub struct Object {
     pub placement: Placement,
     /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
     pub name: TlkString,
+    /// The keys a write by name was refused, because a record owns them ([`Object::insert_state`]), for the host's log;
+    /// it goes with the state kept by name.
+    pub refused: Vec<&'static str>,
 }
 
 /// A talk-table string as the exe's `LocString` holds it: the talk table's strref (the dword at +4, -1 none) and a text
@@ -490,8 +493,70 @@ impl Object {
     /// host's) stored: in the record that has the path ([`Self::set_field`]), else in the state kept by name.
     pub fn set_word(&mut self, key: &'static str, value: i32) {
         if !self.set_field(key, record::Value::Int(value)) {
-            self.state.insert(key, value);
+            self.insert_state(key, value);
         }
+    }
+
+    /// The one writer of the state kept by name (`state`): the key's value stored, the one it held answered. A key a record
+    /// of the object now owns (a field's name or path, or a record's name: [`Self::record_owning`]) is refused, the write
+    /// lost to nothing silently: in a debug build and the tests it panics naming the key and the field; in a release build
+    /// it stores nothing and is noted for the host's log ([`World::take_notes`]). This guard is temporary by construction:
+    /// it goes with the map when family 3a's condition is met (no state kept by name on an object).
+    pub fn insert_state(&mut self, key: &'static str, value: i32) -> Option<i32> {
+        if self.refuse(key) {
+            return None;
+        }
+        self.state.insert(key, value)
+    }
+
+    /// The one writer of the text kept by name (`strings`), refusing a key a record owns as [`Self::insert_state`] does
+    /// (the name is the object's [`TlkString`]).
+    pub fn insert_string(&mut self, key: &'static str, value: String) -> Option<String> {
+        if self.refuse(key) {
+            return None;
+        }
+        self.strings.insert(key, value)
+    }
+
+    /// The record and field that own `key`, where a record of the object declares it: a path (`allegiance.group`), a
+    /// field's own name (`group`) or a record's name (`ai_level`, `name`). Read from the records' declarations
+    /// ([`record::Record::FIELDS`]).
+    pub fn record_owning(key: &str) -> Option<(&'static str, &'static str)> {
+        fn find<R: record::Record>(record: &'static str, key: &str) -> Option<(&'static str, &'static str)> {
+            let field = key
+                .strip_prefix(record)
+                .and_then(|k| k.strip_prefix('.'))
+                .unwrap_or(key);
+            if key == record {
+                return Some((record, ""));
+            }
+            R::FIELDS.iter().find(|f| f.name == field).map(|f| (record, f.name))
+        }
+        find::<Allegiance>("allegiance", key)
+            .or_else(|| find::<Protection>("protection", key))
+            .or_else(|| find::<Removal>("removal", key))
+            .or_else(|| find::<Interaction>("interaction", key))
+            .or_else(|| find::<MapMarker>("map_marker", key))
+            .or_else(|| find::<AiLevel>("ai_level", key))
+            .or_else(|| find::<Placement>("placement", key))
+            .or_else(|| find::<crate::world::objects::scene::Scene>("scene", key))
+            .or_else(|| {
+                ["name", "name.strref", "name.text"]
+                    .contains(&key)
+                    .then_some(("name", ""))
+            })
+    }
+
+    /// Whether a write of `key` by name is refused (see [`Self::insert_state`]).
+    fn refuse(&mut self, key: &'static str) -> bool {
+        let Some((record, field)) = Self::record_owning(key) else {
+            return false;
+        };
+        if cfg!(debug_assertions) {
+            panic!("the state key {key:?} is the record field {record}.{field}: write the field");
+        }
+        self.refused.push(key);
+        true
     }
 
     /// An entry of a list as [`Self::set_word`] stores it: a record's field as its word ([`record::Value::word`]), else the
@@ -757,6 +822,42 @@ mod object_rule_tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(p).unwrap().set_gore(1.0);
         assert_eq!(w.get(p).unwrap().gore, 0.0, "a placeable has no appearance to take it");
+    }
+
+    /// If a write by name names a key a record of the object owns (a field's path or name, or a record's name), then the
+    /// object shall refuse it, in a debug build and the tests by a panic; a key no record owns is stored. The guard goes
+    /// with the state kept by name.
+    #[test]
+    fn a_write_by_name_of_a_records_key_is_refused() {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        assert_eq!(o.insert_state("rank", 3), None);
+        assert_eq!(o.state.get("rank"), Some(&3));
+        let owned = [
+            "group",
+            "allegiance.team",
+            "ai_level",
+            "level",
+            "plot",
+            "always_visible",
+            "name.strref",
+        ];
+        for key in owned {
+            let mut x = o.clone();
+            let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || x.insert_state(key, 1)));
+            assert!(refused.is_err(), "{key}");
+        }
+        let mut x = o.clone();
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            x.insert_string("name", "Rex".into())
+        }));
+        assert!(refused.is_err(), "the name");
+        assert_eq!(
+            crate::world::state::object::Object::record_owning("allegiance.group"),
+            Some(("allegiance", "group"))
+        );
+        assert_eq!(crate::world::state::object::Object::record_owning("rank"), None);
     }
 
     /// A creature's gore after `CAppearance::SetGore` (0x00747C40) is given `gore`.

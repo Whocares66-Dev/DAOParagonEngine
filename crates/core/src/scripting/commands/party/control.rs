@@ -188,7 +188,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let a = tagged_follower(&mut w, "a", ACTIVE);
-        w.get_mut(a).unwrap().state.insert("gender", GENDER_FEMALE);
+        w.get_mut(a).unwrap().insert_state("gender", GENDER_FEMALE);
         let party = w.party();
         w.destroy(party);
         assert_eq!(get_party(&w), None);
@@ -221,8 +221,8 @@ mod tests {
         let hero = w.hero();
         let a = tagged_follower(&mut w, "a", ACTIVE);
         let b = tagged_follower(&mut w, "b", ACTIVE);
-        w.get_mut(a).unwrap().state.insert("gender", GENDER_FEMALE);
-        w.get_mut(b).unwrap().state.insert("gender", 1);
+        w.get_mut(a).unwrap().insert_state("gender", GENDER_FEMALE);
+        w.get_mut(b).unwrap().insert_state("gender", 1);
         call(&mut w, hero, SET_PARTY_LEADER, &[O(a)]);
         assert_eq!(w.party_state.talk_female, Some(true));
         call(&mut w, hero, SET_PARTY_LEADER, &[O(b)]);

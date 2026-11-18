@@ -28,9 +28,9 @@ pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str,
     if x.strings.get(SOUND_SET).map_or("", String::as_str) == name {
         return;
     }
-    let replaced = x.strings.insert(SOUND_SET, name.to_owned());
+    let replaced = x.insert_string(SOUND_SET, name.to_owned());
     if default {
-        x.strings.insert(DEFAULT_SOUND_SET, name.to_owned());
+        x.insert_string(DEFAULT_SOUND_SET, name.to_owned());
     }
     // The set it had (+0x980 not 0, 0x006BD13C) lets its project go first (`SoundManager::UnloadProject` 0x005B8630, CALL
     // 0x006BD14D, before the stores): the host's audio, ahead of the load below.
@@ -61,7 +61,7 @@ pub fn handle_message_set_sound_set_message(world: &mut crate::world::World, cre
     }
     set_sound_set(world, creature, name, false);
     if let Some(x) = world.object_mut(creature) {
-        x.strings.insert(DEFAULT_SOUND_SET, name.to_owned());
+        x.insert_string(DEFAULT_SOUND_SET, name.to_owned());
     }
     true
 }
@@ -102,7 +102,7 @@ pub fn load_sound_set(world: &mut crate::world::World, creature: u32, template_s
         return;
     };
     let template_set = template_set.split('.').next().unwrap_or_default();
-    x.strings.insert(DEFAULT_SOUND_SET, template_set.to_owned());
+    x.insert_string(DEFAULT_SOUND_SET, template_set.to_owned());
     set_sound_set(world, creature, template_set, false);
 }
 
@@ -123,7 +123,7 @@ pub const IGNORES_2DA_PROBABILITIES: &str = "ignores_2da_probabilities";
 /// The creature's flag is raised (0x006BD1EB); nothing for a thing that is not a creature.
 pub fn set_ignores_2da_probabilities(world: &mut crate::world::World, creature: u32) {
     if let Some(x) = world.object_mut(creature).filter(|x| x.kind == ObjectType::Creature) {
-        x.state.insert(IGNORES_2DA_PROBABILITIES, 1);
+        x.insert_state(IGNORES_2DA_PROBABILITIES, 1);
     }
 }
 

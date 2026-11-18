@@ -123,10 +123,10 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     shimmer::add_marker(game, creature);
     let world = &mut *game.world;
     if let Some(o) = world.get_mut(creature) {
-        o.state.insert("body_bag", bag as i32);
+        o.insert_state("body_bag", bag as i32);
     }
     if let Some(b) = world.get_mut(bag) {
-        b.state.insert("body_bag_of", creature as i32);
+        b.insert_state("body_bag_of", creature as i32);
         b.position = position;
         b.orientation = orientation;
         // The creature's appearance is not taken here: `CacheBodyBagAppearanceType` (0x0074CB30) takes it at the first ask of

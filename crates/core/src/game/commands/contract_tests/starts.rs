@@ -477,7 +477,7 @@ fn talk_stage(at: Vec3, placeable: Option<(f32, Vec3)>) -> (Stage, u32, u32) {
             let t = s.w.add(ObjectType::Placeable, "t", "t", area, at);
             let o = s.w.get_mut(t).unwrap();
             // Alive: a placeable's health is its own state.
-            o.state.insert("health", 10);
+            o.insert_state("health", 10);
             o.interaction_radius = radius;
             o.orientation = orientation;
             t
@@ -777,7 +777,7 @@ fn door_and_user() -> (World, u32, u32) {
     let mut w = World::default();
     let area = w.module();
     let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::new(0.0, 1.0, 0.0));
-    w.get_mut(door).unwrap().state.insert("health", 1);
+    w.get_mut(door).unwrap().insert_state("health", 1);
     let user = w.add(ObjectType::Creature, "user", "user", area, Vec3::ZERO);
     w.set_dead_for_test(user, false);
     (w, door, user)
@@ -847,7 +847,7 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
         other
     }
     fn a_dead_door(w: &mut World, door: u32, _: u32) -> u32 {
-        w.get_mut(door).unwrap().state.insert("health", 0);
+        w.get_mut(door).unwrap().insert_state("health", 0);
         door
     }
     fn a_dead_door_with_loot(w: &mut World, door: u32, user: u32) -> u32 {
@@ -902,7 +902,7 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
 #[test]
 fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     let (mut w, door, user) = door_and_user();
-    w.get_mut(door).unwrap().state.insert(TRAP_FLAG, 1);
+    w.get_mut(door).unwrap().insert_state(TRAP_FLAG, 1);
     assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
     let due = w.take_due_for_test();
     let sprung: Vec<(u32, u32)> = due
@@ -1173,7 +1173,7 @@ fn a_deathblows_cast_takes_its_attacker_out_of_the_others_way_while_it_plays() {
     /// A count above the one a creature starts with, so that "down by one" and "set to one" differ.
     const COUNT: i32 = 2;
     let (mut s, a, t) = blow_stage(true);
-    s.w.get_mut(a).unwrap().state.insert(INTERACTION_COUNT, COUNT);
+    s.w.get_mut(a).unwrap().insert_state(INTERACTION_COUNT, COUNT);
     deathblow(&mut s, a, t);
     s.frame(FRAME_MS);
     assert_eq!(interaction_count(&s, a), Some(COUNT - 1));

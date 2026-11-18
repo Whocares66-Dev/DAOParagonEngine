@@ -176,7 +176,7 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_style_through_an_unequip() {
         assert!(g.equip_item(c, sword, MAIN, -1));
         assert_eq!(weapon_style_of(&mut g, c), 1, "{case}: fixture");
         g.w.set_dead_for_test(c, dead);
-        g.w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        g.w.get_mut(c).unwrap().insert_state("body_bag", bag as i32);
         if loot {
             g.create("robe", bag, 1);
         }

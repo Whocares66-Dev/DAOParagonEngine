@@ -16,10 +16,10 @@ use paragon_core::world::state::object::Object;
 pub fn set_map_note(o: &mut Object, note: Option<daolib_sys::MapNote>) {
     match note {
         Some(n) => {
-            o.state.insert("has_map_note", 1);
-            o.state.insert("map_note_enabled", n.enabled.into());
-            o.state.insert("map_note_type", n.kind);
-            o.state.insert("map_note_text", n.text as i32);
+            o.insert_state("has_map_note", 1);
+            o.insert_state("map_note_enabled", n.enabled.into());
+            o.insert_state("map_note_type", n.kind);
+            o.insert_state("map_note_text", n.text as i32);
         }
         None => {
             for key in ["has_map_note", "map_note_enabled", "map_note_type", "map_note_text"] {

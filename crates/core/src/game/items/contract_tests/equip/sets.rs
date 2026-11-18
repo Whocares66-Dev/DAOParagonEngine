@@ -435,8 +435,7 @@ fn a_load_sets_the_active_set_before_the_items() {
     let c = b.stranger();
     b.w.get_mut(c)
         .unwrap()
-        .state
-        .insert(crate::world::state::object::WEAPON_SET, SET_1);
+        .insert_state(crate::world::state::object::WEAPON_SET, SET_1);
     let in_set = |set| Holding::Slot { slot: MAIN, set };
     let stowed = b
         .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &saved("sword"), in_set(SET_0)))

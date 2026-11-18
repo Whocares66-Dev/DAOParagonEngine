@@ -38,7 +38,7 @@ fn the_background_defaults_row_is_race_class_and_background_or_minus_1() {
     let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     for o in [made, thing] {
         let x = w.get_mut(o).unwrap();
-        x.state.insert("race", 3);
+        x.insert_state("race", 3);
         x.properties.store(CLASS, BASE, 2.0);
         x.properties.store(BACKGROUND, BASE, 5.0);
     }

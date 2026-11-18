@@ -43,7 +43,7 @@ impl Functions<'_> {
         if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
             let pack = self.game.world.pack_of(o);
             if let Some(p) = self.game.world.get_mut(pack) {
-                p.state.insert(
+                p.insert_state(
                     crate::game::items::list_item_location::MAX_SLOTS,
                     size.clamp(1, MAX_INVENTORY),
                 );

@@ -71,7 +71,7 @@ fn the_reset_gives_a_new_partys_purse_plots_map_and_play_time() {
     update(&mut w, 30.0);
     assert!(w.play_time() as i32 > 0, "time played before");
     let party = w.party();
-    w.get_mut(party).unwrap().state.insert("money", 250);
+    w.get_mut(party).unwrap().insert_state("money", 250);
     w.plots.load(&[("old_plot".to_owned(), [3, 0, 0, 0])]);
     w.map_zoom = 0.25;
     w.legend_visible = true;

@@ -596,7 +596,7 @@ fn areas_the_module_and_the_party_are_not_placed_objects_to_the_object_commands(
     let (mut w, area) = world();
     let c = creature(&mut w, area, "c", Vec3::ZERO);
     let (module, party) = (w.module(), w.party());
-    w.get_mut(area).expect("the area").state.insert("has_conversation", 1);
+    w.get_mut(area).expect("the area").insert_state("has_conversation", 1);
     assert_eq!(ask_of(&mut w, c, GET_AREA, c), Value::Object(area));
     assert_eq!(ask_of(&mut w, c, GET_AREA, area), Value::Object(OBJECT_INVALID));
     assert_eq!(ask_of(&mut w, c, GET_NAME_STRREF, c), Value::Int(-1));

@@ -178,7 +178,7 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
     ] {
         let (mut w, area) = scan_world();
         let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-        w.get_mut(plate).unwrap().state.insert("health", 1);
+        w.get_mut(plate).unwrap().insert_state("health", 1);
         apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
         let aoe = the_aoe(&w).expect("an area effect made");
         let id = w.get(plate).unwrap().effects[0].id;
@@ -261,7 +261,7 @@ fn an_effects_removal_naming_no_area_effect_destroys_nothing() {
 fn a_kept_effect_applied_again_makes_a_new_area_effect() {
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
-    w.get_mut(plate).unwrap().state.insert("health", 1);
+    w.get_mut(plate).unwrap().insert_state("health", 1);
     apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
     let first = the_aoe(&w).unwrap();
     crate::game::effects::suspend::remove_all_effects_keep(
@@ -341,7 +341,7 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
         };
         let (mut w, area) = scan_world();
         let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-        w.get_mut(plate).unwrap().state.insert("health", 1);
+        w.get_mut(plate).unwrap().insert_state("health", 1);
         apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
         let aoe = the_aoe(&w).unwrap();
         let held = w.get(plate).unwrap().effects[0].id;
@@ -387,7 +387,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
         // The plate, a creature standing on it and one listed that has walked off with no diff of its own.
         let (mut w, area) = scan_world();
         let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-        w.get_mut(plate).unwrap().state.insert("health", 1);
+        w.get_mut(plate).unwrap().insert_state("health", 1);
         let on = creature_at(&mut w, area, 0.0);
         let off = creature_at(&mut w, area, 0.0);
         apply_on(&mut w, plate, plate, PLATE_ROW, DURATION_TEMPORARY, 30.0);
@@ -425,7 +425,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
     // Its effect run out: the effect goes first, then the destroy's EXIT at once, the area effect gone.
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-    w.get_mut(plate).unwrap().state.insert("health", 1);
+    w.get_mut(plate).unwrap().insert_state("health", 1);
     let c = joined_at(&mut w, ObjectType::Creature, area, xyz(9.5, 9.5, 0.0));
     apply_on(&mut w, plate, plate, PLATE_ROW, DURATION_TEMPORARY, 30.0);
     let aoe = the_aoe(&w).unwrap();

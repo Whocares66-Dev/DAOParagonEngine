@@ -249,15 +249,14 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // (CALL 0x00632880 at 0x006BEC1B, CALL 0x00632950 at 0x006BEC55, CALL 0x00632A20 at 0x006BEC89), after this borrow.
         // The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath), which the decay tick goes on adding to.
         if let Some(bag) = c.body_bag_id {
-            o.state.insert("body_bag", bag as i32);
+            o.insert_state("body_bag", bag as i32);
         }
         o.creature.decay.dead_ms = f64::from(c.time_since_death.max(0));
         // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).
         o.creature.items_scaled = c.items_scaled;
         // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
         if let Some(gender) = c.appearance.gender {
-            o.state
-                .insert("gender", paragon_core::world::creature::appearance::set_gender(gender)); // CALL 0x0074A99A
+            o.insert_state("gender", paragon_core::world::creature::appearance::set_gender(gender)); // CALL 0x0074A99A
         }
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
@@ -465,34 +464,32 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         }
         // Its health (+0x66C, as SetPlaceableHealth and damage leave it; the save's CurrentHealth): a gate bashed down
         // stays down after a load, not its template's again (#296).
-        o.state.insert("health", p.health as i32);
+        o.insert_state("health", p.health as i32);
         // The rest `CCPlaceable::LoadFromStruct` (0x0074FE30) reads: MaxHealth (+0x670), Rank (+0x6BC), TreasureCategory (+0x6C0)
         // and PickLock (+0x5E0), a lock changed since the template's staying so. The trap's detection and disarm difficulties
         // (+0x644, +0x648; 16260, 16261) too, where the record has them: else the template's stay.
         if let Some(d) = p.detect_check {
-            o.state.insert("trap_detection_difficulty", d);
+            o.insert_state("trap_detection_difficulty", d);
         }
         if let Some(d) = p.disarm_check {
-            o.state.insert("trap_disarm_difficulty", d);
+            o.insert_state("trap_disarm_difficulty", d);
         }
-        o.state.insert("max_health", p.max_health as i32);
-        o.state
-            .insert(paragon_core::world::objects::placeables::TREASURE_RANK, p.rank);
-        o.state.insert(
+        o.insert_state("max_health", p.max_health as i32);
+        o.insert_state(paragon_core::world::objects::placeables::TREASURE_RANK, p.rank);
+        o.insert_state(
             paragon_core::world::objects::placeables::TREASURE_CATEGORY,
             p.treasure_group,
         );
-        o.state.insert("pick_lock_level", p.pick_lock);
+        o.insert_state("pick_lock_level", p.pick_lock);
         // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
         // (+0x664 is read whatever the flag, as it is saved whatever the flag: 0x0074D600.)
         if let Some(creature) = p.lootable_object {
-            o.state.insert("body_bag_of", creature as i32);
+            o.insert_state("body_bag_of", creature as i32);
         }
         // Its corpse's appearance (+0x668, LootableCreatureAppearanceType): what names the model a decayed bag is drawn
         // and met by (`level::corpse_model_of`), kept by the save as the engine's is.
         if let Some(appearance) = p.lootable_appearance.filter(|&a| a != 0) {
-            o.state
-                .insert(paragon_core::world::doors::BODY_BAG_APPEARANCE, appearance.into());
+            o.insert_state(paragon_core::world::doors::BODY_BAG_APPEARANCE, appearance.into());
         }
         set_vars(&mut o.locals, &p.vars);
         if !p.event_script.is_empty() {
@@ -752,7 +749,7 @@ mod tests {
             ..Default::default()
         });
         // SetMapPinState's change of the enabled flag (+0x444).
-        world.get_mut(id).unwrap().state.insert("map_note_enabled", 0);
+        world.get_mut(id).unwrap().insert_state("map_note_enabled", 0);
         let kept = crate::ui::fog::map_note_of(world.get(id).unwrap());
         assert_eq!(kept, Some(note(false)));
         let (world, id) = waypoint_loaded(SavedWaypoint {
@@ -918,7 +915,7 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074fe30_rank_lock_and_treasure_are_the_saves() {
         let (mut world, id) = placeable_in_world();
-        world.get_mut(id).unwrap().state.insert("pick_lock_level", 10);
+        world.get_mut(id).unwrap().insert_state("pick_lock_level", 10);
         let saved = SavedPlaceable {
             active: true,
             rank: 3,
@@ -977,8 +974,8 @@ mod tests {
     fn load_from_struct_0x0074fe30_trap_difficulties_only_where_saved() {
         let (mut world, id) = placeable_in_world();
         let o = world.get_mut(id).unwrap();
-        o.state.insert("trap_detection_difficulty", 5);
-        o.state.insert("trap_disarm_difficulty", 6);
+        o.insert_state("trap_detection_difficulty", 5);
+        o.insert_state("trap_disarm_difficulty", 6);
         let saved = SavedPlaceable {
             active: true,
             detect_check: Some(9),
@@ -1080,8 +1077,7 @@ mod tests {
         world
             .get_mut(id)
             .unwrap()
-            .state
-            .insert(paragon_core::world::doors::BODY_BAG_APPEARANCE, 4);
+            .insert_state(paragon_core::world::doors::BODY_BAG_APPEARANCE, 4);
         let saved = SavedPlaceable {
             active: true,
             lootable_appearance: None,
@@ -1102,7 +1098,7 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074fe30_no_saved_lootable_object_keeps_the_link() {
         let (mut world, id) = placeable_in_world();
-        world.get_mut(id).unwrap().state.insert("body_bag_of", 9);
+        world.get_mut(id).unwrap().insert_state("body_bag_of", 9);
         let saved = SavedPlaceable {
             active: true,
             lootable_object: None,

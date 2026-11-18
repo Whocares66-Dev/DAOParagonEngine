@@ -57,7 +57,7 @@ impl Functions<'_> {
         let on = m.pop_int()? != 0;
         // The waypoint's own MapNoteEnabled (+0x444), which the area's placing and a save set as it loads.
         if let Some(o) = self.game.world.get_mut(pin).filter(|o| o.kind == ObjectType::Waypoint) {
-            o.state.insert("map_note_enabled", on.into());
+            o.insert_state("map_note_enabled", on.into());
         }
         Ok(())
     }
@@ -173,8 +173,8 @@ mod tests {
         w.put_in_area(hero, area);
         let pin = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
         let o = w.get_mut(pin).unwrap();
-        o.state.insert("has_map_note", 1);
-        o.state.insert("map_note_enabled", enabled);
+        o.insert_state("has_map_note", 1);
+        o.insert_state("map_note_enabled", enabled);
         (w, pin)
     }
 
@@ -243,10 +243,10 @@ mod tests {
         use crate::scripting::commands::names::SET_MAP_PIN_STATE;
         use crate::world::state::object::ObjectType;
         let (mut w, noteless) = pin_world(0);
-        w.get_mut(noteless).unwrap().state.insert("has_map_note", 0);
+        w.get_mut(noteless).unwrap().insert_state("has_map_note", 0);
         let elsewhere_area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let elsewhere = w.add(ObjectType::Waypoint, "wp2", "wp2", elsewhere_area, Vec3::ZERO);
-        w.get_mut(elsewhere).unwrap().state.insert("has_map_note", 1);
+        w.get_mut(elsewhere).unwrap().insert_state("has_map_note", 1);
         for pin in [noteless, elsewhere] {
             run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(1), Value::Object(pin)])
                 .0
@@ -328,7 +328,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert("map_note_enabled", 1);
+        w.get_mut(p).unwrap().insert_state("map_note_enabled", 1);
         for o in [c, p, crate::scripting::value::OBJECT_INVALID] {
             let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(o)]);
             assert!(result.is_ok());

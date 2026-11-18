@@ -885,8 +885,7 @@ pub(super) fn set_up_hero(w: &mut World, tables: &crate::test_support::TableRows
     let hero = w.hero();
     w.get_mut(hero)
         .unwrap()
-        .state
-        .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
+        .insert_state(crate::world::creature::char_type::CHAR_TYPE, 1);
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = Some(tables);
     crate::world::properties::load_property_rows(f.game.world, f.game.tables());

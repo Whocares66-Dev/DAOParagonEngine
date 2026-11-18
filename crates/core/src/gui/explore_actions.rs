@@ -792,7 +792,7 @@ mod tests {
         let foe = creature(&mut w, "foe", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
-        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        w.get_mut(foe).unwrap().insert_state("stealth", 1);
         assert_eq!(get_primary_action_kind(&w, &host(), foe), KIND_NONE);
         assert_eq!(get_secondary_action_kind(&w, &host(), foe), KIND_ATTACK);
     }
@@ -1563,7 +1563,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let member = foe(&mut w, area);
         set_follower_state(&mut w, member, 1);
-        w.get_mut(member).unwrap().state.insert("stealth", 1);
+        w.get_mut(member).unwrap().insert_state("stealth", 1);
         w.set_dead_for_test(member, true);
         let host = Cursors { talkers: vec![member] };
         let hero = w.hero();
@@ -1593,7 +1593,7 @@ mod explore_mode_tests {
         let speaker = bystander(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
         for c in [corpse, enemy, speaker] {
-            w.get_mut(c).unwrap().state.insert("stealth", 1);
+            w.get_mut(c).unwrap().insert_state("stealth", 1);
             assert_eq!(get_primary_action_kind(&w, &host, c), KIND_NONE, "{c}");
         }
     }
@@ -1603,7 +1603,7 @@ mod explore_mode_tests {
         let corpse = foe(w, area);
         w.set_dead_for_test(corpse, true);
         let bag = offering(w, area, 1, 0);
-        w.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         w.set_money(corpse, 10);
         corpse
     }
@@ -1736,7 +1736,7 @@ mod explore_mode_tests {
         let fighter = foe(&mut w, area);
         set_follower_state(&mut w, fighter, 1);
         w.set_dead_for_test(fighter, true);
-        w.get_mut(fighter).unwrap().state.insert("body_bag", member as i32);
+        w.get_mut(fighter).unwrap().insert_state("body_bag", member as i32);
         assert_eq!(get_secondary_action_kind(&w, &host, fighter), KIND_INVALID);
     }
 
@@ -1754,7 +1754,7 @@ mod explore_mode_tests {
         let corpse = looted_corpse(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
         for (c, kind) in [(enemy, KIND_ATTACK), (speaker, KIND_TALK), (corpse, KIND_USE)] {
-            w.get_mut(c).unwrap().state.insert("stealth", 1);
+            w.get_mut(c).unwrap().insert_state("stealth", 1);
             assert_eq!(get_secondary_action_kind(&w, &host, c), kind, "{c}");
             assert_eq!(get_primary_action_kind(&w, &host, c), KIND_NONE, "{c}");
         }
@@ -1774,10 +1774,10 @@ mod explore_mode_tests {
         assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_NONE);
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_USE);
         // A link to a bag that is gone (no object of that id): still 8.
-        w.get_mut(corpse).unwrap().state.insert("body_bag", 0x0BAD_0002);
+        w.get_mut(corpse).unwrap().insert_state("body_bag", 0x0BAD_0002);
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_USE);
         // No link (-1, or none recorded): 0, not an attack or a talk.
-        w.get_mut(corpse).unwrap().state.insert("body_bag", -1);
+        w.get_mut(corpse).unwrap().insert_state("body_bag", -1);
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_NONE);
         w.get_mut(corpse).unwrap().state.remove("body_bag");
         assert_eq!(get_secondary_action_kind(&w, &host, corpse), KIND_NONE);
@@ -1925,8 +1925,7 @@ mod explore_mode_tests {
         let chest = offering(&mut w, area, 1, 0);
         w.get_mut(chest)
             .unwrap()
-            .state
-            .insert(crate::game::combat::perception::IS_HOSTILE, 1);
+            .insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
         for command in [
             on(crate::game::commands::MOVE_TO_OBJECT, enemy),
             on(crate::game::commands::START_CONVERSATION, enemy),
@@ -1973,8 +1972,7 @@ mod explore_mode_tests {
         );
         w.get_mut(enemy)
             .unwrap()
-            .state
-            .insert(crate::game::combat::perception::IS_HOSTILE, 0);
+            .insert_state(crate::game::combat::perception::IS_HOSTILE, 0);
         assert_eq!(hostile_target_of_creature(&w, hero), None);
     }
 
@@ -2126,7 +2124,7 @@ mod explore_mode_tests {
             get_object_cursor_name(&mut w, &host, speaker, false, false),
             CURSOR_CONVERSE
         );
-        w.get_mut(speaker).unwrap().state.insert("statue", 1);
+        w.get_mut(speaker).unwrap().insert_state("statue", 1);
         assert_eq!(
             get_object_cursor_name(&mut w, &host, speaker, false, false),
             CURSOR_EXAMINE
@@ -2146,7 +2144,7 @@ mod explore_mode_tests {
             area,
             Vec3::ZERO,
         );
-        w.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         w.set_dead_for_test(corpse, true);
         let name = get_object_cursor_name(&mut w, &Cursors::default(), corpse, true, false);
         assert_eq!(name, CURSOR_CHEST);
@@ -2331,7 +2329,7 @@ mod explore_mode_tests {
         let (mut w, area) = world();
         let speaker = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(creature_cursor_name(&w, None, speaker, KIND_TALK), CURSOR_CONVERSE);
-        w.get_mut(speaker).unwrap().state.insert("statue", 1);
+        w.get_mut(speaker).unwrap().insert_state("statue", 1);
         assert_eq!(creature_cursor_name(&w, None, speaker, KIND_TALK), CURSOR_EXAMINE);
     }
 
@@ -2590,7 +2588,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let foe = foe(&mut w, area);
-        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        w.get_mut(foe).unwrap().insert_state("stealth", 1);
         primary(&mut w, foe);
         assert!(w.get(hero).unwrap().commands.is_empty());
         assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
@@ -2754,7 +2752,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let foe = foe(&mut w, area);
-        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        w.get_mut(foe).unwrap().insert_state("stealth", 1);
         primary(&mut w, foe);
         assert!(
             w.get(hero).unwrap().commands.is_empty(),
@@ -3023,7 +3021,7 @@ mod explore_mode_tests {
         for link in [None, Some(0x0BAD_0005)] {
             match link {
                 None => w.get_mut(corpse).unwrap().state.remove("body_bag"),
-                Some(l) => w.get_mut(corpse).unwrap().state.insert("body_bag", l),
+                Some(l) => w.get_mut(corpse).unwrap().insert_state("body_bag", l),
             };
             perform(
                 &mut w,

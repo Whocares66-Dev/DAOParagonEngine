@@ -135,8 +135,7 @@ mod tests {
         world
             .get_mut(area)
             .unwrap()
-            .state
-            .insert(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, FIXTURE_MIN);
+            .insert_state(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, FIXTURE_MIN);
         let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
         assert_eq!(saved.min_creature_importance, Some(FIXTURE_MIN));
     }

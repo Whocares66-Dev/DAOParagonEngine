@@ -408,7 +408,7 @@ mod tests {
         let n = stats_floaty_numbers(&world, id, false, false);
         assert_eq!((n.current, n.total), (40, 50));
         assert_eq!(n.rank, 0);
-        world.get_mut(id).unwrap().state.insert("rank", 3);
+        world.get_mut(id).unwrap().insert_state("rank", 3);
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 3, "+0x4B0");
         let mut rows = crate::world::properties::definitions::Rows::new();
         rows.insert(
@@ -445,8 +445,7 @@ mod tests {
         world
             .get_mut(id)
             .unwrap()
-            .state
-            .insert(crate::game::combat::perception::IS_HOSTILE, 1);
+            .insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
         assert_eq!(
             stats_floaty_numbers(&world, id, false, false).flags,
             STATS_NAME_AND_HEALTH + STATS_HOSTILE
@@ -473,8 +472,8 @@ mod tests {
         let id = creature(&mut world);
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 0);
         let o = world.get_mut(id).unwrap();
-        o.state.insert("rank", 4);
-        o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
+        o.insert_state("rank", 4);
+        o.insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
         o.creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);

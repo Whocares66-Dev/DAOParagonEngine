@@ -2349,7 +2349,7 @@ mod tests {
     fn refresh_is_in_party_0x006bd4d0_a_combatant_takes_no_quickbar_step() {
         let (mut w, hero, _, _) = gui_party();
         w.interface.quickbars.insert(hero, Quickbar::default());
-        w.get_mut(hero).unwrap().state.insert("combatant", 1);
+        w.get_mut(hero).unwrap().insert_state("combatant", 1);
         w.slice.set_client_pass([(hero, Some(0.1))]);
         update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         assert!(!w.interface.quickbar_cursor.contains_key(&hero));
@@ -2440,7 +2440,7 @@ mod tests {
     #[test]
     fn update_member_gui_stats_0x0062fd60_refreshes_the_pool_state_whatever_the_creatures_update() {
         let (mut w, _, member, _) = gui_party();
-        w.get_mut(member).unwrap().state.insert("combatant", 1);
+        w.get_mut(member).unwrap().insert_state("combatant", 1);
         w.get_mut(member).unwrap().creature.timers.effects_dirty = true;
         w.get_mut(member).unwrap().state.remove("can_change_equipment");
         crate::game::creature_update::refresh_pool_member_state_in_update(&mut w, None, member);

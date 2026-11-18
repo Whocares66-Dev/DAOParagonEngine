@@ -2548,7 +2548,7 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
     let far = world.add(ObjectType::Sound, "fire", "fire", other, Vec3::ZERO);
     let music = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
     let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
-    world.get_mut(music).unwrap().state.insert(MUSIC_VOLUME_TRIGGER, 1);
+    world.get_mut(music).unwrap().insert_state(MUSIC_VOLUME_TRIGGER, 1);
     run(
         &mut world,
         vec![

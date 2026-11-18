@@ -320,7 +320,7 @@ fn a_placeables_use_circle_is_a_body_bags_creatures_size_or_four_spaces() {
     use crate::world::doors::{body_bag_radius, no_patch_radius, use_circle_radius};
     let (mut w, p) = made();
     assert_eq!(use_circle_radius(None, seen(&w, p), 0.5), no_patch_radius(0.5));
-    object(&mut w, p).state.insert("body_bag_of", 7);
+    object(&mut w, p).insert_state("body_bag_of", 7);
     assert_eq!(use_circle_radius(None, seen(&w, p), 0.5), body_bag_radius(0.0, 0.5));
     assert!(
         body_bag_radius(1.0, 0.35) > body_bag_radius(0.3, 0.35),

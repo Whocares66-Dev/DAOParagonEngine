@@ -122,7 +122,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         w.party_state.item_abilities.insert(hero, vec![instance]);
         let a = follower(&mut w, "a", AVAILABLE);
         let c = stranger(&mut w, "c");
-        w.get_mut(c).unwrap().state.insert(crate::game::items::money::MONEY, 50);
+        w.get_mut(c).unwrap().insert_state(crate::game::items::money::MONEY, 50);
         assert!(!w.interface.quickbars.contains_key(&c));
         match number {
             Some(n) => set_state(&mut w, c, n),
@@ -363,7 +363,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         let party = w.party();
         let a = follower(&mut w, "a", AVAILABLE);
         let f = stranger(&mut w, "f");
-        w.get_mut(f).unwrap().state.insert(crate::game::items::money::MONEY, 50);
+        w.get_mut(f).unwrap().insert_state(crate::game::items::money::MONEY, 50);
         set_state(&mut w, f, before);
         let c = follower(&mut w, "c", AVAILABLE);
         PartyTactics::restore(&mut w, f, &used_tactics());
@@ -763,10 +763,9 @@ fn set_party_leader_orders_the_talk_tables_by_the_leaders_gender() {
     let woman = follower(&mut w, "w", ACTIVE);
     w.get_mut(woman)
         .unwrap()
-        .state
-        .insert("gender", crate::gui::portrait::GENDER_FEMALE);
+        .insert_state("gender", crate::gui::portrait::GENDER_FEMALE);
     let man = stranger(&mut w, "m");
-    w.get_mut(man).unwrap().state.insert("gender", 1);
+    w.get_mut(man).unwrap().insert_state("gender", 1);
     let unset = stranger(&mut w, "u");
     assert_eq!(w.party_state.talk_female, None, "the hero's, until named");
     // (case, how, creature, female after)

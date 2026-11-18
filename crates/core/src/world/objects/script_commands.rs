@@ -1328,7 +1328,7 @@ mod deactivate_hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_skips_an_object_not_a_creature() {
         let (mut w, area) = scene();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert(IS_HOSTILE, 1);
+        w.get_mut(p).unwrap().insert_state(IS_HOSTILE, 1);
         let c = grouped(&mut w, area, 1);
         w.deactivate_hostiles();
         assert!(active(&w, p));
@@ -2188,7 +2188,7 @@ mod get_max_health_tests {
     fn get_max_health_pops_one_object_and_pushes_one_int() {
         let (mut w, area) = world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert(MAX_HEALTH, 9);
+        w.get_mut(p).unwrap().insert_state(MAX_HEALTH, 9);
         let run = |w: &mut World, top: Value| {
             let ops = vec![
                 Op::Const(Value::Int(5)),

@@ -869,7 +869,7 @@ mod tests {
     fn a_ghost_neither_minds_nor_is_minded() {
         let mut world = World::default();
         let (a, b) = (creature(&mut world, Vec3::ZERO), creature(&mut world, Vec3::ZERO));
-        world.get_mut(b).unwrap().state.insert("ghost", 1);
+        world.get_mut(b).unwrap().insert_state("ghost", 1);
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, a, &[b]);
         assert_eq!(blocked, Blocked::Clear);
@@ -896,7 +896,7 @@ mod tests {
         let mut world = World::default();
         let walker = creature(&mut world, Vec3::ZERO);
         world.party_state.selection.put(&[walker]);
-        world.get_mut(walker).unwrap().state.insert("ghost", 1);
+        world.get_mut(walker).unwrap().insert_state("ghost", 1);
         let _ahead = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
         crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
@@ -1749,7 +1749,7 @@ mod tests {
         let mut world = World::default();
         let walker = creature(&mut world, Vec3::ZERO);
         world.party_state.selection.put(&[walker]);
-        world.get_mut(walker).unwrap().state.insert("ghost", 1);
+        world.get_mut(walker).unwrap().insert_state("ghost", 1);
         let ahead = member(&mut world, Vec3::new(0.0, 0.3, 0.0));
         crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
@@ -1941,7 +1941,7 @@ mod tests {
         let stranger = creature(&mut world, Vec3::new(-0.1, 0.5, 0.0));
         let solid = creature(&mut world, Vec3::new(0.0, 0.6, 0.0));
         for ghost in [one, stranger] {
-            world.get_mut(ghost).unwrap().state.insert("ghost", 1);
+            world.get_mut(ghost).unwrap().insert_state("ghost", 1);
         }
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = crate::scripting::delivery::functions(&mut world);
@@ -2060,7 +2060,7 @@ mod tests {
             creature(&mut world, Vec3::ZERO),
             creature(&mut world, Vec3::ZERO),
         );
-        world.get_mut(ghost_one).unwrap().state.insert("ghost", 1);
+        world.get_mut(ghost_one).unwrap().insert_state("ghost", 1);
         let streams = world.random;
         for state in [Blocked::Settling(100), Blocked::Waiting(50), Blocked::Repath] {
             let mut blocked = state;
@@ -2071,7 +2071,7 @@ mod tests {
         react(&mut world, &mut blocked, a, &[]);
         react(&mut world, &mut blocked, a, &[ghost_one, b]);
         assert_eq!(blocked, Blocked::Clear);
-        world.get_mut(a).unwrap().state.insert("ghost", 1);
+        world.get_mut(a).unwrap().insert_state("ghost", 1);
         react(&mut world, &mut blocked, a, &[b]);
         assert_eq!(blocked, Blocked::Clear);
         assert_eq!(world.random, streams);
@@ -2186,7 +2186,7 @@ mod tests {
         let one = member(&mut world, Vec3::ZERO);
         let stranger = creature(&mut world, Vec3::ZERO);
         let ghost_one = creature(&mut world, Vec3::ZERO);
-        world.get_mut(ghost_one).unwrap().state.insert("ghost", 1);
+        world.get_mut(ghost_one).unwrap().insert_state("ghost", 1);
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         for _ in 0..20 {
             let (want, streams) = rolled(&world, 2);

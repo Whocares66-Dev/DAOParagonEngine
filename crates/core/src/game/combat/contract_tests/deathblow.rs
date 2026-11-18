@@ -161,7 +161,7 @@ fn a_deathblows_end_sets_the_interaction_count_to_one() {
         let mut w = World::default();
         let a = attacker(&mut w);
         if let Some(count) = before {
-            w.get_mut(a).unwrap().state.insert(INTERACTION_COUNT, count);
+            w.get_mut(a).unwrap().insert_state(INTERACTION_COUNT, count);
         }
         end(&mut w, a, CLEARED);
         assert_eq!(
@@ -238,7 +238,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     let slowed = w.interface.time_scale.current();
     w.interface.camera_followed.push(p);
     let o = w.get_mut(p).unwrap();
-    o.state.insert(INTERACTION_COUNT, 3);
+    o.insert_state(INTERACTION_COUNT, 3);
     o.placement.manual = true;
     w.command_ended(p, &done, CLEARED, false);
     assert_eq!(

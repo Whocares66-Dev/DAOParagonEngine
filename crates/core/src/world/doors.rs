@@ -99,7 +99,7 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32,
         // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
         .map_or(0, |c| i32::from(c.appearance as u16));
     if let Some(b) = world.get_mut(bag) {
-        b.state.insert(BODY_BAG_APPEARANCE, appearance);
+        b.insert_state(BODY_BAG_APPEARANCE, appearance);
     }
 }
 

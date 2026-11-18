@@ -799,7 +799,7 @@ fn set_max_health_0x0065a330_stores_a_placeables_maximum_and_leaves_its_health()
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().state.insert("health", 40);
+    w.get_mut(p).unwrap().insert_state("health", 40);
     for maximum in [70, 10, 0, -4] {
         call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(maximum)]);
         assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(p)]), [I(maximum)]);
@@ -887,7 +887,7 @@ fn is_dead_and_get_health_agree() {
     assert_eq!(check(&mut w, c), 12);
     // A placeable: its health (none set, 0); a waypoint 1; an item -1; no object -1, not dead.
     assert_eq!(check(&mut w, p), 0);
-    w.get_mut(p).unwrap().state.insert("health", 30);
+    w.get_mut(p).unwrap().insert_state("health", 30);
     assert_eq!(check(&mut w, p), 30);
     assert_eq!(check(&mut w, wp), 1);
     assert_eq!(check(&mut w, item), -1);
@@ -944,7 +944,7 @@ fn get_health_of_other_kinds_is_their_slot() {
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
     call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(70)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
-    w.get_mut(p).unwrap().state.insert("health", 30);
+    w.get_mut(p).unwrap().insert_state("health", 30);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(30)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(wp)]), [I(1)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(item)]), [I(-1)]);
@@ -1019,9 +1019,9 @@ fn is_dead_0x0065a3a0_of_a_placeable_is_its_health_at_or_below_0() {
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
-    w.get_mut(p).unwrap().state.insert("health", 30);
+    w.get_mut(p).unwrap().insert_state("health", 30);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(0)]);
-    w.get_mut(p).unwrap().state.insert("health", -2);
+    w.get_mut(p).unwrap().insert_state("health", -2);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
 }
 
@@ -1465,7 +1465,7 @@ fn get_creature_body_bag_0x0065f3d0_answers_none_for_an_object_not_a_creature() 
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(bag)]), [O(OBJECT_INVALID)]);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().state.insert("body_bag", bag as i32);
+    w.get_mut(p).unwrap().insert_state("body_bag", bag as i32);
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(p)]), [O(OBJECT_INVALID)]);
 }
 
@@ -2170,7 +2170,7 @@ fn get_can_die_permanently_a_creature_outside_the_pool_without_no_perm_death_can
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
-    w.get_mut(c).unwrap().state.insert("no_perm_death", 0);
+    w.get_mut(c).unwrap().insert_state("no_perm_death", 0);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
 }
 
@@ -2180,7 +2180,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
     let mut w = World::default();
     let c = creature(&mut w);
     for flag in [1, 2, -1] {
-        w.get_mut(c).unwrap().state.insert("no_perm_death", flag);
+        w.get_mut(c).unwrap().insert_state("no_perm_death", flag);
         assert_eq!(can_die_permanently(&mut w, c, c), [I(0)], "flag {flag}");
     }
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::AVAILABLE);
@@ -2192,7 +2192,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
 fn get_can_die_permanently_a_pool_member_cannot() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("no_perm_death", 0);
+    w.get_mut(c).unwrap().insert_state("no_perm_death", 0);
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
@@ -2233,7 +2233,7 @@ fn get_can_die_permanently_anything_not_a_creature_cannot() {
     let mut w = World::default();
     let c = creature(&mut w);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    w.get_mut(p).unwrap().state.insert("no_perm_death", 0);
+    w.get_mut(p).unwrap().insert_state("no_perm_death", 0);
     for o in [p, 9999, OBJECT_INVALID] {
         assert_eq!(can_die_permanently(&mut w, c, o), [I(0)], "object {o}");
     }
@@ -2259,7 +2259,7 @@ fn get_can_die_permanently_changes_nothing() {
     let c = creature(&mut w);
     let a = creature(&mut w);
     crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::AVAILABLE);
-    w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
+    w.get_mut(c).unwrap().insert_state("no_perm_death", 1);
     let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().state.clone());
     let before = (states(&w), crate::game::party::membership::pool(&w));
     for o in [c, a, w.hero()] {
@@ -4892,7 +4892,7 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
 fn add_body_bag_of(w: &mut World, c: u32) -> u32 {
     let area = w.get(c).unwrap().area;
     let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+    w.get_mut(bag).unwrap().insert_state("body_bag_of", c as i32);
     crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
     bag
 }

@@ -141,8 +141,8 @@ pub fn load_template_dialog(o: &mut crate::world::state::object::Object, dialog:
     if dialog.is_empty() {
         return;
     }
-    o.strings.insert("dialog", dialog.to_ascii_lowercase());
-    o.state.insert("has_conversation", 1);
+    o.insert_string("dialog", dialog.to_ascii_lowercase());
+    o.insert_state("has_conversation", 1);
 }
 
 /// What `CCObject::ReadFields` (0x0069AAD0) reads of an `.are` instance besides its template's fields: none where the instance
@@ -244,8 +244,8 @@ impl crate::world::World {
             && let Some(o) = self.get_mut(object)
         {
             // HasConversation answers the resref's being set (the template load's `has_conversation`, level.rs).
-            o.state.insert("has_conversation", i32::from(!dialog.is_empty()));
-            o.strings.insert("dialog", dialog.to_lowercase());
+            o.insert_state("has_conversation", i32::from(!dialog.is_empty()));
+            o.insert_string("dialog", dialog.to_lowercase());
         }
     }
 }
@@ -752,8 +752,8 @@ pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     let id = world.add_as(s.id, ObjectType::Sound, s.tag, "", area_object, s.at);
     if let Some(o) = world.get_mut(id) {
         o.load_rotation(s.turn);
-        o.state.insert(SOUND_ACTIVE, s.active.into());
-        o.state.insert(SOUND_PLAYING, 0);
+        o.insert_state(SOUND_ACTIVE, s.active.into());
+        o.insert_state(SOUND_PLAYING, 0);
     }
     id
 }

@@ -370,8 +370,7 @@ fn area_sounds(
         if let (Some(area), Some(world)) = (linked, world.as_deref_mut())
             && let Some(w) = o.world_object(&mut world.0, area)
         {
-            w.state
-                .insert(paragon_core::gui::sound::SOUND_PLAYING, o.started.into());
+            w.insert_state(paragon_core::gui::sound::SOUND_PLAYING, o.started.into());
         }
         if order != InWorldOrder::StopAndDelete {
             continue;
@@ -708,7 +707,7 @@ mod tests {
         );
         assert!(ambience.link(area, "TST100AR_AUDIO", &[amb]));
         // ActivateSoundByTag("amb", FALSE), as core keeps it on the object.
-        world.get_mut(amb).unwrap().state.insert(SOUND_ACTIVE, 0);
+        world.get_mut(amb).unwrap().insert_state(SOUND_ACTIVE, 0);
         ambience.follow(&mut world);
         let (own, regions) = ambience.saved("TST100AR_AUDIO").expect("the area's");
         assert!(!own[0].active, "the object a script switched off");

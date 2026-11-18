@@ -593,7 +593,7 @@ fn which_on_hit_property_is_shown() {
             LONGSWORD
         };
         if let Stealthy = setup {
-            b.w.get_mut(hero).unwrap().state.insert("stealth", 1);
+            b.w.get_mut(hero).unwrap().insert_state("stealth", 1);
             crate::game::creature_update::refresh_party_byte(&mut b.w, hero);
         }
         let item = with_properties(&mut b, base, props);
@@ -1158,11 +1158,11 @@ fn stealth_hides_the_on_hit_visual_until_it_ends() {
     assert!(b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, plain, plain)));
     assert!(shown(&b, plain).is_empty());
     let (hero, item) = hand_item(&mut b, LONGSWORD, &[(13, 1), (10, 3)]);
-    b.w.get_mut(hero).unwrap().state.insert("stealth", 1);
+    b.w.get_mut(hero).unwrap().insert_state("stealth", 1);
     crate::game::creature_update::refresh_party_byte(&mut b.w, hero);
     assert!(b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, item, item)));
     assert!(shown(&b, item).is_empty(), "the hero is in the party and in stealth");
-    b.w.get_mut(hero).unwrap().state.insert("stealth", 0);
+    b.w.get_mut(hero).unwrap().insert_state("stealth", 0);
     b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, item, item));
     assert_eq!(shown(&b, item), [10]);
 }

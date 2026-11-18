@@ -59,7 +59,7 @@ pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: b
     let Some(o) = world.get_mut(object) else { return };
     let count = movement::interaction_count(o);
     let new = count + if up { 1 } else { -1 };
-    o.state.insert(INTERACTION_COUNT, new);
+    o.insert_state(INTERACTION_COUNT, new);
     if (count > 0) != (new > 0) {
         movement::apply_controller_interaction(world, object, u8::from(new > 0));
     }

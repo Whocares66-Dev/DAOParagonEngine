@@ -46,7 +46,7 @@ impl Functions<'_> {
     pub(crate) fn play_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
-            x.state.insert(SOUND_PLAYING, 1);
+            x.insert_state(SOUND_PLAYING, 1);
             self.game.world.interface.sounds.push(SoundRequest::StartObject(o));
         }
         Ok(())
@@ -58,7 +58,7 @@ impl Functions<'_> {
     pub(crate) fn stop_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
-            x.state.insert(SOUND_PLAYING, 0);
+            x.insert_state(SOUND_PLAYING, 0);
             self.game.world.interface.sounds.push(SoundRequest::StopObject(o));
         }
         Ok(())
@@ -110,7 +110,7 @@ impl Functions<'_> {
             if x.state.get(MUSIC_VOLUME_TRIGGER).copied().unwrap_or(0) == 0 {
                 continue;
             }
-            x.state.insert(MUSIC_VOLUME_STATE, state);
+            x.insert_state(MUSIC_VOLUME_STATE, state);
             self.game
                 .world
                 .interface
@@ -359,7 +359,7 @@ mod tests {
     fn activate_sound_by_tag_0x0065d0c0_the_same_value_does_nothing() {
         let (mut world, area) = controlled_world();
         let fire = sound_in(&mut world, area, "fire", true);
-        world.get_mut(fire).unwrap().state.insert(SOUND_PLAYING, 0);
+        world.get_mut(fire).unwrap().insert_state(SOUND_PLAYING, 0);
         run_script(&mut world, activate(1, "fire")).unwrap();
         assert_eq!(
             flags(&world, fire),
@@ -404,8 +404,8 @@ mod tests {
     fn music_trigger(world: &mut World, area: u32, tag: &str, state: i32) -> u32 {
         let o = world.add(ObjectType::Trigger, tag, tag, area, Vec3::ZERO);
         let x = world.get_mut(o).unwrap();
-        x.state.insert(MUSIC_VOLUME_TRIGGER, 1);
-        x.state.insert(MUSIC_VOLUME_STATE, state);
+        x.insert_state(MUSIC_VOLUME_TRIGGER, 1);
+        x.insert_state(MUSIC_VOLUME_STATE, state);
         o
     }
 
@@ -492,7 +492,7 @@ mod tests {
         let creature = world.add(ObjectType::Creature, "mus", "mus", area, Vec3::ZERO);
         let sound = world.add(ObjectType::Sound, "mus", "mus", area, Vec3::ZERO);
         for o in [creature, sound] {
-            world.get_mut(o).unwrap().state.insert(MUSIC_VOLUME_TRIGGER, 1);
+            world.get_mut(o).unwrap().insert_state(MUSIC_VOLUME_TRIGGER, 1);
         }
         run_script(&mut world, volume_state(4, "mus")).unwrap();
         assert!(world.interface.sounds.is_empty());

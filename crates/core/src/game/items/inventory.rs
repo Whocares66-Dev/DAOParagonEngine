@@ -589,10 +589,11 @@ pub(crate) fn for_script_remove_items_by_tag(game: &mut Game<'_>, moved: Vec<u32
 pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     let o = game.world.get(source)?;
     let mut data = o.item.clone()?;
-    let (tag, resref, script, strings, effects) = (
+    let (tag, resref, script, name, strings, effects) = (
         o.tag.clone(),
         o.resref.clone(),
         o.script.clone(),
+        o.name.clone(),
         o.strings.clone(),
         o.effects.valid().cloned().collect::<Vec<_>>(),
     );
@@ -610,6 +611,7 @@ pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     let c = game.world.get_mut(id)?;
     c.item = Some(data);
     c.script = script;
+    c.name = name;
     c.strings = strings;
     c.effects = effects.into();
     // `SetItemMaterialType` (0x00758C68): the copy's rune slots sized for it; its cost is the source's after.

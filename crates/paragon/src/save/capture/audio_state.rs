@@ -345,8 +345,7 @@ mod tests {
         script
             .get_mut(sound)
             .unwrap()
-            .state
-            .insert(paragon_core::gui::sound::SOUND_ACTIVE, 0);
+            .insert_state(paragon_core::gui::sound::SOUND_ACTIVE, 0);
         let mut host = bevy::ecs::world::World::new();
         host.insert_resource(crate::scripting::ScriptWorld(script));
         host.insert_resource(crate::world::level::AreaToShow(Some(audio_area())));

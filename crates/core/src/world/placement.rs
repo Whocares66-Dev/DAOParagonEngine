@@ -729,7 +729,7 @@ mod tests {
         let area = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         if let Some(g) = gender {
-            w.get_mut(c).unwrap().state.insert("gender", g);
+            w.get_mut(c).unwrap().insert_state("gender", g);
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(data);
@@ -1170,9 +1170,9 @@ mod tests {
         let mut met = ids(&mut world);
         met.sort();
         assert_eq!(met, both);
-        world.get_mut(b).unwrap().state.insert("stealth", 1);
+        world.get_mut(b).unwrap().insert_state("stealth", 1);
         assert_eq!(ids(&mut world), [a]);
-        world.get_mut(b).unwrap().state.insert("stealth", 0);
+        world.get_mut(b).unwrap().insert_state("stealth", 0);
         // One in a room out of view is no disc either.
         crate::world::creature::room_visibility::set_shown_in_room(&mut world, b, false);
         assert_eq!(ids(&mut world), [a]);
@@ -1356,9 +1356,9 @@ mod tests {
     fn create_physics_controller_builds_none_for_a_ghost() {
         let mut world = crate::world::World::default();
         let (_, other) = other_in_an_area(&mut world);
-        world.get_mut(other).unwrap().state.insert("ghost", 1);
+        world.get_mut(other).unwrap().insert_state("ghost", 1);
         assert!(!crate::scripting::delivery::functions(&mut world).has_controller(other));
-        world.get_mut(other).unwrap().state.insert("ghost", 0);
+        world.get_mut(other).unwrap().insert_state("ghost", 0);
         assert!(crate::scripting::delivery::functions(&mut world).has_controller(other));
     }
 
@@ -2028,7 +2028,7 @@ mod tests {
     #[test]
     fn cccreature_on_position_changed_0x006b5ef0_does_not_snap_without_a_controller() {
         let (mut w, _, c) = plate(OUTSIDE, false);
-        w.get_mut(c).unwrap().state.insert("ghost", 1);
+        w.get_mut(c).unwrap().insert_state("ghost", 1);
         let to = Vec3::new(20.0, 0.0, 0.0);
         assert_eq!(moved(&mut w, c, to), to);
     }

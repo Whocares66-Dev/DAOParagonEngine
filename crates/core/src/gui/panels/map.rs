@@ -1281,8 +1281,8 @@ mod tests {
     fn waypoint(w: &mut World, area: u32, has: i32, enabled: i32) -> u32 {
         let id = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
         let o = w.get_mut(id).unwrap();
-        o.state.insert("has_map_note", has);
-        o.state.insert("map_note_enabled", enabled);
+        o.insert_state("has_map_note", has);
+        o.insert_state("map_note_enabled", enabled);
         id
     }
 
@@ -1351,8 +1351,8 @@ mod tests {
         let (mut w, area) = plot_world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let o = w.get_mut(p).unwrap();
-        o.state.insert("has_map_note", 1);
-        o.state.insert("map_note_enabled", 1);
+        o.insert_state("has_map_note", 1);
+        o.insert_state("map_note_enabled", 1);
         assert!(!update_map_note_list(&w, p));
     }
 

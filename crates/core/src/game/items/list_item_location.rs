@@ -33,7 +33,7 @@ impl World {
     /// location's +0x28 before its list).
     pub fn set_max_slots(&mut self, o: u32, slots: i32) {
         if let Some(p) = self.get_mut(o) {
-            p.state.insert(MAX_SLOTS, slots);
+            p.insert_state(MAX_SLOTS, slots);
         }
     }
 

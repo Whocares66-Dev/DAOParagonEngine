@@ -376,7 +376,7 @@ fn use_fixture(kind: ObjectType, at: Vec3, command: impl Fn(u32) -> CommandData)
     let user = w.add(kind, "u", "u", area, Vec3::ZERO);
     set_health(&mut w, user, 10.0);
     let target = w.add(ObjectType::Placeable, "p", "p", area, at);
-    w.get_mut(target).unwrap().state.insert("health", 1);
+    w.get_mut(target).unwrap().insert_state("health", 1);
     w.add_command(user, command(target));
     events(&mut w);
     (w, user, target)
@@ -833,7 +833,7 @@ fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
     set_health(&mut w, c, 10.0);
     let t = w.add(ObjectType::Placeable, "t", "t", area, at);
     let o = w.get_mut(t).unwrap();
-    o.state.insert("health", 10);
+    o.insert_state("health", 10);
     o.interaction_radius = radius;
     o.orientation = orientation;
     w.add_command(
@@ -2132,8 +2132,7 @@ fn a_heros_jump_to_a_location_stays_under_way_while_it_is_in_no_area() {
     let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
     w.get_mut(c)
         .unwrap()
-        .state
-        .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
+        .insert_state(crate::world::creature::char_type::CHAR_TYPE, 1);
     w.put_in_area(c, GONE);
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert!(ended(&mut w, c).is_empty(), "not ended");
@@ -3005,7 +3004,7 @@ fn a_creatures_move_to_a_placeable_in_reach_succeeds_using_nothing() {
 /// The use's walk to a placeable dead since it began.
 fn dead_since() -> Vec<(i32, i32)> {
     let (mut w, c, p, mut host, mut grid, now) = use_walking();
-    w.get_mut(p).unwrap().state.insert("health", 0);
+    w.get_mut(p).unwrap().insert_state("health", 0);
     step_on(&mut w, &mut host, c, now, &mut grid);
     ended(&mut w, c)
 }
@@ -3100,7 +3099,7 @@ fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
     let o = w.get_mut(p).unwrap();
     o.position = Vec3::new(0.5, 0.0, 0.0);
     if door {
-        o.state.insert("base_type", 1);
+        o.insert_state("base_type", 1);
     }
     use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
     host.spot = None;
@@ -3111,7 +3110,7 @@ fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
 /// A use of a live placeable whose own spot is none (the body finds none).
 fn placeable_without_a_spot() -> Vec<(i32, i32)> {
     let (mut w, c, p) = using(ObjectType::Placeable, Vec3::new(3.0, 0.0, 0.0));
-    w.get_mut(p).unwrap().state.insert("health", 1);
+    w.get_mut(p).unwrap().insert_state("health", 1);
     step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
     ended(&mut w, c)
 }

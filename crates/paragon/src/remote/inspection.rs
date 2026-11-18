@@ -109,7 +109,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
                         .or_else(|| paragon_core::world::creature::state_key(name)),
                     value.as_i64(),
                 ) {
-                    o.state.insert(key, v as i32);
+                    o.insert_state(key, v as i32);
                 }
             }
         }

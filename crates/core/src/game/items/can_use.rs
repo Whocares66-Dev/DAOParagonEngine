@@ -168,7 +168,7 @@ pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
 /// passes the property's id from that list, not an index).
 pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, property: i32) -> i32 {
     if let Some(o) = game.world.get_mut(creature) {
-        o.state.insert(CAN_USE_ITEM, 0);
+        o.insert_state(CAN_USE_ITEM, 0);
     }
     let script = itemprps::condition_script(game.tables(), property);
     let mut e = EventData::new(EVENT_RESTRICTION);

@@ -45,7 +45,7 @@ impl Functions<'_> {
                 if no_perm_death != 0
                     && let Some(o) = self.game.world.get_mut(id)
                 {
-                    o.state.insert("no_perm_death", no_perm_death);
+                    o.insert_state("no_perm_death", no_perm_death);
                 }
             }
             return id;

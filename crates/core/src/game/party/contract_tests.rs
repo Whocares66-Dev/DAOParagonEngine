@@ -120,7 +120,7 @@ pub(super) fn set_state(w: &mut World, o: u32, state: i32) {
 }
 
 pub(super) fn rank(w: &mut World, o: u32, r: i32) {
-    w.get_mut(o).unwrap().state.insert(CHAR_TYPE, r);
+    w.get_mut(o).unwrap().insert_state(CHAR_TYPE, r);
 }
 
 /// The ON_SELECT events given since the queue was emptied.

@@ -691,7 +691,7 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
     if of == crate::game::party::membership::PARTY_GROUP {
         let hostile = combat::hostile_to_group(world, of, creature);
         if let Some(o) = world.get_mut(creature) {
-            o.state.insert(IS_HOSTILE, i32::from(hostile));
+            o.insert_state(IS_HOSTILE, i32::from(hostile));
         }
     }
 }
@@ -704,7 +704,7 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
 pub fn cache_hostility(world: &mut World, creature: u32) {
     let hostile = world.hostile(crate::game::party::membership::PARTY_GROUP, group(world, creature));
     if let Some(o) = world.get_mut(creature) {
-        o.state.insert(IS_HOSTILE, i32::from(hostile));
+        o.insert_state(IS_HOSTILE, i32::from(hostile));
     }
 }
 

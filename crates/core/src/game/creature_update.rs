@@ -124,16 +124,15 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
     }
     let Some(o) = world.get_mut(id) else { return };
-    o.state.insert(
+    o.insert_state(
         CAN_CHANGE_EQUIPMENT,
         i32::from(flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0),
     );
     // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no validity asked.
     let summoned = crate::game::effects::holder::is_summoned_creature(o.effects.with_invalid(), id);
     let summoned_id = crate::game::effects::holder::summoned_creature_id(o.effects.with_invalid(), id);
-    o.state.insert(IS_SUMMONED_CREATURE, i32::from(summoned));
-    o.state
-        .insert(SUMMONED_CREATURE_ID, summoned_id.map_or(-1, |id| id as i32));
+    o.insert_state(IS_SUMMONED_CREATURE, i32::from(summoned));
+    o.insert_state(SUMMONED_CREATURE_ID, summoned_id.map_or(-1, |id| id as i32));
 }
 
 /// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
@@ -646,7 +645,7 @@ mod tests {
     fn refresh_is_in_party_0x006bd4d0_a_combatant_skips_the_member_block() {
         let (mut w, c) = setup();
         let o = w.get_mut(c).unwrap();
-        o.state.insert("combatant", 1);
+        o.insert_state("combatant", 1);
         o.creature.timers.effects_dirty = true;
         o.creature.timers.stealth_dirty = true;
         assert!(!client_update_combatant_block(&w, c));
@@ -708,7 +707,7 @@ mod tests {
         let (mut w, hero, other) = pool_world();
         refresh_pool_member_state(&mut w, None, hero);
         crate::game::party::selection::take_input_group_refreshes(&mut w);
-        w.get_mut(hero).unwrap().state.insert(CAN_CHANGE_EQUIPMENT, 0);
+        w.get_mut(hero).unwrap().insert_state(CAN_CHANGE_EQUIPMENT, 0);
         w.interface.quickbars.get_mut(&hero).unwrap().locked = true;
         w.get_mut(hero).unwrap().effects.push(link(1, vec![other, hero]));
         refresh_pool_member_state(&mut w, None, hero);
@@ -1207,10 +1206,10 @@ mod tests {
         let far = w.add(ObjectType::Creature, "f", "", 99_999, Vec3::ZERO);
         let statue_block = |w: &World| crate::frame::turn_of(w, c).is_some_and(|t| t.statue_block);
         assert!(statue_block(&w) && !updates(&w, far));
-        w.get_mut(c).unwrap().state.insert("statue", 1);
+        w.get_mut(c).unwrap().insert_state("statue", 1);
         let combatant_block = |w: &World| crate::frame::turn_of(w, c).is_some_and(|t| t.combatant_block);
         assert!(combatant_block(&w) && !statue_block(&w));
-        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        w.get_mut(c).unwrap().insert_state("combatant", 1);
         assert!(updates(&w, c) && !combatant_block(&w));
     }
 
@@ -1915,7 +1914,7 @@ mod tests {
         crate::game::party::membership::add_non_party_follower(&mut w, escort);
         raise_update_events(&mut w, 16.0);
         assert!(party_byte(&w, escort) && !party_byte(&w, c));
-        w.get_mut(c).unwrap().state.insert("statue", 1);
+        w.get_mut(c).unwrap().insert_state("statue", 1);
         crate::game::party::membership::set_follower_state(&mut w, c, 1);
         raise_update_events(&mut w, 16.0);
         assert!(!party_byte(&w, c), "a statue's byte is not made again");

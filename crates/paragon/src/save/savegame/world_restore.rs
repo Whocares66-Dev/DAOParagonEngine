@@ -293,7 +293,7 @@ fn read_party(
             apply_creature(f, id, m);
             barred.push((id, m));
             if let Some(o) = f.game.world.get_mut(id) {
-                o.state.insert("humanoid", 1);
+                o.insert_state("humanoid", 1);
             }
         }
         // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world lacks
@@ -366,7 +366,7 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
         } else {
             h.event_script.clone()
         };
-        o.state.insert("humanoid", 1);
+        o.insert_state("humanoid", 1);
     }
 }
 

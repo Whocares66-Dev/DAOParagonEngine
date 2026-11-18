@@ -204,7 +204,7 @@ fn a_placeable_of_a_type_removed_when_dead_loses_its_patch_as_it_dies() {
     for (case, health, removed, lost) in cases {
         let (mut w, p) = made();
         match health {
-            Some(h) => _ = object(&mut w, p).state.insert("health", h),
+            Some(h) => _ = object(&mut w, p).insert_state("health", h),
             None => _ = object(&mut w, p).state.remove("health"),
         }
         assert_eq!(patch_lost_dead(seen(&w, p), || removed), lost, "{case}");

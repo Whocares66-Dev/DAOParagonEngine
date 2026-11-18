@@ -268,6 +268,22 @@ fn a_copy_has_no_script_variables_runes_or_reservations() {
     assert_eq!(kept.item.as_ref().unwrap().runes, [rune, OBJECT_INVALID]);
 }
 
+/// When an item is copied, the item shall immediately give the copy the source's name, its strref and its text.
+/// [`CCItem::CopyFrom` 0x007589D0: the name attribute (+0xD4, a TlkString) assigned from the source's]
+#[test]
+fn a_copy_takes_the_sources_name() {
+    let mut g = Bench::new();
+    let source = g.loose("sword");
+    g.w.get_mut(source).unwrap().name = crate::world::state::object::TlkString {
+        strref: Some(1234),
+        text: Some("Blade".into()),
+    };
+    let copy = g
+        .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
+        .unwrap();
+    assert_eq!(g.w.get(copy).unwrap().name, g.w.get(source).unwrap().name);
+}
+
 /// When an item is copied, the item shall immediately give the copy the source's valid effects only, in their order.
 /// [`CCItem::CopyFrom` 0x007589D0 at 0x00758B19..0x00758B52]
 #[test]

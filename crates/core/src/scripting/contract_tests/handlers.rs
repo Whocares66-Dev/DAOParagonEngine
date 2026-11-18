@@ -107,7 +107,7 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
         let o = match char_type {
             Some(t) => {
                 if let Some(t) = t {
-                    w.get_mut(c).unwrap().state.insert(CHAR_TYPE, t);
+                    w.get_mut(c).unwrap().insert_state(CHAR_TYPE, t);
                 }
                 c
             }

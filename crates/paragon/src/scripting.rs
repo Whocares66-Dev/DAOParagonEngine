@@ -94,10 +94,10 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
     };
     if let Some(r) = resolved {
         c.appearance = r.appearance;
-        c.state.insert("gender", r.gender);
+        c.insert_state("gender", r.gender);
     }
     if let Some(race) = race {
-        c.state.insert("race", race as i32);
+        c.insert_state("race", race as i32);
     }
 }
 

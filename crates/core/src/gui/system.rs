@@ -2259,11 +2259,11 @@ mod tests {
     #[test]
     fn handle_message_show_container_gui_message_0x0060c670_ignores_the_placeables_own_flag() {
         let (mut w, _, chest, _) = containers();
-        w.get_mut(chest).unwrap().state.insert("cannot_add_items", 1);
+        w.get_mut(chest).unwrap().insert_state("cannot_add_items", 1);
         w.interface.open_container = Some(chest);
         w.interface.open_container_can_add = true;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
-        w.get_mut(chest).unwrap().state.insert("cannot_add_items", 0);
+        w.get_mut(chest).unwrap().insert_state("cannot_add_items", 0);
         w.interface.open_container_can_add = false;
         assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
     }

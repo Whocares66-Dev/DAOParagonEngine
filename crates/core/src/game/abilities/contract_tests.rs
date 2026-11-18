@@ -826,7 +826,7 @@ pub(super) fn running(w: &mut World, o: u32, ability: i32, tag: &str, left: f32,
 
 /// `c` of a combatant type other than 0, as its template gives it.
 pub(super) fn not_a_combatant(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().state.insert("combatant", 1);
+    w.get_mut(c).unwrap().insert_state("combatant", 1);
 }
 
 /// `c` a participant of a conversation (the dialogue's frozen set).
@@ -969,7 +969,7 @@ pub(super) fn conjure_state(w: &mut World, o: u32, ability: Option<i32>) {
     if w.get(o).unwrap().kind == ObjectType::Creature {
         crate::game::combat::set_conjuring(w, o, ability);
     } else if let Some(ability) = ability {
-        w.get_mut(o).unwrap().state.insert(CONJURING, ability);
+        w.get_mut(o).unwrap().insert_state(CONJURING, ability);
     }
 }
 

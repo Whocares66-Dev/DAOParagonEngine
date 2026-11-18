@@ -553,7 +553,7 @@ mod tests {
     /// `CAppearance::SaveToStruct` (0x00748E90): the gender (0x3FC2) is the appearance's byte (+0x50, 0x00748EFE).
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_gender() {
-        let saved = saved_appearance(|w, c| _ = w.get_mut(c).unwrap().state.insert("gender", 2));
+        let saved = saved_appearance(|w, c| _ = w.get_mut(c).unwrap().insert_state("gender", 2));
         assert_eq!(saved.gender, Some(2));
     }
 
@@ -651,7 +651,7 @@ mod tests {
         let worn = item();
         let stowed = item();
         let o = world.get_mut(c).unwrap();
-        o.state.insert("weapon_set", active);
+        o.insert_state("weapon_set", active);
         o.equipped.insert(slot, worn);
         o.weapon_sets.insert((1 - active, stowed_slot), stowed);
         let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
@@ -811,14 +811,13 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        world.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         world.get_mut(corpse).unwrap().creature.decay.dead_ms = 45_000.0;
-        world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        world.get_mut(bag).unwrap().insert_state("body_bag_of", corpse as i32);
         world
             .get_mut(bag)
             .unwrap()
-            .state
-            .insert(paragon_core::world::objects::placeables::IS_BODY_BAG, 1);
+            .insert_state(paragon_core::world::objects::placeables::IS_BODY_BAG, 1);
         world.set_hostile(18, 0, true);
         world.set_hostile(18, 4, true);
 
@@ -892,8 +891,7 @@ mod tests {
         world
             .get_mut(bag)
             .unwrap()
-            .state
-            .insert(paragon_core::world::doors::BODY_BAG_APPEARANCE, KEPT);
+            .insert_state(paragon_core::world::doors::BODY_BAG_APPEARANCE, KEPT);
         let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
         assert_eq!(placeable.lootable_appearance, Some(3));
 
@@ -1046,8 +1044,7 @@ mod tests {
         let saved = written(|w, c| {
             w.get_mut(c)
                 .unwrap()
-                .state
-                .insert(paragon_core::world::area_index::CREATURE_IMPORTANCE, 1);
+                .insert_state(paragon_core::world::area_index::CREATURE_IMPORTANCE, 1);
         });
         assert_eq!(saved.importance, 1);
         assert_eq!(written(|_, _| {}).importance, 0);
@@ -1098,7 +1095,7 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_no_perm_death() {
         assert!(!written(|_, _| {}).no_perm_death);
         let saved = written(|w, c| {
-            w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
+            w.get_mut(c).unwrap().insert_state("no_perm_death", 1);
         });
         assert!(saved.no_perm_death);
     }
@@ -1141,7 +1138,7 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_the_body_bag_and_time_since_death() {
         let saved = written(|w, c| {
             let o = w.get_mut(c).unwrap();
-            o.state.insert("body_bag", 42);
+            o.insert_state("body_bag", 42);
             o.creature.decay.dead_ms = 1500.0;
         });
         assert_eq!((saved.body_bag_id, saved.time_since_death), (Some(42), 1500));
@@ -1188,7 +1185,7 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_stealth_and_items_scaled() {
         let saved = written(|w, c| {
             let o = w.get_mut(c).unwrap();
-            o.state.insert("stealth", 1);
+            o.insert_state("stealth", 1);
             o.creature.items_scaled = true;
         });
         assert_eq!((saved.stealth, saved.items_scaled), (1, true));
@@ -1271,9 +1268,11 @@ mod tests {
             ("placeable_treasure_category", 7),
             ("pick_lock_level", 25),
         ];
-        let state = &mut world.get_mut(chest).unwrap().state;
-        state.extend(KEPT);
-        state.insert("health", 10);
+        let chest_o = world.get_mut(chest).unwrap();
+        for (key, v) in KEPT {
+            chest_o.insert_state(key, v);
+        }
+        chest_o.insert_state("health", 10);
         let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
 
         let mut fresh = World::default();
@@ -1292,7 +1291,7 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        fresh.get_mut(chest).unwrap().state.insert("pick_lock_level", 10_000);
+        fresh.get_mut(chest).unwrap().insert_state("pick_lock_level", 10_000);
         {
             let mut f = paragon_core::scripting::delivery::functions(&mut fresh);
             savegame::saved_objects::apply_placeable(&mut f, chest, &placeable);

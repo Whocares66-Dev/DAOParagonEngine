@@ -145,7 +145,7 @@ fn scene() -> Scene {
     for o in [hero, chest] {
         world.get_mut(o).unwrap().script = "counts_swords".into();
     }
-    world.get_mut(chest).unwrap().state.insert(CANNOT_ADD, 1);
+    world.get_mut(chest).unwrap().insert_state(CANNOT_ADD, 1);
     let mut b = Bench::over(world, area, Tables);
     b.scripts.add("counts_swords", counts_swords_ops());
     Scene { b, hero, chest }
@@ -181,15 +181,14 @@ impl Scene {
             .w
             .get_mut(self.chest)
             .unwrap()
-            .state
-            .insert("body_bag_of", corpse as i32);
+            .insert_state("body_bag_of", corpse as i32);
         (corpse, self.chest)
     }
 
     /// A corpse and the chest as its body bag linked both ways, the corpse dead as `dead` says.
     fn corpse_with_bag(&mut self, dead: bool) -> (u32, u32) {
         let (corpse, bag) = self.corpse_and_bag();
-        self.b.w.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        self.b.w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         self.b.w.set_dead_for_test(corpse, dead);
         (corpse, bag)
     }
@@ -200,11 +199,11 @@ impl Scene {
         let corpse = self.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         let bag = self.b.w.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
         let o = self.b.w.get_mut(bag).unwrap();
-        o.state.insert("body_bag_of", corpse as i32);
-        o.state.insert(CANNOT_ADD, 1);
+        o.insert_state("body_bag_of", corpse as i32);
+        o.insert_state(CANNOT_ADD, 1);
         let appearance = if coin { COIN_BAG_APPEARANCE } else { OTHER_APPEARANCE };
-        o.state.insert(crate::world::doors::BODY_BAG_APPEARANCE, appearance);
-        self.b.w.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        o.insert_state(crate::world::doors::BODY_BAG_APPEARANCE, appearance);
+        self.b.w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         (corpse, bag)
     }
 
@@ -387,8 +386,7 @@ fn a_member_takes_into_the_partys_backpack_against_its_size() {
     s.b.w
         .get_mut(party)
         .unwrap()
-        .state
-        .insert(crate::game::items::list_item_location::MAX_SLOTS, size);
+        .insert_state(crate::game::items::list_item_location::MAX_SLOTS, size);
     assert_eq!(
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest))
             .0
@@ -854,7 +852,7 @@ fn an_emptied_body_bag_is_made_not_interactive() {
         if bag_of_a_corpse {
             s.corpse_and_bag();
         } else if !left {
-            s.b.w.get_mut(bag).unwrap().state.insert(CANNOT_ADD, 0);
+            s.b.w.get_mut(bag).unwrap().insert_state(CANNOT_ADD, 0);
         }
         if left || take_all {
             s.give(bag, "sword", 1);
@@ -910,15 +908,15 @@ fn an_emptied_coin_bag_is_destroyed() {
         let corpse = s.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         let bag = s.b.w.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
         let o = s.b.w.get_mut(bag).unwrap();
-        o.state.insert(CANNOT_ADD, 1);
+        o.insert_state(CANNOT_ADD, 1);
         if linked {
-            o.state.insert("body_bag_of", corpse as i32);
+            o.insert_state("body_bag_of", corpse as i32);
         }
         if let Some(a) = appearance {
-            o.state.insert(crate::world::doors::BODY_BAG_APPEARANCE, a);
+            o.insert_state(crate::world::doors::BODY_BAG_APPEARANCE, a);
         }
         if model {
-            o.strings.insert("model", COIN_BAG_MODEL.to_owned());
+            o.insert_string("model", COIN_BAG_MODEL.to_owned());
         }
         s.give(bag, "arrows", 3);
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, bag));
@@ -1018,7 +1016,7 @@ fn an_emptied_body_bags_creature_starts_decaying_if_it_may() {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(false);
         if combatant {
-            s.b.w.get_mut(corpse).unwrap().state.insert("combatant", 1);
+            s.b.w.get_mut(corpse).unwrap().insert_state("combatant", 1);
         }
         assert!(!s.b.w.get(corpse).unwrap().creature.decay.delay_set, "{case}");
         s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
@@ -1082,11 +1080,11 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     );
     assert_eq!(s.lootable(bag), None, "no creature");
     let hero = s.hero;
-    s.b.w.get_mut(corpse).unwrap().state.insert("body_bag", hero as i32);
+    s.b.w.get_mut(corpse).unwrap().insert_state("body_bag", hero as i32);
     assert_eq!(s.lootable(corpse), None, "a creature recorded as the bag");
     s.b.w.get_mut(corpse).unwrap().state.remove("body_bag");
     assert_eq!(s.lootable(corpse), None, "no bag recorded");
-    s.b.w.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+    s.b.w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
     s.b.w.destroy(bag);
     assert_eq!(s.lootable(corpse), None, "the bag gone");
     // Through a fill and a take-all: the bag while it holds the loot, none once emptied.

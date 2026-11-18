@@ -318,8 +318,8 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         let o = w.get_mut(hero).expect("the hero");
-        o.strings.insert(SOUND_SET, "ss_a".to_owned());
-        o.strings.insert(DEFAULT_SOUND_SET, "ss_b".to_owned());
+        o.insert_string(SOUND_SET, "ss_a".to_owned());
+        o.insert_string(DEFAULT_SOUND_SET, "ss_b".to_owned());
         let (same, _) = set_sound_set(&mut w, &[string("ss_a"), Value::Object(hero)], &[]);
         assert!(same.is_ok());
         assert_eq!(sound_sets(&w, hero), ("ss_a".to_owned(), "ss_b".to_owned()));
@@ -339,8 +339,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero)
             .expect("the hero")
-            .strings
-            .insert(SOUND_SET, "ss_a".to_owned());
+            .insert_string(SOUND_SET, "ss_a".to_owned());
         let (result, _) = set_sound_set(&mut w, &[string(""), Value::Object(hero)], &[]);
         assert!(result.is_ok());
         assert_eq!(sound_sets(&w, hero), (String::new(), String::new()));

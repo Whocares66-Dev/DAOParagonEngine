@@ -1069,7 +1069,7 @@ pub fn apply_controller_interaction(world: &mut crate::world::World, creature: u
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     {
         let include = argument != 0 && o.scene.shown();
-        o.state.insert(CONTROLLER_INCLUDED, i32::from(include));
+        o.insert_state(CONTROLLER_INCLUDED, i32::from(include));
     }
 }
 
@@ -1078,7 +1078,7 @@ pub fn apply_controller_interaction(world: &mut crate::world::World, creature: u
 pub fn set_controller_interaction_count(world: &mut crate::world::World, creature: u32, count: i32) {
     let low = count as u8;
     if let Some(o) = world.get_mut(creature) {
-        o.state.insert(INTERACTION_COUNT, i32::from(low));
+        o.insert_state(INTERACTION_COUNT, i32::from(low));
     }
     apply_controller_interaction(world, creature, low);
 }
@@ -3651,11 +3651,11 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_passes_the_count_above_zero() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, -1);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, -1);
         apply_controller_interaction(&mut w, c, 1);
         refresh_controller_interaction(&mut w, c);
         assert!(!included(&w, c));
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 2);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 2);
         refresh_controller_interaction(&mut w, c);
         assert!(included(&w, c));
     }
@@ -3664,7 +3664,7 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_includes_a_shown_creature_with_a_count_above_zero() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 1);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 1);
         apply_controller_interaction(&mut w, c, 0);
         refresh_controller_interaction(&mut w, c);
         assert!(included(&w, c));
@@ -3674,11 +3674,11 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_compares_the_whole_count_not_its_low_byte() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 256);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 256);
         apply_controller_interaction(&mut w, c, 0);
         refresh_controller_interaction(&mut w, c);
         assert!(included(&w, c));
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 0);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 0);
         refresh_controller_interaction(&mut w, c);
         assert!(!included(&w, c));
     }
@@ -3687,7 +3687,7 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_excludes_a_hidden_creature() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 3);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 3);
         apply_controller_interaction(&mut w, c, 1);
         crate::world::objects::scene::set_visibility_target(&mut w, c, false);
         refresh_controller_interaction(&mut w, c);
@@ -3698,10 +3698,10 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_leaves_the_count_as_it_is() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, -3);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, -3);
         refresh_controller_interaction(&mut w, c);
         assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], -3);
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 300);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 300);
         refresh_controller_interaction(&mut w, c);
         assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 300);
     }
@@ -3711,12 +3711,12 @@ mod controller_tests {
     #[test]
     fn set_visible_refreshes_controller_interaction_0x0069ebd0_from_the_count_as_it_stands() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 1);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 1);
         crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
         assert!(!included(&w, c));
         crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(included(&w, c));
-        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, -1);
+        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, -1);
         crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
         crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(!included(&w, c));

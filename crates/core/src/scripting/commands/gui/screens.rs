@@ -126,8 +126,7 @@ impl Functions<'_> {
             if kind == Some(ObjectType::Placeable)
                 && let Some(o) = self.game.world.get_mut(container)
             {
-                o.state
-                    .insert(crate::game::items::loot::CANNOT_ADD, i32::from(!can_add));
+                o.insert_state(crate::game::items::loot::CANNOT_ADD, i32::from(!can_add));
             }
             self.game.world.interface.open_container = Some(container);
             self.game.world.interface.open_container_can_add = can_add;

@@ -40,7 +40,7 @@ impl Functions<'_> {
             }
             Some(ObjectType::Placeable) => {
                 if let Some(o) = self.game.world.get_mut(o) {
-                    o.state.insert(crate::world::objects::MAX_HEALTH, n);
+                    o.insert_state(crate::world::objects::MAX_HEALTH, n);
                 }
             }
             _ => {}

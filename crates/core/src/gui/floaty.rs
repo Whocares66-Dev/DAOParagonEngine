@@ -4124,8 +4124,7 @@ mod tests {
     fn set_cached_hostile(h: &mut Host, c: u32, hostile: bool) {
         h.w.get_mut(c)
             .unwrap()
-            .state
-            .insert(crate::game::combat::perception::IS_HOSTILE, i32::from(hostile));
+            .insert_state(crate::game::combat::perception::IS_HOSTILE, i32::from(hostile));
     }
 
     /// SignalDamage (oDamager, oTarget) run by the hero's script and the layer taking what it asked: whether the damager's
@@ -4276,8 +4275,8 @@ mod tests {
         h.rooms = HashMap::from([(p, 4), (a, 7)]);
         let set = |h: &mut Host, one: i32, two: i32| {
             let o = h.w.get_mut(p).unwrap();
-            o.state.insert(ROOM_1, one);
-            o.state.insert(ROOM_2, two);
+            o.insert_state(ROOM_1, one);
+            o.insert_state(ROOM_2, two);
         };
         set(&mut h, 7, 3);
         assert!(is_within_camera_range(&h, p), "RoomID1");
@@ -4299,8 +4298,8 @@ mod tests {
         h.members = vec![a, b];
         h.rooms = HashMap::from([(a, 7)]);
         let o = h.w.get_mut(p).unwrap();
-        o.state.insert(ROOM_1, -1);
-        o.state.insert(ROOM_2, -1);
+        o.insert_state(ROOM_1, -1);
+        o.insert_state(ROOM_2, -1);
         assert!(!is_within_camera_range(&h, p));
     }
 
@@ -4414,13 +4413,12 @@ mod tests {
         let (mut h, p) = placeable_marker_host();
         h.w.get_mut(p)
             .unwrap()
-            .state
-            .insert("base_type", crate::gui::floaty_stats::DOOR_BASE_TYPE);
+            .insert_state("base_type", crate::gui::floaty_stats::DOOR_BASE_TYPE);
         assert!(
             !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "a door"
         );
-        h.w.get_mut(p).unwrap().state.insert("base_type", 2);
+        h.w.get_mut(p).unwrap().insert_state("base_type", 2);
         assert!(
             marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "another BaseType"

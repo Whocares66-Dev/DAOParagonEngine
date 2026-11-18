@@ -68,8 +68,7 @@ pub(super) fn bind(
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29, for a mapped creature:
                 // 0x007E3BD4..0x007E3BF8; character::CUT_WORN).
                 if mapped {
-                    o.state
-                        .insert(paragon_core::animation::character::CUT_WORN, i32::from(actor.inventory));
+                    o.insert_state(paragon_core::animation::character::CUT_WORN, i32::from(actor.inventory));
                 }
                 // BindObjectToActor (0x007E30B0, the caller of ApplyHenchmanActions): core's rule.
                 if rules::player::bind_object_to_actor_takes_henchman(
