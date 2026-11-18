@@ -54,7 +54,6 @@ use super::{
     DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_TEMPORARY, EffectData, TABLE_EFFECTS, TYPE_UPKEEP, put,
 };
 use crate::game::Game;
-use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -281,7 +280,7 @@ fn apply_engine_type(
         },
         EngineType::Visual => apply_visual(game.world, holder, e, applying),
         EngineType::AreaOfEffect
-            if through_functions(game, |f| f.apply_area_of_effect(holder, e, notify)).refuses() =>
+            if crate::game::combat::aoe::apply_area_of_effect(game, holder, e, notify).refuses() =>
         {
             Applied::Refused
         }
@@ -491,7 +490,7 @@ fn remove_engine_type(
         EngineType::AreaOfEffect => {
             visuals::stop(game.world, holder, id);
             let mut unlinked = e.clone();
-            through_functions(game, |f| f.remove_area_of_effect(&mut unlinked));
+            crate::game::combat::aoe::remove_area_of_effect(game, &mut unlinked);
             if let Some(listed) = listed_mut(game.world, holder, id, at) {
                 listed.script.objects = unlinked.script.objects;
             }

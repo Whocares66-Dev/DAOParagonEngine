@@ -28,8 +28,7 @@ use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::turn_toward::TURN_DISABLED;
 use crate::game::combat::attack::turn_toward::TurnRun;
-use crate::game::combat::attack::turn_toward::turn_toward_run;
-use crate::game::combat::attack::turn_toward::{turn_goal, turn_to_object_way, turn_to_point_way};
+use crate::game::combat::attack::turn_toward::{turn_to_object_way, turn_to_point_way};
 use crate::game::commands::CommandData;
 use crate::game::commands::Subaction;
 use crate::game::commands::{SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT};
@@ -127,10 +126,12 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
     let way = match turning.toward {
         Toward::Facing(way) => way,
         Toward::Point(point) => turn_to_point_way(point, here),
-        Toward::Object(target) => match turn_goal(cx.f, object, target) {
-            Some(goal) => turn_to_object_way(goal, here),
-            None => return Answer::Failed(FAILED),
-        },
+        Toward::Object(target) => {
+            match crate::game::combat::attack::turn_toward::turn_goal(&mut cx.f.game, object, target) {
+                Some(goal) => turn_to_object_way(goal, here),
+                None => return Answer::Failed(FAILED),
+            }
+        }
     };
     let turn = if turning.begun { Turn::UnderWay } else { Turn::Starting };
     match turn_toward(cx, host, way, turn) {
@@ -164,7 +165,7 @@ enum Turn {
 fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: Vec3, turn: Turn) -> TurnRun {
     let object = cx.object;
     let facing = host.parts().1.orientation.to_angle();
-    let run = turn_toward_run(cx.f, object, way, facing);
+    let run = crate::game::combat::attack::turn_toward::turn_toward_run(&mut cx.f.game, object, way, facing);
     let drawn = crate::world::objects::scene::controller_drawn(cx.f.game.world, object);
     let ms = cx.update_ms as i32;
     let w = host.parts().1;

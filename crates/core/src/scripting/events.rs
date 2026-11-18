@@ -282,7 +282,7 @@ fn dispatch_within(
                 let mut functions = crate::scripting::delivery::functions(world);
                 functions.game.scripts = Some(&mut *scripts);
                 functions.game.tables = data;
-                functions.area_of_effect_destroy_event(aoe); // CCAreaOfEffectObject::EventHandler, 0x007E4A50
+                crate::game::combat::aoe::area_of_effect_destroy_event(&mut functions.game, aoe); // CCAreaOfEffectObject::EventHandler, 0x007E4A50
                 done.log.append(&mut functions.game.take_printed());
                 continue;
             }

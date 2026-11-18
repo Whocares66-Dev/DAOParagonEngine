@@ -15,7 +15,7 @@ fn loaded(saved: AoeData) -> (World, u32) {
     let id = w.add(ObjectType::AreaOfEffect, "SET_BY_SCRIPT", "", area, Vec3::ZERO);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&PERSISTENT);
-    read_fields(&mut f, id, saved);
+    read_fields(&mut f.game, id, saved);
     (w, id)
 }
 
@@ -109,7 +109,7 @@ fn a_loaded_area_effect_never_has_the_engines_heartbeat() {
     for _ in 0..2 {
         assert!(
             with_scripts(&mut w, |f| {
-                update_area_of_effect(f, id, 16.0);
+                update_area_of_effect(&mut f.game, id, 16.0);
             })
             .is_empty()
         );
@@ -133,7 +133,7 @@ fn a_loaded_area_effect_is_tagged_with_its_rows_label() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&PERSISTENT);
     read_fields(
-        &mut f,
+        &mut f.game,
         id,
         AoeData {
             row: PLATE_ROW,
@@ -157,7 +157,7 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "", area, Vec3::ZERO);
         let mut f = crate::scripting::delivery::functions(&mut w);
         read_fields(
-            &mut f,
+            &mut f.game,
             aoe,
             AoeData {
                 shape: b'S',
@@ -176,7 +176,7 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
             });
         }
         assert_eq!(record(&w, aoe).owner, OBJECT_INVALID);
-        update_area_of_effect(&mut crate::scripting::delivery::functions(&mut w), aoe, 0.0);
+        update_area_of_effect(&mut crate::scripting::delivery::functions(&mut w).game, aoe, 0.0);
         let a = record(&w, aoe);
         let owner = if named { c } else { OBJECT_INVALID };
         assert_eq!((a.owner, a.linked), (owner, false), "named {named}");
@@ -311,7 +311,7 @@ fn a_pending_placing_puts_the_area_effect_at_its_owner() {
         }
         let waiting = w.waiting();
         let ran = with_scripts(&mut w, |f| {
-            update_area_of_effect(f, aoe, 16.0);
+            update_area_of_effect(&mut f.game, aoe, 16.0);
         });
         let o = w.get(aoe).unwrap();
         assert_eq!(
@@ -342,7 +342,7 @@ fn a_placing_into_another_area_leaves_the_old_and_joins_the_new() {
     let mut laid = record(&w, rect).clone();
     laid.place_corners(xyz(4.0, 0.0, 0.0), w.get(rect).unwrap().facing());
     let ran = with_scripts(&mut w, |f| {
-        update_area_of_effect(f, aoe, 16.0);
+        update_area_of_effect(&mut f.game, aoe, 16.0);
     });
     assert_eq!(
         ran,
@@ -358,7 +358,7 @@ fn a_placing_into_another_area_leaves_the_old_and_joins_the_new() {
         .collect();
     assert_eq!(by_x, [aoe, later], "the latest to join: before one of the same x");
     with_scripts(&mut w, |f| {
-        update_area_of_effect(f, rect, 16.0);
+        update_area_of_effect(&mut f.game, rect, 16.0);
     });
     assert_eq!(
         record(&w, rect).corners,

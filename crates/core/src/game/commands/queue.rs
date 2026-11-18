@@ -252,7 +252,9 @@ impl World {
         o.commands.push_back(command);
         if let Some(ability) = ability {
             // CCCreatureStats::CheckModalAbilities(0, ability, 0), CALL 0x0073CEF3: inside the queueing, paused or not.
-            self.with_script_host(|f| f.check_modal_abilities(object, false, ability, false));
+            self.with_script_host(|f| {
+                crate::game::combat::modal::check_modal_abilities(&mut f.game, object, false, ability, false)
+            });
         }
         true
     }
@@ -870,7 +872,7 @@ pub(crate) fn queue_command(
         o.commands.push_back(command);
     }
     if let Some(ability) = ability {
-        f.queued_ability_check(object, ability); // CALL 0x0073CEF3
+        crate::game::combat::modal::queued_ability_check(&mut f.game, object, ability); // CALL 0x0073CEF3
     }
     true
 }

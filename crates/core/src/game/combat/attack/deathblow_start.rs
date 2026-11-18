@@ -3,8 +3,6 @@
 use crate::TABLE_APPEARANCE;
 use crate::game::combat::attack::combat_anim_table::SyncDeathKey;
 use crate::game::combat::attack::combat_anim_table::pick_random_animation;
-use crate::game::combat::attack::deathblow_sync_position::deathblow_position_of;
-use crate::scripting::commands::Functions;
 
 /// syncdeathanimations (table 102); the unsynchronized deaths (table 103).
 pub const TABLE_SYNC_DEATH: i32 = 102;
@@ -14,14 +12,13 @@ const POSITIONAL_LAST: i32 = 23;
 
 /// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree` contains
 /// "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
-pub fn combat_humanoid(f: &Functions<'_>, creature: u32) -> bool {
-    combat_humanoid_look(f, f.game.world.get(creature).map_or(0, |o| o.appearance))
+pub fn combat_humanoid(game: &crate::game::Game<'_>, creature: u32) -> bool {
+    combat_humanoid_look(game, game.world.get(creature).map_or(0, |o| o.appearance))
 }
 
 /// [`combat_humanoid`] of an apr_base row.
-pub fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
-    f.game
-        .tables
+pub fn combat_humanoid_look(game: &crate::game::Game<'_>, appearance: i32) -> bool {
+    game.tables
         .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, ""))
         .is_some_and(|tree| tree.contains("combat_humanoid"))
 }
@@ -67,7 +64,7 @@ pub struct DeathblowChoice {
 /// - `target_look` is the host's apr_base row for a target the world has none for; `standin` the host's (piercing, style) for a
 ///   creature whose weapons the script world does not hold.
 pub fn deathblow_choice(
-    f: &Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     attacker: u32,
     target: u32,
     kind: i32,
@@ -78,8 +75,7 @@ pub fn deathblow_choice(
     rand: &mut dyn FnMut() -> u32,
 ) -> DeathblowChoice {
     let victim = (target != attacker).then_some(target).filter(|&t| {
-        f.game
-            .world
+        game.world
             .get(t)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     });
@@ -92,21 +88,26 @@ pub fn deathblow_choice(
     if kind != 0 {
         return choice(kind, script_placement(kind), victim, "the script's row".into());
     }
-    let Some(data) = f.game.tables else {
+    let Some(data) = game.tables else {
         return choice(0, 0, victim, "no data".into());
     };
-    let piercing = match f.main_hand_piercing(attacker).or(standin.map(|s| s.0)) {
+    let piercing = match crate::scripting::delivery::through_functions(game, |f| f.main_hand_piercing(attacker))
+        .or(standin.map(|s| s.0))
+    {
         Some(2) => 0,
         Some(1) => 1,
         // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is neither
         // 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
         other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
     };
-    let style = match (f.weapon_style(attacker), standin) {
+    let style = match (
+        crate::scripting::delivery::through_functions(game, |f| f.weapon_style(attacker)),
+        standin,
+    ) {
         (0, Some((_, wield))) => wield,
         (style, _) => style,
     };
-    let Some((t, o)) = victim.and_then(|t| Some((t, f.game.world.get(t)?))) else {
+    let Some((t, o)) = victim.and_then(|t| Some((t, game.world.get(t)?))) else {
         let (row, key) = sync_death_match(data, 0, piercing, 0, 0, style, rand);
         return choice(row, 0, None, format!("no target: {key}"));
     };
@@ -130,7 +131,7 @@ pub fn deathblow_choice(
         .is_some_and(|n| !n.is_empty());
     let partsbased = i32::from(gore && neck);
     let (mut position, mut look) = (0, 0);
-    if !combat_humanoid_look(f, appearance) {
+    if !combat_humanoid_look(game, appearance) {
         match data
             .m2da_int(TABLE_APPEARANCE, "ValidDeathBlows", appearance, "")
             .unwrap_or(-1)
@@ -147,7 +148,10 @@ pub fn deathblow_choice(
             2 => {
                 look = 1;
                 // At least the first spot: `max(FindDeathblowSyncPlacement, 1)` (0x00746069-0x00746071).
-                position = deathblow_position_of(f, attacker, t, appearance).max(1);
+                position = crate::game::combat::attack::deathblow_sync_position::deathblow_position_of(
+                    game, attacker, t, appearance,
+                )
+                .max(1);
             }
             v => look = v,
         }

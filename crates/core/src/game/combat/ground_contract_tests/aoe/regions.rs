@@ -849,7 +849,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         if owner_listed {
             list_on(&mut w, owner, aoe);
         }
-        let ran = with_scripts(&mut w, |f| f.carry_attached(owner));
+        let ran = with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
         let want: Vec<String> = exits
             .iter()
             .flat_map(|&i| printed(EXIT, OBJECT_INVALID, who[i], 0, aoe, WhileUnlisted))
@@ -874,7 +874,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         printed(ENTER, OBJECT_INVALID, near, 0, aoe, WhileListed),
         "walked: follows"
     );
-    let ran = with_scripts(&mut w, |f| f.carry_attached(owner));
+    let ran = with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
     assert_eq!(
         ran,
         printed(EXIT, OBJECT_INVALID, near, 0, aoe, WhileUnlisted),
@@ -887,7 +887,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
     );
     assert!(listed(&w, owner, aoe) && listed(&w, near, aoe));
     w.put_in_area(owner, elsewhere);
-    with_scripts(&mut w, |f| f.carry_attached(owner));
+    with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
     assert_eq!(w.get(aoe).unwrap().area, elsewhere, "another area: it goes too");
     // Taken out of its area with its owner, a rectangle joins the same area again with its owner, its corners laid at
     // the new place; one not put back enters no one.
@@ -897,13 +897,13 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
         (a.shape, a.width, a.length) = (b'R', 2.0, 4.0);
         a.place_corners(Vec3::ZERO, 0.0);
     }
-    with_scripts(&mut w, |f| leave_areas_of_effect(f, owner));
+    with_scripts(&mut w, |f| leave_areas_of_effect(&mut f.game, owner));
     w.get_mut(near).unwrap().position = xyz(1.0, 0.0, 0.0);
     crate::game::combat::aoe::creatures_moved(&mut w);
     assert!(!listed(&w, near, aoe), "in no area: enters no one");
     let at = xyz(5.0, 0.0, 0.0);
     w.get_mut(owner).unwrap().position = at;
-    with_scripts(&mut w, |f| f.carry_attached(owner));
+    with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
     let o = w.get(aoe).unwrap();
     let mut laid = o.aoe.clone().unwrap();
     laid.place_corners(at, o.facing());
@@ -922,7 +922,7 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
     ] {
         w.get_mut(owner).unwrap().active = active;
         w.set_dead_for_test(owner, dead);
-        with_scripts(&mut w, |f| f.carry_attached(owner));
+        with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
         assert_eq!(w.get(aoe).unwrap().position, at, "{case}");
     }
 }

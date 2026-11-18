@@ -105,7 +105,7 @@ impl Functions<'_> {
     /// creature's stats tell anyone (stats+0x5C, `TEST ECX, ECX; JZ` at 0x00719A03): health goes to
     /// [`Self::health_changed`], mana or stamina to [`Self::mana_changed`], any other property nowhere.
     pub(crate) fn notify_property_changed(&mut self, o: u32, p: i32, old: f32, flag: bool) {
-        if !self.is_creature(o) {
+        if !crate::game::combat::is_creature(&self.game, o) {
             return;
         }
         match p {
@@ -123,7 +123,7 @@ impl Functions<'_> {
     /// float (strictly above 0 is alive, `TEST AH, 0x41; JNZ` at 0x006BC4DD), `flag` the writer's. The new side is
     /// `GetHealth` (slot 0x120 at 0x006BC4BE), the current truncated.
     pub(crate) fn health_changed(&mut self, o: u32, was_dead: bool, flag: bool) {
-        if !self.is_creature(o) {
+        if !crate::game::combat::is_creature(&self.game, o) {
             return;
         }
         match Crossing::of(was_dead, self.game.world.creature_dead(o)) {
@@ -142,9 +142,9 @@ impl Functions<'_> {
         if flag && crate::world::creature::immortal::is_immortal(self.game.world, o) == 0 {
             crate::game::effects::death::apply_death_effect(&mut self.game, o);
         }
-        self.clear_perception_list(o);
+        crate::game::combat::perception::clear_perception_list(&mut self.game, o);
         if crate::game::party::membership::in_party(self.game.world, o) {
-            self.refresh_survival();
+            crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables);
         }
         if !self.simulates_death(o) {
             crate::game::effects::death::on_death(self.game.world, o);
@@ -166,7 +166,7 @@ impl Functions<'_> {
             x.creature.decay.dead_ms = 0.0;
         }
         if crate::game::party::membership::in_party(self.game.world, o) {
-            self.refresh_survival();
+            crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables);
         }
         crate::game::combat::aoe::refresh_trigger_membership(self.game.world, o);
         if let Some(x) = self.game.world.get_mut(o)
@@ -194,7 +194,10 @@ impl Functions<'_> {
     /// event is queued to it, its own creator and target, with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0).
     pub(crate) fn mana_changed(&mut self, o: u32, p: i32, old: f32) {
         use std::cmp::Ordering::Greater;
-        if p != MANA_STAMINA || old.partial_cmp(&0.0) != Some(Greater) || !self.is_creature(o) {
+        if p != MANA_STAMINA
+            || old.partial_cmp(&0.0) != Some(Greater)
+            || !crate::game::combat::is_creature(&self.game, o)
+        {
             return;
         }
         let Some(now) = self.property(o, MANA_STAMINA, CURRENT) else {

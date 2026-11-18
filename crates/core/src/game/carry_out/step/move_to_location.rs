@@ -460,7 +460,7 @@ fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, h
         let mut f = crate::scripting::delivery::functions(cx.f.game.world);
         f.game.tables = cx.ctx.data;
         let goal = w.path.last().copied().unwrap_or(here);
-        let target = crate::ai::strafe::within_approach_range(&f, object, goal, false, w.move_target.is_some());
+        let target = crate::ai::strafe::within_approach_range(&mut f, object, goal, false, w.move_target.is_some());
         w.take_move_target(target);
     }
 }

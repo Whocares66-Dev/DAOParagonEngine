@@ -154,7 +154,7 @@ pub fn finish_death(game: &mut Game<'_>, creature: u32) {
     }
     if game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::game::party::selection::on_death(game.world, creature);
-        if through_functions(game, |f| crate::game::combat::decay::behaviour(f, creature)) != 2 {
+        if crate::game::combat::decay::behaviour(game, creature) != 2 {
             game.world.physics_released.push(creature);
         }
     }

@@ -1,6 +1,6 @@
 //! The script commands' handlers of a creature's body in combat (SetAppearanceType, IsMoving, the body bag, SetDead, PlayAdditiveAnimation), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::body_bag::{get_creature_body_bag, spawn_body_bag};
+use crate::game::combat::body_bag::get_creature_body_bag;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -99,7 +99,7 @@ impl Functions<'_> {
         // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted. The pool is
         // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
         let o = m.pop_object()?;
-        let can = self.is_creature(o)
+        let can = crate::game::combat::is_creature(&self.game, o)
             && !crate::game::party::membership::in_pool(self.game.world, o)
             && self
                 .game
@@ -123,7 +123,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
         let force = (if args >= 2 { m.pop_int()? } else { 0 }) != 0;
-        spawn_body_bag(self, o, force);
+        crate::game::combat::body_bag::spawn_body_bag(&mut self.game, o, force);
         Ok(())
     }
 
@@ -164,7 +164,7 @@ impl Functions<'_> {
             })
             .and_then(|b| b.state.get("body_bag_of"))
             .map(|&c| c as u32)
-            .filter(|&c| self.is_creature(c));
+            .filter(|&c| crate::game::combat::is_creature(&self.game, c));
         if let Some(creature) = creature {
             crate::game::combat::decay::set_decay_delay(self.game.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
         }

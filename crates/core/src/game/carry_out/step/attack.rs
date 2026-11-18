@@ -65,7 +65,7 @@ pub(super) fn attack_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<
         walker.next = 0;
         return;
     }
-    let ranged = crate::game::combat::attack::reach::has_ranged_weapon(cx.f, cx.object);
+    let ranged = crate::game::combat::attack::reach::has_ranged_weapon(&mut cx.f.game, cx.object);
     if crate::game::combat::attack::swing::attack_end(status, ranged) {
         host.pause_at_end();
     } else {

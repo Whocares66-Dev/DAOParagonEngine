@@ -5,7 +5,6 @@ use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::swing::FLAG_SWING_DISABLED;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 
 /// The bit of `GetEffectsFlags` that fails a turn (`CSSubActionHandler::TurnToward` 0x007A51F0, `& 2`): movement disabled.
@@ -15,8 +14,8 @@ pub(crate) const FLAG_TURN_DISABLED: i32 = 2;
 pub const TURN_DISABLED: i32 = crate::game::combat::ability::DISABLED;
 
 /// Whether the creature's effects forbid its turn to face (`TurnToward`, asked only when the angle is over a degree).
-pub fn turn_disabled(f: &mut Functions<'_>, object: u32) -> bool {
-    crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, object) & FLAG_TURN_DISABLED != 0
+pub fn turn_disabled(game: &mut crate::game::Game<'_>, object: u32) -> bool {
+    crate::game::effects::queries::effects_flags(game.world, game.tables, object) & FLAG_TURN_DISABLED != 0
 }
 
 /// The angle within which `CSSubActionHandler::TurnToward` (0x007A51F0) is done, degrees: the float 1.0 at 0x00B596AC, read at
@@ -47,7 +46,7 @@ pub enum TurnRun {
 /// (0x007A52F5 not taken, 0x007A5301: `TURN_DISABLED`) on every run, else it turns on, as does an angle that is not a number
 /// (the jump at 0x007A52F5 taken on unordered, the effects not asked). The run's turn step itself (0x007A534E,
 /// a creature not drawn) is the host's.
-pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f32) -> TurnRun {
+pub fn turn_toward_run(game: &mut crate::game::Game<'_>, object: u32, way: Vec3, facing: f32) -> TurnRun {
     // 0x007A521F `FCOMP float [0x00b21168]`: the squared length below it.
     if way.length_squared() < TURN_NO_WAY_SQUARED {
         return TurnRun::Done;
@@ -65,7 +64,7 @@ pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f3
     }
     // 0x007A52F5 (`TEST AH, 0x5; JP 0x007a5311`): the effects are asked only for an angle over the degree. An angle that is
     // not a number (unordered) is neither within it nor over it: it skips the effects and turns on (0x007A53F8 to 0x007A543F).
-    if angle > TURN_TOWARD_DONE && turn_disabled(f, object) {
+    if angle > TURN_TOWARD_DONE && turn_disabled(game, object) {
         return TurnRun::Disabled;
     }
     TurnRun::Turning
@@ -76,17 +75,17 @@ pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f3
 /// [`crate::game::combat::melee_ring::striking_point`]). None where the owner is not a live creature or the target is gone (the
 /// answer -1). The ranged test is the owner's `HasRangedWeapon` (0x007A6A76 `JNZ` on its answer). `TurnToPoint` (40, 0x007A6AF0) turns
 /// toward its data's point.
-pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<Vec3> {
-    let o = f.game.world.get(owner)?;
-    if o.kind != crate::world::state::object::ObjectType::Creature || f.game.world.is_dead(owner) {
+pub fn turn_goal(game: &mut crate::game::Game<'_>, owner: u32, target: u32) -> Option<Vec3> {
+    let o = game.world.get(owner)?;
+    if o.kind != crate::world::state::object::ObjectType::Creature || game.world.is_dead(owner) {
         return None;
     }
     let here = o.position;
-    let t = f.game.world.get(target)?;
-    if f.ranged_attack_range(owner).is_some() {
-        Some(t.position)
+    let there = game.world.get(target)?.position;
+    if crate::scripting::delivery::through_functions(game, |f| f.ranged_attack_range(owner)).is_some() {
+        Some(there)
     } else {
-        Some(crate::game::combat::melee_ring::striking_point(f, target, here))
+        Some(crate::game::combat::melee_ring::striking_point(game, target, here))
     }
 }
 
@@ -135,16 +134,16 @@ pub struct PendingTurn {
 /// `Cross(+0x130, UnitZ)` of the raw vector (0x007A35DD), so an upright vector has no right. A `Dot3` of the two over 0
 /// (0x007A3614 `FLDZ; FCOMP`, `TEST AH, 0x5; JP`) picks 179 and `Cross(UnitZ, d)`; zero, less or NaN picks 180 and
 /// `Cross(d, UnitZ)` (0x007A363B).
-pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
+pub fn attack_pending_turn(game: &mut crate::game::Game<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
     use crate::world::state::object::ObjectType;
-    if f.game.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
+    if game.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
         return Err(-3);
     }
-    let flags = crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, owner);
+    let flags = crate::game::effects::queries::effects_flags(game.world, game.tables, owner);
     if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
         return Err(crate::game::combat::ability::DISABLED);
     }
-    if f.game.world.get(target).is_none() {
+    if game.world.get(target).is_none() {
         return Err(TARGET_DESTROYED);
     }
     let mut e = EventData::new(COMMAND_PENDING);
@@ -152,11 +151,10 @@ pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Re
     e.target = owner;
     e.ints = vec![crate::game::commands::ATTACK, 1];
     e.objects = vec![owner, target];
-    if let Err(error) = f.run_on_object(owner, e) {
-        f.game.print(format!("COMMAND_PENDING of {owner}: {error}"));
+    if let Err(error) = crate::scripting::delivery::run_on_object(game, owner, e) {
+        game.print(format!("COMMAND_PENDING of {owner}: {error}"));
     }
-    let Some((here, orientation)) = f
-        .game
+    let Some((here, orientation)) = game
         .world
         .get(owner)
         .filter(|o| o.command_result == 1)
@@ -164,7 +162,7 @@ pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Re
     else {
         return Err(FAILED);
     };
-    let aim = crate::game::combat::melee_ring::striking_point(f, target, here);
+    let aim = crate::game::combat::melee_ring::striking_point(game, target, here);
     let d = (aim - here).normalized();
     let right = orientation.cross(Vec3::Z);
     let (clip, out) = if d.dot(right) > 0.0 {

@@ -131,7 +131,7 @@ fn swing(
     let mut f = crate::scripting::delivery::functions(w);
     f.game.scripts = Some(scripts);
     f.game.tables = Some(&data);
-    attack_pending(&mut f, attacker, target, false)
+    attack_pending(&mut f.game, attacker, target, false)
 }
 
 /// While a swing's clip plays, the attack command shall at each run test only its attacker, no living creature -1 and
@@ -149,7 +149,7 @@ fn a_swing_under_way_tests_only_its_attacker() {
     let ask = |w: &mut World, c: u32| {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(&disabled);
-        swing_run_failure(&f, c)
+        swing_run_failure(&f.game, c)
     };
     // (case, the attacker, the answer)
     let cases = [

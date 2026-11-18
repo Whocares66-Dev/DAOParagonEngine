@@ -36,7 +36,6 @@ use std::collections::BTreeSet;
 
 use crate::game::combat::hostile_to;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
 use crate::world::World;
 use crate::world::area::creature_tree::{RoomsSeen, creatures_near, rebuild_creature_trees};
@@ -187,21 +186,19 @@ impl Perception {
     }
 }
 
-impl Functions<'_> {
-    /// `ForScript_ClearPerceptionList` (0x006B8D20): a creature's perception forgotten, with no event; by a death
-    /// (`OnHealthChanged` 0x006BC516) and by the scripts' ClearPerceptionList.
-    pub(crate) fn clear_perception_list(&mut self, o: u32) {
-        if let Some(x) = self.game.world.get_mut(o) {
-            x.creature.perception.forget_all();
-        }
+/// `ForScript_ClearPerceptionList` (0x006B8D20): a creature's perception forgotten, with no event; by a death
+/// (`OnHealthChanged` 0x006BC516) and by the scripts' ClearPerceptionList.
+pub(crate) fn clear_perception_list(game: &mut crate::game::Game<'_>, o: u32) {
+    if let Some(x) = game.world.get_mut(o) {
+        x.creature.perception.forget_all();
     }
+}
 
-    /// Whether a creature perceives a hostile (`IsPerceivingHostiles` 0x006AC230): each one it perceives asked
-    /// `IsObjectHostile`, with no test of death or activity, so one that died counts until its perception drops it.
-    pub(crate) fn perceives_hostiles(&self, o: u32) -> bool {
-        self.creature_data(o)
-            .is_some_and(|c| c.perception.perceived().any(|p| hostile_to(self.game.world, o, p)))
-    }
+/// Whether a creature perceives a hostile (`IsPerceivingHostiles` 0x006AC230): each one it perceives asked
+/// `IsObjectHostile`, with no test of death or activity, so one that died counts until its perception drops it.
+pub(crate) fn perceives_hostiles(game: &crate::game::Game<'_>, o: u32) -> bool {
+    crate::game::combat::creature_data(game, o)
+        .is_some_and(|c| c.perception.perceived().any(|p| hostile_to(game.world, o, p)))
 }
 
 /// What perception takes once a frame, before the creatures' updates (`World_Update` 0x0064B010): the candidates, every
@@ -915,14 +912,6 @@ pub fn refresh_survival(world: &mut World, data: Option<&dyn crate::world::game:
 pub struct SurvivalTables {
     rows: [(i32, i32, bool); 4],
     primary: f32,
-}
-
-impl crate::scripting::commands::Functions<'_> {
-    /// [`refresh_survival`] with the functions' tables.
-    pub fn refresh_survival(&mut self) {
-        let data = self.game.tables;
-        refresh_survival(self.game.world, data);
-    }
 }
 
 #[cfg(test)]

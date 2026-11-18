@@ -184,7 +184,7 @@ fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
         object(&mut w, lever).creature.crust_nodes = nodes;
         assert_eq!(placeable_strike_point(seen(&w, lever)), point, "{case}");
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        let ray = attack_sight_ray(&no_rules(&mut w), me, lever).unwrap();
+        let ray = attack_sight_ray(&mut no_rules(&mut w).game, me, lever).unwrap();
         let d = ray.to - point;
         assert!(
             d.x.abs() < TOLERANCE && d.y.abs() < TOLERANCE && d.z.abs() < TOLERANCE,

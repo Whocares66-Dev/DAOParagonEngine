@@ -2711,9 +2711,9 @@ mod weapon_tree_tests {
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&cells);
-        f.set_modal_ability(c, MODE, true, false);
-        f.set_modal_ability(c, MODE, false, false);
-        f.set_modal_ability(c, MODE, true, true);
+        crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, true, false);
+        crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, false, false);
+        crate::game::combat::modal::set_modal_ability(&mut f.game, c, MODE, true, true);
         let queued: Vec<_> = w.get(c).unwrap().commands.iter().cloned().collect();
         assert!(
             queued

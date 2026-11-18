@@ -60,7 +60,7 @@ impl Functions<'_> {
         // `refresh_creature_attribute` reads fresh.
         let o = m.pop_object()?;
         let n = m.pop_int()? as f32; // FILD at 0x0066CEEA
-        if self.is_creature(o) {
+        if crate::game::combat::is_creature(&self.game, o) {
             self.read_property_tables();
             if let Some(x) = self.game.world.get_mut(o) {
                 x.properties.set(MANA_STAMINA, BASE, n);
@@ -80,7 +80,7 @@ impl Functions<'_> {
         } else {
             TOTAL
         };
-        let v = if self.is_creature(o) {
+        let v = if crate::game::combat::is_creature(&self.game, o) {
             self.property(o, MANA_STAMINA, kind).map_or(0, |v| v as i32)
         } else {
             -1
@@ -99,7 +99,7 @@ impl Functions<'_> {
         // `refresh_creature_attribute` reads fresh.
         let o = m.pop_object()?;
         let n = m.pop_int()?;
-        if self.is_creature(o) {
+        if crate::game::combat::is_creature(&self.game, o) {
             self.read_property_tables();
             if let Some(x) = self.game.world.get_mut(o) {
                 x.properties.set(MANA_STAMINA, CURRENT, n as f32);
@@ -117,7 +117,9 @@ impl Functions<'_> {
         let delta = m.pop_float()?;
         let kind = m.pop_int()?;
         // `GetCreatureById` (0x005D58C0, called at 0x00669A30): anything not a creature is not updated.
-        if let Some(kind) = crate::world::properties::PropertyValue::from_script(kind).filter(|_| self.is_creature(o)) {
+        if let Some(kind) = crate::world::properties::PropertyValue::from_script(kind)
+            .filter(|_| crate::game::combat::is_creature(&self.game, o))
+        {
             self.update_property_flagged(o, p, kind, delta, true);
         }
         Ok(())
@@ -132,7 +134,9 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let p = m.pop_int()?;
         let kind = m.pop_int()?;
-        let v = match crate::world::properties::PropertyValue::from_script(kind).filter(|_| self.is_creature(o)) {
+        let v = match crate::world::properties::PropertyValue::from_script(kind)
+            .filter(|_| crate::game::combat::is_creature(&self.game, o))
+        {
             Some(kind) => self.property(o, p, kind).map_or(-1, |v| v as i32),
             None => -1,
         };

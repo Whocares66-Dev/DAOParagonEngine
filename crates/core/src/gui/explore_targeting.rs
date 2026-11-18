@@ -463,7 +463,7 @@ pub fn check_targeting<A>(
     }
     let keeps = crate::game::party::selection::controlled(&*f.game.world) == caster
         && f.game.world.get(caster).is_some()
-        && crate::game::combat::ability::usable(f, caster, ability).is_ok();
+        && crate::game::combat::ability::usable(&mut f.game, caster, ability).is_ok();
     (!keeps).then(|| end_targeting(aim))
 }
 

@@ -23,7 +23,7 @@ impl Functions<'_> {
         // (`JZ` at 0x00669EEF). The first int popped is the ability, the second the switch (pushed in that order
         // before the call, 0x00669EFB..0x00669EFC).
         if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
-            self.set_modal_ability(o, ability, on, false); // call at 0x00669F0A
+            crate::game::combat::modal::set_modal_ability(&mut self.game, o, ability, on, false); // call at 0x00669F0A
         }
         Ok(())
     }

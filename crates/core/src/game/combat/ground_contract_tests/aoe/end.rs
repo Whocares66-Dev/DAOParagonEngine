@@ -23,7 +23,7 @@ fn owned() -> (World, u32, u32, u32) {
 /// One update of `aoe`, `ms` since its last: whether it went on to its effects and commands, and what its script ran.
 fn update(w: &mut World, aoe: u32, ms: f32) -> (bool, Vec<String>) {
     let mut on = false;
-    let log = with_scripts(w, |f| on = update_area_of_effect(f, aoe, ms));
+    let log = with_scripts(w, |f| on = update_area_of_effect(&mut f.game, aoe, ms));
     (on, log)
 }
 
@@ -185,7 +185,10 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
         match ending {
             Ending::Handler => {
                 let mut e = w.get(plate).unwrap().effects[0].clone();
-                crate::scripting::delivery::functions(&mut w).remove_area_of_effect(&mut e);
+                crate::game::combat::aoe::remove_area_of_effect(
+                    &mut crate::scripting::delivery::functions(&mut w).game,
+                    &mut e,
+                );
                 assert_eq!(e.script.objects, [OBJECT_INVALID], "{ending:?}: object 0 none");
             }
             Ending::RemoveEffect => {
@@ -235,7 +238,10 @@ fn an_effects_removal_naming_no_area_effect_destroys_nothing() {
     ] {
         let mut e = aoe_effect(SPHERE_ROW);
         e.script.objects = objects;
-        crate::scripting::delivery::functions(&mut w).remove_area_of_effect(&mut e);
+        crate::game::combat::aoe::remove_area_of_effect(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            &mut e,
+        );
         assert_eq!(e.script.objects, [OBJECT_INVALID], "{case}");
     }
     frame(&mut w, 16);
@@ -397,7 +403,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
             AreaId::Nothing => w.put_in_area(aoe, 0x7fff_0001),
             AreaId::NoArea => w.put_in_area(aoe, plate),
         }
-        let ran = with_scripts(&mut w, |f| leave_areas_of_effect(f, plate));
+        let ran = with_scripts(&mut w, |f| leave_areas_of_effect(&mut f.game, plate));
         let found = matches!(area_id, AreaId::Found);
         let want = if found {
             printed(EXIT, plate, on, 0, aoe, WhileUnlisted)

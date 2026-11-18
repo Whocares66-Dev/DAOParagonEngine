@@ -3,10 +3,8 @@
 use crate::game::combat::ability::Flight;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::Swing;
-use crate::game::combat::attack::reach::per_space;
 use crate::math::Quat;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 
 /// script.ldf's `COMBAT_RESULT_BLOCKED`: the only writer is an arrow's sweep (0x007E94AB).
 pub const RESULT_BLOCKED: i32 = 5;
@@ -87,10 +85,10 @@ pub const ARROW_SWEEP_BEYOND_SPACE: f32 = 1.2;
 /// plus 1.2 m; none (0) where
 /// the caster is gone or not a creature (`JZ` 0x007E6A3F: not inside, so the sweep runs from the first step). A `Simulation` row
 /// never skips ([`Flying::update`]).
-pub fn arrow_sweep_skip(f: &Functions<'_>, caster: u32) -> f32 {
-    match f.game.world.get(caster) {
+pub fn arrow_sweep_skip(game: &crate::game::Game<'_>, caster: u32) -> f32 {
+    match game.world.get(caster) {
         Some(o) if o.kind == crate::world::state::object::ObjectType::Creature => {
-            per_space(f, caster) + ARROW_SWEEP_BEYOND_SPACE
+            crate::game::combat::attack::reach::per_space(game, caster) + ARROW_SWEEP_BEYOND_SPACE
         }
         _ => 0.0,
     }

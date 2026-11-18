@@ -222,7 +222,7 @@ impl Functions<'_> {
                     && !(exclude_dead && self.game.world.is_dead(id))
                     && in_shape(
                         o.position,
-                        crate::game::combat::attack::reach::space_of_target(self, id),
+                        crate::game::combat::attack::reach::space_of_target(&self.game, id),
                         shape,
                         l,
                         a,

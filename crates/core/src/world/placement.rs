@@ -561,7 +561,7 @@ impl Functions<'_> {
         if o.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied().unwrap_or(0) != 0 {
             return false;
         }
-        if self.game.world.creature_dead(object) && crate::game::combat::decay::behaviour(self, object) != 2 {
+        if self.game.world.creature_dead(object) && crate::game::combat::decay::behaviour(&self.game, object) != 2 {
             return false;
         }
         self.game.world.area(object).is_some() && o.state.get("ghost").is_none_or(|&g| g == 0)

@@ -146,7 +146,7 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
     w.placed.clear();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&Unsafe);
-    f.deathblow_safe_places();
+    crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
     assert_eq!(w.get(unsafe_place).unwrap().position, Vec3::new(1.0, 0.0, 0.0));
     assert_eq!(w.get(safe).unwrap().position, Vec3::new(3.0, 0.0, 0.0));
     assert_eq!(w.placed, [unsafe_place], "only the one moved is placed");
@@ -330,7 +330,17 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
     let target = if no_target { OBJECT_INVALID } else { t };
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&Rows);
-    deathblow_choice(&f, a, target, kind, true, Some((1, 1)), None, playing, &mut || 0)
+    deathblow_choice(
+        &mut f.game,
+        a,
+        target,
+        kind,
+        true,
+        Some((1, 1)),
+        None,
+        playing,
+        &mut || 0,
+    )
 }
 
 /// When an automatic deathblow chooses its row, the deathblow command shall immediately take row 0 for a target busy
@@ -457,7 +467,7 @@ fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, i32)) -> Deathblo
         target_playing: None,
         rand: &mut rand,
     };
-    deathblow_start(&mut f, a, t, kind, host)
+    deathblow_start(&mut f.game, a, t, kind, host)
 }
 
 /// The death effects `t` holds.
@@ -794,7 +804,7 @@ fn a_dwarfs_offset_is_the_victims_rows() {
         w.sync_align_mut(a).set_dwarf_offset(HELD);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&DWARF);
-        deathblow_bind(&mut f, a, t, 0, Some(attacker_row), Some(DWARF_APPEARANCE + 1));
+        deathblow_bind(&mut f.game, a, t, 0, Some(attacker_row), Some(DWARF_APPEARANCE + 1));
         assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
         assert_eq!(
             w.sync_align(a).unwrap().record().unwrap().dwarf_offset,
@@ -844,7 +854,7 @@ fn a_deathblows_cast_is_placed_against_its_bound_victim() {
         let t = w.add(ObjectType::Creature, "target", "target", 0, at);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&Unsafe);
-        let placed = deathblow_bind(&mut f, a, t, 0, None, None).expect("a placement");
+        let placed = deathblow_bind(&mut f.game, a, t, 0, None, None).expect("a placement");
         assert_eq!(w.sync_align(a).unwrap().bound, Some(t), "{case}");
         assert_ne!(
             w.sync_align(a).unwrap().bound,
@@ -901,7 +911,7 @@ fn a_humanoid_is_a_creature_whose_combat_tree_names_combat_humanoid() {
         w.get_mut(c).unwrap().appearance = appearance;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = data;
-        assert_eq!(combat_humanoid(&f, c), humanoid, "{case}");
+        assert_eq!(combat_humanoid(&f.game, c), humanoid, "{case}");
     }
 }
 
@@ -949,10 +959,20 @@ fn picked_from(table: &dyn Data, weapon: (i32, i32), roll: u32) -> (i32, u32) {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(table);
     let mut drawn = 0;
-    let choice = deathblow_choice(&f, a, OBJECT_INVALID, 0, false, Some(weapon), None, None, &mut || {
-        drawn += 1;
-        roll
-    });
+    let choice = deathblow_choice(
+        &mut f.game,
+        a,
+        OBJECT_INVALID,
+        0,
+        false,
+        Some(weapon),
+        None,
+        None,
+        &mut || {
+            drawn += 1;
+            roll
+        },
+    );
     (choice.row, drawn)
 }
 
@@ -1232,7 +1252,7 @@ fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
         w.get_mut(t).unwrap().set_facing(0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&LARGE_TABLES);
-        let choice = deathblow_choice(&f, a, t, 0, false, Some((1, 1)), None, None, &mut || 0);
+        let choice = deathblow_choice(&mut f.game, a, t, 0, false, Some((1, 1)), None, None, &mut || 0);
         assert_eq!(choice.placement, placement, "{case}");
     }
 }

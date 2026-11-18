@@ -514,7 +514,7 @@ impl Functions<'_> {
             self.set_active(o, true);
         }
         self.game.world.band_pass_due = true;
-        self.refresh_survival();
+        crate::game::combat::perception::refresh_survival(self.game.world, self.game.tables);
     }
 
     /// A creature joining the active party takes the party's group (`CCParty::Add` 0x00637560 calls the creature's

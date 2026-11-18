@@ -54,9 +54,11 @@ fn the_aim_is_queued_only_where_its_target_or_point_is_seen() {
     let foe = living(&mut w, area);
     placed_at(&mut w, foe, Vec3::new(4.0, 0.0, 0.0));
     let point = Vec3::new(0.0, 9.0, 0.0);
-    let to_foe = rule_with(&mut w, &TableRows::default(), |f| attack_sight_ray(f, me, foe))
-        .unwrap()
-        .end;
+    let to_foe = rule_with(&mut w, &TableRows::default(), |f| {
+        attack_sight_ray(&mut f.game, me, foe)
+    })
+    .unwrap()
+    .end;
     let to_point = point_sight_ray(&w, me, point).unwrap().end;
     struct Row {
         case: &'static str,
@@ -73,7 +75,7 @@ fn the_aim_is_queued_only_where_its_target_or_point_is_seen() {
     ];
     for row in rows {
         let aims = rule_on(&mut w, Some(&row.clear), None, |f| {
-            queue_aim_fire_if_seen(f, me, row.target, point)
+            queue_aim_fire_if_seen(&mut f.game, me, row.target, point)
         });
         assert_eq!(aims, row.aims, "{}", row.case);
     }
@@ -315,7 +317,7 @@ fn the_use_step_fails_before_cast_start_in_order() {
             At::FarLever => w.add(ObjectType::Placeable, "l", "l", area, Vec3::new(50.0, 0.0, 0.0)),
         };
         let answer = rule_with(&mut w, &rows_used, |f| {
-            cast_start(f, owner, row.ability, target, OBJECT_INVALID)
+            cast_start(&mut f.game, owner, row.ability, target, OBJECT_INVALID)
         });
         assert_eq!(answer, row.answer, "{}", row.case);
     }
@@ -360,7 +362,7 @@ fn a_party_members_item_impact_runs_inside_the_use_and_others_are_queued() {
         };
         with_cast_record(&mut w, c, record);
         let mut scripts = ability_core_keeping_object_0();
-        rule_in(&mut w, &rows_used, Some(&mut scripts), |f| cast_impact(f, c));
+        rule_in(&mut w, &rows_used, Some(&mut scripts), |f| cast_impact(&mut f.game, c));
         let queued = impacts_queued(&mut w);
         assert_eq!(queued.is_empty(), row.ran_inside, "{}", row.case);
         assert_eq!(
@@ -401,7 +403,7 @@ fn an_impacts_object_1_is_the_item_only_for_an_item_ability() {
         };
         with_cast_record(&mut w, c, record);
         let mut scripts = ability_core_keeping_object_0();
-        rule_in(&mut w, &rows_used, Some(&mut scripts), |f| cast_impact(f, c));
+        rule_in(&mut w, &rows_used, Some(&mut scripts), |f| cast_impact(&mut f.game, c));
         let queued = impacts_queued(&mut w);
         let [(_, e)] = queued.as_slice() else {
             panic!("{}: one impact queued: {queued:?}", row.case);

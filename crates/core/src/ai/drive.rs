@@ -206,7 +206,7 @@ pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
     let in_party = crate::game::party::membership::in_party(f.game.world, object);
     let weapon_mode = (!started).then(|| live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0));
     if !started {
-        f.cancel_auto_modals(object);
+        crate::game::combat::modal::cancel_auto_modals(&mut f.game, object);
         if in_party {
             crate::game::party::follow::replan(f.game.world);
         }

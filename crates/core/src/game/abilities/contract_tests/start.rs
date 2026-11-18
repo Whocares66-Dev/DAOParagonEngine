@@ -350,7 +350,9 @@ fn the_start_refuses_a_bad_caster_row_item_or_gate_in_order() {
             }
             Case::GateCooldown => running(&mut w, c, USE_SPELL, "", 5.0, 4.0),
         }
-        let checked = rule_with(&mut w, &rows_used, |f| check_use_why(f, c, row.ability, "", object_1));
+        let checked = rule_with(&mut w, &rows_used, |f| {
+            check_use_why(&mut f.game, c, row.ability, "", object_1)
+        });
         assert_eq!(checked.is_err(), row.refused, "{}", row.case);
     }
     let all = ["AbilityType", "TargetType", "Range"];
@@ -397,7 +399,7 @@ fn an_item_abilitys_use_takes_the_item_given_else_the_backpacks() {
     let rows_used = use_rows();
     for row in rows {
         let used = rule_with(&mut w, &rows_used, |f| {
-            check_use_why(f, c, ITEM_ABILITY, row.tag, row.object_1)
+            check_use_why(&mut f.game, c, ITEM_ABILITY, row.tag, row.object_1)
         });
         assert_eq!(used.map(|(_, item)| item), Ok(row.used), "{}", row.case);
     }
@@ -431,7 +433,7 @@ fn the_start_asks_the_gate_under_the_items_tag() {
         in_backpack(&mut w, c, potion);
         running(&mut w, c, row.ability, row.cooling_tag, 5.0, 4.0);
         let checked = rule_with(&mut w, &rows_used, |f| {
-            check_use_why(f, c, row.ability, row.command_tag, OBJECT_INVALID)
+            check_use_why(&mut f.game, c, row.ability, row.command_tag, OBJECT_INVALID)
         });
         assert_eq!(checked.is_err(), row.refused, "{}", row.case);
     }

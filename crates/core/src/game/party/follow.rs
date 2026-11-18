@@ -36,7 +36,6 @@
 //! a slot past 10 (GetSafeLocation within 4 m, `would_be_location`) is the leader's own place where the
 //! host has no walk grid (only GetFollowerWouldBeLocation asks it, as the update skips such a slot).
 
-use crate::game::combat::attack::reach::per_space;
 use crate::game::combat::perception::distance_2d;
 use crate::game::commands::{
     CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
@@ -332,7 +331,11 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
         ObjectType::Waypoint => return Some((at, Some(orientation))),
         // Any other object (0x007A3D57): the mover's personal space (its slot 0x9C, CALL at 0x007A3D61) along the target's
         // orientation (+0x130, `Vector3::Scale3` 0x008D8B00 at 0x007A3D73) from its place, facing it.
-        _ => return Some(facing_target(at + orientation * per_space(f, mover))),
+        _ => {
+            return Some(facing_target(
+                at + orientation * crate::game::combat::attack::reach::per_space(&f.game, mover),
+            ));
+        }
     }
     // The target the controlled creature (`IsControlled` at 0x007A3E00) and the mover's party byte set (`InPartyByte` at
     // 0x007A3E0B): its place in the formation (CALL 0x006AA440 at 0x007A3E1C), the target's own place where that answers
@@ -347,7 +350,8 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
     // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
     // Both personal spaces (slot 0x9C of the target at 0x007A3E73, then the mover's at 0x007A3E83, `FADD` at 0x007A3E85).
-    let away = per_space(f, target) + per_space(f, mover);
+    let away = crate::game::combat::attack::reach::per_space(&f.game, target)
+        + crate::game::combat::attack::reach::per_space(&f.game, mover);
     // `Vector3::Scale3` (0x008D8B00 at 0x007A3E9F) added to the target's place (`ADDPS` at 0x007A3EB5).
     Some(facing_target(way * away + at))
 }
@@ -457,7 +461,8 @@ pub fn arrival_reach(
     if data.walk_straight(spot, leader_at, mover) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
-    let away = per_space(f, leader) + per_space(f, follower);
+    let away = crate::game::combat::attack::reach::per_space(&f.game, leader)
+        + crate::game::combat::attack::reach::per_space(&f.game, follower);
     let probe = f.safe_probe(follower, true);
     match data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe) {
         Some(crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p)) => p,
@@ -502,7 +507,10 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     let motion = world.party_state.motion.get(&leader);
     let reference = motion.map_or(l.position, |m| m.destination);
     let standing = motion.is_none();
-    let start = per_space(f, follower) + slot_length(slot) + MARGIN + if standing { MARGIN } else { 0.0 };
+    let start = crate::game::combat::attack::reach::per_space(&f.game, follower)
+        + slot_length(slot)
+        + MARGIN
+        + if standing { MARGIN } else { 0.0 };
     // Measured in line as `Distance2D` (0x0067A000) measures it (0x00760A33-0x00760A68: the sum, then its root, each
     // stored as a float).
     if distance_2d(o.position, reference) < start {

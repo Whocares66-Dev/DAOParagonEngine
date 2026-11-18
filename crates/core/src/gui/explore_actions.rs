@@ -460,7 +460,7 @@ pub fn use_ability(
         .get(creature)
         .is_some_and(|o| o.creature.modal.contains(&ability))
     {
-        f.switch_modal_off(creature, ability);
+        crate::game::combat::modal::switch_modal_off(&mut f.game, creature, ability);
         return AbilityOrder::ModeOff;
     }
     let is_item = f.game.world.get(item).is_some_and(|o| o.kind == ObjectType::Item);

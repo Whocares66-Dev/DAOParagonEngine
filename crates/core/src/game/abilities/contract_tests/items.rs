@@ -28,7 +28,7 @@ fn item_pending(w: &mut World, hero: u32, item: u32, allow: bool) -> Result<(), 
     let result = if allow { RESULT_SUCCESS } else { 0 };
     let mut scripts = Scripts::default().with(keeper(HERO_CORE, answer(result)));
     rule_in(w, &item_rows(), Some(&mut scripts), |f| {
-        ability_pending(f, hero, POULTICE, hero, item, Vec3::ZERO)
+        ability_pending(&mut f.game, hero, POULTICE, hero, item, Vec3::ZERO)
     })
 }
 
@@ -316,7 +316,7 @@ fn an_item_abilitys_cooldown_is_its_items_tag() {
         running(&mut w, hero, POULTICE, row.cooling, 30.0, 30.0);
         let check = |w: &mut World| {
             rule_with(w, &item_rows(), |f| {
-                check_use_why(f, hero, POULTICE, "", OBJECT_INVALID)
+                check_use_why(&mut f.game, hero, POULTICE, "", OBJECT_INVALID)
             })
         };
         match check(&mut w) {
@@ -371,7 +371,7 @@ fn using_an_item_queues_its_ability_or_says_why_not() {
             }
         };
         let got = rule_with(&mut w, &item_rows(), |f| {
-            use_item(f, user, used, None, row.ability, row.point)
+            use_item(&mut f.game, user, used, None, row.ability, row.point)
         });
         match (got, row.outcome) {
             (Ok(ability), Ok(expected)) => {

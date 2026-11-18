@@ -971,7 +971,7 @@ mod get_m2da_rows_tests {
     fn get_melee_ring_position_0x0066cac0_answers_the_centre_last_made() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
-        crate::game::combat::melee_ring::create_melee_rings(&mut crate::scripting::delivery::functions(&mut w), c);
+        crate::game::combat::melee_ring::create_melee_rings(&mut crate::scripting::delivery::functions(&mut w).game, c);
         w.get_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
         assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(1.0, 2.0, 3.0)));
         crate::game::combat::melee_ring::update_melee_ring_centre(&mut w, c);

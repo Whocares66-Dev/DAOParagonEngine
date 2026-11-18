@@ -2,7 +2,6 @@
 //! attack's range and projectile row.
 
 use crate::TABLE_APPEARANCE;
-use crate::scripting::commands::Functions;
 
 /// A creature's personal space where its appearance row gives none: `CAppearance::SizeFromAprBase` (0x00748A40) reads
 /// apr_base's `PerSpace` over this default (`MOV [ESP + local_4], 0x3f19999a`, 0.6) and keeps it where the cell is not found
@@ -21,9 +20,9 @@ pub const RANGED_CAP: f32 = 60.0;
 /// `SetRadius` (0x007484A7 `FST [ESI + 0x60]`) stored it: apr_base's `PerSpace` as the cell holds it, a 0 kept, else
 /// [`APPEARANCE_RADIUS`], with no tables too. The record null (0x006A21A8 taken, `FLDZ`) is a creature not yet given an
 /// appearance, none in the script world.
-pub fn per_space(f: &Functions<'_>, object: u32) -> f32 {
-    let appearance = f.game.world.get(object).map_or(0, |o| o.appearance);
-    per_space_of(f.game.tables, appearance)
+pub fn per_space(game: &crate::game::Game<'_>, object: u32) -> f32 {
+    let appearance = game.world.get(object).map_or(0, |o| o.appearance);
+    per_space_of(game.tables, appearance)
 }
 
 /// [`per_space`] of an appearance row, over the data tables alone.
@@ -33,13 +32,13 @@ pub fn per_space_of(data: Option<&dyn crate::world::game::Data>, appearance: i32
 }
 
 /// The distance between centres a melee attack strikes from: both personal spaces (a non-creature's 0.0) and 1.2 m.
-pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
-    ranged_spaces(f, attacker, target) + MELEE_REACH
+pub fn reach(game: &crate::game::Game<'_>, attacker: u32, target: u32) -> f32 {
+    ranged_spaces(game, attacker, target) + MELEE_REACH
 }
 
 /// `CCCreature::HasRangedWeapon` (0x006A2AD0), as the attack's end (0x00746B30) and the turn to the target (0x007A69E0) ask it.
-pub fn has_ranged_weapon(f: &Functions<'_>, creature: u32) -> bool {
-    f.has_ranged_weapon(creature)
+pub fn has_ranged_weapon(game: &mut crate::game::Game<'_>, creature: u32) -> bool {
+    crate::scripting::delivery::through_functions(game, |f| f.has_ranged_weapon(creature))
 }
 
 /// Whether a ranged attacker stands within its range of the target: the distance on the ground (x and y) at most
@@ -49,11 +48,11 @@ pub fn has_ranged_weapon(f: &Functions<'_>, creature: u32) -> bool {
 /// items, triggers and placeables inherit; only `CCCreature::PersonalSpace` (`0x006A21A0`) reads apr_base (DAOLib dev/TURN_BASED.md,
 /// "PersonalSpaces(a, b)"). Line of sight, which the exe also
 /// asks (`0x0067C750`), is not asked here: the host's.
-pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32) -> bool {
-    let (Some(a), Some(t)) = (f.game.world.get(attacker), f.game.world.get(target)) else {
+pub fn in_ranged_reach(game: &crate::game::Game<'_>, attacker: u32, target: u32, range: f32) -> bool {
+    let (Some(a), Some(t)) = (game.world.get(attacker), game.world.get(target)) else {
         return false;
     };
-    let spaces = ranged_spaces(f, attacker, target);
+    let spaces = ranged_spaces(game, attacker, target);
     let d = (a.position.x - t.position.x).hypot(a.position.y - t.position.y);
     (spaces..=range).contains(&d)
 }
@@ -63,19 +62,18 @@ pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32
 /// tables are at hand. The engine's own shot is a projectile object (`0x007E87C0` makes the impact), so the blow lands
 /// after the flight, not at the launch (side by side with the game, 2026-10-21: an arrow's impact about 0.1 s after
 /// the launch event).
-pub fn ranged_flight_seconds(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
-    let (Some(a), Some(t)) = (f.game.world.get(attacker), f.game.world.get(target)) else {
+pub fn ranged_flight_seconds(game: &mut crate::game::Game<'_>, attacker: u32, target: u32) -> f32 {
+    let (Some(a), Some(t)) = (game.world.get(attacker), game.world.get(target)) else {
         return 0.0;
     };
     let d = (a.position.x - t.position.x).hypot(a.position.y - t.position.y);
-    ranged_flight(f, attacker).map_or(0.0, |flight| flight.seconds_to(d))
+    ranged_flight(game, attacker).map_or(0.0, |flight| flight.seconds_to(d))
 }
 
 /// The prj_base `Flight` of a ranged attacker's projectile: none without a projectile row or tables.
-pub fn ranged_flight(f: &Functions<'_>, attacker: u32) -> Option<crate::game::combat::ability::Flight> {
-    f.weapon_projectile(attacker).and_then(|row| {
-        f.game
-            .tables
+pub fn ranged_flight(game: &mut crate::game::Game<'_>, attacker: u32) -> Option<crate::game::combat::ability::Flight> {
+    crate::scripting::delivery::through_functions(game, |f| f.weapon_projectile(attacker)).and_then(|row| {
+        game.tables
             .and_then(|data| crate::game::combat::ability::Flight::read(data, row))
     })
 }
@@ -84,28 +82,32 @@ pub fn ranged_flight(f: &Functions<'_>, attacker: u32) -> Option<crate::game::co
 /// item's base item (the engine fills the slot itself, items.rs `default_ammo`), the main hand's `PROJECTILE_OVERRIDE`
 /// replacing it; none without ammunition. Its sounds are the row's: `SoundFlying` in flight, `SoundMatType` at the impact
 /// (DAOLib dev/EFFECTS.md, "prj_base"; dev/COMBAT.md, "A shot's projectile").
-pub fn ranged_projectile(f: &Functions<'_>, attacker: u32) -> Option<i32> {
-    f.weapon_projectile(attacker)
+pub fn ranged_projectile(game: &mut crate::game::Game<'_>, attacker: u32) -> Option<i32> {
+    crate::scripting::delivery::through_functions(game, |f| f.weapon_projectile(attacker))
 }
 
 /// The prj_base row an ability launches: the weapon's (as an attack's) where its `Flags` bit 0 is set, else its own.
-pub fn ability_projectile(f: &Functions<'_>, caster: u32, ability: &crate::game::combat::ability::AbilityRow) -> i32 {
-    f.ability_projectile(caster, ability)
+pub fn ability_projectile(
+    game: &mut crate::game::Game<'_>,
+    caster: u32,
+    ability: &crate::game::combat::ability::AbilityRow,
+) -> i32 {
+    crate::scripting::delivery::through_functions(game, |f| f.ability_projectile(caster, ability))
 }
 
 /// `CCObject::PersonalSpaces` (0x00695320): the sum of both objects' slot 39 ([`space_of_target`]), the least distance of a
 /// ranged approach. Each side is asked alike (0x00695336, 0x00695351): one gone (the pointer null, 0x0069532C, 0x00695347)
 /// or no creature adds 0.0. The exe adds the first's space to a 0.0 constant (0x00695338, the double at 0x00ADE210), which
 /// only turns a -0.0 space into +0.0: not written here, as the callers only compare the sum with a distance or add to it.
-pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
-    space_of_target(f, attacker) + space_of_target(f, target)
+pub fn ranged_spaces(game: &crate::game::Game<'_>, attacker: u32, target: u32) -> f32 {
+    space_of_target(game, attacker) + space_of_target(game, target)
 }
 
 /// An object's slot 39 as `CCObject::PersonalSpaces` (`0x00695320`) sums it: a creature's `PerSpace`, 0.0 for any other object
 /// (`CCObject` slot 39 = `0x0083A430`, `fldz`, which items, triggers and placeables inherit; DAOLib dev/TURN_BASED.md).
-pub(crate) fn space_of_target(f: &Functions<'_>, object: u32) -> f32 {
-    match f.game.world.get(object) {
-        Some(o) if o.kind == crate::world::state::object::ObjectType::Creature => per_space(f, object),
+pub(crate) fn space_of_target(game: &crate::game::Game<'_>, object: u32) -> f32 {
+    match game.world.get(object) {
+        Some(o) if o.kind == crate::world::state::object::ObjectType::Creature => per_space(game, object),
         _ => 0.0,
     }
 }
@@ -142,15 +144,15 @@ pub const STRIKING_EXTRA: f32 = 1.0;
 /// spaces plus 1.2 rounded to a float (0x006A3DF2), plus 1.0 rounded again (0x006A3E4B): float sums, as both doubles are
 /// floats widened. The test is out of reach only where the reach is below the distance (`TEST AH, 0x5; JP` at
 /// 0x006A3E57): a distance that is not a number (unordered) is in reach.
-pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
-    let (Some(a), Some(t)) = (f.game.world.get(attacker), f.game.world.get(target)) else {
+pub fn in_striking_reach(game: &crate::game::Game<'_>, attacker: u32, target: u32) -> bool {
+    let (Some(a), Some(t)) = (game.world.get(attacker), game.world.get(target)) else {
         return false;
     };
     if t.kind != crate::world::state::object::ObjectType::Creature {
         return true;
     }
-    let point = crate::game::combat::melee_ring::striking_point(f, target, a.position);
+    let point = crate::game::combat::melee_ring::striking_point(game, target, a.position);
     let d = crate::game::combat::perception::distance_2d(a.position, point);
-    let within = reach(f, attacker, target) + STRIKING_EXTRA;
+    let within = reach(game, attacker, target) + STRIKING_EXTRA;
     within.partial_cmp(&d) != Some(std::cmp::Ordering::Less)
 }

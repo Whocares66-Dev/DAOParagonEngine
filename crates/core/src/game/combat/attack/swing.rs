@@ -7,10 +7,7 @@ use crate::game::combat::attack::RESULT_DEATHBLOW;
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::attack::attack_record::Swing;
-use crate::game::combat::attack::line_of_sight::attack_sight_ray;
-use crate::game::combat::attack::reach::in_striking_reach;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::scripting::events::Queued;
 use crate::world::World;
@@ -42,9 +39,13 @@ pub fn impact_hand(event_text: &str) -> usize {
 /// the on-hit events of the attacker's weapon, the off hand's where the event's text has "|Left"
 /// ([`swing_is_main_hand`]), and of the struck creature's chest (`item_props::landed_blow`). The record's target and
 /// result where a blow was raised.
-pub fn on_anim_event_attack_impact(f: &mut Functions<'_>, attacker: u32, event_text: &str) -> Option<(u32, i32)> {
+pub fn on_anim_event_attack_impact(
+    game: &mut crate::game::Game<'_>,
+    attacker: u32,
+    event_text: &str,
+) -> Option<(u32, i32)> {
     let hand = impact_hand(event_text);
-    let record = f.game.world.get(attacker).map(|o| o.creature.attack.hands[hand])?;
+    let record = game.world.get(attacker).map(|o| o.creature.attack.hands[hand])?;
     if record.result == 0 {
         return None;
     }
@@ -53,8 +54,10 @@ pub fn on_anim_event_attack_impact(f: &mut Functions<'_>, attacker: u32, event_t
         left: !swing_is_main_hand(event_text),
     };
     blow.hands[hand] = record;
-    attack_impact(f.game.world, attacker, record.target, &blow);
-    crate::game::items::item_props::landed_blow(f, attacker, record.target, &blow, false);
+    attack_impact(game.world, attacker, record.target, &blow);
+    crate::scripting::delivery::through_functions(game, |f| {
+        crate::game::items::item_props::landed_blow(f, attacker, record.target, &blow, false)
+    });
     Some((record.target, record.result))
 }
 
@@ -99,10 +102,15 @@ const MOST_ELEVATION: f32 = 60.0;
 /// 2026-11-06) answers −3 for an attacker gone or dead, −8 for its flags' bit 4, −7 for a target gone or dead; then with a forced
 /// result writes it as the main hand's result, else runs COMMAND_PENDING and asks only that the command's result (+0x3D4,
 /// `SetCommandResult`) is 1, else −1: the hands' results are not tested.
-pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged: bool) -> Result<Swing, i32> {
+pub fn attack_pending(
+    game: &mut crate::game::Game<'_>,
+    attacker: u32,
+    target: u32,
+    ranged: bool,
+) -> Result<Swing, i32> {
     // ShotPending: 0x007A64ED and 0x007A6502 `JZ 0x007a6677` (`MOV EAX, 0xfffffffd`, -3) for an attacker gone or dead, its
     // 0x007A6510 `TEST AL, 0x4` as the swing's.
-    if let Some(failure) = swing_run_failure(f, attacker) {
+    if let Some(failure) = swing_run_failure(game, attacker) {
         return Err(if ranged && failure == FAILED {
             NO_SHOOTER
         } else {
@@ -112,15 +120,15 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
     // Swing 0x007A888A / 0x007A8899 `JZ|JNZ 0x007a8bf8` (-7); ShotPending 0x007A6530 / 0x007A6540 `JZ 0x007a665d` (-7). Both
     // ask `ForScript_IsDead` (0x00695300, 0x007A8892 and 0x007A6538) of whatever object the target is: health at or below 0,
     // so a placeable with none left is gone as a dead creature is.
-    if f.game.world.get(target).is_none() || f.game.world.is_dead(target) {
+    if game.world.get(target).is_none() || game.world.is_dead(target) {
         return Err(TARGET_DESTROYED);
     }
-    if !ranged && !swing_may_strike(f, attacker, target) {
+    if !ranged && !swing_may_strike(game, attacker, target) {
         return Err(FAILED);
     }
     // Swing 0x007A8935 `PUSH 0x2; CALL GetInteger` and 0x007A893E `JNZ 0x007a8980` (forced: 0x007A8984 the mask 3); ShotPending
     // 0x007A6554 `JNZ 0x007a663a` (0x007A6641 `MOV [main record], EDI`).
-    let forced = forced_result(f.game.world, attacker);
+    let forced = forced_result(game.world, attacker);
     let swing_now = |world: &World| {
         world.get(attacker).map(|o| Swing {
             hands: o.creature.attack.hands,
@@ -129,10 +137,10 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
     };
     if forced != 0 {
         // The records untouched (0x007A8980); a shot writes the main hand's (0x007A6585).
-        if ranged && let Some(o) = f.game.world.get_mut(attacker) {
+        if ranged && let Some(o) = game.world.get_mut(attacker) {
             o.creature.attack.hands[0].result = forced;
         }
-        return swing_now(f.game.world).ok_or(FAILED);
+        return swing_now(game.world).ok_or(FAILED);
     }
     // The records are not reset here: every command's end did (`EndShared`, [`AttackRecord::end_command`]), and the scripts
     // write each hand they attack with.
@@ -143,13 +151,13 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
     e.target = attacker;
     e.ints = vec![crate::game::commands::ATTACK, 1];
     e.objects = vec![attacker, target];
-    if let Err(error) = f.run_on_object(attacker, e) {
-        f.game.print(format!("COMMAND_PENDING of {attacker}: {error}"));
+    if let Err(error) = crate::scripting::delivery::run_on_object(game, attacker, e) {
+        game.print(format!("COMMAND_PENDING of {attacker}: {error}"));
     }
-    let swing = swing_now(f.game.world).ok_or(FAILED)?;
+    let swing = swing_now(game.world).ok_or(FAILED)?;
     if ranged {
         // ShotPending 0x007A65F0 `CMP dword ptr [ESI + 0x3d4], 0x1`, 0x007A65FC `JZ 0x007a6645` (`OR EAX, 0xffffffff`).
-        if f.game.world.get(attacker).map(|o| o.command_result) != Some(1) {
+        if game.world.get(attacker).map(|o| o.command_result) != Some(1) {
             return Err(FAILED);
         }
         return Ok(swing);
@@ -171,18 +179,18 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
 /// flag 0 (0x007A8867) sends a later run to the wait: −1 for an attacker that is no creature (0x007A880B) or is dead (slot
 /// 0x1D0, 0x007A8820), −8 where its effects' flags have bit 4 (`GetEffectsFlags` 0x00A64740, 0x007A8830). So a swing whose
 /// attacker dies or is disabled mid-clip ends at once, its blows not yet struck never landing.
-pub fn swing_run_failure(f: &Functions<'_>, attacker: u32) -> Option<i32> {
+pub fn swing_run_failure(game: &crate::game::Game<'_>, attacker: u32) -> Option<i32> {
     // 0x007A8809 `TEST EDI, EDI` / 0x007A8820 `CMP EAX, 0x1 (IsDead); JZ 0x007a8965` (`OR EAX, 0xffffffff`).
-    if f.game
+    if game
         .world
         .get(attacker)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
-        || f.game.world.creature_dead(attacker)
+        || game.world.creature_dead(attacker)
     {
         return Some(FAILED);
     }
     // 0x007A882E `TEST AL, 0x4` on `GetEffectsFlags`, 0x007A8830 `JZ`, else `MOV EAX, 0xfffffff8`.
-    (crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, attacker) & FLAG_SWING_DISABLED != 0)
+    (crate::game::effects::queries::effects_flags(game.world, game.tables, attacker) & FLAG_SWING_DISABLED != 0)
         .then_some(crate::game::combat::ability::DISABLED)
 }
 
@@ -279,12 +287,12 @@ pub const LUNGE_MS: i32 = 500;
 /// on the ground under it (`melee_ring_place`: `PointFits` sets its z to the cell's height). The distance to it is three-dimensional (`Vector3::Magnitude` at
 /// 0x007A8B1F). Answers the place lunged to.
 pub fn swing_lunge(
-    f: &mut Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     attacker: u32,
     target: u32,
     fits: crate::game::combat::melee_ring::RingFit<'_>,
 ) -> Result<Option<Vec3>, i32> {
-    let (Some(a), Some(t)) = (f.game.world.get(attacker), f.game.world.get(target)) else {
+    let (Some(a), Some(t)) = (game.world.get(attacker), game.world.get(target)) else {
         return Ok(None);
     };
     // 0x007A8AA5 `TEST EBX, EBX; JZ 0x007a8bac` (no creature target: no lunge); 0x007A8AAD-0x007A8AD2: the target's combat data
@@ -297,7 +305,7 @@ pub fn swing_lunge(
     let (here, orientation) = (a.position, a.orientation);
     // 0x007A8AF8-0x007A8B08 slot 0x98 (`MeleeRingSpot`) with `PUSH 0x0; PUSH 0x1; PUSH 0.0`; 0x007A8B0C `JZ 0x007a8bdb`
     // (`MOV EAX, 0xfffffffb`, -5).
-    let Some(spot) = crate::game::combat::melee_ring::melee_ring_place(f, attacker, target, true, fits) else {
+    let Some(spot) = crate::game::combat::melee_ring::melee_ring_place(game, attacker, target, true, fits) else {
         return Err(crate::game::swing::NO_SPACE);
     };
     let off = here - spot;
@@ -306,7 +314,7 @@ pub fn swing_lunge(
     if off.length() <= LUNGE_LEAST {
         return Ok(None);
     }
-    let strike = crate::game::combat::melee_ring::striking_point(f, target, here);
+    let strike = crate::game::combat::melee_ring::striking_point(game, target, here);
     let way = strike - spot;
     // 0x007A8B75 `Vector3::Normalized` of the way (its (1, 0, 0) where there is none), 0x007A8B89 `Vector3::AngleBetween` of
     // the orientation (+0x130) and it: the angle on the ground, in degrees. 0x007A8B8E `FCOMP double [0x00af7068]`,
@@ -316,11 +324,10 @@ pub fn swing_lunge(
     }
     // StartRootMotionLunge 0x006A3C5F `CALL GetEffectsFlags`, 0x006A3C64 `TEST AL, 0x1; JNZ 0x006a3ca8` (nothing set); else
     // 0x006A3C86 `MOV byte [EAX + 0xea], 0x1`, 0x006A3C90 the target at +0xD0, 0x006A3C97 +0xE8 = 1, 0x006A3C9E +0xE4 = 0x1f4.
-    if crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, attacker) & FLAG_MOVEMENT_DISABLED != 0
-    {
+    if crate::game::effects::queries::effects_flags(game.world, game.tables, attacker) & FLAG_MOVEMENT_DISABLED != 0 {
         return Ok(None);
     }
-    if let Some(o) = f.game.world.get_mut(attacker) {
+    if let Some(o) = game.world.get_mut(attacker) {
         o.creature.root_motion.start_lunge(spot, LUNGE_MS);
     }
     Ok(Some(spot))
@@ -331,8 +338,8 @@ pub fn swing_lunge(
 pub const FLAG_MOVEMENT_DISABLED: i32 = 1;
 
 /// Whether the creature's effects forbid its own movement ([`FLAG_MOVEMENT_DISABLED`]).
-pub fn movement_disabled(f: &Functions<'_>, object: u32) -> bool {
-    crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, object) & FLAG_MOVEMENT_DISABLED != 0
+pub fn movement_disabled(game: &crate::game::Game<'_>, object: u32) -> bool {
+    crate::game::effects::queries::effects_flags(game.world, game.tables, object) & FLAG_MOVEMENT_DISABLED != 0
 }
 
 /// `CSSubActionHandler::AttackPrepare`'s turn-attack branch (0x007A6150 at 0x007A62C4, read 2026-11-06): a melee attacker whose
@@ -340,18 +347,18 @@ pub fn movement_disabled(f: &Functions<'_>, object: u32) -> bool {
 /// its place) lies between 45 and 135 degrees off its facing, both ends taken (|angle - 90| <= 45: the x87 compare's `<` and
 /// `==` read together, DAOLib 2920c1d), attacks with the side turn ([`attack_pending_turn`](crate::game::combat::attack::turn_toward::attack_pending_turn), sub-action 13) in place of the turn
 /// to face and the swing (39 and 1).
-pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
-    let (Some(a), Some(data)) = (f.game.world.get(attacker), f.game.tables) else {
+pub fn turn_attack_wanted(game: &crate::game::Game<'_>, attacker: u32, target: u32) -> bool {
+    let (Some(a), Some(data)) = (game.world.get(attacker), game.tables) else {
         return false;
     };
     // 0x007A62C4 `CALL GetAppearanceHasTurnAttacks`, 0x007A62CB `JZ 0x007a6348` (the turn and the swing).
-    if f.game.world.get(target).is_none()
+    if game.world.get(target).is_none()
         || !crate::world::creature::effect_queries::appearance_has_turn_attacks(data, a.appearance)
     {
         return false;
     }
     let (here, orientation) = (a.position, a.orientation);
-    let aim = crate::game::combat::melee_ring::striking_point(f, target, here);
+    let aim = crate::game::combat::melee_ring::striking_point(game, target, here);
     // 0x007A62FE `Vector3::Normalized` of the way to the striking point (its (1, 0, 0) where there is none), 0x007A630F
     // `AngleBetweenUnitDegrees(+0x130, ..)`, 0x007A631F `FSUB double [0x00b02cc0]` (90), `FABS`, 0x007A6337 `FCOMP float
     // [0x00b1d57c]` (45), 0x007A633F `TEST AH, 0x41; JNP 0x007a640c` (the side attack when below or equal).
@@ -369,22 +376,21 @@ fn elevation(from: Vec3, to: Vec3) -> f32 {
 /// (0x007A88AF-0x007A88FE) is of the target's position less the attacker's (both +0x120, not the striking point),
 /// normalized (0x00451A30): `Vector::Elevation` (0x004EE5A0) is atan2(z, h) × 57.29582595825195 (the double at
 /// 0x00AF0E50), its FABS compared with 60; more fails.
-fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
-    if !in_striking_reach(f, attacker, target) {
+fn swing_may_strike(game: &mut crate::game::Game<'_>, attacker: u32, target: u32) -> bool {
+    if !crate::game::combat::attack::reach::in_striking_reach(game, attacker, target) {
         return false;
     }
-    let (Some(a), Some(t)) = (f.game.world.get(attacker), f.game.world.get(target)) else {
+    let (Some(a), Some(t)) = (game.world.get(attacker), game.world.get(target)) else {
         return false;
     };
     if elevation(a.position, t.position).abs() > MOST_ELEVATION {
         return false;
     }
     // 0x007A8913 `JZ`: the swing's sight, `LineOfSight(attacker, target, targetId, 0)`.
-    let Some(ray) = attack_sight_ray(f, attacker, target) else {
+    let Some(ray) = crate::game::combat::attack::line_of_sight::attack_sight_ray(game, attacker, target) else {
         return false;
     };
-    f.game
-        .tables
+    game.tables
         .and_then(|d| d.attack_line_of_sight(ray.from, ray.to, target, ray.end, ray.mask))
         .unwrap_or(true)
 }

@@ -28,7 +28,6 @@ pub mod projectile;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -314,108 +313,106 @@ pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
     }
 }
 
-impl Functions<'_> {
-    pub(crate) fn creature_data(&self, o: u32) -> Option<&CreatureData> {
-        self.game.world.get(o).map(|o| &o.creature)
-    }
+pub(crate) fn creature_data<'g>(game: &'g crate::game::Game<'_>, o: u32) -> Option<&'g CreatureData> {
+    game.world.get(o).map(|o| &o.creature)
+}
 
-    /// A creature's own data; none for any other object (the exe's handlers find the creature
-    /// with `GetCreatureById`, null for anything else).
-    pub(crate) fn creature_only_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
-        self.game
-            .world
-            .get_mut(o)
-            .filter(|o| o.kind == ObjectType::Creature)
-            .map(|o| &mut o.creature)
-    }
+/// A creature's own data; none for any other object (the exe's handlers find the creature
+/// with `GetCreatureById`, null for anything else).
+pub(crate) fn creature_only_mut<'g>(game: &'g mut crate::game::Game<'_>, o: u32) -> Option<&'g mut CreatureData> {
+    game.world
+        .get_mut(o)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .map(|o| &mut o.creature)
+}
 
-    pub(crate) fn is_creature(&self, o: u32) -> bool {
-        self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
-    }
+pub(crate) fn is_creature(game: &crate::game::Game<'_>, o: u32) -> bool {
+    game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
+}
 
-    /// `CCCreatureStats::CountAbilities` (0x0071A2F0): how many abilities a creature holds in the type vector
-    /// `GetAbilityVector` (0x007199D0) gives for `kind` (1 to 4 their own, any other the talents'), or in all four
-    /// (+0x150 to +0x180, 0x0071A30B..0x0071A3A7) for a `kind` of 0. With a `gui` of 0 that is each vector's size;
-    /// with another, only the abilities `GuiAbilityRecords::Find` (0x0062C730) finds a record for
-    /// ([`gui_ability_record_exists`]) whose GUIType (the record's +0x1B8) is `gui` (0x0071A371..0x0071A38C). Anything
-    /// not a creature holds none: 0.
-    ///
-    /// Not ported: the read of the shared default element (`ECDynArray<unsigned_int>::s_default` 0x00C313C0, at
-    /// 0x0071A369 and 0x0071A411) for an index outside the vector. The walk's bound is the vector's own size
-    /// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
-    pub(crate) fn count_abilities(&self, o: u32, kind: i32, gui: i32) -> i32 {
-        use crate::game::abilities::held::AbilityType;
-        let Some(c) = self.game.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
-            return 0;
-        };
-        let data = self.game.tables;
-        let held: Vec<i32> = match AbilityType::of_number(kind) {
-            None => c.abilities.iter().copied().collect(),
-            Some(kind) => c.abilities.of_type(kind).to_vec(),
-        };
-        let counted = |a: i32| {
-            gui == 0
-                || data.is_some_and(|d| gui_ability_record_exists(d, a) && d.m2da_int(1, "GUIType", a, "") == Some(gui))
-        };
-        held.into_iter().filter(|&a| counted(a)).count() as i32
-    }
+/// `CCCreatureStats::CountAbilities` (0x0071A2F0): how many abilities a creature holds in the type vector
+/// `GetAbilityVector` (0x007199D0) gives for `kind` (1 to 4 their own, any other the talents'), or in all four
+/// (+0x150 to +0x180, 0x0071A30B..0x0071A3A7) for a `kind` of 0. With a `gui` of 0 that is each vector's size;
+/// with another, only the abilities `GuiAbilityRecords::Find` (0x0062C730) finds a record for
+/// ([`gui_ability_record_exists`]) whose GUIType (the record's +0x1B8) is `gui` (0x0071A371..0x0071A38C). Anything
+/// not a creature holds none: 0.
+///
+/// Not ported: the read of the shared default element (`ECDynArray<unsigned_int>::s_default` 0x00C313C0, at
+/// 0x0071A369 and 0x0071A411) for an index outside the vector. The walk's bound is the vector's own size
+/// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
+pub(crate) fn count_abilities(game: &crate::game::Game<'_>, o: u32, kind: i32, gui: i32) -> i32 {
+    use crate::game::abilities::held::AbilityType;
+    let Some(c) = game.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
+        return 0;
+    };
+    let data = game.tables;
+    let held: Vec<i32> = match AbilityType::of_number(kind) {
+        None => c.abilities.iter().copied().collect(),
+        Some(kind) => c.abilities.of_type(kind).to_vec(),
+    };
+    let counted = |a: i32| {
+        gui == 0
+            || data.is_some_and(|d| gui_ability_record_exists(d, a) && d.m2da_int(1, "GUIType", a, "") == Some(gui))
+    };
+    held.into_iter().filter(|&a| counted(a)).count() as i32
+}
 
-    /// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers IsAbilityAvailable (DAOLib
-    /// dev/script_commands/stats.md, "What 0x0071BEF0 reads"). It reads the GUI ability record found by `GuiAbilityRecords::Find` 0x0062C730 (null:
-    /// FALSE), not an abi_base row: +0x168 PrereqAbility (non-zero: the creature has it), +0x178 PrereqLevel (the level,
-    /// property 15, at least), +0x188 PrereqAttribute (non-zero: its base, 0x0071A230's +0x58 of the creature's mirror, at
-    /// least +0x198 PrereqAttValue, so equipment and effects do not count; the mirror's staleness is not modelled): 0x0062C730
-    /// reads the columns (hashes 0x04D6C80A, 0xE17EF364, 0xB15C2B51, 0x7CFE85D1) into locals and stores them through
-    /// each attribute's slot +0x54 at 0x0062CAFE-0x0062CB54, in that order. And the combat-training test
-    /// (0x0071BFA9-0x0071C057): when AbilityType (hash 0xE1A8F4EA) is 1 and the GUIType's guitypes row (table 111) has
-    /// CombatTraining, the record's +0x1F8 must be at most the rank (skill 100103 gives 4, 100102 3, 100101 2, 100100 1, else
-    /// 0). +0x1F8 is the PrereqAbility tree's depth \[C\] (DAOLib dev/CHARGEN.md "The trees": 0x0062DB40 writes it at
-    /// 0x0062DC4D..54; the depth adds 1 unless the row's GUIType (+0x1B8) is 12, 0x0062DC64, recursing into the children at
-    /// 0x0062DCAC; 0x0062E050 starts each AbilityType tree at depth 1, so a root is 1 and the next 2). Whether it has the
-    /// ability already is
-    /// not asked. The exe's 0 for a creature with no stats+0x1B4 (the creature's ability interface, made lazily by `CCCreatureStats::EnsureCreatureAbilities` 0x0071CCD0 and tested by
-    /// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record. With no tables
-    /// at hand there is no row, so FALSE.
-    pub(crate) fn ability_available(&mut self, o: u32, ability: i32) -> bool {
-        let Some(d) = self.game.tables else { return false };
-        let level = self.property(o, 15, TOTAL).unwrap_or(0.0);
-        let mut bases = std::collections::HashMap::new();
-        if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
-            let base = self.property(o, attribute, crate::world::properties::BASE);
-            bases.insert(attribute, base.unwrap_or(0.0));
-        }
-        let world = &*self.game.world;
-        ability_open(
-            d,
-            level,
-            |id| world.get(o).is_some_and(|c| c.abilities.holds(id)),
-            |p| bases.get(&p).copied().unwrap_or(0.0),
-            ability,
-        )
+/// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers IsAbilityAvailable (DAOLib
+/// dev/script_commands/stats.md, "What 0x0071BEF0 reads"). It reads the GUI ability record found by `GuiAbilityRecords::Find` 0x0062C730 (null:
+/// FALSE), not an abi_base row: +0x168 PrereqAbility (non-zero: the creature has it), +0x178 PrereqLevel (the level,
+/// property 15, at least), +0x188 PrereqAttribute (non-zero: its base, 0x0071A230's +0x58 of the creature's mirror, at
+/// least +0x198 PrereqAttValue, so equipment and effects do not count; the mirror's staleness is not modelled): 0x0062C730
+/// reads the columns (hashes 0x04D6C80A, 0xE17EF364, 0xB15C2B51, 0x7CFE85D1) into locals and stores them through
+/// each attribute's slot +0x54 at 0x0062CAFE-0x0062CB54, in that order. And the combat-training test
+/// (0x0071BFA9-0x0071C057): when AbilityType (hash 0xE1A8F4EA) is 1 and the GUIType's guitypes row (table 111) has
+/// CombatTraining, the record's +0x1F8 must be at most the rank (skill 100103 gives 4, 100102 3, 100101 2, 100100 1, else
+/// 0). +0x1F8 is the PrereqAbility tree's depth \[C\] (DAOLib dev/CHARGEN.md "The trees": 0x0062DB40 writes it at
+/// 0x0062DC4D..54; the depth adds 1 unless the row's GUIType (+0x1B8) is 12, 0x0062DC64, recursing into the children at
+/// 0x0062DCAC; 0x0062E050 starts each AbilityType tree at depth 1, so a root is 1 and the next 2). Whether it has the
+/// ability already is
+/// not asked. The exe's 0 for a creature with no stats+0x1B4 (the creature's ability interface, made lazily by `CCCreatureStats::EnsureCreatureAbilities` 0x0071CCD0 and tested by
+/// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record. With no tables
+/// at hand there is no row, so FALSE.
+pub(crate) fn ability_available(game: &mut crate::game::Game<'_>, o: u32, ability: i32) -> bool {
+    let Some(d) = game.tables else { return false };
+    let level = crate::scripting::delivery::through_functions(game, |f| f.property(o, 15, TOTAL)).unwrap_or(0.0);
+    let mut bases = std::collections::HashMap::new();
+    if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
+        let base = crate::scripting::delivery::through_functions(game, |f| {
+            f.property(o, attribute, crate::world::properties::BASE)
+        });
+        bases.insert(attribute, base.unwrap_or(0.0));
     }
+    let world = &*game.world;
+    ability_open(
+        d,
+        level,
+        |id| world.get(o).is_some_and(|c| c.abilities.holds(id)),
+        |p| bases.get(&p).copied().unwrap_or(0.0),
+        ability,
+    )
+}
 
-    /// `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, the interface's "<creature> <ability>": whether the creature could
-    /// take the ability, the boolean the movie gets back (type 2, 0x00715F12..0x00715F1A). Both come in turn from one wide
-    /// stringstream's `operator>>` ([`read_unsigned`], 0x00715EBD and 0x00715ECF), which leaves a value as preset when it
-    /// finds no number: the creature then stays 0xFFFFFFFF (0x00715EB1..0x00715EB9), which is no object, and the ability its
-    /// 0 (0x00715ECB). The creature is any creature of the world, in the party or not (`CClientExoApp::GetCreatureById`
-    /// 0x005D58C0 at 0x00715EDF: the object of that id whose type is creature); none, no answer (0x00715EE6). Its stats
-    /// (+0x7C4) are asked `CCCreatureStats::IsAbilityAvailable` 0x0071BEF0 directly (0x00715F02, [`Self::ability_available`]).
-    pub fn has_ability_pre_requisites(&mut self, args: &str) -> Option<bool> {
-        let mut rest = args;
-        let creature = read_unsigned(&mut rest)?;
-        let ability = read_unsigned(&mut rest).unwrap_or(0);
-        self.is_creature(creature)
-            .then(|| self.ability_available(creature, ability as i32))
-    }
+/// `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, the interface's "<creature> <ability>": whether the creature could
+/// take the ability, the boolean the movie gets back (type 2, 0x00715F12..0x00715F1A). Both come in turn from one wide
+/// stringstream's `operator>>` ([`read_unsigned`], 0x00715EBD and 0x00715ECF), which leaves a value as preset when it
+/// finds no number: the creature then stays 0xFFFFFFFF (0x00715EB1..0x00715EB9), which is no object, and the ability its
+/// 0 (0x00715ECB). The creature is any creature of the world, in the party or not (`CClientExoApp::GetCreatureById`
+/// 0x005D58C0 at 0x00715EDF: the object of that id whose type is creature); none, no answer (0x00715EE6). Its stats
+/// (+0x7C4) are asked `CCCreatureStats::IsAbilityAvailable` 0x0071BEF0 directly (0x00715F02, [`Self::ability_available`]).
+pub fn has_ability_pre_requisites(game: &mut crate::game::Game<'_>, args: &str) -> Option<bool> {
+    let mut rest = args;
+    let creature = read_unsigned(&mut rest)?;
+    let ability = read_unsigned(&mut rest).unwrap_or(0);
+    is_creature(game, creature).then(|| ability_available(game, creature, ability as i32))
+}
 
-    /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
-    /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`](crate::game::abilities::gate::use_conditions)
-    /// passed.
-    pub(crate) fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
-        self.read_property_tables();
-        crate::game::abilities::gate::use_conditions(self.game.world, self.game.tables, o, ability, asked).0
-    }
+/// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
+/// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`](crate::game::abilities::gate::use_conditions)
+/// passed.
+pub(crate) fn conditions_met(game: &mut crate::game::Game<'_>, o: u32, ability: i32, asked: i32) -> bool {
+    crate::scripting::delivery::through_functions(game, |f| f.read_property_tables());
+    crate::game::abilities::gate::use_conditions(game.world, game.tables, o, ability, asked).0
 }
 
 /// The next unsigned int a wide string stream reads, `basic_istream<wchar_t>::operator>>(unsigned int&)` 0x00454190 as the

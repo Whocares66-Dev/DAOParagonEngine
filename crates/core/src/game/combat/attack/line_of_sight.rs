@@ -1,7 +1,6 @@
 //! `Combat::LineOfSight` and `CCArea::LineOfSight`: the attack's sight ray and what blocks it.
 
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 
 /// A creature's head height where it has no model or no `head` node (0x00B0F44C).
 pub const DEFAULT_HEAD: f32 = 1.75;
@@ -135,13 +134,12 @@ pub fn placeable_strike_point(o: &crate::world::state::object::Object) -> Vec3 {
 
 /// `CCCombatData::RangedSightOffset` (0x007C3680) of a creature: 0.35 m for a main hand of bitm `Type` 6 (a bow or crossbow),
 /// 0.5 m for 5 (a staff), else 0, and 0 unless its weapons are drawn (the gate 0x007C34C0, `weapons_drawn`).
-pub fn ranged_sight_offset(f: &Functions<'_>, creature: u32) -> f32 {
-    let drawn = f
-        .game
+pub fn ranged_sight_offset(game: &mut crate::game::Game<'_>, creature: u32) -> f32 {
+    let drawn = game
         .world
         .get(creature)
         .is_some_and(|o| o.creature.combat.weapons_drawn());
-    match f.main_hand_type(creature) {
+    match crate::scripting::delivery::through_functions(game, |f| f.main_hand_type(creature)) {
         // 0x007C3680: Type 6.
         Some(6) if drawn => 0.35,
         // 0x007C3680: Type 5.
@@ -187,10 +185,11 @@ pub fn line_of_sight_raised(passes: bool, hit: Vec3, end: Vec3) -> bool {
 
 /// [`sight_ray`] from `attacker` to `target` with no start given, the shift its own; none where either is gone or the attacker
 /// is in no area (`Combat::LineOfSight` answers false at 0x0067C77D: its slot 0xA0, the area, null).
-pub fn attack_sight_ray(f: &Functions<'_>, attacker: u32, target: u32) -> Option<SightRay> {
-    let (a, t) = (f.game.world.get(attacker)?, f.game.world.get(target)?);
-    f.game.world.get(a.area)?;
-    Some(sight_ray(a, t, None, ranged_sight_offset(f, attacker)))
+pub fn attack_sight_ray(game: &mut crate::game::Game<'_>, attacker: u32, target: u32) -> Option<SightRay> {
+    let offset = ranged_sight_offset(game, attacker);
+    let (a, t) = (game.world.get(attacker)?, game.world.get(target)?);
+    game.world.get(a.area)?;
+    Some(sight_ray(a, t, None, offset))
 }
 
 /// `Combat::LineOfSightToPoint` (0x0067C700, cdecl: creature, point, ignore id): the ray from the creature's place to a point,

@@ -773,7 +773,7 @@ pub(super) fn abilities_frame(
         sounds: Vec::new(),
         arrived: Vec::new(),
     };
-    abilities.with(|f| paragon_core::game::combat::projectile_manager::update_projectiles(f, &mut frame));
+    abilities.with(|f| paragon_core::game::combat::projectile_manager::update_projectiles(&mut f.game, &mut frame));
     let ProjectileFrame { sounds, arrived, .. } = frame;
     projectile_sounds.write_batch(sounds);
     arrows_seen.write_batch(arrived);

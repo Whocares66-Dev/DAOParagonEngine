@@ -239,7 +239,7 @@ pub(super) fn step_search<N>(
     // (0x007AA560 at 0x007AA786) switches off the modes whose AutoCancel has bit 0, after their `SetWeaponState`; a later
     // run's search (a retarget, a re-goal, a re-path, a use spot asked again) switches off none.
     if first && search.kind == Search::First {
-        cx.f.cancel_auto_modals(object);
+        crate::game::combat::modal::cancel_auto_modals(&mut cx.f.game, object);
     }
     let here = host.here();
     // The first run of sub-action 14 or 15 chooses the walk's goal, vector 1 (SetApproachGoal 0x007A6CA0, PlainApproachGoal

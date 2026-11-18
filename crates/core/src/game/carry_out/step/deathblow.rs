@@ -30,7 +30,6 @@ use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationSte
 use crate::game::carry_out::sub_actions::{Entry, SubAction};
 use crate::game::combat::deathblow::DeathblowHost;
 use crate::game::combat::deathblow::DeathblowStarted;
-use crate::game::combat::deathblow::deathblow_start;
 use crate::game::commands::CommandData;
 use crate::game::commands::START_REFUSED_END;
 use crate::game::commands::animation::PlayingAnimation;
@@ -65,8 +64,8 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     let script_type = command.ints.first().copied().unwrap_or(0);
     let figures = host.deathblow_figures(target);
     let bare_model = cx.f.game.world.get(attacker).is_some_and(|o| o.equipped.is_empty());
-    let started = deathblow_start(
-        cx.f,
+    let started = crate::game::combat::deathblow::deathblow_start(
+        &mut cx.f.game,
         attacker,
         target,
         script_type,

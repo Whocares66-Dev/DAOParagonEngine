@@ -123,7 +123,7 @@ fn pending_of(what: Use, at: Vec3) -> (Result<(), i32>, Option<EventData>, World
     with_script(&mut w, caster, MAGE_CORE);
     let mut scripts = Scripts::default().with(keeper(MAGE_CORE, answer(RESULT_SUCCESS)));
     let answer = rule_in(&mut w, &rows, Some(&mut scripts), |f| {
-        ability_pending(f, caster, ability, target, item, at)
+        ability_pending(&mut f.game, caster, ability, target, item, at)
     });
     let event = local_event(&w, caster, "e");
     (answer, event, w, caster, target, item)
@@ -199,7 +199,7 @@ fn the_pending_step_allows_only_a_command_result_of_1() {
         let mut scripts = Scripts::default().with(recorder(MAGE_CORE, tail));
         let owner = if row.creature { caster } else { GONE };
         let got = rule_in(&mut w, &bolt_rows(), Some(&mut scripts), |f| {
-            ability_pending(f, owner, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO)
+            ability_pending(&mut f.game, owner, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO)
         });
         assert_eq!(got, row.answer, "{}", row.case);
         assert_eq!(
@@ -222,7 +222,7 @@ fn the_pending_step_sets_the_abilitys_toggle_back_to_0() {
         stored_status(&mut w, caster, ARCANE_BOLT, 1);
         let mut scripts = Scripts::default().with(recorder(MAGE_CORE, answer(result)));
         let _ = rule_in(&mut w, &bolt_rows(), Some(&mut scripts), |f| {
-            ability_pending(f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO)
+            ability_pending(&mut f.game, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO)
         });
         assert_eq!(interface_told(&w, caster), [(ARCANE_BOLT, 0)], "result {result}");
     }
@@ -246,7 +246,7 @@ fn the_cast_start_runs_on_ability_core_with_the_item() {
         };
         let mut scripts = Scripts::default().with(keeper(ABILITY_CORE, Vec::new()));
         let started = rule_in(&mut w, &rows, Some(&mut scripts), |f| {
-            cast_start(f, caster, ability, target, item)
+            cast_start(&mut f.game, caster, ability, target, item)
         });
         assert_eq!(started, Ok(()), "{what:?}");
         let e = local_event(&w, caster, "e").expect("ability_core ran it");
@@ -284,7 +284,7 @@ fn the_launch_runs_on_ability_core_with_the_caster_alone() {
         };
         let mut scripts = Scripts::default().with(keeper(ABILITY_CORE, Vec::new()));
         rule_in(&mut w, &rows, Some(&mut scripts), |f| {
-            projectile_launched(f, caster, Some(&record))
+            projectile_launched(&mut f.game, caster, Some(&record))
         });
         let e = local_event(&w, caster, "e").expect("ability_core ran it");
         assert_eq!(e.kind, PROJECTILE_LAUNCHED, "{what:?}");
@@ -310,7 +310,9 @@ fn an_item_abilitys_impact_carries_its_item() {
             ..CastRecord::RESET
         },
     );
-    rule_with(&mut w, &TableRows::default().with(&ITEM_ROWS), |f| cast_impact(f, hero));
+    rule_with(&mut w, &TableRows::default().with(&ITEM_ROWS), |f| {
+        cast_impact(&mut f.game, hero)
+    });
     let queued = due(&mut w);
     assert_eq!(
         queued.first().map(|e| (e.0, e.2.clone())),

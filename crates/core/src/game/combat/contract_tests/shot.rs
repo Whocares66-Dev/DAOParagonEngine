@@ -56,7 +56,7 @@ fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
 /// The clip's "Projectile Fire": the oldest loaded arrow loosed.
 fn fire(w: &mut World, shooter: u32) {
     let mut f = crate::scripting::delivery::functions(w);
-    if let Some(id) = crate::game::combat::ability::projectile_launched(&mut f, shooter, None) {
+    if let Some(id) = crate::game::combat::ability::projectile_launched(&mut f.game, shooter, None) {
         crate::game::effects::projectiles::launch_projectile(&mut f.game, id);
     }
 }
@@ -86,7 +86,10 @@ impl ProjectileHost for Level {
 /// One frame of the projectile manager's update, 0.05 s on: the ATTACK_IMPACT events given to `to` in it.
 fn frame(w: &mut World, level: &mut Level, to: u32) -> Vec<EventData> {
     w.now += 0.05;
-    crate::game::combat::projectile_manager::update_projectiles(&mut crate::scripting::delivery::functions(w), level);
+    crate::game::combat::projectile_manager::update_projectiles(
+        &mut crate::scripting::delivery::functions(w).game,
+        level,
+    );
     w.take_due_for_test()
         .into_iter()
         .filter(|(at, e)| *at == to && e.kind == crate::game::combat::attack::ATTACK_IMPACT)

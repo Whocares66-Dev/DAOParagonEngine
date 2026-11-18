@@ -412,7 +412,10 @@ pub(super) fn release(
         // Set at its stage end place, a creature's areas of effect go with it (`CCCreature::ReattachAreasOfEffect`
         // 0x006B3070, CALL at 0x007E14FC).
         if matches!(place, Some(EndPlace::Stage { .. })) {
-            paragon_core::scripting::delivery::functions(world).carry_attached(record.object);
+            paragon_core::game::combat::aoe::carry_attached(
+                &mut paragon_core::scripting::delivery::functions(world).game,
+                record.object,
+            );
         }
         if playing.line.is_some() {
             if let Some(participants) = participants.as_deref_mut() {

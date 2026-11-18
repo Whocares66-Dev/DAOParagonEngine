@@ -77,7 +77,7 @@ pub(crate) fn set_appearance(f: &mut Functions<'_>, creature: u32, changed: bool
     };
     c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_LEFT; // 0x006C1551
     if changed {
-        f.check_modal_abilities(creature, false, 0, true); // CALL 0x0071DEE0 at 0x006C1591
+        crate::game::combat::modal::check_modal_abilities(&mut f.game, creature, false, 0, true); // CALL 0x0071DEE0 at 0x006C1591
         f.remove_projectiles_stuck_in(creature); // CALL 0x00679A00 at 0x006C15AA
         crate::game::effects::stop_all_effect_visuals(f.game.world, creature); // slot 0x8C at 0x006C15B9
     }
@@ -129,7 +129,7 @@ pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
     };
     crate::world::creature::set_sound_set::rebuild_sound_set(f.game.world, f.game.tables, creature, original); // 0x006BE00E to 0x006BE08F
     crate::game::effects::hand_items::build_model_effects(&mut f.game, creature);
-    crate::game::combat::melee_ring::create_melee_rings(f, creature); // CALL 0x006AC2A0 at 0x006BE1E6
+    crate::game::combat::melee_ring::create_melee_rings(&mut f.game, creature); // CALL 0x006AC2A0 at 0x006BE1E6
     f.recompute_weapon_style(creature); // CALL 0x006B8D40 at 0x006BE1F8
 }
 
@@ -139,7 +139,7 @@ impl Functions<'_> {
     /// bitm_base `Type` 6, a bow or crossbow (0x006A2B26), or 5, a staff (0x006A2B37). The type is read into a zero, so an item
     /// with no such cell, or no tables at all (`g_rules` null, 0x006A2B04), is none.
     pub(crate) fn has_ranged_weapon(&self, creature: u32) -> bool {
-        if !crate::game::combat::attack::deathblow_start::combat_humanoid(self, creature) {
+        if !crate::game::combat::attack::deathblow_start::combat_humanoid(&self.game, creature) {
             return false;
         }
         let Some(main) = in_slot(

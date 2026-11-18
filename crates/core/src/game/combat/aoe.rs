@@ -9,7 +9,6 @@ use crate::game::effects::life::Notify;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -403,16 +402,12 @@ pub(crate) fn attach_to_object(world: &mut World, aoe: u32, owner: u32) {
 /// 0xFC of each area of effect it holds (+0xB9C; the loop at 0x006B6EE0, CALL EAX at 0x006B6F32, slot 0xFC of
 /// `CCAreaOfEffectObject`'s vftable 0x00B23854 being [`remove_from_area`], 0x007E5670: EXIT now to those listed and inside), in
 /// id order as [`Functions::carry_attached`] takes them.
-pub(crate) fn leave_areas_of_effect(f: &mut Functions<'_>, creature: u32) {
-    if f.game
-        .world
-        .get(creature)
-        .is_some_and(|c| !c.creature.regions.is_empty())
-    {
-        enter_regions(f.game.world, creature, Vec::new());
+pub(crate) fn leave_areas_of_effect(game: &mut crate::game::Game<'_>, creature: u32) {
+    if game.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty()) {
+        enter_regions(game.world, creature, Vec::new());
     }
-    for aoe in owned_areas_of_effect(f.game.world, creature) {
-        remove_from_area(f, aoe);
+    for aoe in owned_areas_of_effect(game.world, creature) {
+        remove_from_area(game, aoe);
     }
 }
 
@@ -585,14 +580,14 @@ pub fn regions_found_again(world: &mut World, mut creatures: Vec<u32>) {
 /// `.are` has an `AreaEffectList` (0x0067E22A..0x0067E2DA). It reads `AreaEffectId`, `Shape`, `SpellLeve`, `Radius`,
 /// `Length`, `Width`, `LinkedToObject`, `CreatorId`, `LastEntered`, `LastLeft`, `Duration` and `DurationType`, and skips
 /// the tag block (0x007E540B). Paragon's `.are` reader keeps no such list, and no shipped `.are` is known to have one.
-pub fn read_fields(functions: &mut Functions<'_>, id: u32, mut saved: AoeData) {
+pub fn read_fields(game: &mut crate::game::Game<'_>, id: u32, mut saved: AoeData) {
     saved.set_shape();
     saved.heartbeat_pending = false;
-    let label = functions.game.tables.map(|d| {
+    let label = game.tables.map(|d| {
         d.m2da_string(TABLE_PERSISTENT, "Label", saved.row, "")
             .unwrap_or_default()
     });
-    let world = &mut *functions.game.world;
+    let world = &mut *game.world;
     let Some(o) = world.get_mut(id) else { return };
     o.aoe = Some(saved);
     if let Some(label) = label {
@@ -626,194 +621,178 @@ impl AreaOfEffectApplied {
     }
 }
 
-impl Functions<'_> {
-    /// EFFECT_TYPE_AOE's apply handler (0x007A0230, from the manager's table at 0x007A1840; DAOLib dev/COMBAT.md), the
-    /// effect not yet kept on `holder`. An area holder means a location: the place the effect's vector 0 and the facing
-    /// its vector 1; any other holder its own place and facing. The area of effect is made only once per effect (its
-    /// +0x78 still -1; here object 0 not yet an area of effect): its creator the effect's (0x007E4720), none where that
-    /// is not a `CCObject`; its shape and tag from the effect's int 0 (0x007E4DA0); stationary at a location; the
-    /// ability; the effect's string 0, where there is one, its script (0x00651A90); attached to the holder (0x007E64D0);
-    /// added to the area at the place (slot 62, 0x007E60D0), whose scan lists those already inside and sends them ENTER
-    /// only when the holder's events byte (+4, [`Notify::Told`]) is set: the area of effect's ENTER is switched to that byte for
-    /// the join and put back after (0x007A0435..0x007A047D). The byte is its constructor's 1 (0x0079F460) but for the
-    /// holder's bulk passes over its effects (0x007A16F0, slot 7's 0x007A1710 and slot 6's 0x007A17D0, which sets it to
-    /// its argument, 0 from every caller): an effect kept through a removal of them all (`remove_all_effects_keep`, its
-    /// object 0 put back to none) and applied again with them makes a new area of effect that sends no ENTER. Then the
-    /// effect's id kept (+0x49C) and its object 0 the area of effect. One made already is only attached again, in the
-    /// area of effect's own update (`Functions::attach_loaded`: only a load leaves one without an owner, 0x007A0360).
-    ///
-    /// The area is the holder itself where it is an area (slot 8), else the area of a holder that is a `CCObject` (slot
-    /// 0x18, then its slot 0xA0); none for any other holder (the module) or an object in no area. `StartEffectVisual`
-    /// (0x0079FC10, CALLs at 0x007A0348 and 0x007A0396) runs only where there is an area, both for one made already and
-    /// before one is made.
-    ///
-    /// The answer ([`AreaOfEffectApplied`]) is the handler's, which the apply answers (0x007A0E30) and on which
-    /// `AddEffect` (0x007A1920) marks the effect invalid where it refuses.
-    pub(crate) fn apply_area_of_effect(
-        &mut self,
-        holder: u32,
-        e: &mut EffectData,
-        notify: Notify,
-    ) -> AreaOfEffectApplied {
-        let Some(h) = self.game.world.get(holder) else {
-            return AreaOfEffectApplied::NoHolder;
-        };
-        let at_location = h.kind == ObjectType::Area;
-        let in_area = |area: u32| self.game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
-        let (area, centre, facing) = if at_location {
-            let v = |i: usize| e.script.vectors.get(i).copied().unwrap_or(Vec3::ZERO);
-            (Some(holder), v(0), v(1).x)
-        } else if h.kind.is_object() && in_area(h.area) {
-            (Some(h.area), h.position, h.facing())
-        } else {
-            (None, Vec3::ZERO, 0.0)
-        };
-        if let Some(&made) = e.script.objects.first()
-            && self.game.world.get(made).is_some_and(|o| o.aoe.is_some())
+/// EFFECT_TYPE_AOE's apply handler (0x007A0230, from the manager's table at 0x007A1840; DAOLib dev/COMBAT.md), the
+/// effect not yet kept on `holder`. An area holder means a location: the place the effect's vector 0 and the facing
+/// its vector 1; any other holder its own place and facing. The area of effect is made only once per effect (its
+/// +0x78 still -1; here object 0 not yet an area of effect): its creator the effect's (0x007E4720), none where that
+/// is not a `CCObject`; its shape and tag from the effect's int 0 (0x007E4DA0); stationary at a location; the
+/// ability; the effect's string 0, where there is one, its script (0x00651A90); attached to the holder (0x007E64D0);
+/// added to the area at the place (slot 62, 0x007E60D0), whose scan lists those already inside and sends them ENTER
+/// only when the holder's events byte (+4, [`Notify::Told`]) is set: the area of effect's ENTER is switched to that byte for
+/// the join and put back after (0x007A0435..0x007A047D). The byte is its constructor's 1 (0x0079F460) but for the
+/// holder's bulk passes over its effects (0x007A16F0, slot 7's 0x007A1710 and slot 6's 0x007A17D0, which sets it to
+/// its argument, 0 from every caller): an effect kept through a removal of them all (`remove_all_effects_keep`, its
+/// object 0 put back to none) and applied again with them makes a new area of effect that sends no ENTER. Then the
+/// effect's id kept (+0x49C) and its object 0 the area of effect. One made already is only attached again, in the
+/// area of effect's own update (`Functions::attach_loaded`: only a load leaves one without an owner, 0x007A0360).
+///
+/// The area is the holder itself where it is an area (slot 8), else the area of a holder that is a `CCObject` (slot
+/// 0x18, then its slot 0xA0); none for any other holder (the module) or an object in no area. `StartEffectVisual`
+/// (0x0079FC10, CALLs at 0x007A0348 and 0x007A0396) runs only where there is an area, both for one made already and
+/// before one is made.
+///
+/// The answer ([`AreaOfEffectApplied`]) is the handler's, which the apply answers (0x007A0E30) and on which
+/// `AddEffect` (0x007A1920) marks the effect invalid where it refuses.
+pub(crate) fn apply_area_of_effect(
+    game: &mut crate::game::Game<'_>,
+    holder: u32,
+    e: &mut EffectData,
+    notify: Notify,
+) -> AreaOfEffectApplied {
+    let Some(h) = game.world.get(holder) else {
+        return AreaOfEffectApplied::NoHolder;
+    };
+    let at_location = h.kind == ObjectType::Area;
+    let in_area = |area: u32| game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
+    let (area, centre, facing) = if at_location {
+        let v = |i: usize| e.script.vectors.get(i).copied().unwrap_or(Vec3::ZERO);
+        (Some(holder), v(0), v(1).x)
+    } else if h.kind.is_object() && in_area(h.area) {
+        (Some(h.area), h.position, h.facing())
+    } else {
+        (None, Vec3::ZERO, 0.0)
+    };
+    if let Some(&made) = e.script.objects.first()
+        && game.world.get(made).is_some_and(|o| o.aoe.is_some())
+    {
+        if area.is_some() {
+            crate::game::effects::visuals::make_named(game.world, holder, e); // CALL 0x0079FC10 at 0x007A0348
+        }
+        return AreaOfEffectApplied::MadeAlready;
+    }
+    let Some(area) = area else {
+        return AreaOfEffectApplied::NoArea(notify);
+    };
+    crate::game::effects::visuals::make_named(game.world, holder, e); // CALL 0x0079FC10 at 0x007A0396
+    let row = e.script.ints.first().copied().unwrap_or(0);
+    let (mut a, tag) = AoeData::shaped(game.tables, row);
+    // The effect's creator stays when no object has that id (a destroyed caster); only one found that is not a CCObject
+    // (an area, slot 0x18 answering 0) is reset to -1 (`ApplyAreaOfEffect` 0x007A04BA).
+    a.creator = match game.world.get(e.creator) {
+        Some(o) if !o.kind.is_object() => OBJECT_INVALID,
+        _ => e.creator,
+    };
+    a.stationary = at_location;
+    a.ability = e.ability;
+    a.effect = e.id;
+    let id = game.world.add(ObjectType::AreaOfEffect, &tag, "", area, centre);
+    a.place_corners(centre, facing);
+    if let Some(o) = game.world.get_mut(id) {
+        o.set_facing(facing);
+        // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
+        // writes it); else none, the constructor's.
+        if let Some(s) = e.script.strings.first().filter(|s| !s.is_empty()) {
+            o.script = s.clone();
+        }
+        o.aoe = Some(a);
+    }
+    match e.script.objects.first_mut() {
+        Some(o) => *o = id,
+        None => e.script.objects.push(id),
+    }
+    attach_to_object(game.world, id, holder); // CALL 0x007E64D0 at 0x007A0430
+    count_on_walk_grid(game.world, id); // slot 62, 0x007E6286
+    // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
+    // back after (0x007A0435..0x007A047D), a new area of effect having it on.
+    let enter_enabled = game.world.get(id).is_some_and(|o| !o.disabled_events.contains(&ENTER)); // 0x007A043D
+    game.world.set_event_enabled(id, ENTER, notify == Notify::Told);
+    scan_area_of_effect(game.world, id, None, None);
+    game.world.set_event_enabled(id, ENTER, enter_enabled);
+    AreaOfEffectApplied::Made
+}
+
+/// `EffectsManager::RemoveAreaOfEffect` (0x007A0520), EFFECT_TYPE_AOE's remove handler (DAOLib
+/// dev/script_commands/aoe.md): the area of effect the effect's object 0 names (+0x78; one that is not an area of effect,
+/// slot 0xC null, is left alone, 0x007A0568) has its +0x49C set to -1 and its destroy asked (slot +0x198, 0x00696A60:
+/// `DestroyObject(0)`, nothing where one is pending), whose event then ends it (`update_areas_of_effect`); then,
+/// whatever object 0 named, the effect's object 0 is -1 (`SetObject(0, -1)` at 0x007A058F, with +0x78 at 0x007A0588), so
+/// an effect kept and applied again makes a new area of effect; an effect with no object yet (its +0x78 -1: it never
+/// made one) gets its object 0 all the same, `SetObject` (0x00A5B950) growing the array to hold it (0x00A5B9CF). Its
+/// visual's stop (`RemoveVisualEffect` 0x007A0150, CALL at 0x007A0598) is its callers' (`VISUAL_REMOVE_HANDLER_TYPES`).
+///
+/// Left: the exits for a holder not there (0x007A053F) and a null effect (0x007A0548), which neither caller
+/// (`end_effect`, `run_remove_handlers`: an effect read off a holder found) can take. Its answer is 1 on every path (0x007A059F), which `RemoveEffect`
+/// (0x007A08E0) answers in turn (the JMP at 0x007A096C to its return): what follows from a 1 is its callers', `EndEffect`
+/// (the CMP at 0x007A0AB9: the holder's slot 0x34 and the effect kept invalid, `end_effect`) and `RemoveEffectKeep` (the
+/// CMP at 0x007A0C64: the holder's slot 0x34), so nothing is answered here.
+pub(crate) fn remove_area_of_effect(game: &mut crate::game::Game<'_>, e: &mut EffectData) {
+    match e.script.objects.first_mut() {
+        Some(o) => {
+            area_of_effect_effect_ended(game.world, *o);
+            *o = OBJECT_INVALID;
+        }
+        None => e.script.objects.push(OBJECT_INVALID),
+    }
+}
+
+/// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): the EXITs
+/// of [`Self::exit_listed_inside`]. Then it is gone.
+fn destroy_area_of_effect(game: &mut crate::game::Game<'_>, aoe: u32) {
+    remove_from_area(game, aoe);
+    game.world.destroy(aoe);
+}
+
+/// 0x007E5560 (bNow 1): EXIT at once to each creature of the area listed in the area of effect and still inside its
+/// shape, taken off; one listed but outside gets none; in the order of [`creatures_in`].
+fn exit_listed_inside(game: &mut crate::game::Game<'_>, aoe: u32) {
+    let Some((a, centre)) = game.world.get(aoe).and_then(|o| o.aoe.clone().map(|a| (a, o.position))) else {
+        return;
+    };
+    // 0x007E5594: the walk of the area's own list by index, in the order the creatures joined it (not by id).
+    for creature in creatures_in(game.world, aoe) {
+        let inside = game.world.get(creature).is_some_and(|c| a.contains(centre, c.position));
+        if !inside {
+            continue;
+        }
+        list_in(game.world, creature, aoe, false);
+        if let Some(e) = region_event(game.world, aoe, false, creature)
+            && let Err(error) = crate::scripting::delivery::run_on_object(game, aoe, e)
         {
-            if area.is_some() {
-                crate::game::effects::visuals::make_named(self.game.world, holder, e); // CALL 0x0079FC10 at 0x007A0348
-            }
-            return AreaOfEffectApplied::MadeAlready;
-        }
-        let Some(area) = area else {
-            return AreaOfEffectApplied::NoArea(notify);
-        };
-        crate::game::effects::visuals::make_named(self.game.world, holder, e); // CALL 0x0079FC10 at 0x007A0396
-        let row = e.script.ints.first().copied().unwrap_or(0);
-        let (mut a, tag) = AoeData::shaped(self.game.tables, row);
-        // The effect's creator stays when no object has that id (a destroyed caster); only one found that is not a CCObject
-        // (an area, slot 0x18 answering 0) is reset to -1 (`ApplyAreaOfEffect` 0x007A04BA).
-        a.creator = match self.game.world.get(e.creator) {
-            Some(o) if !o.kind.is_object() => OBJECT_INVALID,
-            _ => e.creator,
-        };
-        a.stationary = at_location;
-        a.ability = e.ability;
-        a.effect = e.id;
-        let id = self.game.world.add(ObjectType::AreaOfEffect, &tag, "", area, centre);
-        a.place_corners(centre, facing);
-        if let Some(o) = self.game.world.get_mut(id) {
-            o.set_facing(facing);
-            // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
-            // writes it); else none, the constructor's.
-            if let Some(s) = e.script.strings.first().filter(|s| !s.is_empty()) {
-                o.script = s.clone();
-            }
-            o.aoe = Some(a);
-        }
-        match e.script.objects.first_mut() {
-            Some(o) => *o = id,
-            None => e.script.objects.push(id),
-        }
-        attach_to_object(self.game.world, id, holder); // CALL 0x007E64D0 at 0x007A0430
-        count_on_walk_grid(self.game.world, id); // slot 62, 0x007E6286
-        // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
-        // back after (0x007A0435..0x007A047D), a new area of effect having it on.
-        let enter_enabled = self
-            .game
-            .world
-            .get(id)
-            .is_some_and(|o| !o.disabled_events.contains(&ENTER)); // 0x007A043D
-        self.game.world.set_event_enabled(id, ENTER, notify == Notify::Told);
-        scan_area_of_effect(self.game.world, id, None, None);
-        self.game.world.set_event_enabled(id, ENTER, enter_enabled);
-        AreaOfEffectApplied::Made
-    }
-
-    /// `EffectsManager::RemoveAreaOfEffect` (0x007A0520), EFFECT_TYPE_AOE's remove handler (DAOLib
-    /// dev/script_commands/aoe.md): the area of effect the effect's object 0 names (+0x78; one that is not an area of effect,
-    /// slot 0xC null, is left alone, 0x007A0568) has its +0x49C set to -1 and its destroy asked (slot +0x198, 0x00696A60:
-    /// `DestroyObject(0)`, nothing where one is pending), whose event then ends it (`update_areas_of_effect`); then,
-    /// whatever object 0 named, the effect's object 0 is -1 (`SetObject(0, -1)` at 0x007A058F, with +0x78 at 0x007A0588), so
-    /// an effect kept and applied again makes a new area of effect; an effect with no object yet (its +0x78 -1: it never
-    /// made one) gets its object 0 all the same, `SetObject` (0x00A5B950) growing the array to hold it (0x00A5B9CF). Its
-    /// visual's stop (`RemoveVisualEffect` 0x007A0150, CALL at 0x007A0598) is its callers' (`VISUAL_REMOVE_HANDLER_TYPES`).
-    ///
-    /// Left: the exits for a holder not there (0x007A053F) and a null effect (0x007A0548), which neither caller
-    /// (`end_effect`, `run_remove_handlers`: an effect read off a holder found) can take. Its answer is 1 on every path (0x007A059F), which `RemoveEffect`
-    /// (0x007A08E0) answers in turn (the JMP at 0x007A096C to its return): what follows from a 1 is its callers', `EndEffect`
-    /// (the CMP at 0x007A0AB9: the holder's slot 0x34 and the effect kept invalid, `end_effect`) and `RemoveEffectKeep` (the
-    /// CMP at 0x007A0C64: the holder's slot 0x34), so nothing is answered here.
-    pub(crate) fn remove_area_of_effect(&mut self, e: &mut EffectData) {
-        match e.script.objects.first_mut() {
-            Some(o) => {
-                area_of_effect_effect_ended(self.game.world, *o);
-                *o = OBJECT_INVALID;
-            }
-            None => e.script.objects.push(OBJECT_INVALID),
+            game.print(format!("area of effect {aoe}: event {EXIT}: {error}"));
         }
     }
+}
 
-    /// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): the EXITs
-    /// of [`Self::exit_listed_inside`]. Then it is gone.
-    fn destroy_area_of_effect(&mut self, aoe: u32) {
-        remove_from_area(self, aoe);
-        self.game.world.destroy(aoe);
-    }
-
-    /// 0x007E5560 (bNow 1): EXIT at once to each creature of the area listed in the area of effect and still inside its
-    /// shape, taken off; one listed but outside gets none; in the order of [`creatures_in`].
-    fn exit_listed_inside(&mut self, aoe: u32) {
-        let Some((a, centre)) = self
-            .game
-            .world
-            .get(aoe)
-            .and_then(|o| o.aoe.clone().map(|a| (a, o.position)))
-        else {
+/// Its destroy event (AI event 11). With its effect still on (+0x49C not -1), the handler 0x007E4A50 removes that
+/// effect from its owner (0x007A1740, the removal by id 0x007A0C90; an area or an object) and goes no further: the
+/// effect's remove asks for the destroy again ([`Self::remove_area_of_effect`]), whose event ends it; where
+/// the owner holds no such effect it stays. Else `CCObject`'s handler: destroyed where destroyable
+/// ([`Self::destroy_area_of_effect`]), its destroy otherwise pending for ever, as `world::destroy::deliver` keeps it.
+/// Delivered by the drain at the event's place in the queue (`AIMaster::ProcessEvent` 0x0064A8C0,
+/// `World::next_due_event`).
+pub(crate) fn area_of_effect_destroy_event(game: &mut crate::game::Game<'_>, aoe: u32) {
+    let Some((owner, effect, destroyable)) = game
+        .world
+        .get(aoe)
+        .and_then(|o| o.aoe.as_ref().map(|a| (a.owner, a.effect, o.destroyable())))
+    else {
+        return;
+    };
+    if effect >= 0 {
+        // The pending flag (+0x2BD) is cleared before the owner is looked up (0x007E4A5C..0x007E4AA3).
+        if let Some(o) = game.world.get_mut(aoe) {
+            o.destroy_pending = false;
+        }
+        if game.world.get(owner).is_some() {
+            crate::game::effects::life::remove_effect_by_id(game, owner, effect); // CALL 0x007E4A91
             return;
-        };
-        // 0x007E5594: the walk of the area's own list by index, in the order the creatures joined it (not by id).
-        for creature in creatures_in(self.game.world, aoe) {
-            let inside = self
-                .game
-                .world
-                .get(creature)
-                .is_some_and(|c| a.contains(centre, c.position));
-            if !inside {
-                continue;
-            }
-            list_in(self.game.world, creature, aoe, false);
-            if let Some(e) = region_event(self.game.world, aoe, false, creature)
-                && let Err(error) = self.run_on_object(aoe, e)
-            {
-                self.game.print(format!("area of effect {aoe}: event {EXIT}: {error}"));
-            }
         }
+        // Neither an area nor an object (JZ at 0x007E4AAA): on to CCObject::EventHandler (0x007E4AD8).
     }
-
-    /// Its destroy event (AI event 11). With its effect still on (+0x49C not -1), the handler 0x007E4A50 removes that
-    /// effect from its owner (0x007A1740, the removal by id 0x007A0C90; an area or an object) and goes no further: the
-    /// effect's remove asks for the destroy again ([`Self::remove_area_of_effect`]), whose event ends it; where
-    /// the owner holds no such effect it stays. Else `CCObject`'s handler: destroyed where destroyable
-    /// ([`Self::destroy_area_of_effect`]), its destroy otherwise pending for ever, as `world::destroy::deliver` keeps it.
-    /// Delivered by the drain at the event's place in the queue (`AIMaster::ProcessEvent` 0x0064A8C0,
-    /// `World::next_due_event`).
-    pub(crate) fn area_of_effect_destroy_event(&mut self, aoe: u32) {
-        let Some((owner, effect, destroyable)) = self
-            .game
-            .world
-            .get(aoe)
-            .and_then(|o| o.aoe.as_ref().map(|a| (a.owner, a.effect, o.destroyable())))
-        else {
-            return;
-        };
-        if effect >= 0 {
-            // The pending flag (+0x2BD) is cleared before the owner is looked up (0x007E4A5C..0x007E4AA3).
-            if let Some(o) = self.game.world.get_mut(aoe) {
-                o.destroy_pending = false;
-            }
-            if self.game.world.get(owner).is_some() {
-                crate::game::effects::life::remove_effect_by_id(&mut self.game, owner, effect); // CALL 0x007E4A91
-                return;
-            }
-            // Neither an area nor an object (JZ at 0x007E4AAA): on to CCObject::EventHandler (0x007E4AD8).
-        }
-        if destroyable {
-            self.destroy_area_of_effect(aoe);
-        } else if let Some(o) = self.game.world.get_mut(aoe) {
-            o.destroy_pending = true;
-        }
+    if destroyable {
+        destroy_area_of_effect(game, aoe);
+    } else if let Some(o) = game.world.get_mut(aoe) {
+        o.destroy_pending = true;
     }
 }
 
@@ -826,12 +805,12 @@ impl Functions<'_> {
 /// stays in none.
 ///
 /// The walk grid's cells it counted are given back then (0x007E56BB..0x007E573D, [`give_back_on_walk_grid`]).
-fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
-    if f.game.world.area(aoe).is_some() {
-        f.exit_listed_inside(aoe);
+fn remove_from_area(game: &mut crate::game::Game<'_>, aoe: u32) {
+    if game.world.area(aoe).is_some() {
+        exit_listed_inside(game, aoe);
     }
-    give_back_on_walk_grid(f.game.world, aoe);
-    f.game.world.remove_area_of_effect_object(aoe);
+    give_back_on_walk_grid(game.world, aoe);
+    game.world.remove_area_of_effect_object(aoe);
 }
 
 /// The area of effect's part of [`Functions::remove_area_of_effect`] on the world alone: the removal of EFFECT_TYPE_AOE's
@@ -1009,17 +988,17 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
 ///   its owner after a load (+0x4C4) is not modelled, as no area of effect is saved (#322). It does no scan.
 ///
 /// Whether the update goes on to the effects and the step: not where it destroyed itself, nor where it did not run.
-pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: f32) -> bool {
-    if functions.game.world.update_held(aoe) || functions.game.world.get(aoe).is_none_or(|o| o.aoe.is_none()) {
+pub fn update_area_of_effect(game: &mut crate::game::Game<'_>, aoe: u32, frame_ms: f32) -> bool {
+    if game.world.update_held(aoe) || game.world.get(aoe).is_none_or(|o| o.aoe.is_none()) {
         return false;
     }
-    let now = functions.game.world.now;
+    let now = game.world.now;
     // The update's `ObjectTimer` +8 (whole milliseconds: `ObjectTimer::Update` 0x006FA1D0).
-    let elapsed_ms = functions.game.world.update_ms(aoe, frame_ms) as u32;
+    let elapsed_ms = game.world.update_ms(aoe, frame_ms) as u32;
 
-    functions.attach_loaded(aoe);
-    functions.place_at_owner(aoe);
-    let Some(o) = functions.game.world.get_mut(aoe) else {
+    attach_loaded(game, aoe);
+    place_at_owner(game, aoe);
+    let Some(o) = game.world.get_mut(aoe) else {
         return false;
     };
     let Some(a) = o.aoe.as_mut() else { return false };
@@ -1028,13 +1007,11 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
         e.creator = a.creator;
         e.objects = vec![aoe];
         e.ints = vec![a.ability];
-        if let Err(error) = functions.run_on_object(aoe, e) {
-            functions
-                .game
-                .print(format!("area of effect {aoe}: event {HEARTBEAT}: {error}"));
+        if let Err(error) = crate::scripting::delivery::run_on_object(game, aoe, e) {
+            game.print(format!("area of effect {aoe}: event {HEARTBEAT}: {error}"));
         }
     }
-    let Some(o) = functions.game.world.get_mut(aoe) else {
+    let Some(o) = game.world.get_mut(aoe) else {
         return false;
     };
     let Some(a) = o.aoe.as_mut() else { return false };
@@ -1042,7 +1019,7 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
     // else slot 0x198 (`DestroyObject(0)`) and `RET`.
     if a.duration_type == crate::game::effects::DURATION_TEMPORARY {
         if a.duration_ms <= elapsed_ms {
-            crate::world::destroy::queue(functions.game.world, aoe, now);
+            crate::world::destroy::queue(game.world, aoe, now);
             return false;
         }
         a.duration_ms -= elapsed_ms;
@@ -1052,154 +1029,144 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
 
 /// Every area of effect's update by id: what a test of them runs in place of the whole loop ([`crate::world_update`]).
 #[cfg(test)]
-pub(crate) fn update_areas_of_effect(functions: &mut Functions<'_>, elapsed_ms: u32) {
+pub(crate) fn update_areas_of_effect(functions: &mut crate::scripting::commands::Functions<'_>, elapsed_ms: u32) {
     for aoe in functions.game.world.ids() {
-        update_area_of_effect(functions, aoe, elapsed_ms as f32);
+        crate::game::combat::aoe::update_area_of_effect(&mut functions.game, aoe, elapsed_ms as f32);
     }
 }
 
-impl Functions<'_> {
-    /// The apply handler's second branch (0x007A0230 at 0x007A0360): an area of effect with no owner yet (+0x118 -1) is
-    /// attached (0x007E64D0) to the object or area whose effect names it in its object 0, where the effect is of the
-    /// native area-of-effect type. After a load the effects are on their holders and the areas of effect restored
-    /// without owners (the new save format keeps none: the load 0x007E5060 reads +0x118 only from `LinkedToObject`).
-    fn attach_loaded(&mut self, aoe: u32) {
-        if !self
-            .game
-            .world
-            .get(aoe)
-            .and_then(|o| o.aoe.as_ref())
-            .is_some_and(|a| a.owner == OBJECT_INVALID)
-        {
-            return;
-        }
-        let holder = self.game.world.ids().into_iter().find(|&id| {
-            self.game.world.get(id).is_some_and(|h| {
-                h.effects
-                    .valid()
-                    .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.script.objects.first() == Some(&aoe))
-            })
-        });
-        if let Some(holder) = holder {
-            attach_to_object(self.game.world, aoe, holder); // CALL 0x007E64D0 at 0x007A0370
+/// The apply handler's second branch (0x007A0230 at 0x007A0360): an area of effect with no owner yet (+0x118 -1) is
+/// attached (0x007E64D0) to the object or area whose effect names it in its object 0, where the effect is of the
+/// native area-of-effect type. After a load the effects are on their holders and the areas of effect restored
+/// without owners (the new save format keeps none: the load 0x007E5060 reads +0x118 only from `LinkedToObject`).
+fn attach_loaded(game: &mut crate::game::Game<'_>, aoe: u32) {
+    if !game
+        .world
+        .get(aoe)
+        .and_then(|o| o.aoe.as_ref())
+        .is_some_and(|a| a.owner == OBJECT_INVALID)
+    {
+        return;
+    }
+    let holder = game.world.ids().into_iter().find(|&id| {
+        game.world.get(id).is_some_and(|h| {
+            h.effects
+                .valid()
+                .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.script.objects.first() == Some(&aoe))
+        })
+    });
+    if let Some(holder) = holder {
+        attach_to_object(game.world, aoe, holder); // CALL 0x007E64D0 at 0x007A0370
+    }
+}
+
+/// The update's placing at the owner (0x007E4AF0): where +0x4C4 is set and the owner (+0x118) is an object there, the
+/// area of effect is added to the owner's area at its position (slot 62, 0x007E60D0: nothing where it is in that
+/// area already, else its leaving the old one, [`Self::exit_listed_inside`], and its join, scan and all); the flag
+/// is cleared.
+fn place_at_owner(game: &mut crate::game::Game<'_>, aoe: u32) {
+    let Some(owner) = game
+        .world
+        .get(aoe)
+        .and_then(|o| o.aoe.as_ref())
+        .filter(|a| a.linked)
+        .map(|a| a.owner)
+    else {
+        return;
+    };
+    let Some((area, at)) = game.world.object(owner).map(|o| (o.area, o.position)) else {
+        return;
+    };
+    join_area(game, aoe, area, at);
+    if let Some(a) = game.world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
+        a.linked = false;
+    }
+}
+
+/// Slot 62, 0x007E60D0: the area of effect added to `area` at `at`. For one in that area already it does nothing
+/// (its id is among the area's objects, 0x007E6100). Else it leaves its old area (`CCObject::SetLocation`'s slot
+/// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place (`SetPosition` 0x00695540 at 0x00696FD4,
+/// in no area then, so its scan does nothing) and the area, joining its lists as the latest (`CCArea::AddObject`
+/// 0x0068BF90 at 0x00697001, [`World::add_object`]); its rectangle's corners are laid again, and
+/// the cells one at a location holds are counted on the area's walk grid (0x007E6286-0x007E63B5,
+/// [`count_on_walk_grid`]), and the join's scan runs (ENTER to those inside).
+fn join_area(game: &mut crate::game::Game<'_>, aoe: u32, area: u32, at: Vec3) {
+    if game.world.get(aoe).is_none_or(|o| o.area == area) {
+        return;
+    }
+    remove_from_area(game, aoe);
+    if let Some(o) = game.world.get_mut(aoe) {
+        o.position = at;
+    }
+    game.world
+        .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);
+    if let Some(o) = game.world.get_mut(aoe) {
+        let facing = o.facing();
+        if let Some(a) = o.aoe.as_mut() {
+            a.place_corners(at, facing);
         }
     }
+    count_on_walk_grid(game.world, aoe);
+    scan_area_of_effect(game.world, aoe, None, None);
+}
 
-    /// The update's placing at the owner (0x007E4AF0): where +0x4C4 is set and the owner (+0x118) is an object there, the
-    /// area of effect is added to the owner's area at its position (slot 62, 0x007E60D0: nothing where it is in that
-    /// area already, else its leaving the old one, [`Self::exit_listed_inside`], and its join, scan and all); the flag
-    /// is cleared.
-    fn place_at_owner(&mut self, aoe: u32) {
-        let Some(owner) = self
-            .game
-            .world
-            .get(aoe)
-            .and_then(|o| o.aoe.as_ref())
-            .filter(|a| a.linked)
-            .map(|a| a.owner)
-        else {
-            return;
-        };
-        let Some((area, at)) = self.game.world.object(owner).map(|o| (o.area, o.position)) else {
-            return;
-        };
-        self.join_area(aoe, area, at);
-        if let Some(a) = self.game.world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
-            a.linked = false;
+/// What a creature's location set does to the areas of effect attached to it (read): the loop at the end of the
+/// creature's add to its area (`CCCreature` slot 62, 0x006B6BC0 at 0x006B6C9C: slot 62 of each area of effect it
+/// holds, [`Self::join_area`]) and `0x006B3070`, run after it and by the jump commands, which re-attaches each
+/// (0x007E5D80): the creature's own listing of it taken off, EXIT now to those inside (0x007E5560), the area of
+/// effect set at the creature's position (`CCObject::SetPosition` 0x00695540, force 0: its own scan with the centre
+/// it left, slot 31, when it is not there already; its rectangle's corners stay where they were), the creature
+/// listed in it again and one more scan. Walking does not come here (it is [`move_linked_objects`]'s, 0x006969F0:
+/// the position only): an area change (a script's SetLocation to another area, command 458) and a jump (the
+/// host's, `paragon::scripting`) do. A creature that
+/// holds none does nothing. The attached are taken in id order (the creature's +0xB98 order is that of attaching).
+pub fn carry_attached(game: &mut crate::game::Game<'_>, creature: u32) {
+    let Some((area, at)) = game
+        .world
+        .get(creature)
+        .filter(|c| c.kind == ObjectType::Creature)
+        .map(|c| (c.area, c.position))
+    else {
+        return;
+    };
+    // `CCCreature::ReattachAreasOfEffect` (0x006B3070): the regions the place is in are gathered, and the attached
+    // areas of effect carried, only for an area that is there (0x006B30F6), a creature that is active (slot 0x6C,
+    // 0x006B3114) and not dead (slot 0x1D0, 0x006B3131); the carrying also not for one in a conversation
+    // (`IsInConversation` 0x006A2960, 0x006B3150). `regions_at` is empty for one not active or dead.
+    let carries = game.world.get(area).is_some() && !game.world.creature_dead(creature);
+    let carries = carries && game.world.get(creature).is_some_and(|c| c.active);
+    let had = game.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty());
+    let attached = if carries && !enter_withheld(game.world, creature) {
+        owned_areas_of_effect(game.world, creature)
+    } else {
+        Vec::new()
+    };
+    for aoe in attached {
+        join_area(game, aoe, area, at);
+        // `ReattachToOwner` goes on only where the area of effect's area (slot 0xA0) is the area argument (`JNZ` 0x007E5DB0).
+        if game.world.get(aoe).is_none_or(|o| o.area != area) {
+            continue;
         }
+        // The id is taken off the creature's list under a test (listed, or the creature not active, or dead: 0x007E5DDA); an id
+        // not listed is taken off a list that does not hold it, so the test changes no list and the removal is made whole.
+        list_in(game.world, creature, aoe, false);
+        exit_listed_inside(game, aoe);
+        set_position(game.world, aoe, at);
+        list_in(game.world, creature, aoe, true);
+        scan_area_of_effect(game.world, aoe, None, None);
     }
-
-    /// Slot 62, 0x007E60D0: the area of effect added to `area` at `at`. For one in that area already it does nothing
-    /// (its id is among the area's objects, 0x007E6100). Else it leaves its old area (`CCObject::SetLocation`'s slot
-    /// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place (`SetPosition` 0x00695540 at 0x00696FD4,
-    /// in no area then, so its scan does nothing) and the area, joining its lists as the latest (`CCArea::AddObject`
-    /// 0x0068BF90 at 0x00697001, [`World::add_object`]); its rectangle's corners are laid again, and
-    /// the cells one at a location holds are counted on the area's walk grid (0x007E6286-0x007E63B5,
-    /// [`count_on_walk_grid`]), and the join's scan runs (ENTER to those inside).
-    fn join_area(&mut self, aoe: u32, area: u32, at: Vec3) {
-        if self.game.world.get(aoe).is_none_or(|o| o.area == area) {
-            return;
-        }
-        remove_from_area(self, aoe);
-        if let Some(o) = self.game.world.get_mut(aoe) {
-            o.position = at;
-        }
-        self.game
-            .world
-            .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);
-        if let Some(o) = self.game.world.get_mut(aoe) {
-            let facing = o.facing();
-            if let Some(a) = o.aoe.as_mut() {
-                a.place_corners(at, facing);
-            }
-        }
-        count_on_walk_grid(self.game.world, aoe);
-        scan_area_of_effect(self.game.world, aoe, None, None);
-    }
-
-    /// What a creature's location set does to the areas of effect attached to it (read): the loop at the end of the
-    /// creature's add to its area (`CCCreature` slot 62, 0x006B6BC0 at 0x006B6C9C: slot 62 of each area of effect it
-    /// holds, [`Self::join_area`]) and `0x006B3070`, run after it and by the jump commands, which re-attaches each
-    /// (0x007E5D80): the creature's own listing of it taken off, EXIT now to those inside (0x007E5560), the area of
-    /// effect set at the creature's position (`CCObject::SetPosition` 0x00695540, force 0: its own scan with the centre
-    /// it left, slot 31, when it is not there already; its rectangle's corners stay where they were), the creature
-    /// listed in it again and one more scan. Walking does not come here (it is [`move_linked_objects`]'s, 0x006969F0:
-    /// the position only): an area change (a script's SetLocation to another area, command 458) and a jump (the
-    /// host's, `paragon::scripting`) do. A creature that
-    /// holds none does nothing. The attached are taken in id order (the creature's +0xB98 order is that of attaching).
-    pub fn carry_attached(&mut self, creature: u32) {
-        let Some((area, at)) = self
-            .game
-            .world
-            .get(creature)
-            .filter(|c| c.kind == ObjectType::Creature)
-            .map(|c| (c.area, c.position))
-        else {
-            return;
-        };
-        // `CCCreature::ReattachAreasOfEffect` (0x006B3070): the regions the place is in are gathered, and the attached
-        // areas of effect carried, only for an area that is there (0x006B30F6), a creature that is active (slot 0x6C,
-        // 0x006B3114) and not dead (slot 0x1D0, 0x006B3131); the carrying also not for one in a conversation
-        // (`IsInConversation` 0x006A2960, 0x006B3150). `regions_at` is empty for one not active or dead.
-        let carries = self.game.world.get(area).is_some() && !self.game.world.creature_dead(creature);
-        let carries = carries && self.game.world.get(creature).is_some_and(|c| c.active);
-        let had = self
-            .game
-            .world
-            .get(creature)
-            .is_some_and(|c| !c.creature.regions.is_empty());
-        let attached = if carries && !enter_withheld(self.game.world, creature) {
-            owned_areas_of_effect(self.game.world, creature)
-        } else {
-            Vec::new()
-        };
-        for aoe in attached {
-            self.join_area(aoe, area, at);
-            // `ReattachToOwner` goes on only where the area of effect's area (slot 0xA0) is the area argument (`JNZ` 0x007E5DB0).
-            if self.game.world.get(aoe).is_none_or(|o| o.area != area) {
-                continue;
-            }
-            // The id is taken off the creature's list under a test (listed, or the creature not active, or dead: 0x007E5DDA); an id
-            // not listed is taken off a list that does not hold it, so the test changes no list and the removal is made whole.
-            list_in(self.game.world, creature, aoe, false);
-            self.exit_listed_inside(aoe);
-            set_position(self.game.world, aoe, at);
-            list_in(self.game.world, creature, aoe, true);
-            scan_area_of_effect(self.game.world, aoe, None, None);
-        }
-        // Then, when the old set was not empty or the gather found any (0x006B31AB), the set diffed with the old
-        // (`UpdateTriggerSet`, [`enter_regions`]: ENTER and EXIT now, the set stored where one was raised, 0x006B31C2).
-        // The gather is made here, after the carrying, not before it as the exe does: `regions` also holds the listing of
-        // the creature's own areas of effect (+0xB98 in the exe, a list apart from the trigger set +0xBA8), and a set
-        // gathered while they still stand where they were would have the creature leave them.
-        let set = if carries {
-            regions_at(self.game.world, creature)
-        } else {
-            Vec::new()
-        };
-        if had || !set.is_empty() {
-            enter_regions(self.game.world, creature, set);
-        }
+    // Then, when the old set was not empty or the gather found any (0x006B31AB), the set diffed with the old
+    // (`UpdateTriggerSet`, [`enter_regions`]: ENTER and EXIT now, the set stored where one was raised, 0x006B31C2).
+    // The gather is made here, after the carrying, not before it as the exe does: `regions` also holds the listing of
+    // the creature's own areas of effect (+0xB98 in the exe, a list apart from the trigger set +0xBA8), and a set
+    // gathered while they still stand where they were would have the creature leave them.
+    let set = if carries {
+        regions_at(game.world, creature)
+    } else {
+        Vec::new()
+    };
+    if had || !set.is_empty() {
+        enter_regions(game.world, creature, set);
     }
 }
 
@@ -1260,7 +1227,7 @@ mod trigger_membership_tests {
         let place = safe_place();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&place);
-        f.deathblow_safe_places();
+        crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
         assert_eq!(w.get(c).unwrap().position, SAFE);
         assert_eq!(
             call(&mut w, c, IS_IN_TRIGGER, &[Value::Object(c), Value::Object(trigger)]),
@@ -1279,7 +1246,7 @@ mod trigger_membership_tests {
         let place = safe_place();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&place);
-        f.deathblow_safe_places();
+        crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
         assert_eq!(w.get(c).unwrap().position, SAFE);
         assert!(w.get(c).unwrap().creature.regions.is_empty(), "no refresh");
         assert!(!events(&mut w).iter().any(|e| e.0 == trigger));

@@ -91,7 +91,7 @@ pub fn client_pass_and_drain<S: crate::scripting::events::Scripts>(
         f.game.scripts = Some(&mut *scripts);
         f.game.tables = data;
         crate::world::properties::tick_cooldowns(f.game.world, seconds); // TickCooldowns 0x0071CA70
-        crate::game::combat::decay::decay_corpses_shown(&mut f, seconds); // 0x006BD58C
+        crate::game::combat::decay::decay_corpses_shown(&mut f.game, seconds); // 0x006BD58C
         crate::gui::quickbar::update_quickbars_in_client_update(&mut f, seconds); // 0x006BD6B0, 0x006BD6BE
         f.game.take_printed()
     };
@@ -434,7 +434,7 @@ fn statue_block_with(
         crate::game::effects::animation::pending_effect(f.game.world, id, data, host.playing(id));
     }
     // V8d: a hidden corpse (0x006BE771).
-    crate::game::combat::decay::decay_corpse_hidden(f, id, crate::ai::ai_slice::secs_of_ms(ms));
+    crate::game::combat::decay::decay_corpse_hidden(&mut f.game, id, crate::ai::ai_slice::secs_of_ms(ms));
     // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
     if turn.combatant_block
         && let Some(perception) = perception
@@ -455,11 +455,15 @@ fn statue_block_with(
     // V8f: the statue block (0x006BE7A9): the party byte (0x006BE7E8), the threat table (0x006BE7EE), the roam check
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
     crate::game::creature_update::statue_party_byte(f.game.world, id);
-    crate::game::combat::threat::threat_update(f, id, ms);
+    crate::game::combat::threat::threat_update(&mut f.game, id, ms);
     crate::game::creature_update::check_roam_distance(f.game.world, id, ms);
     crate::game::combat::combat_data::clear_creatures_target_if_gone(f.game.world, id);
     crate::world::properties::regeneration::regenerate_one(f, id, crate::ai::ai_slice::secs_of_ms(ms));
-    crate::game::combat::melee_ring::refresh_melee_ring(f, id, crate::game::combat::melee_ring::Walls::WalkGrid);
+    crate::game::combat::melee_ring::refresh_melee_ring(
+        &mut f.game,
+        id,
+        crate::game::combat::melee_ring::Walls::WalkGrid,
+    );
 }
 
 /// The end of one creature's update after the host's part of the statue block (the party's update, then the twitch where the
@@ -501,7 +505,7 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
         // Its effects holder (+0x70 slot +0x10, 0x007E4C43), the placeable's call, after the duration's countdown; an area of
         // effect whose duration is used up has destroyed itself and returned before it and the step.
         Some(ObjectType::AreaOfEffect) => {
-            if !crate::game::combat::aoe::update_area_of_effect(f, id, frame.frame_ms) {
+            if !crate::game::combat::aoe::update_area_of_effect(&mut f.game, id, frame.frame_ms) {
                 return;
             }
             crate::game::effects::age::age_effects(&mut f.game, id);

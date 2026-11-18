@@ -25,7 +25,6 @@
 //! match: the scripts never list one enemy twice, but where a table does, the later entry is the one changed, read and
 //! cleared.
 
-use crate::scripting::commands::Functions;
 use crate::world::properties::TOTAL;
 use crate::world::state::object::ObjectType;
 
@@ -183,9 +182,9 @@ fn floor_at_zero(v: f32) -> f32 {
 /// A creature's threat table at its update (`CCCreature::UpdateThreatTable` 0x006AB620, called at 0x006BE7EE in the
 /// update's statue block, which the creature's turn decides): only while its combat state is not 0, dead or alive (the one
 /// test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
-pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
-    f.read_property_tables();
-    let world = &mut *f.game.world;
+pub fn threat_update(game: &mut crate::game::Game<'_>, id: u32, ms: f32) {
+    crate::scripting::delivery::through_functions(game, |f| f.read_property_tables());
+    let world = &mut *game.world;
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get(id) else { return };
     if o.kind != ObjectType::Creature || o.creature.combat.threat().is_empty() || o.creature.combat.state().is_out() {
@@ -231,10 +230,10 @@ fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
 /// Every creature's threat in the pass's order so far, then the rest by id: what a test of the threat runs in place of the
 /// whole loop ([`crate::world_update`]).
 #[cfg(test)]
-pub(crate) fn decay_threat(f: &mut Functions<'_>, ms: f32) {
+pub(crate) fn decay_threat(f: &mut crate::scripting::commands::Functions<'_>, ms: f32) {
     for id in f.game.world.update_order() {
         if crate::frame::turn_of(f.game.world, id).is_some_and(|t| t.statue_block) {
-            threat_update(f, id, ms);
+            crate::game::combat::threat::threat_update(&mut f.game, id, ms);
         }
     }
 }

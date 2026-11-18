@@ -188,7 +188,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     host.place(target, face);
     // The jump commands re-attach the creature's own areas of effect (0x006B3070, DAOLib dev/script_commands/aoe.md): they are
     // set where it landed, as walking never does.
-    cx.f.carry_attached(object);
+    crate::game::combat::aoe::carry_attached(&mut cx.f.game, object);
     host.parts().1.stop_movement(true);
     Answer::Done
 }

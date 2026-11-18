@@ -130,7 +130,7 @@ pub(in crate::game::carry_out) fn use_object_start(world: &World, object: u32, c
 /// ([`crate::game::carry_out::use_object`]).
 pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, target: u32) -> Answer {
     let user = cx.object;
-    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(cx.f, user, target);
+    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut cx.f.game, user, target);
     let sees = host.sees(ray, target);
     let answer = match crate::game::carry_out::use_check(cx.f.game.world, target, user, sees) {
         Err(failure) => failure,
@@ -203,7 +203,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
-    step.personal_space = crate::game::combat::attack::reach::per_space(cx.f, object);
+    step.personal_space = crate::game::combat::attack::reach::per_space(&cx.f.game, object);
     // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from `MeleeRingSpot`
     // 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
     crate::world::doors::cache_body_bag_appearance_type(cx.f.game.world, step.target, None);
@@ -309,7 +309,7 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         fail_walk(cx, host, "loses the target of its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED));
     }
-    if crate::game::combat::attack::swing::movement_disabled(cx.f, object) {
+    if crate::game::combat::attack::swing::movement_disabled(&cx.f.game, object) {
         fail_walk(cx, host, "cannot move on its walk to a use spot");
         return Some(Answer::Failed(crate::game::combat::attack::turn_toward::TURN_DISABLED));
     }

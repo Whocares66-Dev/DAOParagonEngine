@@ -40,7 +40,7 @@ pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
     // The combat state as a script's SetCombatState sets it, the enter or the leave run inside the call.
     if key == "combat_state" {
         paragon_core::game::combat::combat_state::set_combat_state(
-            &mut paragon_core::scripting::delivery::functions(w),
+            &mut paragon_core::scripting::delivery::functions(w).game,
             id,
             value,
         );

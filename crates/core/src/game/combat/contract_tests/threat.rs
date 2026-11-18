@@ -352,7 +352,7 @@ fn in_combat(w: &mut World, rate: f32) -> (u32, u32) {
 
 /// `c`'s update of the threat table over `ms` frame milliseconds.
 fn update(w: &mut World, c: u32, ms: f32) {
-    threat_update(&mut crate::scripting::delivery::functions(w), c, ms);
+    threat_update(&mut crate::scripting::delivery::functions(w).game, c, ms);
 }
 
 /// Whenever a creature's combat state is not 0, at each of its updates the threat table shall move every threat by

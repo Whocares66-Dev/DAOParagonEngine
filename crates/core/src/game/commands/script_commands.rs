@@ -153,7 +153,7 @@ pub(crate) fn remove_from_area(f: &mut Functions<'_>, creature: u32) -> bool {
         .get(creature)
         .is_some_and(|c| f.game.world.get(c.area).is_some_and(|a| a.kind == ObjectType::Area));
     let cleared = in_area && f.game.world.clear_all_commands_hard(creature); // CALL 0x006B6EB6
-    crate::game::combat::aoe::leave_areas_of_effect(f, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
+    crate::game::combat::aoe::leave_areas_of_effect(&mut f.game, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
     // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip held.
     f.game
         .world
@@ -252,7 +252,7 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
 fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, position: Vec3, to_area: bool) {
     // The attached areas of effect re-placed and re-attached (the loop over +0xB9C from 0x006B6CA3, slot 0xF8 of each, and
     // `ReattachAreasOfEffect` 0x006B3070 at 0x006B6D39).
-    f.carry_attached(object);
+    crate::game::combat::aoe::carry_attached(&mut f.game, object);
     // `SetupMovementPath` (0x006A2A40, CALL 0x006B6D22): the movement controller takes the model's level now (0x006A2AB5),
     // the holder's +0x150: none (-1) until a band was handed to it.
     let level = crate::rendering::lod_band::band(f.game.world, object);

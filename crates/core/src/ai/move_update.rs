@@ -498,7 +498,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: boo
         let mut f = crate::scripting::delivery::functions(cx.world);
         f.game.tables = cx.ctx.data;
         let target =
-            crate::ai::strafe::within_approach_range(&f, cx.object, end, false, cx.walker.move_target.is_some());
+            crate::ai::strafe::within_approach_range(&mut f, cx.object, end, false, cx.walker.move_target.is_some());
         cx.walker.take_move_target(target);
     }
     // The creature in the walker's way, after the step along the path (the move update's walk part, parameter bit 2,

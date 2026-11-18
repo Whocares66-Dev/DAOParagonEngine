@@ -18,7 +18,6 @@ use crate::game::combat::CastRecord;
 use crate::game::combat::attack::{COMMAND_PENDING, FAILED};
 use crate::game::commands::{Location, USE_ABILITY};
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -444,8 +443,8 @@ pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, ex
 
 /// `CanUseAbility(ability, 0, 0)` as the aim's check asks it (`GameModeExplore::CheckTargeting` 0x00711E80): no reason
 /// kept and no tag ([`can_use_ability`]). Err is the −1 of a refusal.
-pub fn usable(f: &mut Functions<'_>, caster: u32, ability: i32) -> Result<(), i32> {
-    can_use_ability(f, caster, ability, "")
+pub fn usable(game: &mut crate::game::Game<'_>, caster: u32, ability: i32) -> Result<(), i32> {
+    crate::scripting::delivery::through_functions(game, |f| can_use_ability(f, caster, ability, ""))
         .map(|_| ())
         .map_err(|r| r.status)
 }
@@ -463,39 +462,39 @@ pub fn usable(f: &mut Functions<'_>, caster: u32, ability: i32) -> Result<(), i3
 /// Ok is the row and the item (`OBJECT_INVALID` where the ability is not an item's); Err the command's status and the
 /// refusal in words, for a caller that answers a person (the remote control).
 pub fn check_use_why(
-    f: &mut Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     caster: u32,
     ability: i32,
     tag: &str,
     given: u32,
 ) -> Result<(AbilityRow, u32), (i32, String)> {
-    if f.game.world.get(caster).is_none() || f.game.world.creature_dead(caster) {
+    if game.world.get(caster).is_none() || game.world.creature_dead(caster) {
         return Err((FAILED, "the caster is gone or dead".into()));
     }
-    if f.game
+    if game
         .world
         .get(caster)
         .is_some_and(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err((FAILED, "the caster is not a creature".into()));
     }
-    let row = f
-        .game
+    let row = game
         .tables
         .and_then(|d| AbilityRow::read(d, ability))
         .ok_or_else(|| (FAILED, "the ability has no readable row in abi_base".to_owned()))?;
     let (item, item_tag) = if row.ability_type == ITEM_TYPE {
-        let item = item_for_use(f.game.world, caster, ability, tag, given).ok_or_else(|| {
+        let item = item_for_use(game.world, caster, ability, tag, given).ok_or_else(|| {
             (
                 FAILED,
                 "no item of that ability (and tag) in the caster's inventory".to_owned(),
             )
         })?;
-        (item, f.game.world.get(item).map(|o| o.tag.clone()).unwrap_or_default())
+        (item, game.world.get(item).map(|o| o.tag.clone()).unwrap_or_default())
     } else {
         (OBJECT_INVALID, String::new())
     };
-    can_use_ability(f, caster, ability, &item_tag).map_err(|r| (r.status, r.why))?;
+    crate::scripting::delivery::through_functions(game, |f| can_use_ability(f, caster, ability, &item_tag))
+        .map_err(|r| (r.status, r.why))?;
     Ok((row, item))
 }
 
@@ -508,14 +507,14 @@ pub fn check_use_why(
 /// a disabling effect, a target the ability does not take); the scripts' own refusals (COMMAND_PENDING) come later, as
 /// the command's status. Ok is the ability used.
 pub fn use_item(
-    f: &mut Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     caster: u32,
     item: u32,
     target: Option<u32>,
     ability: Option<i32>,
     point: Option<Vec3>,
 ) -> Result<i32, String> {
-    let world = &*f.game.world;
+    let world = &*game.world;
     let tag = {
         let o = world
             .get(item)
@@ -528,8 +527,8 @@ pub fn use_item(
     if ability <= 0 {
         return Err("the item has no ability".into());
     }
-    let (row, _) = check_use_why(f, caster, ability, &tag, item).map_err(|(_, why)| why)?;
-    let world = &mut *f.game.world;
+    let (row, _) = check_use_why(game, caster, ability, &tag, item).map_err(|(_, why)| why)?;
+    let world = &mut *game.world;
     let target = match (target, point) {
         (Some(t), _) => t,
         (None, Some(_)) => OBJECT_INVALID,
@@ -653,7 +652,7 @@ pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32)
 /// does). The queueing of sub-actions 7 and 8, the progress record's clearing and the aim are the caller's
 /// (`Casting::approach`).
 pub fn ability_pending(
-    f: &mut Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     caster: u32,
     ability: i32,
     target: u32,
@@ -661,13 +660,13 @@ pub fn ability_pending(
     at: Vec3,
 ) -> Result<(), i32> {
     let location = Location {
-        area: f.game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+        area: game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
         position: at,
         facing: 0.0,
         orientation: None,
     };
     // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's, [`NOT_A_CREATURE`]).
-    if f.game.world.get(caster).is_none() {
+    if game.world.get(caster).is_none() {
         return Err(NOT_A_CREATURE);
     }
     // The command's result (+0x3D4) is read after the event (0x007A8568) and written nowhere before it: an answer left from
@@ -678,25 +677,23 @@ pub fn ability_pending(
     e.ints = vec![USE_ABILITY, ability];
     e.objects = vec![caster, target, item];
     e.locations = vec![location];
-    if let Err(error) = f.run_on_object(caster, e) {
-        f.game
-            .print(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
+    if let Err(error) = crate::scripting::delivery::run_on_object(game, caster, e) {
+        game.print(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
     }
     // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the quickbar's toggle of
     // the ability is reset whatever the answer.
-    let has_party_data = crate::gui::quickbar::has_party_data(f.game.world, caster);
-    let found = find_instance(f.game.world, f.game.tables, caster, ability);
-    if let Some(o) = f.game.world.get_mut(caster) {
+    let has_party_data = crate::gui::quickbar::has_party_data(game.world, caster);
+    let found = find_instance(game.world, game.tables, caster, ability);
+    if let Some(o) = game.world.get_mut(caster) {
         o.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
     // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
-    let answer = f.game.world.get(caster).map(|o| o.command_result);
-    let item_ability = f
-        .game
+    let answer = game.world.get(caster).map(|o| o.command_result);
+    let item_ability = game
         .tables
         .is_some_and(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE));
-    if item_ability && !crate::game::items::can_use::reserve_for_use(f.game.world, caster, item) {
+    if item_ability && !crate::game::items::can_use::reserve_for_use(game.world, caster, item) {
         return Err(FAILED);
     }
     match answer {
@@ -752,16 +749,15 @@ pub fn get_ability_gui_info(world: &World, data: Option<&dyn Data>, who: u32, ab
 /// only for an ability whose rules column 0xD97C90C5 has bit 0, abi_base `Flags` & 1, 0x007A8752). A target that exists:
 /// `Combat::LineOfSight(caster, target, target id, 0)` (0x007A4DF3), [`attack_sight_ray`](crate::game::combat::attack::line_of_sight::attack_sight_ray); none: `Combat::LineOfSightToPoint(caster,
 /// point, -1)` (0x007A4DE1), [`point_sight_ray`](crate::game::combat::attack::line_of_sight::point_sight_ray). Seen where the host has no collision; not where the caster is in no area or gone.
-pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point: Vec3) -> bool {
-    let ray = if f.game.world.get(target).is_some() {
-        crate::game::combat::attack::line_of_sight::attack_sight_ray(f, caster, target).map(|r| (r, target))
+pub fn queue_aim_fire_if_seen(game: &mut crate::game::Game<'_>, caster: u32, target: u32, point: Vec3) -> bool {
+    let ray = if game.world.get(target).is_some() {
+        crate::game::combat::attack::line_of_sight::attack_sight_ray(game, caster, target).map(|r| (r, target))
     } else {
-        crate::game::combat::attack::line_of_sight::point_sight_ray(f.game.world, caster, point)
+        crate::game::combat::attack::line_of_sight::point_sight_ray(game.world, caster, point)
             .map(|r| (r, crate::game::combat::attack::line_of_sight::NO_IGNORE))
     };
     let Some((ray, ignore)) = ray else { return false };
-    f.game
-        .tables
+    game.tables
         .and_then(|d| d.attack_line_of_sight(ray.from, ray.to, ignore, ray.end, ray.mask))
         .unwrap_or(true)
 }
@@ -773,27 +769,32 @@ pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point
 /// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the
 /// ability, and no location: the event is built with `SetObject` and `SetInteger` only (0x007A75A9-0x007A75DF), and its
 /// constructor (0x0069BAC0) gives it no vector. `ability_core` takes the cost here.
-pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, item: u32) -> Result<(), i32> {
+pub fn cast_start(
+    game: &mut crate::game::Game<'_>,
+    caster: u32,
+    ability: i32,
+    target: u32,
+    item: u32,
+) -> Result<(), i32> {
     // No creature (the object's slot 0x10 answers none): -3, `COMMAND_FAILED_INVALID_DATA` (0x007A747A). The exe asks no
     // health of it.
-    if f.game
+    if game
         .world
         .get(caster)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err(crate::game::commands::INVALID_DATA);
     }
-    let row = f.game.tables.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
-    if crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, caster)
-        & disabled_mask(row.ability_type)
+    let row = game.tables.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
+    if crate::game::effects::queries::effects_flags(game.world, game.tables, caster) & disabled_mask(row.ability_type)
         != 0
     {
         return Err(DISABLED);
     }
     if row.range == 0
         && target != caster
-        && f.game.world.get(target).is_some()
-        && !crate::game::combat::attack::reach::in_striking_reach(f, caster, target)
+        && game.world.get(target).is_some()
+        && !crate::game::combat::attack::reach::in_striking_reach(game, caster, target)
     {
         return Err(FAILED);
     }
@@ -808,9 +809,9 @@ pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32,
         OBJECT_INVALID
     };
     e.objects = vec![caster, item_object, target];
-    if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
-        f.game
-            .print(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
+    if let Err(error) = crate::scripting::delivery::through_functions(game, |f| f.handle_event(caster, e, ABILITY_CORE))
+    {
+        game.print(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
     }
     Ok(())
 }
@@ -826,7 +827,7 @@ pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32,
 /// ends by popping the loaded queue (`CCObject::RaiseProjectileLaunched` 0x006985A0 at 0x006AFB69,
 /// [`crate::game::end_shared::LoadedShots::launched`]), whose oldest id it answers. A weapon shot's launch has a record with no
 /// ability (0), so it raises no event and is only that clear and pop, which the attack does itself.
-pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&CastRecord>) -> Option<u32> {
+pub fn projectile_launched(game: &mut crate::game::Game<'_>, caster: u32, record: Option<&CastRecord>) -> Option<u32> {
     if let Some(record) = record.filter(|r| r.ability != 0) {
         let ability = record.ability;
         let mut e = EventData::new(PROJECTILE_LAUNCHED);
@@ -835,17 +836,18 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&C
         e.ints = vec![ability];
         e.objects = vec![caster];
         e.locations = vec![Location {
-            area: f.game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+            area: game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
             position: record.point,
             facing: 0.0,
             orientation: None,
         }];
-        if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
-            f.game
-                .print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
+        if let Err(error) =
+            crate::scripting::delivery::through_functions(game, |f| f.handle_event(caster, e, ABILITY_CORE))
+        {
+            game.print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
         }
     }
-    f.game.world.get_mut(caster).and_then(|o| o.creature.loaded.launched())
+    game.world.get_mut(caster).and_then(|o| o.creature.loaded.launched())
 }
 
 /// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at
@@ -865,10 +867,9 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&C
 /// queued; then, the record's item still there (`GetItemById` 0x007A77DC, 0x007A77E5), the caster's place on its stack is
 /// let go (0x007A77F1). Any other is queued with no delay (`AIMaster::AddEventDeltaTime`, 0x007A781A) and its item let go at
 /// the use's end. The at-once impact is [`Functions::run_event_script`]'s.
-pub fn cast_impact(f: &mut Functions<'_>, caster: u32) {
-    let record = f.game.world.get(caster).map_or(CastRecord::RESET, |o| o.creature.cast);
-    let item_ability = f
-        .game
+pub fn cast_impact(game: &mut crate::game::Game<'_>, caster: u32) {
+    let record = game.world.get(caster).map_or(CastRecord::RESET, |o| o.creature.cast);
+    let item_ability = game
         .tables
         .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, ""))
         .unwrap_or(0)
@@ -879,33 +880,33 @@ pub fn cast_impact(f: &mut Functions<'_>, caster: u32) {
     e.objects = vec![caster, item_object, record.target];
     e.ints = vec![record.ability, record.resistance];
     e.locations = vec![Location {
-        area: f.game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+        area: game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
         position: record.point,
         facing: 0.0,
         orientation: None,
     }];
-    let active_member = crate::game::party::membership::is_active_party_member(f.game.world, caster);
-    if !(item_ability && active_member) || f.game.scripts.is_none() {
-        queue_impact(f.game.world, caster, e);
+    let active_member = crate::game::party::membership::is_active_party_member(game.world, caster);
+    if !(item_ability && active_member) || game.scripts.is_none() {
+        queue_impact(game.world, caster, e);
         if item_ability && active_member {
-            crate::game::items::can_use::release_for_use(f.game.world, caster, record.item);
+            crate::game::items::can_use::release_for_use(game.world, caster, record.item);
         }
         return;
     }
     let name = crate::scripting::events::event_script(
-        f.game.world,
-        f.game.tables,
+        game.world,
+        game.tables,
         caster,
         ABILITY_CAST_IMPACT,
         Some(ABILITY_CORE),
     );
-    if let Err(error) = f.deliver(caster, e, &name) {
-        f.game.print(format!(
+    if let Err(error) = crate::scripting::delivery::through_functions(game, |f| f.deliver(caster, e, &name)) {
+        game.print(format!(
             "ABILITY_CAST_IMPACT (ability {}) of {caster}: {error}",
             record.ability
         ));
     }
-    crate::game::items::can_use::release_for_use(f.game.world, caster, record.item);
+    crate::game::items::can_use::release_for_use(game.world, caster, record.item);
 }
 
 /// `CProjectile::QueueAbilityCastImpact` (0x007E71C0): an ability projectile's impact, which `CProjectile::RaiseImpact`

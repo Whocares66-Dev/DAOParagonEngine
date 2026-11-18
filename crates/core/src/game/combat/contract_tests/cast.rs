@@ -291,7 +291,7 @@ fn a_cast_impacts_object_1_is_the_item_only_for_an_item_ability() {
         w.get_mut(caster).unwrap().creature.cast = filled(target);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = data;
-        cast_impact(&mut f, caster);
+        cast_impact(&mut f.game, caster);
         assert_eq!(
             w.next_due_to().unwrap().1.event.objects[1],
             object,
@@ -511,7 +511,7 @@ fn the_fire_runs_projectile_launched_from_the_loaded_record() {
     };
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut scripts);
-    projectile_launched(&mut f, caster, Some(&record));
+    projectile_launched(&mut f.game, caster, Some(&record));
     assert_eq!(w.queue_len(), queued, "run, not queued");
     let e = kept(&mut w, caster).expect("ability_core ran");
     assert_eq!((e.kind, e.creator, e.target), (PROJECTILE_LAUNCHED, caster, caster));
@@ -547,7 +547,7 @@ fn the_fire_pops_the_oldest_loaded_projectile() {
         let queued = w.queue_len();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
-        let popped = projectile_launched(&mut f, caster, record.as_ref());
+        let popped = projectile_launched(&mut f.game, caster, record.as_ref());
         assert_eq!(popped, Some(70), "{case}");
         let loaded = &w.get(caster).unwrap().creature.loaded;
         assert_eq!(
@@ -642,7 +642,7 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
         point: Vec3::new(10.0, 0.0, 0.0),
         ..CastRecord::RESET
     };
-    cast_impact(&mut crate::scripting::delivery::functions(&mut w), caster);
+    cast_impact(&mut crate::scripting::delivery::functions(&mut w).game, caster);
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(
         (to, q.at, q.event.kind, q.script.as_deref()),
@@ -656,7 +656,7 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
     );
     assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
     assert_eq!(q.event.locations[0].position, Vec3::new(10.0, 0.0, 0.0));
-    cast_impact(&mut crate::scripting::delivery::functions(&mut w), caster);
+    cast_impact(&mut crate::scripting::delivery::functions(&mut w).game, caster);
     let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
     assert_eq!(
         done.ran.iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(),

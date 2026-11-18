@@ -213,7 +213,7 @@ pub fn approach_run(
         // 0x007A9746 `test byte [ebp+0x14], 4`, 0x007A976E), so the approach answers 1 and the attack goes on to its turn
         // and its shot step, which tests the sight again. A creature target: the eye-to-eye ray (mask 0x24, creatures not
         // blocking); a placeable: the placeable branch's ray (mask 4), from the attacker's eye to its place.
-        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
+        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
         let sight = host.shot_sight(ray, target);
         // Floats 0 and 1 are the range and both spaces (float 2 = their difference); the band is about the goal, the
         // target's place with `spaces` toward the walker (0x007A6CA0), so a straight approach stops `range` from it.
@@ -235,13 +235,13 @@ pub fn approach_run(
     } else {
         // The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0 over the walk
         // grid, its own stamp lifted): none where the ring has no room.
-        let Some(place) = crate::game::combat::melee_ring::melee_place(f, object, target) else {
+        let Some(place) = crate::game::combat::melee_ring::melee_place(&mut f.game, object, target) else {
             return fail(host, object, NO_SPACE);
         };
         // A later run of `ApproachMelee` (flag 0 set: `GetFlag(0)`, 0x007AA684 `JNZ 0x007aa86d`) fails -8 for a creature
         // whose effects forbid its movement (0x007AA870 `CALL GetEffectsFlags`, 0x007AA875 `TEST AL, 0x1`, 0x007AA877 `JZ`,
         // 0x007AA879 `MOV EAX, 0xfffffff8`), after the ring's place is asked (0x007AA64E); `ApproachRanged` has no such test.
-        if step.approach.begun && crate::game::combat::attack::swing::movement_disabled(f, object) {
+        if step.approach.begun && crate::game::combat::attack::swing::movement_disabled(&f.game, object) {
             return fail(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
         }
         // Slot 33 (InMeleeReach) is asked at the first run, and on later runs only of a target that is no creature
@@ -250,7 +250,7 @@ pub fn approach_run(
         // re-path): a wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by
         // design, and the swing's InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
         let in_reach = crate::game::approach::reach_asked(f.game.world, step.approach.begun, target)
-            && crate::game::combat::melee_ring::in_melee_reach(f, object, target, place);
+            && crate::game::combat::melee_ring::in_melee_reach(&f.game, object, target, place);
         let arrived = in_reach || crate::game::combat::melee_ring::on_place(here.xy(), place);
         (arrived, place, first_run && !in_reach)
     };
@@ -331,7 +331,7 @@ pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32
     let turn = Entry::giving_way(SubAction::AttackTurn { order, turning: false });
     if order.ranged.is_some() {
         steps.extend([turn, strike(StrikeKind::Shot)]);
-    } else if crate::game::combat::attack::swing::turn_attack_wanted(f, object, target) {
+    } else if crate::game::combat::attack::swing::turn_attack_wanted(&f.game, object, target) {
         steps.push(strike(StrikeKind::TurnAttack));
     } else {
         steps.extend([turn, strike(StrikeKind::Swing)]);
@@ -359,7 +359,7 @@ pub fn turn_run(
     if target_place(f.game.world, order.target).is_none() {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
-    let Some(goal) = crate::game::combat::attack::turn_toward::turn_goal(f, object, order.target) else {
+    let Some(goal) = crate::game::combat::attack::turn_toward::turn_goal(&mut f.game, object, order.target) else {
         return fail(host, object, crate::game::combat::attack::FAILED);
     };
     let way = crate::game::combat::attack::turn_toward::turn_to_object_way(goal, host.here());
@@ -391,7 +391,7 @@ pub fn strike_run(
                 }
                 // The pending step (COMMAND_PENDING asked of the scripts, or the command's forced result taken).
                 let ranged = step.kind == StrikeKind::Shot;
-                match crate::game::combat::attack::swing::attack_pending(f, object, target, ranged) {
+                match crate::game::combat::attack::swing::attack_pending(&mut f.game, object, target, ranged) {
                     Err(status) => Err(status),
                     Ok(swing) if ranged => shoot(f, host, object, target, swing),
                     Ok(swing) => melee_swing(f, host, object, target, swing),
@@ -411,7 +411,7 @@ pub fn strike_run(
     // A shot's aim wait, each run until it is over (`CSSubActionHandler::AimWait` 0x007A2410): the cone is measured from
     // the shooter's orientation vector. An attack keeps no point to aim at beside its target.
     if s.aim_wait.is_some_and(|(from, to)| now >= from && now < to) {
-        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
+        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
         let failure = aim_wait_failure(
             f.game.world,
             object,
@@ -430,7 +430,7 @@ pub fn strike_run(
     // The swing's later runs (`CSSubActionHandler::Swing` 0x007A87C0) test the attacker first, as its first did: dead
     // (-1, 0x007A8820) or its effects' bit 4 (-8, 0x007A8830), before the wait (0x007A8867), so no blow left lands.
     if step.kind == StrikeKind::Swing
-        && let Some(status) = crate::game::combat::attack::swing::swing_run_failure(f, object)
+        && let Some(status) = crate::game::combat::attack::swing::swing_run_failure(&f.game, object)
     {
         return fail(host, object, status);
     }
@@ -478,7 +478,7 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
                 );
             }
             let shot = s.shot.take();
-            if let Some(id) = crate::game::combat::ability::projectile_launched(f, object, None) {
+            if let Some(id) = crate::game::combat::ability::projectile_launched(&mut f.game, object, None) {
                 crate::game::effects::projectiles::launch_projectile(&mut f.game, id);
             }
             let at = |id: u32| f.game.world.get(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
@@ -509,7 +509,7 @@ fn pending_turn(
     target: u32,
 ) -> Result<Option<SwingState>, i32> {
     let now = host.now();
-    let turn = crate::game::combat::attack::turn_toward::attack_pending_turn(f, object, target)?;
+    let turn = crate::game::combat::attack::turn_toward::attack_pending_turn(&mut f.game, object, target)?;
     let swing = f.game.world.get(object).map_or_else(Swing::default, |o| Swing {
         hands: o.creature.attack.hands,
         left: false,
@@ -617,9 +617,9 @@ fn melee_swing(
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
     // ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read, 0x006A8F47).
     if seconds > 0.0 {
-        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(f, object, |f| {
+        let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(&mut f.game, object, |game| {
             crate::game::combat::attack::swing::swing_lunge(
-                f,
+                game,
                 object,
                 target,
                 crate::game::combat::melee_ring::RingFit::WalkGrid,
@@ -665,7 +665,7 @@ fn shoot(
     swing: Swing,
 ) -> Result<Option<SwingState>, i32> {
     let now = host.now();
-    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
+    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
     if !host.shot_sight(ray, target) {
         host.say(format!("{now:.2} s: object {object} does not see {target}: no shot"));
         return Ok(None);
@@ -702,8 +702,8 @@ fn shoot(
         },
     );
     // How long the arrow is heard to fly (prj_base's flight of the weapon's projectile), for its launch's sound.
-    let flight = crate::game::combat::attack::reach::ranged_flight_seconds(f, object, target);
-    let row = crate::game::combat::attack::reach::ranged_projectile(f, object);
+    let flight = crate::game::combat::attack::reach::ranged_flight_seconds(&mut f.game, object, target);
+    let row = crate::game::combat::attack::reach::ranged_projectile(&mut f.game, object);
     match host.clip(AIM) {
         Some(_) => host.play_at(AIM, aim_speed, None),
         None => host.play_pause(),

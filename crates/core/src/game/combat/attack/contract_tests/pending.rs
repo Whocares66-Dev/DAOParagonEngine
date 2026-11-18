@@ -176,7 +176,7 @@ fn a_forced_result_runs_no_command_pending() {
         w.get_mut(a).unwrap().command_result = 0;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
-        let swing = attack_pending(&mut f, a, t, ranged).unwrap();
+        let swing = attack_pending(&mut f.game, a, t, ranged).unwrap();
         let attacker = w.get(a).unwrap();
         assert_eq!(
             attacker.creature.combat.attack_duration_ms(),

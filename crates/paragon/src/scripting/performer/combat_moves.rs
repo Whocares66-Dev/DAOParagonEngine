@@ -207,7 +207,7 @@ pub(in crate::scripting) fn deathblow_safe_places(
 ) {
     if !world.0.deathblow_ends.is_empty() || !world.0.placement_snaps.is_empty() {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-            f.deathblow_safe_places()
+            paragon_core::game::combat::deathblow::deathblow_safe_places(&mut f.game)
         });
     }
 }

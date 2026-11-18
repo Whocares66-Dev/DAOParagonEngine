@@ -191,7 +191,7 @@ fn ask(auto_cancel: bool, ability: i32, shapechange: bool) -> Ask {
 /// The engine's check of `c`'s modes, as `ask` says.
 fn check(w: &mut World, rows: &TableRows, scripts: &mut Scripts, c: u32, ask: Ask) {
     rule_in(w, rows, Some(scripts), |f| {
-        f.check_modal_abilities(c, ask.auto_cancel, ask.ability, ask.shapechange)
+        crate::game::combat::modal::check_modal_abilities(&mut f.game, c, ask.auto_cancel, ask.ability, ask.shapechange)
     });
 }
 
@@ -248,7 +248,9 @@ fn a_mode_switched_on_is_listed_last_and_one_switched_off_alone_leaves() {
     }
     let (mut w, c) = scene();
     let no_object = c + 1000;
-    rule(&mut w, |f| f.set_modal_ability(no_object, BEAR, true, false));
+    rule(&mut w, |f| {
+        crate::game::combat::modal::set_modal_ability(&mut f.game, no_object, BEAR, true, false)
+    });
     assert!(
         modes(&w, c).is_empty() && queued(&w, c).is_empty(),
         "no creature: nothing listed or queued"
@@ -300,7 +302,9 @@ fn a_change_queues_the_modes_tree_at_the_front_of_the_queue() {
         let (mut w, c) = scene();
         in_modes(&mut w, c, row.before);
         queue_wait(&mut w, c);
-        rule_with(&mut w, &mode_rows, |f| f.set_modal_ability(c, BEAR, row.on, row.quiet));
+        rule_with(&mut w, &mode_rows, |f| {
+            crate::game::combat::modal::set_modal_ability(&mut f.game, c, BEAR, row.on, row.quiet)
+        });
         let expected = TreeCommand {
             row: row.row,
             kind: row.kind,
@@ -363,7 +367,9 @@ fn only_a_real_change_a_tree_and_a_hand_that_allows_it_queue_the_tree() {
             }
         }
         for &on in row.switches {
-            rule_with(&mut w, &mode_rows, |f| f.set_modal_ability(c, row.ability, on, false));
+            rule_with(&mut w, &mode_rows, |f| {
+                crate::game::combat::modal::set_modal_ability(&mut f.game, c, row.ability, on, false)
+            });
         }
         assert_eq!(tree_commands(&w, c).len(), row.trees, "{}", row.case);
         let listed = row.switches.last() == Some(&true);
@@ -401,7 +407,9 @@ fn the_interface_is_told_each_switch_and_int_min_for_a_repeat() {
         party_data(&mut w, c);
         listed(&mut w, c, AbilityType::Talent, OTHER);
         in_modes(&mut w, c, row.before);
-        rule_with(&mut w, &mode_rows, |f| f.set_modal_ability(c, OTHER, row.on, false));
+        rule_with(&mut w, &mode_rows, |f| {
+            crate::game::combat::modal::set_modal_ability(&mut f.game, c, OTHER, row.on, false)
+        });
         assert_eq!(interface_told(&w, c), [(OTHER, row.told)], "{}", row.case);
     }
 }
@@ -442,7 +450,9 @@ fn a_creature_without_the_instance_tells_the_interface_nothing() {
             let ring = item(&mut w, "ring", MELEE);
             item_instance(&mut w, c, row.ability, "ring", ring);
         }
-        rule_with(&mut w, &mode_rows, |f| f.set_modal_ability(c, row.ability, true, false));
+        rule_with(&mut w, &mode_rows, |f| {
+            crate::game::combat::modal::set_modal_ability(&mut f.game, c, row.ability, true, false)
+        });
         let expected: &[(i32, i32)] = if row.told { &[(row.ability, MODE_ON)] } else { &[] };
         assert_eq!(interface_told(&w, c), expected, "{}", row.case);
         assert_eq!(modes(&w, c), [row.ability], "{}: listed", row.case);
@@ -483,7 +493,9 @@ fn the_order_reads_the_status_last_told_not_the_list() {
             listed(&mut w, c, AbilityType::Talent, OTHER);
         }
         for &on in row.switches {
-            rule_with(&mut w, &mode_rows, |f| f.set_modal_ability(c, OTHER, on, false));
+            rule_with(&mut w, &mode_rows, |f| {
+                crate::game::combat::modal::set_modal_ability(&mut f.game, c, OTHER, on, false)
+            });
         }
         if let Some(value) = row.stored {
             stored_status(&mut w, c, OTHER, value);
@@ -500,7 +512,9 @@ fn the_order_reads_the_status_last_told_not_the_list() {
     party_data(&mut w, c);
     listed(&mut w, c, AbilityType::Talent, OTHER);
     listed(&mut w, c, AbilityType::Talent, PLAIN);
-    rule_with(&mut w, &mode_rows, |f| f.set_modal_ability(c, PLAIN, true, false));
+    rule_with(&mut w, &mode_rows, |f| {
+        crate::game::combat::modal::set_modal_ability(&mut f.game, c, PLAIN, true, false)
+    });
     assert_eq!(
         mode_status(&w, &mode_rows, c, OTHER),
         0,
@@ -514,7 +528,9 @@ fn the_order_reads_the_status_last_told_not_the_list() {
     );
     let ring = item(&mut w, "ring", MELEE);
     item_instance(&mut w, c, POTION, "ring", ring);
-    rule_with(&mut w, &mode_rows, |f| f.set_modal_ability(c, POTION, true, false));
+    rule_with(&mut w, &mode_rows, |f| {
+        crate::game::combat::modal::set_modal_ability(&mut f.game, c, POTION, true, false)
+    });
     assert_eq!(
         mode_status(&w, &mode_rows, c, POTION),
         MODE_ON,
@@ -854,7 +870,9 @@ fn a_queued_use_asks_off_the_modes_of_its_group_inside_the_queueing() {
 #[test]
 fn setting_off_to_move_asks_off_the_auto_cancel_modes() {
     let (mut w, mut scripts, c) = moded(&[PLAIN, OTHER], switches_off());
-    rule_in(&mut w, &mode_rows(), Some(&mut scripts), |f| f.cancel_auto_modals(c));
+    rule_in(&mut w, &mode_rows(), Some(&mut scripts), |f| {
+        crate::game::combat::modal::cancel_auto_modals(&mut f.game, c)
+    });
     assert_eq!(modes(&w, c), [OTHER]);
 }
 

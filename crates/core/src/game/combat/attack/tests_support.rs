@@ -117,7 +117,7 @@ pub(crate) fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
 pub(crate) fn pending(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.scripts = Some(scripts);
-    attack_pending(&mut f, attacker, target, false)
+    attack_pending(&mut f.game, attacker, target, false)
 }
 
 pub(crate) fn swing_of(result: i32) -> Swing {
@@ -167,7 +167,7 @@ pub(crate) fn impact_effect(world: &mut World, attacker: u32, id: i32) -> Effect
 pub(crate) fn shot(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.scripts = Some(scripts);
-    attack_pending(&mut f, attacker, target, true)
+    attack_pending(&mut f.game, attacker, target, true)
 }
 
 /// The current event stored on OBJECT_SELF as locals: ints 0 and 1 as "i0" and "i1", objects 0 and 1 as "o0" and "o1",
@@ -251,7 +251,7 @@ pub(crate) fn turn_scene(at: Vec3, tail: Vec<Op>) -> (World, Table, u32, u32) {
 pub(crate) fn turn(world: &mut World, scripts: &mut Table, owner: u32, target: u32) -> Result<PendingTurn, i32> {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.scripts = Some(scripts);
-    attack_pending_turn(&mut f, owner, target)
+    attack_pending_turn(&mut f.game, owner, target)
 }
 
 /// Whether COMMAND_PENDING ran on `o`'s script (the recorder stores the event's type).
@@ -318,7 +318,7 @@ pub(crate) fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option
 pub(crate) fn ranged(w: &mut World, data: Option<&dyn Data>, c: u32) -> bool {
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = data;
-    crate::game::combat::attack::reach::has_ranged_weapon(&f, c)
+    crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, c)
 }
 
 /// For `Commands::AttackStart`: apr_base (2) every row a humanoid, `PerSpace` 0.35 for row 1, 0.45 for row 5, 0.25 for row 6;

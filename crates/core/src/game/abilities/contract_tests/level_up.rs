@@ -742,14 +742,16 @@ fn has_ability_pre_requisites_reads_the_creature_then_the_ability() {
         };
         let args = (c.args)(l);
         let answer = rule_with(&mut w, &learning_rows(c.row_zero), |f| {
-            f.has_ability_pre_requisites(&args)
+            crate::game::combat::has_ability_pre_requisites(&mut f.game, &args)
         });
         assert_eq!(answer, c.answer, "{}", c.name);
     }
     let (mut w, area) = world();
     let p = placeable(&mut w, area);
     let asked = format!("{p} 100");
-    let answer = rule_with(&mut w, &learning_rows(false), |f| f.has_ability_pre_requisites(&asked));
+    let answer = rule_with(&mut w, &learning_rows(false), |f| {
+        crate::game::combat::has_ability_pre_requisites(&mut f.game, &asked)
+    });
     assert_eq!(answer, None, "a placeable");
     let l = learner(&mut w, area, 3.0, 12.0, false);
     let script = run_with(

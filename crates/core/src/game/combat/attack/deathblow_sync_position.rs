@@ -1,9 +1,7 @@
 //! `CCCreature::FindDeathblowSyncPosition`: a large creature's sync spots.
 
-use crate::game::combat::attack::reach::per_space;
 use crate::math::Quat;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 
 /// A large creature's sync placement table row (`GdaTables::GetSyncPlacement` 0x005CA7B0, tables 118 to 122,
 /// `synclargecreatures1` to `5`, a row per apr_base ID): where an attacker stands to finish it.
@@ -60,8 +58,8 @@ pub fn deathblow_position(
 
 /// [`deathblow_position`] for two creatures of the world: the rows are the target's apr_base ID's in tables 118 to 122, its
 /// orientation the facing's (-sin, cos, 0), the radius the attacker's personal space.
-pub(super) fn deathblow_position_of(f: &Functions<'_>, attacker: u32, target: u32, appearance: i32) -> i32 {
-    let (Some(a), Some(t), Some(data)) = (f.game.world.get(attacker), f.game.world.get(target), f.game.tables) else {
+pub(super) fn deathblow_position_of(game: &crate::game::Game<'_>, attacker: u32, target: u32, appearance: i32) -> i32 {
+    let (Some(a), Some(t), Some(data)) = (game.world.get(attacker), game.world.get(target), game.tables) else {
         return 0;
     };
     let rows = std::array::from_fn(|i| {
@@ -75,7 +73,7 @@ pub(super) fn deathblow_position_of(f: &Functions<'_>, attacker: u32, target: u3
     });
     i32::from(deathblow_position(
         a.position,
-        per_space(f, attacker),
+        crate::game::combat::attack::reach::per_space(game, attacker),
         t.position,
         t.orientation,
         rows,

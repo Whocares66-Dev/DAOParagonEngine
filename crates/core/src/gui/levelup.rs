@@ -230,7 +230,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         if left.specialization < 1.0 {
             return Err(format!("specialization {ability}: no specialization point left"));
         }
-        if !f.ability_available(creature, ability) {
+        if !crate::game::combat::ability_available(&mut f.game, creature, ability) {
             return Err(format!(
                 "specialization {ability} cannot be learnt yet: {}",
                 why_not(f, creature, ability)

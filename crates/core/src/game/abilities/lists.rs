@@ -72,6 +72,6 @@ pub fn load_from_struct(
     };
     o.creature.modal.clear(); // CALL 0x0071EE9E
     for &ability in modal {
-        f.set_modal_ability(creature, ability, true, true); // CALL 0x0071EEC5
+        crate::game::combat::modal::set_modal_ability(&mut f.game, creature, ability, true, true); // CALL 0x0071EEC5
     }
 }

@@ -433,9 +433,10 @@ impl Casting {
             }
         ));
         let checked = (|| {
-            let (mut row, item) = crate::game::combat::ability::check_use_why(f, object, ability, &tag, given)?;
+            let (mut row, item) =
+                crate::game::combat::ability::check_use_why(&mut f.game, object, ability, &tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
-            row.projectile = crate::game::combat::attack::reach::ability_projectile(f, object, &row);
+            row.projectile = crate::game::combat::attack::reach::ability_projectile(&mut f.game, object, &row);
             // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no hostile
             // ability's, and no target only a ground ability's; the command ends at once with no mana spent.
             if !crate::game::combat::ability::target_valid(f.game.world, object, target, row.target_type) {
@@ -444,7 +445,7 @@ impl Casting {
             let reach = if target == object {
                 None
             } else if row.range == 0 && f.game.world.get(target).is_some() {
-                Some(crate::game::combat::attack::reach::reach(f, object, target))
+                Some(crate::game::combat::attack::reach::reach(&f.game, object, target))
             } else if row.range == 0 && target == crate::scripting::value::OBJECT_INVALID && command.location.is_some()
             {
                 // A Range 0 use at a ground point: sub-action 14 with floats 0 and 1 left 0, so it walks to within 0.05 m of
@@ -649,24 +650,24 @@ impl Casting {
         let here = host.here();
         let stop_left = host.stop_left(f.game.world, object);
         let (arrived, goal) = if self.melee {
-            let Some(place) = crate::game::combat::melee_ring::melee_place(f, object, target) else {
+            let Some(place) = crate::game::combat::melee_ring::melee_place(&mut f.game, object, target) else {
                 return self.end(host, object, NO_SPACE);
             };
             let arrived = crate::game::combat::melee_ring::on_place(here.xy(), place)
                 || (crate::game::approach::reach_asked(f.game.world, self.approach.begun, target)
-                    && crate::game::combat::melee_ring::in_melee_reach(f, object, target, place));
+                    && crate::game::combat::melee_ring::in_melee_reach(&f.game, object, target, place));
             (arrived, place)
         } else if let Some(reach) = self.reach {
             // The same sub-action 15 as an attack's (0x007AA200, flag 7 for a projectile: DAOLib dev/ABILITIES.md; the
             // band and its cut, dev/TURN_BASED.md:194): within the band of the target's place stored at the first run, and
             // with a line of sight too, else float 2 is cut a metre a run; given up (-6, no line of sight) where a cut
             // would reach both spaces.
-            let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, self.target);
+            let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, self.target);
             // The sight is asked by the approach's flag 7, the row's own Projectile (0x00744387), not by what the use flies.
             let sees = !self.row.approach_sight
                 || self.target == crate::scripting::value::OBJECT_INVALID
                 || host.shot_sight(ray, self.target);
-            let spaces = crate::game::combat::attack::reach::ranged_spaces(f, object, self.target);
+            let spaces = crate::game::combat::attack::reach::ranged_spaces(&f.game, object, self.target);
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up
             // for want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib
             // dev/ABILITIES.md), as an attack's is. Floats 0 and 1 are the reach and 0: the band is about the goal, the
@@ -740,7 +741,7 @@ impl Casting {
         let goal = if ground {
             there
         } else {
-            match crate::game::combat::attack::turn_toward::turn_goal(f, object, self.target) {
+            match crate::game::combat::attack::turn_toward::turn_goal(&mut f.game, object, self.target) {
                 Some(goal) => goal,
                 None => return self.end(host, object, crate::game::combat::attack::FAILED),
             }
@@ -775,7 +776,8 @@ impl Casting {
         let mana = current_of(f.game.world, object, PROPERTY_MANA_STAMINA);
         // Sub-action 50's first step begins its progress before the handler runs (`Execute` 0x007A7300), refused or not.
         sub_action_begin(f.game.world, object, SUBACTION_PENDING, 0);
-        let pending = crate::game::combat::ability::ability_pending(f, object, ability, target, self.item, self.vector);
+        let pending =
+            crate::game::combat::ability::ability_pending(&mut f.game, object, ability, target, self.item, self.vector);
         if let Err(status) = pending {
             host.say(format!(
                 "{now:.2} s: object {object}: COMMAND_PENDING refuses ability {ability}"
@@ -790,7 +792,7 @@ impl Casting {
         // The use's step 8 carries flag 1 = !(column & 1): no instant impact for an aimed ability. With the bit set and
         // the target seen the aim steps are queued (the column test at 0x007A8752, `QueueAimFireIfSeen` at 0x007A876F).
         self.aim_fire = self.row.flags & 1 != 0
-            && crate::game::combat::ability::queue_aim_fire_if_seen(f, object, self.target, self.vector); // the call at 0x007A876F
+            && crate::game::combat::ability::queue_aim_fire_if_seen(&mut f.game, object, self.target, self.vector); // the call at 0x007A876F
         Answer::Done
     }
 
@@ -937,7 +939,8 @@ impl Casting {
                 until,
             } => {
                 if now >= wait.0 && now < wait.1 {
-                    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, self.target);
+                    let ray =
+                        crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, self.target);
                     // One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410), its line of sight
                     // the level's ray (the call at 0x007A24CD; a point's, the call at 0x007A252D).
                     let failure = crate::game::swing::aim_wait_failure(
@@ -1034,7 +1037,7 @@ impl Casting {
         // Sub-action 8's checks before CAST_START (0x007A7440; DAOLib 5996ac5 dev/ABILITIES.md, "The instant impact with
         // CastAnim 0 and the other answers of sub-action 8"), `cast_start`'s: −8 for a disabling effect, then
         // −1 for a `Range` 0 ability at another creature out of striking reach (the ring is not asked again).
-        if let Err(status) = crate::game::combat::ability::cast_start(f, object, ability, target, self.item) {
+        if let Err(status) = crate::game::combat::ability::cast_start(&mut f.game, object, ability, target, self.item) {
             host.say(format!(
                 "{now:.2} s: object {object}'s ability {ability} fails before ABILITY_CAST_START ({status})"
             ));
@@ -1248,7 +1251,7 @@ impl Casting {
             }
             // The record was handed on at the load (0x006B6F60, `Casting::load`, always due by the launch); the launch's
             // event reads it (0x006AFA97), not the use.
-            crate::game::combat::ability::projectile_launched(f, object, self.loaded.as_ref()); // slot 55's call, 0x00694F3A
+            crate::game::combat::ability::projectile_launched(&mut f.game, object, self.loaded.as_ref()); // slot 55's call, 0x00694F3A
             let record = self.loaded.unwrap_or(crate::game::combat::CastRecord::RESET);
             let from = host.here();
             let distance = from.xy().distance(to.xy());
@@ -1290,7 +1293,7 @@ impl Casting {
         }
         // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), from the cast record CAST_START's
         // SetAbilityResult filled, not from the use. No projectile flies, so no hook node is read.
-        crate::game::combat::ability::cast_impact(f, object);
+        crate::game::combat::ability::cast_impact(&mut f.game, object);
         host.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} at {target} (health {health:?})"
         ));

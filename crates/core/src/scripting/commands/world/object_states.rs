@@ -145,7 +145,7 @@ impl Functions<'_> {
         let v = if self.game.tables.is_some() {
             i32::from(
                 self.game.world.get(o).is_some()
-                    && crate::game::combat::attack::deathblow_start::combat_humanoid(self, o),
+                    && crate::game::combat::attack::deathblow_start::combat_humanoid(&self.game, o),
             )
         } else {
             self.game
@@ -322,7 +322,7 @@ impl Functions<'_> {
     pub(crate) fn set_combat_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        crate::game::combat::combat_state::set_combat_state(self, o, v);
+        crate::game::combat::combat_state::set_combat_state(&mut self.game, o, v);
         Ok(())
     }
 

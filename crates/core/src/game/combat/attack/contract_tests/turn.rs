@@ -59,7 +59,7 @@ fn a_turn_is_done_within_a_degree_and_fails_disabled_over_it() {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&disabled);
         let c = if is_held { held } else { me };
-        assert_eq!(turn_toward_run(&mut f, c, way, facing), run, "{case}");
+        assert_eq!(turn_toward_run(&mut f.game, c, way, facing), run, "{case}");
     }
     assert_eq!(TURN_DISABLED, -8);
 }
@@ -108,7 +108,7 @@ fn a_turn_to_an_object_aims_at_its_strike_point_unless_ranged() {
         };
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&PLAIN);
-        assert_eq!(turn_goal(&f, o, target), goal, "{case}");
+        assert_eq!(turn_goal(&mut f.game, o, target), goal, "{case}");
     }
 }
 
@@ -146,10 +146,13 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&disabled);
     let on = turn_to_point_way(here, here);
-    assert_eq!(turn_toward_run(&mut f, me, on, Vec3::Y.to_angle()), TurnRun::Turning);
-    assert_eq!(turn_toward_run(&mut f, me, on, Vec3::X.to_angle()), TurnRun::Done);
     assert_eq!(
-        turn_toward_run(&mut f, me, here - here, Vec3::Y.to_angle()),
+        turn_toward_run(&mut f.game, me, on, Vec3::Y.to_angle()),
+        TurnRun::Turning
+    );
+    assert_eq!(turn_toward_run(&mut f.game, me, on, Vec3::X.to_angle()), TurnRun::Done);
+    assert_eq!(
+        turn_toward_run(&mut f.game, me, here - here, Vec3::Y.to_angle()),
         TurnRun::Done
     );
     // A goal ahead: what TurnToward answers.
@@ -157,11 +160,14 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
         .game
         .world
         .add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 5.0, 0.0));
-    let way = turn_to_object_way(turn_goal(&f, me, target).unwrap(), Vec3::ZERO);
-    assert_eq!(turn_toward_run(&mut f, me, way, Vec3::Y.to_angle()), TurnRun::Done);
-    assert_eq!(turn_toward_run(&mut f, me, way, Vec3::X.to_angle()), TurnRun::Turning);
+    let way = turn_to_object_way(turn_goal(&mut f.game, me, target).unwrap(), Vec3::ZERO);
+    assert_eq!(turn_toward_run(&mut f.game, me, way, Vec3::Y.to_angle()), TurnRun::Done);
     assert_eq!(
-        turn_toward_run(&mut f, held, way, Vec3::X.to_angle()),
+        turn_toward_run(&mut f.game, me, way, Vec3::X.to_angle()),
+        TurnRun::Turning
+    );
+    assert_eq!(
+        turn_toward_run(&mut f.game, held, way, Vec3::X.to_angle()),
         TurnRun::Disabled
     );
 }

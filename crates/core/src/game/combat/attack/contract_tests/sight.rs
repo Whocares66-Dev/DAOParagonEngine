@@ -99,7 +99,7 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&PLAIN);
-        assert_eq!(ranged_sight_offset(&f, c), offset, "{case}");
+        assert_eq!(ranged_sight_offset(&mut f.game, c), offset, "{case}");
     }
 }
 
@@ -113,7 +113,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     w.get_mut(me).unwrap().creature.head = Some(2.4);
     let ogre = creature(&mut w, area, 1, Vec3::new(0.0, 4.0, 1.0));
     w.get_mut(ogre).unwrap().creature.head = Some(3.0);
-    let ray = attack_sight_ray(&crate::scripting::delivery::functions(&mut w), me, ogre).unwrap();
+    let ray = attack_sight_ray(&mut crate::scripting::delivery::functions(&mut w).game, me, ogre).unwrap();
     assert!(
         close(ray.from, Vec3::new(0.0, 0.0, 4.4)),
         "the attacker's own head: {ray:?}"
@@ -180,7 +180,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     let start = |w: &mut World| {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(&BOWS);
-        attack_sight_ray(&f, a, t).unwrap().from
+        attack_sight_ray(&mut f.game, a, t).unwrap().from
     };
     let sheathed = start(&mut w);
     assert_eq!([sheathed.x, sheathed.y], [0.0, 0.0]);
@@ -192,7 +192,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     let me = creature(&mut w, area, 0, Vec3::ZERO);
     let foe = creature(&mut w, area, 1, Vec3::new(3.0, 0.0, 0.0));
     w.put_in_area(me, OBJECT_INVALID);
-    assert!(attack_sight_ray(&crate::scripting::delivery::functions(&mut w), me, foe).is_none());
+    assert!(attack_sight_ray(&mut crate::scripting::delivery::functions(&mut w).game, me, foe).is_none());
 }
 
 /// When an attack's sight at a placeable is asked, the attack command shall immediately cast a ray from the attacker's
@@ -204,7 +204,7 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     let me = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 1.0));
     w.get_mut(me).unwrap().creature.head = Some(1.6);
     let plain = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), None);
-    let ray = attack_sight_ray(&crate::scripting::delivery::functions(&mut w), me, plain).unwrap();
+    let ray = attack_sight_ray(&mut crate::scripting::delivery::functions(&mut w).game, me, plain).unwrap();
     assert!(close(ray.from, Vec3::new(0.0, 0.0, 2.6)), "{ray:?}");
     assert!(close(ray.to, Vec3::new(3.0, 0.0, 0.0)) && ray.end == ray.to, "{ray:?}");
     assert_eq!(ray.mask, PLACEABLE_SIGHT_MASK);
@@ -233,7 +233,7 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
             transition,
             "{case}"
         );
-        let mask = attack_sight_ray(&crate::scripting::delivery::functions(&mut w), me, d)
+        let mask = attack_sight_ray(&mut crate::scripting::delivery::functions(&mut w).game, me, d)
             .unwrap()
             .mask;
         assert_eq!(mask == CREATURE_SIGHT_MASK, transition, "{case}");
@@ -368,14 +368,14 @@ fn an_attacks_sight_ignores_its_target() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&data);
     assert!(crate::game::combat::ability::queue_aim_fire_if_seen(
-        &f,
+        &mut f.game,
         me,
         foe,
         Vec3::ZERO
     ));
     f.game.tables = Some(&other);
     assert!(!crate::game::combat::ability::queue_aim_fire_if_seen(
-        &f,
+        &mut f.game,
         me,
         foe,
         Vec3::ZERO

@@ -818,7 +818,7 @@ fn oriented(v: Vec3) -> Location {
 /// What the move's last turn (`Turn` 0x007A6BA0) answers for `c` facing `facing` toward `l`'s orientation.
 fn turn_answer(w: &mut World, c: u32, l: &Location, facing: f32) -> TurnRun {
     match l.turn() {
-        Some(way) => turn_toward_run(&mut crate::scripting::delivery::functions(w), c, way, facing),
+        Some(way) => turn_toward_run(&mut crate::scripting::delivery::functions(w).game, c, way, facing),
         None => TurnRun::Done,
     }
 }
@@ -1993,7 +1993,7 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
         assert!(v.length_squared() < TURN_NO_WAY_SQUARED);
         assert_eq!(oriented(v).turn(), None, "{v:?}");
         assert_eq!(
-            turn_toward_run(&mut crate::scripting::delivery::functions(&mut w), c, v, 123.0),
+            turn_toward_run(&mut crate::scripting::delivery::functions(&mut w).game, c, v, 123.0),
             TurnRun::Done,
             "{v:?}"
         );
@@ -2866,7 +2866,7 @@ fn a_creatures_use_asks_the_use_spot_with_its_personal_space() {
         ..Bare::default()
     };
     step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-    let space = crate::game::combat::attack::reach::per_space(&crate::scripting::delivery::functions(&mut w), c);
+    let space = crate::game::combat::attack::reach::per_space(&crate::scripting::delivery::functions(&mut w).game, c);
     assert_eq!(host.asked_radius.get(), Some(space));
     assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
 }
@@ -2893,7 +2893,13 @@ fn a_uses_walk_keeps_no_move_target() {
         now += 0.05;
     }
     assert_eq!(
-        crate::ai::strafe::within_approach_range(&crate::scripting::delivery::functions(&mut w), c, at, false, false),
+        crate::ai::strafe::within_approach_range(
+            &mut crate::scripting::delivery::functions(&mut w),
+            c,
+            at,
+            false,
+            false
+        ),
         Some(foe),
         "fixture: the range would answer the target"
     );

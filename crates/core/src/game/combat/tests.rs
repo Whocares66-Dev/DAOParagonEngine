@@ -2150,7 +2150,7 @@ fn rank_strength_permanent_death_and_the_cast_record() {
             ..CastRecord::RESET
         }
     );
-    crate::game::combat::ability::cast_impact(&mut crate::scripting::delivery::functions(&mut w), c);
+    crate::game::combat::ability::cast_impact(&mut crate::scripting::delivery::functions(&mut w).game, c);
     let (_, q) = w.next_due_to().unwrap();
     assert_eq!(q.event.ints, [10500, 3]);
 }
@@ -3826,7 +3826,7 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     );
     o.properties.store(HEALTH, crate::world::properties::BASE, 50.0);
     o.properties.store(HEALTH, crate::world::properties::CURRENT, 50.0);
-    crate::scripting::delivery::functions(w).refresh_survival();
+    crate::game::combat::perception::refresh_survival(w, None);
     assert_eq!(w.survival.rank, 3);
     m
 }

@@ -10,7 +10,6 @@
 use crate::game::approach::Approach;
 use crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED;
 use crate::game::combat::attack::turn_toward::TurnRun;
-use crate::game::combat::attack::turn_toward::turn_toward_run;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::commands::Functions;
 use crate::world::World;
@@ -113,7 +112,12 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     if way.length_squared() < TURN_NO_WAY_SQUARED {
         return TurnRun::Done;
     }
-    let run = turn_toward_run(f, object, way, host.orientation().to_angle());
+    let run = crate::game::combat::attack::turn_toward::turn_toward_run(
+        &mut f.game,
+        object,
+        way,
+        host.orientation().to_angle(),
+    );
     if run == TurnRun::Disabled {
         return run;
     }

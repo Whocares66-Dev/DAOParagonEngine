@@ -34,7 +34,7 @@ fn both_hands() -> (World, u32, u32) {
 /// result and damage effect.
 fn impact_event(world: &mut World, attacker: u32, text: &str) -> Vec<(u32, i32, i32)> {
     let mut f = crate::scripting::delivery::functions(world);
-    on_anim_event_attack_impact(&mut f, attacker, text);
+    on_anim_event_attack_impact(&mut f.game, attacker, text);
     std::iter::from_fn(|| world.next_given_to())
         .map(|(_, q)| q.event)
         .filter(|e| e.kind == ATTACK_IMPACT)

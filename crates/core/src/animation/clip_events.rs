@@ -37,7 +37,6 @@
 //!
 //! Kinds whose readers stand elsewhere, each with its reason, are named on [`ClipEventKind`].
 
-use crate::game::combat::attack::swing::on_anim_event_attack_impact;
 use crate::game::combat::attack::swing::on_attack_impact_reaction_event;
 use crate::scripting::commands::Functions;
 use crate::world::state::object::ObjectType;
@@ -307,7 +306,9 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
     let (creature, text) = (event.owner, event.text.as_str());
     match event.kind {
         ClipEventKind::AttackImpact => {
-            if let Some((target, result)) = on_anim_event_attack_impact(f, creature, text) {
+            if let Some((target, result)) =
+                crate::game::combat::attack::swing::on_anim_event_attack_impact(&mut f.game, creature, text)
+            {
                 let now = f.game.world.now;
                 body.say(format!("{now:.2} s: object {creature} strikes {target}: {result}"));
             }

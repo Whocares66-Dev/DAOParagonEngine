@@ -1477,9 +1477,10 @@ mod animation_tests {
             let (mut w, attacker, victim) = deathblow_pair();
             let mut f = crate::scripting::delivery::functions(&mut w);
             f.game.tables = Some(&NO_TABLES);
-            let stand_off = ranged_spaces(&f, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
+            let stand_off = ranged_spaces(&f.game, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
             let placed =
-                crate::game::combat::deathblow::deathblow_bind(&mut f, attacker, victim, 0, Some(1), Some(1)).unwrap();
+                crate::game::combat::deathblow::deathblow_bind(&mut f.game, attacker, victim, 0, Some(1), Some(1))
+                    .unwrap();
             let at = placed.position.unwrap();
             assert!(
                 near(at.x, VICTIM_AT.x - stand_off) && near(at.y, 0.0),
@@ -1548,7 +1549,7 @@ mod animation_tests {
             let (mut w, attacker, victim) = deathblow_pair();
             assert!(!crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
             crate::game::combat::deathblow::deathblow_bind(
-                &mut crate::scripting::delivery::functions(&mut w),
+                &mut crate::scripting::delivery::functions(&mut w).game,
                 attacker,
                 victim,
                 0,

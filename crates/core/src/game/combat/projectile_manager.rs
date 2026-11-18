@@ -12,19 +12,18 @@
 /// [`crate::game::effects::projectiles::update_projectile`]), in the order of their ids, over the host's level. The host
 /// runs it in each frame [`crate::world::World::projectile_update_secs`] gives time to, before the world's events are taken.
 pub fn update_projectiles(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     host: &mut dyn crate::game::effects::projectiles::ProjectileHost,
 ) {
-    let mut ids: Vec<u32> = f
-        .game
+    let mut ids: Vec<u32> = game
         .world
         .ids()
         .into_iter()
-        .filter(|&id| f.game.world.get(id).is_some_and(|o| o.projectile.is_some()))
+        .filter(|&id| game.world.get(id).is_some_and(|o| o.projectile.is_some()))
         .collect();
     ids.sort_unstable();
     for id in ids {
-        crate::game::effects::projectiles::update_projectile(&mut f.game, host, id);
+        crate::game::effects::projectiles::update_projectile(game, host, id);
     }
 }
 
