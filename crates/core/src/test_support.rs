@@ -3,6 +3,8 @@
 //! constant [`Tables`] and the [`Fixture`] built at run time, one small fixture a concern of the trait.
 #![allow(dead_code)] // the helpers serve tests in many modules; not every test build uses each
 
+pub(crate) mod trace;
+
 use crate::math::Vec3;
 use std::sync::Arc;
 
