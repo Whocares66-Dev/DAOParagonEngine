@@ -3390,4 +3390,14 @@ mod tests {
         assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
         assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
+
+    /// `CCCreature::OnAnimationEvent` (0x006C0BF0, case 8) files the event string's integer at +0xCF4: a string reading
+    /// 0 leaves the flag clear, so `PartyPickerEntry::Update` does not end the effect; any other sets it.
+    #[test]
+    fn an_event_string_of_zero_does_not_set_the_flag() {
+        assert_eq!(wcstol("0"), 0);
+        assert_eq!(wcstol(""), 0);
+        assert_ne!(wcstol("1"), 0);
+        assert_ne!(wcstol("0x10"), 0);
+    }
 }
