@@ -393,8 +393,6 @@ fn a_tie_holds_the_creature_on_its_partner_until_a_command_unties_or_reverses_it
 
 /// Property 10, the order in a frame (`CCCreature::AIUpdate` 0x006BD4D0, `CCObject::UpdateMovement` 0x00697C90): a clip
 /// played in frame N holds the creature at once, and its root motion first moves it in the next update. Exact: the order.
-/// The look-at's place in the order is the app's (its PostUpdate system), which runs after the commands' step where the exe
-/// runs it inside the creature's pass.
 #[test]
 fn a_clip_played_in_a_frame_first_moves_its_creature_in_the_next_update() {
     let from = Vec3::new(3.0, 0.0, 0.0);
@@ -502,4 +500,178 @@ fn update(w: &mut MovementController<()>, at: Vec3, clips: &mut Stage) {
         aim: &NO_TARGET,
     };
     w.update(&mut frame, Some(clips));
+}
+
+/// Property 6, what survives a play (`RootMotion::Start` 0x00A65BD0, `StartRootMotionLunge` 0x006A3C50,
+/// `AnimBase::SetAnimationPaused` 0x00A5D820): the record is the creature's from its making; a play replaces the clip (none
+/// for a clip with no gob track) and the time, and leaves the placement's target, its end time, the three flags and the
+/// pause; a lunge sets its target and flags beside a clip held. Exact: which fields survive.
+#[test]
+fn a_new_play_keeps_the_targets_the_end_time_the_flags_and_the_pause() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let record = &mut w.get_mut(c).unwrap().creature.root_motion;
+    assert!(!record.runs(), "a new creature's record holds nothing");
+    record.play(None, Vec3::ZERO, Vec3::Y, 1.0);
+    record.start_lunge(Vec3::new(0.0, 1.0, 0.0), 500);
+    record.set_paused(true);
+    let mut held = RootMotion::start(Straight, Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+    held.start_lunge(Vec3::new(0.0, 1.0, 0.0), 500);
+    assert!(
+        held.is_root_motion_clip_held() && held.is_lunging(),
+        "a lunge beside a clip held"
+    );
+
+    let record = &mut w.get_mut(c).unwrap().creature.root_motion;
+    record.play(None, Vec3::new(2.0, 0.0, 0.0), Vec3::Y, 1.0);
+    assert!(record.is_lunging(), "the flags survive the play");
+    assert_eq!(record.end_ms(), 500, "and the end time");
+    assert!(
+        record.update(100).is_none(),
+        "and the pause: a paused record moves nothing"
+    );
+    record.set_paused(false);
+    let place = record
+        .update(100)
+        .and_then(|p| p.place)
+        .expect("eased toward the target");
+    assert!(place.y > 0.0 && place.x < 2.0, "{place:?}");
+}
+
+/// Property 6, the flags' end (`Commands::EndShared` 0x00746900, `Commands::AttackEnd` 0x00746B30 ->
+/// `CCCreature::ClearRootMotionFlags` 0x006A3CD0): every command's end clears the creature's ease and no-clip flags, the clip
+/// held kept; an attack's end zeroes the end time with them. Exact: the flags and the end time.
+#[test]
+fn a_commands_end_clears_the_flags_and_an_attacks_end_its_end_time_too() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    for (kind, end) in [
+        (crate::game::commands::ATTACK, 0),
+        (crate::game::commands::USE_ABILITY, 500),
+    ] {
+        let clip = crate::ai::movement::root_motion::Clip(std::sync::Arc::new(Straight));
+        let mut lunging = RootMotion::start(clip, Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        lunging.start_lunge(Vec3::new(0.0, 1.0, 0.0), 500);
+        w.get_mut(c).unwrap().creature.root_motion = lunging;
+        let ended = crate::game::commands::CommandData {
+            kind,
+            ..Default::default()
+        };
+        w.command_ended(c, &ended, crate::game::commands::SUCCESSFUL, false);
+        let record = &w.get(c).unwrap().creature.root_motion;
+        assert!(!record.is_lunging(), "kind {kind}: the lunge is over");
+        assert!(record.is_root_motion_clip_held(), "kind {kind}: the clip kept");
+        assert_eq!(record.end_ms(), end, "kind {kind}");
+    }
+}
+
+/// A look-at as a creature's figure makes it: the shipped part settings with their clips, the shipped globals.
+fn a_look_at() -> crate::animation::looking::LookAt {
+    crate::animation::looking::LookAt::new(PartConfig::shipped(), [Some(1.0); 3], Globals::shipped())
+}
+
+/// What the creature `c` playing row 1 hears, with the cut, the line and the stance left out.
+fn hearing(c: u32) -> crate::animation::looking::Heard {
+    crate::animation::looking::Heard {
+        object: Some(c),
+        playing: Some(1),
+        ..Default::default()
+    }
+}
+
+/// Property 10, the look-at's place in the frame (`CCCreature::UpdateLookAt` 0x0069EAF0 inside `CCCreature::AIUpdate`
+/// 0x006BD4D0, before `AIMaster::UpdateObjects` 0x0064B010 steps the commands): a command's end in frame N resumes the
+/// look-at at its update in frame N+1 (`EndShared` 0x00746900 -> `ResumeLookAt` 0x006A0040), what was written meanwhile
+/// heard in the order of the calls, and the writes are gone once heard. Exact: the state.
+#[test]
+fn a_commands_end_reaches_the_look_at_at_its_next_update() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let mut look = a_look_at();
+    look.neutral();
+    assert_eq!(look.mode(), LookMode::Off);
+    w.commands_ended.push(c);
+    assert_eq!(look.mode(), LookMode::Off, "nothing before its update");
+    look.hear(&w, &hearing(c));
+    assert_eq!(look.mode(), LookMode::Automatic, "resumed at its update");
+    crate::animation::looking::writes_heard(&mut w);
+    assert!(w.commands_ended.is_empty());
+
+    // A pause then a resume in one frame end as the later (`SetAnimationPaused` 0x0069F590).
+    crate::world::creature::setters::set_animation_paused(&mut w, c, true);
+    crate::world::creature::setters::set_animation_paused(&mut w, c, false);
+    look.hear(&w, &hearing(c));
+    assert_eq!(look.mode(), LookMode::Automatic);
+}
+
+/// Property 8, a resume (`CCCreature::ResumeLookAt` 0x006A0040): an off look-at is enabled, a returning one is left to
+/// return, and a row with DisableLookAt puts it to neutral and off. Exact: the state.
+#[test]
+fn a_resume_enables_an_off_look_at_and_leaves_a_returning_one() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let mut returning = a_look_at();
+    w.look_at_switches.push((c, false));
+    returning.hear(&w, &hearing(c));
+    crate::animation::looking::writes_heard(&mut w);
+    assert_eq!(returning.mode(), LookMode::Returning);
+    w.commands_ended.push(c);
+    returning.hear(&w, &hearing(c));
+    assert_eq!(returning.mode(), LookMode::Returning, "state 2 is left as it is");
+
+    let mut disabled = a_look_at();
+    let heard = crate::animation::looking::Heard {
+        disables_look_at: true,
+        ..hearing(c)
+    };
+    disabled.hear(&w, &heard);
+    assert_eq!(disabled.mode(), LookMode::Off, "DisableLookAt: neutral and off");
+    crate::animation::looking::writes_heard(&mut w);
+
+    let none = crate::animation::looking::Heard {
+        playing: None,
+        ..hearing(c)
+    };
+    let mut off = a_look_at();
+    off.neutral();
+    w.commands_ended.push(c);
+    off.hear(&w, &none);
+    assert_eq!(off.mode(), LookMode::Off, "no animation object: nothing");
+}
+
+/// Property 7, the slots a conversation writes (`~Conversation` 0x007F0F50, `CAmbientDialogManager::PlayLine` 0x006FE4A0,
+/// `EndEntry` 0x006FF020, `ShowLine` 0x0068E250): a line with no cut makes its speaker and listener each the other's slot 1;
+/// the conversation's end clears the slot of each participant only; a bark's line sets it again; a creature is never its own
+/// target (`SetTargetSlot` 0x006CA950). Exact: the slot.
+#[test]
+fn a_conversation_writes_slot_1_of_its_speaker_and_listener_alone() {
+    let (mut w, area) = world();
+    let me = creature(&mut w, area, 0, Vec3::ZERO);
+    let speaker = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+    let bystander = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+    let line = crate::animation::looking::Heard {
+        line: Some((speaker, me)),
+        talking: true,
+        ..hearing(me)
+    };
+    let mut look = a_look_at();
+    look.hear(&w, &line);
+    assert_eq!(look.slots()[0], Some(speaker));
+    let mut other = a_look_at();
+    other.take_writes(&w, bystander);
+    w.talk_look_ats.push((bystander, Some(speaker)));
+    other.take_writes(&w, bystander);
+    crate::animation::looking::writes_heard(&mut w);
+
+    w.eye_offset_releases.push(me);
+    w.talk_look_ats.push((me, None));
+    look.take_writes(&w, me);
+    other.take_writes(&w, bystander);
+    assert_eq!(look.slots()[0], None, "cleared at the end");
+    assert_eq!(other.slots()[0], Some(speaker), "another creature's is not taken");
+    crate::animation::looking::writes_heard(&mut w);
+
+    w.talk_look_ats.push((me, Some(me)));
+    look.take_writes(&w, me);
+    assert_eq!(look.slots()[0], None, "never its own target");
 }

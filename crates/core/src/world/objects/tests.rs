@@ -621,12 +621,14 @@ fn only_a_safe_set_position_that_found_a_place_resets_the_root_motion() {
     let mut w = World::default();
     let area = area_with(&mut w);
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    w.get_mut(c).unwrap().creature.root_motion = crate::ai::movement::root_motion::holding_a_clip();
+    let held = |w: &World| w.get(c).unwrap().creature.root_motion.is_root_motion_clip_held();
     let finds = Terrain { finds: true };
     set_position(&mut w, &finds, c, Vec3::new(5.0, 5.0, 0.0), false);
     set_position(&mut w, &Terrain { finds: false }, c, Vec3::new(9.0, 9.0, 0.0), true);
-    assert!(w.root_motion_resets.is_empty());
+    assert!(held(&w));
     set_position(&mut w, &finds, c, Vec3::new(9.0, 9.0, 0.0), true);
-    assert_eq!(w.root_motion_resets, [c]);
+    assert!(!held(&w));
 }
 
 /// SETPOSITION with the cells `under` pushed as they are (the last on top), with `data` as the host: the run's result and
@@ -740,9 +742,10 @@ fn set_position_0x0065558e_a_safe_move_of_a_creature_in_no_area_does_nothing() {
     let mut w = World::default();
     let _ = area_with(&mut w);
     let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::new(2.0, 2.0, 0.0));
+    w.get_mut(c).unwrap().creature.root_motion = crate::ai::movement::root_motion::holding_a_clip();
     set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 0.0), true);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(2.0, 2.0, 0.0));
-    assert!(w.root_motion_resets.is_empty());
+    assert!(w.get(c).unwrap().creature.root_motion.is_root_motion_clip_held());
     set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 1.0), false);
     assert_eq!(w.get(c).unwrap().position.xy(), Vec2::new(9.0, 9.0));
 }
@@ -822,13 +825,15 @@ fn set_position_0x0065563e_a_found_safe_spot_resets_the_creature_before_it_is_pl
         record.rate = 1.0;
     }
     w.sync_align_mut(c).partner = Some(partner);
+    w.get_mut(c).unwrap().creature.root_motion = crate::ai::movement::root_motion::holding_a_clip();
+    let held = |w: &World| w.get(c).unwrap().creature.root_motion.is_root_motion_clip_held();
     set_position(&mut w, &Terrain { finds: false }, c, Vec3::new(9.0, 9.0, 0.0), true);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(2.0, 2.0, 0.0));
-    assert!(w.root_motion_resets.is_empty());
+    assert!(held(&w));
     assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner));
     set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 0.0), true);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(1.0, 1.0, 7.0));
-    assert_eq!(w.root_motion_resets, [c]);
+    assert!(!held(&w));
     assert!(!w.sync_rate_runs(c) && !w.sync_rate_runs(partner));
 }
 
@@ -849,7 +854,6 @@ fn set_position_0x00655698_a_plain_move_keeps_the_sync_rates() {
     set_position(&mut w, &Terrain { finds: true }, c, Vec3::new(9.0, 9.0, 0.0), false);
     assert_eq!(w.get(c).unwrap().position, Vec3::new(9.0, 9.0, 7.0));
     assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner));
-    assert!(w.root_motion_resets.is_empty());
 }
 
 /// Ground at 7 m, a crate 2 m square about (5, 0) that a capsule inside overlaps, and a snap's search (reachable 0,

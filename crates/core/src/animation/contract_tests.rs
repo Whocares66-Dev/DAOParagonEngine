@@ -98,16 +98,16 @@ fn a_one_shot_still_playing_hands_on_to_its_next_row_at_its_end() {
         looping: false,
         sampling: Sampling::Normal,
     };
-    w.get_mut(c).unwrap().creature.lunging = true;
+    w.get_mut(c).unwrap().creature.root_motion.run_without_clip();
     assert_eq!(
         clip_done(&mut w, c, attack, LOOP),
         AnimationDone::Handled,
         "no longer playing"
     );
-    assert!(w.get(c).unwrap().creature.lunging);
+    assert!(w.get(c).unwrap().creature.root_motion.is_lunging());
     let done = clip_done(&mut w, c, attack, rows.current());
     assert_eq!(done, AnimationDone::PlayNext);
-    assert!(done.clears_root_motion() && !w.get(c).unwrap().creature.lunging);
+    assert!(done.clears_root_motion() && !w.get(c).unwrap().creature.root_motion.is_lunging());
     let flinch = EndedClip {
         sampling: Sampling::Override,
         ..attack
