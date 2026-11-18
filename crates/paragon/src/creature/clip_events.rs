@@ -126,8 +126,7 @@ pub(crate) fn hand_out(
             hand_out_clip_events(f, &mut body);
         }),
         None => {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut world.0);
-            hand_out_clip_events(&mut f, &mut body);
+            world.0.with_installed_tables(|f| hand_out_clip_events(f, &mut body));
         }
     }
 }
