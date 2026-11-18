@@ -1,0 +1,252 @@
+//! An area's load: what the area's script hears and in what order, an area list's areas built and their objects entering,
+//! and a list left and come back to.
+
+use super::*;
+use crate::scripting::value::OBJECT_INVALID;
+use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, SAVED_LOAD_STEP};
+use crate::world::area_objects::ENTER;
+
+/// When an area loads, the area shall hear in this order: AREALOAD_SPECIAL at once, then from one drain ENTER and
+/// PRELOADEXIT, then POSTLOADEXIT, each from the controlled creature. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0,
+/// `CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0, the light loading's placement 0x006C8420, the loading mode's slot
+/// +0x48 at 0x005C5E80]
+#[test]
+fn an_areas_load_runs_its_special_at_once_then_enter_and_its_load_exits_from_the_drain() {
+    for saved in [false, true] {
+        for load in 0..2 {
+            let (mut w, hero, a, _) = two_areas();
+            let mut heard: Vec<(i32, u32)> = Vec::new();
+            crate::world::area::arrive(&mut w, a);
+            crate::world::area::area_load_steps(&mut w, a, saved, &mut |_, area, e| {
+                assert_eq!(area, a);
+                heard.push((e.kind, e.creator));
+            });
+            heard.extend(due(&mut w).into_iter().filter(|e| e.0 == a).map(|e| (e.1, e.2)));
+            let step = SAVED_LOAD_STEP * i32::from(saved);
+            let want = [
+                (AREALOAD_SPECIAL + i32::from(saved), hero),
+                (ENTER, hero),
+                (AREALOAD_PRELOADEXIT + step, hero),
+                (AREALOAD_POSTLOADEXIT + step, hero),
+            ];
+            assert_eq!(heard, want, "saved {saved}, load {load}");
+        }
+    }
+}
+
+/// When an area's load comes to its steps, the area shall raise each once in this order: the world map's POSTTRANSITION
+/// to the module (step 2), AREALOAD_SPECIAL (3), PRELOADEXIT (4), POSTLOADEXIT (8). [`GameModeLoading:: AreaLoadSteps`
+/// 0x006C8EF0: 0x0067F1C0 at 0x006C9030, 0x006C90B8..0x006C9110, 0x006C92C4..0x006C9320]
+#[test]
+fn the_load_steps_raise_their_events_in_the_steps_order_once_each() {
+    /// script.ldf's `EVENT_TYPE_WORLDMAP_POSTTRANSITION`.
+    const POST_TRANSITION: i32 = 103;
+    let (mut w, hero, _, area) = at_the_load_steps();
+    w.world_map_start_travelling("no_such_area", "start", None);
+    w.world_map_pre_transition();
+    w.take_raised_now();
+    area_load_steps(&mut w, area, false);
+    let module = w.module();
+    let mut given: Vec<(u32, i32, u32)> = w
+        .take_raised_now()
+        .into_iter()
+        .map(|(to, e)| (to, e.kind, e.creator))
+        .collect();
+    given.extend(due(&mut w));
+    let want = [
+        (module, POST_TRANSITION, OBJECT_INVALID),
+        (area, AREALOAD_SPECIAL, hero),
+        (area, AREALOAD_PRELOADEXIT, hero),
+        (area, AREALOAD_POSTLOADEXIT, hero),
+    ];
+    assert_eq!(given, want);
+}
+
+/// When an area's load comes to its steps, the area's scripts shall run in this order: AREALOAD_SPECIAL, PRELOADEXIT, a new
+/// list's add-in script (step 5's world update), POSTLOADEXIT. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0: `AIMaster::Update`
+/// at 0x006C9122, the world update at 0x006C915E; `CSAreaList::UpdateStep` 0x006FA700]
+#[test]
+fn a_new_lists_scripts_run_between_the_load_exits() {
+    let mut w = bare_world();
+    let hero = w.hero();
+    let area = area(&mut w, "a");
+    in_list_named(&mut w, area, "list_one");
+    with_script(&mut w, area, "area_script");
+    crate::game::party::membership::join_new_game(&mut w);
+    crate::world::area::enter_area(&mut w, area);
+    area_load_steps(&mut w, area, false);
+    let mut scripts = Every(returning("rec"));
+    let ran: Vec<(u32, i32)> = ran(&mut w, &mut scripts, Some(&OneListScript))
+        .into_iter()
+        .filter(|r| matches!(r.1, AREALOAD_PRELOADEXIT..=AREALOAD_SPECIAL | LIST_SCRIPT_EVENT))
+        .collect();
+    let want = [
+        (area, AREALOAD_SPECIAL),
+        (area, AREALOAD_PRELOADEXIT),
+        (hero, LIST_SCRIPT_EVENT),
+        (area, AREALOAD_POSTLOADEXIT),
+    ];
+    assert_eq!(ran, want);
+}
+
+/// A row of who is controlled as an area loads, and who its load events come from.
+struct Controlled {
+    name: &'static str,
+    /// The selection: 0 the hero, 1 the other creature, 2 an id of nothing.
+    selection: &'static [usize],
+    creator: Option<usize>,
+}
+
+/// When an area's load raises its load events, the area shall give each the controlled creature as its creator, no
+/// target field and no argument. [`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0: `GetControlledCreature` 0x0069D2E0,
+/// +0x24 at 0x0067F25F, the `JZ` at 0x0067F255; `AreaLoadSteps` 0x006C8EF0: 0x006C90DC, 0x006C92EB, 0x006C90F6,
+/// 0x006C931A; `CScriptEvent` 0x0069BB03]
+#[test]
+fn the_load_events_come_from_the_controlled_creature() {
+    let rows = [
+        Controlled {
+            name: "the hero",
+            selection: &[0],
+            creator: Some(0),
+        },
+        Controlled {
+            name: "a member controlled, not the hero",
+            selection: &[1, 0],
+            creator: Some(1),
+        },
+        Controlled {
+            name: "an id of nothing",
+            selection: &[2],
+            creator: None,
+        },
+        Controlled {
+            name: "nobody selected",
+            selection: &[],
+            creator: None,
+        },
+    ];
+    for row in rows {
+        for saved in [false, true] {
+            let (mut w, hero, other, area) = at_the_load_steps();
+            let who = [hero, other, gone(&mut w, area)];
+            let ids: Vec<u32> = row.selection.iter().map(|&i| who[i]).collect();
+            w.party_state.selection.put(&ids);
+            // With nobody controlled the steps have no area to queue the load exits to: the special alone is raised.
+            if row.creator.is_some() {
+                area_load_steps(&mut w, area, saved);
+            } else {
+                area_load_special(&mut w, area, saved);
+            }
+            let creator = row.creator.map_or(OBJECT_INVALID, |i| who[i]);
+            let step = SAVED_LOAD_STEP * i32::from(saved);
+            let mut events = Vec::new();
+            while let Some((to, q)) = w.next_due_to() {
+                let args = q.event.ints.len() + q.event.strings.len() + q.event.objects.len();
+                events.push((to, q.event.kind, q.event.creator, q.event.target, args));
+            }
+            let kinds = [
+                AREALOAD_SPECIAL + i32::from(saved),
+                AREALOAD_PRELOADEXIT + step,
+                AREALOAD_POSTLOADEXIT + step,
+            ];
+            let raised = if row.creator.is_some() { &kinds[..] } else { &kinds[..1] };
+            let want: Vec<_> = raised
+                .iter()
+                .map(|&kind| (area, kind, creator, OBJECT_INVALID, 0))
+                .collect();
+            assert_eq!(events, want, "{}, saved {saved}", row.name);
+        }
+    }
+}
+
+/// When an area's AREALOAD_SPECIAL is handed to it, the area shall run its own script though the event is switched off on it,
+/// and no other object's. [`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0 handing 10 to `CCArea::EventHandler` at 0x0067F275,
+/// `RunAreaEventScript` 0x0067D6D0 asking no switched-off set]
+#[test]
+fn the_special_runs_the_areas_script_though_switched_off() {
+    let (mut w, hero, other, area) = at_the_load_steps();
+    for o in [area, other, hero] {
+        with_script(&mut w, o, "rec");
+    }
+    switch_event(&mut w, area, AREALOAD_SPECIAL, true);
+    area_load_special(&mut w, area, false);
+    assert_eq!(
+        ran(&mut w, &mut Every(returning("rec")), None),
+        [(area, AREALOAD_SPECIAL)]
+    );
+}
+
+/// When an area's object is made from its file and the party enters it, the area shall immediately hold the file's script and
+/// its declared variables, and the hero shall stand in it. [`CCArea::Load` 0x0068B1B0, `ReadFromSave` 0x006882C0]
+#[test]
+fn the_area_object_keeps_what_the_file_declared() {
+    let mut w = bare_world();
+    let declared = crate::world::area::declared_locals(&[("X".into(), 7)], &[], &[], Some(1));
+    let id = crate::world::area::add_area_object(&mut w, None, "area", "script", declared, None);
+    crate::world::area::enter_area(&mut w, id);
+    assert_eq!(script_of(&w, id), "script");
+    assert_eq!(w.declared_vars[&id].ints["X"], 7);
+    assert_eq!(area_of(&w, w.hero()), id);
+}
+
+/// When an area list is loaded, the area list shall build its areas in the list's order and, all read, enter each
+/// area's placeables then its creatures, each hearing SPAWN at its first entry. [`CSAreaList::LoadAreas` 0x006FABB0,
+/// `CCArea::ReadFromSave` 0x006882C0, `CCArea::AddWaitingObjects` 0x0067F420 from `GameModeLoading::
+/// IsAnyObjectLoading` 0x006C6EE0; the add-to-areas 0x006B6BC0, 0x00750B10, 0x0079B6B0]
+#[test]
+fn a_lists_load_builds_every_area_and_its_placeables_then_creatures_enter_after_the_whole_list_is_read() {
+    let mut w = list_of_two();
+    assert_eq!(
+        crate::world::transition::areas_to_build(&w, "b"),
+        ["a", "b"],
+        "the arrival in its turn"
+    );
+    let (a, [wp_a, t_a, p_a, c_a]) = read_area(&mut w, "a", false);
+    let (b, [_, t_b, p_b, c_b]) = read_area(&mut w, "b", false);
+    assert!(
+        !statics(&w, a).contains(&p_a) && mobiles(&w, a).is_empty(),
+        "made, waiting"
+    );
+    waiting_enter(&mut w, &[a, b]);
+    assert_eq!(statics(&w, a), [wp_a, t_a, p_a], "read order, then the waiting");
+    assert_eq!(mobiles(&w, b), [c_b]);
+    assert_eq!(spawns(&mut w), [t_a, t_b, p_a, c_a, p_b, c_b]);
+    let mut w = list_of_two();
+    let (a, _) = read_area(&mut w, "a", true);
+    waiting_enter(&mut w, &[a]);
+    assert!(spawns(&mut w).is_empty(), "restored from a save: no SPAWN");
+}
+
+/// When an area list is left for another, the area list shall destroy its areas' objects but the travelling party with
+/// no event, keeping the events queued for their ids. [`CCModule::DropAreaList` 0x005FE140, `CSAreaList::~CSAreaList`
+/// 0x006FBEE0, `CCArea:: DestroyContents` 0x00684760, `CSAreaList::LoadAreas` 0x006FABB0 with the save tree's id
+/// 0x006FACD1]
+#[test]
+fn a_list_left_is_destroyed_without_events_and_comes_back_under_its_ids() {
+    let (mut w, hero, a, _) = two_areas();
+    let other = object(&mut w, a, ObjectType::Creature, "o", Vec3::ZERO);
+    let mut held = crate::scripting::events::EventData::new(1001);
+    held.target = other;
+    let at = w.now;
+    w.queue_delayed(crate::scripting::events::Queued {
+        at,
+        event: held,
+        script: None,
+    });
+    let before = w.queue_len();
+    let gone = crate::world::transition::drop_area_list(&mut w, &[a]);
+    assert!(gone.contains(&other) && !gone.contains(&hero), "the party travels on");
+    assert!(!exists(&w, other) && !exists(&w, a));
+    assert_eq!(w.queue_len(), before, "no event raised, the waiting one kept");
+    let back = crate::world::area::add_area_object(&mut w, Some(a), "a", "", Default::default(), None);
+    assert_eq!(back, a, "the area under the id the save tree kept");
+    assert_eq!(
+        w.add_waiting(Some(other), ObjectType::Creature, "o", "o", back, Vec3::ZERO),
+        other
+    );
+    waiting_enter(&mut w, &[back]);
+    assert!(
+        waiting(&w).contains(&(other, 1001)),
+        "the queued event reaches the object of that id"
+    );
+}

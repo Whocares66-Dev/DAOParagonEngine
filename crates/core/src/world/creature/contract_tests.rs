@@ -30,8 +30,8 @@
 //! # Lodged elsewhere
 //!
 //! The rest of what setting an object into or out of an area does (`CCObject::SetLocation`'s own steps: the team, the
-//! scene, ENTER and EXIT; the location values and the facing) is lodged in the command chain's
-//! game/commands/contract_tests/places.rs until the world's rollout.
+//! scene, ENTER and EXIT; the location values and the facing) is the world's (world/contract_tests/places.rs,
+//! facing.rs, object_lists.rs).
 //!
 //! # Open list
 //!
@@ -1058,6 +1058,44 @@ pub(super) fn square(centre: crate::math::Vec2) -> Vec<crate::math::Vec2> {
     [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
         .map(|(x, y)| crate::math::Vec2::new(centre.x + x, centre.y + y))
         .to_vec()
+}
+
+/// A second plate trigger, 2 m a side about `centre`, in `area` beside the triggers there.
+pub(super) fn second_plate(w: &mut World, area: u32, centre: crate::math::Vec2) -> u32 {
+    let trigger = w.add(
+        ObjectType::Trigger,
+        "t2",
+        "t2",
+        area,
+        Vec3::new(centre.x, centre.y, 0.0),
+    );
+    w.triggers.push((trigger, square(centre)));
+    trigger
+}
+
+/// `c`'s triggers worked out where it stands (`CCCreature::RefreshTriggerMembership` 0x006B2F70), as a change of its
+/// place, health, activity or life asks.
+pub(super) fn triggers_refreshed(w: &mut World, c: u32) {
+    crate::game::combat::aoe::refresh_trigger_membership(w, c);
+}
+
+/// `c` put at `at` behind any script's back (no OnPositionChanged).
+pub(super) fn stand_at(w: &mut World, c: u32, at: Vec3) {
+    w.get_mut(c).expect("the creature").position = at;
+}
+
+/// `c` dead or alive by its current health, as a death or a resurrection leaves it.
+pub(super) fn alive(w: &mut World, c: u32, alive: bool) {
+    w.set_dead_for_test(c, !alive);
+}
+
+/// The ENTER and EXIT events due now, taken, as (to whom, kind, creator), in the queue's order.
+pub(super) fn trigger_events(w: &mut World) -> Vec<(u32, i32, u32)> {
+    use crate::game::combat::aoe::{ENTER, EXIT};
+    std::iter::from_fn(|| w.next_due_to())
+        .filter(|(_, q)| matches!(q.event.kind, ENTER | EXIT))
+        .map(|(to, q)| (to, q.event.kind, q.event.creator))
+        .collect()
 }
 
 /// Where a case row of the class's SetLocation sends its object.

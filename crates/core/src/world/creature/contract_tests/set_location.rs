@@ -1,8 +1,8 @@
 //! The creature's requirements: a creature set into or out of an area (`CCCreature::SetLocation` 0x006B6BC0,
 //! `CCCreature::RemoveFromArea` 0x006B6E60, and `CCObject::SetLocation` 0x00696F90 as they call it). The requirements
-//! came whole, their sentences unchanged, from the command chain's contract_tests/places.rs, where the rest of
-//! SetLocation (the location values, `CCObject::SetLocation`'s own steps, the team, the scene, the facing) is lodged
-//! until the world's rollout.
+//! came whole, their sentences unchanged, from the command chain's contract_tests/places.rs; the rest of SetLocation
+//! (the location values, `CCObject::SetLocation`'s own steps, the team, the scene, the facing) is the world's
+//! (world/contract_tests/places.rs). A creature crossing triggers came from the world's placed.rs.
 
 use super::*;
 use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, remove_from_area, set_location};
@@ -469,5 +469,33 @@ fn a_creature_removed_from_its_area_has_its_root_motion_reset() {
     assert_eq!(
         p.w.sync_requests,
         [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]
+    );
+}
+
+/// When a creature leaves one trigger and enters another, the creature shall immediately queue EXIT to the one left,
+/// then ENTER to the one entered, each from the creature, and at its death EXIT to the one it stood in.
+/// [`CCCreature::RefreshTriggerMembership` 0x006B2F70, `UpdateTriggerSet` 0x006AE100, `CCObject::QueueEvent`
+/// 0x00698850]
+#[test]
+fn a_creature_crossing_triggers_makes_the_one_left_hear_exit_before_the_one_entered_hears_enter() {
+    use crate::game::combat::aoe::{ENTER, EXIT};
+    let (mut w, area, first, c) = plate(Vec3::new(0.5, 0.0, 0.0));
+    let second = second_plate(&mut w, area, Vec2::new(10.0, 0.0));
+    trigger_events(&mut w);
+    triggers_refreshed(&mut w, c);
+    assert_eq!(trigger_events(&mut w), [(first, ENTER, c)]);
+    stand_at(&mut w, c, Vec3::new(10.5, 0.0, 0.0));
+    triggers_refreshed(&mut w, c);
+    assert_eq!(
+        trigger_events(&mut w),
+        [(first, EXIT, c), (second, ENTER, c)],
+        "EXIT first"
+    );
+    alive(&mut w, c, false);
+    triggers_refreshed(&mut w, c);
+    assert_eq!(
+        trigger_events(&mut w),
+        [(second, EXIT, c)],
+        "dead, out of every trigger"
     );
 }
