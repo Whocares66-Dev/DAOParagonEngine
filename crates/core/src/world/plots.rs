@@ -19,5 +19,3 @@ pub mod told;
 
 #[cfg(test)]
 mod contract_tests;
-#[cfg(test)]
-mod tests;

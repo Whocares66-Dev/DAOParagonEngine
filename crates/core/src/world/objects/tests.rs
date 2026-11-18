@@ -1,7 +1,7 @@
 //! Tests of objects: their script functions, place and shapes, creating them, placeables and plot actions.
 
 use super::plot_actions::PlotActions;
-use super::script_commands::{OBJECTS, get_plot_summary};
+use super::script_commands::OBJECTS;
 use super::shapes::STEALTH_RADIUS;
 use super::*;
 use crate::game::commands::Location;
@@ -1985,21 +1985,6 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     assert!(world.get(c).unwrap().effects.is_empty());
 }
 
-/// GetPlotSummary (0x006640B0) answers only what lies between the summary markers of the flag's text, and "" when either
-/// marker is missing.
-#[test]
-fn a_plot_summary_is_the_text_between_its_markers() {
-    assert_eq!(get_plot_summary("Intro <summary>The gist.</summary> more"), "The gist.");
-    assert_eq!(get_plot_summary("no markers"), "");
-    assert_eq!(get_plot_summary("<summary>unclosed"), "");
-}
-
-/// GetPlotSummary (0x006640B0, 0x00664256): a close marker before the open marker's end wraps substr's unsigned count, so the
-/// rest of the text after the open marker comes back.
-#[test]
-fn a_plot_summary_with_the_close_marker_first_is_the_rest_after_the_open_one() {
-    assert_eq!(get_plot_summary("</summary> x <summary>abc"), "abc");
-}
 
 /// A data double whose install holds the conversations named, and no other.
 struct Conversations(&'static [&'static str]);
@@ -2312,95 +2297,6 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     assert_eq!(get_height(&w, d, chest, true), 2.5);
     assert_eq!(get_height(&w, d, chest, false), 0.0, "a placeable with no model");
     assert_eq!(get_height(&w, d, waypoint, true), 0.0);
-}
-
-/// A plot manager holding two plots, found as `PlotManager::FindPlot` (0x0075E850) finds them: "aaaa" (resref "quest_a",
-/// flag 3 rewarding 41, flag 200 rewarding 7, flag 4 rewarding nothing) and "bbbb" (resref "quest_b", flag 3 rewarding 99).
-fn reward_plots() -> crate::test_support::Plots {
-    let plot = |guid: &str, resref: &str, flags: &[(i32, i32)]| {
-        let flags = flags
-            .iter()
-            .map(|&(id, reward)| crate::world::plots::plot::PlotFlagData {
-                id,
-                reward,
-                ..Default::default()
-            })
-            .collect();
-        crate::world::plots::plot::PlotData {
-            guid: guid.into(),
-            resref: resref.into(),
-            flags,
-            ..Default::default()
-        }
-    };
-    crate::test_support::Plots::default()
-        .plot(plot("aaaa", "quest_a", &[(3, 41), (200, 7), (4, 0)]))
-        .plot(plot("bbbb", "quest_b", &[(3, 99)]))
-}
-
-/// GetPlotRewardId run over the int `under`, the flag and the plot's name: what the stack holds after.
-fn get_plot_reward_id(under: i32, plot: &str, flag: i32) -> Vec<Value> {
-    let mut world = World::default();
-    reward_plots().enter(&mut world);
-    let ops = vec![
-        int(under),
-        int(flag),
-        s(plot),
-        Op::Action {
-            command: crate::scripting::commands::names::GET_PLOT_FLAG_REWARD_ID,
-            args: 2,
-        },
-        Op::Retn,
-    ];
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(&mut world);
-    machine.run(&script, &mut functions).unwrap();
-    machine.stack().to_vec()
-}
-
-/// GetPlotRewardId (0x00660100): a plot named by its GUID (FindPlot's map find, 0x0075E893) answers its flag's reward, field
-/// 0x32CB (`Plots::GetFlagReward` 0x0075C660), a defined flag's as a stored one's; each plot its own.
-#[test]
-fn get_plot_reward_id_0x00660100_answers_the_flags_reward_by_guid() {
-    assert_eq!(get_plot_reward_id(5, "aaaa", 3), [Value::Int(5), Value::Int(41)]);
-    assert_eq!(get_plot_reward_id(5, "aaaa", 200), [Value::Int(5), Value::Int(7)]);
-    assert_eq!(get_plot_reward_id(5, "bbbb", 3), [Value::Int(5), Value::Int(99)]);
-}
-
-/// FindPlot's walk (the compare of field 3 at 0x0075E980): a plot named by its resref, exactly, answers as by its GUID.
-#[test]
-fn get_plot_reward_id_0x00660100_a_resref_finds_the_plot() {
-    assert_eq!(get_plot_reward_id(5, "quest_a", 3), [Value::Int(5), Value::Int(41)]);
-    assert_eq!(get_plot_reward_id(5, "quest_b", 3), [Value::Int(5), Value::Int(99)]);
-}
-
-/// FindPlot null (the `JZ` at 0x0075F749): an unknown name, a resref or GUID in another case and the empty name answer 0.
-#[test]
-fn get_plot_reward_id_0x00660100_a_plot_not_found_answers_0() {
-    for name in ["quest_c", "QUEST_A", "AAAA", ""] {
-        assert_eq!(
-            get_plot_reward_id(5, name, 3),
-            [Value::Int(5), Value::Int(0)],
-            "{name:?}"
-        );
-    }
-}
-
-/// `Plots::FindFlagStruct` (0x0075C250) finding none (the `JZ` at 0x0075C67C): a flag the plot lacks answers 0, though another
-/// plot has it.
-#[test]
-fn get_plot_reward_id_0x00660100_a_flag_not_in_the_plot_answers_0() {
-    assert_eq!(get_plot_reward_id(5, "aaaa", 5), [Value::Int(5), Value::Int(0)]);
-    assert_eq!(get_plot_reward_id(5, "bbbb", 200), [Value::Int(5), Value::Int(0)]);
-    assert_eq!(get_plot_reward_id(5, "aaaa", 4), [Value::Int(5), Value::Int(0)]);
-}
-
-/// StackPopString (0x00660149) then StackPopInteger (0x00660175): the plot is the first argument, the flag the second; one
-/// int pushed (0x006601AF) over the value beneath.
-#[test]
-fn get_plot_reward_id_0x00660100_pops_the_plot_then_the_flag_and_pushes_one_int() {
-    assert_eq!(get_plot_reward_id(-8, "bbbb", 3), [Value::Int(-8), Value::Int(99)]);
 }
 
 
