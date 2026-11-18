@@ -391,6 +391,21 @@ impl ScriptTrace {
 #[derive(Resource, Default, Clone)]
 pub struct ScriptCache(Arc<std::sync::Mutex<HashMap<String, Option<Arc<paragon_core::scripting::machine::Script>>>>>);
 
+#[cfg(test)]
+impl ScriptCache {
+    /// A cache holding `script` under its name, as a read from the install leaves one: for a test that gives a creature
+    /// a script the install does not have.
+    pub(crate) fn holding(script: paragon_core::scripting::machine::Script) -> Self {
+        let cache = Self::default();
+        cache
+            .0
+            .lock()
+            .unwrap()
+            .insert(script.name.to_ascii_lowercase(), Some(Arc::new(script)));
+        cache
+    }
+}
+
 /// The install's scripts and tables as the script world's own machine (`paragon_core::scripting::delivery::ScriptHost`,
 /// the exe's one `CVirtualMachine`): what core runs an event with when it is raised at once inside a call that was
 /// handed no scripts (`World::deliver_now`, `AIMaster::DeliverNow` 0x0064AD80).

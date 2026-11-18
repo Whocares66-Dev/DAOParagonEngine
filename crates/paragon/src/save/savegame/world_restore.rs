@@ -49,14 +49,32 @@ pub fn world_from_save(
     save: &Save,
     now: f64,
 ) -> World {
+    world_from_save_running(
+        game,
+        install,
+        talks,
+        save,
+        now,
+        &mut crate::scripting::ScriptCache::default(),
+    )
+}
+
+/// [`world_from_save`], its scripts run from `cache`.
+fn world_from_save_running(
+    game: &std::path::Path,
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::talks::Talks,
+    save: &Save,
+    now: f64,
+    cache: &mut crate::scripting::ScriptCache,
+) -> World {
     let _phase = daolib_sys::profile::phase("world_from_save");
     let mut world = module_made(game, install, save, now);
     read_counters(&mut world, save);
     read_module_state(&mut world, install, talks, save);
     make_party(&mut world, save);
-    let mut cache = crate::scripting::ScriptCache::default();
-    read_hero(&mut world, install, talks, &mut cache, save);
-    read_party(&mut world, install, talks, &mut cache, save);
+    read_hero(&mut world, install, talks, cache, save);
+    read_party(&mut world, install, talks, cache, save);
     // What the load's later steps apply, held until them: the saved events (step 0x12) and the selection (step 0x15).
     let selected = match save.party.selected {
         0 => paragon_core::scripting::value::OBJECT_INVALID,
@@ -733,5 +751,117 @@ mod tests {
         save.campaign.creature_time_before_decay = Some(90_000);
         restore_decay(&mut world, &save);
         assert_eq!(world.decay.total_ms, 90_000.0);
+    }
+
+    /// The game load's steps in order (`GameModeLoading::UpdateGameLoad` 0x006C76F0): the hero is read at step 0xB, its
+    /// equipment's EQUIP delivered at once to its script there (`OnItemEquipped` 0x006C16E0), and the party's plots only
+    /// at step 0x10 (`CCParty::Load` 0x00637D50, the plot manager's load at 0x006C817E). A hero whose script reads a plot
+    /// flag at its EQUIP finds it unset, though the save sets it and the loaded game has it set.
+    #[test]
+    fn the_heros_equip_runs_before_the_partys_plots_are_read() {
+        use paragon_core::scripting::commands::names::{
+            GET_CURRENT_EVENT, GET_EVENT_TYPE, GET_PARTY_PLOT_FLAG, SET_LOCAL_INT,
+        };
+        use paragon_core::scripting::machine::{Op, Pair, Script};
+        use paragon_core::scripting::value::Value;
+        /// Fixture: the hero's event script, which the test gives it.
+        const SCRIPT: &str = "test_reads_a_plot_at_equip";
+        /// Fixture: a plot only the save names (the plot manager enters it as save-only, its flags as saved).
+        const PLOT: &str = "00000000-0000-0000-0000-00000000f1a9";
+        /// Fixture: the plot's flag the save sets, the first of its first word.
+        const FLAG: i32 = 0;
+        /// script.ldf's EVENT_TYPE_EQUIP.
+        const EVENT_TYPE_EQUIP: i32 = 11;
+        /// The hero's local the script writes, one its template declares (default_player's; SetLocalInt writes only a
+        /// declared variable): the flag as the script read it, plus one, so 0 means the script never ran.
+        const SEEN: &str = "CREATURE_COUNTER_1";
+        /// Fixture: ids the save gives the hero, the party and the module, above what the campaign's world numbers.
+        const HERO: u32 = 0x0100_0001;
+        const PARTY: u32 = 0x0100_0002;
+        const MODULE: u32 = 0x0100_0003;
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let game = std::env::var("PARAGON_GAME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
+            });
+        // On EQUIP: SetLocalInt(OBJECT_SELF, SEEN, GetPartyPlotFlag(OBJECT_SELF, PLOT, FLAG) + 1).
+        let body = vec![
+            Op::Const(Value::Int(FLAG)),
+            Op::Const(Value::String(PLOT.into())),
+            Op::SelfObject,
+            Op::Action {
+                command: GET_PARTY_PLOT_FLAG,
+                args: 3,
+            },
+            Op::Const(Value::Int(1)),
+            Op::Add(Pair::IntInt),
+            Op::Const(Value::String(SEEN.into())),
+            Op::SelfObject,
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+        ];
+        let skipped: u32 = body.iter().map(Op::encoded_size).sum();
+        let mut ops = vec![
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
+            Op::Const(Value::Int(EVENT_TYPE_EQUIP)),
+            Op::Equal(Pair::IntInt),
+            Op::Jz((Op::Jz(0).encoded_size() + skipped) as i32),
+        ];
+        ops.extend(body);
+        ops.push(Op::Retn);
+        let mut cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
+        // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4), its script the test's,
+        // and a party whose plot manager holds the plot with the flag set.
+        let chest = daolib_sys::save::SavedItem {
+            template: "chest".into(),
+            position: [4.0, 0.0, 0.0],
+            stack: 1,
+            ..Default::default()
+        };
+        let hero = SavedCreature {
+            id: HERO,
+            event_script: SCRIPT.into(),
+            equipment: vec![chest],
+            ..Default::default()
+        };
+        let party = daolib_sys::save::SavedParty {
+            id: PARTY,
+            plots: vec![daolib_sys::save::SavedPlot {
+                guid: PLOT.into(),
+                words: [1 << FLAG, 0, 0, 0],
+            }],
+            ..Default::default()
+        };
+        let campaign = daolib_sys::save::SavedCampaign {
+            id: MODULE,
+            ..Default::default()
+        };
+        let save = Save::from_parts(campaign, hero, party, Vec::new(), Vec::new(), 0, 0);
+        let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
+        let world = world_from_save_running(&game, &install, &talks, &save, 0.0, &mut cache);
+        assert_eq!(
+            world.get(HERO).and_then(|h| h.locals.ints.get(SEEN)).copied(),
+            Some(1),
+            "the hero's EQUIP ran with the plot not yet read"
+        );
+        assert!(
+            world
+                .plots
+                .write_to_save()
+                .contains(&(PLOT.to_owned(), [1 << FLAG, 0, 0, 0])),
+            "the load reads the plot after"
+        );
     }
 }
