@@ -337,7 +337,7 @@ pub fn sends_enters_dialogue(line_has_cut: bool, speaker_is_creature: bool) -> b
 }
 
 /// The event's number.
-pub const EVENT_CREATURE_ENTERS_DIALOGUE: i32 = 86;
+pub const EVENT_CREATURE_ENTERS_DIALOGUE: i32 = crate::scripting::event_types::creature_enters_dialogue::KIND;
 
 /// A step of the dialogue mode's entry (`BeginConversation` 0x006913E0), in the order it is done.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -19,18 +19,18 @@ use crate::game::effects::{animation, death};
 use crate::game::party::{membership, player};
 use crate::math::Vec3;
 use crate::scripting::delivery::through_functions;
-use crate::scripting::events::EventData;
+use crate::scripting::event_types::ambient_continue;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS;
 use crate::world::state::object::ObjectType;
 
-/// The number of the ambient-continue event (`CScriptEvent` 0x402, EVENT_TYPE_AMBIENT_CONTINUE).
-pub const AMBIENT_CONTINUE: i32 = 1026;
+/// The number of the ambient-continue event (EVENT_TYPE_AMBIENT_CONTINUE).
+pub const AMBIENT_CONTINUE: i32 = ambient_continue::KIND;
 
 /// `Conversation::SendAmbientContinue` (0x007F26F0): the creature is told its ambient behaviour may go on, event 0x402 with
 /// itself as target, creator and object 0, at the end of a conversation or a staged scene (`ReleaseLookAt` 0x007F2800). The
-/// exe delivers it at once (`AIMaster::DeliverNow`, 0x007F2764, which processes it before it returns, 0x0064ADD0): the
+/// exe delivers it at once (`AIMaster::DeliverNow`, 0x007F27A4, which processes it before it returns, 0x0064ADD0): the
 /// creature's ambient handler runs inside the call, before the slot 0x15C call that follows (a creature without ENABLED is
 /// put back on pause, DAOLib AI.md).
 ///
@@ -47,11 +47,8 @@ pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
     if creature == OBJECT_INVALID {
         return;
     }
-    let mut e = EventData::new(AMBIENT_CONTINUE);
-    e.target = creature;
-    e.creator = creature;
-    e.data.set_objects(vec![creature]);
-    through_functions(game, |f| f.run_event_script(creature, e));
+    let event = ambient_continue::released(creature);
+    through_functions(game, |f| f.run_event_script(creature, event));
     frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
 }
 

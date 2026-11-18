@@ -274,11 +274,8 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
 /// `crate::game_modes::staging::sends_enters_dialogue`).
 pub fn enters_dialogue(world: &mut crate::world::World, scripts: &mut dyn crate::conversation::Scripts, object: u32) {
     let module = world.module();
-    let mut e = crate::scripting::events::EventData::new(crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
-    e.target = module;
-    e.creator = object;
-    e.data.set_objects(vec![object]);
-    scripts.deliver_now(world, module, e);
+    let event = crate::scripting::event_types::creature_enters_dialogue::participant(object, module);
+    scripts.deliver_now(world, module, event);
 }
 
 /// What releasing a creature does, inside the call that lets it go (`ReleaseParticipant` 0x007F0790 calls

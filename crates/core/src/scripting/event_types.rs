@@ -29,6 +29,7 @@ pub mod apply_effect;
 pub mod attack_impact;
 pub mod command_pending;
 pub mod craft_item;
+pub mod creature_enters_dialogue;
 pub mod death;
 pub mod enter;
 pub mod equip;
