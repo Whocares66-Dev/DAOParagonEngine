@@ -1,0 +1,19 @@
+//! properties (m2da_base 98): one row a creature property (strength 1, dexterity 2, magic 4, ...), the property's id
+//! its row's index (`LoadDefinitions` 0x007964F0).
+
+use super::table;
+use crate::world::game::Data;
+
+table! { properties = 98 {
+    /// The talk table's string of the property's name in lower case, which a requirement's line shows; 0 where absent,
+    /// the line falls back to the property's stat (`GuiFSCommand::GetItemRequirements` 0x00715440 at 0x007156BB).
+    name_lower_str_id: Int "NameLowerStrID" 0xAFEA8EFB, absent 0;
+    /// The property's stat name, a requirement's line where the property has no name; empty where absent (0x007156EE).
+    stat: Text "Stat" 0x1F872A59, absent "";
+} }
+
+/// Whether the table is there (`GdaStore::FindTable(0x62)`, 0x0071569E): `GetItemRequirements` 0x00715440 names no
+/// property without it.
+pub fn present(tables: &dyn Data) -> bool {
+    super::present(tables, ID)
+}

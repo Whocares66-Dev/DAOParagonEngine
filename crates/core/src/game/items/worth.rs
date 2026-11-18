@@ -21,15 +21,13 @@
 //! A load keeps the saved cost (`ItemData::value`) as the save gives it ([`super::saved::restore_item`]).
 
 use super::equipment::TYPE_AMMO;
-use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
 use crate::game::items::inventory;
+use crate::tables::{bitm_base, itemprps, materialrules, materialtypes};
 use crate::world::World;
 use crate::world::game::Data;
 
 /// The materialrules row a material that names none counts with (`local_18 = 1`, 0x00755443).
 const DEFAULT_MATERIAL_RULE: i32 = 1;
-/// The cost multiplier where materialrules gives none (`local_14 = 1.0`, 0x00755433).
-const DEFAULT_COST_MULTIPLIER: f32 = 1.0;
 /// The share of its counted cost an ammunition item keeps: the double at 0x00B1C4D8, read by the `FMUL`s at 0x00755609 and
 /// 0x00755628. Arrows are sold by the stack, so each one is worth a third of what its properties make it.
 const AMMUNITION_SHARE: f32 = 0.33;
@@ -38,28 +36,23 @@ const LEAST_AMMUNITION_COST: i32 = 1;
 
 /// An item's cost counted again from its base cost, material, properties and runes; nothing where there are no tables.
 pub(crate) fn recalculate_cost(world: &mut World, tables: &dyn Data, item: u32) {
-    let data = tables;
     let Some(i) = inventory::item(world, item) else {
         return;
     };
-    let rule = data
-        .m2da_int(MATERIAL_TYPES, "Material", i.material, "")
-        .unwrap_or(DEFAULT_MATERIAL_RULE);
-    let multiplier = data
-        .m2da_float(MATERIAL_RULES, "CostMultiplier", rule, "")
-        .unwrap_or(DEFAULT_COST_MULTIPLIER);
+    let rule = materialtypes::material(tables, i.material).unwrap_or(DEFAULT_MATERIAL_RULE);
+    let multiplier = materialrules::cost_multiplier(tables, rule);
     let properties: Option<Vec<PropertyCost>> = (i.props.properties.len() == i.props.powers.len()).then(|| {
         i.props
             .properties
             .iter()
             .zip(&i.props.powers)
             .map(|(&id, &power)| PropertyCost {
-                base_cost: data.m2da_int(ITEM_PROPERTIES, "BaseCost", id, "").unwrap_or(0),
+                base_cost: itemprps::base_cost(tables, id),
                 power,
             })
             .collect()
     });
-    let ammunition = data.m2da_int(BITM_BASE, "Type", i.base_item, "") == Some(TYPE_AMMO);
+    let ammunition = bitm_base::r#type(tables, i.base_item) == TYPE_AMMO;
     let runes = i
         .runes
         .iter()

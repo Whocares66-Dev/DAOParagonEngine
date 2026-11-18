@@ -48,17 +48,18 @@ mod tests;
 pub(crate) use inventory::NO_ITEM_LIMIT;
 
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::{bitm_base, itemstatdefines, itemstats, materialrules, materialtypes};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::MODIFIER;
 use crate::world::state::script_variables::Locals;
 
-/// `CItem::GetInventorySize` (0x00A66570): the item's base item row's InvSlotWidth (0xABC4B477) and InvSlotHeight (0xDC0F6A8A) in
-/// bitm_base (table 6), each -1 where the row or the column is missing (both start at -1, 0x00A66579).
-pub fn get_inventory_size(data: &dyn Data, base_item: i32) -> [i32; 2] {
-    /// 0x00A66579: the value a missing row or column leaves.
-    const MISSING: i32 = -1;
-    ["InvSlotWidth", "InvSlotHeight"].map(|column| data.m2da_int(BITM_BASE, column, base_item, "").unwrap_or(MISSING))
+/// `CItem::GetInventorySize` (0x00A66570): the base item's slot width and height in the inventory's grid.
+pub fn get_inventory_size(tables: &dyn Data, base_item: i32) -> [i32; 2] {
+    [
+        bitm_base::inv_slot_width(tables, base_item),
+        bitm_base::inv_slot_height(tables, base_item),
+    ]
 }
 
 /// script.ldf's `INVENTORY_SLOT_*` the engine treats apart.
@@ -73,20 +74,16 @@ pub const SLOT_INVALID: i32 = 255;
 /// The slots each weapon set has its own of (the rest are the creature's whatever the set).
 const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 
-/// The m2da tables items read: bitm_base, materialtypes, itemstatdefines, itemstats,
-/// materialrules, itemprps (DAOLib dev/gda_tables.csv).
-pub(crate) const BITM_BASE: i32 = 6;
-pub const MATERIAL_TYPES: i32 = 89;
-const ITEM_STAT_DEFINES: i32 = 109;
-const ITEM_STATS: i32 = 110;
-const MATERIAL_RULES: i32 = 159;
-pub(crate) const ITEM_PROPERTIES: i32 = 107;
-/// TS_Material: the materials of each material progression, by level (`ScaleEquippedItems`).
-const TS_MATERIAL: i32 = 199;
-/// apr_base, the appearances.
-const TABLE_APPEARANCE: i32 = 2;
-/// areadata, the areas by their AREA_ID.
-const TABLE_AREA_DATA: i32 = 225;
+/// The ids of the tables items read, by the names other areas and the tests know them: each is its declaration's
+/// ([`crate::tables`]).
+pub(crate) use crate::tables::bitm_base::ID as BITM_BASE;
+pub use crate::tables::materialtypes::ID as MATERIAL_TYPES;
+#[cfg(test)]
+pub(crate) use crate::tables::{
+    apr_base::ID as TABLE_APPEARANCE, areadata::ID as TABLE_AREA_DATA, itemprps::ID as ITEM_PROPERTIES,
+    itemstatdefines::ID as ITEM_STAT_DEFINES, itemstats::ID as ITEM_STATS, materialrules::ID as MATERIAL_RULES,
+    ts_material::ID as TS_MATERIAL,
+};
 
 /// `GUIInventory::HandleMessage_ClearNewlyAcquiredFlagMessage` (0x00731B70): the item's NewlyAcquired off (0x00731BC3), and,
 /// where it is in one of the party inventory's two lists, the same of every item of that list with the same
@@ -487,8 +484,10 @@ pub(crate) fn hands_of(world: &World, tables: &dyn Data, creature: u32) -> (Opti
     let of = |slot| {
         let item = in_slot(world, creature, slot, set)?;
         let base = world.get(item)?.item.as_ref()?.base_item;
-        let column = |c: &str| tables.m2da_int(BITM_BASE, c, base, "");
-        Some((column("Type").unwrap_or(0), column("EquippableSlots") == Some(1)))
+        Some((
+            bitm_base::r#type(tables, base),
+            bitm_base::equippable_slots(tables, base) == 1,
+        ))
     };
     (of(SLOT_MAIN), of(SLOT_OFFHAND))
 }
@@ -508,21 +507,30 @@ pub(crate) fn hand_types(world: &World, tables: &dyn Data, creature: u32) -> (i3
 /// `CCItem::GetStatColumnHash` 0x007530A0 names: the Label lowercased),
 /// times materialrules at the material's row (materialtypes' Material) and the same column; a
 /// multiplier of 0 or less, or none, counts as 1.
-pub(crate) fn stat_of(data: &dyn Data, base_item: i32, material_type: i32, stat: i32) -> f32 {
-    let Some(label) = data.m2da_string(ITEM_STAT_DEFINES, "Label", stat, "") else {
-        return 0.0;
-    };
-    let value = data.m2da_float(ITEM_STATS, &label, base_item, "").unwrap_or(0.0);
-    let material = data
-        .m2da_int(MATERIAL_TYPES, "Material", material_type, "")
-        .unwrap_or(0);
+pub(crate) fn stat_of(tables: &dyn Data, base_item: i32, material_type: i32, stat: i32) -> f32 {
+    let label = itemstatdefines::label(tables, stat);
+    let value = itemstats::stat(tables, &label, base_item);
+    let material = material_type_material(tables, material_type);
     // Any material but 0 asks materialrules (0x00753D33: `JZ` skips only 0).
     let factor = if material != 0 {
-        data.m2da_float(MATERIAL_RULES, &label, material, "")
+        materialrules::stat(tables, &label, material)
     } else {
-        None
+        NO_FACTOR
     };
-    value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)
+    value * if factor > 0.0 { factor } else { NO_FACTOR }
+}
+
+/// The factor a stat is counted with where its material's rule gives none, or one at or below 0
+/// (`ForScript_GetItemStat` 0x00753CE0; `CCCreatureStats::ApplyItemStats` 0x0071B3C0, `FCOMP` at 0x0071B573).
+const NO_FACTOR: f32 = 1.0;
+
+/// `CCItem::GetMaterialTypeMaterial` (0x00753C90): the materialrules row of an item's material, materialtypes'
+/// `Material`; 0 where the row or the cell is absent (the local is 0 before the read). Its callers' material rule:
+/// the requirements (`CCItem::GetRequirement` 0x00755270), the rune slots (`CCItem::GetRuneSlotCount` 0x00753D90),
+/// `ForScript_GetItemStat` 0x00753CE0 and `CCCreatureStats::ApplyItemStats` 0x0071B3C0, which read the cell holding 0
+/// too. `CCItem::RecalculateCost` 0x00755430 holds 1 (worth.rs).
+pub(crate) fn material_type_material(tables: &dyn Data, material_type: i32) -> i32 {
+    materialtypes::material(tables, material_type).unwrap_or(0)
 }
 
 /// The stats an item adds to its wearer's properties at the scale 1, as `CCCreatureStats::ApplyItemStats` (0x0071B3C0)
@@ -536,29 +544,19 @@ pub(crate) fn stat_of(data: &dyn Data, base_item: i32, material_type: i32, stat:
 /// The rows are the table's own, by index (its count, slot +0x14 at 0x0071B474). The exe ends the call where any of the
 /// four tables is missing (0x0071B449..0x0071B467), which the install never is; a `Data` that answers no row count (not
 /// the install's) is asked for rows 0 to 12 instead, the shipped itemstatdefines' ids.
-fn stats_of(data: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f32)> {
-    let ids: Vec<i32> = match data.m2da_rows(ITEM_STAT_DEFINES, "") {
-        Some(n) => (0..n)
-            .filter_map(|i| data.m2da_row_id(ITEM_STAT_DEFINES, i, ""))
-            .collect(),
-        None => (0..=12).collect(),
-    };
-    let material = data
-        .m2da_int(MATERIAL_TYPES, "Material", material_type, "")
-        .unwrap_or(0);
+fn stats_of(tables: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f32)> {
+    let ids = itemstatdefines::ids(tables).unwrap_or_else(|| (0..=12).collect());
+    let material = material_type_material(tables, material_type);
     ids.into_iter()
         .filter_map(|stat| {
-            let property = data.m2da_int(ITEM_STAT_DEFINES, "CreatureProp", stat, "").unwrap_or(0);
+            let property = itemstatdefines::creature_prop(tables, stat);
             if property == 0 {
                 return None;
             }
-            let label = data
-                .m2da_string(ITEM_STAT_DEFINES, "Label", stat, "")
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let value = data.m2da_float(ITEM_STATS, &label, base_item, "").unwrap_or(0.0);
-            let factor = data.m2da_float(MATERIAL_RULES, &label, material, "").unwrap_or(1.0);
-            let factor = if factor <= 0.0 { 1.0 } else { factor };
+            let label = itemstatdefines::label(tables, stat).to_ascii_lowercase();
+            let value = itemstats::stat(tables, &label, base_item);
+            let factor = materialrules::stat(tables, &label, material);
+            let factor = if factor <= 0.0 { NO_FACTOR } else { factor };
             Some((property, factor * value))
         })
         .collect()
@@ -619,8 +617,9 @@ pub fn unequip_sound_row(item_type: i32, variation: i32) -> i32 {
 
 fn sound_cells(world: &World, tables: &dyn Data, item: u32) -> (i32, i32) {
     (
-        crate::game::items::inventory::base_column(world, tables, item, "Type").unwrap_or(0),
-        crate::game::items::inventory::base_column(world, tables, item, "SoundVariation").unwrap_or(0),
+        crate::game::items::inventory::base_cell(world, tables, item, crate::tables::bitm_base::r#type).unwrap_or(0),
+        crate::game::items::inventory::base_cell(world, tables, item, crate::tables::bitm_base::sound_variation)
+            .unwrap_or(0),
     )
 }
 

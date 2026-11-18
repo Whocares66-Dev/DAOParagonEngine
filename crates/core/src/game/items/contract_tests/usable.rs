@@ -112,7 +112,8 @@ fn sets_can_use(creature: u32, value: i32) -> Vec<Op> {
 }
 
 /// The tables of the requirement tests, as plain cells: by column name and by hashed column, the rows of the tables
-/// that have a row list, and the talk table.
+/// that have a row list, and the talk table. A read by name that no named cell answers is answered by the cell given
+/// by the name's hash, as the install finds a column.
 #[derive(Default)]
 struct Sheets {
     ints: HashMap<(i32, &'static str, i32), i32>,
@@ -131,6 +132,7 @@ impl Data for Sheets {
             .iter()
             .find(|((t, c, r), _)| (*t, *c, *r) == (table, column, row))
             .map(|(_, v)| *v)
+            .or_else(|| self.m2da_int_hashed(table, crate::tables::column_hash(column) as i32, row))
     }
 
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
@@ -138,6 +140,7 @@ impl Data for Sheets {
             .iter()
             .find(|((t, c, r), _)| (*t, *c, *r) == (table, column, row))
             .map(|(_, v)| *v)
+            .or_else(|| self.m2da_float_hashed(table, crate::tables::column_hash(column) as i32, row))
     }
 
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
@@ -145,6 +148,7 @@ impl Data for Sheets {
             .iter()
             .find(|((t, c, r), _)| (*t, *c, *r) == (table, column, row))
             .map(|(_, v)| v.clone())
+            .or_else(|| self.m2da_string_hashed(table, crate::tables::column_hash(column) as i32, row))
     }
 
     fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
@@ -188,11 +192,17 @@ fn set_ignore_global(sheets: &mut Sheets, value: f32) {
 /// `equipmentlayout` gives every creature the slots 0xFF and the tag "dog" 0x100 alone; globals.gda's ignore-requirements
 /// cell holds [`IGNORES`]. Material 7 is of the rule 3, whose first mod adds 2 to either requirement.
 fn sheets() -> Sheets {
-    use crate::game::items::can_use::{
-        ITEM_PROPERTY_LABEL, ITEM_PROPERTY_NAME, ITEM_PROPERTY_TYPE, PROPERTIES, PROPERTY_LABEL, PROPERTY_NAME,
-        REQUIRES, RESTRICTION,
-    };
+    use crate::game::items::can_use::{REQUIRES, RESTRICTION};
     use crate::game::items::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
+    use crate::tables::properties::ID as PROPERTIES;
+    /// The hashes `GuiFSCommand::GetItemRequirements` (0x00715440) pushes, which some cells below are given by:
+    /// properties' NameLowerStrID (0x007156BB) and Stat (0x007156EE), itemprps' IPType (0x00715937), NameStrID
+    /// (0x00715995) and Label (0x007159EF).
+    const PROPERTY_NAME: u32 = 0xAFEA_8EFB;
+    const PROPERTY_LABEL: u32 = 0x1F87_2A59;
+    const ITEM_PROPERTY_TYPE: u32 = 0x4FE5_E973;
+    const ITEM_PROPERTY_NAME: u32 = 0xB133_F6F9;
+    const ITEM_PROPERTY_LABEL: u32 = 0xB49C_A166;
     let mut s = Sheets::default();
     set_ignore_global(&mut s, IGNORES as f32);
     s.ints.insert((BITM_BASE, "ReqProp1", DEMANDING_BASE), STRENGTH);

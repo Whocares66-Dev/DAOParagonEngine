@@ -35,12 +35,13 @@
 //! wearer, and `RemoveCreatedEffects` (0x00757B90) matches creator == the item with duration type 4, each rune after.
 //! An item in a backpack or in the other weapon set has no wearer, so a rune put in it changes no effects.
 
-use super::{BITM_BASE, MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD};
+use super::{NO_ALERT, NO_CAN_ADD};
 use crate::game::Game;
 use crate::game::items::inventory;
 use crate::game::items::item_props;
 use crate::game::items::worth;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::{bitm_base, materialrules};
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -54,10 +55,8 @@ pub(crate) fn rune_slot_count(world: &World, tables: &dyn Data, item: u32) -> us
     if o.locals.ints.get(RUNE_ENABLED).copied().unwrap_or(0) == 0 {
         return 0;
     }
-    let data = tables;
-    let base = data.m2da_int(BITM_BASE, "RuneCount", i.base_item, "").unwrap_or(0);
-    let material = data.m2da_int(MATERIAL_TYPES, "Material", i.material, "").unwrap_or(0);
-    let rules = data.m2da_int(MATERIAL_RULES, "RuneCount", material, "").unwrap_or(0);
+    let base = bitm_base::rune_count(tables, i.base_item);
+    let rules = materialrules::rune_count(tables, super::material_type_material(tables, i.material));
     usize::try_from((base + rules).clamp(0, 5)).unwrap_or(0)
 }
 

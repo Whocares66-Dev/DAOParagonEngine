@@ -334,9 +334,13 @@ impl Functions<'_> {
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
         let p = self.game.world.get(o)?;
         let (item, kind) = p.inventory.iter().find_map(|&item| {
-            let row =
-                crate::game::items::inventory::base_column(self.game.world, self.game.tables(), item, "Projectile")
-                    .unwrap_or(0);
+            let row = crate::game::items::inventory::base_cell(
+                self.game.world,
+                self.game.tables(),
+                item,
+                crate::tables::bitm_base::projectile,
+            )
+            .unwrap_or(0);
             (row != 0).then_some((item, row))
         })?;
         let crust = self

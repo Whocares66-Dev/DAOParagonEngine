@@ -27,6 +27,7 @@
 
 use crate::game::Game;
 use crate::scripting::events::EventData;
+use crate::tables::crafting_recipes;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -34,7 +35,7 @@ use crate::world::game::Data;
 mod contract_tests;
 
 /// crafting_recipes (m2da_base's id, the movie's `_2DA.TABLE_CRAFTING_RECIPES`).
-pub const TABLE_RECIPES: i32 = 144;
+pub use crate::tables::crafting_recipes::ID as TABLE_RECIPES;
 /// script.ldf's EVENT_TYPE_CRAFT_ITEM.
 pub const EVENT_CRAFT_ITEM: i32 = 102;
 /// bitm_base's row of a crafting recipe item.
@@ -83,22 +84,20 @@ pub struct RecipeRow {
 }
 
 /// Row `id` of crafting_recipes; none where the table has no such row.
-pub fn recipe_row(data: &dyn Data, id: i32) -> Option<RecipeRow> {
-    let int = |column: &str| data.m2da_int(TABLE_RECIPES, column, id, "");
-    let text = |column: &str| data.m2da_string(TABLE_RECIPES, column, id, "").unwrap_or_default();
-    let skill = int("Skill")?;
-    let ingredients = (1..=4)
-        .map(|n| (text(&format!("Ingredient{n}")), int(&format!("Count{n}")).unwrap_or(0)))
+pub fn recipe_row(tables: &dyn Data, id: i32) -> Option<RecipeRow> {
+    let skill = crafting_recipes::skill(tables, id)?;
+    let ingredients = crafting_recipes::ingredients(tables, id)
+        .into_iter()
         .filter(|(_, count)| *count > 0)
         .collect();
     Some(RecipeRow {
         id,
-        label: text("Label"),
-        strref: int("StrRef").unwrap_or(0),
-        kind: int("Type").unwrap_or(0),
+        label: crafting_recipes::label(tables, id),
+        strref: crafting_recipes::str_ref(tables, id),
+        kind: crafting_recipes::r#type(tables, id),
         skill,
         ingredients,
-        product: text("ItemCreated"),
+        product: crafting_recipes::item_created(tables, id),
     })
 }
 

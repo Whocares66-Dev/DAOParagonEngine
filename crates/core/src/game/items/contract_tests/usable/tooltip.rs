@@ -74,7 +74,7 @@ fn each_requirement_is_a_line_with_its_value_and_its_property() {
 #[test]
 fn without_the_properties_table_a_line_ends_at_its_value() {
     let mut d = sheets();
-    d.rows.remove(&crate::game::items::can_use::PROPERTIES);
+    d.rows.remove(&crate::tables::properties::ID);
     assert_eq!(
         answer(&d, &item(DEMANDING_BASE, &[], 0), None),
         "1;Requires: 12;1;Requires: 10;"

@@ -32,7 +32,7 @@
 //! Not done: how a loaded save restores worn items' effects (a save keeps
 //! the effects and their creators; the engine's is not read).
 
-use super::{ITEM_PROPERTIES, SLOT_CHEST};
+use super::SLOT_CHEST;
 use crate::game::Game;
 use crate::game::effects::life;
 use crate::game::effects::property_vfx;
@@ -40,6 +40,7 @@ use crate::game::effects::record;
 use crate::game::effects::{DURATION_EQUIPPED, EffectData};
 use crate::game::items::inventory;
 use crate::scripting::events::EventData;
+use crate::tables::itemprps;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
@@ -49,10 +50,6 @@ pub(crate) const IP_PASSIVE: i32 = 1;
 pub(crate) const IP_ON_HIT: i32 = 2;
 /// script.ldf's `EVENT_TYPE_ITEM_ONHIT`.
 pub(crate) const EVENT_ITEM_ONHIT: i32 = 65;
-
-fn property_float(tables: &dyn Data, id: i32, column: &str) -> f32 {
-    tables.m2da_float(ITEM_PROPERTIES, column, id, "").unwrap_or(0.0)
-}
 
 /// `GetItemPropertyPower`: the sum of the powers of the entries with the id.
 /// `GetItemPropertyPower` (0x007556D0): the sum of the powers of the entries with the id, and with `sub_items` the
@@ -97,17 +94,12 @@ pub(crate) fn item_property_ids(world: &World, item: u32, sub_items: bool) -> Ve
 /// a negative one too, builds it, 0x007592C7) or one that is not IPType 1. Its creator is the outer item (the one worn), its duration type 4; `ScalingVector` ("Float0" or "Float1") names the
 /// float the power multiplies, any other leaves them as the table has them.
 fn property_effect(world: &mut World, tables: &dyn Data, creator: u32, id: i32, power: i32) -> Option<EffectData> {
-    let kind = crate::game::items::item_props::property_int(tables, id, "Effect");
-    if crate::game::items::item_props::property_int(tables, id, "IPType") != IP_PASSIVE || kind == 0 {
+    let kind = itemprps::effect(tables, id);
+    if itemprps::ip_type(tables, id) != IP_PASSIVE || kind == 0 {
         return None;
     }
-    let scaling = tables
-        .m2da_string(ITEM_PROPERTIES, "ScalingVector", id, "")
-        .unwrap_or_default();
-    let mut floats = [
-        property_float(tables, id, "Float0"),
-        property_float(tables, id, "Float1"),
-    ];
+    let scaling = itemprps::scaling_vector(tables, id);
+    let mut floats = [itemprps::float0(tables, id), itemprps::float1(tables, id)];
     match scaling.to_ascii_lowercase().as_str() {
         "float0" => floats[0] *= power as f32,
         "float1" => floats[1] *= power as f32,
@@ -115,10 +107,8 @@ fn property_effect(world: &mut World, tables: &dyn Data, creator: u32, id: i32, 
     }
     let mut e = record::new_effect(world, Some(tables), kind, creator);
     e.duration_type = DURATION_EQUIPPED;
-    e.script.set_ints(vec![
-        crate::game::items::item_props::property_int(tables, id, "Int0"),
-        crate::game::items::item_props::property_int(tables, id, "Int1"),
-    ]);
+    e.script
+        .set_ints(vec![itemprps::int0(tables, id), itemprps::int1(tables, id)]);
     e.script.set_floats(floats.to_vec());
     Some(e)
 }
@@ -134,7 +124,7 @@ fn apply_item_property(game: &mut Game<'_>, wearer: u32, item: u32, outer: u32, 
     else {
         return;
     };
-    match crate::game::items::item_props::property_int(game.tables(), id, "IPType") {
+    match itemprps::ip_type(game.tables(), id) {
         IP_PASSIVE => {
             // The effect's id, or -1 where the row makes none (0x007594BC, 0x007594C7, reached from the Effect == 0 jump at 0x007592C7
             // too), goes to SetPropertyEffectId: a stale id from an earlier application is overwritten.
@@ -287,7 +277,7 @@ pub(crate) fn remove_item_property(game: &mut Game<'_>, item: u32, id: i32) -> b
 /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).
 pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, target: u32, item: u32) {
     for (id, power) in crate::game::items::item_props::item_properties(world, item) {
-        if crate::game::items::item_props::property_int(tables, id, "IPType") != IP_ON_HIT {
+        if itemprps::ip_type(tables, id) != IP_ON_HIT {
             continue;
         }
         let mut e = EventData::new(EVENT_ITEM_ONHIT);
@@ -304,11 +294,6 @@ pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, ta
     for rune in crate::game::items::item_props::runes_of(world, item) {
         item_on_hit(world, tables, creator, target, rune);
     }
-}
-
-/// A property row's column; 0 where there is no table or row.
-pub(crate) fn property_int(tables: &dyn Data, id: i32, column: &str) -> i32 {
-    tables.m2da_int(ITEM_PROPERTIES, column, id, "").unwrap_or(0)
 }
 
 /// An item's properties as (id, power), the lists taken as parallel as far as both go.

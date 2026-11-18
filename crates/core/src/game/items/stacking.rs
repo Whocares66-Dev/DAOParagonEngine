@@ -18,9 +18,10 @@
 //! Whether two items are alike is [`ItemRecords::can_merge_with`] (`CCItem::CanMergeWith` 0x00755A70); whether one may go
 //! onto the other is [`ItemRecords::can_stack`] (`CCItem::CanStack` 0x00755CB0).
 
-use super::{BITM_BASE, ItemData, ItemProps, NO_MERGE};
+use super::{ItemData, ItemProps, NO_MERGE};
 use crate::game::Game;
 use crate::game::items::inventory;
+use crate::tables::bitm_base;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -38,9 +39,8 @@ impl ItemRecords<'_> {
 
     /// bitm_base's StackSize of an item's base item; 0 where it has none.
     pub(crate) fn max_stack(&self, item: u32) -> i32 {
-        let base = self.item(item).map(|i| i.base_item);
-        base.and_then(|base| self.data.m2da_int(BITM_BASE, "StackSize", base, ""))
-            .unwrap_or(0)
+        self.item(item)
+            .map_or(0, |i| bitm_base::stack_size(self.data, i.base_item))
     }
 
     /// Whether an item stacks (`IsStackable` 0x00753C60): not the engine's made ammunition, and its StackSize above 1.

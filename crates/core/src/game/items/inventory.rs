@@ -19,7 +19,7 @@ use super::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
 use super::loot::COPPER;
 use super::stacking::{ItemRecords, Removal};
 use super::{
-    ADD_ITEM_TO, BITM_BASE, ItemData, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_NEW_MARK, NO_WRAPPER_CHECK, OPTION_BACKPACK,
+    ADD_ITEM_TO, ItemData, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_NEW_MARK, NO_WRAPPER_CHECK, OPTION_BACKPACK,
     OPTION_EQUIPPED, TemplateItem,
 };
 use crate::animation::character;
@@ -42,10 +42,13 @@ use crate::world::destroy;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
-/// A bitm_base int of an item's base item.
-pub(crate) fn base_column(world: &World, tables: &dyn Data, item: u32, column: &str) -> Option<i32> {
-    let base = crate::game::items::inventory::item(world, item)?.base_item;
-    tables.m2da_int(BITM_BASE, column, base, "")
+/// A bitm_base column of an item's base item (+0x464), by the column's getter ([`crate::tables::bitm_base`]); none
+/// where there is no such item.
+pub(crate) fn base_cell<T>(world: &World, tables: &dyn Data, item: u32, column: fn(&dyn Data, i32) -> T) -> Option<T> {
+    Some(column(
+        tables,
+        crate::game::items::inventory::item(world, item)?.base_item,
+    ))
 }
 
 /// An item's count where items are counted: its stack for one that stacks, else 1.
@@ -66,12 +69,6 @@ pub(crate) fn possessor(world: &World, o: u32) -> bool {
             ObjectType::Creature | ObjectType::Placeable | ObjectType::Store | ObjectType::Party
         )
     })
-}
-
-/// A bitm_base float of an item's base item.
-pub(super) fn base_float(world: &World, tables: &dyn Data, item: u32, column: &str) -> Option<f32> {
-    let base = crate::game::items::inventory::item(world, item)?.base_item;
-    tables.m2da_float(BITM_BASE, column, base, "")
 }
 
 /// Makes an item from its template, held by no one; none where there is no such template. The template's fields are

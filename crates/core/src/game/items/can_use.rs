@@ -8,7 +8,6 @@
 //! load, 0x006AC064), and that the item's stack is not used in full by others: fewer creatures holding a place for it (+0x6EC) than its
 //! stack, or this one among them. The places are made at an item ability's pending step and let go at its end (below).
 
-use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
 use crate::game::Game;
 use crate::game::combat::{TOTAL, read_unsigned};
 use crate::game::items::inventory;
@@ -16,6 +15,7 @@ use crate::game::party::membership;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::{bitm_base, equipmentlayout, itemprps, materialrules, properties};
 use crate::world::World;
 use crate::world::creature::life;
 use crate::world::game::Data;
@@ -38,8 +38,6 @@ pub fn ignores_requirements(tables: &dyn Data, properties: &[i32]) -> bool {
     let property = crate::global_float(Some(tables), IGNORE_REQUIREMENTS_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
     properties.contains(&property)
 }
-/// `equipmentlayout`, GDA table 161 (`CCCreature::LoadEquipmentLayout` 0x006A3EB0).
-const EQUIPMENT_LAYOUT: i32 = 161;
 /// `INVALID_ITEM_ABILITY`, an item's ability when it has none (the immediate 0x30D40 of `CCItem::InitDefaults` 0x00752ECC
 /// and of `CCItem::ReadFields` 0x007575EF).
 pub const NO_ITEM_ABILITY: i32 = 200_000;
@@ -48,13 +46,18 @@ const COMBAT_MAGIC: i32 = 17_023;
 
 /// `CCItem::GetRequirementCount` (0x007531C0): none without a first `ReqProp`, two with a second.
 pub fn requirement_count(d: &dyn Data, base_item: i32) -> usize {
-    let property = |c: &str| d.m2da_int(BITM_BASE, c, base_item, "").unwrap_or(0);
-    match (property("ReqProp1"), property("ReqProp2")) {
+    match (bitm_base::req_prop1(d, base_item), bitm_base::req_prop2(d, base_item)) {
         (0, _) => 0,
         (_, 0) => 1,
         _ => 2,
     }
 }
+
+/// The two requirements' columns of bitm_base, each its property and its value.
+const REQUIREMENTS: [(fn(&dyn Data, i32) -> i32, fn(&dyn Data, i32) -> f32); 2] = [
+    (bitm_base::req_prop1, bitm_base::req_prop1_val),
+    (bitm_base::req_prop2, bitm_base::req_prop2_val),
+];
 
 /// `CCItem::GetRequirement` (0x00755270): the base item's `ReqProp<n>` and its value, raised by the material's `materialrules`
 /// `ReqProp1Mod`, for the second requirement too (0x00755333); and strength read as magic (property 4) where the creature has
@@ -67,12 +70,11 @@ pub fn item_requirement(
     index: usize,
     creature: Option<(&dyn Fn(i32) -> bool, &dyn Fn(i32) -> f32)>,
 ) -> (i32, f32) {
-    let (property, value) = [("ReqProp1", "ReqProp1Val"), ("ReqProp2", "ReqProp2Val")][index];
-    let mut property = d.m2da_int(BITM_BASE, property, base_item, "").unwrap_or(0);
-    let mut value = d.m2da_float(BITM_BASE, value, base_item, "").unwrap_or(0.0);
-    let rule = d.m2da_int(MATERIAL_TYPES, "Material", material, "").unwrap_or(0);
+    let (property, value) = REQUIREMENTS[index];
+    let (mut property, mut value) = (property(d, base_item), value(d, base_item));
+    let rule = super::material_type_material(d, material);
     if rule != 0 {
-        value += d.m2da_float(MATERIAL_RULES, "ReqProp1Mod", rule, "").unwrap_or(0.0);
+        value += materialrules::req_prop1_mod(d, rule);
     }
     if let Some((has, total)) = creature
         && property == 1
@@ -120,18 +122,15 @@ impl Default for EquipmentLayout {
 /// constructor made it.
 pub fn equipment_layout(d: &dyn Data, tag: &str) -> EquipmentLayout {
     let mut layout = EquipmentLayout::default();
-    for index in 0..d.m2da_rows(EQUIPMENT_LAYOUT, "").unwrap_or(0) {
-        let Some(row) = d.m2da_row_id(EQUIPMENT_LAYOUT, index, "") else {
-            continue;
-        };
-        if index == 0 || d.m2da_string(EQUIPMENT_LAYOUT, "Tag", row, "").unwrap_or_default() == tag {
-            if let Some(v) = d.m2da_int(EQUIPMENT_LAYOUT, "Layout", row, "") {
+    for (index, row) in equipmentlayout::ids(d).unwrap_or_default().into_iter().enumerate() {
+        if index == 0 || equipmentlayout::tag(d, row) == tag {
+            if let Some(v) = equipmentlayout::layout(d, row) {
                 layout.layout = v as u32;
             }
-            if let Some(v) = d.m2da_int(EQUIPMENT_LAYOUT, "EnableWeaponSets", row, "") {
+            if let Some(v) = equipmentlayout::enable_weapon_sets(d, row) {
                 layout.can_switch_weapon_sets = v != 0;
             }
-            if let Some(v) = d.m2da_int(EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", row, "") {
+            if let Some(v) = equipmentlayout::available_equipment_slots(d, row) {
                 layout.available_slots = v;
             }
         }
@@ -171,10 +170,7 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
     if let Some(o) = game.world.get_mut(creature) {
         o.state.insert(CAN_USE_ITEM, 0);
     }
-    let script = game
-        .tables()
-        .m2da_string(ITEM_PROPERTIES, "ConditionScript", property, "")
-        .unwrap_or_default();
+    let script = itemprps::condition_script(game.tables(), property);
     let mut e = EventData::new(EVENT_RESTRICTION);
     e.creator = creature;
     e.data.set_objects(vec![item, creature]);
@@ -258,15 +254,14 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
         }
     }
     for property in properties {
-        if d.m2da_int(ITEM_PROPERTIES, "IPType", property, "") == Some(RESTRICTION)
-            && item_restriction_answer(game, creature, item, property) == 0
+        if itemprps::ip_type(d, property) == RESTRICTION && item_restriction_answer(game, creature, item, property) == 0
         {
             return false;
         }
     }
     // The tail: a slot the creature can equip it in, then a stack not used in full by others (0x006AEB7C).
     let tag = game.world.get(creature).map_or("", |o| o.tag.as_str());
-    let item_slots = inventory::base_column(game.world, game.tables(), item, "EquippableSlots").unwrap_or(0);
+    let item_slots = inventory::base_cell(game.world, game.tables(), item, bitm_base::equippable_slots).unwrap_or(0);
     slot_fits(item_slots, available_slots(d, tag))
         && inventory::item(game.world, item).is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
 }
@@ -286,20 +281,8 @@ pub fn creature_can_use_item(game: &mut Game<'_>, args: &str) -> Option<bool> {
     (is(creature, ObjectType::Creature) && is(item, ObjectType::Item)).then(|| can_use_item(game, creature, item))
 }
 
-/// `properties` (GDA table 0x62, the immediate at 0x0071569C), whose rows name a requirement's property.
-pub const PROPERTIES: i32 = 98;
 /// "Requires", the head of a requirement's line (the string id at 0x00715543).
 pub const REQUIRES: i32 = 0x5213A;
-/// `properties.NameStrID`'s hash (0x007156BB).
-pub const PROPERTY_NAME: u32 = 0xAFEA_8EFB;
-/// `properties.Label`'s hash, for a property with no name (0x007156EE).
-pub const PROPERTY_LABEL: u32 = 0x1F87_2A59;
-/// `itemprps.IPType`'s hash (0x00715937).
-pub const ITEM_PROPERTY_TYPE: u32 = 0x4FE5_E973;
-/// `itemprps`' name column's hash, a restriction's text (0x00715995).
-pub const ITEM_PROPERTY_NAME: u32 = 0xB133_F6F9;
-/// `itemprps`' label column's hash, for a restriction with no name (0x007159EF).
-pub const ITEM_PROPERTY_LABEL: u32 = 0xB49C_A166;
 /// The line `GetItemRequirements` ends with for a creature that has no slot the item goes in (the wide string at
 /// 0x00B16B08, appended at 0x00715BD6).
 pub const CANNOT_EQUIP_ON_CREATURE: &str = "0;CANNOT_EQUIP_ON_CREATURE;";
@@ -327,7 +310,7 @@ pub fn get_item_requirements_ids(args: &str) -> (u32, u32) {
 ///
 /// Unless the item ignores requirements (0x00755E50), each of its base item's requirements with a property (0x0071562E),
 /// as [`item_requirement`] gives it for the creature: "Requires" (0x5213A), ": ", the value truncated (0x00715652), then
-/// where there is a `properties` table (0x007156A7) " " and the property's name, or " ?(" its label ")" with none; its ok
+/// where there is a `properties` table (0x007156A7) " " and the property's name, or " ?(" its `Stat` ")" with none; its ok
 /// 1 with no creature, else [`meets_item_requirement`]. Then each property of `IPType` [`RESTRICTION`] (0x00715949): its
 /// name, or "?(" its label ")"; its ok 1 with no creature (0x00715AB5), else the script's. Last, for a creature, an item
 /// with equippable slots none of which it has ([`slot_fits`], 0x00715BB7..0x00715BE2) adds [`CANNOT_EQUIP_ON_CREATURE`].
@@ -348,7 +331,7 @@ pub fn get_item_requirements(
     };
     let mut out = String::new();
     if !ignores_requirements(d, &item.properties) {
-        let names = d.m2da_rows(PROPERTIES, "").is_some(); // GdaStore::FindTable(0x62), 0x0071569E
+        let names = properties::present(d);
         let requires = d.string(REQUIRES).unwrap_or_default();
         for index in 0..requirement_count(d, item.base_item) {
             let (property, value) = match &creature {
@@ -366,37 +349,21 @@ pub fn get_item_requirements(
                 .is_none_or(|c| meets_item_requirement(total(property), value, c.in_pool));
             let mut text = format!("{requires}: {}", value as i32);
             if names {
-                match d
-                    .m2da_int_hashed(PROPERTIES, PROPERTY_NAME as i32, property)
-                    .unwrap_or(0)
-                {
-                    0 => {
-                        let label = d
-                            .m2da_string_hashed(PROPERTIES, PROPERTY_LABEL as i32, property)
-                            .unwrap_or_default();
-                        text += &format!(" ?({label})");
-                    }
+                match properties::name_lower_str_id(d, property) {
+                    0 => text += &format!(" ?({})", properties::stat(d, property)),
                     name => text += &format!(" {}", d.string(name).unwrap_or_default()),
                 }
             }
             out += &format!("{};{text};", u8::from(ok));
         }
     }
-    if d.m2da_rows(ITEM_PROPERTIES, "").is_some() {
+    if itemprps::present(d) {
         for &property in &item.properties {
-            if d.m2da_int_hashed(ITEM_PROPERTIES, ITEM_PROPERTY_TYPE as i32, property) != Some(RESTRICTION) {
+            if itemprps::ip_type(d, property) != RESTRICTION {
                 continue;
             }
-            let text = match d
-                .m2da_int_hashed(ITEM_PROPERTIES, ITEM_PROPERTY_NAME as i32, property)
-                .unwrap_or(0)
-            {
-                0 => {
-                    let label = d
-                        .m2da_string_hashed(ITEM_PROPERTIES, ITEM_PROPERTY_LABEL as i32, property)
-                        .unwrap_or_default();
-                    format!("?({label})")
-                }
+            let text = match itemprps::name_str_id(d, property) {
+                0 => format!("?({})", itemprps::label(d, property)),
                 name => d.string(name).unwrap_or_default(),
             };
             let ok = creature.as_ref().is_none_or(|c| (c.condition)(property));
