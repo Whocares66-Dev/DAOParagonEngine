@@ -154,7 +154,7 @@ pub(super) fn refused(game: &mut Game<'_>, holder: u32, e: &EffectData) -> bool 
     let Some(why) = refusal(game.world, data, holder, e) else {
         return false;
     };
-    game.print(format!(
+    game.note(format!(
         "effect {} of ability {} on {holder} refused: {}",
         e.kind,
         e.ability,

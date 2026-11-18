@@ -150,7 +150,7 @@ pub fn finish_death(game: &mut Game<'_>, creature: u32) {
     event.creator = killer;
     event.target = creature;
     if let Err(error) = crate::scripting::delivery::run_on_object(game, creature, event) {
-        game.print(format!("death of {creature}: {error}"));
+        game.note(format!("death of {creature}: {error}"));
     }
     if game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::game::party::selection::on_death(game.world, creature);

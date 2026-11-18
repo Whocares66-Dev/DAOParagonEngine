@@ -558,7 +558,7 @@ pub(crate) fn drop_ended_effect(world: &mut World, holder: u32, id: i32) {
 /// one another the event is not run and the effect does not hold.
 pub(super) fn raise_effect_event(game: &mut Game<'_>, kind: i32, object: u32, effect: &EffectData) -> bool {
     if game.world.effect_events.depth >= DEPTH {
-        game.print(format!(
+        game.note(format!(
             "effect {} ({}) on {object}: event {kind} raised {DEPTH} deep, not run",
             effect.id, effect.kind
         ));
@@ -574,7 +574,7 @@ pub(super) fn raise_effect_event(game: &mut Game<'_>, kind: i32, object: u32, ef
     game.world.effect_events.depth -= 1;
     let valid = std::mem::replace(&mut game.world.effect_events.valid, previous).unwrap_or(true);
     if let Err(error) = result {
-        game.print(format!(
+        game.note(format!(
             "effect {} ({}) on {object}: event {kind}: {error}",
             effect.id, effect.kind
         ));
