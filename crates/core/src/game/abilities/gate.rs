@@ -94,7 +94,8 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
         return Err(no(FAILED, None, "the caster is gone".into()));
     }
     let tables = game.tables();
-    let ability_type = abi_base::ability_type(tables, ability);
+    // `ScriptBackend::GetAbilityType` 0x00719990, called by CanUseAbility: 0 where absent (0x007199BC).
+    let ability_type = abi_base::ability_type(tables, ability).unwrap_or(0);
     if ability_type == ITEM_TYPE {
         if !item_abilities::has_ability_source(game.world, caster, ability, tag, None) {
             return Err(no(

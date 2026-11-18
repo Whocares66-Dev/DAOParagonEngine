@@ -10,6 +10,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{ADD_ABILITY, HAS_ABILITY};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::tables::abi_base;
 use crate::world::creature::setters::set_class_rank;
 use crate::world::state::object::ObjectType;
 
@@ -118,7 +119,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let third = if args > 2 { m.pop_int()? } else { 0 };
         let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
-        let kind = self.game.tables().m2da_int(1, "AbilityType", ability, "");
+        let kind = abi_base::ability_type(self.game.tables(), ability);
         let known = ability > 0 && creature && kind.is_some();
         let item_ability = kind == Some(4);
         match command {

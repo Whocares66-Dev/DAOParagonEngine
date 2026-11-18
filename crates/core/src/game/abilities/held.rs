@@ -66,9 +66,9 @@ impl AbilityType {
     }
 
     /// The type abi_base gives an ability (`ScriptBackend::GetAbilityType(ability, 0)` 0x00719990: the `AbilityType`
-    /// column, [`abi_base::ability_type`]); none for a type that is none of the four.
+    /// column, [`abi_base::ability_type`], 0 where absent at 0x007199BC); none for a type that is none of the four.
     pub fn of_ability(tables: &dyn Data, ability: i32) -> Option<Self> {
-        Self::of_number(abi_base::ability_type(tables, ability))
+        Self::of_number(abi_base::ability_type(tables, ability).unwrap_or(0))
     }
 }
 

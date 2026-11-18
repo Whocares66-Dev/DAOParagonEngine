@@ -3,10 +3,12 @@
 use super::table;
 
 table! { abi_base = 1 {
-    /// The ability's type (1 talent, 2 spell, 3 skill, 4 item ability). Where absent it shall answer 0, no type:
-    /// `ScriptBackend::GetAbilityType` 0x00719990 returns 0 where the row or the cell is missing
-    /// (0x00719990..0x007199BE), and `CCCreatureStats::AddAbility` 0x0071EAC0 gives no ability of type 0 (0x0071EB07).
-    ability_type: Int "AbilityType" 0xE1A8F4EA, absent 0;
+    /// The ability's type (1 talent, 2 spell, 3 skill, 4 item ability). Its exe readers differ where it is absent:
+    /// `ScriptBackend::GetAbilityType` 0x00719990 returns 0, no type, where the row or the cell is missing (0x007199BC),
+    /// and `CCCreatureStats::AddAbility` 0x0071EAC0 gives no ability of type 0 (0x0071EB07); the script commands'
+    /// `HasAddOrRemoveAbility` 0x00669AB0 does nothing for a row without it, the read's answer tested (0x00669B57). So it
+    /// answers none, and each reader's port says what it does then.
+    ability_type: Int "AbilityType" 0xE1A8F4EA, absent by reader;
     /// The mana or stamina a use costs before fatigue; 0.0 where absent: `CCCreatureStats::CanUseAbility` 0x0071CE90
     /// stores 0.0 in its out before the read.
     cost: Float "Cost" 0xF03D763E, absent 0.0;
