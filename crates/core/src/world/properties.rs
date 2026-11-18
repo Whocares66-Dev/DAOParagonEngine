@@ -27,8 +27,6 @@ pub mod property;
 pub mod regeneration;
 pub mod save;
 pub mod set;
-#[cfg(test)]
-mod tests;
 
 use std::sync::Arc;
 

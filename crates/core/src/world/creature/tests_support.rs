@@ -83,11 +83,6 @@ pub(crate) fn ability_command(w: &mut World, command: u16, args: &[Value]) -> Re
     Ok(machine.stack().to_vec())
 }
 
-/// HasAbility (252) of `ability` on `o`, the one int it pushes.
-pub(crate) fn has(w: &mut World, o: u32, ability: i32) -> Vec<Value> {
-    ability_command(w, crate::scripting::commands::names::HAS_ABILITY, &[O(o), I(ability)]).unwrap()
-}
-
 /// A creature outside the party, in the hero's area.
 pub(crate) fn stranger(w: &mut World) -> u32 {
     w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO)
