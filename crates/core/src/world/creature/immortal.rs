@@ -9,7 +9,7 @@ use crate::world::state::object::ObjectType;
 /// 0. No object, an area, the module or the party: 0.
 pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
     let Some(x) = world.object(o) else { return 0 };
-    let stored = x.state.get("immortal").copied().unwrap_or(0);
+    let stored = x.protection.immortal;
     if x.kind != ObjectType::Creature {
         return stored;
     }
@@ -24,7 +24,7 @@ pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
 /// calls it with 0 on an immortal creature before it is prepared (effects.rs).
 pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     let Some(x) = world.object_mut(o) else { return };
-    x.state.insert("immortal", v);
+    x.protection.immortal = v;
     if x.kind == ObjectType::Creature {
         let minimum = if v != 0 { 1.0 } else { 0.0 };
         x.properties.set_minimum_current(crate::game::combat::HEALTH, minimum);
@@ -37,6 +37,6 @@ pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
 /// took it to 0, dead with no death effect), where after `Engine_SetImmortal(1)` the same write stopped at 1.
 pub fn restore_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     if let Some(x) = world.object_mut(o) {
-        x.state.insert("immortal", v);
+        x.protection.immortal = v;
     }
 }

@@ -1681,7 +1681,7 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
             Vec3::new(0.0, 2.0, 0.0)
         )
     );
-    assert_eq!(b.state.get("plot"), Some(&1));
+    assert!(b.protection.plot);
     assert_eq!(b.state.get("interactive"), Some(&1));
     assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&1));
     assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));

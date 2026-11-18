@@ -247,7 +247,7 @@ pub fn placeable_action(world: &World, data: Option<&dyn Data>, o: u32, index: u
 /// The action that reaches a script for a click: a Destroy (4) on a plot object is none (0x0074C744).
 pub fn action_unless_plot(o: Option<&Object>, action: i32) -> i32 {
     const DESTROY: i32 = 4;
-    let plot = o.is_some_and(|o| o.state.get("plot").copied().unwrap_or(0) != 0);
+    let plot = o.is_some_and(|o| o.protection.plot);
     if action == DESTROY && plot { 0 } else { action }
 }
 

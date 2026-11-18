@@ -453,7 +453,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.set_loaded_active(p.active);
         o.position = paragon_core::math::Vec3::from_array(p.position);
         o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
-        o.state.insert("plot", p.plot.into());
+        o.protection.plot = p.plot;
         o.state.insert("plot_giver", p.plot_giver.into());
         o.allegiance.team = p.team;
         o.state.insert("interactive", p.useable.into());

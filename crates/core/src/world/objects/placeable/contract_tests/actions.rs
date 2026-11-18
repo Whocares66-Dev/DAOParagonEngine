@@ -54,7 +54,7 @@ fn a_placeables_action_is_its_states_row_and_no_destroy_while_plot() {
         let (mut w, p) = made_of(case.appearance);
         words(&mut w, p).load(case.state);
         if case.plot {
-            object(&mut w, p).state.insert("plot", 1);
+            object(&mut w, p).protection.plot = true;
         }
         let data: Option<&dyn Data> = if case.rules { Some(&actions) } else { None };
         assert_eq!(
@@ -98,7 +98,7 @@ fn a_use_must_name_an_action_the_state_offers() {
     for case in cases {
         let (mut w, p, user) = stage(DOOR, case.state);
         if case.plot {
-            object(&mut w, p).state.insert("plot", 1);
+            object(&mut w, p).protection.plot = true;
         }
         let answer = use_object(&mut w, Some(&DOORS), p, user, case.action);
         assert_eq!(answer == 1, case.taken, "{}: the answer {answer}", case.name);
@@ -424,7 +424,7 @@ fn the_labels_are_the_actions_texts_or_a_question_mark_and_the_label() {
         let (mut w, p) = made_of(case.offers[0] * 10 + case.offers[1]);
         object(&mut w, p).strings.insert("action_label", "old".into());
         if case.plot {
-            object(&mut w, p).state.insert("plot", 1);
+            object(&mut w, p).protection.plot = true;
         }
         functions(&mut w, &Interactions, None).refresh_action_labels(p, case.enabled);
         let [first, second] = case.labels;
@@ -457,11 +457,11 @@ fn a_loaded_placeables_labels_follow_its_own_fields() {
     };
     // A refresh before the save's state labels the template's Destroy, and nothing changes it until the refresh runs again.
     assert_eq!(refresh(&mut w, plot), "s44");
-    object(&mut w, plot).state.insert("plot", 1);
+    object(&mut w, plot).protection.plot = true;
     assert_eq!(labels(&w, plot).0.as_deref(), Some("s44"));
     assert_eq!(refresh(&mut w, plot), "", "the save's plot, then FinishLoad");
     // An instance's fields: plot on one, the template's on the other.
-    object(&mut w, plot).state.remove("plot");
+    object(&mut w, plot).protection.plot = false;
     let instance = |plot| crate::world::area::InstanceReactions {
         plot,
         ..Default::default()

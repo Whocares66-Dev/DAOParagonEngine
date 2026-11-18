@@ -776,11 +776,11 @@ mod tests {
             (false, false, "plc_x")
         );
         let immortal = captured_placeable(|o| {
-            o.state.insert("immortal", 1);
+            o.protection.immortal = 1;
         });
         assert_eq!((immortal.immortal, immortal.plot), (true, false));
         let plot = captured_placeable(|o| {
-            o.state.insert("plot", 1);
+            o.protection.plot = true;
         });
         assert_eq!((plot.immortal, plot.plot), (false, true));
     }

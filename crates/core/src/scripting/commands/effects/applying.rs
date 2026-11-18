@@ -1028,7 +1028,7 @@ mod tests {
             let c = creature(&mut w, area, 0, at);
             let p = w.add(ObjectType::Placeable, "p", "p", area, at);
             set_immortal(&mut w, c, 1);
-            w.get_mut(p).unwrap().state.insert("immortal", 5);
+            w.get_mut(p).unwrap().protection.immortal = 5;
             for target in [c, p] {
                 let effect = handle(&mut w, TYPE_DEATH);
                 call(
@@ -1057,7 +1057,7 @@ mod tests {
             let at = Vec3::new(1.0, 0.0, 0.0);
             let immortal = w.add(ObjectType::Placeable, "p", "p", area, at);
             let mortal = w.add(ObjectType::Placeable, "q", "q", area, at);
-            w.get_mut(immortal).unwrap().state.insert("immortal", 5);
+            w.get_mut(immortal).unwrap().protection.immortal = 5;
             for (target, kind) in [(immortal, KIND), (mortal, TYPE_DEATH)] {
                 let effect = handle(&mut w, kind);
                 call(
@@ -1067,8 +1067,8 @@ mod tests {
                     &[I(1), effect, O(target), F(0.0), O(hero), I(0)],
                 );
             }
-            assert_eq!(w.get(immortal).unwrap().state.get("immortal").copied(), Some(5));
-            assert_eq!(w.get(mortal).unwrap().state.get("immortal"), None);
+            assert_eq!(Some(w.get(immortal).unwrap().protection.immortal), Some(5));
+            assert_eq!(w.get(mortal).unwrap().protection.immortal, 0);
         }
 
         /// 0x0065CB62, 0x0065CB7C, 0x0065CAD6: the command pushes nothing on any path that does not fail, a taken effect,

@@ -209,10 +209,10 @@ impl crate::world::World {
             o.state.insert("destroyable", i32::from(destroyable));
         }
         if let Some(plot) = r.plot {
-            o.state.insert("plot", i32::from(plot));
+            o.protection.plot = plot;
         }
         if let Some(immortal) = r.immortal {
-            o.state.insert("immortal", i32::from(immortal));
+            o.protection.immortal = i32::from(immortal);
         }
         o.disabled_events.extend(r.enabled_events.iter().copied());
         for (kind, ids) in &r.listeners {
@@ -1039,7 +1039,7 @@ mod tests {
         let o = w.get(p).unwrap();
         assert_eq!(o.allegiance.team, 134);
         assert_eq!(o.state.get("pick_lock_level"), Some(&20));
-        assert_eq!(o.state.get("plot"), Some(&1));
+        assert!(o.protection.plot);
         assert!(kinds_to(&mut w, p).contains(&SPAWN));
     }
 
@@ -1066,7 +1066,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let o = w.get_mut(p).unwrap();
         o.script = "template_core".into();
-        o.state.insert("plot", 0);
+        o.protection.plot = false;
         w.read_instance_reactions(
             p,
             &InstanceReactions {
@@ -1077,7 +1077,7 @@ mod tests {
         );
         let o = w.get(p).unwrap();
         assert_eq!(o.script, "instance_core");
-        assert_eq!(o.state.get("plot"), Some(&1));
+        assert!(o.protection.plot);
         // An instance without the block keeps the template's.
         let q = w.add(ObjectType::Placeable, "q", "q", 0, Vec3::ZERO);
         w.get_mut(q).unwrap().script = "template_core".into();

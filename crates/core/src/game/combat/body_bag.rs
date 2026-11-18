@@ -137,7 +137,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     // The bag's vtable slot 0x164 with 1 (0x006A9343..0x006A934D): `CCObject::ForScript_SetPlot` (0x00699FD0, CCPlaceable's
     // vftable 0x00B1C084 + 0x164), so the bag is plot (IsPlot; the scripts' plot tests leave it be).
     if let Some(b) = world.get_mut(bag) {
-        b.state.insert("plot", 1);
+        b.protection.plot = true;
     }
     // `CCObject::SetObjectInteractive(1)` on the bag (0x0069BA70, CALL at 0x006A9353): the byte, then its marker by its slot
     // 0x94 (an empty bag shows none).

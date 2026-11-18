@@ -813,7 +813,7 @@ fn a_use_uses_only_an_action_the_placeables_state_offers() {
     for (case, plot, action, answer, uses, kept) in cases {
         let (mut w, door, user) = door_and_user();
         if plot {
-            w.get_mut(door).unwrap().state.insert("plot", 1);
+            w.get_mut(door).unwrap().protection.plot = true;
         }
         assert_eq!(
             use_object(&mut w, Some(&door_data()), door, user, action),

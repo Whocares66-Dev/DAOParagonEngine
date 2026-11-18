@@ -2197,7 +2197,7 @@ pub(super) fn read_instance(w: &mut World, o: u32, block: &crate::world::area::I
 pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off: i32, dialog: &str) {
     let obj = w.get_mut(o).expect("the object");
     obj.script = script.into();
-    obj.state.insert("plot", 1);
+    obj.protection.plot = true;
     obj.allegiance.group = group;
     obj.disabled_events.insert(off);
     obj.strings.insert("dialog", dialog.into());

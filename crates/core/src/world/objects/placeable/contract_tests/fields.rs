@@ -193,7 +193,7 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
         (o.kind, o.tag.as_str(), o.script.as_str(), o.appearance),
         (ObjectType::Placeable, "the_lever", "lever_script", 12)
     );
-    assert_eq!(o.state.get("plot"), Some(&1));
+    assert!(o.protection.plot);
 }
 
 /// When a script sets a placeable's name, the placeable shall immediately hold the LocString's text and string reference

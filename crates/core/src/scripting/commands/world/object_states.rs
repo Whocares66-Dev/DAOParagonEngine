@@ -241,7 +241,7 @@ impl Functions<'_> {
             .game
             .world
             .object(o)
-            .map_or(0, |x| x.state.get("plot").copied().unwrap_or(0));
+            .map_or(0, |x| i32::from(x.protection.plot));
         m.push(Value::Int(v));
         Ok(())
     }
@@ -347,7 +347,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let plot = i32::from(m.pop_int()? != 0);
         if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
-            x.state.insert("plot", plot);
+            x.protection.plot = plot != 0;
             if x.kind == ObjectType::Creature {
                 x.properties.set_regenerates(crate::game::combat::HEALTH, plot == 0);
             }
@@ -1177,7 +1177,7 @@ mod tests {
 
     /// The immortal int an object holds, 0 where none was stored.
     fn stored_immortal(w: &World, o: u32) -> i32 {
-        w.get(o).unwrap().state.get("immortal").copied().unwrap_or(0)
+        w.get(o).unwrap().protection.immortal
     }
 
     /// `ScriptCommand::SETIMMORTAL` (0x00659C50) pops the object first (0x00659C5D) and the int second (0x00659C7C), so the
@@ -1348,7 +1348,7 @@ mod tests {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
             for (v, plot) in [(7, 1), (0, 0), (-1, 1), (256, 1), (0, 0)] {
                 call(&mut w, c, SET_PLOT, &[O(o), I(v)]);
-                assert_eq!(w.get(o).unwrap().state.get("plot"), Some(&plot), "{v}");
+                assert_eq!(w.get(o).unwrap().protection.plot, plot != 0, "{v}");
                 assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(plot)], "{v}");
             }
         }
@@ -1378,7 +1378,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let loaded = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(loaded).unwrap().state.insert("plot", 1);
+        w.get_mut(loaded).unwrap().protection.plot = true;
         let plain = w.add(ObjectType::Placeable, "q", "q", area, Vec3::ZERO);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(loaded)]), [I(1)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(plain)]), [I(0)]);
@@ -1420,7 +1420,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
         for o in [w.module(), area, party] {
-            w.get_mut(o).unwrap().state.insert("plot", 1);
+            w.get_mut(o).unwrap().protection.plot = true;
             assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)], "{o}");
         }
     }

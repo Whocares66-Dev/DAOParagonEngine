@@ -210,7 +210,7 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     // The raw row is read, not GetAction's plot rule: a plot placeable offering only Destroy stays interactive.
     let mut w = World::default();
     let plot = standing(&mut w, 1, 0);
-    object(&mut w, plot).state.insert("plot", 1);
+    object(&mut w, plot).protection.plot = true;
     functions(&mut w, &FourStates, None).for_script_set_placeable_state(plot, 3, false);
     assert_eq!(super::super::placeable_action(&w, Some(&FourStates), plot, 0), 0);
     assert_eq!(interactive_byte(&w, plot), None);
