@@ -158,13 +158,13 @@ impl Functions<'_> {
     /// host calls this where its clip raises the event.
     pub fn anim_event_vfx_instant(&mut self, object: u32, text: &str) {
         let row = crate::scripting::strings::wcstol(text);
-        if row == 0 || self.world.get_model_lod_level(object) > VFX_INSTANT_LAST_MODEL_LEVEL {
+        if row == 0 || self.game.world.get_model_lod_level(object) > VFX_INSTANT_LAST_MODEL_LEVEL {
             return;
         }
         // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
         let mut e = self.new_effect(
             crate::game::effects::TYPE_VISUAL_EFFECT,
-            crate::game::effects::creator_of(self.world, object),
+            crate::game::effects::creator_of(self.game.world, object),
         );
         e.duration_type = crate::game::effects::DURATION_INSTANT;
         e.script.ints = vec![row];
@@ -177,8 +177,8 @@ impl Functions<'_> {
     ///
     /// [`World::set_active`]: crate::world::World::set_active
     pub(crate) fn set_active(&mut self, o: u32, active: bool) {
-        let data = self.data;
-        self.world.set_active_with(data, o, active);
+        let data = self.game.tables;
+        self.game.world.set_active_with(data, o, active);
     }
 
     /// An object array's ids.
@@ -197,7 +197,7 @@ impl Functions<'_> {
     /// (`properties::health_of`), so Paragon stores no value for it.
     pub fn set_health(&mut self, o: u32, value: i32) {
         let value = i32::from(value as i16); // 0x0065A298
-        match self.world.object(o).map(|x| x.kind) {
+        match self.game.world.object(o).map(|x| x.kind) {
             Some(ObjectType::Creature) => {
                 self.set_property(
                     o,
@@ -252,8 +252,8 @@ impl World {
         };
         command.set_flag(0, reachable);
         // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it (0x0073CD10).
-        let mut f = crate::scripting::commands::Functions::new(self);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(self);
+        f.game.tables = data;
         crate::game::commands::queue::queue_new_command(&mut f, object, command, -1, front)
     }
 
@@ -346,8 +346,8 @@ impl World {
             // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two: run
             // here with the tables, else asked of the holder for the host to run with them.
             if data.is_some() {
-                let mut f = crate::scripting::commands::Functions::new(self);
-                f.data = data;
+                let mut f = crate::scripting::delivery::functions(self);
+                f.game.tables = data;
                 f.remove_sync_effects(o);
             } else {
                 self.effects_requests
@@ -411,8 +411,8 @@ impl World {
         let Some(at) = self.get(o).map(|x| x.position) else {
             return;
         };
-        let mut f = crate::scripting::commands::Functions::new(self);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(self);
+        f.game.tables = data;
         let landed = f.snap_placement_forced(o, at);
         if landed == at {
             return;
@@ -514,7 +514,6 @@ pub(crate) const DOG_TAG: &str = "gen00fl_dog";
 mod tests {
     use crate::game::combat::aoe::AoeData;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::CHECK_LINE_OF_SIGHT_VECTOR;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -552,8 +551,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = caller;
-        let mut f = Functions::new(w);
-        f.data = host;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = host;
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -663,7 +662,7 @@ mod tests {
             creator: owner,
             ..AoeData::default()
         });
-        Functions::new(&mut w).anim_event_vfx_instant(aoe, "7");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(aoe, "7");
         assert_eq!(w.visuals.played_once().len(), 1);
         assert_eq!(w.visuals.played_once()[0].1.creator, owner);
     }
@@ -675,11 +674,11 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         for text in ["0", "", "none"] {
-            Functions::new(&mut w).anim_event_vfx_instant(c, text);
+            crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, text);
         }
         assert!(w.visuals.played_once().is_empty());
-        Functions::new(&mut w).anim_event_vfx_instant(c, "0x10");
-        Functions::new(&mut w).anim_event_vfx_instant(c, "12abc");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "0x10");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "12abc");
         let rows: Vec<&[i32]> = w
             .visuals
             .played_once()
@@ -698,11 +697,11 @@ mod tests {
             c,
             crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL + 1,
         );
-        Functions::new(&mut w).anim_event_vfx_instant(c, "5");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "5");
         assert!(w.visuals.played_once().is_empty());
         w.model_levels
             .insert(c, crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL);
-        Functions::new(&mut w).anim_event_vfx_instant(c, "5");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "5");
         assert_eq!(w.visuals.played_once().len(), 1);
     }
 
@@ -716,7 +715,7 @@ mod tests {
             w.get_model_lod_level(c),
             crate::rendering::model_lod_level::NO_MODEL_LEVEL
         );
-        Functions::new(&mut w).anim_event_vfx_instant(c, "5");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "5");
         assert_eq!(w.visuals.played_once().len(), 1);
     }
 
@@ -725,7 +724,7 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_makes_an_instant_visual_effect_of_the_row() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        Functions::new(&mut w).anim_event_vfx_instant(c, "1514");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "1514");
         let (target, e) = &w.visuals.played_once()[0];
         assert_eq!(*target, c);
         assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
@@ -739,7 +738,7 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_makes_the_object_its_creator() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        Functions::new(&mut w).anim_event_vfx_instant(c, "3");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "3");
         assert_eq!(w.visuals.played_once()[0].1.creator, c);
     }
 
@@ -750,10 +749,10 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::ZERO);
-        Functions::new(&mut w).anim_event_vfx_instant(c, "3");
+        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "3");
         assert_eq!(w.visuals.played_once().len(), 1);
         assert_eq!(w.visuals.played_once()[0].0, c);
-        crate::game::effects::age::expire_effects(&mut Functions::new(&mut w));
+        crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w));
         assert!(w.get(c).unwrap().effects.is_empty());
         assert!(w.get(other).unwrap().effects.is_empty());
     }
@@ -1149,7 +1148,6 @@ mod tests {
 mod orientation_tests {
     use crate::game::combat::melee_ring::ring_facing;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{
         GET_ANGLE_BETWEEN_OBJECTS, GET_FACING, GET_LOCATION, GET_ORIENTATION, SET_FACING, SET_FACING_POSITION,
         SET_LOCATION, SET_OBJECT_ACTIVE, SET_ORIENTATION,
@@ -1173,7 +1171,9 @@ mod orientation_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = o;
-        machine.run(&script, &mut Functions::new(w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .unwrap();
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {
@@ -1810,8 +1810,8 @@ mod orientation_tests {
             ));
             let mut machine = Machine::default();
             machine.caller = p;
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&data);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&data);
             machine.run(&script, &mut f).unwrap();
             placeable_update_turn(&mut w, Some(&data), p, 1.0);
             let turned = w.get(p).unwrap().facing();
@@ -1838,7 +1838,7 @@ mod reactivate_hostiles_tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w), hero, false);
         (w, area)
     }
 
@@ -1957,7 +1957,7 @@ mod deactivate_hostiles_tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w), hero, false);
         (w, area)
     }
 
@@ -2537,8 +2537,8 @@ mod set_active_tests {
         };
         let rows = SYNC_ROWS;
         let set = |w: &mut World, active: bool| {
-            let mut f = crate::scripting::commands::Functions::new(w);
-            f.data = Some(&rows);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&rows);
             f.set_active(c, active);
         };
         set(&mut w, true);
@@ -2639,8 +2639,8 @@ mod creature_set_active_tests {
 
     /// The creature's slot 0x140 with the host's tables, as a script's SetObjectActive calls it.
     fn set(w: &mut World, host: &Ground, c: u32, active: bool) {
-        let mut f = crate::scripting::commands::Functions::new(w);
-        f.data = Some(host);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(host);
         f.set_active(c, active);
     }
 
@@ -2864,8 +2864,8 @@ mod creature_set_active_tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        let mut f = crate::scripting::commands::Functions::new(&mut w);
-        f.data = Some(&host);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&host);
         machine.run(&script, &mut f).unwrap();
         drop(f);
         assert!(w.get(c).unwrap().active);
@@ -2879,11 +2879,11 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_a_deactivation_destroys_the_controller() {
         let (mut w, area) = world();
         let c = alive(&mut w, area);
-        assert!(crate::scripting::commands::Functions::new(&mut w).has_controller(c));
+        assert!(crate::scripting::delivery::functions(&mut w).has_controller(c));
         w.set_active(c, false);
-        assert!(!crate::scripting::commands::Functions::new(&mut w).has_controller(c));
+        assert!(!crate::scripting::delivery::functions(&mut w).has_controller(c));
         w.set_active(c, true);
-        assert!(crate::scripting::commands::Functions::new(&mut w).has_controller(c));
+        assert!(crate::scripting::delivery::functions(&mut w).has_controller(c));
     }
 }
 
@@ -2894,7 +2894,6 @@ mod set_health_tests {
     use crate::game::combat::HEALTH;
     use crate::game::effects::DURATION_DEATH;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{GET_HEALTH, SET_PLACEABLE_HEALTH};
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -2927,7 +2926,7 @@ mod set_health_tests {
         );
         w.set_property_rows(rows);
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_property(c, HEALTH, BASE, 50.0);
         f.set_property(c, HEALTH, CURRENT, 50.0);
         (w, area, c)
@@ -2988,7 +2987,10 @@ mod set_health_tests {
         let (mut w, _, c) = creature_world();
         set_health(&mut w, c, 30);
         assert_eq!(get_health(&mut w, c), [Value::Int(30)]);
-        assert_eq!(Functions::new(&mut w).property(c, HEALTH, BASE), Some(50.0));
+        assert_eq!(
+            crate::scripting::delivery::functions(&mut w).property(c, HEALTH, BASE),
+            Some(50.0)
+        );
         assert!(!w.creature_dead(c));
         assert_eq!(death_effects(&w, c), 0);
     }
@@ -3060,7 +3062,7 @@ mod set_health_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            let ran = machine.run(&script, &mut Functions::new(w));
+            let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             ran.map(|_| machine.stack().to_vec())
         };
         assert!(run(&mut w, Value::Int(7), Value::Object(p)).is_err());
@@ -3077,7 +3079,6 @@ mod set_health_tests {
 mod get_max_health_tests {
     use crate::game::combat::HEALTH;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::DEPRECATED_GET_MAX_HEALTH;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -3123,7 +3124,7 @@ mod get_max_health_tests {
     fn get_max_health_is_a_creatures_health_total_truncated() {
         let (mut w, area) = health_world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_property(c, HEALTH, BASE, 40.7);
         f.set_property(c, HEALTH, MODIFIER, 10.0);
         f.set_property(c, HEALTH, CURRENT, 12.0);
@@ -3191,7 +3192,7 @@ mod get_max_health_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            let ran = machine.run(&script, &mut Functions::new(w));
+            let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             ran.map(|_| machine.stack().to_vec())
         };
         assert_eq!(run(&mut w, Value::Object(p)).unwrap(), [Value::Int(5), Value::Int(9)]);
@@ -3212,7 +3213,7 @@ mod get_max_health_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         ran.map(|_| machine.stack().to_vec()).map_err(|e| format!("{e:?}"))
     }
 

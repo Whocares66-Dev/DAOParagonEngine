@@ -28,6 +28,7 @@
 
 use std::sync::Arc;
 
+use crate::game::Game;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::{Dispatched, EventData, Queued, Scripts, deliver};
 use crate::scripting::machine::Script;
@@ -58,6 +59,44 @@ struct NoScripts;
 impl Scripts for NoScripts {
     fn load(&mut self, _name: &str) -> Option<Arc<Script>> {
         None
+    }
+}
+
+/// The script functions for a call over `world`, with no tables and no scripts given yet: with [`nested`], the one place a
+/// call's [`Game`] is made. The caller gives it the tables and the scripts it has.
+pub fn functions(world: &mut World) -> Functions<'_> {
+    Functions::new(Game::new(world, None, None))
+}
+
+/// Runs `run` as a script call nested in `outer`'s (`HandleEvent`, `ExecuteScript`, a console's `runscript`, a script run
+/// for its answer): over the same world, tables and scripts, handling `event`; what the inner call printed follows what
+/// the outer one had printed, in order. `outer`'s scripts are lent to the inner call for its run.
+pub(crate) fn nested<T>(
+    outer: &mut Game<'_>,
+    event: Option<EventData>,
+    run: impl FnOnce(&mut Functions<'_>) -> T,
+) -> T {
+    let mut scripts = outer.scripts.take();
+    let (answer, printed) = {
+        // The cast shortens the scripts' object lifetime to the inner run's, which a `&mut` behind an option does not do alone.
+        let lent = scripts.as_deref_mut().map(|s| s as &mut dyn Scripts);
+        let mut inner = Functions::new(Game::new(&mut *outer.world, outer.tables, lent));
+        inner.event = event;
+        let answer = run(&mut inner);
+        (answer, inner.game.take_printed())
+    };
+    outer.scripts = scripts;
+    outer.append_printed(printed);
+    answer
+}
+
+/// The events due delivered at once by a call that holds a game, as `AIMaster::Update(0)` does after a delivery the
+/// caller waits for (the unbudgeted drain, [`crate::scripting::events::dispatch`]): nothing in a game with no scripts;
+/// what the delivered scripts printed follows what the call had printed.
+pub(crate) fn drain_due(game: &mut Game<'_>) {
+    if let Some(scripts) = game.scripts.as_deref_mut() {
+        let done = crate::scripting::events::dispatch(game.world, scripts, game.tables);
+        game.append_printed(done.log);
     }
 }
 
@@ -97,11 +136,11 @@ impl World {
     pub fn with_script_host<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
         self.with_script_machine(|world, scripts, data| {
             let (answer, mut printed) = {
-                let mut functions = Functions::new(&mut *world);
-                functions.scripts = scripts.map(|scripts| scripts as &mut dyn Scripts);
-                functions.data = data;
+                let mut functions = crate::scripting::delivery::functions(&mut *world);
+                functions.game.scripts = scripts.map(|scripts| scripts as &mut dyn Scripts);
+                functions.game.tables = data;
                 let answer = run(&mut functions);
-                (answer, std::mem::take(&mut functions.log))
+                (answer, functions.game.take_printed())
             };
             world.delivered_now.log.append(&mut printed);
             answer
@@ -116,10 +155,10 @@ impl World {
     pub fn with_installed_tables<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
         self.with_script_machine(|world, _, data| {
             let (answer, mut printed) = {
-                let mut functions = Functions::new(&mut *world);
-                functions.data = data;
+                let mut functions = crate::scripting::delivery::functions(&mut *world);
+                functions.game.tables = data;
                 let answer = run(&mut functions);
-                (answer, std::mem::take(&mut functions.log))
+                (answer, functions.game.take_printed())
             };
             world.delivered_now.log.append(&mut printed);
             answer

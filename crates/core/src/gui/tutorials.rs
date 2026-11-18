@@ -38,18 +38,18 @@ impl Functions<'_> {
     /// (`CCObject::DeliverEventScript` 0x006985F0, which gives it the creature as its target): the script has run, on the
     /// creature as its OBJECT_SELF, before the call returns. Whether it was delivered.
     pub fn send_training_event(&mut self, kind: i32, event: Option<u64>) -> bool {
-        let mode = self.world.interface.training_mode;
-        let Some(mode) = self.world.interface.tutorials.send_event(mode, kind, event) else {
+        let mode = self.game.world.interface.training_mode;
+        let Some(mode) = self.game.world.interface.tutorials.send_event(mode, kind, event) else {
             return false;
         };
-        let controlled = crate::game::party::selection::controlled(self.world);
-        if self.world.get(controlled).is_none() {
+        let controlled = crate::game::party::selection::controlled(self.game.world);
+        if self.game.world.get(controlled).is_none() {
             return false;
         }
         let mut posted = crate::scripting::events::EventData::new(kind);
         posted.ints = vec![mode];
         if let Err(error) = self.deliver(controlled, posted, TUTORIAL_EVENT_SCRIPT) {
-            self.log.push(format!("training event {kind}: {error}"));
+            self.game.print(format!("training event {kind}: {error}"));
         }
         true
     }
@@ -60,23 +60,24 @@ impl Functions<'_> {
     /// the unpause is let through after `SendEvent(1069, 0)` (0x005D67CF), whatever that sent: its script has run before
     /// the game goes on.
     pub fn user_set_paused(&mut self, paused: bool) -> bool {
-        if self.world.paused() == paused {
+        if self.game.world.paused() == paused {
             return true;
         }
-        if !paused && self.world.interface.training_mode != 0 {
+        if !paused && self.game.world.interface.training_mode != 0 {
             let waits = self
+                .game
                 .world
                 .interface
                 .tutorials
                 .waiting
                 .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
             if !waits {
-                refresh_popup(self.world); // RefreshPopup, called at 0x005D68F1
+                refresh_popup(self.game.world); // RefreshPopup, called at 0x005D68F1
                 return false;
             }
             self.send_training_event(crate::world::TRAINING_UNPAUSE, None);
         }
-        self.world.apply_paused(paused);
+        self.game.world.apply_paused(paused);
         true
     }
 }
@@ -305,7 +306,6 @@ impl TutorialControl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scripting::commands::Functions;
     use crate::world::World;
     use crate::world::plots::plot::{PlotData, PlotFlagData};
 
@@ -362,8 +362,8 @@ mod tests {
             tut_plots().enter(world);
         }
         let data = tut();
-        let mut f = Functions::new(world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&data);
         f.set_plot_flag(plot, flag, true, 0, false);
     }
 
@@ -1117,7 +1117,7 @@ mod send_event_tests {
         let mut w = training(2, 5);
         assert!(!w.set_paused(false));
         assert!(
-            !Functions::new(&mut w).user_set_paused(false),
+            !crate::scripting::delivery::functions(&mut w).user_set_paused(false),
             "the step does not wait for 1069"
         );
         assert!(w.paused());
@@ -1125,7 +1125,7 @@ mod send_event_tests {
         let mut w = training(2, 1069);
         assert!(!w.set_paused(false), "no script, load or screen unpauses");
         assert!(w.paused());
-        assert!(Functions::new(&mut w).user_set_paused(false));
+        assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(false));
         assert!(!w.paused());
     }
 
@@ -1134,7 +1134,7 @@ mod send_event_tests {
     /// world took it, the host's clock following only then.
     fn toggle(w: &mut World) -> bool {
         let pause = !w.paused();
-        Functions::new(w).user_set_paused(pause)
+        crate::scripting::delivery::functions(w).user_set_paused(pause)
     }
 
     /// 0x006403D4-0x006403D6: a running game is asked to pause, and a pause is never refused.
@@ -1202,7 +1202,7 @@ mod send_event_tests {
         let mut w = training(3, 5);
         w.set_paused(true);
         assert!(w.set_paused(true));
-        Functions::new(&mut w).user_set_paused(false);
+        crate::scripting::delivery::functions(&mut w).user_set_paused(false);
         assert!(w.paused());
         let mut free = World::default();
         free.interface.training_mode = 3;
@@ -1226,7 +1226,7 @@ mod send_event_tests {
         let mut w = training(2, 5);
         assert!(!w.set_paused(false));
         assert_eq!(w.interface.movie_calls, [refresh_call()]);
-        assert!(!Functions::new(&mut w).user_set_paused(false));
+        assert!(!crate::scripting::delivery::functions(&mut w).user_set_paused(false));
         assert_eq!(w.interface.movie_calls, [refresh_call(), refresh_call()]);
 
         let mut w = training(2, 1069);
@@ -1266,12 +1266,12 @@ mod send_event_tests {
         assert!(w.interface.movie_calls.is_empty());
 
         let mut w = training(2, 1069);
-        assert!(Functions::new(&mut w).user_set_paused(false));
+        assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(false));
         assert!(w.interface.movie_calls.is_empty());
 
         let mut w = training(2, 5);
         assert!(w.set_paused(true), "already paused");
-        assert!(Functions::new(&mut w).user_set_paused(true));
+        assert!(crate::scripting::delivery::functions(&mut w).user_set_paused(true));
         let mut free = World::default();
         free.interface.training_mode = 2;
         assert!(free.set_paused(false), "already unpaused");

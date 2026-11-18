@@ -5,7 +5,6 @@
 use super::Look;
 use crate::game::carry_out::use_object;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     GET_PLACEABLE_ACTION, GET_PLACEABLE_STATE, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_HEALTH, SET_PLACEABLE_STATE,
     SET_TRAP_DETECTED,
@@ -124,8 +123,8 @@ fn call(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("contract", ops));
     let mut machine = Machine::default();
-    let mut f = Functions::new(w);
-    f.data = Some(&Tables);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&Tables);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -308,8 +307,8 @@ fn a_state_with_no_action_ends_the_use_until_an_item_comes() {
     assert!(!interactive(&w, p), "a state with actions does not give it back");
     let item = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
     w.get_mut(p).unwrap().inventory.push(item);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Tables);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Tables);
     f.placeable_on_item_added(p);
     assert!(interactive(&w, p));
 }
@@ -455,12 +454,12 @@ fn a_doors_fade_is_written_at_its_state_change_and_the_scenes_edges() {
     set_state(&mut w, p, OPENED);
     // A conversation begins: the door is drawn opaque through it, and by its state after it.
     w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Dialog);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Tables);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Tables);
     f.show_doors_for_scene(false);
     assert_eq!(fade(&w, p), 1.0, "in the scene");
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Tables);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Tables);
     f.show_doors_for_scene(true);
     assert_eq!(fade(&w, p), OPEN_DOOR_ALPHA, "the scene's end");
 
@@ -493,8 +492,8 @@ fn a_loaded_placeable_shows_its_state_at_once() {
     w.get_mut(p).unwrap().placeable.as_mut().unwrap().load(OPENED);
     assert_eq!(state(&mut w, p), Value::Int(OPENED));
     assert_eq!(action_in_use(&mut w, p), Value::Int(0));
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Tables);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Tables);
     f.on_model_ready(p, false);
     assert_eq!(look(&w, p), Some(Look::Idle { state: OPENED }));
     assert!(super::is_usable_now(w.get(p).unwrap()));
@@ -502,8 +501,8 @@ fn a_loaded_placeable_shows_its_state_at_once() {
 
     let (mut w, dead, _) = stage(REMOVED_DOOR, DESTROYED);
     w.get_mut(dead).unwrap().state.insert("health", 0);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Tables);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Tables);
     f.on_model_ready(dead, false);
     assert!(
         crate::world::destroy::due_at(&w, dead).is_some(),

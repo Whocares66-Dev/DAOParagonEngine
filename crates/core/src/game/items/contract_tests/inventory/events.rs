@@ -334,15 +334,16 @@ fn an_event_delivered_at_once_runs_before_the_ability_changes() {
         }
         g.w.get_mut(hero).unwrap().script = "rec".into();
         let mut scripts = ability_recorder();
-        let mut f = crate::scripting::commands::Functions::new(&mut g.w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut g.w);
+        f.game.scripts = Some(&mut scripts);
         if in_pack {
             f.with_flags(DELIVER_NOW, |f| f.take_item(potion));
         } else {
             assert!(f.with_flags(DELIVER_NOW, |f| f.move_into(potion, party)));
         }
         let seen: Vec<String> = f
-            .log
+            .game
+            .printed()
             .iter()
             .map(|l| l.chars().filter(char::is_ascii_digit).collect())
             .collect();

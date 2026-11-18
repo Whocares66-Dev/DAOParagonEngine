@@ -19,10 +19,10 @@ const PERIOD_IN_COMBAT_MS: f32 = 2000.0;
 /// runs.
 pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     f.read_property_tables();
-    if f.world.world_held() {
+    if f.game.world.world_held() {
         return;
     }
-    let world = &mut *f.world;
+    let world = &mut *f.game.world;
     let own_ms = world.update_ms(id, seconds * 1000.0);
     let Some(o) = world.get_mut(id) else { return };
     if o.kind != ObjectType::Creature {

@@ -30,7 +30,7 @@ fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(),
     for v in stack {
         m.push(v.clone());
     }
-    let r = Host::call(&mut Functions::new(w), &mut m, command, args);
+    let r = Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
     (r, m.stack().to_vec())
 }
 
@@ -1193,7 +1193,7 @@ fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
     let (mut w, _) = hero_alone();
     let party = w.party();
     let [plot, first, old, second, old_plot] = {
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         ["plot", "first", "old", "second", "old_plot"].map(|resref| {
             let item = crate::game::items::saved::SavedItem {
                 resref: resref.into(),

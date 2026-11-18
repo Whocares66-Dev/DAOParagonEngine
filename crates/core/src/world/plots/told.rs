@@ -68,9 +68,9 @@ impl Functions<'_> {
     pub(super) fn point_the_map(&mut self, guid: &str, assists: &[(String, bool)]) {
         for (tag, advances) in assists {
             if *advances {
-                self.world.journal.add_plot_destination(tag, guid);
+                self.game.world.journal.add_plot_destination(tag, guid);
             } else {
-                self.world.journal.remove_plot_destination(tag, guid);
+                self.game.world.journal.remove_plot_destination(tag, guid);
             }
         }
     }
@@ -78,8 +78,8 @@ impl Functions<'_> {
     /// A flag of the story plot (entry type 2, its resref the journal's story plot, exactly) gives the story text its journal
     /// text, changed or not (0x0075FBB7..0x0075FC40): what a save's record shows as its story.
     fn tell_story(&mut self, plot: &PlotData, flag: &PlotFlagData) {
-        if plot.entry_type == STORY_TYPE && plot.resref == self.world.journal.story_plot {
-            self.world.journal.story_text = flag.journal;
+        if plot.entry_type == STORY_TYPE && plot.resref == self.game.world.journal.story_plot {
+            self.game.world.journal.story_text = flag.journal;
         }
     }
 
@@ -92,38 +92,38 @@ impl Functions<'_> {
     /// 4. An ending flag, with or without text: the alert if the quest is in progress (completed for a top quest), then the
     ///    quest is completed and the module told.
     fn tell_journal(&mut self, plot: &PlotData, flag: &PlotFlagData) {
-        let text = has_text(self.data, flag.journal);
+        let text = has_text(self.game.tables, flag.journal);
         let ends = flag.ends_plot;
         let resref = plot.resref.clone();
-        let name = Some(talk(self.data)(plot.name))
+        let name = Some(talk(self.game.tables)(plot.name))
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| resref.clone());
-        let top = plot.parent.is_empty() || self.world.journal.has_group(&plot.parent);
-        let mode = self.world.game_mode_controller.mode();
+        let top = plot.parent.is_empty() || self.game.world.journal.has_group(&plot.parent);
+        let mode = self.game.world.game_mode_controller.mode();
         let mut banner = false;
-        if !self.world.journal.is_in_plot_list(&resref)
+        if !self.game.world.journal.is_in_plot_list(&resref)
             && top
             && plot.entry_type != JOB_BOARD_TYPE
             && matches!(plot.priority, 0 | 1)
             && text
             && !ends
         {
-            self.world.interface.quest_banners.push_back(QuestBanner {
+            self.game.world.interface.quest_banners.push_back(QuestBanner {
                 resref: resref.clone(),
                 name: name.clone(),
                 priority: plot.priority,
             });
             banner = true;
-        } else if !top && !self.world.journal.is_in_plot_list(&plot.parent) {
+        } else if !top && !self.game.world.journal.is_in_plot_list(&plot.parent) {
             if text {
-                self.world.journal.add_entry(entry_of(plot, flag));
+                self.game.world.journal.add_entry(entry_of(plot, flag));
             }
             return;
         }
         if text {
             self.update_entry(entry_of(plot, flag));
-            if !banner && !ends && !self.world.journal.is_in_completed_plots(&resref) {
-                self.world.interface.quest_notices.push(QuestNotice {
+            if !banner && !ends && !self.game.world.journal.is_in_completed_plots(&resref) {
+                self.game.world.interface.quest_notices.push(QuestNotice {
                     resref: resref.clone(),
                     name: name.clone(),
                     completed: false,
@@ -134,8 +134,8 @@ impl Functions<'_> {
         if !ends {
             return;
         }
-        if self.world.journal.is_in_plot_list(&resref) {
-            self.world.interface.quest_notices.push(QuestNotice {
+        if self.game.world.journal.is_in_plot_list(&resref) {
+            self.game.world.interface.quest_notices.push(QuestNotice {
                 resref: resref.clone(),
                 name,
                 completed: top,
@@ -148,10 +148,10 @@ impl Functions<'_> {
     /// The codex way (0x0075FDAA..0x0075FE1E): a plot of a codex type whose flag has text unlocks its article, marked unread;
     /// the module is told and an alert raised unless the type is a tutorial one; the banner for a plot of priority 0 or 1.
     fn tell_codex(&mut self, plot: &PlotData, flag: &PlotFlagData) {
-        if !is_codex_type(self.data, plot.entry_type) || !has_text(self.data, flag.journal) {
+        if !is_codex_type(self.game.tables, plot.entry_type) || !has_text(self.game.tables, flag.journal) {
             return;
         }
-        let notify = !is_tutorial_type(self.data, plot.entry_type);
+        let notify = !is_tutorial_type(self.game.tables, plot.entry_type);
         let banner = matches!(plot.priority, 0 | 1);
         self.update_codex_entry(&plot.resref, flag.id as usize, flag.journal, true, notify, banner);
     }
@@ -161,12 +161,12 @@ impl Functions<'_> {
     /// 0x0075F640), so the first flag set sets every following one the plot lists. The chain names the plot by the key the
     /// first set was given.
     fn tell_tutorial(&mut self, key: &str, plot: &PlotData, flag: &PlotFlagData) {
-        if !is_tutorial_type(self.data, plot.entry_type) {
+        if !is_tutorial_type(self.game.tables, plot.entry_type) {
             return;
         }
-        if self.world.interface.tutorials.show {
-            let mode = self.world.game_mode_controller.mode();
-            self.world.interface.tutorials.add_tutorial(
+        if self.game.world.interface.tutorials.show {
+            let mode = self.game.world.game_mode_controller.mode();
+            self.game.world.interface.tutorials.add_tutorial(
                 crate::gui::tutorials::Tutorial {
                     title: plot.name,
                     text: flag.journal,
@@ -185,7 +185,7 @@ impl Functions<'_> {
     /// shows the quest then, and the flag files no journal entry (0x0075FCD1..0x0075FD97).
     fn is_board_visible_flag(&self, resref: &str, flag: i32) -> bool {
         use crate::game::chanters::JOB_BOARD_PLOTS;
-        let Some(data) = self.data else { return false };
+        let Some(data) = self.game.tables else { return false };
         (0..data.m2da_rows(JOB_BOARD_PLOTS, "").unwrap_or(0)).any(|index| {
             let row = data.m2da_row_id(JOB_BOARD_PLOTS, index, "").unwrap_or(index);
             data.m2da_int(JOB_BOARD_PLOTS, "VisibleFlag", row, "") == Some(flag)
@@ -197,7 +197,7 @@ impl Functions<'_> {
 
     /// A quest told the journal by name, with the talk table's texts (`Journal::UpdateEntry` 0x006F5040).
     pub fn update_entry(&mut self, entry: JournalEntry) {
-        self.world.journal.update_entry(entry, &talk(self.data));
+        self.game.world.journal.update_entry(entry, &talk(self.game.tables));
     }
 
     /// A quest completed (`Journal::CompletePlot` 0x006F5380); with `fire_event`, a quest that moved to the completed ones
@@ -205,7 +205,7 @@ impl Functions<'_> {
     /// creator and target (0x006F56FB..0x006F5726). A flag's set asks for the event; a script's CloseQuestGroup and a load
     /// do not.
     pub fn complete_plot(&mut self, resref: &str, fire_event: bool) {
-        if let Some(name) = self.world.journal.complete_plot(resref, &talk(self.data))
+        if let Some(name) = self.game.world.journal.complete_plot(resref, &talk(self.game.tables))
             && fire_event
         {
             self.tell_module_completed(name);
@@ -215,20 +215,24 @@ impl Functions<'_> {
     /// Every quest in progress under a heading completed (`Journal::CompletePlotGroup` 0x006F5DA0), each telling the module
     /// as [`Self::complete_plot`] does with `fire_event`.
     pub fn complete_plot_group(&mut self, group: &str, fire_event: bool) {
-        let names = self.world.journal.complete_plot_group(group, &talk(self.data));
+        let names = self
+            .game
+            .world
+            .journal
+            .complete_plot_group(group, &talk(self.game.tables));
         if fire_event {
             names.into_iter().for_each(|name| self.tell_module_completed(name));
         }
     }
 
     fn tell_module_completed(&mut self, name: String) {
-        let module = self.world.module();
+        let module = self.game.world.module();
         let mut event = EventData::new(PLOT_COMPLETED);
         event.creator = module;
         event.target = module;
         event.strings = vec![name];
-        let at = self.world.now;
-        self.world.queue_delayed_to(
+        let at = self.game.world.now;
+        self.game.world.queue_delayed_to(
             module,
             Queued {
                 at,

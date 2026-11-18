@@ -13,7 +13,7 @@ impl Functions<'_> {
         let table = m.pop_int()?;
         // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
         let file = if args >= 2 { m.pop_string()? } else { Arc::from("") };
-        let rows = self.data.and_then(|d| d.m2da_rows(table, &file));
+        let rows = self.game.tables.and_then(|d| d.m2da_rows(table, &file));
         m.push(Value::Int(rows.unwrap_or(0)));
         Ok(())
     }
@@ -34,7 +34,7 @@ impl Functions<'_> {
         // GETM2DAROWIDFROMROWINDEX 0x006543B0: the file name is popped for more than 2 arguments alone (`0065441f CMP
         // argc,0x2 / JLE`), else it stays the empty name (constructed at 0x0065441A).
         let file = if args > 2 { m.pop_string()? } else { Arc::from("") };
-        let id = self.data.and_then(|d| d.m2da_row_id(table, index, &file));
+        let id = self.game.tables.and_then(|d| d.m2da_row_id(table, index, &file));
         m.push(Value::Int(id.unwrap_or(-1)));
         Ok(())
     }
@@ -53,7 +53,8 @@ impl Functions<'_> {
         let hash = m.pop_int()?;
         let row = m.pop_int()?;
         let v = self
-            .data
+            .game
+            .tables
             .filter(|_| table != HASHED_M2DA_NO_TABLE)
             .and_then(|d| d.m2da_int_hashed(table, hash, row));
         m.push(Value::Int(v.unwrap_or(0)));
@@ -65,7 +66,6 @@ impl Functions<'_> {
 mod get_m2da_rows_tests {
     use crate::game::effects::TYPE_VISUAL_EFFECT;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
 
     use crate::scripting::commands::names::{GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_ROWS};
     use crate::scripting::machine::Machine;
@@ -124,9 +124,9 @@ mod get_m2da_rows_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut world = World::default();
         let mut machine = Machine::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         if let Some(host) = host {
-            f.data = Some(host);
+            f.game.tables = Some(host);
         }
         let answer = machine.run(&script, &mut f).is_ok();
         (answer, machine.stack().to_vec())
@@ -242,9 +242,9 @@ mod get_m2da_rows_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut world = World::default();
         let mut machine = Machine::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         if let Some(host) = host {
-            f.data = Some(host);
+            f.game.tables = Some(host);
         }
         let answer = machine.run(&script, &mut f).is_ok();
         (answer, machine.stack().to_vec())
@@ -346,7 +346,7 @@ mod get_m2da_rows_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
     }
@@ -500,8 +500,8 @@ mod get_m2da_rows_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&host);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&host);
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
     }
@@ -635,7 +635,7 @@ mod get_m2da_rows_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
     }
@@ -932,8 +932,8 @@ mod get_m2da_rows_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
-        f.data = host;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = host;
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -971,7 +971,7 @@ mod get_m2da_rows_tests {
     fn get_melee_ring_position_0x0066cac0_answers_the_centre_last_made() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
-        crate::game::combat::melee_ring::create_melee_rings(&mut Functions::new(&mut w), c);
+        crate::game::combat::melee_ring::create_melee_rings(&mut crate::scripting::delivery::functions(&mut w), c);
         w.get_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
         assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(1.0, 2.0, 3.0)));
         crate::game::combat::melee_ring::update_melee_ring_centre(&mut w, c);
@@ -1368,7 +1368,7 @@ mod get_m2da_rows_tests {
         let mut machine = Machine::default();
         machine.caller = w.hero();
         machine
-            .run(&script, &mut Functions::new(w))
+            .run(&script, &mut crate::scripting::delivery::functions(w))
             .map_err(|e| e.to_string())?;
         Ok(machine.stack().to_vec())
     }
@@ -1544,7 +1544,7 @@ mod get_m2da_rows_tests {
         join_team(&mut w, here, 4);
         assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [here]);
         crate::game::commands::script_commands::set_location(
-            &mut Functions::new(&mut w),
+            &mut crate::scripting::delivery::functions(&mut w),
             mover,
             area,
             Vec3::ZERO,
@@ -1556,7 +1556,6 @@ mod get_m2da_rows_tests {
 
 #[cfg(test)]
 mod get_hashed_m2da_int_tests {
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_HASHED_M2DA_INT;
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::Value;
@@ -1605,9 +1604,9 @@ mod get_hashed_m2da_int_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut world = World::default();
         let mut machine = Machine::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         if let Some(host) = host {
-            f.data = Some(host);
+            f.game.tables = Some(host);
         }
         let answer = machine.run(&script, &mut f).is_ok();
         (answer, machine.stack().to_vec())

@@ -7,7 +7,6 @@
 //! name (`-- --nocapture`). Skipped where there is no install (PARAGON_GAME names another).
 
 use daolib_sys::{Index, LdfFunction, ldf_functions};
-use paragon_core::scripting::commands::Functions;
 use paragon_core::scripting::commands::is_here;
 use paragon_core::scripting::machine::Host;
 use paragon_core::scripting::machine::Machine;
@@ -206,7 +205,7 @@ fn run(f: &LdfFunction, params: &[Declared], ret: Option<Declared>, valid: bool,
     }
     let before = machine.stack().len();
     let command = u16::try_from(f.number).expect("a command number");
-    let mut functions = Functions::new(&mut world);
+    let mut functions = paragon_core::scripting::delivery::functions(&mut world);
     let called = catch_unwind(AssertUnwindSafe(|| {
         functions.call(&mut machine, command, params.len() as u8)
     }));

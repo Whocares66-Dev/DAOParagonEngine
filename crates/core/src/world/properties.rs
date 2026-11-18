@@ -349,19 +349,20 @@ impl Functions<'_> {
     /// `LoadHeroicDefinitions` 0x007966D0 runs for the hero alone: `isHero != 1` returns before it, the `JNZ` at
     /// 0x00796811). Tables that give no rows leave the definitions of a world with no tables.
     pub(crate) fn read_property_tables(&mut self) {
-        let Some(data) = self.data else { return };
-        if !self.world.property_tables_read {
-            self.world.property_tables_read = true;
+        let Some(data) = self.game.tables else { return };
+        if !self.game.world.property_tables_read {
+            self.game.world.property_tables_read = true;
             let rows = definitions::read_creature_rows(data);
             if !rows.is_empty() {
-                self.world
+                self.game
+                    .world
                     .install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
             }
         }
-        let hero_set_up = self.world.is_hero(self.world.hero());
-        if self.world.property_definitions.tables_read() && !self.world.party_rows_loaded && hero_set_up {
-            self.world.party_properties = definitions::party_list(&definitions::read_party_rows(data));
-            self.world.party_rows_loaded = true;
+        let hero_set_up = self.game.world.is_hero(self.game.world.hero());
+        if self.game.world.property_definitions.tables_read() && !self.game.world.party_rows_loaded && hero_set_up {
+            self.game.world.party_properties = definitions::party_list(&definitions::read_party_rows(data));
+            self.game.world.party_rows_loaded = true;
         }
     }
 }

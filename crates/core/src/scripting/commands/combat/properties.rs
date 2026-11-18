@@ -18,7 +18,7 @@ impl Functions<'_> {
         // IsDead (game.rs) answers from the same slot.
         let o = m.pop_object()?;
         self.read_property_tables();
-        m.push(Value::Int(self.world.health_of(o)));
+        m.push(Value::Int(self.game.world.health_of(o)));
         Ok(())
     }
 
@@ -33,13 +33,13 @@ impl Functions<'_> {
         // `Stub::NoOp_4` (0x00455850, a bare `RET 0x4`). No object (0x0065A376), nothing.
         let o = m.pop_object()?;
         let n = i32::from(m.pop_int()? as i16);
-        match self.world.get(o).map(|o| o.kind) {
+        match self.game.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
                 self.read_property_tables();
-                crate::world::creature::life::set_health(self.world, o, n); // slot +0x12C, 0x0065A388
+                crate::world::creature::life::set_health(self.game.world, o, n); // slot +0x12C, 0x0065A388
             }
             Some(ObjectType::Placeable) => {
-                if let Some(o) = self.world.get_mut(o) {
+                if let Some(o) = self.game.world.get_mut(o) {
                     o.state.insert(crate::world::objects::MAX_HEALTH, n);
                 }
             }
@@ -62,7 +62,7 @@ impl Functions<'_> {
         let n = m.pop_int()? as f32; // FILD at 0x0066CEEA
         if self.is_creature(o) {
             self.read_property_tables();
-            if let Some(x) = self.world.get_mut(o) {
+            if let Some(x) = self.game.world.get_mut(o) {
                 x.properties.set(MANA_STAMINA, BASE, n);
             }
         }
@@ -101,7 +101,7 @@ impl Functions<'_> {
         let n = m.pop_int()?;
         if self.is_creature(o) {
             self.read_property_tables();
-            if let Some(x) = self.world.get_mut(o) {
+            if let Some(x) = self.game.world.get_mut(o) {
                 x.properties.set(MANA_STAMINA, CURRENT, n as f32);
             }
         }
@@ -148,7 +148,7 @@ impl Functions<'_> {
         // The modifiers are kept, ids of 1000 and up untouched; no event, no notice. A creature alone.
         let (o, _) = Self::pop_object_property_value(m, args)?;
         self.read_property_tables();
-        if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
+        if let Some(o) = self.game.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
             o.properties.reset_to_defaults();
         }
         Ok(())

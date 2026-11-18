@@ -3,7 +3,6 @@
 use crate::ai::ai_level::update_ai_level;
 use crate::game::party::membership::ACTIVE;
 use crate::game::party::membership::in_pool;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// `CCCreature::RestoreState` (vtable +0x158, 0x006A8AC0), run after a creature's load from a template (`CCPlayer::
@@ -41,9 +40,9 @@ pub fn restore_state(world: &mut World, id: u32) {
                 data.droppable = true;
             }
         }
-        let mut f = Functions::new(world);
+        let mut f = crate::scripting::delivery::functions(world);
         f.join_party_group(id);
-        if !in_pool(f.world, id) {
+        if !in_pool(f.game.world, id) {
             f.set_follower_state(id, ACTIVE);
         }
     }

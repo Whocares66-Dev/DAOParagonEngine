@@ -10,7 +10,7 @@ impl Functions<'_> {
     // (SaveLoadProxy::HandleMessage_SaveGameMessage 0x006D1C60) begins the save with `CClientExoApp::BeginSave`.
     // Kind 3 passes the controller's gate (`save_allowed`); the host carries it out.
     pub(crate) fn save_game_post_campaign(&mut self) -> Result<(), String> {
-        self.world.interface.post_campaign_save_asked = true;
+        self.game.world.interface.post_campaign_save_asked = true;
         Ok(())
     }
 
@@ -20,8 +20,8 @@ impl Functions<'_> {
         // (Messages::Send), which asks the mode controller at once (0x006CB740, `may_autosave`: refused only around
         // loading) and writes later. The setting is the host's; it takes the request (`take_autosave`), tests it and
         // picks the slot (players.md "The slot and the gates").
-        if may_autosave(self.world) {
-            self.world.interface.autosave_asked = true;
+        if may_autosave(self.game.world) {
+            self.game.world.interface.autosave_asked = true;
         }
         Ok(())
     }

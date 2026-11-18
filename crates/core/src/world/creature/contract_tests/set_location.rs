@@ -26,7 +26,8 @@ fn set_location_refreshes_the_triggers_only_for_a_new_place() {
     ];
     for (case, from, listed) in cases {
         let (mut w, area, trigger, c) = plate(from);
-        let l = Functions::new(&mut w).keep_location(faced(area, inside, 0.0).with_vector(Vec3::X));
+        let l =
+            crate::scripting::delivery::functions(&mut w).keep_location(faced(area, inside, 0.0).with_vector(Vec3::X));
         call(&mut w, c, SET_LOCATION, &[O(c), l]);
         let o = w.get(c).unwrap();
         assert_eq!(
@@ -67,7 +68,7 @@ fn a_creature_set_into_an_area_has_its_effects_applied_again() {
         w.get_mut(item).unwrap().effects.push(stopped_visual(item, 2));
         let area = if elsewhere { there } else { here };
         match by {
-            By::Script => Functions::new(&mut w).set_location(c, area, GIVEN, None),
+            By::Script => crate::scripting::delivery::functions(&mut w).set_location(c, area, GIVEN, None),
             By::Class => class_set_location(&mut w, c, area, GIVEN, SET_LOCATION_MODE_MOVE),
         }
         let want: &[(u32, i32, i32)] = if shown {
@@ -152,10 +153,10 @@ fn a_creature_set_at_a_place_is_listed_in_the_triggers_it_stands_in() {
             p.w.add(ObjectType::Trigger, "t", "t", area, Vec3::new(centre.x, centre.y, 0.0));
         p.w.triggers = vec![(trigger, square(centre))];
         assert!(!crate::game::combat::aoe::listed(&p.w, c, trigger), "{case}");
-        let mut f = Functions::new(&mut p.w);
+        let mut f = crate::scripting::delivery::functions(&mut p.w);
         if snapped {
-            f.world.get_mut(c).unwrap().appearance = 1;
-            f.data = Some(&snap);
+            f.game.world.get_mut(c).unwrap().appearance = 1;
+            f.game.tables = Some(&snap);
         }
         set_location(&mut f, c, area, given, SET_LOCATION_MODE_MOVE);
         assert_eq!(p.w.get(c).unwrap().position, ends, "{case}");
@@ -304,8 +305,8 @@ fn a_creature_with_an_appearance_set_into_an_area_is_snapped_to_the_ground() {
     for (case, appearance, z) in [("an appearance", 1, GROUND_Z), ("appearance 0", 0, 0.0)] {
         let (mut w, c, _, there) = creature_in_two_areas();
         w.get_mut(c).unwrap().appearance = appearance;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ground);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ground);
         set_location(&mut f, c, there, GIVEN, SET_LOCATION_MODE_MOVE);
         assert_eq!(w.get(c).unwrap().position, Vec3::new(GIVEN.x, GIVEN.y, z), "{case}");
     }
@@ -353,7 +354,7 @@ fn a_creature_removed_from_its_area_has_its_barks_cleared() {
     let mut p = places();
     let c = p.c;
     for _ in 0..2 {
-        remove_from_area(&mut Functions::new(&mut p.w), c);
+        remove_from_area(&mut crate::scripting::delivery::functions(&mut p.w), c);
         assert_eq!(p.w.bark_clears, [crate::conversation::ambient::BarkClear::of(c, true)]);
     }
 }
@@ -365,8 +366,8 @@ fn a_creature_removed_from_its_area_has_its_movement_path_cleared() {
     let mut p = places();
     let c = p.c;
     let d = p.w.add(ObjectType::Creature, "d", "d", OBJECT_INVALID, Vec3::ZERO);
-    remove_from_area(&mut Functions::new(&mut p.w), c);
-    remove_from_area(&mut Functions::new(&mut p.w), d);
+    remove_from_area(&mut crate::scripting::delivery::functions(&mut p.w), c);
+    remove_from_area(&mut crate::scripting::delivery::functions(&mut p.w), d);
     assert_eq!(p.w.path_clears, [c, d]);
 }
 
@@ -383,7 +384,7 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
             p.w.put_in_area(c, OBJECT_INVALID);
         }
         assert_eq!(
-            remove_from_area(&mut Functions::new(&mut p.w), c),
+            remove_from_area(&mut crate::scripting::delivery::functions(&mut p.w), c),
             in_area,
             "{case}: the answer"
         );
@@ -419,7 +420,7 @@ fn a_creature_removed_from_its_area_leaves_every_region() {
         ..crate::game::combat::aoe::AoeData::default()
     });
     p.w.get_mut(c).unwrap().creature.regions = vec![region];
-    remove_from_area(&mut Functions::new(&mut p.w), c);
+    remove_from_area(&mut crate::scripting::delivery::functions(&mut p.w), c);
     assert!(p.w.get(c).unwrap().creature.regions.is_empty());
     let exits: Vec<_> = crate::test_support::events(&mut p.w)
         .into_iter()
@@ -454,7 +455,7 @@ fn a_creature_removed_from_its_area_takes_its_areas_of_effect_out() {
     let others = aoe_of(&mut p.w, other);
     crate::game::combat::aoe::enter_regions(&mut p.w, inside, vec![held, others]);
     assert_eq!(p.w.get(inside).unwrap().creature.regions, [held, others]);
-    remove_from_area(&mut Functions::new(&mut p.w), owner);
+    remove_from_area(&mut crate::scripting::delivery::functions(&mut p.w), owner);
     assert_eq!(p.w.get(inside).unwrap().creature.regions, [others]);
 }
 
@@ -464,7 +465,7 @@ fn a_creature_removed_from_its_area_takes_its_areas_of_effect_out() {
 fn a_creature_removed_from_its_area_has_its_root_motion_reset() {
     let mut p = places();
     let c = p.c;
-    remove_from_area(&mut Functions::new(&mut p.w), c);
+    remove_from_area(&mut crate::scripting::delivery::functions(&mut p.w), c);
     assert_eq!(
         p.w.sync_requests,
         [crate::animation::sync_align::SyncRequest::ResetRootMotion(c)]

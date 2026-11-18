@@ -22,7 +22,7 @@ impl Functions<'_> {
         // `GetCreatureById` (CALL 0x005D58C0 at 0x00669EE8): anything not a creature is none and nothing is done
         // (`JZ` at 0x00669EEF). The first int popped is the ability, the second the switch (pushed in that order
         // before the call, 0x00669EFB..0x00669EFC).
-        if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             self.set_modal_ability(o, ability, on, false); // call at 0x00669F0A
         }
         Ok(())
@@ -39,6 +39,7 @@ impl Functions<'_> {
         // the answer stays 0 (`JZ` at 0x0066DDDC); a creature's stats' modal list (+0xF8) is searched for the
         // ability (`VectorContains` 0x008663A0 at 0x0066DDFC).
         let on = self
+            .game
             .world
             .get(o)
             .is_some_and(|o| o.kind == ObjectType::Creature && o.creature.modal.contains(&ability));
@@ -66,7 +67,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let class = m.pop_int()?;
         let rank = m.pop_int()?;
-        set_class_rank(self.world, o, class, rank); // CALL 0x0065F4F8
+        set_class_rank(self.game.world, o, class, rank); // CALL 0x0065F4F8
         Ok(())
     }
 
@@ -77,6 +78,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let class = m.pop_int()?;
         let rank = self
+            .game
             .world
             .get(o)
             .and_then(|o| o.creature.class_ranks.iter().find(|&&(c, _)| c == class))
@@ -106,13 +108,13 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let third = if args > 2 { m.pop_int()? } else { 0 };
-        let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
-        let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
+        let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
+        let kind = self.game.tables.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
         let known = ability > 0 && creature && !matches!(kind, Some(None));
         let item_ability = matches!(kind, Some(Some(4)));
         match command {
             HAS_ABILITY => {
-                let has = known && self.world.get(o).is_some_and(|c| c.abilities.holds(ability));
+                let has = known && self.game.world.get(o).is_some_and(|c| c.abilities.holds(ability));
                 m.push(Value::Int(has.into()));
             }
             ADD_ABILITY => {
@@ -120,12 +122,14 @@ impl Functions<'_> {
                     return Ok(());
                 }
                 self.add_ability(o, ability, None, Acquisition::Live); // CALL 0x0071EAC0 at 0x00669BCB
-                if third != 0 && crate::game::party::membership::in_pool(self.world, o) {
+                if third != 0 && crate::game::party::membership::in_pool(self.game.world, o) {
                     self.alert_ability_given(o, ability, kind.flatten().unwrap_or(0));
                 }
             }
             _ => {
-                if let Some(kind) = AbilityType::of_ability(self.data, ability).filter(|_| known && !item_ability) {
+                if let Some(kind) =
+                    AbilityType::of_ability(self.game.tables, ability).filter(|_| known && !item_ability)
+                {
                     self.remove_ability(o, ability, kind, "", Removal::Whole); // CALL 0x0071EF00 at 0x00669BA2
                 }
             }
@@ -831,7 +835,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::scripting::commands::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                     .is_err(),
                 "{args:?}"
             );

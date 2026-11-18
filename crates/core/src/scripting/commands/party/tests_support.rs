@@ -22,7 +22,7 @@ pub(crate) mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::commands::Functions::new(w),
+            &mut crate::scripting::delivery::functions(w),
             &mut m,
             ADJUST_FOLLOWER_APPROVAL,
             args,

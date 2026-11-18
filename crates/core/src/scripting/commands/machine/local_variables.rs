@@ -26,6 +26,7 @@ impl Functions<'_> {
         // 0x00656056), the module's (3, slot 0x1C's +0x394, 0x0065606B), else slot 0x18's +0x2E0, which the party,
         // a world map and a pin do not answer (0x00656085): no table, the type's default whatever was stored.
         let locals = self
+            .game
             .world
             .get(object)
             .filter(|o| o.kind.has_script_state())
@@ -55,7 +56,7 @@ impl Functions<'_> {
         // handler asks for no creation (`create` 0), so a name the object's template did not declare under this
         // type, which makes FindOrCreateVariable answer null (the `JZ` at 0x00703E03 then writes nothing), is left alone (DAOLib dev/script_commands/vars.md). That holds where the host says its objects'
         // locals are declared first (`Data::locals_declared_first`); until then a set makes the name.
-        let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
+        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();
         // The value's typed pop comes before the object is looked up (SETLOCALINT 0x00656120: StackPopInteger at
@@ -70,7 +71,7 @@ impl Functions<'_> {
         };
         // The table as the getters find it (0x006561E7-0x0065621F): an area's, the module's, else slot 0x18's,
         // which the party, a world map and a pin do not answer (`JZ` at 0x00656214): nothing is written.
-        if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
             let l = &mut o.locals;
             // The setters' flag argument is 1 (0x0065685C): the variable's changed byte is set, which every
             // write through `Vars` does.
@@ -97,6 +98,7 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         let name = m.pop_string()?;
         let Some(locals) = self
+            .game
             .world
             .get(object)
             .filter(|o| o.kind.has_script_state())
@@ -125,8 +127,8 @@ impl Functions<'_> {
         // a set over an event already held: CScriptEvent::operator= (0x00702650) copies the popped event's array
         // pointers, not the arrays, and the handler then frees the popped event (0x006574CA), so the exe's
         // stored event is left on freed memory; here the stored event is the value given.
-        let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
-        if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
             store(&mut o.locals.events, name, e, declared_first);
         }
         Ok(())
@@ -137,6 +139,7 @@ impl Functions<'_> {
 mod tests {
 
     use crate::math::Vec3;
+    use crate::scripting::commands::EVENT;
     use crate::scripting::commands::machine::tests_support::tests::{run_ops, s, st};
     use crate::scripting::commands::names::{
         GET_EVENT_INTEGER, GET_LOCAL_FLOAT, GET_LOCAL_INT, SET_LOCAL_FLOAT, SET_LOCAL_INT,
@@ -144,7 +147,6 @@ mod tests {
     use crate::scripting::commands::names::{
         GET_LOCAL_EVENT, GET_LOCAL_OBJECT, GET_LOCAL_STRING, SET_LOCAL_EVENT, SET_LOCAL_OBJECT, SET_LOCAL_STRING,
     };
-    use crate::scripting::commands::{EVENT, Functions};
     use crate::scripting::events::EventData;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::{Op, Script};
@@ -170,7 +172,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -329,7 +333,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = module;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
         }
     }
 
@@ -352,7 +360,9 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         assert_eq!(machine.stack(), [F(1.5), I(0)]);
         assert!(world.get(c).unwrap().locals.ints.get("X").is_none());
     }
@@ -584,7 +594,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = module;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
         }
     }
 
@@ -658,8 +672,8 @@ mod tests {
         ));
         let mut machine = Machine::default();
         machine.caller = world.module();
-        let mut f = Functions::new(world);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = data;
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -839,7 +853,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = c;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
         }
         assert!(world.get(c).unwrap().locals.events.is_empty());
     }
@@ -871,7 +889,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = world.module();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
         }
     }
 
@@ -1007,7 +1029,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = module;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
         }
     }
 
@@ -1030,7 +1056,9 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         assert_eq!(machine.stack(), [I(7), F(0.0)]);
         assert!(world.get(c).unwrap().locals.floats.get("X").is_none());
     }
@@ -1165,7 +1193,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = module;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
         }
     }
 
@@ -1196,7 +1228,9 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = c;
-            machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .unwrap();
             assert_eq!(machine.stack(), [I(7), st(answer)], "{name}");
         }
         assert!(world.get(c).unwrap().locals.strings.get("X").is_none());
@@ -1342,7 +1376,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = module;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
         }
     }
 
@@ -1368,7 +1406,9 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = c;
-            machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .unwrap();
             assert_eq!(machine.stack(), [I(7), O(answer)], "{name}");
         }
         assert!(world.get(c).unwrap().locals.objects.get("X").is_none());
@@ -1397,7 +1437,7 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = world.module();
-        let result = machine.run(&script, &mut Functions::new(world));
+        let result = machine.run(&script, &mut crate::scripting::delivery::functions(world));
         (result, machine.stack().to_vec())
     }
 
@@ -1545,8 +1585,8 @@ mod tests {
             ));
             let mut machine = Machine::default();
             machine.caller = world.module();
-            let mut f = Functions::new(world);
-            f.data = Some(&Declared);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.tables = Some(&Declared);
             machine.run(&script, &mut f).unwrap();
         }
         let mut world = World::default();
@@ -1599,8 +1639,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = world.module();
-        let mut f = Functions::new(world);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = data;
         let result = machine.run(&script, &mut f);
         (result, machine.stack().to_vec())
     }
@@ -1800,8 +1840,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = world.module();
-        let mut f = Functions::new(world);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = data;
         let result = machine.run(&script, &mut f);
         (result, machine.stack().to_vec())
     }
@@ -2035,8 +2075,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = world.module();
-        let mut f = Functions::new(world);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = data;
         let result = machine.run(&script, &mut f);
         (result, machine.stack().to_vec())
     }
@@ -2282,8 +2322,8 @@ mod tests {
                     Op::Retn,
                 ],
             ));
-            let mut f = Functions::new(world);
-            f.data = data;
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.tables = data;
             Machine::default().run(&script, &mut f).unwrap();
         };
         set("NEW", Some(&Declared), &mut world);
@@ -2309,7 +2349,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .unwrap();
         match machine.stack() {
             [v] => v.clone(),
             stack => panic!("GetLocalString left {stack:?}"),
@@ -2331,7 +2373,9 @@ mod tests {
                 Op::Retn,
             ],
         ));
-        Machine::default().run(&script, &mut Functions::new(w)).unwrap();
+        Machine::default()
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .unwrap();
     }
 
     fn text_value(t: &str) -> Value {
@@ -2428,7 +2472,6 @@ mod tests {
 /// and the maths and string commands.
 #[cfg(test)]
 mod script_command_tests {
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::machine::tests_support::script_command_tests::{Declared, text};
     use crate::scripting::commands::names::{GET_LOCAL_OBJECT, SET_LOCAL_FLOAT, SET_LOCAL_OBJECT, SET_LOCAL_STRING};
     use crate::scripting::machine::{Machine, Op, Script};
@@ -2489,8 +2532,8 @@ mod script_command_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = hero;
-        let mut functions = Functions::new(&mut world);
-        functions.data = Some(&Declared);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.tables = Some(&Declared);
         machine.run(&script, &mut functions).unwrap();
         let locals = &world.get(hero).unwrap().locals;
         assert_eq!(locals.floats.get("DECLARED"), Some(&2.5));
@@ -2516,8 +2559,8 @@ mod script_command_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = hero;
-        let mut functions = Functions::new(world);
-        functions.data = Some(&Declared);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = Some(&Declared);
         machine.run(&script, &mut functions).unwrap();
     }
 
@@ -2611,8 +2654,8 @@ mod script_command_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = hero;
-        let mut functions = Functions::new(world);
-        functions.data = Some(&Declared);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = Some(&Declared);
         machine.run(&script, &mut functions).unwrap();
     }
 
@@ -2715,8 +2758,8 @@ mod script_command_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = object;
-        let mut functions = Functions::new(world);
-        functions.data = Some(&Declared);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = Some(&Declared);
         machine.run(&script, &mut functions).unwrap();
         machine.stack().to_vec()
     }

@@ -609,7 +609,7 @@ pub(super) fn walk(
             combat: performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != *run),
         };
         let (updated, next) = {
-            let f = paragon_core::scripting::commands::Functions::new(&mut script.bypass_change_detection().0);
+            let f = paragon_core::scripting::delivery::functions(&mut script.bypass_change_detection().0);
             let move_target = controller.move_target;
             let aim = |from: paragon_core::math::Vec3| {
                 move_target.map(|target| {
@@ -756,8 +756,8 @@ pub(crate) fn controller_move(
     walker: &mut Walker,
     dt: f32,
 ) -> Vec3 {
-    let mut f = paragon_core::scripting::commands::Functions::new(&mut script.0);
-    f.data = data;
+    let mut f = paragon_core::scripting::delivery::functions(&mut script.0);
+    f.game.tables = data;
     let capsule = f.controller_of(object);
     let others = paragon_core::ai::movement::obstacles(&f, object, positions, next.core());
     // A step that found no ground left the capsule apart from the creature: it starts from there.
@@ -772,7 +772,7 @@ pub(crate) fn controller_move(
     // `CCCreature::SyncPositionFromController` (0x006B2220) reads nothing back while the creature's manual placement is set
     // (+0x420, the JNZ at 0x006B2240): `UpdateController` (0x006B6880) has moved the capsule all the same (it tests only
     // +0x770), so the creature stays where it is and its capsule where it went.
-    let manual = f.world.get(object).is_some_and(|o| {
+    let manual = f.game.world.get(object).is_some_and(|o| {
         o.state
             .get(paragon_core::ai::movement::MANUAL_PLACEMENT)
             .is_some_and(|v| *v != 0)

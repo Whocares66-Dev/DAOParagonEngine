@@ -16,7 +16,7 @@ impl Functions<'_> {
             *c = m.pop_float()?;
         }
         // The area test comes first (GetControlledArea's call at 0x00664DCA, JZ at 0x00664DD1): with none, any parameter returns 0.
-        let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664DCA
+        let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664DCA
         if area.is_none() {
             return Ok(());
         }
@@ -44,7 +44,10 @@ impl Functions<'_> {
         let effect = m.pop_string()?.to_string();
         let resource = m.pop_string()?.to_string();
         let value = m.pop_float()?;
-        self.world.frame_effects.set_effect_resource(&effect, &resource, value);
+        self.game
+            .world
+            .frame_effects
+            .set_effect_resource(&effect, &resource, value);
         Ok(())
     }
 
@@ -52,7 +55,7 @@ impl Functions<'_> {
         // FB_SetEffectEnabled (0x006519B0): the effect switched on (any non-zero) or off.
         let effect = m.pop_string()?.to_string();
         let on = m.pop_int()? != 0;
-        self.world.frame_effects.set_effect_enabled(&effect, on);
+        self.game.world.frame_effects.set_effect_enabled(&effect, on);
         Ok(())
     }
 
@@ -63,7 +66,7 @@ impl Functions<'_> {
         let param = m.pop_int()?;
         let value = m.pop_float()?;
         // The area test comes first (GetControlledArea's call at 0x00664A52, JZ at 0x00664A59): with none, any parameter returns 0.
-        let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
+        let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664A52
         if area.is_none() {
             return Ok(());
         }
@@ -79,9 +82,9 @@ impl Functions<'_> {
     pub(crate) fn reset_atmosphere(&mut self) -> Result<(), String> {
         // ResetAtmosphere (0x00664E80): the live sky restored from the area's own block, undoing every set.
         // Nothing without a controlled area (GetControlledArea's call at 0x00664E8D, JZ at 0x00664E94).
-        let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664E8D
+        let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664E8D
         if area.is_some() {
-            self.world.interface.atmosphere.clear();
+            self.game.world.interface.atmosphere.clear();
         }
         Ok(())
     }

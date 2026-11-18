@@ -67,7 +67,10 @@ impl Functions<'_> {
     /// effect's id.
     fn add_property_vfx_effect(&mut self, holder: u32, outer: u32, row: i32, property: i32) -> i32 {
         // 0x007594F0 `SetCreatorFromObjectId` (0x0079F410; the call at 0x0075954F): an area of effect stands for its own creator (never an item).
-        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, crate::game::effects::creator_of(self.world, outer));
+        let mut e = self.new_effect(
+            TYPE_VISUAL_EFFECT,
+            crate::game::effects::creator_of(self.game.world, outer),
+        );
         e.duration_type = DURATION_EQUIPPED;
         e.script.ints = vec![row];
         e.ability = property;
@@ -97,10 +100,11 @@ impl Functions<'_> {
             return;
         };
         let stealthed = self
+            .game
             .world
             .get(wearer)
             .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0);
-        if stealthed && crate::game::creature_update::party_byte(self.world, wearer) {
+        if stealthed && crate::game::creature_update::party_byte(self.game.world, wearer) {
             return;
         }
         let Some(o) = self.item(outer) else {
@@ -111,7 +115,8 @@ impl Functions<'_> {
         }
         let (base, shown_power) = (o.base_item, o.property_vfx.power);
         let suppressed = self
-            .data
+            .game
+            .tables
             .and_then(|d| d.m2da_int(crate::game::items::BITM_BASE, COLUMN_SUPPRESS, base, ""))
             .unwrap_or(0)
             != 0;
@@ -233,7 +238,7 @@ impl Functions<'_> {
     /// effect record (+0x158, 0x00A64900 at 0x0065D59B), not run: the record is the object's ordinary one (`effects`),
     /// which the on-equip resumes ([`Self::replay_item_effects`]). Not an item: nothing. The row is not checked.
     pub(crate) fn add_item_visual_effect(&mut self, item: u32, vfx: i32) {
-        let Some(owner) = self.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) else {
+        let Some(owner) = self.game.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) else {
             return;
         };
         let mut e = self.new_effect(TYPE_VISUAL_EFFECT, item);
@@ -244,12 +249,13 @@ impl Functions<'_> {
         // from the on-unequip (0x006C1A28) and the item's set-up (0x00752F5C, 0x00758B7F). The on-equip and on-unequip
         // run for the active set alone, so an item stored in another weapon set has -1 and its effect is pending.
         let equipped = self
+            .game
             .world
             .get(owner)
             .is_some_and(|o| o.equipped.values().any(|&x| x == item));
         if equipped {
             self.hold_effect(item, e);
-        } else if let Some(o) = self.world.get_mut(item) {
+        } else if let Some(o) = self.game.world.get_mut(item) {
             o.effects.list.push(e);
         }
     }
@@ -260,7 +266,7 @@ impl Functions<'_> {
     /// (+0x70, 0x0067490D and 0x00674949) with `TypeIs` 4 (and `IdIs` for one id), the keep byte +0x75 set round it, over the
     /// item's one list (+0x158, made in `CCObject::CCObject`), so an effect stored while unequipped goes too. Not an item: nothing.
     pub(crate) fn remove_item_visual_effects(&mut self, item: u32, id: Option<i32>) {
-        if self.world.get(item).is_some_and(|o| o.item.is_some()) {
+        if self.game.world.get(item).is_some_and(|o| o.item.is_some()) {
             super::suspend::keeping(self, item, |f| {
                 f.remove_effects_where(item, |e| e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id));
             });

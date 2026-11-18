@@ -186,7 +186,7 @@ pub(crate) fn dress_as_default_player(world: &mut paragon_core::world::World, in
     crate::scripting::install_data::with_install_data(world, install, |f| {
         paragon_core::game::items::give_template_items(f, hero, "default_player");
         // `CCPlayer::LoadCreatureFromTemplate` ends in `RestoreState` (0x006A8AC0).
-        paragon_core::world::creature::restore_state::restore_state(f.world, hero);
+        paragon_core::world::creature::restore_state::restore_state(f.game.world, hero);
     });
     crate::scripting::lay_template_looks(world, install, hero, "default_player");
     if let Some(h) = world.get(hero) {

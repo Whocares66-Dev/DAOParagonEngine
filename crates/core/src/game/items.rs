@@ -440,7 +440,7 @@ pub(crate) fn active_set(world: &World, creature: u32) -> i32 {
 /// conditioned mode off and put the item set's bonus on (#321).
 pub fn switch_weapon_set(f: &mut Functions<'_>, creature: u32, set: i32) {
     let next = if set == -1 {
-        (active_set(f.world, creature) + 1) % SETS
+        (active_set(f.game.world, creature) + 1) % SETS
     } else {
         set
     };
@@ -630,7 +630,7 @@ fn sound_cells(f: &Functions<'_>, item: u32) -> (i32, i32) {
 /// event tells the scripts the player did it. The click plays only where the equip was done. An item that is not found
 /// is neither equipped nor sounded.
 pub fn equip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32) -> GuiItemMove {
-    if f.world.get(item).is_none() {
+    if f.game.world.get(item).is_none() {
         return GuiItemMove::default();
     }
     let (kind, variation) = sound_cells(f, item);
@@ -646,7 +646,8 @@ pub fn equip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32
 /// unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`). An id
 /// that is not an item's (`GetItemById` 0x005D5870: an object of type 7 alone) is neither unequipped nor sounded.
 pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
-    if f.world
+    if f.game
+        .world
         .get(item)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Item)
     {
@@ -667,7 +668,7 @@ pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiI
 /// `DragonAgeGUISystem` 0x00613B40): nothing in the exe's code posts it, so the shipped game never sends it. The handler is
 /// ported for the by-name path alone (ledger: left).
 pub fn repair_item_gui(f: &mut Functions<'_>, item: u32) -> GuiItemMove {
-    let Some(data) = f.world.get_mut(item).and_then(|o| o.item.as_mut()) else {
+    let Some(data) = f.game.world.get_mut(item).and_then(|o| o.item.as_mut()) else {
         return GuiItemMove::default();
     };
     data.damaged = false;
@@ -698,13 +699,13 @@ pub fn unequip_item(f: &mut Functions<'_>, creature: u32, item: u32) -> bool {
 /// looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass 0x100): a
 /// main hand that does not take the item leaves it in the backpack.
 pub fn move_lone_off_hands(f: &mut Functions<'_>) {
-    for member in crate::game::party::membership::members(f.world) {
-        let set = active_set(f.world, member);
+    for member in crate::game::party::membership::members(f.game.world) {
+        let set = active_set(f.game.world, member);
         let (main, off) = (
-            in_slot(f.world, member, SLOT_MAIN, set),
-            in_slot(f.world, member, SLOT_OFFHAND, set),
+            in_slot(f.game.world, member, SLOT_MAIN, set),
+            in_slot(f.game.world, member, SLOT_OFFHAND, set),
         );
-        let (_, off_type, _) = hand_types(f.world, f.data, member);
+        let (_, off_type, _) = hand_types(f.game.world, f.game.tables, member);
         if let (None, Some(item)) = (main, off)
             && off_type != 3
         {
@@ -1009,9 +1010,9 @@ mod items_tests {
         }
 
         fn with<T>(&mut self, call: impl FnOnce(&mut Functions<'_>) -> T) -> T {
-            let mut f = Functions::new(&mut self.w);
-            f.data = Some(&self.rows);
-            f.scripts = Some(&mut self.scripts);
+            let mut f = crate::scripting::delivery::functions(&mut self.w);
+            f.game.tables = Some(&self.rows);
+            f.game.scripts = Some(&mut self.scripts);
             call(&mut f)
         }
 

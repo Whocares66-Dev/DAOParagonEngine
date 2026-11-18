@@ -10,7 +10,6 @@ use crate::game::combat::attack::turn_toward::{
     PENDING_TURN_LEFT, PENDING_TURN_RIGHT, TURN_DISABLED, TurnRun, turn_goal, turn_to_object_way, turn_to_point_way,
     turn_toward_run,
 };
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::world;
 use crate::world::World;
@@ -57,8 +56,8 @@ fn a_turn_is_done_within_a_degree_and_fails_disabled_over_it() {
         ("the target moved round to the left", false, 0.0, Vec3::new(-1.0, 0.0, 0.0), TurnRun::Turning),
     ];
     for (case, is_held, facing, way, run) in cases {
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&disabled);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&disabled);
         let c = if is_held { held } else { me };
         assert_eq!(turn_toward_run(&mut f, c, way, facing), run, "{case}");
     }
@@ -107,8 +106,8 @@ fn a_turn_to_an_object_aims_at_its_strike_point_unless_ranged() {
             }
             Owner::Placeable => w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO),
         };
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&PLAIN);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&PLAIN);
         assert_eq!(turn_goal(&f, o, target), goal, "{case}");
     }
 }
@@ -144,8 +143,8 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
     let me = armed(&mut w, area, HUMANOID, None);
     let held = armed(&mut w, area, FLAGGED, None);
     let disabled = Kinds { flags: TURN_FLAG };
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&disabled);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&disabled);
     let on = turn_to_point_way(here, here);
     assert_eq!(turn_toward_run(&mut f, me, on, Vec3::Y.to_angle()), TurnRun::Turning);
     assert_eq!(turn_toward_run(&mut f, me, on, Vec3::X.to_angle()), TurnRun::Done);
@@ -155,6 +154,7 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
     );
     // A goal ahead: what TurnToward answers.
     let target = f
+        .game
         .world
         .add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 5.0, 0.0));
     let way = turn_to_object_way(turn_goal(&f, me, target).unwrap(), Vec3::ZERO);

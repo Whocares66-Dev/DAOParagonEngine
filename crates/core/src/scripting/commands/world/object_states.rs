@@ -16,11 +16,12 @@ impl Functions<'_> {
         // A creature without a stats object (no properties, the convention `set_hero` uses) leaves the result -1
         // (`JZ` at 0x0066C548, the +0x7C4 attribute's Get answering null).
         let v = if self
+            .game
             .world
             .get(o)
             .is_some_and(|c| c.kind == ObjectType::Creature && !c.properties.is_empty())
         {
-            crate::game::party::names::background_defaults_index(self.world, o)
+            crate::game::party::names::background_defaults_index(self.game.world, o)
         } else {
             -1
         };
@@ -30,14 +31,14 @@ impl Functions<'_> {
 
     pub(crate) fn is_immortal(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        m.push(Value::Int(is_immortal(self.world, o)));
+        m.push(Value::Int(is_immortal(self.game.world, o)));
         Ok(())
     }
 
     pub(crate) fn engine_set_immortal(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        set_immortal(self.world, o, v);
+        set_immortal(self.game.world, o, v);
         Ok(())
     }
 
@@ -46,6 +47,7 @@ impl Functions<'_> {
     pub(crate) fn get_weapons_unsheathed_status(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
         let v = self
+            .game
             .world
             .get(o)
             .filter(|x| x.kind == ObjectType::Creature)
@@ -62,8 +64,8 @@ impl Functions<'_> {
         // and so is an id not there; the answer then stays -1 (`OR ESI, -1` at 0x00659E08, `JZ` at 0x00659E12). Any
         // other object answers the level its `CCObject` holds at +0x2B0 (0x00659E14), a placeable's, a trigger's or an
         // area of effect's as well as a creature's (`held_ai_level`).
-        let v = if self.world.object(o).is_some() {
-            crate::ai::ai_level::held_ai_level(self.world, o)
+        let v = if self.game.world.object(o).is_some() {
+            crate::ai::ai_level::held_ai_level(self.game.world, o)
         } else {
             -1
         };
@@ -76,7 +78,7 @@ impl Functions<'_> {
         let v = m.pop_int()?;
         // SETAILEVEL (0x00659E40) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x00659E80): any class but an
         // area, the module or the party, which `set_ai_level` tests.
-        crate::ai::ai_level::set_ai_level(self.world, o, v);
+        crate::ai::ai_level::set_ai_level(self.game.world, o, v);
         Ok(())
     }
 
@@ -86,7 +88,7 @@ impl Functions<'_> {
         // int is not 0 (`SETNZ` at 0x0066C172) through `CCObject::SetObjectInteractive` (CALL 0x0069BA70 at 0x0066C176).
         let (o, on) = Self::pop_object_property_value(m, args)?;
         let on = on != 0;
-        if self.world.object(o).is_some() {
+        if self.game.world.object(o).is_some() {
             self.set_object_interactive(o, on);
         }
         Ok(())
@@ -95,7 +97,8 @@ impl Functions<'_> {
     /// A creature's state `key` as its getter answers it: the state where the object is a creature (`default` where
     /// it holds none yet), 0 for anything `GetCreatureById` (0x005D58C0) finds no creature for.
     fn creature_state(&self, o: u32, key: &'static str, default: i32) -> i32 {
-        self.world
+        self.game
+            .world
             .get(o)
             .filter(|x| x.kind == ObjectType::Creature)
             .map_or(0, |x| x.state.get(key).copied().unwrap_or(default))
@@ -103,7 +106,7 @@ impl Functions<'_> {
 
     /// A creature's state `key` written; nothing for an object that is no creature.
     fn set_creature_state(&mut self, o: u32, key: &'static str, v: i32) {
-        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
             x.state.insert(key, v);
         }
     }
@@ -112,7 +115,7 @@ impl Functions<'_> {
     /// appearance's byte +0x50, 1 where none was given), -1 for anything else and for no object.
     pub(crate) fn get_creature_gender(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = match self.world.get(o) {
+        let v = match self.game.world.get(o) {
             Some(o) if o.kind == ObjectType::Creature => o.state.get("gender").copied().unwrap_or(1),
             _ => -1,
         };
@@ -125,7 +128,7 @@ impl Functions<'_> {
     /// anything else and for no object.
     pub(crate) fn get_creature_racial_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = match self.world.get(o) {
+        let v = match self.game.world.get(o) {
             Some(o) if o.kind == ObjectType::Creature => o.state.get("race").copied().unwrap_or(0),
             _ => -1,
         };
@@ -139,12 +142,14 @@ impl Functions<'_> {
     /// new look. With no tables at hand the answer is the state the host gave.
     pub(crate) fn is_humanoid(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = if self.data.is_some() {
+        let v = if self.game.tables.is_some() {
             i32::from(
-                self.world.get(o).is_some() && crate::game::combat::attack::deathblow_start::combat_humanoid(self, o),
+                self.game.world.get(o).is_some()
+                    && crate::game::combat::attack::deathblow_start::combat_humanoid(self, o),
             )
         } else {
-            self.world
+            self.game
+                .world
                 .get(o)
                 .map_or(0, |x| x.state.get("humanoid").copied().unwrap_or(0))
         };
@@ -167,6 +172,7 @@ impl Functions<'_> {
     pub(crate) fn get_group_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = self
+            .game
             .world
             .object(o)
             .map_or(-1, |x| x.state.get("group").copied().unwrap_or(-1));
@@ -179,6 +185,7 @@ impl Functions<'_> {
     pub(crate) fn get_team_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = self
+            .game
             .world
             .object(o)
             .map_or(-1, |x| x.state.get("team").copied().unwrap_or(-1));
@@ -191,6 +198,7 @@ impl Functions<'_> {
     pub(crate) fn get_combat_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let state = self
+            .game
             .world
             .get(o)
             .filter(|x| x.kind == ObjectType::Creature)
@@ -205,6 +213,7 @@ impl Functions<'_> {
     pub(crate) fn get_object_interactive(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
         let v = self
+            .game
             .world
             .object(o)
             .map_or(0, |x| x.state.get("interactive").copied().unwrap_or(1));
@@ -225,6 +234,7 @@ impl Functions<'_> {
     pub(crate) fn is_plot(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = self
+            .game
             .world
             .object(o)
             .map_or(0, |x| x.state.get("plot").copied().unwrap_or(0));
@@ -291,17 +301,18 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let team = m.pop_int()?;
         let in_area = self
+            .game
             .world
             .object(o)
-            .is_some_and(|x| self.world.get(x.area).is_some_and(|a| a.kind == ObjectType::Area));
+            .is_some_and(|x| self.game.world.get(x.area).is_some_and(|a| a.kind == ObjectType::Area));
         if !in_area {
             return Ok(());
         }
-        let before = self.world.team_of(o);
-        if let Some(x) = self.world.get_mut(o) {
+        let before = self.game.world.team_of(o);
+        if let Some(x) = self.game.world.get_mut(o) {
             x.state.entry("team_original").or_insert(before);
         }
-        self.world.change_team(o, team);
+        self.game.world.change_team(o, team);
         Ok(())
     }
 
@@ -331,7 +342,7 @@ impl Functions<'_> {
     pub(crate) fn set_plot(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let plot = i32::from(m.pop_int()? != 0);
-        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind.is_object()) {
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
             x.state.insert("plot", plot);
             if x.kind == ObjectType::Creature {
                 x.properties.set_regenerates(crate::game::combat::HEALTH, plot == 0);
@@ -350,7 +361,7 @@ impl Functions<'_> {
     pub(crate) fn set_creature_gender(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+        let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
         let held = x.state.get("gender").copied().unwrap_or(1);
@@ -360,7 +371,7 @@ impl Functions<'_> {
         let stored = crate::world::creature::appearance::set_gender(v);
         x.state.insert("gender", stored);
         crate::game::items::equipment::set_appearance(self, o, held != stored); // CALL 0x006C1400 at 0x0065A562
-        set_gender(self.world, o); // CALL 0x006A68C0 at 0x0065A56E
+        set_gender(self.game.world, o); // CALL 0x006A68C0 at 0x0065A56E
         Ok(())
     }
 
@@ -372,7 +383,7 @@ impl Functions<'_> {
     pub(crate) fn set_creature_racial_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+        let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
         if x.state.get("race").copied().unwrap_or(0) == v {
@@ -390,14 +401,14 @@ impl Functions<'_> {
     /// CALL at 0x006D78B2).
     pub(crate) fn set_stealth_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        let loading = self.world.game_mode_controller.mode() == GameMode::Loading;
-        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+        let loading = self.game.world.game_mode_controller.mode() == GameMode::Loading;
+        let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
         let changed = loading || x.state.get("stealth").copied().unwrap_or(0) != v;
         x.state.insert("stealth", v);
         if changed {
-            crate::game::effects::set_stealth_enabled(self.world, o); // 0x006D78B2
+            crate::game::effects::set_stealth_enabled(self.game.world, o); // 0x006D78B2
         }
         Ok(())
     }
@@ -408,7 +419,7 @@ impl Functions<'_> {
     /// everything the creature is doing ([`set_is_statue`]).
     pub(crate) fn set_creature_is_statue(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        set_is_statue(self.world, o, v != 0);
+        set_is_statue(self.game.world, o, v != 0);
         Ok(())
     }
 
@@ -417,7 +428,7 @@ impl Functions<'_> {
     /// alone; its hand items' effects follow (effects/hand_items.rs).
     pub(crate) fn set_creature_is_ghost(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+        let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
         let changed = x.state.get("ghost").copied().unwrap_or(0) != v;
@@ -444,7 +455,7 @@ impl Functions<'_> {
     pub(crate) fn set_reaction_override(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind.is_object()) {
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
             x.state.insert("reaction_override", v);
         }
         Ok(())
@@ -464,7 +475,7 @@ impl Functions<'_> {
     pub(crate) fn set_object_always_visible(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = i32::from(m.pop_int()? != 0);
-        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind.is_object()) {
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
             x.state.insert("always_visible", v);
         }
         Ok(())
@@ -529,7 +540,7 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut crate::scripting::commands::Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -933,7 +944,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::scripting::commands::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                     .is_err()
             );
         }
@@ -1035,7 +1046,7 @@ mod tests {
         machine.caller = c;
         assert!(
             machine
-                .run(&script, &mut crate::scripting::commands::Functions::new(&mut w))
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                 .is_err()
         );
     }
@@ -1156,7 +1167,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.caller = caller;
         machine
-            .run(&script, &mut crate::scripting::commands::Functions::new(w))
+            .run(&script, &mut crate::scripting::delivery::functions(w))
             .is_err()
     }
 

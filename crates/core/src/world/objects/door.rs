@@ -44,19 +44,19 @@ impl Functions<'_> {
     /// `in_scene` is set or the game is in neither a conversation nor a cutscene, else 1.0. The collision the same answer
     /// gives (`SetCollisionBlocking` 0x0074D350) is the host's physics.
     pub(crate) fn update_door_collision(&mut self, o: u32, in_scene: bool) {
-        let Some(appearance) = self.world.get(o).map(|p| p.appearance) else {
+        let Some(appearance) = self.game.world.get(o).map(|p| p.appearance) else {
             return;
         };
-        if !is_door(self.data, appearance) {
+        if !is_door(self.game.tables, appearance) {
             return;
         }
-        let blocks = door_blocks(self.world, self.data, o);
+        let blocks = door_blocks(self.game.world, self.game.tables, o);
         let scene_mode = matches!(
-            self.world.game_mode_controller.mode(),
+            self.game.world.game_mode_controller.mode(),
             GameMode::Dialog | GameMode::Cutscene
         );
         let open = !blocks && (in_scene || !scene_mode);
-        if let Some(p) = self.world.get_mut(o) {
+        if let Some(p) = self.game.world.get_mut(o) {
             p.fade_scale = if open { OPEN_DOOR_ALPHA } else { 1.0 };
         }
     }
@@ -67,16 +67,18 @@ impl Functions<'_> {
     /// its state after it. The host calls this as a conversation or a cutscene begins (`restore` false) and ends (true).
     pub fn show_doors_for_scene(&mut self, restore: bool) {
         let scene_mode = matches!(
-            self.world.game_mode_controller.mode(),
+            self.game.world.game_mode_controller.mode(),
             GameMode::Dialog | GameMode::Cutscene
         );
-        let area = crate::game::party::player::controlled_area(self.world);
+        let area = crate::game::party::player::controlled_area(self.game.world);
         let placeables: Vec<u32> = self
+            .game
             .world
             .ids()
             .into_iter()
             .filter(|&id| {
-                self.world
+                self.game
+                    .world
                     .get(id)
                     .is_some_and(|p| p.area == area && p.placeable.is_some())
             })

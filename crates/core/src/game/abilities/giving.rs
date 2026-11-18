@@ -78,16 +78,18 @@ impl Functions<'_> {
     /// The type an ability is given as: abi_base's ([`AbilityType::of_ability`]); with no tables, an item's ability
     /// where an item gives it.
     fn type_given(&self, ability: i32, item: Option<u32>) -> Option<AbilityType> {
-        match (self.data, item) {
+        match (self.game.tables, item) {
             (None, Some(_)) => Some(AbilityType::Item),
-            _ => AbilityType::of_ability(self.data, ability),
+            _ => AbilityType::of_ability(self.game.tables, ability),
         }
     }
 
     /// The animation tree an ability asks for: guitypes' `BlendTree` at abi_base's `GUIType`; a missing cell reads as
     /// row 0 and an empty name, as `CRules::GetInt` and `GetString` leave their outputs (0x0071EBB0..0x0071EBC8).
     fn ability_tree(&self, ability: i32) -> String {
-        let Some(data) = self.data else { return String::new() };
+        let Some(data) = self.game.tables else {
+            return String::new();
+        };
         let row = data
             .m2da_int(crate::TABLE_ABILITIES, "GUIType", ability, "")
             .unwrap_or(0);
@@ -98,13 +100,19 @@ impl Functions<'_> {
     /// An ability given to a creature (the module's head; `CCCreatureStats::AddAbility` 0x0071EAC0), `item` the item it
     /// comes from; whether it is new.
     pub fn add_ability(&mut self, creature: u32, ability: i32, item: Option<u32>, how: Acquisition) -> bool {
-        if !self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+        if !self
+            .game
+            .world
+            .get(creature)
+            .is_some_and(|o| o.kind == ObjectType::Creature)
+        {
             return false;
         }
         let Some(kind) = self.type_given(ability, item) else {
             return false; // JZ at 0x0071EB07
         };
         let held = self
+            .game
             .world
             .get(creature)
             .is_some_and(|o| o.abilities.of_type(kind).contains(&ability));
@@ -112,36 +120,43 @@ impl Functions<'_> {
             return false; // 0x0071EB1E..0x0071EB34
         }
         if !held {
-            if let Some(o) = self.world.get_mut(creature) {
+            if let Some(o) = self.game.world.get_mut(creature) {
                 o.abilities.push(kind, ability); // CALL 0x0076B540
             }
-            if crate::game::party::membership::in_party(self.world, creature) {
+            if crate::game::party::membership::in_party(self.game.world, creature) {
                 self.refresh_survival(); // CALL 0x00631F30 at 0x0071EB7F
             }
             self.count_tree_in(creature, ability);
         }
         // The item's tag, empty where the item is not one (0x0071EC16..0x0071EC2C).
         let item_tag = item
-            .and_then(|i| self.world.get(i).filter(|o| o.kind == ObjectType::Item))
+            .and_then(|i| self.game.world.get(i).filter(|o| o.kind == ObjectType::Item))
             .map(|o| o.tag.clone());
-        if let Some(o) = self.world.get_mut(creature) {
+        if let Some(o) = self.game.world.get_mut(creature) {
             o.abilities
                 .cooldowns
                 .find_or_create(ability, item_tag.as_deref().unwrap_or("")); // CALL 0x0071D6D0
         }
-        if kind == AbilityType::Item && crate::gui::quickbar::has_party_data(self.world, creature) {
+        if kind == AbilityType::Item && crate::gui::quickbar::has_party_data(self.game.world, creature) {
             let source = item.zip(item_tag.as_deref());
-            crate::game::party::item_abilities::add_or_update_instance(self.world, creature, ability, source); // 0x0071EC68
+            crate::game::party::item_abilities::add_or_update_instance(self.game.world, creature, ability, source); // 0x0071EC68
         }
         if !held && how == Acquisition::Live {
             let style = self
+                .game
                 .world
                 .get(creature)
                 .map(|o| o.abilities.weapon_style())
                 .unwrap_or_default();
             self.apply_passive(creature, ability, style, Direction::On); // CALL 0x0071B600 at 0x0071EC8C
             if kind == AbilityType::Item {
-                queue_ability_acquired(self.world, creature, ability, item.unwrap_or(OBJECT_INVALID), ACQUIRED);
+                queue_ability_acquired(
+                    self.game.world,
+                    creature,
+                    ability,
+                    item.unwrap_or(OBJECT_INVALID),
+                    ACQUIRED,
+                );
             }
         }
         !held
@@ -150,7 +165,9 @@ impl Functions<'_> {
     /// An ability's tree counted for one more holder, and asked applied for the first (0x0071EBCF..0x0071EC0A).
     fn count_tree_in(&mut self, creature: u32, ability: i32) {
         let name = self.ability_tree(ability);
-        let Some(o) = self.world.get_mut(creature) else { return };
+        let Some(o) = self.game.world.get_mut(creature) else {
+            return;
+        };
         let count = o.abilities.trees.entry(name.clone()).or_insert(0);
         *count += 1;
         if *count == 1 {
@@ -161,7 +178,9 @@ impl Functions<'_> {
     /// An ability's tree counted for one holder fewer, and asked removed with the last (0x0071EFE4..0x0071F05D).
     fn count_tree_out(&mut self, creature: u32, ability: i32) {
         let name = self.ability_tree(ability);
-        let Some(o) = self.world.get_mut(creature) else { return };
+        let Some(o) = self.game.world.get_mut(creature) else {
+            return;
+        };
         let Some(count) = o.abilities.trees.get_mut(&name) else {
             return;
         };
@@ -176,6 +195,7 @@ impl Functions<'_> {
     /// mode `how` (the module's head; `CCCreatureStats::RemoveAbility` 0x0071EF00).
     pub(crate) fn remove_ability(&mut self, creature: u32, ability: i32, kind: AbilityType, tag: &str, how: Removal) {
         if !self
+            .game
             .world
             .get(creature)
             .is_some_and(|o| o.abilities.of_type(kind).contains(&ability))
@@ -184,19 +204,20 @@ impl Functions<'_> {
         }
         if how != Removal::KeepAbility {
             if kind == AbilityType::Item {
-                queue_ability_acquired(self.world, creature, ability, OBJECT_INVALID, LOST); // 0x0071EF73
+                queue_ability_acquired(self.game.world, creature, ability, OBJECT_INVALID, LOST); // 0x0071EF73
             }
             let style = self
+                .game
                 .world
                 .get(creature)
                 .map(|o| o.abilities.weapon_style())
                 .unwrap_or_default();
             self.apply_passive(creature, ability, style, Direction::Off); // 0x0071EF84
-            if let Some(o) = self.world.get_mut(creature) {
+            if let Some(o) = self.game.world.get_mut(creature) {
                 o.abilities.cooldowns.forget(ability, tag); // 0x0071EFB7
                 o.abilities.erase(kind, ability); // 0x0071EFD5
             }
-            if crate::game::party::membership::in_party(self.world, creature) {
+            if crate::game::party::membership::in_party(self.game.world, creature) {
                 self.refresh_survival(); // 0x0071F002
             }
             self.count_tree_out(creature, ability);
@@ -206,10 +227,10 @@ impl Functions<'_> {
         match (kind, how) {
             (AbilityType::Item, Removal::CharGenClear) => {}
             (AbilityType::Item, _) => {
-                crate::game::party::item_abilities::remove_instance(self.world, creature, ability, tag)
+                crate::game::party::item_abilities::remove_instance(self.game.world, creature, ability, tag)
             }
-            _ => crate::gui::quickbar::remove_quickslots_for(self.world, creature, ability, None),
+            _ => crate::gui::quickbar::remove_quickslots_for(self.game.world, creature, ability, None),
         }
-        self.world.remove_queued_ability_commands(creature, ability); // CALL 0x0071E0D0
+        self.game.world.remove_queued_ability_commands(creature, ability); // CALL 0x0071E0D0
     }
 }

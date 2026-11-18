@@ -7,7 +7,6 @@ use super::*;
 use crate::gui::full_screen::Screen;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ACTIVATE_SOUND_BY_TAG, BEGIN_SLIDESHOW, BEGIN_TRAINING_STEP, CHAR_GEN_CLEAR_ABILITY_LIST, DEBUG_CONSOLE_COMMAND,
     DISPLAY_FLOATY_MESSAGE, DISPLAY_STATUS_MESSAGE, DO_AUTO_SAVE, GET_ACHIEVEMENT_COUNT_BY_ID, GET_AUTO_LEVEL_UP,
@@ -37,11 +36,11 @@ use std::sync::Arc;
 #[test]
 fn a_scene_raises_gui_opened_once_until_closed() {
     let mut w = World::default();
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert!(gui_opened(&mut f, 22, false));
     assert!(!gui_opened(&mut f, 22, false));
     assert!(gui_opened(&mut f, 9, false));
-    gui_closed(f.world, 22);
+    gui_closed(f.game.world, 22);
     assert!(gui_opened(&mut f, 22, false));
     assert!(!gui_opened(&mut f, -1, false));
     assert_eq!(
@@ -64,9 +63,9 @@ fn a_scene_raises_gui_opened_once_until_closed() {
 fn run(world: &mut World, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     machine.run(&script, &mut functions).unwrap();
-    let log = functions.log;
+    let log = functions.game.take_printed();
     (log, machine.stack().to_vec())
 }
 
@@ -204,22 +203,22 @@ fn console_commands_answer_as_the_exe_registers_them() {
         ],
     );
     assert_eq!(stack, [Value::String(Arc::from(""))]);
-    let mut f = Functions::new(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
     assert_eq!(
         f.console_command("RefreshModuleResources").unwrap(),
         "Module Resources Refreshed"
     );
     assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
     let mut bark = Bark;
-    f.scripts = Some(&mut bark);
+    f.game.scripts = Some(&mut bark);
     assert_eq!(f.console_command("runscript howl").unwrap(), "Failure: No such script");
     assert_eq!(
         f.console_command("runscript bark.ncs").unwrap(),
         "Failure: No such script"
     );
-    f.log.clear();
+    f.game.take_printed();
     assert_eq!(f.console_command("runscript bark loudly").unwrap(), "Success");
-    assert_eq!(f.log, ["barked", "console: runscript bark loudly: Success"]);
+    assert_eq!(f.game.printed(), ["barked", "console: runscript bark loudly: Success"]);
 }
 
 /// Console::AddRecipe (0x00616C70): with no argument (0x004C0E80 against "") the answer is its usage and nothing is
@@ -227,10 +226,10 @@ fn console_commands_answer_as_the_exe_registers_them() {
 #[test]
 fn addrecipe_with_no_argument_answers_its_usage_and_learns_nothing() {
     let mut world = World::default();
-    let mut f = Functions::new(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
     assert_eq!(f.console_command("addrecipe").unwrap(), "AddRecipe [recipe ID]");
     assert_eq!(f.console_command("addrecipe   ").unwrap(), "AddRecipe [recipe ID]");
-    assert!(f.world.party_recipes().is_empty());
+    assert!(f.game.world.party_recipes().is_empty());
 }
 
 /// Console::AddRecipe (0x00616C70): with no party (GetParty 0x005D57C0 null, 0x00616D20) the answer is the usage even
@@ -240,9 +239,9 @@ fn addrecipe_with_no_party_answers_its_usage_and_learns_nothing() {
     let mut world = World::default();
     let party = world.party();
     world.destroy(party);
-    let mut f = Functions::new(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
     assert_eq!(f.console_command("addrecipe 12").unwrap(), "AddRecipe [recipe ID]");
-    assert!(f.world.party_recipes().is_empty());
+    assert!(f.game.world.party_recipes().is_empty());
 }
 
 /// Console::AddRecipe (0x00616C70): the id is the argument's leading int as wcstol with base 0 reads it
@@ -251,13 +250,13 @@ fn addrecipe_with_no_party_answers_its_usage_and_learns_nothing() {
 #[test]
 fn addrecipe_learns_the_arguments_leading_int_as_wcstol_reads_it() {
     let mut world = World::default();
-    let mut f = Functions::new(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
     assert_eq!(f.console_command("addrecipe 0x10").unwrap(), "Added recipe 16");
     assert_eq!(f.console_command("addrecipe 010").unwrap(), "Added recipe 8");
     assert_eq!(f.console_command("addrecipe -3z").unwrap(), "Added recipe -3");
     assert_eq!(f.console_command("addrecipe 7 9").unwrap(), "Added recipe 7");
     assert_eq!(f.console_command("addrecipe abc").unwrap(), "Added recipe 0");
-    assert_eq!(f.world.party_recipes(), [16, 8, -3, 7, 0]);
+    assert_eq!(f.game.world.party_recipes(), [16, 8, -3, 7, 0]);
 }
 
 /// Console::AddRecipe (0x00616C70) through `Inventory::LearnRecipe` (0x007408B0): an id the party's list has, however
@@ -266,21 +265,21 @@ fn addrecipe_learns_the_arguments_leading_int_as_wcstol_reads_it() {
 fn addrecipe_appends_an_id_once_in_the_order_learnt_and_answers_added_regardless() {
     let mut world = World::default();
     *world.party_recipes_mut() = vec![5];
-    let mut f = Functions::new(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
     assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
     assert_eq!(f.console_command("addrecipe 5").unwrap(), "Added recipe 5");
     assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
-    assert_eq!(f.world.party_recipes(), [5, 12]);
+    assert_eq!(f.game.world.party_recipes(), [5, 12]);
 }
 
 /// Console::AddRecipe (0x00616C70) is reached by its word in any case (the console's Execute lower-cases it).
 #[test]
 fn addrecipe_is_reached_by_its_word_in_any_case() {
     let mut world = World::default();
-    let mut f = Functions::new(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
     assert_eq!(f.console_command("AddRecipe 12").unwrap(), "Added recipe 12");
     assert_eq!(f.console_command("ADDRECIPE 7").unwrap(), "Added recipe 7");
-    assert_eq!(f.world.party_recipes(), [12, 7]);
+    assert_eq!(f.game.world.party_recipes(), [12, 7]);
 }
 
 #[test]
@@ -425,8 +424,8 @@ fn read_ini_entries(data: &dyn crate::world::game::Data, entries: &[(&str, &str)
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = Some(data);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = Some(data);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -531,8 +530,8 @@ fn is_prc_available(data: Option<&dyn crate::world::game::Data>, below: &[Value]
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = data;
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = data;
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -601,8 +600,8 @@ fn get_prc_enabled_asks_the_install_and_is_package_loaded_the_campaigns_packages
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = Some(&AddIns);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = Some(&AddIns);
     machine.run(&script, &mut functions).unwrap();
     assert_eq!(
         machine.stack(),
@@ -684,7 +683,7 @@ fn show_start_menu(world: &mut World, pushed: Vec<Op>, args: u8) -> Result<Vec<V
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     machine
         .run(&script, &mut functions)
         .map(|_| machine.stack().to_vec())
@@ -797,7 +796,7 @@ fn toggle_game_pause(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, S
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     machine
         .run(&script, &mut functions)
         .map(|_| machine.stack().to_vec())
@@ -887,8 +886,8 @@ const POTION_ROW: crate::test_support::Tables = crate::test_support::Tables {
 
 /// SetQuickslot on a creature, as the script command makes it (no template).
 fn put_slot(world: &mut World, o: u32, slot: i32, ability: i32, tag: &str) {
-    let mut f = crate::scripting::commands::Functions::new(world);
-    f.data = Some(&POTION_ROW);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&POTION_ROW);
     set_quickslot(&mut f, o, slot, ability, tag, "");
 }
 
@@ -936,8 +935,8 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         }
     );
     let usable = |w: &mut World, slot: i32| {
-        let mut f = crate::scripting::commands::Functions::new(w);
-        f.data = Some(&POTION_ROW);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&POTION_ROW);
         quickslot_usable(&mut f, hero, slot)
     };
     assert_eq!(usable(&mut world, 7), Ok(()));
@@ -1139,7 +1138,7 @@ fn display_portrait_message(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Va
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     machine
         .run(&script, &mut functions)
         .map(|_| machine.stack().to_vec())
@@ -1239,7 +1238,7 @@ fn show_death_screen(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, S
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     machine
         .run(&script, &mut functions)
         .map(|_| machine.stack().to_vec())
@@ -2328,7 +2327,9 @@ fn load_cutscene_0x0066d230_pops_its_six_arguments_only() {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+        .unwrap();
     assert_eq!(machine.stack(), [Value::Int(99)], "only the six arguments are popped");
     assert_eq!(w.cutscenes_asked, [("cut".to_owned(), vec![("a".to_owned(), c)])]);
 }
@@ -2805,7 +2806,7 @@ fn plot_givers_names_stores_and_the_party_picker() {
 
 /// Runs `SetPartyPickerStage(area, table)` on the world.
 fn set_party_picker_stage(world: &mut World, area: &str, table: &str) {
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     let script = Arc::new(Script::assemble(
         "test",
         vec![
@@ -2902,7 +2903,7 @@ fn set_party_picker_stage_with(world: &mut World, pushed: Vec<Op>) -> Result<Vec
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     machine
         .run(&script, &mut functions)
         .map(|_| machine.stack().to_vec())
@@ -3083,8 +3084,8 @@ fn the_talk_table_answers_a_string_id() {
         ],
     ));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = Some(&talk);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = Some(&talk);
     machine.run(&script, &mut functions).unwrap();
     assert_eq!(
         machine.stack(),
@@ -3212,7 +3213,10 @@ fn atmosphere_colours_clear_abilities_completion() {
         Op::Retn,
     ]);
     let error = Machine::default()
-        .run(&Arc::new(Script::assemble("t", ops)), &mut Functions::new(&mut w))
+        .run(
+            &Arc::new(Script::assemble("t", ops)),
+            &mut crate::scripting::delivery::functions(&mut w),
+        )
         .unwrap_err();
     assert!(error.what.contains("parameter 22"), "{error}");
     // SetGameCompletionPercentage clamped.
@@ -3334,11 +3338,16 @@ fn start_char_gen_run(
         Op::Retn,
     ]);
     let script = Arc::new(Script::assemble("test", ops));
-    let mut functions = Functions::new(w);
-    functions.scripts = Some(&mut scripts);
-    functions.data = data;
+    let mut functions = crate::scripting::delivery::functions(w);
+    functions.game.scripts = Some(&mut scripts);
+    functions.game.tables = data;
     let result = Machine::default().run(&script, &mut functions);
-    let log = functions.log.into_iter().filter(|l| !l.starts_with("gui:")).collect();
+    let log = functions
+        .game
+        .take_printed()
+        .into_iter()
+        .filter(|l| !l.starts_with("gui:"))
+        .collect();
     (result, log)
 }
 
@@ -3610,7 +3619,7 @@ fn map_pins_are_waypoints_and_patches_abort() {
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let error = Machine::default()
-        .run(&script, &mut Functions::new(&mut world))
+        .run(&script, &mut crate::scripting::delivery::functions(&mut world))
         .unwrap_err();
     assert!(error.what.contains("-642"), "{error}");
 }
@@ -3650,12 +3659,12 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     assert_eq!(flag(&world, chest), Some(1));
     open_inventory(&mut world, chest, hero, 1);
     assert_eq!(flag(&world, chest), Some(0));
-    crate::scripting::commands::Functions::new(&mut world).emptied(chest);
+    crate::scripting::delivery::functions(&mut world).emptied(chest);
     assert!(!world.get(chest).unwrap().state.contains_key("interactive"));
     let other = world.add(ObjectType::Placeable, "other", "", OBJECT_INVALID, Vec3::ZERO);
     open_inventory(&mut world, other, hero, 0);
     assert_eq!(flag(&world, other), Some(1));
-    crate::scripting::commands::Functions::new(&mut world).emptied(other);
+    crate::scripting::delivery::functions(&mut world).emptied(other);
     assert_eq!(world.get(other).unwrap().state.get("interactive"), Some(&0));
 }
 
@@ -3905,7 +3914,7 @@ fn open_inventory_0x0065fa40_a_cell_that_is_no_object_fails_the_command() {
         let script = Arc::new(Script::assemble("test", ops));
         assert!(
             Machine::default()
-                .run(&script, &mut Functions::new(&mut world))
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
                 .is_err()
         );
         assert_eq!(world.interface.open_container, None);
@@ -4236,8 +4245,8 @@ fn begin_slideshow(world: &mut World, arg: Value) -> (Result<(), crate::scriptin
         ],
     ));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
-    functions.data = Some(&Slides);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(&Slides);
     let outcome = machine.run(&script, &mut functions);
     (outcome, machine.stack().to_vec())
 }
@@ -4334,8 +4343,8 @@ fn begin_slideshow_keeps_the_conversation_cut_at_the_first_dot() {
             ],
         ));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(world);
-        functions.data = Some(&Slides);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = Some(&Slides);
         machine.run(&script, &mut functions).unwrap();
         assert!(machine.stack().is_empty());
     };
@@ -4415,7 +4424,7 @@ fn the_switch_closes_the_hud_before_the_new_modes_events() {
 fn run_status(world: &mut World, ops: Vec<Op>) -> Result<Vec<Value>, String> {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let result = machine.run(&script, &mut Functions::new(world));
+    let result = machine.run(&script, &mut crate::scripting::delivery::functions(world));
     result.map(|_| machine.stack().to_vec()).map_err(|e| e.to_string())
 }
 
@@ -4704,7 +4713,7 @@ fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(world);
+        let mut functions = crate::scripting::delivery::functions(world);
         machine.run(&script, &mut functions).map_err(|e| e.to_string())
     };
     let mut world = world_with_a_tint();
@@ -4733,7 +4742,7 @@ fn run_fb_set_effect_enabled(world: &mut World, pushed: Vec<Op>) -> (Result<(), 
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
     (result, machine)
 }
@@ -5321,10 +5330,10 @@ fn set_training<'a>(
         ],
     ));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
-    functions.scripts = scripts;
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.scripts = scripts;
     machine.run(&script, &mut functions).unwrap();
-    functions.log
+    functions.game.take_printed()
 }
 
 /// A world in explore with the tutorials shown and no creature controlled.
@@ -5616,7 +5625,7 @@ fn set_training_mode_0x006636f0_fails_on_a_cell_that_is_no_int() {
         ],
     ));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
     assert!(machine.run(&script, &mut functions).is_err());
     assert_eq!(world.interface.training_mode, 0);
     assert!(!world.paused());
@@ -5852,7 +5861,9 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
         let script = Arc::new(Script::assemble("test", set(bad)));
         let mut machine = Machine::default();
         assert!(
-            machine.run(&script, &mut Functions::new(&mut w)).is_err(),
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .is_err(),
             "parameter {bad}"
         );
     }
@@ -5939,8 +5950,8 @@ fn max_level_after(xp: &'static [Option<i32>], cap: Option<f32>, mut ops: Vec<Op
         tables = tables.float(0x62, "Max", 19, cap);
     }
     let mut world = World::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = Some(&tables);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = Some(&tables);
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
@@ -6018,8 +6029,8 @@ fn an_achievement_counter_unlocks_at_its_threshold_once() {
         ..crate::test_support::Tables::NONE
     };
     let mut world = World::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = Some(&TABLE);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = Some(&TABLE);
     // (id, by) per call, the answer of each collected.
     let mut answers = Vec::new();
     for (id, by) in [(7, 3), (7, 3), (7, 3), (8, 1), (9, 1)] {
@@ -6081,8 +6092,8 @@ fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
         }
     }
     let mut world = World::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = Some(&Table);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = Some(&Table);
     let mut ask = |ops: Vec<Op>| {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
@@ -6159,8 +6170,8 @@ fn achievement_rows() -> crate::test_support::TableRows {
 /// Runs one command with its arguments over the achievements table above; the stack it leaves.
 fn achievement_command(world: &mut World, command: u16, args: Vec<Op>) -> Vec<Value> {
     let rows = achievement_rows();
-    let mut functions = Functions::new(world);
-    functions.data = Some(&rows);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(&rows);
     let n = args.len() as u8;
     let mut ops: Vec<Op> = args.into_iter().rev().collect();
     ops.push(Op::Action { command, args: n });
@@ -6276,8 +6287,8 @@ fn named_achievements() -> crate::test_support::TableRows {
 /// Runs `UnlockAchievement(name)` against [`named_achievements`] and answers what it left on the script's stack.
 fn unlock_by_name(world: &mut World, name: &str) -> Vec<Value> {
     let rows = named_achievements();
-    let mut functions = Functions::new(world);
-    functions.data = Some(&rows);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(&rows);
     let script = Arc::new(Script::assemble(
         "test",
         vec![
@@ -6430,8 +6441,8 @@ fn has_achievement_by_name_with_no_records_is_false() {
 fn get_has_achievement_answers_has_achievement_by_name() {
     let ask = |world: &mut World, name: &str| {
         let rows = named_achievements();
-        let mut functions = Functions::new(world);
-        functions.data = Some(&rows);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = Some(&rows);
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -6471,8 +6482,8 @@ fn unlock_notifications_reach_the_hosts_alerts() {
         .strings(crate::test_support::Strings::default().string(42, "Templar"));
     let mut world = World::default();
     let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = Some(&classes);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = Some(&classes);
     let script = Arc::new(Script::assemble(
         "test",
         vec![
@@ -6532,7 +6543,7 @@ fn show_spec_unlocked_notification_fails_on_a_cell_that_is_no_int() {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut world);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
         assert!(machine.run(&script, &mut functions).is_err());
         assert!(
             world.interface.alert_requests.is_empty(),
@@ -6552,7 +6563,7 @@ fn show_area_unlocked(world: &mut World, pushed: Vec<Op>, args: u8) -> (Result<(
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     let result = machine.run(&script, &mut functions).map_err(|e| format!("{e:?}"));
     (result, machine.stack().to_vec())
 }
@@ -6647,7 +6658,7 @@ fn set_completion(world: &mut World, pushed: Vec<Op>) -> (Result<(), String>, Ve
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     let result = machine.run(&script, &mut functions).map_err(|e| format!("{e:?}"));
     (result, machine.stack().to_vec())
 }
@@ -6828,7 +6839,7 @@ fn play_movie_0x0065ecb0_fails_for_a_cell_that_is_no_resource() {
         let mut world = World::default();
         world.switch_mode_at_once(GameMode::Combat, false);
         let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut world);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
         let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
         ops.push(Op::Action {
             command: PLAY_MOVIE,
@@ -7251,7 +7262,7 @@ fn display_floaty_message_0x00662180_a_failed_pop_fails_the_command_and_sends_no
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         world.interface.floaties.clear();
-        let result = machine.run(&script, &mut Functions::new(&mut world));
+        let result = machine.run(&script, &mut crate::scripting::delivery::functions(&mut world));
         assert!(result.is_err(), "slot {bad}");
         assert!(world.interface.floaties.is_empty(), "slot {bad}");
     }
@@ -7405,8 +7416,8 @@ fn offline_achievement_command(
     command: u16,
     arguments: Vec<Op>,
 ) -> Vec<Value> {
-    let mut functions = Functions::new(world);
-    functions.data = Some(table);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(table);
     let args = arguments.len() as _;
     let mut ops = arguments;
     ops.push(Op::Action { command, args });
@@ -7647,7 +7658,7 @@ fn two_argument_command_over_cells(command: u16, cells: &[Value]) -> (bool, Vec<
     let ok = machine
         .run(
             &Arc::new(Script::assemble("test", ops)),
-            &mut Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
         )
         .is_ok();
     let stack = machine.stack().to_vec();
@@ -7769,8 +7780,8 @@ fn increment_over_cells(
     table: &crate::test_support::TableRows,
     cells: &[Value],
 ) -> (bool, Vec<Value>) {
-    let mut functions = Functions::new(world);
-    functions.data = Some(table);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(table);
     let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
     ops.push(Op::Action {
         command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
@@ -8205,13 +8216,13 @@ fn set_object_property_0x0066be50_physics_controller_enabling_gives_the_creature
         .locals
         .ints
         .insert(PHYSICS_DISABLED.to_owned(), 1);
-    assert!(!Functions::new(&mut world).has_controller(c));
+    assert!(!crate::scripting::delivery::functions(&mut world).has_controller(c));
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(1)]);
     assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&0));
-    assert!(Functions::new(&mut world).has_controller(c));
+    assert!(crate::scripting::delivery::functions(&mut world).has_controller(c));
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
     assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
-    assert!(!Functions::new(&mut world).has_controller(c));
+    assert!(!crate::scripting::delivery::functions(&mut world).has_controller(c));
 }
 
 /// Case 0x347 is the creature cast's: a placeable's count and locals are left as they are.

@@ -590,14 +590,14 @@ fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
     world.add_object(door, area, crate::world::area_objects::Entry::Arrival);
     let walks = |w: &crate::world::World| w.walk_grid(area).unwrap().direct(a, b, Mover::default());
     assert!(!walks(&world), "shut as it is put down");
-    let mut f = crate::scripting::commands::Functions::new(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
     f.set_placeable_state(door, 1);
-    assert!(walks(f.world), "opened: open before the call returns");
+    assert!(walks(f.game.world), "opened: open before the call returns");
     f.set_trap_detected(door, 1);
-    assert!(!walks(f.world), "a detected trap there: no straight walk");
+    assert!(!walks(f.game.world), "a detected trap there: no straight walk");
     f.set_trap_detected(door, 0);
     f.set_placeable_state(door, 0);
-    assert!(!walks(f.world), "shut again");
+    assert!(!walks(f.game.world), "shut again");
 }
 
 /// Property 9 (exact for which point, to a tolerance for heights; `CCArea::GetSafeLocation` 0x0073E370, `IsLocationSafe`

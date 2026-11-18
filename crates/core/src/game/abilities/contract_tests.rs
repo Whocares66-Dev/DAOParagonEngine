@@ -104,16 +104,16 @@ fn run(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
     let script = Arc::new(Script::assemble("test", ops));
     let rows = rows();
     let mut machine = Machine::default();
-    let mut f = Functions::new(w);
-    f.data = Some(&rows);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&rows);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
 
 fn with_tables<T>(w: &mut World, call: impl FnOnce(&mut Functions<'_>) -> T) -> T {
     let rows = rows();
-    let mut f = Functions::new(w);
-    f.data = Some(&rows);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&rows);
     call(&mut f)
 }
 

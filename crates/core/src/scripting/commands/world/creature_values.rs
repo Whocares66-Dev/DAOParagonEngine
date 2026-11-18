@@ -10,7 +10,7 @@ use std::sync::Arc;
 impl Functions<'_> {
     // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
     pub(crate) fn set_creatures_global_max_time_before_decay(&mut self, m: &mut Machine) -> Result<(), String> {
-        self.world.decay.total_ms = f64::from(m.pop_int()?);
+        self.game.world.decay.total_ms = f64::from(m.pop_int()?);
         Ok(())
     }
 
@@ -19,7 +19,7 @@ impl Functions<'_> {
         // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
         // anything else and no object.
         let o = m.pop_object()?;
-        let v = self.world.get(o).map_or(-1, |o| match o.kind {
+        let v = self.game.world.get(o).map_or(-1, |o| match o.kind {
             ObjectType::Creature | ObjectType::Placeable => o.appearance & 0xFFFF,
             _ => -1,
         });
@@ -33,13 +33,13 @@ impl Functions<'_> {
         // The talk table's text of the name's strref, where it has one with text.
         let text = |x: &crate::world::state::object::Object| {
             let strref = x.state.get("name_strref").copied().filter(|&id| id >= 0);
-            strref.and_then(|id| self.data.and_then(|d| d.string(id)))
+            strref.and_then(|id| self.game.tables.and_then(|d| d.string(id)))
         };
         // The id is tried as an object (`GetObjectById` 0x005D5BE0 at 0x0066BC1D), then as an area
         // (`GetAreaById` 0x005D5960 at 0x0066BC4F), then as the module (`GetModuleById` 0x005D5910 at 0x0066BC7A);
         // none of them (the party, an id naming nothing) leaves the empty string the handler began with
         // (0x0066BBDA).
-        let name = match self.world.get(o) {
+        let name = match self.game.world.get(o) {
             // `LocString::GetText` of the name attribute (+0xD4): the text SetName gave, else the talk table's text
             // of the strref SetLocName gave (`state["name_strref"]`); the tag stands in for a name with neither: the
             // object's template name is kept apart from the object (#169).
@@ -51,7 +51,7 @@ impl Functions<'_> {
             // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
             Some(x) if x.kind == ObjectType::Area => text(x).unwrap_or_default(),
             // The module answers its name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, at 0x0066BC8A).
-            Some(x) if x.kind == ObjectType::Module => self.world.module_name.clone(),
+            Some(x) if x.kind == ObjectType::Module => self.game.world.module_name.clone(),
             _ => String::new(),
         };
         m.push(Value::String(Arc::from(name))); // CALL StackPushString at 0x0066BCB7
@@ -65,7 +65,7 @@ impl Functions<'_> {
         // 0x00838210; registered with the id 0x4F7C9 just before `ShowTutorials`, +0x98: [I], strong;
         // bio_appearance.md): the host's `interface.show_gore`.
         let o = m.pop_object()?;
-        let v = self.world.gore_level(o);
+        let v = self.game.world.gore_level(o);
         m.push(Value::Float(v));
         Ok(())
     }
@@ -76,7 +76,7 @@ impl Functions<'_> {
         // blood is the host's to draw from it.
         let o = m.pop_object()?;
         let g = m.pop_float()?;
-        if let Some(o) = self.world.get_mut(o) {
+        if let Some(o) = self.game.world.get_mut(o) {
             o.set_gore(g); // CALL 0x00747C40 in 0x0065D650
         }
         Ok(())
@@ -87,7 +87,7 @@ impl Functions<'_> {
         // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
         // below 0; an invalid object, 0. There is no dead flag.
         self.read_property_tables();
-        m.push(Value::Int(self.world.is_dead(o).into()));
+        m.push(Value::Int(self.game.world.is_dead(o).into()));
         Ok(())
     }
 
@@ -97,7 +97,7 @@ impl Functions<'_> {
         let kind = m.pop_int()?;
         // GetCreatureProperty (over 0x0066CF60): the result starts at -1.0 and only a creature (0x0066CFC3)
         // and a kind of 1 to 4 (0x0066CFE9) write it, with the total worked out as the engine does (properties.rs).
-        let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+        let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let known_kind = PropertyValue::from_script(kind); // 0x0066CF60
         let v = match known_kind.filter(|_| creature) {
             Some(kind) => self.property(o, property, kind).unwrap_or(-1.0),
@@ -115,9 +115,9 @@ impl Functions<'_> {
         // rows; none with no tables at hand).
         let o = m.pop_object()?;
         let property = m.pop_int()?;
-        let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+        let creature = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
         self.read_property_tables();
-        let v = match self.world.property_kind(o, property) {
+        let v = match self.game.world.property_kind(o, property) {
             Some(kind) if creature => kind.script_number(),
             _ => 0,
         };
@@ -134,7 +134,7 @@ impl Functions<'_> {
         // Only a creature (`GetCreatureById` 0x005D58C0, the JZ at 0x00669907) and a kind of 1 to 4 (the jump
         // table's bound, `ADD EAX,-1; CMP EAX,3; JA` at 0x00669923) reach a setter: TOTAL and BASE `SetBase`, CURRENT
         // `SetCurrent`, MODIFIER `SetModifier`. Anything else writes nothing and notifies nothing.
-        let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+        let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         if let Some(kind) = PropertyValue::from_script(kind).filter(|_| creature) {
             self.set_property(o, property, kind, value);
         }

@@ -165,7 +165,7 @@ fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: V
     let object = cx.object;
     let facing = host.parts().1.orientation.to_angle();
     let run = turn_toward_run(cx.f, object, way, facing);
-    let drawn = crate::world::objects::scene::controller_drawn(cx.f.world, object);
+    let drawn = crate::world::objects::scene::controller_drawn(cx.f.game.world, object);
     let ms = cx.update_ms as i32;
     let w = host.parts().1;
     match (run, turn) {

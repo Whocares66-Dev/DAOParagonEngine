@@ -16,21 +16,21 @@ impl Functions<'_> {
         // unordered compare and for -0.0) becomes the FLDZ's +0.0 (0x0073BF80), so no -0.0 is kept; 100 or more is
         // the float 100.0 (0x00AE752C, `JP` at 0x0073BFAC).
         let p = m.pop_float()?;
-        self.world.interface.completion = if p > 0.0 { p.min(100.0) } else { 0.0 };
+        self.game.world.interface.completion = if p > 0.0 { p.min(100.0) } else { 0.0 };
         Ok(())
     }
 
     // UnlockAchievementByID 0x00651BE0 (0x0047DAC0): one record serves the id and the name, the table's row and its
     // `AchievementID`; a row with no name cannot unlock (`unlock_achievement_by_index`).
     pub(crate) fn unlock_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         let id = m.pop_int()?;
-        unlock_achievement_by_index(ui, self.data, id); // CALL 0x0047DAC0 at 0x00651CB0
+        unlock_achievement_by_index(ui, self.game.tables, id); // CALL 0x0047DAC0 at 0x00651CB0
         Ok(())
     }
 
     pub(crate) fn get_has_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         let id = m.pop_int()?;
         m.push(Value::Int(ui.achievements.contains(&id).into()));
         Ok(())
@@ -38,7 +38,7 @@ impl Functions<'_> {
 
     // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and their targets are those the offline achievements' initialiser makes of achievements.gda (below).
     pub(crate) fn increment_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
         // the record (column 0xE43D219B; 1 where the cell is empty, -1 where it is below 0: `achievement_target`): on reaching it the count is held there and, if the
         // record was not unlocked, it is (`UnlockAchievementByIndex` 0x0047DAC0) and the command answers TRUE; else FALSE.
@@ -48,7 +48,7 @@ impl Functions<'_> {
         // the count is only kept.
         let id = m.pop_int()?;
         let by = m.pop_int()?;
-        let threshold = self.data.map(|d| {
+        let threshold = self.game.tables.map(|d| {
             if d.m2da_string(ACHIEVEMENTS, "AchievementID", id, "").is_some() {
                 Some(achievement_target(d, id))
             } else {
@@ -69,7 +69,7 @@ impl Functions<'_> {
                         // not the unlock takes (a record with no name stays locked and answers TRUE again).
                         let was_locked = !ui.achievements.contains(&id);
                         if was_locked {
-                            unlock_achievement_by_index(ui, self.data, id); // CALL 0x0047DAC0 at 0x0047EBDF
+                            unlock_achievement_by_index(ui, self.game.tables, id); // CALL 0x0047DAC0 at 0x0047EBDF
                         }
                         was_locked
                     }
@@ -84,9 +84,9 @@ impl Functions<'_> {
     // UnlockAchievement 0x00651BE0 (0x0047D7C0): the record whose name is the string (exact), the same record
     // `UnlockAchievementByID` unlocks; no such record, nothing. With no tables the name alone is kept.
     pub(crate) fn unlock_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         let name = m.pop_string()?;
-        match self.data {
+        match self.game.tables {
             None => {
                 ui.achievement_names.insert(name.to_string());
             }
@@ -101,15 +101,15 @@ impl Functions<'_> {
 
     // GetHasAchievement 0x00651CF0: `OnlineFeatures::HasAchievementByName` 0x0047A610.
     pub(crate) fn get_has_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         let name = m.pop_string()?;
-        m.push(Value::Int(ui.has_achievement_by_name(self.data, &name).into()));
+        m.push(Value::Int(ui.has_achievement_by_name(self.game.tables, &name).into()));
         Ok(())
     }
 
     // GetAchievementCountByID 0x00666810: handler (DAOLib dev/script_commands)
     pub(crate) fn get_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         let id = m.pop_int()?;
         m.push(Value::Int(ui.achievement_counts.get(&id).copied().unwrap_or(0)));
         Ok(())
@@ -292,10 +292,7 @@ mod tests {
     #[test]
     fn get_achievement_count_0x00666810_reads_the_count_increment_keeps() {
         use crate::scripting::commands::names::{GET_ACHIEVEMENT_COUNT_BY_ID, INCREMENT_ACHIEVEMENT_COUNT_BY_ID};
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         use std::sync::Arc;
         let mut ops = Vec::new();
         for _ in 0..2 {
@@ -315,8 +312,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut w = crate::world::World::default();
         let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut w);
-        functions.data = Some(&OneAchievement);
+        let mut functions = crate::scripting::delivery::functions(&mut w);
+        functions.game.tables = Some(&OneAchievement);
         assert!(machine.run(&script, &mut functions).is_ok());
         // Each increment's answer (FALSE, then TRUE as it unlocks) under the count read after it.
         assert_eq!(machine.stack().to_vec(), [I(0), I(4), I(1), I(5)]);

@@ -47,7 +47,9 @@ impl Functions<'_> {
     /// (`CCObject::SetObjectInteractive` 0x0069BA70). Being interactive does not by itself mean a marker: the object's
     /// class decides ([`Self::shows_marker`]), asked after the new state is stored.
     pub(crate) fn set_object_interactive(&mut self, object: u32, on: bool) {
-        let Some(o) = self.world.get_mut(object) else { return };
+        let Some(o) = self.game.world.get_mut(object) else {
+            return;
+        };
         o.state.insert("interactive", i32::from(on));
         if self.shows_marker(object) {
             self.add_marker(object);
@@ -61,12 +63,14 @@ impl Functions<'_> {
     /// loot (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840), anything else never (`CCObject`'s `ReturnFalse`
     /// 0x005C5E80).
     pub(super) fn shows_marker(&self, object: u32) -> bool {
-        match self.world.get(object).map(|o| o.kind) {
+        match self.game.world.get(object).map(|o| o.kind) {
             Some(ObjectType::Placeable) => crate::world::objects::placeables::placeable_should_show_interactive_effect(
-                self.world, self.data, object,
+                self.game.world,
+                self.game.tables,
+                object,
             ),
             Some(ObjectType::Creature) => {
-                crate::world::creature::effect_queries::creature_should_show_interactive_effect(self.world, object)
+                crate::world::creature::effect_queries::creature_should_show_interactive_effect(self.game.world, object)
             }
             _ => false,
         }
@@ -76,7 +80,7 @@ impl Functions<'_> {
     /// a new innate effect of the marker's type, the object its own creator, applied to it at once, which starts the
     /// shimmer ([`apply_marker`]). Asking twice makes one marker.
     pub(crate) fn add_marker(&mut self, object: u32) {
-        if !self.shows_marker(object) || !innate_markers(self.world, object).is_empty() {
+        if !self.shows_marker(object) || !innate_markers(self.game.world, object).is_empty() {
             return;
         }
         let mut marker = self.new_effect(TYPE_INTERACTIVE_MARKER, object);
@@ -87,7 +91,7 @@ impl Functions<'_> {
     /// Takes an object's markers off it, each ended as any effect is (`CCObject::RemoveInnateType2Effects` 0x0069B830):
     /// when it stops being interactive, when its loot is taken, when a corpse is revived.
     pub(crate) fn remove_markers(&mut self, object: u32) {
-        for id in innate_markers(self.world, object) {
+        for id in innate_markers(self.game.world, object) {
             self.remove_effect(object, id);
         }
     }

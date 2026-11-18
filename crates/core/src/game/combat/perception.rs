@@ -191,7 +191,7 @@ impl Functions<'_> {
     /// `ForScript_ClearPerceptionList` (0x006B8D20): a creature's perception forgotten, with no event; by a death
     /// (`OnHealthChanged` 0x006BC516) and by the scripts' ClearPerceptionList.
     pub(crate) fn clear_perception_list(&mut self, o: u32) {
-        if let Some(x) = self.world.get_mut(o) {
+        if let Some(x) = self.game.world.get_mut(o) {
             x.creature.perception.forget_all();
         }
     }
@@ -200,7 +200,7 @@ impl Functions<'_> {
     /// `IsObjectHostile`, with no test of death or activity, so one that died counts until its perception drops it.
     pub(crate) fn perceives_hostiles(&self, o: u32) -> bool {
         self.creature_data(o)
-            .is_some_and(|c| c.perception.perceived().any(|p| hostile_to(self.world, o, p)))
+            .is_some_and(|c| c.perception.perceived().any(|p| hostile_to(self.game.world, o, p)))
     }
 }
 
@@ -920,8 +920,8 @@ pub struct SurvivalTables {
 impl crate::scripting::commands::Functions<'_> {
     /// [`refresh_survival`] with the functions' tables.
     pub fn refresh_survival(&mut self) {
-        let data = self.data;
-        refresh_survival(self.world, data);
+        let data = self.game.tables;
+        refresh_survival(self.game.world, data);
     }
 }
 

@@ -24,7 +24,8 @@ use crate::math::Vec3;
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
     let (object, now) = (cx.object, cx.now);
     let Some(l) =
-        cx.f.world
+        cx.f.game
+            .world
             .get(object)
             .and_then(|o| o.current.as_ref())
             .and_then(|c| c.location)
@@ -32,25 +33,26 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         return Answer::Done;
     };
     let skip_walk_test =
-        cx.f.world
+        cx.f.game
+            .world
             .get(object)
             .and_then(|o| o.current.as_ref())
             .and_then(|c| c.flags.first().copied())
             .unwrap_or(false);
-    let mover = mover_of(cx.ctx.data, cx.f.world, object);
+    let mover = mover_of(cx.ctx.data, cx.f.game.world, object);
     // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
     let personal_space = crate::game::combat::attack::reach::per_space(cx.f, object);
     // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations the
     // creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command location's:
     // the grid of that area.
-    let grid = cx.f.world.walk_grid_of(object);
+    let grid = cx.f.game.world.walk_grid_of(object);
     let walks = |from: Vec3, to: Vec3| {
         // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
         // placeable counter not minded. In an area with no grid the walk test fails.
         WalkGrid::can_walk_straight(grid, from, to, mover, true, true)
     };
     let flight = crate::game::carry_out::fly_at(
-        cx.f.world,
+        cx.f.game.world,
         object,
         &l,
         skip_walk_test,
@@ -69,7 +71,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
             no_collision,
         } => {
             if no_collision {
-                crate::ai::movement::disable_controller_collision(cx.f.world, object); // CALL at 0x007A2F86
+                crate::ai::movement::disable_controller_collision(cx.f.game.world, object); // CALL at 0x007A2F86
             } else if let Some(events) = host.fly_clip(clip) {
                 host.controller_off_at(now + crate::ai::movement::ms_seconds(events.collision_ms));
             }
@@ -81,7 +83,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
                 percentage: fraction,
             };
             let play = PlayingAnimation::added_by_start(clip, Some(placement), false);
-            if let Some(o) = cx.f.world.get_mut(object) {
+            if let Some(o) = cx.f.game.world.get_mut(object) {
                 o.sub_actions.push(Entry::new(
                     SubAction::PlayAnimation(Box::new(PlayAnimationStep::new(play, PlayAddedBy::Flight))),
                     true,

@@ -59,8 +59,8 @@ pub(crate) fn add(w: &mut World, o: u32, ability: i32) {
         Op::Retn,
     ];
     let script = std::sync::Arc::new(Script::assemble("t", ops));
-    let mut f = crate::scripting::commands::Functions::new(w);
-    f.data = Some(&AddRows);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&AddRows);
     Machine::default().run(&script, &mut f).unwrap();
 }
 
@@ -77,8 +77,8 @@ pub(crate) fn ability_command(w: &mut World, command: u16, args: &[Value]) -> Re
     let script = std::sync::Arc::new(Script::assemble("t", ops));
     let mut machine = Machine::default();
     machine.caller = w.hero();
-    let mut f = crate::scripting::commands::Functions::new(w);
-    f.data = Some(&AddRows);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&AddRows);
     machine.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
     Ok(machine.stack().to_vec())
 }
@@ -122,7 +122,7 @@ pub(crate) fn set_group_hostility(w: &mut World, a: i32, b: i32, value: i32) {
 pub(crate) fn health_thirty_of_fifty(w: &mut World) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let mut f = crate::scripting::commands::Functions::new(w);
+    let mut f = crate::scripting::delivery::functions(w);
     f.set_property(c, crate::game::combat::HEALTH, crate::world::properties::BASE, 50.0);
     f.set_property(c, crate::game::combat::HEALTH, crate::world::properties::CURRENT, 30.0);
     c
@@ -130,7 +130,7 @@ pub(crate) fn health_thirty_of_fifty(w: &mut World) -> u32 {
 
 /// Sets the creature's Health current as `SetCreatureProperty` does, and reads it back.
 pub(crate) fn set_health_current(w: &mut World, c: u32, value: f32) -> f32 {
-    crate::scripting::commands::Functions::new(w).set_property(
+    crate::scripting::delivery::functions(w).set_property(
         c,
         crate::game::combat::HEALTH,
         crate::world::properties::CURRENT,

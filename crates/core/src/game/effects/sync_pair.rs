@@ -150,11 +150,11 @@ fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Optio
 /// creator on the other creature is ended, its holder's script told, and an equipped, innate or death one spared.
 /// Without the tables nothing is sync, and nothing is refused.
 pub(super) fn refused(f: &mut Functions<'_>, holder: u32, e: &EffectData) -> bool {
-    let Some(data) = f.data else { return false };
-    let Some(why) = refusal(f.world, data, holder, e) else {
+    let Some(data) = f.game.tables else { return false };
+    let Some(why) = refusal(f.game.world, data, holder, e) else {
         return false;
     };
-    f.log.push(format!(
+    f.game.print(format!(
         "effect {} of ability {} on {holder} refused: {}",
         e.kind,
         e.ability,
@@ -203,9 +203,9 @@ impl EffectData {
 /// end of `ApplyEffect` 0x007A0E30, from 0x007A12A0). `events` is the holder's notify byte (+4, read at 0x007A12AE):
 /// off, while the holder's effects are applied again quietly, nothing is started.
 pub(super) fn start(f: &mut Functions<'_>, holder: u32, e: &mut EffectData, notify: Notify) {
-    let Some(data) = f.data else { return };
-    if may_start(f.world, data, holder, e) && notify == Notify::Told {
-        take_holder(f.world, data, holder, e);
+    let Some(data) = f.game.tables else { return };
+    if may_start(f.game.world, data, holder, e) && notify == Notify::Told {
+        take_holder(f.game.world, data, holder, e);
     }
 }
 
@@ -382,7 +382,7 @@ impl Functions<'_> {
     /// finds its safe spot (`JumpToObject` at 0x007A3F48, `JumpToLocation` at 0x007A42AD). Without the tables
     /// nothing is sync.
     pub fn remove_sync_effects(&mut self, holder: u32) {
-        let Some(data) = self.data else { return };
+        let Some(data) = self.game.tables else { return };
         self.remove_effects_where(holder, |e| is_sync(data, e));
     }
 }

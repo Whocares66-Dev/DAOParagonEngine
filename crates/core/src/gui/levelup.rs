@@ -80,18 +80,20 @@ pub type Step = (i32, Vec<i32>);
 /// the creature is as it was when this returns (the checks work on a copy of its abilities and properties that is put back).
 /// The events are those between `CHARGEN_START` and `CHARGEN_END`, which the caller raises around them.
 pub fn plan(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
-    if f.world
+    if f.game
+        .world
         .get(creature)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err(format!("object {creature} is not a creature"));
     }
     let saved = f
+        .game
         .world
         .get(creature)
         .map(|o| (o.abilities.clone(), o.properties.clone()));
     let result = plan_checked(f, creature, spend);
-    if let (Some(o), Some((abilities, properties))) = (f.world.get_mut(creature), saved) {
+    if let (Some(o), Some((abilities, properties))) = (f.game.world.get_mut(creature), saved) {
         o.abilities = abilities;
         o.properties = properties;
     }
@@ -131,6 +133,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         }
         // The attribute's maximum: its row's Max (an attribute with no row is not held back).
         let max = f
+            .game
             .world
             .get(creature)
             .and_then(|o| o.properties.property(attribute))
@@ -142,7 +145,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             ));
         }
         left.attribute -= n as f32;
-        if let Some(o) = f.world.get_mut(creature) {
+        if let Some(o) = f.game.world.get_mut(creature) {
             o.properties.set(attribute, BASE, base + n as f32);
         }
         steps.push((CHARGEN_ASSIGN_ATTRIBUTES, vec![attribute, n]));
@@ -157,7 +160,8 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         }
         chosen.push(ability);
         let kind = f
-            .data
+            .game
+            .tables
             .and_then(|d| d.m2da_int(ABI_BASE, "AbilityType", ability, ""))
             .ok_or_else(|| format!("ability {ability} has no row in abi_base"))?;
         if !(1..=3).contains(&kind) {
@@ -165,7 +169,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
                 "ability {ability} is not a skill, talent or spell (type {kind})"
             ));
         }
-        if f.world.get(creature).is_some_and(|o| o.abilities.holds(ability)) {
+        if f.game.world.get(creature).is_some_and(|o| o.abilities.holds(ability)) {
             return Err(format!("the creature already has ability {ability}"));
         }
         let (points_left, name) = if kind == SKILL {
@@ -213,13 +217,14 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             return Err(format!("ability {ability} is given twice"));
         }
         chosen.push(ability);
-        if f.data
+        if f.game
+            .tables
             .and_then(|d| d.m2da_int(ABI_BASE, "AbilityType", ability, ""))
             .is_none()
         {
             return Err(format!("specialization {ability} has no row in abi_base"));
         }
-        if f.world.get(creature).is_some_and(|o| o.abilities.holds(ability)) {
+        if f.game.world.get(creature).is_some_and(|o| o.abilities.holds(ability)) {
             return Err(format!("the creature already has ability {ability}"));
         }
         if left.specialization < 1.0 {
@@ -246,7 +251,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
 
 /// Which prerequisite of an ability a creature lacks (`IsAbilityAvailable`'s tests, combat.rs), in words.
 fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
-    let Some(d) = f.data else {
+    let Some(d) = f.game.tables else {
         return "no tables to read".into();
     };
     let column = |c: &str| d.m2da_int(ABI_BASE, c, ability, "").unwrap_or(0);
@@ -260,7 +265,7 @@ fn why_not(f: &mut Functions<'_>, creature: u32, ability: i32) -> String {
     if level < level_needed as f32 {
         return format!("it needs level {level_needed} and the creature is level {level}");
     }
-    if needs != 0 && !f.world.get(creature).is_some_and(|c| c.abilities.holds(needs)) {
+    if needs != 0 && !f.game.world.get(creature).is_some_and(|c| c.abilities.holds(needs)) {
         return format!("it needs ability {needs} first");
     }
     if attribute != 0 {
@@ -334,8 +339,8 @@ mod tests {
         let (mut world, c) = scene();
         let data = rows();
         let result = {
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&data);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&data);
             plan(&mut f, c, spend)
         };
         (result, world, c)

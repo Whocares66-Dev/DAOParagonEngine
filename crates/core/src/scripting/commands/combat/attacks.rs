@@ -25,7 +25,7 @@ impl Functions<'_> {
         let effect1 = self.pop_effect(m)?;
         let result2 = m.pop_int()?;
         let effect2 = self.pop_effect(m)?;
-        let Some(o) = self.world.get_mut(attacker) else {
+        let Some(o) = self.game.world.get_mut(attacker) else {
             return Ok(());
         };
         let Some(target) = o
@@ -54,7 +54,12 @@ impl Functions<'_> {
     pub(crate) fn set_attack_duration(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let object = m.pop_object()?;
         let seconds = m.pop_float()?;
-        if let Some(o) = self.world.get_mut(object).filter(|o| o.kind == ObjectType::Creature) {
+        if let Some(o) = self
+            .game
+            .world
+            .get_mut(object)
+            .filter(|o| o.kind == ObjectType::Creature)
+        {
             if command == SET_ATTACK_DURATION {
                 o.creature.combat.set_attack_duration(seconds);
             } else {
@@ -74,11 +79,12 @@ impl Functions<'_> {
         let attacker = m.pop_object()?;
         let id = m.pop_int()?;
         let e = self
+            .game
             .world
             .get_mut(attacker)
             .and_then(|o| o.creature.combat.take_impact_effect(id))
             .unwrap_or_default();
-        let kept = self.world.keep(EngineData::Effect(e));
+        let kept = self.game.world.keep(EngineData::Effect(e));
         m.push(Value::Engine(Engine { kind: EFFECT, id: kept }));
         Ok(())
     }

@@ -61,9 +61,9 @@ fn one_blow(result: i32, target: u32, left: bool) -> Swing {
 /// it queued: the object each event is for and the event.
 fn struck(g: &mut Game, c: u32, d: u32, blow: &Swing, ranged: bool) -> Vec<(u32, EventData)> {
     g.with(|f| {
-        crate::game::combat::attack::swing::attack_impact(f.world, c, d, blow);
+        crate::game::combat::attack::swing::attack_impact(f.game.world, c, d, blow);
         landed_blow(f, c, d, blow, ranged);
-        f.world.take_due_for_test()
+        f.game.world.take_due_for_test()
     })
 }
 

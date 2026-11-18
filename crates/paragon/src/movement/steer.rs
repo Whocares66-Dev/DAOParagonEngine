@@ -173,8 +173,8 @@ pub(crate) fn drive_leader(
                 let data = install
                     .as_ref()
                     .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-                let mut f = paragon_core::scripting::commands::Functions::new(&mut world.0);
-                f.data = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+                let mut f = paragon_core::scripting::delivery::functions(&mut world.0);
+                f.game.tables = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
                 turn_to_angle(&mut f, object.0, camera);
             }
             None => walker.turning = Some(paragon_core::math::Vec3::from_angle(camera)),
@@ -219,9 +219,9 @@ pub(crate) fn drive_leader(
     // `IsInCombat` (0x006A2580) as the move update asks it of the creatures in the way, CALL 0x007A959B in 0x007A9130.
     let in_combat = |w: &paragon_core::world::World, o: u32| paragon_core::game::approach::is_in_combat(w, o); // CALL 0x007A959B
     let now = crate::scripting::creature_clock(&world);
-    let mut f = paragon_core::scripting::commands::Functions::new(&mut world.0);
+    let mut f = paragon_core::scripting::delivery::functions(&mut world.0);
     if let Some(data) = data.as_ref() {
-        f.data = Some(data);
+        f.game.tables = Some(data);
     }
     let Some(step) = paragon_core::ai::drive::drive(&mut f, object.0, walker.mover()) else {
         return;
@@ -233,7 +233,7 @@ pub(crate) fn drive_leader(
         && let Ok((mut performer, mut player)) = stances.single_mut()
     {
         crate::scripting::performer::weapons::set_weapon_state(
-            f.world,
+            f.game.world,
             &mut performer,
             &mut player,
             object.0,
@@ -353,7 +353,7 @@ mod tests {
             0,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::scripting::commands::Functions::new(&mut script.0).set_health(id, if dead { 0 } else { 5 });
+        paragon_core::scripting::delivery::functions(&mut script.0).set_health(id, if dead { 0 } else { 5 });
         assert_eq!(script.0.creature_dead(id), dead);
         let controlled = app
             .world_mut()

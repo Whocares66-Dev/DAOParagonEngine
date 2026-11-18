@@ -9,7 +9,7 @@ impl Functions<'_> {
         // LogStoryEvent (0x00666DA0): an id above 0 (`JLE` at 0x00666DF6) is logged with an empty string (0x00666E13).
         let id = m.pop_int()?;
         if id > 0 {
-            self.world.for_script_log_story_event(id, ""); // CALL 0x00643BF0 at 0x00666E36
+            self.game.world.for_script_log_story_event(id, ""); // CALL 0x00643BF0 at 0x00666E36
         }
         Ok(())
     }
@@ -23,16 +23,16 @@ impl Functions<'_> {
         // A cell that is no string fails the command (-639, `JNZ` at 0x00663F52 not taken). Nothing more without a journal,
         // the module's (`GetJournal` 0x005D5810 null without a module: `JZ` at 0x00663F7B, and RemoveQuest's after its call).
         let name = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663F4B
-        if self.world.get(self.world.module()).is_none() {
+        if self.game.world.get(self.game.world.module()).is_none() {
             return Ok(()); // CALL 0x005D5810 at 0x00663F72
         }
         // `Journal::IsInPlotGroups` CALL 0x00663F84 (CloseQuestGroup), 0x00664064 (RemoveQuest).
-        let group = self.world.journal.has_group(&name); // CALL 0x00663F84
+        let group = self.game.world.journal.has_group(&name); // CALL 0x00663F84
         match (command, group) {
             (CLOSE_QUEST_GROUP, true) => self.complete_plot_group(&name, false), // CALL 0x006F5DA0 at 0x00663F96
             (CLOSE_QUEST_GROUP, false) => self.complete_plot(&name, false),      // CALL 0x006F5380 at 0x00663FA2
             (_, false) => {
-                self.world.journal.remove_plot(&name);
+                self.game.world.journal.remove_plot(&name);
             }
             _ => {}
         }
@@ -47,13 +47,13 @@ impl Functions<'_> {
         // 0x005D57C0, `JZ` at 0x00663E1A) or a journal, the module's (`GetJournal` 0x005D5810 null without a
         // module, `JZ` at 0x00663E31).
         let plot = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663DEC
-        let party = crate::game::party::membership::get_party(self.world); // CALL 0x005D57C0 at 0x00663E13
-        let journal = self.world.get(self.world.module()).is_some(); // CALL 0x005D5810 at 0x00663E28
+        let party = crate::game::party::membership::get_party(self.game.world); // CALL 0x005D57C0 at 0x00663E13
+        let journal = self.game.world.get(self.game.world.module()).is_some(); // CALL 0x005D5810 at 0x00663E28
         if party.is_none() || !journal {
             return Ok(());
         }
         let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default(); // CALL 0x0075F070 at 0x00663E48
-        self.world.journal.story_plot = resref;
+        self.game.world.journal.story_plot = resref;
         Ok(())
     }
 }
@@ -75,10 +75,7 @@ mod tests {
     /// `after`: the result and the stack left.
     fn set_story_plot(w: &mut crate::world::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         use crate::scripting::commands::names::SET_STORY_PLOT;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops = vec![
             Op::Const(cell),
             Op::Action {
@@ -99,7 +96,7 @@ mod tests {
         );
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut functions = Functions::new(w);
+        let mut functions = crate::scripting::delivery::functions(w);
         let result = machine.run(&script, &mut functions).map_err(|_| ());
         (result, machine.stack().to_vec())
     }
@@ -191,17 +188,16 @@ mod tests {
         cell: Value,
         after: &[Value],
     ) -> (Result<(), ()>, Vec<Value>) {
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops = vec![Op::Const(cell), Op::Action { command, args: 1 }];
         ops.extend(after.iter().cloned().map(Op::Const));
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let result = machine.run(&script, &mut Functions::new(w)).map_err(|_| ());
+        let result = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|_| ());
         (result, machine.stack().to_vec())
     }
 

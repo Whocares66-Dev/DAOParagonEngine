@@ -128,7 +128,7 @@ impl Functions<'_> {
     /// flag 1: a health taken to 0 kills), and, putting on, health's current raised by the pair's amount where
     /// [`tops_up`] holds. Each pair is finished, top-up and all, before the next.
     pub(crate) fn apply_passive(&mut self, creature: u32, ability: i32, style: WeaponStyle, direction: Direction) {
-        let Some(data) = self.data else { return };
+        let Some(data) = self.game.tables else { return };
         let sign = match direction {
             Direction::On => 1.0,
             Direction::Off => -1.0,
@@ -146,10 +146,15 @@ impl Functions<'_> {
 
     /// The style of a creature's hands now (`GetWeaponStyleCondition` 0x0071A0C0); no style for anything but a creature.
     pub(crate) fn weapon_style_of_hands(&self, creature: u32) -> WeaponStyle {
-        if !self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+        if !self
+            .game
+            .world
+            .get(creature)
+            .is_some_and(|o| o.kind == ObjectType::Creature)
+        {
             return WeaponStyle::NoStyle;
         }
-        let (main, off, two_handed) = crate::game::items::hand_types(self.world, self.data, creature);
+        let (main, off, two_handed) = crate::game::items::hand_types(self.game.world, self.game.tables, creature);
         WeaponStyle::of_hands(main, off, two_handed)
     }
 
@@ -159,7 +164,7 @@ impl Functions<'_> {
     /// new style is kept. No other moment looks at the style.
     pub(crate) fn reapply_passives_for_weapons(&mut self, creature: u32) {
         let style = self.weapon_style_of_hands(creature);
-        let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+        let Some(o) = self.game.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
             return;
         };
         let held = o.abilities.weapon_style();
@@ -174,7 +179,7 @@ impl Functions<'_> {
             self.apply_passive(creature, ability, held, Direction::Off);
             self.apply_passive(creature, ability, style, Direction::On);
         }
-        if let Some(o) = self.world.get_mut(creature) {
+        if let Some(o) = self.game.world.get_mut(creature) {
             o.abilities.style = style;
         }
     }

@@ -55,11 +55,14 @@ pub fn within_approach_range(
     has_target: bool,
 ) -> Option<u32> {
     // `IsInCombat` (0x006A83A7) compares the combat state with 1 exactly.
-    if !combat_state(f.world, me).is_in_combat() {
+    if !combat_state(f.game.world, me).is_in_combat() {
         return None;
     }
-    let (o, target) = (f.world.get(me)?, f.world.get(me)?.creature.combat.attack_target()?);
-    let t = f.world.get(target)?;
+    let (o, target) = (
+        f.game.world.get(me)?,
+        f.game.world.get(me)?.creature.combat.attack_target()?,
+    );
+    let t = f.game.world.get(target)?;
     // Slot 0x6C of the target's +0x70 (0x006A83D9) is `CCObject::IsActive` (0x00699FA0): active, no deactivation pending.
     if !t.is_active() {
         return None;
@@ -112,7 +115,7 @@ pub const MOVE_TARGET_POINT: Vec3 = Vec3::ZERO;
 /// placeable's its own). Where the target's object is gone (the input's +0x38, `GetObjectById` of the move target at
 /// 0x006BB890, null: 0x00A637A6) the controller's own point, [`MOVE_TARGET_POINT`].
 pub fn aim_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
-    if f.world.get(target).is_none() {
+    if f.game.world.get(target).is_none() {
         return MOVE_TARGET_POINT;
     }
     crate::game::combat::melee_ring::striking_point(f, target, from)
@@ -330,7 +333,7 @@ mod tests {
         w.get_mut(hero).unwrap().creature.combat.set_attack_target(Some(foe));
         let toward = Vec3::new(0.1, 0.0, 0.0);
         {
-            let f = Functions::new(&mut w);
+            let f = crate::scripting::delivery::functions(&mut w);
             assert_eq!(
                 within_approach_range(&f, hero, toward, true, false),
                 None,
@@ -343,7 +346,7 @@ mod tests {
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         w.get_mut(foe).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, toward, true, false), Some(foe));
         // Away from the target: the facing check fails it; unchecked (a move's goal) it holds.
         assert_eq!(
@@ -357,7 +360,7 @@ mod tests {
         drop(f);
         // Far beyond the range (the foe's ring and both radii and the 1.5 m): no, hysteresis or not.
         w.get_mut(foe).unwrap().position = Vec3::new(30.0, 0.0, 0.0);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, toward, true, true), None);
     }
 
@@ -375,7 +378,7 @@ mod tests {
             .creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
             None,
@@ -383,7 +386,7 @@ mod tests {
         );
         drop(f);
         w.get_mut(foe).unwrap().creature.combat.set_attack_target(Some(hero));
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
             Some(hero)
@@ -391,7 +394,7 @@ mod tests {
         drop(f);
         // A target that is not active (0x006A83D9) is not taken.
         w.get_mut(hero).unwrap().active = false;
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
             None
@@ -411,7 +414,7 @@ mod tests {
             .creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             Some(foe)
@@ -422,7 +425,7 @@ mod tests {
             .creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             None
@@ -466,10 +469,10 @@ mod tests {
     }
 
     fn asked(w: &mut World, data: &dyn crate::world::game::Data, hero: u32, point: Vec3, facing: bool) -> Option<u32> {
-        let mut f = Functions::new(w);
-        f.data = Some(data);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(data);
         // Every creature's rings as its model's build makes them, centred where it stands now (the client update's).
-        for id in f.world.ids() {
+        for id in f.game.world.ids() {
             crate::game::combat::melee_ring::create_melee_rings(&mut f, id);
         }
         within_approach_range(&f, hero, point, facing, false)
@@ -479,7 +482,7 @@ mod tests {
     #[test]
     fn an_attack_target_not_in_the_world_is_not_taken_0x006a83ca() {
         let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             Some(foe)
@@ -490,7 +493,7 @@ mod tests {
             .creature
             .combat
             .set_attack_target(Some(foe + 1000));
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             None
@@ -543,11 +546,11 @@ mod tests {
         let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
         let chest = chest(&mut w, hero, Vec3::new(2.0, 0.0, 0.0));
         let point = Vec3::new(0.5, 0.0, 0.0);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, point, false, false), Some(chest));
         drop(f);
         w.get_mut(chest).unwrap().position = Vec3::new(2.2, 0.0, 0.0);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, point, false, false), None);
     }
 
@@ -592,16 +595,16 @@ mod tests {
             Vec3::new(APPROACH_EXTRA + r + APPROACH_HYSTERESIS / 2.0, 0.0, 0.0),
         );
         let point = Vec3::new(0.5, 0.0, 0.0);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, point, false, false), None);
         assert_eq!(within_approach_range(&f, hero, point, false, true), Some(chest));
         drop(f);
         w.get_mut(chest).unwrap().position = Vec3::new(APPROACH_EXTRA + r - 0.05, 0.0, 0.0);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, point, false, false), Some(chest));
         drop(f);
         w.get_mut(chest).unwrap().position = Vec3::new(APPROACH_EXTRA + r + APPROACH_HYSTERESIS + 0.05, 0.0, 0.0);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, point, false, true), None);
     }
 
@@ -636,7 +639,7 @@ mod tests {
     #[test]
     fn a_point_square_to_the_target_passes_the_facing_test_0x006a8552() {
         let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, hero, Vec3::new(0.0, 1.0, 0.0), true, false),
             Some(foe)
@@ -669,15 +672,15 @@ mod tests {
         let point = Vec3::new(0.1, 0.0, 0.0);
         let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().deactivating = true;
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, point, false, false), None);
         drop(f);
         w.get_mut(foe).unwrap().deactivating = false;
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, point, false, false), Some(foe));
         drop(f);
         w.get_mut(foe).unwrap().active = false;
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(within_approach_range(&f, hero, point, false, false), None);
     }
 
@@ -720,8 +723,8 @@ mod tests {
         let data = spaces(Some(0.5));
         let (mut w, _, foe) = fight(Vec3::new(4.0, 3.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         crate::game::combat::melee_ring::create_melee_rings(&mut f, foe);
         let from = Vec3::new(0.7, 0.0, 0.0);
         let aim = aim_point(&f, foe, from);
@@ -737,8 +740,8 @@ mod tests {
         let data = closed(0.5);
         let (mut w, _, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         assert_eq!(aim_point(&f, foe, Vec3::ZERO), Vec3::new(4.0, 0.0, 0.0));
     }
 
@@ -750,8 +753,8 @@ mod tests {
         let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
         let chest = chest(&mut w, hero, Vec3::new(0.0, 4.0, 0.0));
         w.get_mut(chest).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         let aim = aim_point(&f, chest, Vec3::ZERO);
         assert_eq!(aim, Vec3::new(0.0, 4.0, 0.0));
         assert_eq!(direction_to_target(Vec3::ZERO, aim), Vec3::new(0.0, 1.0, 0.0));
@@ -763,7 +766,7 @@ mod tests {
     fn a_creature_on_its_aim_point_faces_plus_x_0x00a637e2() {
         let at = Vec3::new(2.0, 3.0, 1.0);
         let (mut w, _, foe) = fight(at);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         let aim = aim_point(&f, foe, at);
         assert_eq!(aim, at);
         assert_eq!(direction_to_target(at, aim), Vec3::new(1.0, 0.0, 0.0));
@@ -774,7 +777,7 @@ mod tests {
     #[test]
     fn a_gone_move_target_aims_at_the_controllers_point_0x00a637a6() {
         let (mut w, _, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         let from = Vec3::new(3.0, 4.0, 0.0);
         let aim = aim_point(&f, foe + 1000, from);
         assert_eq!(aim, MOVE_TARGET_POINT);
@@ -785,7 +788,7 @@ mod tests {
     #[test]
     fn the_direction_is_the_unit_difference_in_three_axes_0x00a637d9() {
         let (mut w, _, foe) = fight(Vec3::new(3.0, 0.0, 4.0));
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         let d = direction_to_target(Vec3::ZERO, aim_point(&f, foe, Vec3::ZERO));
         assert!(near(d, Vec3::new(0.6, 0.0, 0.8)), "{d:?}");
         assert!((d.length() - 1.0).abs() < 1e-6);
@@ -797,8 +800,8 @@ mod tests {
         let data = spaces(Some(0.4));
         let (mut w, hero, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         let first = aim_point(&f, foe, Vec3::ZERO);
         assert_eq!(aim_point(&f, foe, Vec3::ZERO), first);
         drop(f);
@@ -822,7 +825,7 @@ mod tests {
             .creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&f, hero, Vec3::new(0.0, 0.0, 0.0), true, false),
             None

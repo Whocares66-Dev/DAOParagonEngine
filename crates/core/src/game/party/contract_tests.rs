@@ -61,7 +61,6 @@ use crate::game::party::selection::{
     controlled, deselect, on_death, restore_selected, select, select_next, selection, set_selection, set_selection_list,
 };
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADJUST_FOLLOWER_APPROVAL, GET_FOLLOWER_APPROVAL, GET_FOLLOWER_STATE, GET_GROUP_ID, GET_MAIN_CONTROLLED,
     GET_PARTY_LEADER, IS_CONTROLLED, IS_FOLLOWER, REMOVE_NON_PARTY_FOLLOWER, SET_FOLLOW_PARTY_LEADER,

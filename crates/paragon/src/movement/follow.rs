@@ -96,7 +96,7 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
         match *m {
             KeyMessage::SelectPartyMember { index, inclusive } => {
                 paragon_core::game::party::selection::handle_message_select_party_member_index_message(
-                    &mut paragon_core::scripting::commands::Functions::new(w),
+                    &mut paragon_core::scripting::delivery::functions(w),
                     u16::from(index),
                     inclusive,
                 );

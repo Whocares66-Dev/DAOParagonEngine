@@ -192,7 +192,6 @@ fn the_frames_clock_advances_before_the_switch() {
 /// [GameMode::Update 0x00694640: the module at 0x006946AC, slot 0x50 at 0x006946B9; UpdateCooldowns 0x006FC7B0]
 #[test]
 fn the_module_is_updated_only_where_the_mode_allows() {
-    use crate::scripting::commands::Functions;
     let mut w = world();
     w.party_state.selection.put(&[w.hero()]);
     w.plot_actions.load_table([(1, 1)]);
@@ -229,7 +228,7 @@ fn the_module_is_updated_only_where_the_mode_allows() {
     ] {
         w.game_mode_controller.set_mode_for_test(current);
         let before = w.plot_actions.cooldowns[&1].remaining;
-        Functions::new(&mut w).update_module(1.0);
+        crate::scripting::delivery::functions(&mut w).update_module(1.0);
         let after = w.plot_actions.cooldowns[&1].remaining;
         assert_eq!(before - after, if runs { 1.0 } else { 0.0 }, "{current:?}");
     }

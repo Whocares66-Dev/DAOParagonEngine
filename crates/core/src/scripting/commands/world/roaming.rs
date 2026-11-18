@@ -20,7 +20,7 @@ impl Functions<'_> {
         let r = m.pop_float()?;
         // The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00666AEF): anything not a creature is none
         // and nothing is written (`JZ` at 0x00666AF6); a creature's +0xCE0 takes the float as given (0x00666AFC).
-        if let Some(o) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+        if let Some(o) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
             o.roam_radius = r;
         }
         Ok(())
@@ -32,7 +32,7 @@ impl Functions<'_> {
         let l = self.pop_location(m)?;
         // The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00666A5B): anything not a creature is none
         // and nothing is written (`JZ` at 0x00666A62). Only the position is read back (+0xCD0, `MOVAPS` at 0x00666A81).
-        if let Some(o) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+        if let Some(o) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
             o.roam = Some(l);
         }
         Ok(())
@@ -46,6 +46,7 @@ impl Functions<'_> {
         // constructor's default (the CALL to 0x007ABD00 at 0x00666916, area -1), pushed as it is. The object is found
         // by `GetCreatureById` (CALL 0x005D58C0 at 0x00666960): anything not a creature is none (`JZ` at 0x00666967).
         let l = self
+            .game
             .world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)

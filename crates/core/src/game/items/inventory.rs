@@ -29,17 +29,17 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     pub(crate) fn item(&self, id: u32) -> Option<&ItemData> {
-        self.world.get(id)?.item.as_ref()
+        self.game.world.get(id)?.item.as_ref()
     }
 
     pub(crate) fn item_mut(&mut self, id: u32) -> Option<&mut ItemData> {
-        self.world.get_mut(id)?.item.as_mut()
+        self.game.world.get_mut(id)?.item.as_mut()
     }
 
     /// A bitm_base int of an item's base item.
     pub(crate) fn base_column(&self, item: u32, column: &str) -> Option<i32> {
         let base = self.item(item)?.base_item;
-        self.data?.m2da_int(BITM_BASE, column, base, "")
+        self.game.tables?.m2da_int(BITM_BASE, column, base, "")
     }
 
     /// An item's count where items are counted: its stack for one that stacks, else 1.
@@ -54,7 +54,7 @@ impl Functions<'_> {
     /// What can hold items (the exe's item possessor, 0x005D5C20: a creature, a placeable, the
     /// party or a store).
     pub(crate) fn possessor(&self, o: u32) -> bool {
-        self.world.get(o).is_some_and(|o| {
+        self.game.world.get(o).is_some_and(|o| {
             matches!(
                 o.kind,
                 ObjectType::Creature | ObjectType::Placeable | ObjectType::Store | ObjectType::Party
@@ -65,7 +65,7 @@ impl Functions<'_> {
     /// A bitm_base float of an item's base item.
     pub(super) fn base_float(&self, item: u32, column: &str) -> Option<f32> {
         let base = self.item(item)?.base_item;
-        self.data?.m2da_float(BITM_BASE, column, base, "")
+        self.game.tables?.m2da_float(BITM_BASE, column, base, "")
     }
 
     /// Makes an item from its template, held by no one; none where there is no such template. The template's fields are
@@ -87,15 +87,16 @@ impl Functions<'_> {
     pub(crate) fn make_item(&mut self, resref: &str) -> Option<u32> {
         let resref = resref.to_ascii_lowercase();
         let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
-        let t = self.data?.item_template(resref)?;
+        let t = self.game.tables?.item_template(resref)?;
         // `CCItem::LoadTemplate` (0x00755820) is called with no tag by both its callers (`CreateFromTemplate` 0x00757F0F,
         // `MakeAmmunition` 0x006A0855), so the tag is the template's Tag alone: `CCObject::ReadFields` (0x0069AAD0) assigns
         // only a Tag read non-empty, over the empty string the object was made with (`CCObject::CCObject` 0x00699670), so a
         // template with no Tag makes an item with an empty one.
         let id = self
+            .game
             .world
             .add(ObjectType::Item, &t.tag, resref, OBJECT_INVALID, Vec3::ZERO);
-        let o = self.world.get_mut(id)?;
+        let o = self.game.world.get_mut(id)?;
         o.item = Some(ItemData::of(&t));
         o.script = t.script;
         o.locals = t.locals;
@@ -112,22 +113,22 @@ impl Functions<'_> {
     /// object's area and place.
     pub(crate) fn put_in(&mut self, to: u32, item: u32) {
         // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
-        if self.place_in(to, item) && self.world.pack_of(to) == self.world.party() {
-            crate::game::party::item_abilities::on_item_added(self.world, item);
+        if self.place_in(to, item) && self.game.world.pack_of(to) == self.game.world.party() {
+            crate::game::party::item_abilities::on_item_added(self.game.world, item);
         }
     }
 
     /// [`Self::put_in`]'s placement alone, the pool given no ability: whether the item is new to the inventory.
     fn place_in(&mut self, to: u32, item: u32) -> bool {
-        let holder = self.world.pack_of(to);
+        let holder = self.game.world.pack_of(to);
         // An `Inventory` keeps its backpack, its plot items and its money in three locations and lists them in that order
         // (`Inventory` slot 3 0x00740430, inventory.md), so a backpack item arriving goes before the plot items that are
         // in the one list here, and a restore does not leave them first.
-        let at = (self.world.is_inventory(holder) && self.in_backpack(item)).then(|| {
-            let held = &self.world.get(holder).map_or(&[][..], |o| &o.inventory[..]);
+        let at = (self.game.world.is_inventory(holder) && self.in_backpack(item)).then(|| {
+            let held = &self.game.world.get(holder).map_or(&[][..], |o| &o.inventory[..]);
             held.iter().position(|&i| !self.in_backpack(i)).unwrap_or(held.len())
         });
-        let Some(o) = self.world.get_mut(holder) else {
+        let Some(o) = self.game.world.get_mut(holder) else {
             return false;
         };
         let added = !o.inventory.contains(&item);
@@ -135,10 +136,11 @@ impl Functions<'_> {
             o.inventory.insert(at.unwrap_or(o.inventory.len()), item);
         }
         let (area, position) = self
+            .game
             .world
             .get(to)
             .map_or((OBJECT_INVALID, Vec3::ZERO), |o| (o.area, o.position));
-        if let Some(o) = self.world.get_mut(item) {
+        if let Some(o) = self.game.world.get_mut(item) {
             o.area = area;
             o.position = position;
             if let Some(i) = &mut o.item {
@@ -156,7 +158,7 @@ impl Functions<'_> {
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         let set = self.set_of(owner, item);
         let mut slot = None;
-        if let Some(o) = self.world.get_mut(owner) {
+        if let Some(o) = self.game.world.get_mut(owner) {
             slot = o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s);
             if let Some(s) = slot {
                 o.equipped.remove(&s);
@@ -177,7 +179,7 @@ impl Functions<'_> {
     /// slot 0x198, which goes through `ForScript_RemoveItem` 0x00762100).
     pub(crate) fn remove_and_destroy(&mut self, item: u32) {
         self.take_item(item);
-        self.world.destroy(item);
+        self.game.world.destroy(item);
     }
 
     /// `CCItem::ForScript_DestroyObject` (0x00752C90), an item's slot 0x198 asked with `delay` milliseconds, its destroy due
@@ -191,7 +193,7 @@ impl Functions<'_> {
         if delay == 0 {
             self.take_item(item); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
         }
-        crate::world::destroy::queue(self.world, item, at); // CALL 0x00696A60 at 0x00752CBB
+        crate::world::destroy::queue(self.game.world, item, at); // CALL 0x00696A60 at 0x00752CBB
     }
 
     /// One entry of a template's item list made and added (the list loader 0x00761EC0 and its entry reader
@@ -203,12 +205,12 @@ impl Functions<'_> {
     /// store's load"). The item made, or none where there is no such template; the item is gone where it merged.
     pub(crate) fn add_listed(&mut self, to: u32, entry: &TemplateItem) -> Option<u32> {
         let Some(item) = self.make_item(&entry.resref) else {
-            self.log.push(format!("no item {}", entry.resref));
+            self.game.print(format!("no item {}", entry.resref));
             return None;
         };
         self.read_entry_fields(item, entry);
         if self.merge_onto_stacks(to, item) {
-            self.world.destroy(item);
+            self.game.world.destroy(item);
         } else {
             self.put_in(to, item);
         }
@@ -235,13 +237,14 @@ impl Functions<'_> {
         let template = template.to_ascii_lowercase();
         let template = template.strip_suffix(".utp").unwrap_or(&template);
         if self
+            .game
             .world
             .get(placeable)
             .is_none_or(|o| o.kind != ObjectType::Placeable)
         {
             return;
         }
-        for entry in self.data.map_or_else(Vec::new, |d| d.placeable_items(template)) {
+        for entry in self.game.tables.map_or_else(Vec::new, |d| d.placeable_items(template)) {
             self.add_listed(placeable, &entry);
         }
     }
@@ -252,14 +255,20 @@ impl Functions<'_> {
     pub(crate) fn load_items_from_template(&mut self, creature: u32, template: &str, replace: bool) {
         let template = template.to_ascii_lowercase();
         let template = template.strip_suffix(".utc").unwrap_or(&template);
-        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        if self
+            .game
+            .world
+            .get(creature)
+            .is_none_or(|o| o.kind != ObjectType::Creature)
+        {
             return;
         }
-        let Some(items) = self.data.and_then(|d| d.creature_items(template)) else {
-            self.log.push(format!("LoadItemsFromTemplate: no template {template}"));
+        let Some(items) = self.game.tables.and_then(|d| d.creature_items(template)) else {
+            self.game
+                .print(format!("LoadItemsFromTemplate: no template {template}"));
             return;
         };
-        let held: Vec<u32> = self.world.get(creature).map_or_else(Vec::new, |o| {
+        let held: Vec<u32> = self.game.world.get(creature).map_or_else(Vec::new, |o| {
             o.equipped.values().chain(o.weapon_sets.values()).copied().collect()
         });
         for item in held {
@@ -269,7 +278,7 @@ impl Functions<'_> {
             // For a member of the party the creature's backpack is the party's: the exe destroys the
             // list at creature+0xBF0, which for a pool member is the shared Inventory (DAOLib
             // dev/ITEMS.md:14 with :124 and :222; "Read for DAOParagonEngine #169 (items)").
-            let backpack = self.world.backpack(creature).to_vec();
+            let backpack = self.game.world.backpack(creature).to_vec();
             for item in backpack {
                 self.remove_and_destroy(item);
             }
@@ -301,7 +310,7 @@ impl Functions<'_> {
     pub(crate) fn load_equip_item_list(&mut self, creature: u32, items: &super::TemplateItems, replace: bool) {
         for entry in &items.equipped {
             let Some(item) = self.make_item(&entry.resref) else {
-                self.log.push(format!("LoadEquipItemList: no item {}", entry.resref));
+                self.game.print(format!("LoadEquipItemList: no item {}", entry.resref));
                 continue;
             };
             self.read_entry_fields(item, entry);
@@ -337,7 +346,7 @@ impl Functions<'_> {
             return OBJECT_INVALID;
         };
         for item in items {
-            if let Some(o) = self.world.get_mut(item) {
+            if let Some(o) = self.game.world.get_mut(item) {
                 // `CCObject::SetTag` (0x00757F65) keeps "player" for the hero alone: an item keeps the tag it had.
                 if !tag.is_empty() && tag != "player" {
                     o.tag = tag.to_owned();
@@ -348,7 +357,7 @@ impl Functions<'_> {
             }
             // Its tag given as it is made: registered under it (World::by_tag).
             if !tag.is_empty() {
-                self.world.register(item);
+                self.game.world.register(item);
             }
             // One by one through the same add as loot (0x007634B0 -> 0x00762D60 -> 0x00762C40 -> `Inventory::Add`
             // 0x00740950; DAOLib dev/ITEMS.md "Copper made by it"): copper onto a pool member goes whole to the
@@ -411,7 +420,7 @@ impl Functions<'_> {
     /// The items an object holds: equipped (each weapon set's) and in its backpack, by
     /// `GET_ITEMS_OPTION_*`.
     pub(crate) fn held(&self, o: u32, option: i32) -> Vec<u32> {
-        let Some(object) = self.world.get(o) else {
+        let Some(object) = self.game.world.get(o) else {
             return Vec::new();
         };
         let mut items = Vec::new();
@@ -419,7 +428,7 @@ impl Functions<'_> {
             items.extend(object.equipped.values().chain(object.weapon_sets.values()));
         }
         if option != OPTION_EQUIPPED {
-            items.extend(self.world.backpack(o));
+            items.extend(self.game.world.backpack(o));
         }
         items
     }
@@ -429,9 +438,13 @@ impl Functions<'_> {
     /// flag is kept in PlotItems, any other in the Backpack (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the
     /// plot items go last, each group in the pack's own order.
     pub(crate) fn backpack_then_plot(&self, items: Vec<u32>) -> Vec<u32> {
-        let (plot, rest): (Vec<u32>, Vec<u32>) = items
-            .into_iter()
-            .partition(|&i| self.world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| d.plot));
+        let (plot, rest): (Vec<u32>, Vec<u32>) = items.into_iter().partition(|&i| {
+            self.game
+                .world
+                .get(i)
+                .and_then(|o| o.item.as_ref())
+                .is_some_and(|d| d.plot)
+        });
         rest.into_iter().chain(plot).collect()
     }
 
@@ -444,7 +457,7 @@ impl Functions<'_> {
     /// one list, walked as it is. What is worn is the Equipment, another location, and is not listed.
     pub(crate) fn location_items(&self, o: u32) -> Vec<u32> {
         let pack = self.held(o, OPTION_BACKPACK);
-        if !self.world.is_inventory(o) {
+        if !self.game.world.is_inventory(o) {
             return pack;
         }
         let mut listed = self.backpack_then_plot(pack);
@@ -468,7 +481,7 @@ impl Functions<'_> {
     /// party's location is its Inventory (+0x20C), walked by the same iterator as a creature's, so its copper is not
     /// counted either; a placeable's or a store's one list is counted whole.
     pub(crate) fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
-        let inventory = self.world.is_inventory(o);
+        let inventory = self.game.world.is_inventory(o);
         let mut pack = self.held(o, OPTION_BACKPACK);
         if inventory {
             pack.retain(|&i| {
@@ -478,7 +491,7 @@ impl Functions<'_> {
         }
         pack.into_iter()
             .chain(self.held(o, OPTION_EQUIPPED))
-            .filter(|i| self.world.get(*i).is_some_and(|i| *i.tag == *tag))
+            .filter(|i| self.game.world.get(*i).is_some_and(|i| *i.tag == *tag))
             .collect()
     }
 
@@ -486,17 +499,17 @@ impl Functions<'_> {
     pub(crate) fn held_by_tag_in(&self, o: u32, tag: &str, option: i32) -> Vec<u32> {
         self.held(o, option)
             .into_iter()
-            .filter(|i| self.world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
+            .filter(|i| self.game.world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
             .collect()
     }
 
     pub(crate) fn is_placeable(&self, o: u32) -> bool {
-        self.world.get(o).is_some_and(|o| o.kind == ObjectType::Placeable)
+        self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Placeable)
     }
 
     /// A placeable's items the party's map (+0x434, `PartyData::stored_items`) notes as stored for `owner`.
     pub(crate) fn stored_in(&self, chest: u32, owner: u32) -> Vec<u32> {
-        let stored = &self.world.party_state.stored_items;
+        let stored = &self.game.world.party_state.stored_items;
         self.held(chest, OPTION_BACKPACK)
             .into_iter()
             .filter(|i| stored.get(i).is_some_and(|s| s.owner == owner))
@@ -517,7 +530,7 @@ impl Functions<'_> {
             return 0;
         };
         if let Some(taken) = taken {
-            self.world.destroy(taken);
+            self.game.world.destroy(taken);
         }
         count
     }
@@ -560,7 +573,7 @@ impl Functions<'_> {
     /// ([`crate::game::items::saved::restore_item`]) calls nothing here. The read of `s_default` (0x00762211) is for an index
     /// past the list, which the loop's own test at 0x007621F8 has ruled out.
     pub(crate) fn for_script_remove_items_by_tag(&mut self, moved: Vec<u32>) {
-        let now = self.world.now;
+        let now = self.game.world.now;
         for item in moved {
             self.for_script_destroy_object(item, 0, now); // CALL EAX at 0x00762222
         }
@@ -586,7 +599,7 @@ impl Functions<'_> {
     /// Left: the on-hit property shown and its power (+0x6D8, +0x6DC) are written by neither the constructor nor
     /// `CopyFrom`, so the exe's copy holds whatever its memory held; here they are the source's.
     pub(crate) fn copy_from(&mut self, source: u32) -> Option<u32> {
-        let o = self.world.get(source)?;
+        let o = self.game.world.get(source)?;
         let mut data = o.item.clone()?;
         let (tag, resref, script, strings, effects) = (
             o.tag.clone(),
@@ -604,9 +617,10 @@ impl Functions<'_> {
         data.props.property_effects = vec![-1; properties];
         data.property_vfx.effects = vec![-1; properties];
         let id = self
+            .game
             .world
             .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, Vec3::ZERO);
-        let c = self.world.get_mut(id)?;
+        let c = self.game.world.get_mut(id)?;
         c.item = Some(data);
         c.script = script;
         c.strings = strings;
@@ -633,6 +647,7 @@ impl Functions<'_> {
             self.add_stat_modifiers(owner, item);
             // `SlotItemLocation::GetSlotOfItem` (0x007F4EE0): the slot the wearer holds the item in.
             let slot = self
+                .game
                 .world
                 .get(owner)
                 .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item))
@@ -640,13 +655,13 @@ impl Functions<'_> {
             let appearance_slot = crate::animation::character::slot_of_inventory_slot(slot);
             if usize::from(appearance_slot) < crate::animation::character::APPEARANCE_SLOTS {
                 // `CAppearance::SetSlotMaterialType` (0x00747DD0, called at 0x00756615), then `SetAppearance` (0x00756629).
-                if let Some(o) = self.world.get_mut(owner) {
+                if let Some(o) = self.game.world.get_mut(owner) {
                     o.creature.slot_looks.set_slot_material_type(appearance_slot, material);
                 }
                 // `SetAppearance` with the creature's own appearance (all its arguments 0): unchanged.
                 crate::game::items::equipment::set_appearance(self, owner, false); // CALL 0x006C1400 at 0x00756629
                 // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
-                if let Some(o) = self.world.get_mut(owner) {
+                if let Some(o) = self.game.world.get_mut(owner) {
                     crate::world::creature::drawn_weapons::recheck_instant(o, true);
                 }
             }
@@ -667,7 +682,7 @@ impl Functions<'_> {
     /// vtable's slot 2) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which `FindLocationFor` places.
     pub(crate) fn notify_holder(&mut self, item: u32) {
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
-        if owner != OBJECT_INVALID && self.wearer(item).is_none() && self.world.backpack(owner).contains(&item) {
+        if owner != OBJECT_INVALID && self.wearer(item).is_none() && self.game.world.backpack(owner).contains(&item) {
             re_add_item(self, item, owner); // 0x007566D8, 0x00752C1E, 0x00752C5E, 0x00752DAE
         }
     }
@@ -839,14 +854,14 @@ impl Functions<'_> {
     /// where the count is at or past it and it is not [`NO_ITEM_LIMIT`] (0x007CA8C1-0x007CA8CF), so another negative
     /// limit, as a load may give (0x007CA990), refuses everything but a stack.
     fn can_add(&self, to: u32, item: u32) -> bool {
-        if self.world.inventory_flags & (NO_CAN_ADD | NO_WRAPPER_CHECK) != 0 {
+        if self.game.world.inventory_flags & (NO_CAN_ADD | NO_WRAPPER_CHECK) != 0 {
             return true;
         }
-        let max = self.world.max_slots(to);
+        let max = self.game.world.max_slots(to);
         max == NO_ITEM_LIMIT
-            || (self.world.is_inventory(to) && !self.in_backpack(item))
+            || (self.game.world.is_inventory(to) && !self.in_backpack(item))
             || self.find_location_for_or_invalid(to, item).is_some()
-            || (self.world.backpack_entries(to) as i32) < max
+            || (self.game.world.backpack_entries(to) as i32) < max
     }
 
     /// One item taken off whoever holds it (`ForScript_RemoveItem` 0x00762100 and the holder's `Remove` 0x007619E0): out of
@@ -873,7 +888,7 @@ impl Functions<'_> {
             return;
         };
         if stack < 2 {
-            let now = self.world.now;
+            let now = self.game.world.now;
             self.for_script_destroy_object(item, 0, now); // CALL EDX at 0x00753B6C
         } else if let Some(i) = self.item_mut(item) {
             i.stack = stack - 1;
@@ -911,14 +926,14 @@ impl Functions<'_> {
     /// with an item that exists: whether the move was done.
     fn move_item_to(&mut self, item: u32, to: u32) -> bool {
         // A destination that is not an object ends the move at the default ItemMove, nothing removed (the jump at 0x00762A20).
-        if to == OBJECT_INVALID || self.world.get(to).is_none() {
+        if to == OBJECT_INVALID || self.game.world.get(to).is_none() {
             return false;
         }
         // Already in the inventory it goes to (the party's, for any pool member): a move done with nothing moved
         // (0x00762A62). The test is the location, not the holder: an item `to` wears is in its equipment, another location
         // than its backpack (0x00762A2C), and moves.
-        let pack = self.world.pack_of(to);
-        if self.world.get(pack).is_some_and(|o| o.inventory.contains(&item)) {
+        let pack = self.game.world.pack_of(to);
+        if self.game.world.get(pack).is_some_and(|o| o.inventory.contains(&item)) {
             return true;
         }
         if !self.can_add(to, item) {
@@ -933,10 +948,10 @@ impl Functions<'_> {
 
     /// `body` run with the bits `bits` or'd into the global item flags, which are put back after.
     pub(crate) fn with_flags<R>(&mut self, bits: u32, body: impl FnOnce(&mut Self) -> R) -> R {
-        let flags = self.world.inventory_flags;
-        self.world.inventory_flags |= bits;
+        let flags = self.game.world.inventory_flags;
+        self.game.world.inventory_flags |= bits;
         let out = body(self);
-        self.world.inventory_flags = flags;
+        self.game.world.inventory_flags = flags;
         out
     }
 
@@ -974,7 +989,7 @@ impl Functions<'_> {
     pub(crate) fn add_to_location(&mut self, item: u32, to: u32) -> bool {
         let stack = self.item(item).map_or(0, |i| i.stack);
         if let Some(stack) = self.merge_onto(to, item) {
-            self.world.destroy(item);
+            self.game.world.destroy(item);
             self.tell_owner_added(to, stack);
             return true;
         }
@@ -991,7 +1006,7 @@ impl Functions<'_> {
     /// items first, the JZ at 0x007409CA, so plot copper stays an item) into the party's inventory raises the party's money by
     /// its stack and is deleted. Whether it was.
     fn add_to_money(&mut self, item: u32, to: u32) -> bool {
-        let party = self.world.party();
+        let party = self.game.world.party();
         let Some(stack) = self
             .item(item)
             .filter(|i| i.base_item == COPPER && !i.plot)
@@ -999,11 +1014,11 @@ impl Functions<'_> {
         else {
             return false;
         };
-        if self.world.pack_of(to) != party {
+        if self.game.world.pack_of(to) != party {
             return false;
         }
-        self.world.purse_add(party, stack);
-        self.world.destroy(item);
+        self.game.world.purse_add(party, stack);
+        self.game.world.destroy(item);
         true
     }
 
@@ -1012,11 +1027,11 @@ impl Functions<'_> {
     /// second word).
     fn place_in_list(&mut self, to: u32, item: u32) {
         let place = ListItemLocation::of(self.records(), to, item).find_location_for(item);
-        let held = self.world.backpack(to).contains(&item);
+        let held = self.game.world.backpack(to).contains(&item);
         self.place_in(to, item);
         if !held {
-            let holder = self.world.pack_of(to);
-            if let Some(o) = self.world.get_mut(holder) {
+            let holder = self.game.world.pack_of(to);
+            if let Some(o) = self.game.world.get_mut(holder) {
                 place.insert_item(&mut o.inventory, item);
             }
         }
@@ -1042,12 +1057,12 @@ impl Functions<'_> {
         let Some((base, plot, id)) = self.item(item).map(|i| (i.base_item, i.plot, i.props.crafting_recipe)) else {
             return false;
         };
-        if base != crate::game::crafting::BASE_ITEM_RECIPE || plot || !self.world.is_inventory(to) {
+        if base != crate::game::crafting::BASE_ITEM_RECIPE || plot || !self.game.world.is_inventory(to) {
             return false;
         }
-        let holder = self.world.pack_of(to);
-        crate::game::crafting::learn_recipe(self.world, holder, id);
-        self.world.destroy(item);
+        let holder = self.game.world.pack_of(to);
+        crate::game::crafting::learn_recipe(self.game.world, holder, id);
+        self.game.world.destroy(item);
         true
     }
 }

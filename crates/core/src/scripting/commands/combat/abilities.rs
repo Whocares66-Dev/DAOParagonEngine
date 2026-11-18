@@ -19,6 +19,7 @@ impl Functions<'_> {
         // The tag for 3 or more arguments alone (`CMP argc,3 / JL` at 0x0066A2FC).
         let tag = if args >= 3 { m.pop_string()? } else { Arc::from("") };
         let left = self
+            .game
             .world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)
@@ -36,7 +37,7 @@ impl Functions<'_> {
         let seconds = m.pop_float()?;
         // The tag for 4 or more arguments alone, else the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
         let tag = if args >= 4 { m.pop_string()? } else { Arc::from("") };
-        if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+        if let Some(c) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
             c.abilities.cooldowns_mut().set(ability, &tag, seconds);
         }
         Ok(())
@@ -53,10 +54,11 @@ impl Functions<'_> {
         let kind = m.pop_int()?;
         let cooling = m.pop_int()? != 0;
         let found: Vec<i32> = self
+            .game
             .world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)
-            .filter(|_| crate::gui::quickbar::has_party_data(self.world, o)) // GetStats called at 0x0067313D
+            .filter(|_| crate::gui::quickbar::has_party_data(self.game.world, o)) // GetStats called at 0x0067313D
             .map_or(Vec::new(), |c| {
                 let mut found = match kind {
                     0 => c.abilities.talents_spells_skills(),
@@ -84,7 +86,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let yes = self.is_creature(o)
-            && crate::gui::quickbar::has_party_data(self.world, o)
+            && crate::gui::quickbar::has_party_data(self.game.world, o)
             && self.ability_available(o, ability);
         m.push(Value::Int(yes.into()));
         Ok(())
@@ -114,7 +116,8 @@ impl Functions<'_> {
             .unwrap_or_default()
             .into_iter()
             .filter_map(|r| {
-                self.world
+                self.game
+                    .world
                     .get(r)
                     .filter(|r| r.kind == ObjectType::AreaOfEffect)
                     .and_then(|r| r.aoe.as_ref())
@@ -136,6 +139,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let conditions = m.pop_int()?;
         let mut modes: Vec<i32> = self
+            .game
             .world
             .get(o)
             .filter(|o| o.kind == ObjectType::Creature)
@@ -153,6 +157,7 @@ impl Functions<'_> {
         // `GetCreatureById` (0x005D58C0, called at 0x00659CEA): anything not a creature answers 0, unasked.
         let yes = self.is_creature(o)
             && self
+                .game
                 .world
                 .get(o)
                 .is_some_and(|c| c.state.get(CONJURING).is_some_and(|v| *v != 0));
@@ -181,7 +186,7 @@ impl Functions<'_> {
         // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
         // 2 arguments (`CMP [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
         let projectile_target = if args > 2 { m.pop_int()? } else { 0 };
-        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature)
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature)
             && let Some(current) = x.current.as_ref()
         {
             // +0 the command's int 0, +4 its object 0, +0x10 its vector 0, +0x3C its object 1 (the item), +8

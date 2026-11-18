@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn a_default_item_move_is_not_done() {
         let mut w = paragon_core::world::World::default();
-        let mut f = paragon_core::scripting::commands::Functions::new(&mut w);
+        let mut f = paragon_core::scripting::delivery::functions(&mut w);
         assert!(!paragon_core::game::items::unequip_item(
             &mut f,
             0x7FFF_0001,
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn a_move_that_stops_at_the_default_moves_nothing() {
         let mut w = paragon_core::world::World::default();
-        let mut f = paragon_core::scripting::commands::Functions::new(&mut w);
+        let mut f = paragon_core::scripting::delivery::functions(&mut w);
         let none = paragon_core::game::items::GuiItemMove::default();
         assert_eq!(
             paragon_core::game::items::unequip_item_gui(&mut f, 0x7FFF_0001, 0x7FFF_0000),

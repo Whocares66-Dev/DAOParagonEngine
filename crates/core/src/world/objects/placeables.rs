@@ -16,7 +16,7 @@ impl Functions<'_> {
     /// `enabled` is clear) when that is set, else "?" and the row's `Label` (`DisabledLabel` likewise); an action of 0
     /// leaves its label empty. The second always reads the enabled columns. Nothing happens without the rules.
     pub fn refresh_action_labels(&mut self, o: u32, enabled: bool) {
-        let Some(data) = self.data else { return };
+        let Some(data) = self.game.tables else { return };
         let label = |id: i32, strref: &str, name: &str| -> String {
             if id == 0 {
                 return String::new();
@@ -27,8 +27,8 @@ impl Functions<'_> {
             }
         };
         let (first, second) = (
-            placeable_action(self.world, self.data, o, 0),
-            placeable_action(self.world, self.data, o, 1),
+            placeable_action(self.game.world, self.game.tables, o, 0),
+            placeable_action(self.game.world, self.game.tables, o, 1),
         );
         let (s0, l0) = if enabled {
             ("StrRef", "Label")
@@ -36,7 +36,7 @@ impl Functions<'_> {
             ("DisabledStrRef", "DisabledLabel")
         };
         let texts = (label(first, s0, l0), label(second, "StrRef", "Label"));
-        if let Some(p) = self.world.get_mut(o) {
+        if let Some(p) = self.game.world.get_mut(o) {
             p.strings.insert("action_label", texts.0);
             p.strings.insert("action_label_2", texts.1);
         }
@@ -62,13 +62,13 @@ impl Functions<'_> {
             return;
         }
         self.add_to_scene_walk_patch(o);
-        let Some(state) = self.world.get(o).map(state_of) else {
+        let Some(state) = self.game.world.get(o).map(state_of) else {
             return;
         };
         // 0x00752071 `PUSH 0x1`: at once.
         self.for_script_set_placeable_state(o, state, true);
         self.collect_node_points(o); // 0x0075207D
-        if let Some(active) = self.world.get(o).map(|p| p.is_active()) {
+        if let Some(active) = self.game.world.get(o).map(|p| p.is_active()) {
             // 0x00752096: the whole `SetActive`, not the byte alone.
             self.set_active(o, active);
         }
@@ -91,11 +91,11 @@ impl Functions<'_> {
     /// Left: a use-point node below a node the state's animation moves is taken where the model file rests it; the code
     /// read does not settle the pose the model object holds when its transforms are updated here (0x0055DE32).
     pub(crate) fn collect_node_points(&mut self, o: u32) {
-        let Some(appearance) = self.world.get(o).map(|p| p.appearance) else {
+        let Some(appearance) = self.game.world.get(o).map(|p| p.appearance) else {
             return;
         };
-        let nodes = self.data.map(|d| d.use_points(appearance)).unwrap_or_default();
-        let Some(p) = self.world.get_mut(o) else { return };
+        let nodes = self.game.tables.map(|d| d.use_points(appearance)).unwrap_or_default();
+        let Some(p) = self.game.world.get_mut(o) else { return };
         let placed = Mat4::from_quaternion_translation(p.rotation, p.position);
         p.creature.use_points.extend(
             nodes
@@ -105,7 +105,8 @@ impl Functions<'_> {
     }
 
     pub(crate) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
-        self.world
+        self.game
+            .world
             .get(o)
             .and_then(|o| o.state.get(key))
             .copied()
@@ -136,8 +137,8 @@ pub fn can_perform_placeable_action(
 ) -> bool {
     let enabled = placeable_action_enabled(world, creature, placeable, action);
     // Every path ends in `RefreshActionLabels(placeable, enabled)` (0x006A88E2).
-    let mut f = Functions::new(world);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = data;
     f.refresh_action_labels(placeable, enabled);
     enabled
 }
@@ -295,12 +296,12 @@ impl Functions<'_> {
     /// The health is stored last (0x0074E92F), so `ApplyWalkPatch` (0x0074DBA0) tests the health before the call
     /// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it.
     pub(super) fn set_placeable_current_health(&mut self, o: u32, health: i32) {
-        let Some(p) = self.world.get(o) else { return };
+        let Some(p) = self.game.world.get(o) else { return };
         if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
             self.set_object_interactive(o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
         self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
-        if let Some(p) = self.world.get_mut(o) {
+        if let Some(p) = self.game.world.get_mut(o) {
             p.state.insert("health", health);
         }
     }
@@ -310,7 +311,7 @@ impl Functions<'_> {
     /// 0x0069BA70: the byte, then its marker by its slot 0x94), so a container that went quiet empty answers to a use once
     /// it holds something, and shows the marker where its state offers the opening. Nothing for any other possessor.
     pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
-        if self.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
+        if self.game.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
             self.set_object_interactive(to, true);
         }
     }
@@ -331,12 +332,13 @@ impl Functions<'_> {
     /// not flown ([`crate::game::effects::projectiles::fly_projectiles`]), until a launch pops the queue. Left to their own ports: the
     /// placeable's animation event that calls this (the host raises only a placeable's sound events) and its launch.
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
-        let p = self.world.get(o)?;
+        let p = self.game.world.get(o)?;
         let (item, kind) = p.inventory.iter().find_map(|&item| {
             let row = self.base_column(item, "Projectile").unwrap_or(0);
             (row != 0).then_some((item, row))
         })?;
         let crust = self
+            .game
             .world
             .get(item)
             .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
@@ -344,6 +346,7 @@ impl Functions<'_> {
         let base_item = self.item(item).map_or(0, |i| i.base_item);
         // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
         let area = self
+            .game
             .world
             .get(o)
             .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.area);
@@ -355,7 +358,7 @@ impl Functions<'_> {
             p.base_item = base_item;
             p.crust = crust;
         });
-        if let Some(p) = self.world.get_mut(o) {
+        if let Some(p) = self.game.world.get_mut(o) {
             p.creature.loaded.queue.push(id);
         }
         Some(id)
@@ -929,11 +932,11 @@ mod rules {
         let mut w = World::default();
         let p = placeable(&mut w);
         let item = loose_item(&mut w);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 0);
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 0);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 0);
         assert!(f.add_item(item, p));
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 1);
     }
 
     /// `OnItemAdded` (0x0074BE00): `ItemPossessor::OnItemAdded` (0x00763390, at 0x0074BE08) runs first: the placeable holds the
@@ -944,11 +947,11 @@ mod rules {
         let p = placeable(&mut w);
         let item = loose_item(&mut w);
         w.get_mut(p).unwrap().state.insert("interactive", 0);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert!(f.add_item(item, p));
-        assert!(f.world.get(p).unwrap().inventory.contains(&item));
+        assert!(f.game.world.get(p).unwrap().inventory.contains(&item));
         let mut added = 0;
-        while let Some((to, q)) = f.world.next_due_to() {
+        while let Some((to, q)) = f.game.world.next_due_to() {
             if q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED && to == p && q.event.objects.contains(&item) {
                 added += 1;
             }
@@ -963,7 +966,7 @@ mod rules {
         let mut w = World::default();
         let p = placeable(&mut w);
         let item = loose_item(&mut w);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert!(f.add_item(item, p));
         assert!(crate::world::interact::interactive(w.get(p).unwrap()));
     }
@@ -973,16 +976,16 @@ mod rules {
     fn an_empty_dead_container_is_not_interactive_until_it_holds_something() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 0);
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 0);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 0);
         f.placeable_on_item_added(p);
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 1);
         // With items, death leaves it usable.
-        f.world.get_mut(p).unwrap().inventory.push(99);
+        f.game.world.get_mut(p).unwrap().inventory.push(99);
         f.set_placeable_current_health(p, -3);
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
-        assert_eq!(f.world.health_of(p), -3);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 1);
+        assert_eq!(f.game.world.health_of(p), -3);
     }
 
     /// An active placeable in an area, alive, interactive, holding nothing.
@@ -1002,13 +1005,13 @@ mod rules {
         let mut w = World::default();
         let p = standing(&mut w);
         w.get_mut(p).unwrap().state.insert("max_health", 10);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 50);
-        assert_eq!(f.world.health_of(p), 50);
+        assert_eq!(f.game.world.health_of(p), 50);
         f.set_placeable_current_health(p, -7);
-        assert_eq!(f.world.health_of(p), -7);
+        assert_eq!(f.game.world.health_of(p), -7);
         f.set_placeable_current_health(p, 3);
-        assert_eq!(f.world.health_of(p), 3);
+        assert_eq!(f.game.world.health_of(p), 3);
     }
 
     /// `SetCurrentHealth` (0x0074E8E0): at 0 (JG at 0x0074E8EA, so 0 is dead) or below, a placeable holding no item is made not
@@ -1018,10 +1021,10 @@ mod rules {
         for health in [0, -1, -20] {
             let mut w = World::default();
             let p = standing(&mut w);
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             f.set_placeable_current_health(p, health);
             assert!(
-                !crate::world::interact::interactive(f.world.get(p).unwrap()),
+                !crate::world::interact::interactive(f.game.world.get(p).unwrap()),
                 "health {health}"
             );
         }
@@ -1035,12 +1038,12 @@ mod rules {
         let p = standing(&mut w);
         let item = loose_item(&mut w);
         w.get_mut(p).unwrap().inventory.push(item);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 0);
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
-        f.world.get_mut(p).unwrap().state.insert("interactive", 0);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 1);
+        f.game.world.get_mut(p).unwrap().state.insert("interactive", 0);
         f.set_placeable_current_health(p, -4);
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 0);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 0);
     }
 
     /// `SetCurrentHealth` (0x0074E8E0): a health above 0 skips the whole death side (JG 0x0074E92F): an empty placeable not
@@ -1050,12 +1053,12 @@ mod rules {
         let mut w = World::default();
         let p = standing(&mut w);
         w.get_mut(p).unwrap().state.insert("interactive", 0);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 1);
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 0);
-        f.world.get_mut(p).unwrap().state.insert("interactive", 1);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 0);
+        f.game.world.get_mut(p).unwrap().state.insert("interactive", 1);
         f.set_placeable_current_health(p, 8);
-        assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
+        assert_eq!(f.game.world.get(p).unwrap().state["interactive"], 1);
     }
 
     /// `SetCurrentHealth` (0x0074E8E0): dead, a type removed when dead has its collision off (`SetCollisionBlocking(0)` at
@@ -1065,7 +1068,7 @@ mod rules {
         for health in [0, -2] {
             let mut w = World::default();
             let p = standing(&mut w);
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             f.set_placeable_current_health(p, health);
             let o = w.get(p).unwrap();
             assert_eq!(
@@ -1083,7 +1086,7 @@ mod rules {
     fn placeable_shapes_of_a_dead_door_stay_its_states() {
         let mut w = World::default();
         let p = standing(&mut w);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 0);
         let o = w.get(p).unwrap();
         assert_eq!(placeable_shapes(o, true, true, || true), Shapes::Door { blocks: true });
@@ -1098,7 +1101,7 @@ mod rules {
     fn set_current_health_0x0074e8e0_leaves_a_staying_types_patch_and_shapes() {
         let mut w = World::default();
         let p = standing(&mut w);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 0);
         let o = w.get(p).unwrap();
         assert_eq!(placeable_shapes(o, false, false, || false), Shapes::Own);
@@ -1114,7 +1117,7 @@ mod rules {
     fn set_current_health_0x0074e8e0_above_0_leaves_the_patch_and_shapes() {
         let mut w = World::default();
         let p = standing(&mut w);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 1);
         let o = w.get(p).unwrap();
         assert_eq!(placeable_shapes(o, false, false, || true), Shapes::Own);
@@ -1127,7 +1130,7 @@ mod rules {
     fn set_current_health_0x0074e8e0_an_empty_dead_removed_placeable_takes_both_sides() {
         let mut w = World::default();
         let p = standing(&mut w);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 0);
         let o = w.get(p).unwrap();
         assert!(!crate::world::interact::interactive(o));
@@ -1141,7 +1144,7 @@ mod rules {
         let mut w = World::default();
         let p = standing(&mut w);
         w.set_active(p, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_placeable_current_health(p, 0);
         assert_eq!(placeable_shapes(w.get(p).unwrap(), true, true, || true), Shapes::Off);
     }
@@ -1174,8 +1177,8 @@ mod rules {
     }
 
     fn load(w: &mut World, data: &crate::test_support::TableRows, p: u32) -> Option<u32> {
-        let mut f = Functions::new(w);
-        f.data = Some(data);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(data);
         f.placeable_on_anim_event_projectile_load(p)
     }
 
@@ -1740,7 +1743,7 @@ mod rules {
             w.get(p).unwrap().state.get(crate::game::items::loot::CANNOT_ADD),
             Some(&1)
         );
-        Functions::new(&mut w).emptied(p);
+        crate::scripting::delivery::functions(&mut w).emptied(p);
         assert_eq!(w.get(p).unwrap().state.get("interactive"), Some(&0));
     }
 
@@ -1758,7 +1761,7 @@ mod rules {
                 .unwrap_or(0),
             0
         );
-        Functions::new(&mut w).emptied(p);
+        crate::scripting::delivery::functions(&mut w).emptied(p);
         assert!(w.get(p).is_some());
     }
 
@@ -1770,7 +1773,7 @@ mod rules {
         let area = w.get(p).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         assert!(!w.get(p).unwrap().state.contains_key("body_bag_of"));
-        Functions::new(&mut w).emptied(p);
+        crate::scripting::delivery::functions(&mut w).emptied(p);
         assert!(!w.get(c).unwrap().state.contains_key("interactive"));
     }
 
@@ -2403,8 +2406,8 @@ mod rules {
     }
 
     fn model_ready(w: &mut World, p: u32, failed: bool) {
-        let mut f = Functions::new(w);
-        f.data = Some(&ModelRows);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&ModelRows);
         f.on_model_ready(p, failed);
     }
 
@@ -2594,7 +2597,6 @@ mod rules {
 #[cfg(test)]
 mod placeable_rule_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::SET_PLACEABLE_STATE;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -2674,8 +2676,8 @@ mod placeable_rule_tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut f = Functions::new(w);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&Rows);
         machine.run(&script, &mut f).unwrap();
     }
 
@@ -2963,8 +2965,8 @@ mod placeable_rule_tests {
 
     /// `ForScript_SetPlaceableState(state, instant)` with the [`States`] host.
     fn set_state(w: &mut World, p: u32, state: i32, instant: bool) {
-        let mut f = Functions::new(w);
-        f.data = Some(&States);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&States);
         f.for_script_set_placeable_state(p, state, instant);
     }
 
@@ -3167,8 +3169,8 @@ mod placeable_rule_tests {
         o.placeable.as_mut().unwrap().load(1);
         o.state.insert("health", 0);
         w.now = 7.0;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&States);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&States);
         assert_eq!(f.release_look_at(p, None), None);
         assert_eq!(f.release_look_at(doomed, None), None);
         assert_eq!(stored(&w, p), Some(2));
@@ -3502,7 +3504,7 @@ mod placeable_rule_tests {
     /// The class SetLocation as the script's command passes it (mode 0).
     fn set_location(w: &mut World, p: u32, area: u32) {
         crate::game::commands::script_commands::set_location(
-            &mut Functions::new(w),
+            &mut crate::scripting::delivery::functions(w),
             p,
             area,
             Vec3::new(1.0, 2.0, 0.0),
@@ -3594,8 +3596,8 @@ mod placeable_rule_tests {
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&SOUND);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&SOUND);
         Machine::default().run(&script, &mut f).unwrap();
         assert_eq!(w.interface.open_container, Some(chest));
         assert_eq!(w.interface.open_container_sound.as_deref(), Some("chest_open"));
@@ -3640,8 +3642,8 @@ mod placeable_rule_tests {
     /// `RefreshActionLabels` on a placeable offering `a0` and `a1`, with or without the rules; its two labels after.
     fn refresh(w: &mut World, p: u32, data: Option<&dyn Data>, enabled: bool) -> (String, String) {
         {
-            let mut f = Functions::new(w);
-            f.data = data;
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = data;
             f.refresh_action_labels(p, enabled);
         }
         let o = w.get(p).unwrap();

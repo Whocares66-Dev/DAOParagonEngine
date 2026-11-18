@@ -110,7 +110,7 @@ impl Scripts for Book {
     }
 
     fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<ReleaseShown> {
-        crate::scripting::commands::Functions::new(world).release_look_at(creature, None)
+        crate::scripting::delivery::functions(world).release_look_at(creature, None)
     }
 
     fn deliver_now(&mut self, _: &mut World, receiver: u32, event: crate::scripting::events::EventData) {

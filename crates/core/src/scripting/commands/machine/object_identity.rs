@@ -13,7 +13,9 @@ impl Functions<'_> {
         args: u8,
     ) -> Result<(), String> {
         let (object, _, _) = Self::pop_object_property(m, args)?;
-        m.push(Value::Int(self.world.get(object).is_some_and(|o| o.is_active()).into()));
+        m.push(Value::Int(
+            self.game.world.get(object).is_some_and(|o| o.is_active()).into(),
+        ));
         Ok(())
     }
 
@@ -23,7 +25,7 @@ impl Functions<'_> {
         // array does not answer as one. An object whose destroy is pending stays valid
         // until the destroy event comes.
         let object = m.pop_object()?;
-        let valid = self.world.get(object).is_some_and(|o| o.kind != ObjectType::Party);
+        let valid = self.game.world.get(object).is_some_and(|o| o.kind != ObjectType::Party);
         m.push(Value::Int(valid.into()));
         Ok(())
     }
@@ -32,7 +34,7 @@ impl Functions<'_> {
     pub(in crate::scripting::commands) fn get_object_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         // The party is not answered by the object array's lookup (0x00659470, as IsObjectValid): type 0 (the null answer's branch, 0x006594A9).
-        let kind = self.world.get(object).filter(|o| o.kind != ObjectType::Party);
+        let kind = self.game.world.get(object).filter(|o| o.kind != ObjectType::Party);
         m.push(Value::Int(kind.map_or(0, |o| o.kind.bit())));
         Ok(())
     }
@@ -41,7 +43,7 @@ impl Functions<'_> {
     /// The handler of `GET_RES_REF | GET_TAG`.
     pub(in crate::scripting::commands) fn get_res_ref(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let object = m.pop_object()?;
-        let o = self.world.get(object);
+        let o = self.game.world.get(object);
         m.push(text(
             o.map(|o| {
                 if command == GET_RES_REF && !o.kind.has_script_state() {
@@ -77,7 +79,7 @@ impl Functions<'_> {
         // finds nothing.
         let tag = m.pop_string()?;
         let nth = m.pop_int()?;
-        let found = usize::try_from(nth).ok().and_then(|n| self.world.by_tag(&tag, n));
+        let found = usize::try_from(nth).ok().and_then(|n| self.game.world.by_tag(&tag, n));
         m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }
@@ -87,13 +89,13 @@ impl Functions<'_> {
         // area, the module or the party gives OBJECT_INVALID, not itself or the module; an item's is its own
         // stored dword like any other's (`World::area_of`, `MOV ESI, [EAX+0x254]` at 0x00655048).
         let object = m.pop_object()?;
-        m.push(Value::Object(self.world.area_of(object)));
+        m.push(Value::Object(self.game.world.area_of(object)));
         Ok(())
     }
 
     // GetModule 0x00669850: handler (DAOLib dev/script_commands)
     pub(in crate::scripting::commands) fn get_module(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Object(self.world.module()));
+        m.push(Value::Object(self.game.world.module()));
         Ok(())
     }
 }
@@ -102,7 +104,6 @@ impl Functions<'_> {
 mod tests {
 
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::machine::tests_support::tests::{s, string};
     use crate::scripting::commands::names::{
         GET_AREA, GET_ATTACK_TARGET, GET_LOCAL_INT, GET_OBJECT_BY_TAG, GET_TAG, INT_TO_STRING, PRINT_STRING,
@@ -175,9 +176,9 @@ mod tests {
         ));
         let mut machine = Machine::default();
         machine.caller = templar;
-        let mut functions = Functions::new(&mut world);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
         machine.run(&script, &mut functions).unwrap();
-        assert_eq!(functions.log, ["3", "bhm100cr_templar"]);
+        assert_eq!(functions.game.printed(), ["3", "bhm100cr_templar"]);
         assert_eq!(world.get(templar).unwrap().locals.ints["AMBIENT_SYSTEM_STATE"], 3);
     }
 
@@ -195,7 +196,7 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -215,7 +216,7 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = caller;
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -335,7 +336,7 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -415,7 +416,7 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -639,7 +640,9 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = c;
-            machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .unwrap();
             assert_eq!(machine.stack().len(), 2, "{command}");
             assert_eq!(machine.stack()[0], I(7), "{command}");
             assert!(matches!(machine.stack()[1], O(_)), "{command}");
@@ -660,7 +663,9 @@ mod tests {
                 let mut machine = Machine::default();
                 machine.caller = a;
                 assert!(
-                    machine.run(&script, &mut Functions::new(&mut world)).is_err(),
+                    machine
+                        .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                        .is_err(),
                     "{command}"
                 );
             }
@@ -835,7 +840,7 @@ mod tests {
             let mut machine = Machine::default();
             machine.caller = area;
             machine
-                .run(&script, &mut Functions::new(world))
+                .run(&script, &mut crate::scripting::delivery::functions(world))
                 .map(|_| machine.stack().to_vec())
         };
         let tag = || Value::String("urn".into());
@@ -880,7 +885,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.push(I(7));
         Host::call(
-            &mut Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
             &mut machine,
             crate::scripting::commands::names::GET_MODULE,
             0,
@@ -897,14 +902,14 @@ mod tests {
         assert_ne!(module, crate::scripting::value::OBJECT_INVALID);
         let mut machine = Machine::default();
         Host::call(
-            &mut Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
             &mut machine,
             crate::scripting::commands::names::GET_MODULE,
             0,
         )
         .unwrap();
         Host::call(
-            &mut Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
             &mut machine,
             crate::scripting::commands::names::IS_OBJECT_VALID,
             1,

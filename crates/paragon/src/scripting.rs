@@ -485,13 +485,13 @@ pub(crate) fn run_now_in(
     };
     let script = scripts.load(name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::scripting::commands::Functions::new(world);
-    functions.scripts = Some(&mut scripts);
-    functions.data = Some(&data);
+    let mut functions = paragon_core::scripting::delivery::functions(world);
+    functions.game.scripts = Some(&mut scripts);
+    functions.game.tables = Some(&data);
     let mut machine = paragon_core::scripting::machine::Machine::default();
     machine.caller = caller;
     let result = machine.run(&script, &mut functions);
-    for line in functions.log.drain(..) {
+    for line in functions.game.take_printed().into_iter() {
         info!("script: {line}");
     }
     result.map_err(|e| e.to_string())?;
@@ -549,11 +549,11 @@ pub fn event_now_with(
     };
     let script = scripts.load(&name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::scripting::commands::Functions::new(&mut world.0);
-    functions.scripts = Some(&mut scripts);
-    functions.data = Some(&data);
+    let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
+    functions.game.scripts = Some(&mut scripts);
+    functions.game.tables = Some(&data);
     let result = paragon_core::scripting::events::run_event(&mut functions, &script, target, event);
-    let log = std::mem::take(&mut functions.log);
+    let log = functions.game.take_printed();
     result.map_err(|e| e.to_string())?;
     Ok(log)
 }
@@ -613,11 +613,11 @@ pub(crate) fn with_world_functions<T>(
         cache: &cache.0,
     };
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::scripting::commands::Functions::new(world);
-    functions.scripts = Some(&mut scripts);
-    functions.data = Some(&data);
+    let mut functions = paragon_core::scripting::delivery::functions(world);
+    functions.game.scripts = Some(&mut scripts);
+    functions.game.tables = Some(&data);
     let answer = call(&mut functions);
-    for line in functions.log.drain(..) {
+    for line in functions.game.take_printed().into_iter() {
         info!("script: {line}");
     }
     answer
@@ -1034,15 +1034,15 @@ pub(crate) fn run_scripts(
     for line in &done.log {
         info!("script: {line}");
     }
-    let mut functions = paragon_core::scripting::commands::Functions::new(&mut world.0);
-    functions.scripts = Some(&mut scripts);
-    functions.data = Some(&data);
+    let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
+    functions.game.scripts = Some(&mut scripts);
+    functions.game.tables = Some(&data);
     // The client pass's parts (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160): the cooldowns' tick (`TickCooldowns`
     // 0x0071CA70), the shown corpses' decay (0x006BD58C) and the quickbar's step and rebuild (0x006BD6B0, 0x006BD6BE).
-    paragon_core::world::properties::tick_cooldowns(functions.world, time.delta_secs());
+    paragon_core::world::properties::tick_cooldowns(functions.game.world, time.delta_secs());
     paragon_core::game::combat::decay::decay_corpses_shown(&mut functions, time.delta_secs());
     paragon_core::gui::quickbar::update_quickbars_in_client_update(&mut functions, time.delta_secs());
-    for line in functions.log.drain(..) {
+    for line in functions.game.take_printed().into_iter() {
         info!("script: {line}");
     }
     trace_ran(&mut trace, world.0.now, done.ran);

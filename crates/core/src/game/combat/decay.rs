@@ -94,8 +94,8 @@ pub fn corpse_fade(world: &World, creature: u32) -> Option<f32> {
 
 /// A creature's `DecayBehaviour` (0x006A3A80), 0 where the host cannot say.
 pub(crate) fn behaviour(f: &Functions<'_>, creature: u32) -> i32 {
-    let appearance = f.world.get(creature).map_or(0, |o| o.appearance & 0xFFFF);
-    f.data.and_then(|d| d.decay_behaviour(appearance)).unwrap_or(0)
+    let appearance = f.game.world.get(creature).map_or(0, |o| o.appearance & 0xFFFF);
+    f.game.tables.and_then(|d| d.decay_behaviour(appearance)).unwrap_or(0)
 }
 
 /// `SetDecayDelay` (0x0069F360): with 2000 ms or more left before the fade starts, the clock is set so that it
@@ -122,14 +122,16 @@ pub(crate) fn pooled(o: &crate::world::state::object::Object) -> bool {
 /// +0xBD4, nonzero); no for one in the party's pool (`IsInPartyPool`, not the active party), or one placed dead
 /// (CREATURE_SPAWN_DEAD above 0); else only DecayBehaviour 0 and 3. No effect is consulted.
 pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
-    let Some(o) = f.world.get(creature) else { return false };
+    let Some(o) = f.game.world.get(creature) else {
+        return false;
+    };
     if o.creature.decay.delay_set {
         return true;
     }
     let state = |key: &str| o.state.get(key).copied().unwrap_or(0);
     if (state("no_perm_death") != 0 && !pooled(o))
         || state("combatant") != 0
-        || crate::game::party::membership::pool(f.world).contains(&creature)
+        || crate::game::party::membership::pool(f.game.world).contains(&creature)
         || o.locals
             .ints
             .get(crate::game::effects::death::SPAWN_DEAD)
@@ -150,23 +152,23 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
 /// (+0x790), whose own link (+0x664) is this creature (`ForScript_SpawnBodyBag` 0x006A91E0 writes both, and a save keeps
 /// both), so the loot moved (`fill_body_bag`, by the bag's link) is this creature's.
 fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
-    let Some(o) = f.world.get(creature) else { return };
+    let Some(o) = f.game.world.get(creature) else { return };
     let bag = o.state.get("body_bag").map(|&b| b as u32);
     if o.creature.decay.stepped || (bag.is_none() && o.creature.decay.dead_ms < NO_BAG_WAIT_MS) {
         return;
     }
-    if !decayable(f, creature) || f.world.get(creature).is_some_and(pooled) {
+    if !decayable(f, creature) || f.game.world.get(creature).is_some_and(pooled) {
         return;
     }
     let delay = if at_end { 0.0 } else { STEP_LEFT_MS / 1000.0 };
-    let at = f.world.now + delay;
-    if let Some(o) = f.world.get_mut(creature) {
+    let at = f.game.world.now + delay;
+    if let Some(o) = f.game.world.get_mut(creature) {
         o.creature.decay.stepped = true;
     }
-    crate::world::destroy::queue(f.world, creature, at);
+    crate::world::destroy::queue(f.game.world, creature, at);
     // The recorded bag as `GetPlaceableById` (0x005D5B40, CALL 0x006B993E) answers it: none when it is gone or no placeable
     // (0x006B9947 `JZ`), and then nothing more.
-    let bag = bag.filter(|&b| f.world.get(b).is_some_and(|b| b.kind == ObjectType::Placeable));
+    let bag = bag.filter(|&b| f.game.world.get(b).is_some_and(|b| b.kind == ObjectType::Placeable));
     if let Some(bag) = bag {
         crate::game::items::loot::fill_body_bag(f, bag);
         init_body_bag_from_creature(f, bag, creature);
@@ -189,11 +191,11 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
 /// drawing, core keeps no scene; and a bag with no area gets no ground (JZ 0x007527D8), which the only caller
 /// (`DecayCorpse` 0x006B98E0) never passes: the bag is made in its creature's area (`spawn_body_bag`).
 fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
-    let Some(facing) = f.world.get(creature).map(|o| o.facing()) else {
+    let Some(facing) = f.game.world.get(creature).map(|o| o.facing()) else {
         return;
     };
     // The body bag's flag (+0x600, 0x0075272B).
-    if f.world.get(bag).is_none_or(|b| {
+    if f.game.world.get(bag).is_none_or(|b| {
         b.state
             .get(crate::world::objects::placeables::IS_BODY_BAG)
             .copied()
@@ -203,16 +205,16 @@ fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
         return;
     }
     f.emptied(bag);
-    if f.world.get(bag).is_none_or(|b| b.destroy_pending) {
+    if f.game.world.get(bag).is_none_or(|b| b.destroy_pending) {
         return;
     }
-    crate::world::doors::cache_body_bag_appearance_type(f.world, bag, Some(creature));
+    crate::world::doors::cache_body_bag_appearance_type(f.game.world, bag, Some(creature));
     // The bag is no longer a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D): it is drawn from here on, and the creature's
     // destructor (0x006BB17F) leaves it.
-    crate::world::objects::placeables::set_is_body_bag(f.world, bag, 0); // CALL 0x0075276D
-    let Some(b) = f.world.get(bag) else { return };
-    let ground = f.data.and_then(|d| d.ground_height(b.position));
-    let Some(b) = f.world.get_mut(bag) else { return };
+    crate::world::objects::placeables::set_is_body_bag(f.game.world, bag, 0); // CALL 0x0075276D
+    let Some(b) = f.game.world.get(bag) else { return };
+    let ground = f.game.tables.and_then(|d| d.ground_height(b.position));
+    let Some(b) = f.game.world.get_mut(bag) else { return };
     b.set_facing(facing);
     // CALL 0x00752815, unforced: nothing where the bag lies on the ground already.
     if let Some(z) = ground {
@@ -235,13 +237,14 @@ pub fn decay_corpses_shown(f: &mut Functions<'_>, seconds: f32) {
     // An object destroyed (a corpse's end, an area let go) has left the list with its destructor (`Decays::forget`), so no
     // id of one gone counts toward the limit.
     let ids: Vec<u32> = f
+        .game
         .world
         .ids()
         .into_iter()
-        .filter(|&i| f.world.get(i).is_some_and(|o| o.kind == ObjectType::Creature))
+        .filter(|&i| f.game.world.get(i).is_some_and(|o| o.kind == ObjectType::Creature))
         .collect();
     for id in ids {
-        if let Some(seconds) = f.world.client_secs(id, seconds) {
+        if let Some(seconds) = f.game.world.client_secs(id, seconds) {
             decay_by(f, id, seconds);
         }
     }
@@ -252,11 +255,12 @@ pub fn decay_corpses_shown(f: &mut Functions<'_>, seconds: f32) {
 /// +8), all the frames since its last update.
 pub fn decay_corpse_hidden(f: &mut Functions<'_>, id: u32, seconds: f32) {
     let hidden = f
+        .game
         .world
         .get(id)
         .is_some_and(|o| o.kind == ObjectType::Creature && !o.scene.shown());
     if hidden {
-        let seconds = f.world.update_secs(id, seconds);
+        let seconds = f.game.world.update_secs(id, seconds);
         decay_by(f, id, seconds);
     }
 }
@@ -265,10 +269,10 @@ pub fn decay_corpse_hidden(f: &mut Functions<'_>, id: u32, seconds: f32) {
 /// runs in place of the client pass and the whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
-    let order = f.world.update_order();
+    let order = f.game.world.update_order();
     decay_corpses_shown(f, seconds);
     for id in order {
-        if crate::frame::turn_of(f.world, id).is_some() {
+        if crate::frame::turn_of(f.game.world, id).is_some() {
             decay_corpse_hidden(f, id, seconds);
         }
     }
@@ -280,12 +284,13 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     // (0x006BC67F), its clock, fade, step and the pending list as they are. A revived one keeps its id on the list (the
     // list's only other remover is the creature's destructor, 0x006BB154), where it counts toward the limit; its clock was
     // reset by the health handler (the revival, world/creature/life.rs), the step byte and the fade are not.
-    if !f.world.creature_dead(id) {
+    if !f.game.world.creature_dead(id) {
         return;
     }
     // Then the top death effect, with its flag 3 (0x006BC691 `HasTopDeathEffect(+0x70, true)`): a creature still falling,
     // whose DEATH has not been raised, counts no time.
     if !f
+        .game
         .world
         .get(id)
         .is_some_and(|o| crate::game::effects::death::has_top_death_effect(o, true))
@@ -293,16 +298,16 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
         return;
     }
     // `SyncAlign::SetRate(+0x744, 0.0)` comes next (the gate 0x006BC69F, the call 0x006BC6A3): it stops a sync-align record's rate where the corpse has one.
-    crate::animation::sync_align::set_rate(f.world, id, 0.0);
+    crate::animation::sync_align::set_rate(f.game.world, id, 0.0);
     if !decayable(f, id) {
         return;
     }
     // With more corpses waiting than `GetCorpseLimit` allows (CALL 0x006BC6D0, `JBE` 0x006BC6D7), this one is cut to delay 0.
-    if f.world.decay.pending.len() > get_corpse_limit(f.world.interface.graphics_detail_level) {
-        set_decay_delay(f.world, id, 0.0);
+    if f.game.world.decay.pending.len() > get_corpse_limit(f.game.world.interface.graphics_detail_level) {
+        set_decay_delay(f.game.world, id, 0.0);
     }
-    let total = f.world.decay.total_ms;
-    let Some(o) = f.world.get_mut(id) else { return };
+    let total = f.game.world.decay.total_ms;
+    let Some(o) = f.game.world.get_mut(id) else { return };
     o.creature.decay.dead_ms += f64::from(seconds) * 1000.0;
     let (dead, stepped) = (o.creature.decay.dead_ms, o.creature.decay.stepped);
     if dead >= total {
@@ -314,10 +319,10 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
         step(f, id, true);
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
         // `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
-        if f.world.get(id).is_some_and(|o| o.creature.pool.is_some()) {
+        if f.game.world.get(id).is_some_and(|o| o.creature.pool.is_some()) {
             f.set_active(id, false);
         }
-        f.world.decay.pending.retain(|&p| p != id);
+        f.game.world.decay.pending.retain(|&p| p != id);
         return;
     }
     let left = total - dead;
@@ -326,9 +331,9 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
         if left <= STEP_LEFT_MS && !stepped {
             step(f, id, false);
         }
-        f.world.decay.pending.retain(|&p| p != id);
-    } else if !f.world.decay.pending.contains(&id) {
-        f.world.decay.pending.push(id);
+        f.game.world.decay.pending.retain(|&p| p != id);
+    } else if !f.game.world.decay.pending.contains(&id) {
+        f.game.world.decay.pending.push(id);
     }
 }
 
@@ -375,12 +380,12 @@ mod tests {
 
     fn run(w: &mut World, seconds: f32, n: usize) {
         let data = Behaviours;
-        let mut f = Functions::new(w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&data);
         for _ in 0..n {
-            f.world.now += f64::from(seconds);
+            f.game.world.now += f64::from(seconds);
             decay_corpses(&mut f, seconds);
-            f.world.destroy_due();
+            f.game.world.destroy_due();
         }
     }
 
@@ -547,10 +552,10 @@ mod tests {
         let c = corpse(&mut w, 0);
         w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
         let data = Behaviours;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         assert!(!decayable(&f, c));
-        f.world.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+        f.game.world.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
             name: "pool".into(),
             available: false,
         });
@@ -565,8 +570,8 @@ mod tests {
         let c = corpse(&mut w, 3);
         let other = corpse(&mut w, 0);
         let data = Behaviours;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         super::super::body_bag::spawn_body_bag(&mut f, c, false);
         super::super::body_bag::spawn_body_bag(&mut f, other, false);
         assert_eq!(
@@ -674,7 +679,7 @@ mod tests {
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         crate::world::objects::placeables::set_is_body_bag(&mut w, dying, 1);
         crate::world::destroy::queue(&mut w, dying, 1.0);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         init_body_bag_from_creature(&mut f, plain, c);
         init_body_bag_from_creature(&mut f, dying, c);
@@ -723,8 +728,8 @@ mod tests {
         let dying_facing = w.get(bags[1]).unwrap().facing();
         w.get_mut(c).unwrap().set_facing(1.25);
         let data = Behaviours;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         for &bag in &bags {
             init_body_bag_from_creature(&mut f, bag, c);
         }
@@ -797,8 +802,8 @@ mod tests {
     /// `DecayCorpse(atEnd)` (0x006B98E0) on the creature.
     fn decay_corpse(w: &mut World, c: u32, at_end: bool) {
         let data = Behaviours;
-        let mut f = Functions::new(w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&data);
         step(&mut f, c, at_end);
     }
 
@@ -925,8 +930,8 @@ mod tests {
         w.set_money(c, PURSE);
         w.get_mut(c).unwrap().set_facing(1.25);
         {
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&WithCopper);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&WithCopper);
             step(&mut f, c, false);
         }
         assert_eq!(w.money(c), 0, "the money moved");
@@ -1016,8 +1021,8 @@ mod tests {
         w.interface.loot_shimmer = false;
         let step_with = |w: &mut World, c: u32| {
             let data = Lootable;
-            let mut f = Functions::new(w);
-            f.data = Some(&data);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&data);
             step(&mut f, c, false);
         };
         let hold = |w: &mut World, bag: u32| {
@@ -1057,8 +1062,8 @@ mod tests {
     /// `UpdateCorpseDecay` (0x006BC670) on the creature, `seconds` after its last.
     fn update_corpse_decay(w: &mut World, c: u32, seconds: f32) {
         let data = Behaviours;
-        let mut f = Functions::new(w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&data);
         decay_by(&mut f, c, seconds);
     }
 
@@ -1246,7 +1251,7 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, CORPSE_LOOK);
         let bag = bagged(&mut w, c);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         assert_eq!(
             w.get(bag).unwrap().state.get(crate::world::doors::BODY_BAG_APPEARANCE),
@@ -1271,7 +1276,7 @@ mod tests {
         let area = w.get(recorded).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         w.get_mut(bag).unwrap().inventory.push(item);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         init_body_bag_from_creature(&mut f, bag, passed);
         assert_eq!(
             w.get(bag).unwrap().state.get(crate::world::doors::BODY_BAG_APPEARANCE),
@@ -1290,7 +1295,7 @@ mod tests {
             !crate::world::objects::scene::drawn(&w, bag),
             "fixture: a body bag is hidden"
         );
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         assert_eq!(
             w.get(bag)
@@ -1314,8 +1319,8 @@ mod tests {
         // The test's ground at x 6 is 1.0.
         w.get_mut(high).unwrap().position = Vec3::new(6.0, 3.0, 20.0);
         let data = Behaviours;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         init_body_bag_from_creature(&mut f, high, c);
         assert_eq!(w.get(high).unwrap().position, Vec3::new(6.0, 3.0, 1.0));
         assert!(w.placed.contains(&high));
@@ -1332,8 +1337,8 @@ mod tests {
         w.get_mut(low).unwrap().position = Vec3::new(6.0, 5.0, 1.0);
         w.placed.clear();
         let data = Behaviours;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         init_body_bag_from_creature(&mut f, low, c);
         assert_eq!(w.get(low).unwrap().position, Vec3::new(6.0, 5.0, 1.0));
         assert!(!w.placed.contains(&low), "no position change");
@@ -1359,8 +1364,8 @@ mod tests {
         let facing = w.get(plain).unwrap().facing();
         w.placed.clear();
         let data = Behaviours;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         init_body_bag_from_creature(&mut f, plain, c);
         let p = w.get(plain).unwrap();
         assert_eq!(p.position, Vec3::new(6.0, 3.0, 20.0));
@@ -1377,7 +1382,7 @@ mod tests {
         let bag = bagged(&mut w, c);
         w.get_mut(c).unwrap().set_facing(100.0);
         w.get_mut(bag).unwrap().set_facing(10.0);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         let facing = w.get(bag).unwrap().facing();
         assert!((facing - 100.0).abs() < 1e-3, "{facing}");
@@ -1396,7 +1401,7 @@ mod tests {
         b.inventory.push(item);
         b.state.insert(crate::game::items::loot::CANNOT_ADD, 1);
         b.state.insert(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         let b = w.get(bag).unwrap();
         assert_eq!(b.inventory, vec![item]);
@@ -1442,7 +1447,6 @@ mod corpse_tests {
             combat::decay::{decay_corpse_hidden, decay_corpses_shown},
             effects::{DURATION_DEATH, EffectData},
         },
-        scripting::commands::Functions,
         world::World,
     };
 
@@ -1476,10 +1480,10 @@ mod corpse_tests {
     fn run(w: &mut World, seconds: f32, n: usize) {
         for _ in 0..n {
             w.now += f64::from(seconds);
-            let mut f = Functions::new(w);
-            f.data = Some(&NO_TABLES);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&NO_TABLES);
             decay_corpses_shown(&mut f, seconds);
-            for id in f.world.update_order() {
+            for id in f.game.world.update_order() {
                 decay_corpse_hidden(&mut f, id, seconds);
             }
             w.destroy_due();

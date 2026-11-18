@@ -80,7 +80,7 @@ fn quiet(w: &mut World) {
 
 /// A click's select, as `SelectCharacterMessage`, the cursor's and the centring messages make it (`Select` 0x00639E50).
 fn click(w: &mut World, o: u32, add: bool) -> bool {
-    select(&mut Functions::new(w), o, add)
+    select(&mut crate::scripting::delivery::functions(w), o, add)
 }
 
 /// What IsControlled answers for each.
@@ -94,7 +94,7 @@ fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(),
     for v in stack {
         m.push(v.clone());
     }
-    let r = Host::call(&mut Functions::new(w), &mut m, command, args);
+    let r = Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
     (r, m.stack().to_vec())
 }
 
@@ -342,7 +342,11 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
     let entries: [(&str, Entry); 2] = [
         ("a click", |w, o| click(w, o, false)),
         ("the cursor's message", |w, o| {
-            handle_message_select_party_member_under_cursor_message(&mut Functions::new(w), o, false)
+            handle_message_select_party_member_under_cursor_message(
+                &mut crate::scripting::delivery::functions(w),
+                o,
+                false,
+            )
         }),
     ];
     for (case, entry) in entries {
@@ -364,7 +368,11 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
     let entries: [(&str, Entry); 2] = [
         ("a click", |w, o| click(w, o, false)),
         ("the cursor's message", |w, o| {
-            handle_message_select_party_member_under_cursor_message(&mut Functions::new(w), o, false)
+            handle_message_select_party_member_under_cursor_message(
+                &mut crate::scripting::delivery::functions(w),
+                o,
+                false,
+            )
         }),
     ];
     for (case, entry) in entries {
@@ -416,8 +424,8 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
         "sel", ops,
     )));
     w.get_mut(a).unwrap().script = "sel".into();
-    let mut f = Functions::new(&mut w);
-    f.scripts = Some(&mut table);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.scripts = Some(&mut table);
     assert!(select(&mut f, a, false));
     assert_eq!(w.get(a).unwrap().locals.ints.get("picked").copied(), Some(1));
 }
@@ -463,7 +471,7 @@ fn a_click_on_what_cannot_be_selected_changes_nothing() {
         for add in [false, true] {
             assert!(!click(&mut w, o, add), "{case} add {add}");
             assert!(handle_message_select_party_member_under_cursor_message(
-                &mut Functions::new(&mut w),
+                &mut crate::scripting::delivery::functions(&mut w),
                 o,
                 add
             ));
@@ -519,7 +527,7 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
         assert_eq!((selection(&w), controlled(&w)), (after, now), "{case}");
     }
     assert!(handle_message_select_party_member_under_cursor_message(
-        &mut Functions::new(&mut w),
+        &mut crate::scripting::delivery::functions(&mut w),
         b,
         true
     ));
@@ -538,7 +546,7 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
 fn a_slot_key_selects_the_bars_member() {
     let slot = |w: &mut World, k: u16, add: bool| {
         assert!(handle_message_select_party_member_index_message(
-            &mut Functions::new(w),
+            &mut crate::scripting::delivery::functions(w),
             k,
             add
         ));
@@ -1347,7 +1355,7 @@ fn a_purse_written_is_told_at_the_next_update() {
     assert_eq!(m.len(), 2);
     let module = w.module();
     let party = w.party();
-    let update = |w: &mut World| crate::gui::quickbar::update_quickbars(&mut Functions::new(w));
+    let update = |w: &mut World| crate::gui::quickbar::update_quickbars(&mut crate::scripting::delivery::functions(w));
     // The joins wrote the purse: the first update tells of that.
     update(&mut w);
     seen(&mut w);

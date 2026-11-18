@@ -89,6 +89,7 @@ pub fn handle_message_find_ability_chains_message(
     mode: i32,
 ) -> Option<Vec<ChainEntry>> {
     let is_creature = f
+        .game
         .world
         .get(creature)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
@@ -100,7 +101,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
     if !(1..=3).contains(&kind) {
         return Vec::new();
     }
-    let Some(d) = f.data else { return Vec::new() };
+    let Some(d) = f.game.tables else { return Vec::new() };
     let int = |c: &str, id: i32| d.m2da_int(ABI_BASE, c, id, "").unwrap_or(0);
     // The tree of the type (`AbilityChains::Find` 0x0062E9C0 picks the root after `Build`, 0x0062E9D1..0x0062EA08).
     let [talents, spells, skills] = build(d);
@@ -119,6 +120,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         })
         .collect();
     let (abilities, appearance) = f
+        .game
         .world
         .get(creature)
         .map_or((Default::default(), 0), |o| (o.abilities.clone(), o.appearance));
@@ -286,8 +288,8 @@ mod tests {
     fn tree(d: &Abi, kind: i32) -> Vec<i32> {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(d);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(d);
         ability_chains(&mut f, hero, kind, LEVEL_UP)
             .into_iter()
             .map(|e| e.id)
@@ -332,8 +334,8 @@ mod tests {
         ]);
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&d);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&d);
         let listed: Vec<(i32, i32)> = ability_chains(&mut f, hero, TALENTS, LEVEL_UP)
             .into_iter()
             .map(|e| (e.id, e.use_type))
@@ -531,8 +533,8 @@ mod tests {
         for &a in owned {
             o.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
         }
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&table);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&table);
         ability_chains(&mut f, hero, TALENTS, LEVEL_UP)
             .into_iter()
             .map(|e| (e.id, e.row, e.column, e.state))
@@ -658,7 +660,6 @@ mod ability_chains_tests {
     use crate::test_support::world;
     use crate::{
         gui::chains::{ability_chains, handle_message_find_ability_chains_message},
-        scripting::commands::Functions,
         world::game::Data,
     };
 
@@ -701,8 +702,8 @@ mod ability_chains_tests {
     fn walk_0x0062dcd0_files_the_counter_as_row_and_the_depth_as_column() {
         let (mut w, _) = world();
         let hero = w.hero();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         let at: Vec<(i32, i32, i32)> = ability_chains(&mut f, hero, 1, 2)
             .into_iter()
             .map(|e| (e.id, e.row, e.column))
@@ -727,8 +728,8 @@ mod ability_chains_tests {
     #[test]
     fn find_ability_chains_0x00718090_makes_no_list_for_an_id_with_no_object() {
         let (mut w, _) = world();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         assert_eq!(
             handle_message_find_ability_chains_message(&mut f, NO_SUCH_OBJECT, TALENTS, LEVEL_UP),
             None
@@ -741,8 +742,8 @@ mod ability_chains_tests {
     fn find_ability_chains_0x00718090_makes_no_list_for_an_object_that_is_no_creature() {
         let (mut w, _) = world();
         let module = w.module();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         assert_eq!(
             handle_message_find_ability_chains_message(&mut f, module, TALENTS, LEVEL_UP),
             None
@@ -756,8 +757,8 @@ mod ability_chains_tests {
     fn find_ability_chains_0x00718090_gives_a_creatures_list_for_the_type_and_mode() {
         let (mut w, _) = world();
         let hero = w.hero();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         let talents = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, LEVEL_UP);
         assert_eq!(
             talents.as_ref().map(|l| l.iter().map(|e| e.id).collect::<Vec<_>>()),
@@ -772,8 +773,8 @@ mod ability_chains_tests {
     fn find_ability_chains_0x00718090_passes_the_type_and_the_mode_in_their_places() {
         let (mut w, _) = world();
         let hero = w.hero();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         assert_eq!(
             handle_message_find_ability_chains_message(&mut f, hero, SPELLS, LEVEL_UP),
             Some(Vec::new()),
@@ -797,8 +798,8 @@ mod ability_chains_tests {
     #[test]
     fn chargen_find_ability_chains_0x00719450_makes_no_list_for_an_id_with_no_object() {
         let (mut w, _) = world();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         assert_eq!(
             handle_message_find_ability_chains_message(&mut f, NO_SUCH_OBJECT, TALENTS, CHARGEN),
             None
@@ -811,8 +812,8 @@ mod ability_chains_tests {
     fn chargen_find_ability_chains_0x00719450_makes_no_list_for_an_object_that_is_no_creature() {
         let (mut w, _) = world();
         let module = w.module();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         assert_eq!(
             handle_message_find_ability_chains_message(&mut f, module, TALENTS, CHARGEN),
             None
@@ -825,8 +826,8 @@ mod ability_chains_tests {
     fn chargen_find_ability_chains_0x00719450_gives_a_creatures_list() {
         let (mut w, _) = world();
         let hero = w.hero();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         let talents = handle_message_find_ability_chains_message(&mut f, hero, TALENTS, CHARGEN);
         assert_eq!(
             talents.as_ref().map(|l| l.iter().map(|e| e.id).collect::<Vec<_>>()),
@@ -841,8 +842,8 @@ mod ability_chains_tests {
     fn chargen_find_ability_chains_0x00719450_passes_the_type_and_the_mode_in_their_places() {
         let (mut w, _) = world();
         let hero = w.hero();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Tree);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Tree);
         assert_eq!(
             handle_message_find_ability_chains_message(&mut f, hero, SPELLS, CHARGEN),
             Some(Vec::new()),

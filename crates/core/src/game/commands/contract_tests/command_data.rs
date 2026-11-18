@@ -126,7 +126,14 @@ const NO_COMMAND: Value = Value::Engine(Engine { kind: COMMAND, id: 0 });
 /// A script run by `caller` that pushes `below` (the deepest first), then `args` (the first popped first, as
 /// [`call`] gives them), and calls `command` with `count` arguments: whether it ran, and the stack it left.
 fn run(w: &mut World, caller: u32, below: &[Value], command: u16, args: &[Value], count: u8) -> (bool, Vec<Value>) {
-    run_with(&mut Functions::new(w), caller, below, command, args, count)
+    run_with(
+        &mut crate::scripting::delivery::functions(w),
+        caller,
+        below,
+        command,
+        args,
+        count,
+    )
 }
 
 fn run_with(
@@ -718,7 +725,7 @@ fn get_command_priority_answers_0_for_any_command() {
         floats: vec![2.0],
         ..CommandData::default()
     };
-    queue_player_command(&mut Functions::new(&mut f.w), c, order, false);
+    queue_player_command(&mut crate::scripting::delivery::functions(&mut f.w), c, order, false);
     let w = &mut f.w;
     // (case, the command)
     let cases = [
@@ -1144,7 +1151,12 @@ fn get_command_is_player_issued_answers_whether_the_player_ordered_it() {
         kind: ATTACK,
         ..CommandData::default()
     };
-    assert!(queue_player_command(&mut Functions::new(&mut f.w), c, order, false));
+    assert!(queue_player_command(
+        &mut crate::scripting::delivery::functions(&mut f.w),
+        c,
+        order,
+        false
+    ));
     let size = match answer(&mut f.w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]) {
         I(n) => n,
         other => panic!("{other:?}"),
@@ -1734,8 +1746,8 @@ fn set_local(
     v: &Value,
     data: Option<&dyn crate::world::game::Data>,
 ) {
-    let mut f = Functions::new(w);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = data;
     let args = [O(object), Value::String(name.into()), v.clone()];
     let (ran, stack) = run_with(&mut f, caller, &[], SET_LOCAL_COMMAND, &args, 3);
     assert!(ran && stack.is_empty(), "{stack:?}");
@@ -1956,7 +1968,7 @@ fn a_script_reads_its_own_name_and_resource_nested_or_not() {
         ));
         let mut w = World::default();
         let mut host = Nesting {
-            functions: Functions::new(&mut w),
+            functions: crate::scripting::delivery::functions(&mut w),
             inner,
             inner_stack: Vec::new(),
         };

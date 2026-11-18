@@ -13,8 +13,8 @@ impl Functions<'_> {
         // GetControlled (0x00660AE0): `GetControlledCreatureId` (0x005D5CA0 at 0x00660AF9) only where the client has a
         // party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00660AF1 and 0x00660AF7: `get_party`); with none,
         // the -1 set up front (`OR EAX,-1` at 0x00660AEC), OBJECT_INVALID.
-        let o = if get_party(self.world).is_some() {
-            controlled(self.world)
+        let o = if get_party(self.game.world).is_some() {
+            controlled(self.game.world)
         } else {
             OBJECT_INVALID
         };
@@ -32,11 +32,11 @@ impl Functions<'_> {
         // 0x00661074, the JZ at 0x0066107D: `get_party`); with none, nothing. The exe crashes on an invalid or
         // non-creature object (SetControllable's null `this`, 0x00661092); here nothing is done.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066105B
-        if get_party(self.world).is_some() && is_creature(self.world, o) {
-            for_script_set_controllable(self.world, o, true); // CALL 0x006A5F40 at 0x00661096
+        if get_party(self.game.world).is_some() && is_creature(self.game.world, o) {
+            for_script_set_controllable(self.game.world, o, true); // CALL 0x006A5F40 at 0x00661096
             // The controllable byte (+0x7F9, 0x0066109F) was just set; the dead test is slot 0x1D0 (0x006610B2).
-            if !self.world.creature_dead(o) {
-                set_selection(self.world, o, false); // SetPrimaryControlled's call, 0x006610C2
+            if !self.game.world.creature_dead(o) {
+                set_selection(self.game.world, o, false); // SetPrimaryControlled's call, 0x006610C2
             }
         }
         Ok(())
@@ -51,8 +51,8 @@ impl Functions<'_> {
         // 2), which the host's tables follow. Only where the client has a party (`GetParty` 0x005D57C0 at 0x0066134B,
         // the JZ at 0x00661352: `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00661333
-        if get_party(self.world).is_some() {
-            for_script_set_party_leader(self.world, o); // CALL 0x00636180 at 0x0066135A
+        if get_party(self.game.world).is_some() {
+            for_script_set_party_leader(self.game.world, o); // CALL 0x00636180 at 0x0066135A
         }
         Ok(())
     }
@@ -66,17 +66,17 @@ impl Functions<'_> {
         // and alive made the selection (0x00636C00), or none (-1: lib-agent-2-sel-start.md).
         let o = m.pop_object()?;
         let controllable = m.pop_int()? != 0;
-        if !is_creature(self.world, o) {
+        if !is_creature(self.game.world, o) {
             return Ok(());
         }
-        for_script_set_controllable(self.world, o, controllable);
+        for_script_set_controllable(self.game.world, o, controllable);
         Ok(())
     }
 
     // GetAutoLevelFollowers 0x00666300: handler (DAOLib dev/script_commands)
     pub(crate) fn get_auto_level_followers(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetAutoLevelFollowers (0x00666300): the party's AutoLevelDefault (+0x84, getter 0x00838210), 0 or 1.
-        m.push(Value::Int(i32::from(self.world.party_state.auto_level_default)));
+        m.push(Value::Int(i32::from(self.game.world.party_state.auto_level_default)));
         Ok(())
     }
 
@@ -86,10 +86,10 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00666395
         let interval = m.pop_float()?; // CALL 0x00A2F410 at 0x006663CC
         // `GetCreatureById` (0x005D58C0 at 0x006663B4): a creature alone; anything else, nothing (the JZ at 0x006663E3).
-        if !is_creature(self.world, o) {
+        if !is_creature(self.game.world, o) {
             return Ok(());
         }
-        if let Some(o) = self.world.get_mut(o) {
+        if let Some(o) = self.game.world.get_mut(o) {
             // ForScript_InitHeartbeat (0x0069F440): the interval (+0xC98) and the accumulator (+0xC9C) = 0.
             o.creature.heartbeat = Some(interval);
             o.creature.timers.heartbeat_s = 0.0;
@@ -101,12 +101,12 @@ impl Functions<'_> {
     pub(crate) fn end_heartbeat(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00666413
         // `GetCreatureById` (0x005D58C0 at 0x0066642F): a creature alone; anything else, nothing (the JZ at 0x00666436).
-        if !is_creature(self.world, o) {
+        if !is_creature(self.game.world, o) {
             return Ok(());
         }
         // ForScript_EndHeartbeat (0x0069F460): the interval (+0xC98) and the sum (+0xC9C) both 0.0; an interval of 0
         // never beats (the update's `> 0` test), which `None` is.
-        if let Some(o) = self.world.get_mut(o) {
+        if let Some(o) = self.game.world.get_mut(o) {
             o.creature.heartbeat = None;
             o.creature.timers.heartbeat_s = 0.0;
         }
@@ -126,7 +126,6 @@ mod tests {
     use crate::game::party::tests_support::hero_and_follower;
     use crate::game::party::tests_support::tagged_follower;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_PARTY_LEADER;
     use crate::scripting::commands::names::{
         END_HEARTBEAT, GET_AUTO_LEVEL_FOLLOWERS, GET_MAIN_CONTROLLED, INIT_HEARTBEAT, IS_PARTY_AI_ENABLED,
@@ -146,7 +145,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::commands::Functions::new(w),
+            &mut crate::scripting::delivery::functions(w),
             &mut m,
             SET_PARTY_LEADER,
             1,
@@ -254,7 +253,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::commands::Functions::new(w),
+            &mut crate::scripting::delivery::functions(w),
             &mut m,
             GET_AUTO_LEVEL_FOLLOWERS,
             0,
@@ -345,7 +344,9 @@ mod tests {
         let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
-        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+            .unwrap();
         assert_eq!(machine.stack(), [I(5), I(6), O(hero)]);
     }
 
@@ -518,7 +519,7 @@ mod tests {
             let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
             let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
-            let result = machine.run(&script, &mut Functions::new(w));
+            let result = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             (result, machine.stack().to_vec())
         };
         let mut w = World::default();
@@ -551,7 +552,7 @@ mod tests {
             let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
             let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
-            let result = machine.run(&script, &mut Functions::new(w));
+            let result = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             (result, machine.stack().to_vec())
         };
         let mut w = World::default();

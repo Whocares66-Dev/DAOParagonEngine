@@ -21,7 +21,6 @@
 //!
 //! The scripts guard themselves (a plot flag each, `prm000_add_*` and the rest): the engine runs them on every new list.
 
-use crate::scripting::commands::Functions;
 use crate::scripting::events::{Dispatched, Scripts};
 use crate::scripting::machine::Machine;
 use crate::world::World;
@@ -127,13 +126,13 @@ pub(crate) fn run_due(
             done.log.push(format!("no list script {name}"));
             continue;
         };
-        let mut functions = Functions::new(world);
-        functions.scripts = Some(&mut *scripts);
-        functions.data = Some(data);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.scripts = Some(&mut *scripts);
+        functions.game.tables = Some(data);
         let mut machine = Machine::default();
         machine.caller = caller;
         let result = machine.run(&script, &mut functions);
-        done.log.append(&mut functions.log);
+        done.log.append(&mut functions.game.take_printed());
         done.ran.push((name, caller, LOG_TYPE, result));
     }
 }

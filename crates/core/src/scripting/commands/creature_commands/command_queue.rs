@@ -35,7 +35,7 @@ impl Functions<'_> {
         } else {
             crate::scripting::commands::BEHAVIOUR_UNSET
         }; // CALL StackPopInteger at 0x0066E172
-        let added = self.world.object(object).is_some()
+        let added = self.game.world.object(object).is_some()
             && c.kind != 0
             && crate::game::commands::queue::queue_command(self, object, c, behaviour, front);
         m.push(Value::Int(added.into()));
@@ -54,10 +54,10 @@ impl Functions<'_> {
         // the drop here) and nothing is pushed (0x0066EB8B returns 0).
         let object = m.pop_object()?;
         let c = self.pop_command(m)?;
-        if c.id == 0 || self.world.object(object).is_none() {
+        if c.id == 0 || self.game.world.object(object).is_none() {
             return Ok(());
         }
-        self.world.for_script_remove_command(object, c.id); // CALL 0x0073C9E0 at 0x0066EB7A
+        self.game.world.for_script_remove_command(object, c.id); // CALL 0x0073C9E0 at 0x0066EB7A
         Ok(())
     }
 
@@ -68,7 +68,7 @@ impl Functions<'_> {
     pub(crate) fn clear_all_commands(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let hard = m.pop_int()? == 1;
-        let exists = self.world.object(object).is_some();
+        let exists = self.game.world.object(object).is_some();
         if exists {
             self.clear(object, hard);
         }
@@ -84,7 +84,7 @@ impl Functions<'_> {
     pub(crate) fn get_command_queue_size(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         m.push(Value::Int(
-            self.world.object(object).map_or(0, |o| o.commands.len() as i32),
+            self.game.world.object(object).map_or(0, |o| o.commands.len() as i32),
         ));
         Ok(())
     }
@@ -108,7 +108,7 @@ impl Functions<'_> {
             // The object is `GetObjectById`'s (0x005D5BE0 at 0x0065BF1D, `World::object`): an id not found, or the
             // module's, an area's or the party's, pushes the null command (ESI cleared at 0x0065BEFD).
             // Left: the -0x27E of a push out of memory (0x0065BF46): `Machine::push` cannot fail.
-            None => self.world.object(object).and_then(|o| o.current.clone()),
+            None => self.game.world.object(object).and_then(|o| o.current.clone()),
             // `CCObject::GetCommandByIndex` (0x0073C6D0, at 0x0065C009): the queue (+0x2CC) walked from its front,
             // the index compared as its low 16 bits (`MOVZX` at 0x0073C6FB, `queue_index`), null past the end. The
             // object is `GetObjectById`'s (0x005D5BE0 at 0x0065BFD6, `World::object`): an id not found, or the
@@ -116,6 +116,7 @@ impl Functions<'_> {
             // 0x0065C000). Both pops come first (0x0065BFB5, 0x0065BFE8), the object looked up between them.
             // Left: the -0x27E of a push out of memory (0x0065C028): `Machine::push` cannot fail.
             Some(i) => self
+                .game
                 .world
                 .object(object)
                 .and_then(|o| o.commands.get(queue_index(i)).cloned()),
@@ -165,7 +166,7 @@ impl Functions<'_> {
     pub(crate) fn set_command_result(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let result = m.pop_int()?;
-        if let Some(o) = self.world.object_mut(object) {
+        if let Some(o) = self.game.world.object_mut(object) {
             o.command_result = result;
         }
         Ok(())
@@ -222,6 +223,7 @@ impl Functions<'_> {
     pub(crate) fn get_previous_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let c = self
+            .game
             .world
             .object(object)
             .and_then(|o| o.previous.clone())
@@ -242,7 +244,7 @@ impl Functions<'_> {
         // Nothing is pushed (0x0065C0A7 returns 0).
         let object = m.pop_object()?;
         let index = queue_index(m.pop_int()?);
-        if let Some(o) = self.world.object_mut(object)
+        if let Some(o) = self.game.world.object_mut(object)
             && index < o.commands.len()
         {
             o.commands.remove(index);
@@ -257,8 +259,8 @@ impl Functions<'_> {
         // `ClearCurrentCommand(-2, 0, 1, 0)` (0x0065BF8A): the command under way ends as cleared
         // (COMMAND_FAILED_COMMAND_CLEARED) unless static (0x0073C759), whatever its step.
         let object = m.pop_object()?;
-        if self.world.object(object).is_some() {
-            self.world.clear_current_command(object, true, false);
+        if self.game.world.object(object).is_some() {
+            self.game.world.clear_current_command(object, true, false);
         }
         Ok(())
     }
@@ -286,6 +288,7 @@ impl Functions<'_> {
         // A missing object, table (the party, a map and a pin have none, 0x00657500) or variable pushes the null command
         // (0x00657620: EDI stays 0 on every failure path): type 0, which `keep_command` makes no id for.
         let c = self
+            .game
             .world
             .get(object)
             .filter(|o| o.kind.has_script_state())
@@ -310,8 +313,8 @@ impl Functions<'_> {
         // ForScript_SetLocalCommand (0x00704020): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
         // create 0, `PUSH 0x0` at 0x0066E520), as the other setters; the command stored as a copy (`Command_copy`
         // 0x00741F30 into a new record, `CopyFrom` 0x00741FC0 over one already there).
-        let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
-        if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
             crate::scripting::commands::store(&mut o.locals.commands, name, c, declared_first);
         }
         Ok(())

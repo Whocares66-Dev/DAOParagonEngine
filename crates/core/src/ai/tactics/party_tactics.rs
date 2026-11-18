@@ -237,7 +237,7 @@ impl PartyTactics {
     /// 0x0064AD80; object 0 the creature, integer 0 the id) for its script to write the preset's rows; then the preset
     /// recorded as the id's place among the preset ids. Whether the rows were edited is left as it was.
     pub fn load_predefined(f: &mut Functions<'_>, creature: u32, id: i32) {
-        let Some(t) = Self::of_mut(f.world, creature) else {
+        let Some(t) = Self::of_mut(f.game.world, creature) else {
             return;
         };
         let Some(place) = t.preset_ids.iter().position(|&p| p == id) else {
@@ -252,9 +252,9 @@ impl PartyTactics {
         event.objects = vec![creature];
         event.ints = vec![id];
         if let Err(error) = f.run_on_object(creature, event) {
-            f.log.push(format!("LOAD_TACTICS_PRESET of {creature}: {error}"));
+            f.game.print(format!("LOAD_TACTICS_PRESET of {creature}: {error}"));
         }
-        if let Some(t) = Self::of_mut(f.world, creature) {
+        if let Some(t) = Self::of_mut(f.game.world, creature) {
             t.preset_index = place as i32;
             t.preset = PresetKind::Predefined;
             t.list_notices += 1;
@@ -413,7 +413,6 @@ mod tests {
     use super::super::contract_tests::{party, set_entry};
     use super::super::saved::TacticsRecord;
     use super::{CUSTOM_SLOTS, PartyTactics, PresetKind, ROWS_AT_FIRST};
-    use crate::scripting::commands::Functions;
 
     /// A new object (0x007B1120): the AI on, four new rows, no preset ids, three custom slots of four rows, from custom
     /// slot 0, not edited (0x007B1247).
@@ -440,7 +439,7 @@ mod tests {
         }
         assert_eq!(t.preset_ids(), [4, 9], "added once");
         t.mark_edited();
-        PartyTactics::load_predefined(&mut Functions::new(&mut w), a, 9);
+        PartyTactics::load_predefined(&mut crate::scripting::delivery::functions(&mut w), a, 9);
         let t = PartyTactics::of(&w, a).unwrap();
         assert_eq!(
             (t.preset(), t.preset_index(), t.edited(), t.preset_id()),

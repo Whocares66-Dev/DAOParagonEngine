@@ -264,8 +264,8 @@ fn plots() -> Vec<PlotData> {
 /// A new game: the plots entered as the install's files are (`Functions::load_plot_resources`), and the scripts.
 fn game() -> (World, Table) {
     let mut world = World::default();
-    let mut f = Functions::new(&mut world);
-    f.data = Some(&Install);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = Some(&Install);
     f.load_plot_resources(plots().into_iter().map(|plot| PlotFile {
         resource: format!("{}.plo", plot.resref),
         plot: Arc::new(plot),
@@ -285,9 +285,9 @@ fn game() -> (World, Table) {
 
 /// Functions over the game with the install and the scripts.
 fn functions<'a>(world: &'a mut World, scripts: &'a mut Table) -> Functions<'a> {
-    let mut f = Functions::new(world);
-    f.data = Some(&Install);
-    f.scripts = Some(scripts);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&Install);
+    f.game.scripts = Some(scripts);
     f
 }
 
@@ -351,20 +351,24 @@ fn the_plot_script_hears_a_stored_set_first_only_when_asked() {
     let mut f = functions(&mut w, &mut scripts);
     f.set_plot_flag(QUEST, 3, true, OBJECT_INVALID, true);
     // type, flag, new, old, defined, entry type, GUID, owner.
-    assert_eq!(f.log[..7], ["27", "3", "1", "0", "0", "1", QUEST]);
+    assert_eq!(f.game.printed()[..7], ["27", "3", "1", "0", "0", "1", QUEST]);
     assert!(
-        f.world.plots.stored_flag(QUEST, 3),
+        f.game.world.plots.stored_flag(QUEST, 3),
         "the script answered FALSE; the flag is stored all the same"
     );
-    f.log.clear();
+    f.game.take_printed();
     f.set_plot_flag(QUEST, 3, false, OBJECT_INVALID, false);
-    assert!(f.log.is_empty(), "no script without the caller's asking: {:?}", f.log);
-    assert!(!f.world.plots.stored_flag(QUEST, 3));
+    assert!(
+        f.game.printed().is_empty(),
+        "no script without the caller's asking: {:?}",
+        f.game.take_printed()
+    );
+    assert!(!f.game.world.plots.stored_flag(QUEST, 3));
     f.set_plot_flag(QUEST, 3, true, OBJECT_INVALID, true);
     f.set_plot_flag(QUEST, 3, false, OBJECT_INVALID, true);
-    assert_eq!(f.log[3], "0", "the old value of the first set");
+    assert_eq!(f.game.printed()[3], "0", "the old value of the first set");
     assert_eq!(
-        f.log[8 + 3],
+        f.game.printed()[8 + 3],
         "1",
         "the old value of the second, as it was before the store"
     );
@@ -380,23 +384,23 @@ fn a_defined_flag_is_the_scripts_answer_and_is_never_kept() {
     let before = w.plots.write_to_save();
     let mut f = functions(&mut w, &mut scripts);
     assert!(f.plot_flag(QUEST, 256, OBJECT_INVALID, false));
-    assert_eq!(f.log[..5], ["28", "256", "0", "0", "1"]);
-    f.log.clear();
+    assert_eq!(f.game.printed()[..5], ["28", "256", "0", "0", "1"]);
+    f.game.take_printed();
     f.set_plot_flag(QUEST, 256, true, OBJECT_INVALID, false);
-    assert_eq!(f.log[..5], ["27", "256", "1", "0", "1"]);
+    assert_eq!(f.game.printed()[..5], ["27", "256", "1", "0", "1"]);
     assert!(
         f.plot_flag(SILENT, 256, OBJECT_INVALID, false),
         "nothing returned is TRUE"
     );
     assert!(!f.plot_flag(PLAIN, 200, OBJECT_INVALID, true), "no script is FALSE");
-    assert_eq!(f.world.plots.write_to_save(), before);
+    assert_eq!(f.game.world.plots.write_to_save(), before);
     // A stored flag's GET script that sets the flag makes the read answer TRUE: the bit is read after the script.
-    let silent = f.world.plots.plot(SILENT).cloned().unwrap();
+    let silent = f.game.world.plots.plot(SILENT).cloned().unwrap();
     let setter = PlotData {
         script: "setter_script".into(),
         ..(*silent).clone()
     };
-    f.world.plots.load_plot_resources([PlotFile {
+    f.game.world.plots.load_plot_resources([PlotFile {
         resource: "silent.plo".into(),
         plot: Arc::new(setter),
     }]);
@@ -545,12 +549,12 @@ fn a_save_keeps_every_plot_and_a_load_unlocks_the_codex_from_the_flags() {
         ],
         &[],
     );
-    let article = f.world.journal.codex.groups[0].entries[0].clone();
+    let article = f.game.world.journal.codex.groups[0].entries[0].clone();
     assert!(!article.locked, "a flag with no text unlocks on a load");
     assert!(!article.updated);
-    assert!(f.world.journal.codex.pending.is_empty());
-    assert!(queued(f.world, CODEX_UPDATED_EVENT).is_empty());
-    let saved: HashMap<String, [u32; 4]> = f.world.plots.write_to_save().into_iter().collect();
+    assert!(f.game.world.journal.codex.pending.is_empty());
+    assert!(queued(f.game.world, CODEX_UPDATED_EVENT).is_empty());
+    let saved: HashMap<String, [u32; 4]> = f.game.world.plots.write_to_save().into_iter().collect();
     assert_eq!(saved["FROM_AN_ADD_IN"], [7, 0, 0, 0]);
     assert_eq!(
         saved[PLAIN],
@@ -558,7 +562,7 @@ fn a_save_keeps_every_plot_and_a_load_unlocks_the_codex_from_the_flags() {
         "a plot the save lacks keeps its file's words"
     );
     f.load_plots_from_save(&[(CODEX.to_owned(), [1, 0, 0, 0])], &["codex_art".to_owned()]);
-    assert!(f.world.journal.codex.groups[0].entries[0].updated);
+    assert!(f.game.world.journal.codex.groups[0].entries[0].updated);
 }
 
 /// Property 10 (`Journal::ReadFromSave` 0x006F7290 with `CompletePlot` 0x006F541B): a save whose completed quests hold a
@@ -578,7 +582,7 @@ fn a_completed_part_is_back_in_progress_after_a_load() {
     };
     let mut f = functions(&mut w, &mut scripts);
     f.read_journal_from_save(journal);
-    assert_eq!(resrefs(&f.world.journal.completed), ["quest"]);
-    assert_eq!(resrefs(&f.world.journal.in_progress), ["part"]);
-    assert!(f.world.journal.in_progress[0].completed && f.world.journal.in_progress[0].updated);
+    assert_eq!(resrefs(&f.game.world.journal.completed), ["quest"]);
+    assert_eq!(resrefs(&f.game.world.journal.in_progress), ["part"]);
+    assert!(f.game.world.journal.in_progress[0].completed && f.game.world.journal.in_progress[0].updated);
 }

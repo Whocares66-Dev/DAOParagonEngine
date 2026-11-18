@@ -16,7 +16,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 impl Functions<'_> {
     /// A creature's row by the scripts' index, none where it has no tactics or no such row.
     fn tactic_row(&self, creature: u32, index: i32) -> Option<&TacticRow> {
-        PartyTactics::of(self.world, creature)?.row(index)
+        PartyTactics::of(self.game.world, creature)?.row(index)
     }
 
     /// Pops a creature and a row index and pushes what `read` gives of the row, `default` with no row.
@@ -35,7 +35,7 @@ impl Functions<'_> {
     /// `GetNumTactics` (0x0066D580): the row count, 0 while the party AI is off or with no tactics.
     pub(crate) fn get_num_tactics(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
-        let count = PartyTactics::of(self.world, creature).map_or(0, PartyTactics::rows_for_scripts);
+        let count = PartyTactics::of(self.game.world, creature).map_or(0, PartyTactics::rows_for_scripts);
         m.push(Value::Int(count as i32));
         Ok(())
     }
@@ -50,13 +50,14 @@ impl Functions<'_> {
         let creature = m.pop_object()?;
         let count = m.pop_int()?;
         let alert = (if args >= 3 { m.pop_int()? } else { 0 }) != 0;
-        let (Some(t), Ok(new)) = (PartyTactics::of_mut(self.world, creature), usize::try_from(count)) else {
+        let (Some(t), Ok(new)) = (PartyTactics::of_mut(self.game.world, creature), usize::try_from(count)) else {
             return Ok(());
         };
         let gained = new as i32 - t.rows().len() as i32;
         t.set_row_count(new);
         if alert && gained > 0 {
-            self.world
+            self.game
+                .world
                 .interface
                 .alert_requests
                 .push(crate::gui::AlertRequest::TacticsSlots { creature, gained });
@@ -67,7 +68,7 @@ impl Functions<'_> {
     /// `IsPartyAIEnabled` (0x0066AC60): the party AI switch, 0 with no tactics.
     pub(crate) fn is_party_ai_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
-        let on = PartyTactics::of(self.world, creature).is_some_and(PartyTactics::party_ai);
+        let on = PartyTactics::of(self.game.world, creature).is_some_and(PartyTactics::party_ai);
         m.push(Value::Int(on.into()));
         Ok(())
     }
@@ -76,7 +77,7 @@ impl Functions<'_> {
     pub(crate) fn get_tactic_preset_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         m.push(Value::Int(
-            PartyTactics::of(self.world, creature).map_or(0, PartyTactics::preset_id),
+            PartyTactics::of(self.game.world, creature).map_or(0, PartyTactics::preset_id),
         ));
         Ok(())
     }
@@ -85,7 +86,7 @@ impl Functions<'_> {
     pub(crate) fn add_tactic_preset_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let id = m.pop_int()?;
-        if let Some(t) = PartyTactics::of_mut(self.world, creature) {
+        if let Some(t) = PartyTactics::of_mut(self.game.world, creature) {
             t.add_preset_id(id);
         }
         Ok(())
@@ -162,7 +163,7 @@ impl Functions<'_> {
             ..TacticRow::default()
         };
         if self.tactic_entry_allowed(creature, &written)
-            && let Some(t) = PartyTactics::of_mut(self.world, creature)
+            && let Some(t) = PartyTactics::of_mut(self.game.world, creature)
         {
             t.write_row(index, &written);
         }
@@ -172,8 +173,8 @@ impl Functions<'_> {
     /// The tests `SetTacticEntry` makes of a row before writing it (0x00661714 to 0x006617C2). With no tables nothing is
     /// allowed: every flag stays 0.
     fn tactic_entry_allowed(&self, creature: u32, written: &TacticRow) -> bool {
-        let Some(data) = self.data else { return false };
-        let offers = Offers::new(self.world, data);
+        let Some(data) = self.game.tables else { return false };
+        let offers = Offers::new(self.game.world, data);
         let base = offers.base_of(written.condition);
         // Table 139 is read only for a base of 0 or more (`JL` at 0x00661740).
         let base_allowed = base >= 0 && offers.follower_ai(TacticsTable::BaseConditions, base);

@@ -249,7 +249,7 @@ pub(super) fn actions(
                 let selected_char = tree.0.lock().unwrap().selected_char;
                 let aiming = world.0.input.aim.is_in_targeting_mode();
                 let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
-                    &mut paragon_core::scripting::commands::Functions::new(&mut world.0),
+                    &mut paragon_core::scripting::delivery::functions(&mut world.0),
                     aiming,
                     selected_char,
                 );

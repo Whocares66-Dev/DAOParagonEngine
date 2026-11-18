@@ -52,7 +52,7 @@ impl Functions<'_> {
         let flag = m.pop_int()?;
         // GETPARTYPLOTFLAG 0x00660200: `006602c4 CMP dword ptr [ESP+0x50],0x3 / JLE 0x006602df` skips the pop.
         let call_script = (if args > 3 { m.pop_int()? } else { 0 }) != 0;
-        let set = crate::game::party::membership::get_party(self.world).is_some()
+        let set = crate::game::party::membership::get_party(self.game.world).is_some()
             && self.plot_flag(&plot, flag, m.caller, call_script); // CALL 0x0075EA60 at 0x00660337
         m.push(Value::Int(set.into())); // CALL 0x00A2D650 at 0x00660346
         Ok(())

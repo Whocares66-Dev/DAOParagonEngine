@@ -524,6 +524,7 @@ pub fn commit_head_morph(
     }
     let Some((hero, row)) = hero.and_then(|id| {
         let c = f
+            .game
             .world
             .get(id)
             .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)?;

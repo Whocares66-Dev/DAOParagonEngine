@@ -14,7 +14,8 @@ use crate::game::commands::INVALID_DATA;
 /// done; -3 for an owner that is no creature (its slot +0x10 null).
 pub(super) fn switch_weapon_set(cx: &mut StepCx<'_, '_>, set: i32) -> Answer {
     let creature =
-        cx.f.world
+        cx.f.game
+            .world
             .get(cx.object)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     if !creature {

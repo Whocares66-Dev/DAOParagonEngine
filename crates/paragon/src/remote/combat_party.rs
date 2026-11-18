@@ -323,14 +323,14 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
         paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::commands::Functions::new(script),
+            &mut paragon_core::scripting::delivery::functions(script),
             o,
             false,
         );
     }
     if let Some(o) = add {
         paragon_core::game::party::selection::select(
-            &mut paragon_core::scripting::commands::Functions::new(script),
+            &mut paragon_core::scripting::delivery::functions(script),
             o,
             true,
         );

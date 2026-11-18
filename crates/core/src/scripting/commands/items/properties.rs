@@ -86,7 +86,7 @@ impl Functions<'_> {
         // GetItemEquipSlot 0x00665410 (the wearer's Equipment, active slots then every weapon set; 255 when not worn).
         } else if command == GET_ITEM_EQUIP_SLOT {
             let o = self.item(item).map(|i| i.owner);
-            o.and_then(|o| self.world.get(o))
+            o.and_then(|o| self.game.world.get(o))
                 .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
                 .unwrap_or(SLOT_INVALID)
         } else {
@@ -151,7 +151,7 @@ impl Functions<'_> {
                         // `0066a96d` calls the item's slot 0x198 with 0 (PUSH 0x0 at 0x0066A969):
                         // `CCItem::ForScript_DestroyObject` 0x00752C90, out of its holder now, destroyed by
                         // its event 0xB.
-                        let now = self.world.now;
+                        let now = self.game.world.now;
                         self.for_script_destroy_object(item, 0, now); // CALL EDX at 0x0066A96D
                     }
                 }
@@ -170,12 +170,12 @@ impl Functions<'_> {
                 i.owner // 0x0065D826
             });
             // GetCreatureById 0x005D58C0: a holder that is no creature (a store, a placeable) is none (JZ at 0x0065D83D).
-            let holder = holder.filter(|&h| self.world.get(h).is_some_and(|o| o.kind == ObjectType::Creature));
+            let holder = holder.filter(|&h| self.game.world.get(h).is_some_and(|o| o.kind == ObjectType::Creature));
             if let Some(holder) = holder {
                 let mask = self.base_column(item, "EquippableSlots").unwrap_or(0) as u32;
                 let masked = crate::animation::character::mask_to_slot(mask); // call at 0x0065D854
                 let slot = crate::animation::character::slot_of_inventory_slot(i32::from(masked)); // 0x0065D85A
-                if let Some(o) = self.world.get_mut(holder) {
+                if let Some(o) = self.game.world.get_mut(holder) {
                     o.creature.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
                 }
                 // `SetAppearance` with the holder's own appearance: `BuildModel` (0x006BDC70) unchanged.
@@ -236,7 +236,7 @@ impl Functions<'_> {
         // item's row, no material or properties; 0.0 for no item.
         let item = m.pop_object()?;
         let base = self.item(item).map(|i| i.base_item);
-        let v = base.and_then(|b| self.data?.m2da_float(BITM_BASE, "CombatRating", b, ""));
+        let v = base.and_then(|b| self.game.tables?.m2da_float(BITM_BASE, "CombatRating", b, ""));
         m.push(Value::Float(v.unwrap_or(0.0)));
         Ok(())
     }
@@ -257,6 +257,7 @@ impl Functions<'_> {
         // alike.
         let item = m.pop_object()?;
         let ids = self
+            .game
             .world
             .get(item)
             .filter(|o| o.item.is_some())

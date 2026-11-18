@@ -675,7 +675,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("fire", ops));
         let mut machine = Machine::default();
         machine
-            .run(&script, &mut paragon_core::scripting::commands::Functions::new(world))
+            .run(&script, &mut paragon_core::scripting::delivery::functions(world))
             .expect("FireProjectile runs");
         match machine.stack().last() {
             Some(Value::Object(id)) => *id,
@@ -751,7 +751,7 @@ mod tests {
         {
             let mut w = app.world_mut().resource_mut::<ScriptWorld>();
             paragon_core::game::effects::projectiles::update_projectile(
-                &mut paragon_core::scripting::commands::Functions::new(&mut w.0),
+                &mut paragon_core::scripting::delivery::functions(&mut w.0),
                 &mut paragon_core::game::effects::projectiles::NoLevel,
                 id,
             );

@@ -72,7 +72,6 @@
 
 use crate::frame::{CreatureHost, update_creatures};
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ENGINE_SET_IMMORTAL, GET_ATTACK_TARGET, GET_COMBAT_STATE, GET_CREATURE_PROPERTY, IS_DEAD, IS_PERCEIVING,
     SET_COMBAT_STATE, SET_CREATURE_PROPERTY, SET_GROUP_HOSTILITY, SET_GROUP_ID, SET_MAX_HEALTH, SET_PLOT,
@@ -234,8 +233,8 @@ pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_se
             .state
             .remove(crate::world::creature::char_type::CHAR_TYPE);
     }
-    let mut f = Functions::new(&mut w);
-    f.data = Some(tables);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(tables);
     crate::world::properties::load_property_rows(&mut f);
     (w, area)
 }
@@ -503,8 +502,8 @@ pub(super) fn frames_with(
 ) -> Vec<u32> {
     let mut stepped = Vec::new();
     for &ms in ms {
-        let mut f = Functions::new(w);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = data;
         update_creatures(&mut f, ms, false, host, &mut |_, id| stepped.push(id));
     }
     stepped
@@ -891,8 +890,8 @@ pub(super) fn set_up_hero(w: &mut World, tables: &crate::test_support::TableRows
         .unwrap()
         .state
         .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
-    let mut f = Functions::new(w);
-    f.data = Some(tables);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(tables);
     crate::world::properties::load_property_rows(&mut f);
 }
 
@@ -1016,7 +1015,13 @@ pub(super) fn controlled_in_area() -> (World, u32, u32, u32) {
 
 /// The class's SetLocation of `object` (`CCObject::SetLocation` 0x00696F90 and the class's own) with the mode given.
 pub(super) fn class_set_location(w: &mut World, object: u32, area: u32, at: Vec3, mode: i32) {
-    crate::game::commands::script_commands::set_location(&mut Functions::new(w), object, area, at, mode);
+    crate::game::commands::script_commands::set_location(
+        &mut crate::scripting::delivery::functions(w),
+        object,
+        area,
+        at,
+        mode,
+    );
 }
 
 /// A location in `area` at `position` held by its engine facing alone.

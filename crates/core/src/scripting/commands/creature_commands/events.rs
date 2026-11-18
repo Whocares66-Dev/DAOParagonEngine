@@ -19,8 +19,8 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         let enable = m.pop_int()? != 0;
         let kind = m.pop_int()?;
-        if self.world.get(object).is_some_and(|o| o.kind.has_script_state()) {
-            self.world.set_event_enabled(object, kind, enable);
+        if self.game.world.get(object).is_some_and(|o| o.kind.has_script_state()) {
+            self.game.world.set_event_enabled(object, kind, enable);
         }
         Ok(())
     }
@@ -41,12 +41,12 @@ impl Functions<'_> {
         let listener = m.pop_object()?;
         let kind = m.pop_int()?;
         if command == UNREGISTER_EVENT_LISTENER {
-            self.world.unlisten(target, listener, kind);
+            self.game.world.unlisten(target, listener, kind);
         } else if kind != crate::scripting::events::LISTENER
             && kind < LISTENABLE_TYPES_END
-            && self.world.get(target).is_some_and(|o| o.kind.has_script_state())
+            && self.game.world.get(target).is_some_and(|o| o.kind.has_script_state())
         {
-            self.world.listen(target, listener, kind);
+            self.game.world.listen(target, listener, kind);
         }
         Ok(())
     }
@@ -68,14 +68,18 @@ impl Functions<'_> {
         let name = m.pop_string()?;
         let caller = m.caller;
         let name = if name.is_empty() {
-            self.world.get(caller).map(|o| o.script.clone()).unwrap_or_default()
+            self.game
+                .world
+                .get(caller)
+                .map(|o| o.script.clone())
+                .unwrap_or_default()
         } else {
             name.to_string()
         };
         // As HANDLEEVENT, no answer is read from the run (the CALLs at 0x006589D3, 0x00658A11 and 0x00658A4B
         // return nothing; `XOR EAX,EAX` at 0x00658A77): a handed script that fails ends alone.
         if let Err(error) = self.hand_on(caller, e, &name) {
-            self.log.push(format!("HandleEvent_String {name}: {error}"));
+            self.game.print(format!("HandleEvent_String {name}: {error}"));
         }
         Ok(())
     }
@@ -107,7 +111,7 @@ impl Functions<'_> {
             // creator `GetObjectById` (0x005D5BE0 at 0x00658520, `World::object`) does not find: one not there, or
             // the module, an area or the party; the orientation (0, 0, 0, w) the empty one, which
             // GetFacingFromLocation reads back as -90 (0x00658577).
-            let area = self.world.object(e.creator).map_or(0, |o| o.area);
+            let area = self.game.world.object(e.creator).map_or(0, |o| o.area);
             let position = e.locations.get(i).map_or(Vec3::ZERO, |l| l.position);
             let v = self.keep_location(Location {
                 area,
@@ -184,7 +188,7 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         let script = m.stack_pop_resource()?; // StackPopResource, 0x00658B16
         let stem = script.split('.').next().unwrap_or_default().to_owned();
-        if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
             o.script = stem;
         }
         Ok(())

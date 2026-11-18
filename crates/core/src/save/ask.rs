@@ -209,12 +209,12 @@ pub fn module_presave_event(world: &World) -> Option<EventData> {
 /// The module told a save begins ([`module_presave_event`]), its script run inside the call (`AIMaster::DeliverNow`
 /// 0x0064AD80), so what it changes is in the save. Whether it was raised.
 pub fn raise_module_presave(f: &mut crate::scripting::commands::Functions<'_>) -> bool {
-    let Some(e) = module_presave_event(f.world) else {
+    let Some(e) = module_presave_event(f.game.world) else {
         return false;
     };
     let module = e.target;
     if let Err(error) = f.run_on_object(module, e) {
-        f.log.push(format!("MODULE_PRESAVE: {error}"));
+        f.game.print(format!("MODULE_PRESAVE: {error}"));
     }
     true
 }

@@ -45,12 +45,12 @@ pub const RUNE_ENABLED: &str = "ITEM_RUNE_ENABLED";
 impl Functions<'_> {
     /// How many rune slots an item has now (0x00753D90).
     pub(crate) fn rune_slot_count(&self, item: u32) -> usize {
-        let Some(o) = self.world.get(item) else { return 0 };
+        let Some(o) = self.game.world.get(item) else { return 0 };
         let Some(i) = o.item.as_ref() else { return 0 };
         if o.locals.ints.get(RUNE_ENABLED).copied().unwrap_or(0) == 0 {
             return 0;
         }
-        let Some(data) = self.data else { return 0 };
+        let Some(data) = self.game.tables else { return 0 };
         let base = data.m2da_int(BITM_BASE, "RuneCount", i.base_item, "").unwrap_or(0);
         let material = data.m2da_int(MATERIAL_TYPES, "Material", i.material, "").unwrap_or(0);
         let rules = data.m2da_int(MATERIAL_RULES, "RuneCount", material, "").unwrap_or(0);
@@ -73,7 +73,7 @@ impl Functions<'_> {
             .collect();
         i.runes.resize(n, OBJECT_INVALID);
         for r in gone {
-            self.world.destroy(r);
+            self.game.world.destroy(r);
         }
     }
 
@@ -139,9 +139,9 @@ pub fn detach_rune(f: &mut Functions<'_>, item: u32, slot: usize) -> bool {
     let Some(rune) = f.item(item).and_then(|i| i.runes.get(slot)).copied() else {
         return false;
     };
-    let party = f.world.party();
+    let party = f.game.world.party();
     // The slot's id must resolve to an item (`GetItemById` 0x00759D17, null for any other object, 0x00759D1E `JZ`).
-    if rune == OBJECT_INVALID || f.item(rune).is_none() || f.world.get(party).is_none() {
+    if rune == OBJECT_INVALID || f.item(rune).is_none() || f.game.world.get(party).is_none() {
         return false;
     }
     // The add (0x00762B90: the flags |= 8 around 0x00762010 into the party's Inventory, party +0x20C) under the flags

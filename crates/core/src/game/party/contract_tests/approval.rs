@@ -19,7 +19,7 @@ fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(),
     for v in stack {
         m.push(v.clone());
     }
-    let r = Host::call(&mut Functions::new(w), &mut m, command, args);
+    let r = Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
     (r, m.stack().to_vec())
 }
 

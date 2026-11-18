@@ -28,7 +28,7 @@ impl Functions<'_> {
         // and changes no game state (gui/functions.rs), so it is not kept.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E732
         let state = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065E750
-        if get_party(self.world).is_some() {
+        if get_party(self.game.world).is_some() {
             self.set_follower_state(o, state); // CALL 0x0063B9A0 at 0x0065E9B4
         }
         Ok(())
@@ -42,7 +42,7 @@ impl Functions<'_> {
         // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EBF8 and 0x0065EBFF: `get_party`); with
         // none, 0 is pushed (`XOR ESI,ESI` at 0x0065EBD5), not the backend's TRUE.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EBD7
-        let v = get_party(self.world).is_some() && for_script_get_follow_party_leader(self.world, o); // CALL 0x00632A80 at 0x0065EC06
+        let v = get_party(self.game.world).is_some() && for_script_get_follow_party_leader(self.game.world, o); // CALL 0x00632A80 at 0x0065EC06
         m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x0065EC15
         Ok(())
     }
@@ -55,8 +55,8 @@ impl Functions<'_> {
         // +0x58, the JZs at 0x0065EC83 and 0x0065EC8A: `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EC4E
         let follow = m.pop_int()? != 0; // CALL 0x00A2F3C0 at 0x0065EC6C, SETNZ 0x0065EC94
-        if get_party(self.world).is_some() {
-            for_script_set_follow_party_leader(self.world, o, follow); // CALL 0x00632A20 at 0x0065EC99
+        if get_party(self.game.world).is_some() {
+            for_script_set_follow_party_leader(self.game.world, o, follow); // CALL 0x00632A20 at 0x0065EC99
         }
         Ok(())
     }
@@ -66,8 +66,8 @@ impl Functions<'_> {
         // Asked only where the client has a party (`GetParty` 0x005D57C0 at 0x006611B3, the JZ at 0x006611BE:
         // `get_party`); with none, the 0 set at 0x006611BA is pushed.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066119B
-        let v = if get_party(self.world).is_some() {
-            for_script_get_follower_approval(self.world, o) // CALL 0x006341C0 at 0x006611C4
+        let v = if get_party(self.game.world).is_some() {
+            for_script_get_follower_approval(self.game.world, o) // CALL 0x006341C0 at 0x006611C4
         } else {
             0
         };
@@ -88,13 +88,13 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006610E5
         let amount = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00661104
         let notify = (if args > 2 { m.pop_int()? } else { 0 }) != 0; // CALL 0x00A2F3C0 at 0x0066111F
-        if get_party(self.world).is_none() {
+        if get_party(self.game.world).is_none() {
             return Ok(());
         }
-        modify_follower_approval(self.world, o, amount); // CALL 0x006311A0 at 0x00661142
+        modify_follower_approval(self.game.world, o, amount); // CALL 0x006311A0 at 0x00661142
         // IsInPartyPool (0x006316F0 at 0x0066115F): the pool list +0x244.
-        if notify && amount != 0 && in_pool(self.world, o) {
-            queue_approval_notice(self.world, o, amount);
+        if notify && amount != 0 && in_pool(self.game.world, o) {
+            queue_approval_notice(self.game.world, o, amount);
         }
         Ok(())
     }
@@ -106,8 +106,8 @@ impl Functions<'_> {
         // party (`GetParty` 0x005D57C0 at 0x0066122B, the JZ at 0x00661232: `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006611FE
         let enabled = m.pop_int()? != 0; // CALL 0x00A2F3C0 at 0x0066121C, SETNZ 0x0066123C
-        if get_party(self.world).is_some() {
-            for_script_set_follower_approval_enabled(self.world, o, enabled); // CALL 0x00635960 at 0x00661243
+        if get_party(self.game.world).is_some() {
+            for_script_set_follower_approval_enabled(self.game.world, o, enabled); // CALL 0x00635960 at 0x00661243
         }
         Ok(())
     }
@@ -118,8 +118,8 @@ impl Functions<'_> {
         // with none, nothing. The int is the LocString's string reference (0x004D1C70 at 0x006612CE).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066127F
         let strref = m.pop_int()?; // CALL 0x00A2F3C0 at 0x006612AB
-        if get_party(self.world).is_some() {
-            for_script_set_follower_approval_description(self.world, o, strref as u32); // CALL 0x00631290 at 0x006612E7
+        if get_party(self.game.world).is_some() {
+            for_script_set_follower_approval_description(self.game.world, o, strref as u32); // CALL 0x00631290 at 0x006612E7
         }
         Ok(())
     }
@@ -135,7 +135,7 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00661387
         // The LOD class +0x240 = 0 (`MOV [ESI+0x240],0` at 0x00634352) is the list's membership: the band pass reads a
         // member of it as class 0 (performer.rs), so there is no field to write.
-        let added = get_party(self.world).is_some() && add_non_party_follower(self.world, o); // CALL 0x006342E0 at 0x006613B0
+        let added = get_party(self.game.world).is_some() && add_non_party_follower(self.game.world, o); // CALL 0x006342E0 at 0x006613B0
         m.push(Value::Int(added.into())); // CALL 0x00A2D650 at 0x006613BE
         Ok(())
     }
@@ -145,10 +145,10 @@ impl Functions<'_> {
         // RemoveNonPartyFollower (0x00631E00, membership.rs), only where the client has a party (`GetParty` 0x005D57C0 at
         // 0x0066140B, the JZ at 0x00661412: `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006613F3
-        if get_party(self.world).is_none() {
+        if get_party(self.game.world).is_none() {
             return Ok(());
         }
-        crate::game::party::membership::for_script_remove_non_party_follower(self.world, o); // CALL 0x00631E00 at 0x0066141A
+        crate::game::party::membership::for_script_remove_non_party_follower(self.game.world, o); // CALL 0x00631E00 at 0x0066141A
         Ok(())
     }
 
@@ -160,7 +160,7 @@ impl Functions<'_> {
         // `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E56D
         m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E58C
-        if get_party(self.world).is_some() {
+        if get_party(self.game.world).is_some() {
             self.set_follower_state(o, ACTIVE); // CALL 0x0063B9A0 at 0x0065E5B2
         }
         Ok(())
@@ -172,7 +172,7 @@ impl Functions<'_> {
         // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E5F3 and 0x0065E5FA:
         // `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E5D3
-        if get_party(self.world).is_some() {
+        if get_party(self.game.world).is_some() {
             self.set_follower_state(o, 0); // CALL 0x0063B9A0 at 0x0065E602
         }
         Ok(())
@@ -185,15 +185,15 @@ impl Functions<'_> {
         // (follow.rs's `get_follower_would_be_location`), on free ground by the host's walk grid
         // (`Data::free_formation_spot`: the cleanup the exe's `SlotLocation` makes, CALL 0x00632BB0 at 0x006666D5).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066668E
-        let leader = controlled(self.world);
-        let data = self.data;
+        let leader = controlled(self.game.world);
+        let data = self.game.tables;
         // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
         let ground = |spot: Vec3, toward: Vec3| data?.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
         // CALL 0x00632640 at 0x00632BCD, which calls `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691).
         let spot = crate::game::party::follow::get_follower_would_be_location(self, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
         // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
         // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
-        let l = match (self.world.get(leader), spot) {
+        let l = match (self.game.world.get(leader), spot) {
             (Some(l), Some(spot)) => Location {
                 area: l.area,
                 position: spot,
@@ -214,8 +214,8 @@ impl Functions<'_> {
     /// and 0x0065EA1F: `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065E9F5).
     pub(crate) fn get_follower_sub_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = if get_party(self.world).is_some() {
-            for_script_get_follower_sub_state(self.world, o) // 0x006328E0
+        let v = if get_party(self.game.world).is_some() {
+            for_script_get_follower_sub_state(self.game.world, o) // 0x006328E0
         } else {
             0
         };
@@ -229,8 +229,8 @@ impl Functions<'_> {
     /// `get_party`); with none, 0 is pushed (`XOR ESI,ESI` at 0x0065EAE5).
     pub(crate) fn is_follower_locked(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = if get_party(self.world).is_some() {
-            i32::from(for_script_is_follower_locked(self.world, o)) // 0x006329B0
+        let v = if get_party(self.game.world).is_some() {
+            i32::from(for_script_is_follower_locked(self.game.world, o)) // 0x006329B0
         } else {
             0
         };
@@ -246,8 +246,8 @@ impl Functions<'_> {
     pub(crate) fn set_follower_sub_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        if get_party(self.world).is_some() {
-            for_script_set_follower_sub_state(self.world, o, v); // CALL 0x00632880 at 0x0065EAB5
+        if get_party(self.game.world).is_some() {
+            for_script_set_follower_sub_state(self.game.world, o, v); // CALL 0x00632880 at 0x0065EAB5
         }
         Ok(())
     }
@@ -261,8 +261,8 @@ impl Functions<'_> {
     pub(crate) fn set_follower_locked(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        if get_party(self.world).is_some() {
-            for_script_set_follower_locked(self.world, o, v != 0); // SETNZ 0x0065EBA4, CALL 0x00632950 at 0x0065EBA9
+        if get_party(self.game.world).is_some() {
+            for_script_set_follower_locked(self.game.world, o, v != 0); // SETNZ 0x0065EBA4, CALL 0x00632950 at 0x0065EBA9
         }
         Ok(())
     }
@@ -291,7 +291,6 @@ mod tests {
     use crate::game::party::tests_support::non_party_followers;
     use crate::gui::interface_queues::take_approval_notices;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::ADD_TACTIC_PRESET_ID;
     use crate::scripting::commands::names::GET_FOLLOWER_STATE;
     use crate::scripting::commands::names::GET_NUM_TACTICS;
@@ -442,7 +441,12 @@ mod tests {
             let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
             let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{cells:?}");
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err(),
+                "{cells:?}"
+            );
         }
         // The lock is still there, untouched by the failed calls.
         assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
@@ -465,7 +469,9 @@ mod tests {
         let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
-        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+            .unwrap();
         assert_eq!(machine.stack(), [I(5), I(1)]);
     }
 
@@ -489,7 +495,7 @@ mod tests {
         let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
-        let result = machine.run(&script, &mut Functions::new(w));
+        let result = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         (result, machine.stack().to_vec())
     }
 
@@ -588,7 +594,12 @@ mod tests {
             let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
             let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{cells:?}");
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err(),
+                "{cells:?}"
+            );
         }
     }
 
@@ -611,7 +622,9 @@ mod tests {
             let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
             let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
-            machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .unwrap();
             assert_eq!(machine.stack(), [I(5), I(answer)]);
         }
     }
@@ -637,7 +650,7 @@ mod tests {
         let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
-        let result = machine.run(&script, &mut Functions::new(w));
+        let result = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         (result, machine.stack().to_vec())
     }
 
@@ -706,7 +719,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::scripting::commands::Functions::new(w),
+            &mut crate::scripting::delivery::functions(w),
             &mut m,
             REMOVE_NON_PARTY_FOLLOWER,
             1,
@@ -1465,7 +1478,7 @@ mod tests {
         ground: Option<crate::game::party::follow::Ground>,
     ) -> Option<Vec3> {
         crate::game::party::follow::get_follower_would_be_location(
-            &crate::scripting::commands::Functions::new(w),
+            &crate::scripting::delivery::functions(w),
             o,
             leader,
             ground,
@@ -1556,7 +1569,7 @@ mod tests {
         let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
-        let result = machine.run(&script, &mut Functions::new(&mut w));
+        let result = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(result.is_ok());
         let stack = machine.stack().to_vec();
         assert_eq!(stack.len(), 2);

@@ -36,7 +36,7 @@ const HAND_SLOTS: [i32; 3] = [0, 1, 2];
 impl Functions<'_> {
     /// The items in a creature's hand slots (the active weapon set's), in the order `ForEachHandSlotItem` visits them.
     fn hand_items(&self, creature: u32) -> Vec<u32> {
-        let Some(o) = self.world.get(creature) else {
+        let Some(o) = self.game.world.get(creature) else {
             return Vec::new();
         };
         HAND_SLOTS.iter().filter_map(|s| o.equipped.get(s).copied()).collect()
@@ -82,10 +82,10 @@ impl Functions<'_> {
                 .and_then(|o| o.state.get(key).copied())
                 .is_some_and(|v| v != 0)
         };
-        if crate::game::party::membership::in_party(self.world, creature) && flag(self.world, "stealth") {
+        if crate::game::party::membership::in_party(self.game.world, creature) && flag(self.game.world, "stealth") {
             self.apply_hand_item_stealth(item);
         }
-        if flag(self.world, "ghost") {
+        if flag(self.game.world, "ghost") {
             self.apply_ghost_vfx_to_item(item);
         }
     }
@@ -113,7 +113,7 @@ pub(crate) fn reapply_hand_item_effects(f: &mut Functions<'_>, creature: u32) {
     for &item in &items {
         f.remove_all_effects_keep(item);
     }
-    if f.world.get(creature).is_some_and(|o| o.active) {
+    if f.game.world.get(creature).is_some_and(|o| o.active) {
         for item in items {
             apply_all_effects(f, item, Notify::Quiet);
         }
@@ -126,11 +126,12 @@ pub(crate) fn reapply_hand_item_effects(f: &mut Functions<'_>, creature: u32) {
 /// location's count (`Equipment::GetItemCount`, `ItemLocation::GetItemCount`) is that of the active
 /// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::world::objects::scene::set_visible`]).
 pub(crate) fn build_model_effects(f: &mut Functions<'_>, creature: u32) {
-    if f.world.game_mode_controller.mode() == crate::gui::GameMode::Loading {
+    if f.game.world.game_mode_controller.mode() == crate::gui::GameMode::Loading {
         return;
     }
     apply_all_effects(f, creature, Notify::Quiet);
     let items: Vec<u32> = f
+        .game
         .world
         .get(creature)
         .map_or_else(Vec::new, |o| o.equipped.values().copied().collect());
@@ -162,12 +163,12 @@ pub(crate) fn set_stealth_enabled(world: &mut crate::world::World, creature: u32
 // INFERRED: core clears the byte at once for a creature outside the party; the exe requires the creature's model, with its
 // physics object (the test at 0x006BC48A), and till then keeps the byte set and runs ApplyShownInRoomFlag again each update.
 pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
-    let Some(o) = f.world.get(creature) else { return };
+    let Some(o) = f.game.world.get(creature) else { return };
     if !o.creature.timers.stealth_dirty {
         return;
     }
     let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
-    let in_party = crate::game::party::membership::in_party(f.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
+    let in_party = crate::game::party::membership::in_party(f.game.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
     if in_party {
         for item in f.hand_items(creature) {
             if stealth {
@@ -179,7 +180,7 @@ pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
             }
         }
     }
-    if let Some(o) = f.world.get_mut(creature) {
+    if let Some(o) = f.game.world.get_mut(creature) {
         o.creature.timers.stealth_dirty = false;
     }
 }

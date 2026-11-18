@@ -143,8 +143,8 @@ fn add_ability(w: &mut World, c: u32, ability: i32) {
     ];
     let script = std::sync::Arc::new(Script::assemble("t", ops));
     let data = tables(None);
-    let mut f = Functions::new(w);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&data);
     let mut m = Machine::default();
     m.caller = c;
     m.run(&script, &mut f).unwrap();

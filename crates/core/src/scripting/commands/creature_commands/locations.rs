@@ -21,7 +21,7 @@ impl Functions<'_> {
         // (0x0065514F): `Machine::push` cannot fail.
         let object = m.pop_object()?;
         let mirror = if args > 1 { m.pop_int()? } else { 1 }; // `JLE` at 0x006550CE
-        m.push(Value::Float(self.world.object(object).map_or(-1.0, |o| {
+        m.push(Value::Float(self.game.world.object(object).map_or(-1.0, |o| {
             let mut v = o.orientation;
             if mirror == 1 {
                 v.y = -v.y;
@@ -54,9 +54,9 @@ impl Functions<'_> {
         // The object is `GetObjectById`'s (0x005D5BE0 at 0x00655263, `World::object`): an id not found, or an
         // area's, the module's or the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
         // The int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1.
-        if self.world.object(object).is_some() {
-            crate::world::objects::shapes::apply_facing(self.world, self.data, object, direction); // SETFACING's call, 0x00655272
-            self.world.place(object);
+        if self.game.world.object(object).is_some() {
+            crate::world::objects::shapes::apply_facing(self.game.world, self.game.tables, object, direction); // SETFACING's call, 0x00655272
+            self.game.world.place(object);
         }
         Ok(())
     }
@@ -69,7 +69,7 @@ impl Functions<'_> {
     // `MOVAPS` copies (+0x12C, 0x00655477): `StackPushVector` (0x00A2D6D0) pushes x, y and z alone.
     pub(crate) fn get_position(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
-        m.push_vector(self.world.object(object).map_or(Vec3::ZERO, |o| o.position));
+        m.push_vector(self.game.world.object(object).map_or(Vec3::ZERO, |o| o.position));
         Ok(())
     }
 
@@ -121,7 +121,7 @@ impl Functions<'_> {
         // (0x0065AF2C): memory management, the location a value here.
         let l = self.pop_location(m)?;
         let empty = l.position == Vec3::ZERO && l.vector().length() == 0.0;
-        let valid = !empty && self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
+        let valid = !empty && self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
         m.push(Value::Int(valid.into()));
         Ok(())
     }
@@ -131,7 +131,7 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         // The default location (0x007ABD00: zero vectors, area -1) for an id not found; else the object's
         // position, orientation vector (+0x130, raw) and area.
-        let l = self.world.get(object).map_or(Location::empty(), Location::of);
+        let l = self.game.world.get(object).map_or(Location::empty(), Location::of);
         let v = self.keep_location(l);
         m.push(v);
         Ok(())

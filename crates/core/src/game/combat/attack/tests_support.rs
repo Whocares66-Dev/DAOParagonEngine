@@ -13,7 +13,6 @@ use crate::game::effects::EffectData;
 use crate::game::items::ItemData;
 use crate::game::items::ItemTemplate;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::EFFECT_IMPACT;
 use crate::scripting::commands::names::GET_ATTACK_IMPACT_DAMAGE_EFFECT;
 use crate::scripting::commands::names::SET_ATTACK_DURATION;
@@ -116,8 +115,8 @@ pub(crate) fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
 }
 
 pub(crate) fn pending(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
-    let mut f = Functions::new(world);
-    f.scripts = Some(scripts);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.scripts = Some(scripts);
     attack_pending(&mut f, attacker, target, false)
 }
 
@@ -166,8 +165,8 @@ pub(crate) fn impact_effect(world: &mut World, attacker: u32, id: i32) -> Effect
 }
 
 pub(crate) fn shot(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
-    let mut f = Functions::new(world);
-    f.scripts = Some(scripts);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.scripts = Some(scripts);
     attack_pending(&mut f, attacker, target, true)
 }
 
@@ -250,8 +249,8 @@ pub(crate) fn turn_scene(at: Vec3, tail: Vec<Op>) -> (World, Table, u32, u32) {
 }
 
 pub(crate) fn turn(world: &mut World, scripts: &mut Table, owner: u32, target: u32) -> Result<PendingTurn, i32> {
-    let mut f = Functions::new(world);
-    f.scripts = Some(scripts);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.scripts = Some(scripts);
     attack_pending_turn(&mut f, owner, target)
 }
 
@@ -317,8 +316,8 @@ pub(crate) fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option
 
 /// `has_ranged_weapon` of `c` over `data`.
 pub(crate) fn ranged(w: &mut World, data: Option<&dyn Data>, c: u32) -> bool {
-    let mut f = Functions::new(w);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = data;
     crate::game::combat::attack::reach::has_ranged_weapon(&f, c)
 }
 
@@ -361,8 +360,8 @@ pub(crate) fn start_with(
     target: u32,
     command: &CommandData,
 ) -> Option<crate::game::swing::carry_out::AttackApproach> {
-    let mut f = Functions::new(w);
-    f.data = Some(data);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(data);
     let order = crate::game::swing::attack_start(&f, attacker, target)?;
     let timeout = crate::game::approach::approach_timeout(command);
     match crate::game::swing::carry_out::attack_steps(order, timeout, 0.0)

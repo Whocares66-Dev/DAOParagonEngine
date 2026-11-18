@@ -117,6 +117,7 @@ impl Functions<'_> {
         what: &Nearest,
     ) -> Vec<Value> {
         let seen = self
+            .game
             .world
             .get(from)
             .filter(|o| o.kind == ObjectType::Creature)
@@ -127,26 +128,26 @@ impl Functions<'_> {
                 && (kind == -1 || o.kind.bit() & kind != 0)
                 && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
                 && (what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
-                && (!what.hostile || crate::game::combat::hostile_to(self.world, o.id, from))
-                && (!living || crate::world::properties::health_of(self.world, o.id) > 0)
+                && (!what.hostile || crate::game::combat::hostile_to(self.game.world, o.id, from))
+                && (!living || crate::world::properties::health_of(self.game.world, o.id) > 0)
                 && (!perceived || seen.contains(&o.id))
         };
         // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02: none, no result),
         // the source first at distance 0 with include_self when it passes the filter, then the list walked outward from the
         // source's index. An id already held is skipped, an id the world no longer has is skipped, and an object that fails the
         // filter is skipped without a stop test.
-        let sorted = self.world.objects_by_x(area);
+        let sorted = self.game.world.objects_by_x(area);
         let Some(start) = sorted.iter().position(|&id| id == from) else {
             return Vec::new();
         };
         let wanted = count.max(1) as usize; // 0x00671510 clamps the count to at least 1 before the call
         let mut found: Vec<(f32, u32)> = Vec::new();
-        if include_self && self.world.get(from).is_some_and(passes) {
+        if include_self && self.game.world.get(from).is_some_and(passes) {
             found.insert(0, (0.0, from));
         }
         // The walk from the source's index (0x00684D71-0x00684DA3, one code with 0x00684DD0's: `area_index::walk_nearest`),
         // the ends of the list at 0x00684B8F and 0x00684BB7, the stop test at 0x00684CAD, the insertion at 0x00684D2F.
-        let world = &*self.world;
+        let world = &*self.game.world;
         let found = crate::world::area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
             world.get(id).filter(|o| passes(o)).map(|o| o.position)
         });
@@ -164,7 +165,7 @@ impl Functions<'_> {
     /// `GuiAbilityRecords::Find` (0x0062C730) reads each field of it from table 1 by column hash (GUIType 0xDE32796D into
     /// +0x1B8 at 0x0062C97D).
     pub(crate) fn alert_ability_given(&mut self, creature: u32, ability: i32, kind: i32) {
-        let Some(d) = self.data else { return };
+        let Some(d) = self.game.tables else { return };
         let Some(ability_type) = d.m2da_int(1, "AbilityType", ability, "") else {
             return;
         };
@@ -173,7 +174,8 @@ impl Functions<'_> {
         }
         let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
         let icon = d.m2da_string(1, "Icon", ability, "").unwrap_or_default();
-        self.world
+        self.game
+            .world
             .interface
             .alert_requests
             .push(crate::gui::AlertRequest::UberAbility {

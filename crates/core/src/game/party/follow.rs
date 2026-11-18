@@ -214,7 +214,7 @@ pub fn get_follower_would_be_location(f: &Functions<'_>, o: u32, leader: u32, gr
     if o == leader {
         return None;
     }
-    let slot = slot_raw(f.world, o, leader); // CALL 0x00631D90 at 0x0063265A
+    let slot = slot_raw(f.game.world, o, leader); // CALL 0x00631D90 at 0x0063265A
     would_be_location(f, o, leader, slot, false, ground) // CALL 0x00760810 at 0x00632691
 }
 
@@ -252,19 +252,19 @@ pub fn would_be_location(
     arrival: bool,
     ground: Option<Ground>,
 ) -> Option<Vec3> {
-    let leader_at = f.world.get(leader)?.position;
-    let in_area = |o: u32| f.world.get(o).is_some_and(|o| f.world.get(o.area).is_some());
+    let leader_at = f.game.world.get(leader)?.position;
+    let in_area = |o: u32| f.game.world.get(o).is_some_and(|o| f.game.world.get(o.area).is_some());
     match usize::try_from(slot) {
         Ok(slot) if slot < SLOTS => {
             let ground = ground.filter(|_| in_area(follower)); // `movement` tested at 0x0076068E
-            let spot = would_be(f.world, leader, slot, arrival, ground)?;
+            let spot = would_be(f.game.world, leader, slot, arrival, ground)?;
             Some(match area_grid(f, follower) {
                 Some(data) if arrival => arrival_reach(f, data, leader, follower, spot, leader_at),
                 _ => spot,
             })
         }
         _ => {
-            let data = f.data.filter(|_| in_area(leader));
+            let data = f.game.tables.filter(|_| in_area(leader));
             let probe = f.safe_probe(follower, true);
             match data.and_then(|d| d.safe_search_beyond(leader_at, 0.0, PAST_SLOTS_SAFE_REACH, &probe)) {
                 Some(
@@ -316,7 +316,7 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
 ///
 /// The host then asks GetSafeLocation within 5 m of the answer.
 pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3, Option<Vec3>)> {
-    let t = f.world.get(target)?;
+    let t = f.game.world.get(target)?;
     let (kind, at, orientation) = (t.kind, t.position, t.orientation);
     // Where the jump lands, the way to the target from there made unit (`Vector3::Normalized` 0x00451A30, CALL at 0x007A3ED2):
     // the facing the creature is given (`CCObject::SetOrientation` 0x00694CE0 at 0x007A3F8C).
@@ -325,7 +325,7 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
         ObjectType::Creature => {}
         // The placeable's branch (0x007A3DA6): its use point nearest its place, facing the placeable.
         ObjectType::Placeable => {
-            return crate::world::objects::placeables::jump_point_of_placeable(f.world, target)
+            return crate::world::objects::placeables::jump_point_of_placeable(f.game.world, target)
                 .map(|(s, way)| (s, Some(way)));
         }
         // Type byte 13, the waypoint's (0x007A3D8E): its own place, and its orientation (+0x130) taken as it is.
@@ -337,12 +337,12 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
     // The target the controlled creature (`IsControlled` at 0x007A3E00) and the mover's party byte set (`InPartyByte` at
     // 0x007A3E0B): its place in the formation (CALL 0x006AA440 at 0x007A3E1C), the target's own place where that answers
     // false (the mover the controlled creature itself). The mover keeps its own orientation (+0x130, 0x007A3E21).
-    if target == controlled(f.world) && crate::game::creature_update::party_byte(f.world, mover) {
+    if target == controlled(f.game.world) && crate::game::creature_update::party_byte(f.game.world, mover) {
         return Some((place_in_party_formation(f, mover, target).unwrap_or(at), None)); // CALL 0x006AA440 at 0x007A3E1C
     }
     // `RandomSymmetric(360)` (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359, in degrees made
     // radians by the double at 0x00AF14C0 (`FMUL` at 0x007A3E3F) and rounded to a float (0x007A3E45).
-    let degrees = f.world.random.symmetric(360);
+    let degrees = f.game.world.random.symmetric(360);
     let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
     // Unit x turned about unit z by it (`Vector3::RotateAboutAxis` 0x0053DFA0 at 0x007A3E61).
     let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
@@ -363,10 +363,10 @@ const NEAR_CONTROLLED_SQUARED: f32 = 0.01;
 /// from the controlled creature is under 0.01, takes its place in the formation ([`place_in_party_formation`]); any other
 /// creature or spot, the spot given. The exe then asks GetSafeLocation about the answer, as the callers here do.
 pub fn place_near_controlled_in_formation(f: &Functions<'_>, creature: u32, at: Vec3) -> Vec3 {
-    let leader = controlled(f.world);
-    let Some(l) = f.world.get(leader) else { return at };
+    let leader = controlled(f.game.world);
+    let Some(l) = f.game.world.get(leader) else { return at };
     let near = at.xy().distance_squared(l.position.xy()) < NEAR_CONTROLLED_SQUARED;
-    if near && crate::game::creature_update::party_byte(f.world, creature) && creature != leader {
+    if near && crate::game::creature_update::party_byte(f.game.world, creature) && creature != leader {
         return place_in_party_formation(f, creature, leader).unwrap_or(at);
     }
     at
@@ -389,7 +389,7 @@ const ARRIVAL_SAFE_REACH: f32 = 5.0;
 /// (`MovementPath::Direct(1, 1)` 0x00A626F0), GetSafeLocation (0x0073E370) about the controlled creature, from both personal
 /// spaces out to 5 m, whose point is taken where it writes one.
 pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u32) -> Option<Vec3> {
-    let world = &*f.world;
+    let world = &*f.game.world;
     if !crate::game::creature_update::party_byte(world, creature)
         || creature == crate::game::party::selection::controlled(world)
     {
@@ -414,8 +414,12 @@ pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u3
 /// 0x006AA49C). None for a follower in no area, or a host with no grid: the slot's spot then stays where its offset puts it
 /// (`JZ 0x007607D2` at 0x00760699).
 fn area_grid<'a>(f: &Functions<'a>, follower: u32) -> Option<&'a dyn crate::world::game::Data> {
-    let in_area = f.world.get(follower).is_some_and(|o| f.world.get(o.area).is_some());
-    f.data.filter(|_| in_area)
+    let in_area = f
+        .game
+        .world
+        .get(follower)
+        .is_some_and(|o| f.game.world.get(o.area).is_some());
+    f.game.tables.filter(|_| in_area)
 }
 
 /// `PartyFollow::SlotLocation` (0x007605B0)'s last step for an arrival slot (arrival 1, 0x00760708), the slot's spot on free
@@ -449,7 +453,7 @@ pub fn arrival_reach(
     spot: Vec3,
     leader_at: Vec3,
 ) -> Vec3 {
-    let mover = crate::ai::move_update::mover_of(Some(data), f.world, follower);
+    let mover = crate::ai::move_update::mover_of(Some(data), f.game.world, follower);
     if data.walk_straight(spot, leader_at, mover) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
@@ -491,7 +495,7 @@ pub fn leader_perceives(world: &World, leader: u32, follower: u32) -> bool {
 /// or turning (0x00760A8A-0x00760AA7, the host leaving such a leader out of `motion`). Exactly at the distance moves
 /// (0x00760ABD `TEST AH, 0x41`).
 pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -> bool {
-    let world = &*f.world;
+    let world = &*f.game.world;
     let (Some(o), Some(l)) = (world.get(follower), world.get(leader)) else {
         return false;
     };
@@ -592,7 +596,7 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
     let spot = spot.unoriented();
     // The move's float 0: the click's own distance (0, `MoveGroupTo`'s FLDZ at 0x00638A73 and 0x00638CBD), the follow's 1e-6.
     let distance = if player { 0.0 } else { FOLLOW_MOVE_DISTANCE };
-    let Some(obj) = f.world.get_mut(o) else { return };
+    let Some(obj) = f.game.world.get_mut(o) else { return };
     // A move under way retargeted in place (0x006ADF70; the follow's own at 0x00761042): the click's also sets the
     // command's player flag to 1 (its +0x10), the follow's writes flag 6 = 0.
     if let Some(c) = obj.current.as_mut().filter(|c| c.kind == MOVE_TO_LOCATION) {
@@ -633,7 +637,7 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
     } else {
         // The follow's `ForScript_RemoveCommand(0x14)` first (0x007610A4-0x007610A8).
-        f.world.for_script_remove_command(o, FOLLOW_REMOVED_COMMAND);
+        f.game.world.for_script_remove_command(o, FOLLOW_REMOVED_COMMAND);
     }
     // The click's (`006ae063`-`006ae08b`: its distance, flag 6 its own argument, the delay, front 0, static 0, player issued 1,
     // override -1, flags 9 and 12 clear) and the follow's (`007610ad`-`007610d0`: distance 1e-6, flag 6 clear, delay 0, front
@@ -736,12 +740,12 @@ pub fn queue_move_to_location(f: &mut Functions<'_>, o: u32, spot: Location, m: 
 /// turn in the time slice (`World_Update` 0x0064B010): the host calls it at that turn, between the rings and the heartbeat.
 pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>) {
     // Called from the controlled creature's statue block, which its turn runs (`Turn::party_update`).
-    let leader = controlled(f.world);
+    let leader = controlled(f.game.world);
     // The update's seconds are its `ObjectTimer` milliseconds times the double at 0x00AE7118 (0x006BE5B8, `[ESP+0x28]`), which
     // `CCParty::Update` adds raw to both clocks at its head: `update_secs`, all the time since the creature's last update.
     // The call is the statue block's (0x006BE85F the controlled flag, 0x006BE876), so only an update that runs it counts.
-    let seconds = f.world.update_secs(leader, seconds);
-    let state = &mut f.world.party_state.follow;
+    let seconds = f.game.world.update_secs(leader, seconds);
+    let state = &mut f.game.world.party_state.follow;
     state.timer += seconds;
     state.since_flip += seconds;
     if state.timer <= PERIOD {
@@ -751,7 +755,7 @@ pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>)
     // The party's size (`GETPARTYSIZE` 0x0062F9D0, the member list's length) or the non-party list (+0x260) as it stands,
     // any id in it, with no test of what it names (0x00630FD2-0x00630FEA): a list holding only a party member or a
     // gone creature still plans the follow, which then finds no one to move.
-    if members(f.world).len() > 1 || !f.world.party_state.membership.non_party().is_empty() {
+    if members(f.game.world).len() > 1 || !f.game.world.party_state.membership.non_party().is_empty() {
         follow_update(f, ground);
     }
     inventory_full(f);
@@ -761,18 +765,18 @@ pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>)
 /// cleared (0x00631005) and EVENT_TYPE_INVENTORY_FULL delivered at once to the module (`GetModule` 0x005D4FC0, its id the
 /// event's sender and receiver; `DeliverNow` CALL 0x00631084).
 fn inventory_full(f: &mut Functions<'_>) {
-    if !std::mem::take(&mut f.world.party_state.inventory_full) {
+    if !std::mem::take(&mut f.game.world.party_state.inventory_full) {
         return;
     }
-    let module = f.world.module();
-    if f.world.get(module).is_none() {
+    let module = f.game.world.module();
+    if f.game.world.get(module).is_none() {
         return;
     }
     let mut e = crate::scripting::events::EventData::new(EVENT_INVENTORY_FULL);
     e.creator = module;
     e.target = module;
     if let Err(error) = f.run_on_object(module, e) {
-        f.log.push(format!("INVENTORY_FULL: {error}"));
+        f.game.print(format!("INVENTORY_FULL: {error}"));
     }
 }
 
@@ -794,32 +798,36 @@ const EVENT_INVENTORY_FULL: i32 = 85;
 ///   member behind a controlled creature outside the active party, which the game does not make (`ShouldMove` would read
 ///   its slot lengths out of range at 0x00760A87); [`slot_of`] gives none and the follower is passed over.
 pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
-    let leader = controlled(f.world);
-    let Some(l) = f.world.get(leader) else { return };
+    let leader = controlled(f.game.world);
+    let Some(l) = f.game.world.get(leader) else { return };
     let (area, leader_orientation) = (l.area, l.orientation);
-    if f.world.creature_dead(leader) {
+    if f.game.world.creature_dead(leader) {
         return;
     }
     // `ResetCatchUp` (0x00760C60), after the leader's tests and before the mode's (0x00760E2E).
-    reset_catch_up(f.world);
-    if !f.world.game_mode_controller.mode().is_explore_or_combat() || f.world.party_state.hold {
+    reset_catch_up(f.game.world);
+    if !f.game.world.game_mode_controller.mode().is_explore_or_combat() || f.game.world.party_state.hold {
         return;
     }
-    let mut followers = members(f.world);
-    followers.extend(non_party(f.world));
+    let mut followers = members(f.game.world);
+    followers.extend(non_party(f.game.world));
     for follower in followers {
         // A creature with its appearance record (0x00760F32, 0x00760F3F: +0x7B0 not null), the leader left out
         // (0x00760F53). The record lives as long as the creature does (`per_space`'s +0x7B0), so the test is the kind's
         // alone: whether the member is active is not asked.
-        let creature = f.world.get(follower).is_some_and(|o| o.kind == ObjectType::Creature);
+        let creature = f
+            .game
+            .world
+            .get(follower)
+            .is_some_and(|o| o.kind == ObjectType::Creature);
         if follower == leader || !creature {
             continue;
         }
-        let Some(slot) = slot_of(f.world, follower, leader) else {
+        let Some(slot) = slot_of(f.game.world, follower, leader) else {
             continue;
         };
         // Its follow flag (`ForScript_GetFollowPartyLeader` 0x00632A80): TRUE for one with no follower-map entry.
-        if !for_script_get_follow_party_leader(f.world, follower)
+        if !for_script_get_follow_party_leader(f.game.world, follower)
             || slot >= SLOTS
             || !should_move(f, follower, leader, slot)
         {
@@ -828,14 +836,14 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         let Some(spot) = would_be_location(f, follower, leader, slot as i32, false, ground) else {
             continue;
         };
-        let here = f.world.get(follower).map_or(spot, |o| o.position);
+        let here = f.game.world.get(follower).map_or(spot, |o| o.position);
         // CALL 0x0067A000 at 0x00760FFF.
         if distance_2d(spot, here) <= NEAR {
             continue;
         }
-        if leader_perceives(f.world, leader, follower) {
+        if leader_perceives(f.game.world, leader, follower) {
             // `SetCatchUp` first (0x00761031), before the command's tests: a finished move gets its catch-up too.
-            set_catch_up(f.world, leader, follower);
+            set_catch_up(f.game.world, leader, follower);
             // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a current
             // move with no sub-action left (its walk done, waiting for its step's end, `World::finished`) is left alone,
             // neither retargeted nor replaced. The type test reads the command begun alone: `GetCurrentCommandType`
@@ -843,8 +851,9 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
             // 0x00742DCD and `Commands::EndShared` empties at 0x007469DF), not from the queue (+0x2CC) that
             // `StartNextCommand` (0x0073C7D0) pops. So a move queued and not yet begun is no move here: it goes the other
             // way (0x007610A4), replaced by a new one.
-            let finished_move = f.world.finished(follower)
-                && f.world
+            let finished_move = f.game.world.finished(follower)
+                && f.game
+                    .world
                     .get(follower)
                     .and_then(|o| o.current.as_ref())
                     .is_some_and(|c| c.kind == MOVE_TO_LOCATION);
@@ -871,14 +880,15 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         // The turn is kept on the object, not `place`d: the host would put the follower back where
         // it stood after carrying out the jump. (The host shows the jump, not the turn.)
         // `ForScript_ClearAllCommands(1, 0)` (0x007610F7-0x00761102): hard, a static command kept.
-        f.world.clear_all_commands_hard(follower);
-        if let Some(o) = f.world.get_mut(follower) {
+        f.game.world.clear_all_commands_hard(follower);
+        if let Some(o) = f.game.world.get_mut(follower) {
             o.orientation = leader_orientation.normalized();
         }
         // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing the
         // jump's second vector.
-        let data = f.data;
-        f.world
+        let data = f.game.tables;
+        f.game
+            .world
             .queue_jump_to_location(data, follower, spot, area, true, true, false);
     }
 }
@@ -924,8 +934,8 @@ const IMMOBILE: i32 =
 /// `PlayerSteering::MoveToPoint` (0x00764020) asks `CCParty::MoveGroupTo` with run 1, a literal (`00764122 PUSH 0x1`): a click
 /// runs the party whatever its run/walk toggle (+0x4A8), which only the steering's own input reads (`ReadInput` 0x00763A00).
 pub fn move_click(f: &mut Functions<'_>, point: Vec3, ground: Option<Ground>) {
-    let leader = controlled(f.world);
-    if f.world.get(leader).is_none() || f.world.creature_dead(leader) {
+    let leader = controlled(f.game.world);
+    if f.game.world.get(leader).is_none() || f.game.world.creature_dead(leader) {
         return;
     }
     group_move(f, point, true, ground); // CALL 0x006389F0 at 0x0076412C, run 1 pushed at 0x00764122
@@ -997,14 +1007,14 @@ const TRAINING_MOVE: i32 = 0x431;
 /// beyond), but the game selects only party members behind a controlled party member (`Party::Select` 0x00639E50, the
 /// drag's list 0x007121E0, 0x006377E0 for a controlled creature leaving), whose slots are their party indices less one.
 pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<Ground>) {
-    let leader = controlled(f.world);
-    let Some(l) = f.world.get(leader) else { return };
+    let leader = controlled(f.game.world);
+    let Some(l) = f.game.world.get(leader) else { return };
     let (area, from, orientation) = (l.area, l.position, l.orientation);
-    let now = f.world.now;
+    let now = f.game.world.now;
     // The repeat: strictly under 0.01 squared on the ground (z taken as 0, `00764061 FLDZ / FMUL ST0`), within the second
     // (`0076404a CMP EAX,0x3e8 / JNC 0x00764080`); `0076406f FCOMP [0x00af7498] / TEST AH,0x5 / JNP 0x0076413b` leaves before
     // the keep, so neither the point nor the tick is kept then.
-    if let Some((at, last)) = f.world.party_state.follow.last_order
+    if let Some((at, last)) = f.game.world.party_state.follow.last_order
         && now - at < REPEAT_WITHIN
         && {
             let (dx, dy) = (last.x - point.x, last.y - point.y);
@@ -1014,7 +1024,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
         return;
     }
     // Kept whether or not the group move follows (0x00764131).
-    f.world.party_state.follow.last_order = Some((now, point));
+    f.game.world.party_state.follow.last_order = Some((now, point));
     // The walk's own goal (the path object B's +0x30, `[[creature+0xA40]+0x30]`, which every stop zeroes, 0x00A62F30; DAOLib
     // dev/PATHFINDING.md): a click strictly within 0.1 m of it, in three dimensions (`007640af FLD [EAX+0x30]` ..
     // `00764108 FCOMP double ptr [0x00ae7d70] / TEST AH,0x1 / JNZ 0x00764131`), orders nothing.
@@ -1023,6 +1033,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
     // `00a629d2 MOVAPS [ECX+0x30],XMM0`); a creature standing has none, B+0x30 zeroed by `MovementPath::Clear` (`00a62f30 FLDZ /
     // ... / FST float ptr [ESI+0x30]`), so the click is measured from the origin.
     let goal = f
+        .game
         .world
         .party_state
         .motion
@@ -1035,7 +1046,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
     // (`GetSelectionFiltered(0x81)` at 0x00638A48). With none left nobody is ordered, the controlled creature neither
     // (0x00638A53, 0x00638A62); with any left the controlled creature is ordered all the same, left out or not
     // (0x00638A86), and the count and the last creature below are the filtered list's.
-    let movers = crate::game::party::selection::selection_filtered(f.world, f.data, IMMOBILE);
+    let movers = crate::game::party::selection::selection_filtered(f.game.world, f.game.tables, IMMOBILE);
     if movers.is_empty() {
         return;
     }
@@ -1051,7 +1062,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
         way.normalized()
     };
     if orientation.dot(way) < 0.0 {
-        flip_sides(f.world);
+        flip_sides(f.game.world);
     }
     let at = |position| Location {
         area,
@@ -1060,7 +1071,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
         orientation: None,
     };
     issue_move(f, leader, at(point), run, true, 0);
-    let swapped = f.world.party_state.follow.swapped;
+    let swapped = f.game.world.party_state.follow.swapped;
     let count = movers.len() as i32;
     // Every mover's start is put off 300 ms more when the controlled creature is farther from the point on the ground
     // than the movers' last creature is (0x00638B4B-0x00638BDE: strictly, the squared distances, z counted as 0), else none's.
@@ -1073,15 +1084,15 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
     let leader_off = ground_off(from);
     let last_off = movers
         .last()
-        .and_then(|&m| f.world.get(m))
+        .and_then(|&m| f.game.world.get(m))
         .map_or(0.0, |o| ground_off(o.position));
     let extra = if leader_off > last_off { STAGGER_MS } else { 0 };
-    let fighting = combat_state(f.world, leader).is_in_combat();
+    let fighting = combat_state(f.game.world, leader).is_in_combat();
     for member in movers {
         if member == leader {
             continue;
         }
-        let Some(slot) = slot_of(f.world, member, leader).filter(|s| *s < SLOTS) else {
+        let Some(slot) = slot_of(f.game.world, member, leader).filter(|s| *s < SLOTS) else {
             continue;
         };
         let spot = slot_offset_location(WALKING[if swapped { swap(slot) } else { slot }], point, way);

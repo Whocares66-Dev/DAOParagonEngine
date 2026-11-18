@@ -325,7 +325,7 @@ impl Functions<'_> {
         } else {
             String::new()
         };
-        let c = if self.world.get(m.caller).is_some() {
+        let c = if self.game.world.get(m.caller).is_some() {
             CommandData {
                 kind: START_CONVERSATION,
                 objects: vec![target],
@@ -350,9 +350,9 @@ impl Functions<'_> {
             w.get(o)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         };
-        if is_creature(self.world, creature) {
+        if is_creature(self.game.world, creature) {
             self.interact_with_object(creature, target, true, &ints);
-            if is_creature(self.world, target) {
+            if is_creature(self.game.world, target) {
                 self.interact_with_object(target, creature, false, &ints);
             }
         }

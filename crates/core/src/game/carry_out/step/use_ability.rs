@@ -24,7 +24,7 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         casting = Casting::begin(f, caster, object, command);
     });
     let Some(casting) = casting else { return };
-    if let Some(o) = cx.f.world.get_mut(object) {
+    if let Some(o) = cx.f.game.world.get_mut(object) {
         for step in UseAbility::started(casting) {
             o.sub_actions.push(step);
         }
@@ -62,7 +62,7 @@ pub(super) fn run<N>(
         let projectile = cx.f.launch_ability_projectile(&launched);
         host.launched(projectile, &launched);
     }
-    if let Some(o) = cx.f.world.get_mut(object) {
+    if let Some(o) = cx.f.game.world.get_mut(object) {
         o.sub_actions.hand_on_use(step.casting);
         if step.step == UseStep::Pending && answer == Answer::Done {
             for queued in UseAbility::queued_by_pending(step.casting) {
@@ -76,7 +76,7 @@ pub(super) fn run<N>(
 /// A use a load put back with no conjure set up ([`crate::game::carry_out::sub_actions::SubAction::BeginAgain`]): its
 /// start run again, its steps put behind this one, which is done.
 pub(super) fn begin_again<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
-    let Some(command) = cx.f.world.under_way(cx.object).cloned() else {
+    let Some(command) = cx.f.game.world.under_way(cx.object).cloned() else {
         return Answer::Done;
     };
     use_start(cx, host, &command);

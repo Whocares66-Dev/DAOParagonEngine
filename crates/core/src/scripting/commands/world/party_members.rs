@@ -7,7 +7,7 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 impl Functions<'_> {
     // GetHero 0x00660AA0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_hero(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Object(self.world.hero()));
+        m.push(Value::Object(self.game.world.hero()));
         Ok(())
     }
 
@@ -16,8 +16,8 @@ impl Functions<'_> {
     // (`CClientExoApp::GetParty` 0x005D57C0, the JZ at 0x0066AC31: `get_party`), else OBJECT_INVALID (`OR ESI,-1` at
     // 0x0066AC27).
     pub(crate) fn get_party_leader(&mut self, m: &mut Machine) -> Result<(), String> {
-        let leader = match crate::game::party::membership::get_party(self.world) {
-            Some(_) => crate::game::party::membership::leader(self.world),
+        let leader = match crate::game::party::membership::get_party(self.game.world) {
+            Some(_) => crate::game::party::membership::leader(self.game.world),
             None => OBJECT_INVALID,
         };
         m.push(Value::Object(leader)); // CALL 0x00A2D980 at 0x0066AC47
@@ -27,7 +27,7 @@ impl Functions<'_> {
     pub(crate) fn is_hero(&mut self, m: &mut Machine) -> Result<(), String> {
         // IsHero (0x00660A20, DAOLib dev/script_commands/players.md): the creature's CharType is 1.
         let o = m.pop_object()?;
-        m.push(Value::Int(self.world.is_hero(o).into()));
+        m.push(Value::Int(self.game.world.is_hero(o).into()));
         Ok(())
     }
 
@@ -37,8 +37,8 @@ impl Functions<'_> {
         // party.rs. Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at
         // 0x00660D20 and 0x00660D27); with none, 0 is pushed (`XOR ESI,ESI` at 0x00660CFD).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00660CFF
-        let v = crate::game::party::membership::get_party(self.world).is_some()
-            && crate::game::party::membership::in_party(self.world, o); // CALL 0x00631830 at 0x00660D2E
+        let v = crate::game::party::membership::get_party(self.game.world).is_some()
+            && crate::game::party::membership::in_party(self.game.world, o); // CALL 0x00631830 at 0x00660D2E
         m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x00660D3C
         Ok(())
     }
@@ -54,8 +54,8 @@ impl Functions<'_> {
         // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E6A8 and 0x0065E6AF: `get_party`); with none,
         // 0 is pushed (`XOR ESI,ESI` at 0x0065E685).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E687
-        let v = if crate::game::party::membership::get_party(self.world).is_some() {
-            crate::game::party::membership::follower_state(self.world, o) // CALL 0x00632810 at 0x0065E6B6
+        let v = if crate::game::party::membership::get_party(self.game.world).is_some() {
+            crate::game::party::membership::follower_state(self.game.world, o) // CALL 0x00632810 at 0x0065E6B6
         } else {
             0
         };
@@ -77,8 +77,8 @@ impl Functions<'_> {
         // only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672C11 and
         // 0x00672C18: `get_party`); else the empty vector made at 0x00672BF6 is pushed as an object array (0x00672C5E).
         m.pop_object()?; // CALL 0x00A2F6D0 at 0x00672BCF
-        let party = match crate::game::party::membership::get_party(self.world) {
-            Some(_) => crate::game::party::membership::members(self.world)
+        let party = match crate::game::party::membership::get_party(self.game.world) {
+            Some(_) => crate::game::party::membership::members(self.game.world)
                 .into_iter()
                 .map(Value::Object)
                 .collect(),
@@ -94,7 +94,7 @@ impl Functions<'_> {
     pub(crate) fn get_party_size(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_object()?;
         m.push(Value::Int(
-            crate::game::party::membership::members(self.world).len() as i32
+            crate::game::party::membership::members(self.game.world).len() as i32,
         ));
         Ok(())
     }
@@ -104,8 +104,8 @@ impl Functions<'_> {
     // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672B03 and 0x00672B0A: `get_party`), else the
     // empty vector made at 0x00672AE9; pushed as an object array (0x00672B3F).
     pub(crate) fn get_party_pool_list(&mut self, m: &mut Machine) -> Result<(), String> {
-        let pool = match crate::game::party::membership::get_party(self.world) {
-            Some(_) => crate::game::party::membership::pool(self.world)
+        let pool = match crate::game::party::membership::get_party(self.game.world) {
+            Some(_) => crate::game::party::membership::pool(self.game.world)
                 .into_iter()
                 .map(Value::Object)
                 .collect(),

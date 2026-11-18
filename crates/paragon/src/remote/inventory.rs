@@ -83,7 +83,7 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                if let Some(s) = paragon_core::game::store::get_mut(f.world, store) {
+                if let Some(s) = paragon_core::game::store::get_mut(f.game.world, store) {
                     if let Some(percent) = markup {
                         s.set_markup(percent);
                     }
@@ -91,7 +91,7 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                         s.set_markdown(percent);
                     }
                 }
-                let buyer = paragon_core::game::party::selection::controlled(f.world);
+                let buyer = paragon_core::game::party::selection::controlled(f.game.world);
                 let sold = sell.map(|i| {
                     format!(
                         "{:?}",
@@ -386,7 +386,7 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
                         (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(f, to, c)),
                         (c, Some(i)) => {
                             if let Some(c) = c
-                                && !f.world.backpack(c).contains(&i)
+                                && !f.game.world.backpack(c).contains(&i)
                             {
                                 return Err(bad("the container does not hold that item"));
                             }

@@ -195,8 +195,8 @@ pub fn approach_run(
 ) -> Answer {
     let AttackOrder { target, ranged, spaces } = step.order;
     // StopClipTravelLeft (0x00A636B0), for the approach's goal tests.
-    let stop_left = host.stop_left(f.world, object);
-    let Some(there) = target_place(f.world, target) else {
+    let stop_left = host.stop_left(f.game.world, object);
+    let Some(there) = target_place(f.game.world, target) else {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
@@ -249,7 +249,7 @@ pub fn approach_run(
         // place, 0x007A9130). InMeleeReach is only the early way out (0x007AA749 on the first run, 0x007AA8CF before each
         // re-path): a wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by
         // design, and the swing's InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
-        let in_reach = crate::game::approach::reach_asked(f.world, step.approach.begun, target)
+        let in_reach = crate::game::approach::reach_asked(f.game.world, step.approach.begun, target)
             && crate::game::combat::melee_ring::in_melee_reach(f, object, target, place);
         let arrived = in_reach || crate::game::combat::melee_ring::on_place(here.xy(), place);
         (arrived, place, first_run && !in_reach)
@@ -257,7 +257,7 @@ pub fn approach_run(
     if draws {
         // `SetWeaponState(creature, 1, overlay 1)` (0x007A4F90): weapons not drawn are drawn over the legs (row 108 at a
         // 3.0 blend), or with no such clip the combat trees taken at once; drawn, its guards.
-        host.overlay_stance(f.world, object, true);
+        host.overlay_stance(f.game.world, object, true);
     }
     if arrived {
         host.stop_movement();
@@ -268,10 +268,19 @@ pub fn approach_run(
     // toward a creature.
     let melee = ranged.is_none();
     let look_ahead = melee
-        && f.world
+        && f.game
+            .world
             .get(target)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-    match host.walk(f.world, &mut step.approach, object, goal, look_ahead, stop_left, melee) {
+    match host.walk(
+        f.game.world,
+        &mut step.approach,
+        object,
+        goal,
+        look_ahead,
+        stop_left,
+        melee,
+    ) {
         Some(status) => fail(host, object, status),
         None => Answer::GoingOn,
     }
@@ -286,14 +295,18 @@ pub fn approach_run(
 /// the turn and the swing (39 and 1). Done.
 pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, order: AttackOrder) -> Answer {
     let target = order.target;
-    if f.world.get(target).is_none() || f.world.is_dead(target) {
+    if f.game.world.get(target).is_none() || f.game.world.is_dead(target) {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
     let mut steps = Vec::new();
-    let drawn = f.world.get(object).is_some_and(|o| o.creature.combat.weapons_drawn());
+    let drawn = f
+        .game
+        .world
+        .get(object)
+        .is_some_and(|o| o.creature.combat.weapons_drawn());
     if drawn {
         // As asked: only the combat trees follow, under the guards at 0x007A509F and 0x007A50CC.
-        host.full_stance(f.world, object, true);
+        host.full_stance(f.game.world, object, true);
     } else {
         let now = host.now();
         host.say(format!("{now:.2} s: object {object} draws before its swing"));
@@ -323,7 +336,7 @@ pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32
     } else {
         steps.extend([turn, strike(StrikeKind::Swing)]);
     }
-    if let Some(o) = f.world.get_mut(object) {
+    if let Some(o) = f.game.world.get_mut(object) {
         for step in steps {
             o.sub_actions.push(step);
         }
@@ -343,7 +356,7 @@ pub fn turn_run(
     order: AttackOrder,
     turning: &mut bool,
 ) -> Answer {
-    if target_place(f.world, order.target).is_none() {
+    if target_place(f.game.world, order.target).is_none() {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
     let Some(goal) = crate::game::combat::attack::turn_toward::turn_goal(f, object, order.target) else {
@@ -373,7 +386,7 @@ pub fn strike_run(
         let set_up = match step.kind {
             StrikeKind::TurnAttack => pending_turn(f, host, object, target),
             StrikeKind::Swing | StrikeKind::Shot => {
-                if target_place(f.world, target).is_none() {
+                if target_place(f.game.world, target).is_none() {
                     return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
                 }
                 // The pending step (COMMAND_PENDING asked of the scripts, or the command's forced result taken).
@@ -400,7 +413,7 @@ pub fn strike_run(
     if s.aim_wait.is_some_and(|(from, to)| now >= from && now < to) {
         let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
         let failure = aim_wait_failure(
-            f.world,
+            f.game.world,
             object,
             target,
             None,
@@ -432,7 +445,7 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
     let now = host.now();
     // A shot's clips' events are the animation's: they do not advance while the creature is out of the scene (the band
     // pass's show distance), so they wait for its return, while the command's own time goes on.
-    s.wait_for_scene(crate::world::objects::scene::away(f.world, object));
+    s.wait_for_scene(crate::world::objects::scene::away(f.game.world, object));
     while let Some(&(at, row, repeat, blend)) = s.steps.first()
         && now >= at
     {
@@ -456,7 +469,7 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
             if let Some(id) = crate::game::combat::ability::projectile_launched(f, object, None) {
                 f.launch_projectile(id);
             }
-            let at = |id: u32| f.world.get(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
+            let at = |id: u32| f.game.world.get(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
             if let (Some(shot), Some(from), Some(to)) = (shot, at(object), at(target)) {
                 host.arrow_launched(object, target, shot.row, from, to, shot.seconds);
             }
@@ -485,7 +498,7 @@ fn pending_turn(
 ) -> Result<Option<SwingState>, i32> {
     let now = host.now();
     let turn = crate::game::combat::attack::turn_toward::attack_pending_turn(f, object, target)?;
-    let swing = f.world.get(object).map_or_else(Swing::default, |o| Swing {
+    let swing = f.game.world.get(object).map_or_else(Swing::default, |o| Swing {
         hands: o.creature.attack.hands,
         left: false,
     });
@@ -494,7 +507,7 @@ fn pending_turn(
         // `HasAnimName` test), the command fails.
         return Err(crate::game::combat::attack::swing::PLAY_REFUSED);
     }
-    let seconds = host.step_seconds(f.world, object, turn.clip);
+    let seconds = host.step_seconds(f.game.world, object, turn.clip);
     // Sub-action 37's play at its default rate (int 7 unset: 2.5, `PlayAnimation` 0x007A4390), the usual blend.
     host.play(turn.clip, false, Blend::Usual);
     host.placed(
@@ -520,7 +533,7 @@ fn pending_turn(
         steps: Vec::new(),
         aim_wait: None,
         shot: None,
-        away: crate::world::objects::scene::away(f.world, object),
+        away: crate::world::objects::scene::away(f.game.world, object),
     }))
 }
 
@@ -541,6 +554,7 @@ fn melee_swing(
     // was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with nothing
     // equipped in the world, is taken in the style it was built in.
     let style = f
+        .game
         .world
         .get(object)
         .map_or(crate::game::combat::combat_data::WeaponStyle::None, |o| {
@@ -552,7 +566,7 @@ fn melee_swing(
                 crate::game::combat::combat_data::WeaponStyle::None
             }
         });
-    let forced = crate::game::combat::attack::swing::forced_result(f.world, object);
+    let forced = crate::game::combat::attack::swing::forced_result(f.game.world, object);
     let (result, mask) = crate::game::combat::attack::swing::swing_key(&swing, forced, style);
     if result == 0 {
         // No animation, +0x14 = 0 and flag 0 left clear: `RemainingMs` < 1 answers 1 at once (0x007A8A7F -> 0x007A8BB0).
@@ -563,14 +577,15 @@ fn melee_swing(
     }
     // The row of table 104 for the merged result and the hands that struck, never the attacker's last for that key
     // (`PickNonRepeating` 0x00A3AFE0, the call at 0x007A8A2D).
-    let World { swing_rows, random, .. } = &mut *f.world;
-    let row = swing_rows.pick(f.data, object, result, mask, random);
+    let World { swing_rows, random, .. } = &mut *f.game.world;
+    let row = swing_rows.pick(f.game.tables, object, result, mask, random);
     // `HasAnimation(row)` else Attack v1 (0x006A41A0).
     let row = if host.clip(row).is_some() { row } else { ATTACK_SWING };
     let clip = host.clip(row);
     // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0,
     // [`crate::game::combat::attack::swing::swing_timing`]).
     let duration = f
+        .game
         .world
         .get(object)
         .map_or(0, |o| o.creature.combat.attack_duration_ms());
@@ -583,7 +598,7 @@ fn melee_swing(
     // The play begins the attacker's root motion anew (`RootMotion::Start` 0x00A65BD0, from `PlayAnimationById` 0x00A5E670):
     // no gob track held (a swing's clip moves the body by the lunge alone), its place and facing, the swing's rate; the
     // lunge's target and flags are set beside it after.
-    if let Some(o) = f.world.get_mut(object) {
+    if let Some(o) = f.game.world.get_mut(object) {
         let (place, orientation) = (o.position, o.orientation);
         o.creature.root_motion.play(None, place, orientation, speed);
     }
@@ -616,7 +631,7 @@ fn melee_swing(
         steps: Vec::new(),
         aim_wait: None,
         shot: None,
-        away: crate::world::objects::scene::away(f.world, object),
+        away: crate::world::objects::scene::away(f.game.world, object),
     }))
 }
 
@@ -646,7 +661,7 @@ fn shoot(
     // A cast or shot clip's events as the host has them: the projectile's load (9) second, its launch (10) third.
     let (load, launch) = (1, 2);
     // The scripts' times as the combat record holds them after COMMAND_PENDING (+0x64, +0x60).
-    let (attack_duration_ms, aim_loop_ms) = f.world.get(object).map_or((0, 0), |o| {
+    let (attack_duration_ms, aim_loop_ms) = f.game.world.get(object).map_or((0, 0), |o| {
         (o.creature.combat.attack_duration_ms(), o.creature.combat.aim_loop_ms())
     });
     let ShotPlan {
@@ -691,7 +706,7 @@ fn shoot(
         melee: false,
         until: fire_at + fire_seconds,
         steps,
-        away: crate::world::objects::scene::away(f.world, object),
+        away: crate::world::objects::scene::away(f.game.world, object),
         aim_wait: Some((now + aim_seconds, fire_at)),
         shot: row.map(|row| Shot {
             row,
@@ -748,7 +763,7 @@ mod tests {
 
     impl Runs for Attacker<'_, '_> {
         fn world(&mut self) -> &mut World {
-            self.f.world
+            self.f.game.world
         }
 
         fn run(&mut self, entry: &mut Entry) -> Answer {
@@ -796,7 +811,7 @@ mod tests {
         };
         let answer = run_current_command(&mut runs, attacker, ms.max(FRAME_MS));
         if let Answer::Failed(status) = answer {
-            f.world.complete(attacker, status);
+            f.game.world.complete(attacker, status);
         }
         answer
     }
@@ -834,7 +849,8 @@ mod tests {
             },
         );
         world.start_next(attacker, None);
-        let order = super::super::attack_start(&Functions::new(world), attacker, target).expect("an attack begins");
+        let order = super::super::attack_start(&crate::scripting::delivery::functions(world), attacker, target)
+            .expect("an attack begins");
         list(world, attacker, attack_steps(order, None, 0.0));
         (attacker, target, order)
     }
@@ -934,10 +950,10 @@ mod tests {
             stance: Some(1.0),
             ..host()
         };
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::GoingOn);
         // The draw ran (taken out, put back at the front): 48 waits before 39 and 1.
-        assert_eq!(bytes(f.world), [(48, true), (39, false), (1, true)]);
+        assert_eq!(bytes(f.game.world), [(48, true), (39, false), (1, true)]);
     }
 
     /// `AttackPrepare` (0x007A6150) and the approach before it fail -7 for a target gone: the command is ended with that
@@ -948,11 +964,11 @@ mod tests {
         let (attacker, target, _) = attacking(&mut world, 0);
         world.destroy(target);
         let mut host = host();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let destroyed = crate::game::combat::attack::TARGET_DESTROYED;
         assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
         assert!(host.lines.last().unwrap().ends_with(&format!(": {destroyed}")));
-        assert_eq!(current_kind(f.world, attacker), None);
+        assert_eq!(current_kind(f.game.world, attacker), None);
     }
 
     /// The approach's move update ends the attack with its status (0x007A9130's answer other than 0 or 1), and goes on
@@ -965,7 +981,7 @@ mod tests {
         world.get_mut(target).unwrap().position = HERE + Vec3::X * 6.0;
         crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
         let mut host = host();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(
             step(&mut f, &mut host, attacker, 0.0),
             Answer::GoingOn,
@@ -973,7 +989,7 @@ mod tests {
             host.lines
         );
         assert_eq!(host.asked, ["overlay_stance", "walk"]);
-        assert_eq!(steps(f.world, attacker), [4, 50]);
+        assert_eq!(steps(f.game.world, attacker), [4, 50]);
         host.walk_ends = Some(crate::game::approach::TIMEOUT);
         assert_eq!(
             step(&mut f, &mut host, attacker, 0.1),
@@ -1001,18 +1017,18 @@ mod tests {
             ..host()
         };
         host.clips.insert(ATTACK_SWING, 2.0);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::GoingOn);
         assert_eq!(host.asked, ["draw"]);
         assert_eq!(step(&mut f, &mut host, attacker, 0.5), Answer::GoingOn);
         assert_eq!(host.asked, ["draw"], "the draw is waited for");
         // The draw over with the step's last milliseconds: what follows it waits for the next step (0x0073CB60).
         assert_eq!(step(&mut f, &mut host, attacker, 1.0), Answer::Done);
-        assert_eq!(steps(f.world, attacker), [39, 1]);
+        assert_eq!(steps(f.game.world, attacker), [39, 1]);
         // The body faces +y and the target is along +x, so the controller is given the way.
         assert_eq!(step(&mut f, &mut host, attacker, 1.0), Answer::GoingOn);
         assert_eq!(host.asked, ["draw", "turn_toward"]);
-        assert_eq!(steps(f.world, attacker), [39, 1]);
+        assert_eq!(steps(f.game.world, attacker), [39, 1]);
         // Within a degree: the goal is let go and the forced result swings, the clip less its fade of a fifth.
         host.asked.clear();
         assert_eq!(
@@ -1023,7 +1039,7 @@ mod tests {
         );
         assert_eq!(host.asked, ["turn_toward", "turn_done", "play_at"]);
         assert_eq!(host.played, [ATTACK_SWING]);
-        let swing = blow(f.world, attacker);
+        let swing = blow(f.game.world, attacker);
         assert!(swing.is_swing && swing.melee);
         assert!((swing.until - (1.0 + 1.6)).abs() < 1e-6, "{}", swing.until);
     }
@@ -1079,8 +1095,8 @@ mod tests {
         let (attacker, target, _) = in_reach(&mut world, 47);
         crate::test_support::set_health(&mut world, target, 0.0);
         let mut host = reach_host(&mut world, attacker, Some(1.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OGRE);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OGRE);
         let destroyed = crate::game::combat::attack::TARGET_DESTROYED;
         assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
         assert!(host.asked.is_empty() && host.played.is_empty());
@@ -1107,7 +1123,7 @@ mod tests {
                 },
             );
             let mut host = reach_host(&mut world, attacker, Some(1.0));
-            let mut f = Functions::new(&mut world);
+            let mut f = crate::scripting::delivery::functions(&mut world);
             let answer = step(&mut f, &mut host, attacker, 0.0);
             let drew = host.lines.iter().any(|l| l.contains("draws before its swing"));
             assert_eq!(drew, goes_on, "{health}: {:?}", host.lines);
@@ -1128,8 +1144,8 @@ mod tests {
         let mut world = World::default();
         let (attacker, _, _) = in_reach(&mut world, 47);
         let mut host = reach_host(&mut world, attacker, Some(1.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OGRE);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OGRE);
         assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::GoingOn);
         assert!(host.played.is_empty());
         assert_eq!(step(&mut f, &mut host, attacker, 0.5), Answer::GoingOn);
@@ -1143,7 +1159,7 @@ mod tests {
             host.lines
         );
         assert!(side_turned(&host));
-        assert_eq!(steps(f.world, attacker), [13]);
+        assert_eq!(steps(f.game.world, attacker), [13]);
     }
 
     /// A ranged attack (int 1 == 1, 0x007A61FE) turns to face and shoots (39, 2): never the side turn attack, even for an
@@ -1161,8 +1177,8 @@ mod tests {
             },
         );
         let mut host = reach_host(&mut world, attacker, None);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OGRE);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OGRE);
         assert_eq!(
             step(&mut f, &mut host, attacker, 0.0),
             Answer::GoingOn,
@@ -1170,7 +1186,7 @@ mod tests {
         );
         assert!(host.asked.contains(&"turn_toward"));
         assert!(!side_turned(&host));
-        assert_eq!(steps(f.world, attacker), [39, 2]);
+        assert_eq!(steps(f.game.world, attacker), [39, 2]);
     }
 
     /// A melee attacker with `HasTurnAttacks` and its target 90 degrees off queues the side turn attack alone (13,
@@ -1180,8 +1196,8 @@ mod tests {
         let mut world = World::default();
         let (attacker, _, _) = in_reach(&mut world, 47);
         let mut host = reach_host(&mut world, attacker, None);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OGRE);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OGRE);
         assert_eq!(
             step(&mut f, &mut host, attacker, 0.0),
             Answer::GoingOn,
@@ -1206,13 +1222,13 @@ mod tests {
             let mut host = reach_host(&mut world, attacker, None);
             // The host's body faces as the world's does, +y.
             host.orientation = Some(Vec3::Y);
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&OGRE);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&OGRE);
             // The preparation and the turn, then the swing within a degree.
             for now in [0.0, 0.1, 0.2] {
                 step(&mut f, &mut host, attacker, now);
             }
-            assert_eq!(steps(f.world, attacker), [1], "{appearance}: {:?}", host.lines);
+            assert_eq!(steps(f.game.world, attacker), [1], "{appearance}: {:?}", host.lines);
             assert!(!side_turned(&host), "{appearance}");
             assert!(host.played.contains(&ATTACK_SWING), "{appearance}");
             if appearance == 1 {
@@ -1235,13 +1251,13 @@ mod tests {
             let mut host = reach_host(&mut world, attacker, Some(1.0));
             host.orientation = Some(Vec3::Y);
             {
-                let mut f = Functions::new(&mut world);
-                f.data = Some(&OGRE);
+                let mut f = crate::scripting::delivery::functions(&mut world);
+                f.game.tables = Some(&OGRE);
                 assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::GoingOn, "the draw");
             }
             world.get_mut(target).unwrap().position = moved;
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&OGRE);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&OGRE);
             step(&mut f, &mut host, attacker, 1.0);
             step(&mut f, &mut host, attacker, 1.0);
             assert_eq!(side_turned(&host), side, "{start:?} then {moved:?}: {:?}", host.lines);
@@ -1278,12 +1294,12 @@ mod tests {
         approached(&mut world, attacker, order);
         host.stance = Some(1.0);
         crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
-        let mut f = Functions::new(&mut world);
-        f.data = Some(data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(data);
         for now in [0.0, 1.0, 1.0, 1.0] {
             step(&mut f, host, attacker, now);
         }
-        blow(f.world, attacker).until
+        blow(f.game.world, attacker).until
     }
 
     /// `PlayAttackAnimationRow` (0x006A41A0): a picked row the creature has no node for (`HasAnimation` false, 0x006A41B4)
@@ -1322,13 +1338,13 @@ mod tests {
         world.get_mut(attacker).unwrap().creature.attack.hands = swing.swing.hands;
         at_blow(&mut world, attacker, order, StrikeKind::Swing, Some(swing));
         let mut host = Recorded { now: 1.0, ..host() };
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(step(&mut f, &mut host, attacker, 1.1), Answer::GoingOn);
         assert!(host.lines.is_empty(), "no blow is struck by the command's step");
-        assert_eq!(f.world.clip_events.waiting(), 0);
+        assert_eq!(f.game.world.clip_events.waiting(), 0);
         assert_eq!(step(&mut f, &mut host, attacker, 2.0), Answer::Done);
-        assert_eq!(current_kind(f.world, attacker), Some(ATTACK));
-        assert!(f.world.finished(attacker));
+        assert_eq!(current_kind(f.game.world, attacker), Some(ATTACK));
+        assert!(f.game.world.finished(attacker));
     }
 
     /// `CSSubActionHandler::Swing` (0x007A87C0) tests its attacker before the wait on every run (0x007A8830 before 0x007A8867):
@@ -1353,7 +1369,7 @@ mod tests {
                 ..Default::default()
             });
         let mut host = host();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let disabled = crate::game::combat::ability::DISABLED;
         assert_eq!(step(&mut f, &mut host, attacker, 0.6), Answer::Failed(disabled));
         assert!(
@@ -1361,7 +1377,7 @@ mod tests {
             "{:?}",
             host.lines
         );
-        assert_eq!(current_kind(f.world, attacker), None, "the command is over");
+        assert_eq!(current_kind(f.game.world, attacker), None, "the command is over");
     }
 
     /// A later run of the swing (its flag 0 set, 0x007A8867 `JNZ 0x007a8bb0`) only waits its time out (`RemainingMs`
@@ -1380,7 +1396,7 @@ mod tests {
         );
         world.set_dead_for_test(target, true);
         let mut host = host();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(step(&mut f, &mut host, attacker, 0.6), Answer::GoingOn);
         assert_eq!(
             step(&mut f, &mut host, attacker, 1.5),
@@ -1388,7 +1404,7 @@ mod tests {
             "still within its time"
         );
         assert_eq!(step(&mut f, &mut host, attacker, 2.0), Answer::Done);
-        assert_eq!(current_kind(f.world, attacker), Some(ATTACK));
+        assert_eq!(current_kind(f.game.world, attacker), Some(ATTACK));
     }
 
     /// A swing whose key merges to a result of 0 (0x007A8991 `JZ 0x007a8a7f`) plays no clip: its time stays 0 and flag 0
@@ -1398,11 +1414,11 @@ mod tests {
         let mut world = World::default();
         let (attacker, target, _) = attacking(&mut world, 0);
         let mut host = Recorded { now: 1.0, ..host() };
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let set_up = melee_swing(&mut f, &mut host, attacker, target, Swing::default());
         assert!(matches!(set_up, Ok(None)), "{set_up:?}");
         assert!(host.played.is_empty(), "{:?}", host.played);
-        assert!(!f.world.get(attacker).unwrap().creature.root_motion.is_lunging());
+        assert!(!f.game.world.get(attacker).unwrap().creature.root_motion.is_lunging());
     }
 
     /// A shot under way at `target`, its main hand's record `result`: its arrow (row 7) loaded at 1 s and launched at 2 s,
@@ -1447,12 +1463,12 @@ mod tests {
         let (attacker, target, order) = attacking(&mut world, 0);
         at_shot(&mut world, attacker, order, shooting(target, 1));
         let mut host = host();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(step(&mut f, &mut host, attacker, 0.5), Answer::GoingOn);
-        assert!(arrow(f.world, attacker).is_none(), "not made before its load");
+        assert!(arrow(f.game.world, attacker).is_none(), "not made before its load");
         step(&mut f, &mut host, attacker, 1.2);
         step(&mut f, &mut host, attacker, 1.4);
-        let held = arrow(f.world, attacker).expect("made at the load");
+        let held = arrow(f.game.world, attacker).expect("made at the load");
         assert_eq!(
             (held.phase, held.owner, held.target, held.kind),
             (Phase::Held, attacker, target, 7)
@@ -1460,16 +1476,16 @@ mod tests {
         // No main hand item and no ammunition: the offset +0x4F0 is the 0.0 the load starts with (0x006B6F99), so the arrow
         // hangs at the hold node's origin, and a crust +0x4AC of 0 places nothing (the JZ at 0x007E706C).
         assert_eq!((held.offset, held.crust), (0.0, 0));
-        let id = blow(f.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
+        let id = blow(f.game.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
         assert_eq!(step(&mut f, &mut host, attacker, 2.1), Answer::GoingOn, "Fire plays on");
-        assert!(blow(f.world, attacker).shot.is_none());
-        let flying = f.world.get(id).unwrap().projectile.clone().unwrap();
+        assert!(blow(f.game.world, attacker).shot.is_none());
+        let flying = f.game.world.get(id).unwrap().projectile.clone().unwrap();
         assert_eq!(flying.phase, Phase::Flying, "loosed at the fire");
         // Heard from above the shooter's feet to above the target's.
         let above = Vec3::Z * PROJECTILE_HEIGHT;
         assert_eq!(host.launched, [(HERE + above, HERE + Vec3::X + above)]);
         assert_eq!(step(&mut f, &mut host, attacker, 2.5), Answer::Done);
-        assert!(f.world.get(id).is_some(), "the arrow flies on after the command");
+        assert!(f.game.world.get(id).is_some(), "the arrow flies on after the command");
     }
 
     /// `CProjectile::AttachToHoldNode` (0x007E6F70) with what the load wrote (`OnAnimEventProjectileLoad` 0x006B6F60): the
@@ -1520,8 +1536,8 @@ mod tests {
         let data = BOWS;
         let mut host = Recorded { now: 1.1, ..host() };
         {
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&data);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&data);
             assert_eq!(
                 step(&mut f, &mut host, attacker, 1.2),
                 Answer::GoingOn,
@@ -1544,10 +1560,10 @@ mod tests {
             .locals
             .ints
             .insert("ITEM_CRUST".into(), 0);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&data);
         assert_eq!(step(&mut f, &mut host, attacker, 1.4), Answer::GoingOn);
-        assert_eq!(arrow(f.world, attacker).unwrap().crust, CRUST);
+        assert_eq!(arrow(f.game.world, attacker).unwrap().crust, CRUST);
     }
 
     /// The attacker's two hands' records as the scripts left them: a hit (1) for the main hand, a critical (2) for the off.
@@ -1575,15 +1591,15 @@ mod tests {
         world.get_mut(attacker).unwrap().creature.attack.hands = records(target);
         at_shot(&mut world, attacker, order, shooting(target, 1));
         let mut host = host();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         step(&mut f, &mut host, attacker, 0.5);
         assert_eq!(
-            f.world.get(attacker).unwrap().creature.attack.hands,
+            f.game.world.get(attacker).unwrap().creature.attack.hands,
             records(target),
             "nothing before the load"
         );
         step(&mut f, &mut host, attacker, 1.2);
-        let hands = f.world.get(attacker).unwrap().creature.attack.hands;
+        let hands = f.game.world.get(attacker).unwrap().creature.attack.hands;
         assert_eq!(hands[0], crate::game::combat::attack::attack_record::Hand::RESET);
         assert_eq!(
             (hands[0].result, hands[0].target, hands[0].effect),
@@ -1591,7 +1607,7 @@ mod tests {
         );
         assert_eq!(hands[1], records(target)[1], "the off hand's record is not touched");
         // The projectile keeps the record as it was.
-        assert_eq!(arrow(f.world, attacker).unwrap().record, records(target)[0]);
+        assert_eq!(arrow(f.game.world, attacker).unwrap().record, records(target)[0]);
     }
 
     /// The load pushes the made projectile on the back of the creature's queue and sets the look-at's loaded parts
@@ -1603,11 +1619,11 @@ mod tests {
         world.get_mut(attacker).unwrap().creature.loaded.queue.push(3);
         at_shot(&mut world, attacker, order, shooting(target, 1));
         let mut host = Recorded { now: 1.1, ..host() };
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         step(&mut f, &mut host, attacker, 1.2);
         step(&mut f, &mut host, attacker, 1.4);
-        let made = blow(f.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
-        let loaded = &f.world.get(attacker).unwrap().creature.loaded;
+        let made = blow(f.game.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
+        let loaded = &f.game.world.get(attacker).unwrap().creature.loaded;
         assert_eq!(loaded.queue, [3, made], "pushed on the back, once");
         assert_eq!(loaded.look_parts, crate::game::end_shared::LOADED_LOOK_PARTS);
         assert!(loaded.look_loaded);
@@ -1624,13 +1640,13 @@ mod tests {
         shot.shot = None;
         at_shot(&mut world, attacker, order, shot);
         let mut host = Recorded { now: 1.1, ..host() };
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(
             step(&mut f, &mut host, attacker, 1.2),
             Answer::GoingOn,
             "the shot goes on"
         );
-        let o = f.world.get(attacker).unwrap();
+        let o = f.game.world.get(attacker).unwrap();
         assert_eq!(o.creature.attack.hands, records(target));
         assert!(o.creature.loaded.queue.is_empty());
         assert!(!o.creature.loaded.look_loaded);
@@ -1645,9 +1661,9 @@ mod tests {
         at_shot(&mut world, attacker, order, shooting(target, 1));
         world.clear_all_commands(attacker);
         let mut host = Recorded { now: 1.1, ..host() };
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         step(&mut f, &mut host, attacker, 1.2);
-        let loaded = &f.world.get(attacker).unwrap().creature.loaded;
+        let loaded = &f.game.world.get(attacker).unwrap().creature.loaded;
         assert!(loaded.queue.is_empty() && !loaded.look_loaded);
     }
 
@@ -1667,9 +1683,9 @@ mod tests {
             orientation: Some(Vec3::X),
             ..host()
         };
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Done);
         assert!(host.played.is_empty() && host.launched.is_empty());
-        assert!(f.world.finished(attacker));
+        assert!(f.game.world.finished(attacker));
     }
 }

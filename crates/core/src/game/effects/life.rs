@@ -183,7 +183,7 @@ impl Functions<'_> {
     /// only a creature, a placeable, an item or an area of effect takes one; for any other object the effect is dropped.
     /// The engine's own adds to those classes come this way too.
     pub(crate) fn apply_effect_on_object(&mut self, target: u32, e: EffectData) {
-        let takes_effects = self.world.get(target).is_some_and(|o| {
+        let takes_effects = self.game.world.get(target).is_some_and(|o| {
             matches!(
                 o.kind,
                 ObjectType::Creature | ObjectType::Placeable | ObjectType::Item | ObjectType::AreaOfEffect
@@ -198,17 +198,19 @@ impl Functions<'_> {
     /// already or a second death, then listed whatever became of it (`EffectsManager::AddEffect` 0x007A1920; the list's
     /// add `EffectList::AddEffect` 0x00A64900, then the holder's slot 0x34).
     pub(crate) fn hold_effect(&mut self, holder: u32, mut e: EffectData) {
-        let Some(o) = self.world.get(holder) else { return };
+        let Some(o) = self.game.world.get(holder) else { return };
         // Whatever the apply answers, the effect is listed: a refused one invalid, as the apply leaves it.
         if e.invalid || is_second_death(o, &e) {
             e.invalid = true;
         } else {
             self.apply_effect(holder, &mut e, Notify::Told, Applying::HandedOver);
         }
-        let Some(o) = self.world.get_mut(holder) else { return };
+        let Some(o) = self.game.world.get_mut(holder) else {
+            return;
+        };
         e.top_skipped = e.invalid; // an effect listed invalid does not become the list's top (0x00A6492B)
         o.effects.list.push(e);
-        crate::game::creature_update::mark_effects_dirty(self.world, holder);
+        crate::game::creature_update::mark_effects_dirty(self.game.world, holder);
     }
 
     /// Applies an effect to its holder: step 2 of the module's head (`EffectsManager::ApplyEffect` 0x007A0E30). The
@@ -243,11 +245,12 @@ impl Functions<'_> {
     /// step and whether or not the holder is active).
     fn follow_with_camera(&mut self, holder: u32, e: &mut EffectData) {
         let follows = self
-            .data
+            .game
+            .tables
             .and_then(|d| d.m2da_int(TABLE_EFFECTS, "CameraFollow", e.kind, ""))
             .is_some_and(|f| f != 0);
         if follows {
-            self.world.interface.camera_followed.push(holder);
+            self.game.world.interface.camera_followed.push(holder);
             put(&mut e.engine.flags, CAMERA_FOLLOWS_MARK, 0, 1);
         }
     }
@@ -256,7 +259,8 @@ impl Functions<'_> {
     /// 0x00699FA0 for every object class, the active byte set and no deactivation pending; always true for an area,
     /// `Stub::ReturnTrue` 0x004137C0).
     fn holder_is_active(&self, holder: u32) -> bool {
-        self.world
+        self.game
+            .world
             .get(holder)
             .is_some_and(|o| o.kind == ObjectType::Area || o.is_active())
     }
@@ -273,18 +277,18 @@ impl Functions<'_> {
     ) -> Applied {
         match engine_type {
             EngineType::Nothing => Applied::Stands,
-            EngineType::Marker => match shimmer::apply_marker(self.world, holder, e) {
+            EngineType::Marker => match shimmer::apply_marker(self.game.world, holder, e) {
                 MarkerApplied::Stands => Applied::Stands,
                 MarkerApplied::Refused => Applied::Refused,
             },
             EngineType::Visual => self.apply_visual(holder, e, applying),
             EngineType::AreaOfEffect if self.apply_area_of_effect(holder, e, notify).refuses() => Applied::Refused,
             EngineType::AreaOfEffect => Applied::Stands,
-            EngineType::CameraShake => apply_camera_shake(self.world, holder, e),
+            EngineType::CameraShake => apply_camera_shake(self.game.world, holder, e),
             EngineType::Death => self.apply_death(holder, e, notify, applying),
             EngineType::Paralysis => self.apply_paralysis(holder, e),
             EngineType::Total => {
-                totals::recompute(self.world, holder, e, Change::Applied);
+                totals::recompute(self.game.world, holder, e, Change::Applied);
                 Applied::Stands
             }
         }
@@ -294,12 +298,12 @@ impl Functions<'_> {
     /// effect whose visual is refused for the holder's level of detail is refused with it, when it is handed over;
     /// applied again with the holder's other effects it stands whatever the answer.
     fn apply_visual(&mut self, holder: u32, e: &mut EffectData, applying: Applying) -> Applied {
-        match visuals::make(self.world, holder, e) {
+        match visuals::make(self.game.world, holder, e) {
             VisualApplied::Refused if applying == Applying::HandedOver => Applied::Refused,
             // An effect handed over with its visual made already (a copy of one that is on a holder) is shown on this
             // holder too; the exe leaves it with the first holder's visual.
             VisualApplied::Kept if applying == Applying::HandedOver => {
-                visuals::show_kept(self.world, holder, e);
+                visuals::show_kept(self.game.world, holder, e);
                 Applied::Stands
             }
             _ => Applied::Stands,
@@ -316,7 +320,7 @@ impl Functions<'_> {
         e.priority = DEATH_PRIORITY;
         let row = e.script.ints.first().copied().unwrap_or(0);
         let unsync = e.script.ints.get(1).copied().unwrap_or(0) == 0;
-        e.animation = get_death_animation(self.data, row, unsync, false);
+        e.animation = get_death_animation(self.game.tables, row, unsync, false);
         if unsync {
             put(&mut e.engine.ints, super::death::ENGINE_INT_UNSYNC, 0, 1);
         }
@@ -325,7 +329,7 @@ impl Functions<'_> {
             return Applied::Refused; // the test at 0x007A137B
         }
         if applying == Applying::Again {
-            super::death::stop_innate_visuals(self.world, holder);
+            super::death::stop_innate_visuals(self.game.world, holder);
         } else {
             self.apply_death_natively(holder, e.creator);
         }
@@ -339,7 +343,7 @@ impl Functions<'_> {
     fn apply_paralysis(&mut self, holder: u32, e: &mut EffectData) -> Applied {
         e.flags = PARALYZE_FLAGS;
         e.priority = PARALYZE_PRIORITY;
-        visuals::make_named(self.world, holder, e);
+        visuals::make_named(self.game.world, holder, e);
         self.execute_effect(holder, e);
         Applied::Stands
     }
@@ -355,7 +359,7 @@ impl Functions<'_> {
             // The upkeep cost counts an effect its script has just refused too: the exe tests the invalid mark no more
             // after the event (0x007A1114).
             if e.kind == TYPE_UPKEEP {
-                totals::recompute(self.world, holder, e, Change::Applied);
+                totals::recompute(self.game.world, holder, e, Change::Applied);
             }
         }
         // The clip's length is taken for an effect refused above as well (0x007A11DC comes before the test at
@@ -364,8 +368,8 @@ impl Functions<'_> {
         if e.invalid || !animated {
             return Applied::Refused;
         }
-        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
-            super::death::on_death(self.world, holder); // the holder's slot 0x78, 0x007A1226
+        if e.kind == TYPE_SIMULATE_DEATH && self.game.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
+            super::death::on_death(self.game.world, holder); // the holder's slot 0x78, 0x007A1226
         }
         self.execute_effect(holder, e); // the holder's slot 0x1C, 0x007A129E
         sync_pair::start(self, holder, e, notify);
@@ -380,7 +384,7 @@ impl Functions<'_> {
         if notify == Notify::Told && !self.raise_effect_event(EVENT_APPLY, holder, e) {
             e.invalid = true;
         }
-        visuals::make_named(self.world, holder, e);
+        visuals::make_named(self.game.world, holder, e);
     }
 
     /// Ends a holder's valid effect of an id, as a script's RemoveEffect does. One not there, or already ended, is left
@@ -424,10 +428,10 @@ impl Functions<'_> {
     /// Not ported: the undo (a removal answering other than 1 puts the invalid mark back, 0x007A0AD8); every removal
     /// the exe installs, and the scripted path, answers 1.
     pub(super) fn end_effect(&mut self, holder: u32, id: i32, notify: Notify) -> Walked {
-        if self.world.effect_events.removing.contains(&(holder, id)) {
+        if self.game.world.effect_events.removing.contains(&(holder, id)) {
             return Walked::Keep;
         }
-        let Some(o) = self.world.get_mut(holder) else {
+        let Some(o) = self.game.world.get_mut(holder) else {
             return Walked::Keep;
         };
         let Some(at) = o.effects.list.iter().position(|e| e.id == id && !e.invalid) else {
@@ -435,8 +439,8 @@ impl Functions<'_> {
         };
         o.effects.list[at].invalid = true;
         self.remove(holder, id, at, notify);
-        crate::game::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34, 0x007A0ABE
-        if self.world.effect_events.keeping.contains(&holder) {
+        crate::game::creature_update::mark_effects_dirty(self.game.world, holder); // the holder's slot 0x34, 0x007A0ABE
+        if self.game.world.effect_events.keeping.contains(&holder) {
             Walked::Drop
         } else {
             Walked::Keep
@@ -447,11 +451,11 @@ impl Functions<'_> {
     /// (`EffectsManager::RemoveEffect` 0x007A08E0). The effect itself is left as it is, on the list: an end has marked
     /// it invalid before, and a holder being suspended keeps it valid, to apply it again.
     pub(super) fn remove(&mut self, holder: u32, id: i32, at: usize, notify: Notify) {
-        let Some(e) = listed(self.world, holder, id, at).cloned() else {
+        let Some(e) = listed(self.game.world, holder, id, at).cloned() else {
             return;
         };
         if e.engine.flags.get(CAMERA_FOLLOWS_MARK) == Some(&1) {
-            self.world.interface.camera_followed.retain(|&c| c != holder); // 0x007A0928
+            self.game.world.interface.camera_followed.retain(|&c| c != holder); // 0x007A0928
         }
         match EngineType::of(e.kind) {
             Some(engine_type) => self.remove_engine_type(engine_type, holder, id, at, &e, notify),
@@ -473,15 +477,15 @@ impl Functions<'_> {
             EngineType::Nothing | EngineType::CameraShake => {}
             // `RemoveVisualEffect` 0x007A0150, for a paralysis through `RemoveParalyze` 0x007A05F0.
             EngineType::Marker | EngineType::Visual | EngineType::Paralysis => {
-                visuals::stop(self.world, holder, id);
+                visuals::stop(self.game.world, holder, id);
             }
             // `RemoveAreaOfEffect` 0x007A0520: the visual stopped, the object the apply made asked to end, and the
             // effect's link to it cleared (0x007A0588).
             EngineType::AreaOfEffect => {
-                visuals::stop(self.world, holder, id);
+                visuals::stop(self.game.world, holder, id);
                 let mut unlinked = e.clone();
                 self.remove_area_of_effect(&mut unlinked);
-                if let Some(listed) = listed_mut(self.world, holder, id, at) {
+                if let Some(listed) = listed_mut(self.game.world, holder, id, at) {
                     listed.script.objects = unlinked.script.objects;
                 }
             }
@@ -490,7 +494,7 @@ impl Functions<'_> {
                 self.raise_remove_effect(holder, e, notify);
                 self.restart_innate_visuals(holder, notify);
             }
-            EngineType::Total => totals::recompute(self.world, holder, e, Change::Removed),
+            EngineType::Total => totals::recompute(self.game.world, holder, e, Change::Removed),
         }
     }
 
@@ -501,15 +505,15 @@ impl Functions<'_> {
     /// slot 0x7C, 0x007A09B0); an upkeep effect's cost taken out of the holder's total.
     fn remove_scripted_type(&mut self, holder: u32, id: i32, at: usize, mut e: EffectData, notify: Notify) {
         self.raise_remove_effect(holder, &e, notify);
-        sync_pair::release(self.world, self.data, holder, &mut e);
-        if let Some(listed) = listed_mut(self.world, holder, id, at) {
+        sync_pair::release(self.game.world, self.game.tables, holder, &mut e);
+        if let Some(listed) = listed_mut(self.game.world, holder, id, at) {
             listed.engine.flags.clone_from(&e.engine.flags);
         }
-        if e.kind == TYPE_SIMULATE_DEATH && self.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
-            super::death::on_revive(self.world, holder);
+        if e.kind == TYPE_SIMULATE_DEATH && self.game.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
+            super::death::on_revive(self.game.world, holder);
         }
         if e.kind == TYPE_UPKEEP {
-            totals::recompute(self.world, holder, &e, Change::Removed);
+            totals::recompute(self.game.world, holder, &e, Change::Removed);
         }
     }
 
@@ -518,23 +522,25 @@ impl Functions<'_> {
     /// off, 0x007A0874, then `RemoveVisualEffect` at 0x007A08C0 either way).
     pub(super) fn raise_remove_effect(&mut self, holder: u32, e: &EffectData, notify: Notify) {
         if notify == Notify::Told {
-            self.world.effect_events.removing.push((holder, e.id));
+            self.game.world.effect_events.removing.push((holder, e.id));
             self.raise_effect_event(EVENT_REMOVE, holder, e);
-            self.world.effect_events.removing.retain(|&r| r != (holder, e.id));
+            self.game.world.effect_events.removing.retain(|&r| r != (holder, e.id));
         }
-        visuals::stop(self.world, holder, e.id);
+        visuals::stop(self.game.world, holder, e.id);
     }
 
     /// Takes an ended effect off its holder's list (`EffectList::RemoveEffect` 0x00A64840, then the holder's slot
     /// 0x34): what the holder's update does for every invalid effect, and a removal does at once on a holder that is
     /// being emptied.
     pub(crate) fn drop_ended_effect(&mut self, holder: u32, id: i32) {
-        let Some(o) = self.world.get_mut(holder) else { return };
+        let Some(o) = self.game.world.get_mut(holder) else {
+            return;
+        };
         let Some(at) = o.effects.list.iter().position(|x| x.id == id && x.invalid) else {
             return;
         };
         super::animation::remove_effect(o, at);
-        crate::game::creature_update::mark_effects_dirty(self.world, holder);
+        crate::game::creature_update::mark_effects_dirty(self.game.world, holder);
     }
 
     /// Runs an APPLY_EFFECT or REMOVE_EFFECT event at once on the holder's own script, the effect as the event's
@@ -544,8 +550,8 @@ impl Functions<'_> {
     /// is logged, not passed on: the script that applied or removed the effect goes on. Past [`DEPTH`] events inside
     /// one another the event is not run and the effect does not hold.
     pub(super) fn raise_effect_event(&mut self, kind: i32, object: u32, effect: &EffectData) -> bool {
-        if self.world.effect_events.depth >= DEPTH {
-            self.log.push(format!(
+        if self.game.world.effect_events.depth >= DEPTH {
+            self.game.print(format!(
                 "effect {} ({}) on {object}: event {kind} raised {DEPTH} deep, not run",
                 effect.id, effect.kind
             ));
@@ -555,13 +561,13 @@ impl Functions<'_> {
         event.creator = OBJECT_INVALID;
         event.target = OBJECT_INVALID;
         event.effects = vec![effect.clone()];
-        let previous = self.world.effect_events.valid.replace(true);
-        self.world.effect_events.depth += 1;
+        let previous = self.game.world.effect_events.valid.replace(true);
+        self.game.world.effect_events.depth += 1;
         let result = self.run_on_object(object, event);
-        self.world.effect_events.depth -= 1;
-        let valid = std::mem::replace(&mut self.world.effect_events.valid, previous).unwrap_or(true);
+        self.game.world.effect_events.depth -= 1;
+        let valid = std::mem::replace(&mut self.game.world.effect_events.valid, previous).unwrap_or(true);
         if let Err(error) = result {
-            self.log.push(format!(
+            self.game.print(format!(
                 "effect {} ({}) on {object}: event {kind}: {error}",
                 effect.id, effect.kind
             ));
@@ -574,7 +580,8 @@ impl Functions<'_> {
     /// the effect of the caller's own current event where that is an APPLY_EFFECT or a REMOVE_EFFECT (0x00660545);
     /// none for a caller that keeps no current event (the party, a world map, a pin).
     pub(crate) fn current_effect(&self, caller: u32) -> Option<&EffectData> {
-        self.world
+        self.game
+            .world
             .get(caller)
             .filter(|o| o.kind.has_script_state())
             .and_then(|o| o.current_event.as_ref())

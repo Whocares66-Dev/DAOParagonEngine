@@ -95,7 +95,7 @@ pub(crate) mod tests {
         let (hero, module) = (w.hero(), w.module());
         w.put_in_area(hero, module);
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let mut f = crate::scripting::commands::Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
         f.set_property(c, crate::game::combat::HEALTH, CURRENT, 10.0);
         f.set_property(c, crate::game::combat::MANA_STAMINA, BASE, 30.0);

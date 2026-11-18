@@ -19,10 +19,10 @@ impl Functions<'_> {
         // data's map still holds after its creature was destroyed changes nothing.
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B915
         let auto = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x0066B93C
-        let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B94F
-        if creature && self.world.interface.quickbars.contains_key(&o) {
+        let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B94F
+        if creature && self.game.world.interface.quickbars.contains_key(&o) {
             // ForScript_SetAutoLevelUp, CALL 0x00719B10 at 0x0066B96E; its party-data test at 0x00719B17
-            self.world.interface.auto_level_up.insert(o, auto);
+            self.game.world.interface.auto_level_up.insert(o, auto);
         }
         Ok(())
     }
@@ -34,7 +34,7 @@ impl Functions<'_> {
         // As `CCParty::CCParty` (0x0063B76E-0x0063B801) stores it at +0xC4: 0 unless both tables are found and the
         // Max cell read (0x0063B78D-0x0063B7AD); then the rows from index 0, each passed while its XP cell is read
         // (0x0063B7DD) and at most the cap truncated (`_ftol2_sse`, `JG` at 0x0063B7F2), the last passed kept.
-        let level = self.data.map(|d| {
+        let level = self.game.tables.map(|d| {
             let (Some(cap), Some(rows)) = (d.m2da_float(98, "Max", 19, ""), d.m2da_rows(164, "")) else {
                 return 0;
             };
@@ -48,7 +48,7 @@ impl Functions<'_> {
             }
             level
         });
-        m.push(Value::Int(level.unwrap_or(self.world.interface.max_level)));
+        m.push(Value::Int(level.unwrap_or(self.game.world.interface.max_level)));
         Ok(())
     }
 
@@ -72,10 +72,10 @@ impl Functions<'_> {
             3 => &[AbilityType::Skill],
             _ => &[],
         };
-        if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             for &vector in vectors {
                 // The list's first ability removed until the list is empty (the call at 0x0071F1D0).
-                while let Some(&ability) = self.world.get(o).and_then(|c| c.abilities.of_type(vector).first()) {
+                while let Some(&ability) = self.game.world.get(o).and_then(|c| c.abilities.of_type(vector).first()) {
                     self.remove_ability(
                         o,
                         ability,
@@ -104,12 +104,13 @@ impl Functions<'_> {
         // it (`DebugOptions::LoadFromDragonAgeIni` 0x006F9F60, whose code is not at hand; Paragon keeps DebugOptions at
         // their registered values), and the first test, EclipseGame +0x250 (0x0066B173), the `capturemovie` start's,
         // which Paragon has not.
-        if mode == 0 && self.data.is_some_and(|d| d.run_cutscene_launch()) {
+        if mode == 0 && self.game.tables.is_some_and(|d| d.run_cutscene_launch()) {
             return Ok(());
         }
         // No creature of that id: nothing is done (`0066b1bd` after GetCreatureById 0x005D58C0, which answers a creature
         // alone), so no screen is asked for and no import flag stored.
         if self
+            .game
             .world
             .get(creature)
             .is_none_or(|c| c.kind != crate::world::state::object::ObjectType::Creature)
@@ -124,13 +125,14 @@ impl Functions<'_> {
         // ('GAME' 'LAUT', 0x0047D4D0) and records the story so far (0x00646740), neither of which Paragon keeps.
         let auto = mode == 1
             && self
+                .game
                 .world
                 .interface
                 .auto_level_up
                 .get(&creature)
                 .is_some_and(|a| *a != 0);
         if auto {
-            let module = self.world.module();
+            let module = self.game.world.module();
             let event =
                 crate::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(module, creature);
             self.run_event_script(module, event); // Messages::Send, CALL 0x004D20C0 at 0x0066B22C
@@ -138,15 +140,15 @@ impl Functions<'_> {
         }
         // The import button is the creation screen's alone (0x0066B0E0: stored only for mode 0).
         if mode == 0 {
-            self.world.interface.chargen_import_enabled = import_enabled;
+            self.game.world.interface.chargen_import_enabled = import_enabled;
         }
-        self.world.interface.start_chargen = Some((creature, mode));
-        self.log.push(format!("gui: character creation, mode {mode}"));
+        self.game.world.interface.start_chargen = Some((creature, mode));
+        self.game.print(format!("gui: character creation, mode {mode}"));
         // The mode's level-up byte (+0x84) is whether this is a level-up (`SETZ CL` at 0x0066B374, stored at 0x0066B377), for any
         // mode, then character creation's mode asked for, unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D): it
         // goes on the controller's stack and is taken where the mode allows (`World::takes_request_now`).
-        self.world.interface.chargen.level_up = mode == 1;
-        self.world.set_game_mode(GameMode::CharGen, false);
+        self.game.world.interface.chargen.level_up = mode == 1;
+        self.game.world.set_game_mode(GameMode::CharGen, false);
         Ok(())
     }
 
@@ -157,7 +159,7 @@ impl Functions<'_> {
         // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
         // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
         (if args >= 2 { m.pop_int()? } else { 0 });
-        crate::world::properties::update_can_level_up(self.world, o);
+        crate::world::properties::update_can_level_up(self.game.world, o);
         Ok(())
     }
 
@@ -169,8 +171,8 @@ impl Functions<'_> {
     // (-639, 0x0066B8ED..0x0066B8F6), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
     pub(crate) fn get_can_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B8AB
-        let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B8CA
-        let ui = &self.world.interface;
+        let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B8CA
+        let ui = &self.game.world.interface;
         m.push(Value::Int((creature && ui.can_level_up.contains(&o)).into())); // StackPushInteger, CALL 0x00A2D650 at 0x0066B8E8
         Ok(())
     }
@@ -184,8 +186,8 @@ impl Functions<'_> {
     // (-639, 0x0066B9DF..0x0066B9E8), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
     pub(crate) fn get_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B993
-        let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B9B2
-        let ui = &self.world.interface;
+        let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B9B2
+        let ui = &self.game.world.interface;
         let auto = if creature && ui.quickbars.contains_key(&o) {
             ui.auto_level_up.get(&o).copied().unwrap_or(0) // CALL 0x0071A1F0 at 0x0066B9CC
         } else {
@@ -205,10 +207,7 @@ mod tests {
     /// GetCanLevelUp run by the hero over `cell`, after a 5 pushed below it: whether it succeeded, and the stack it left.
     fn get_can_level_up_run(w: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::GET_CAN_LEVEL_UP;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let ops = vec![
             Op::Const(I(5)),
             Op::Const(cell),
@@ -221,7 +220,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         (ran.is_ok(), machine.stack().to_vec())
     }
 
@@ -325,10 +324,7 @@ mod tests {
     /// whether it succeeded, and the stack it left.
     fn set_can_level_up_run(w: &mut crate::world::World, cells: &[Value], args: u8) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::SET_CAN_LEVEL_UP;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops = vec![Op::Const(I(5))];
         ops.extend(cells.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
@@ -339,7 +335,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         (ran.is_ok(), machine.stack().to_vec())
     }
 
@@ -440,10 +436,7 @@ mod tests {
     /// SetAutoLevelUp run by the hero over `cells` (after a 5 pushed below them): whether it succeeded, and the stack it left.
     fn set_auto_level_up_run(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::SET_AUTO_LEVEL_UP;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops = vec![Op::Const(I(5))];
         ops.extend(cells.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
@@ -454,7 +447,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         (ran.is_ok(), machine.stack().to_vec())
     }
 
@@ -556,10 +549,7 @@ mod tests {
     /// GetAutoLevelUp run by the hero over `cell`, after a 5 pushed below it: whether it succeeded, and the stack it left.
     fn get_auto_level_up_run(w: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::GET_AUTO_LEVEL_UP;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let ops = vec![
             Op::Const(I(5)),
             Op::Const(cell),
@@ -572,7 +562,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         (ran.is_ok(), machine.stack().to_vec())
     }
 

@@ -1136,16 +1136,16 @@ impl crate::scripting::commands::Functions<'_> {
     /// The snaps the ended manual placements asked for (`SnapToGround(0)` in `EndManualPlacement` 0x006BA870): each creature put on
     /// the ground under it where that is elsewhere.
     pub fn snap_ended_placements(&mut self) {
-        for creature in std::mem::take(&mut self.world.placement_snaps) {
-            let Some(at) = self.world.get(creature).map(|o| o.position) else {
+        for creature in std::mem::take(&mut self.game.world.placement_snaps) {
+            let Some(at) = self.game.world.get(creature).map(|o| o.position) else {
                 continue;
             };
             let snapped = self.snap_placement(creature, at);
             if snapped != at {
-                if let Some(o) = self.world.get_mut(creature) {
+                if let Some(o) = self.game.world.get_mut(creature) {
                     o.position = snapped;
                 }
-                self.world.place(creature);
+                self.game.world.place(creature);
             }
         }
     }
@@ -1213,8 +1213,8 @@ pub fn plain_placed(
     if !world.creature_dead(creature) {
         return false;
     }
-    let mut f = crate::scripting::commands::Functions::new(world);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = data;
     !f.has_controller(creature)
 }
 
@@ -1246,19 +1246,20 @@ pub fn obstacles(
     positions: &HashMap<u32, Vec3>,
     toward: Vec2,
 ) -> Vec<(Vec3, crate::world::placement::Controller)> {
-    let Some(area) = f.world.get(object).map(|o| o.area) else {
+    let Some(area) = f.game.world.get(object).map(|o| o.area) else {
         return Vec::new();
     };
     // The area's scene's creatures as the frame's rebuild found them (perception.rs's `SceneCreatures`), not a walk over the
     // world: `Controller::move` meets the controllers of the mover's own scene.
-    f.world
+    f.game
+        .world
         .scene_creatures
         .of(area)
         .iter()
         .copied()
         .filter(|&id| id != object)
         .filter_map(|id| {
-            let o = f.world.get(id)?;
+            let o = f.game.world.get(id)?;
             // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state now: an
             // EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
             if o.kind != ObjectType::Creature || o.area != area || !controller_included(o) {
@@ -3342,7 +3343,6 @@ mod controller_tests {
     };
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::test_support::{creature, world};
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
@@ -3354,7 +3354,7 @@ mod controller_tests {
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let met = |w: &mut crate::world::World| {
-            let f = Functions::new(w);
+            let f = crate::scripting::delivery::functions(w);
             obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
                 .iter()
                 .map(|(at, _)| *at)
@@ -3392,7 +3392,7 @@ mod controller_tests {
             crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
                 crate::world::rooms::RoomMask::ALL
             });
-            let f = Functions::new(w);
+            let f = crate::scripting::delivery::functions(w);
             obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0)).len()
         };
         crate::test_support::set_health(&mut w, other, 10.0);
@@ -3540,8 +3540,8 @@ mod controller_tests {
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let meets_other = |w: &mut crate::world::World| {
-            let f = Functions::new(w);
-            let at = f.world.get(other).unwrap().position;
+            let f = crate::scripting::delivery::functions(w);
+            let at = f.game.world.get(other).unwrap().position;
             obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
                 .iter()
                 .any(|(feet, _)| *feet == at)

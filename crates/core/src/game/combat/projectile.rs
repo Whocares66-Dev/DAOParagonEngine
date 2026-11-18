@@ -88,7 +88,7 @@ pub const ARROW_SWEEP_BEYOND_SPACE: f32 = 1.2;
 /// the caster is gone or not a creature (`JZ` 0x007E6A3F: not inside, so the sweep runs from the first step). A `Simulation` row
 /// never skips ([`Flying::update`]).
 pub fn arrow_sweep_skip(f: &Functions<'_>, caster: u32) -> f32 {
-    match f.world.get(caster) {
+    match f.game.world.get(caster) {
         Some(o) if o.kind == crate::world::state::object::ObjectType::Creature => {
             per_space(f, caster) + ARROW_SWEEP_BEYOND_SPACE
         }

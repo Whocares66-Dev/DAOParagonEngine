@@ -113,13 +113,13 @@ impl Functions<'_> {
         source: Vec3,
         set: impl FnOnce(&mut Projectile),
     ) -> u32 {
-        let flight = self.data.and_then(|d| Flight::read(d, kind));
+        let flight = self.game.tables.and_then(|d| Flight::read(d, kind));
         // `CProjectile::LoadModel` (0x007E7390, CALL from AddProjectile at 0x00679F7E): a row whose model does not load marks
         // the projectile for removal (the branch at 0x007E746D, MarkForRemoval at 0x007E7471).
-        let removed = self.data.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
-        let last = self.world.now;
-        let is_area = |id: u32| self.world.get(id).is_some_and(|a| a.kind == ObjectType::Area);
-        let controlled = crate::game::party::player::controlled_area(self.world);
+        let removed = self.game.tables.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
+        let last = self.game.world.now;
+        let is_area = |id: u32| self.game.world.get(id).is_some_and(|a| a.kind == ObjectType::Area);
+        let controlled = crate::game::party::player::controlled_area(self.game.world);
         let area = if is_area(area) {
             area
         } else if is_area(controlled) {
@@ -127,8 +127,8 @@ impl Functions<'_> {
         } else {
             OBJECT_INVALID
         };
-        let id = self.world.add(ObjectType::Projectile, "", "", area, source);
-        if let Some(o) = self.world.get_mut(id) {
+        let id = self.game.world.add(ObjectType::Projectile, "", "", area, source);
+        if let Some(o) = self.game.world.get_mut(id) {
             let mut projectile = Projectile {
                 kind,
                 flight,
@@ -160,15 +160,15 @@ impl Functions<'_> {
     /// Left, not confirmed in play: the call at 0x006B7161 that turns a target the load finds in some state into none and a
     /// point where it stands (the slot +0x6C of the object's +0x70).
     pub fn load_attack_projectile(&mut self, shooter: u32, target: u32, row: i32) -> Option<u32> {
-        let o = self.world.get(shooter)?;
+        let o = self.game.world.get(shooter)?;
         let (area, source) = (o.area, crate::game::swing::launch_place(o));
         let offset = self.weapon_projectile_offset(shooter);
         let crust = self.weapon_projectile_crust(shooter);
         let base_item = self.ammunition_base_item(shooter);
-        let record = self.world.get_mut(shooter).map_or(Hand::RESET, |o| {
+        let record = self.game.world.get_mut(shooter).map_or(Hand::RESET, |o| {
             std::mem::replace(&mut o.creature.attack.hands[0], Hand::RESET)
         });
-        let world = &mut *self.world;
+        let world = &mut *self.game.world;
         let hook = crate::game::combat::projectile_manager::start_hook(true, world.get(target).is_some(), None, || {
             crate::game::combat::projectile_manager::pick_target_hook(record.result, || world.random.crt_rand())
         });
@@ -182,7 +182,7 @@ impl Functions<'_> {
             p.record = record;
             p.hook = hook.unwrap_or(0);
         });
-        if let Some(o) = self.world.get_mut(shooter) {
+        if let Some(o) = self.game.world.get_mut(shooter) {
             o.creature.loaded.on_anim_event_projectile_load(id);
         }
         Some(id)
@@ -197,17 +197,23 @@ impl Functions<'_> {
     /// [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack record of a miss (3) its
     /// aim is turned to a point past the target and its target cleared (`ScatterMissAim` 0x007E76D0, called at 0x007E822A).
     pub fn launch_projectile(&mut self, id: u32) {
-        let Some(p) = self.world.get(id).and_then(|o| o.projectile.clone()) else {
+        let Some(p) = self.game.world.get(id).and_then(|o| o.projectile.clone()) else {
             return;
         };
         if p.phase != Phase::Held {
             return;
         }
-        if p.from_ammunition && self.world.get(p.owner).is_some_and(|o| o.kind == ObjectType::Creature) {
+        if p.from_ammunition
+            && self
+                .game
+                .world
+                .get(p.owner)
+                .is_some_and(|o| o.kind == ObjectType::Creature)
+        {
             crate::game::items::shot_fired(self, p.owner);
         }
-        let Some(owner) = self.world.get(p.owner) else {
-            if let Some(p) = self.world.get_mut(id).and_then(|o| o.projectile.as_mut()) {
+        let Some(owner) = self.game.world.get(p.owner) else {
+            if let Some(p) = self.game.world.get_mut(id).and_then(|o| o.projectile.as_mut()) {
                 p.phase = Phase::Flying;
             }
             return;
@@ -218,17 +224,17 @@ impl Functions<'_> {
         };
         let (mut point, mut target, mut hook) = (p.point, p.target, p.hook);
         if p.record.result == RESULT_MISS && p.ability.is_none() {
-            let aim = crate::game::cast::get_destination(self.world, target, &mut hook, point);
+            let aim = crate::game::cast::get_destination(self.game.world, target, &mut hook, point);
             point = crate::game::combat::projectile::scatter_miss_aim(
-                &mut self.world.random,
+                &mut self.game.world.random,
                 &mut flying,
                 p.flight.as_ref(),
                 aim,
             );
             target = OBJECT_INVALID;
         }
-        let now = self.world.now;
-        if let Some(o) = self.world.get_mut(id) {
+        let now = self.game.world.now;
+        if let Some(o) = self.game.world.get_mut(id) {
             o.position = flying.at;
             if let Some(p) = o.projectile.as_mut() {
                 p.phase = Phase::Flying;
@@ -247,7 +253,7 @@ impl Functions<'_> {
     /// leaves ([`crate::game::carry_out::step::CommandHost::launched`]). The exe makes it at the load and holds it until the
     /// launch, as an arrow; the use's steps start it at the launch (`crate::game::cast::use_ability`).
     pub fn launch_ability_projectile(&mut self, launched: &crate::game::cast::use_ability::Launched) -> u32 {
-        let area = self.world.get(launched.caster).map_or(OBJECT_INVALID, |o| o.area);
+        let area = self.game.world.get(launched.caster).map_or(OBJECT_INVALID, |o| o.area);
         self.add_projectile(launched.row, area, launched.start, |p| {
             p.owner = launched.caster;
             p.caster_hook = launched.crust;
@@ -516,7 +522,10 @@ pub(crate) fn fly_projectiles(
         objects,
         ended: Vec::new(),
     };
-    crate::game::combat::projectile_manager::update_projectiles(&mut Functions::new(world), &mut level);
+    crate::game::combat::projectile_manager::update_projectiles(
+        &mut crate::scripting::delivery::functions(world),
+        &mut level,
+    );
     level.ended
 }
 
@@ -534,17 +543,17 @@ pub struct Arrived {
 /// one marked for removal goes; a held one waits for its launch; one flown past 1000 m begins its cessation, with no
 /// impact; a flying one is flown ([`fly`]).
 pub fn update_projectile(f: &mut Functions<'_>, host: &mut dyn ProjectileHost, id: u32) {
-    let Some(p) = f.world.get(id).and_then(|o| o.projectile.clone()) else {
+    let Some(p) = f.game.world.get(id).and_then(|o| o.projectile.clone()) else {
         return;
     };
     match p.phase {
         Phase::Removed => {
-            f.world.destroy(id);
+            f.game.world.destroy(id);
         }
         Phase::Held => {}
         Phase::Flying if p.flying.flown_too_far() => {
-            host.ended(f.world, id, &p, None);
-            f.world.destroy(id);
+            host.ended(f.game.world, id, &p, None);
+            f.game.world.destroy(id);
         }
         Phase::Flying => fly(f, host, id, p),
     }
@@ -561,16 +570,16 @@ pub fn update_projectile(f: &mut Functions<'_>, host: &mut dyn ProjectileHost, i
 /// 0x007E918A). A flight that ends, on a stop or at its destination, arrives ([`arrive`]); a launch that finds no arc ends
 /// with no impact (0x007E6850). A frame of no time moves nothing.
 fn fly(f: &mut Functions<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
-    let now = f.world.now;
-    let aim = crate::game::cast::get_destination(f.world, p.target, &mut p.hook, p.point);
-    let from = f.world.get(id).map_or(p.flying.at, |o| o.position);
+    let now = f.game.world.now;
+    let aim = crate::game::cast::get_destination(f.game.world, p.target, &mut p.hook, p.point);
+    let from = f.game.world.get(id).map_or(p.flying.at, |o| o.position);
     let dt = (now - p.last).max(0.0) as f32;
     // The distance flown before the static test runs, from the caster's space as it is now (`IsInsideCasterSpace`
     // 0x007E6A10): none for a projectile with no creature owner.
     let skip = crate::game::combat::projectile::arrow_sweep_skip(f, p.owner);
     let step_began = p.flying;
     let (stop, arrived) = {
-        let world = &mut *f.world;
+        let world = &mut *f.game.world;
         let mut roll = || world.random.crt_rand();
         let mut ray = |a: Vec3, b: Vec3, m: u32| host.ray(a, b, m);
         match &p.flight {
@@ -581,13 +590,13 @@ fn fly(f: &mut Functions<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Pro
         }
     };
     if arrived && stop.is_none() && p.flying.unreachable() {
-        host.ended(f.world, id, &p, None);
-        f.world.destroy(id);
+        host.ended(f.game.world, id, &p, None);
+        f.game.world.destroy(id);
         return;
     }
     let passed = match &p.flight {
         Some(flight) if flight.dynamic_collisions && stop.is_none() && step_began.launched() && dt > 0.0 => {
-            raycast_object_ids(host, f.world, from, p.flying.at, flight.width, &p)
+            raycast_object_ids(host, f.game.world, from, p.flying.at, flight.width, &p)
         }
         _ => Vec::new(),
     };
@@ -610,12 +619,12 @@ fn fly(f: &mut Functions<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Pro
         }
     }
     p.last = now;
-    if let Some(o) = f.world.get_mut(id) {
+    if let Some(o) = f.game.world.get_mut(id) {
         o.position = p.flying.at;
     }
     if stop.is_some() || arrived {
         arrive(f, host, id, p);
-    } else if let Some(o) = f.world.get_mut(id) {
+    } else if let Some(o) = f.game.world.get_mut(id) {
         o.projectile = Some(p);
     }
 }
@@ -627,11 +636,12 @@ fn fly(f: &mut Functions<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Pro
 pub fn arrive(f: &mut Functions<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Projectile) {
     raise_impact(f, id, &mut p, None);
     let on = f
-        .data
-        .and_then(|data| arrival_on(data, f.world, p.kind, p.target).map(|arrival| (p.target, arrival)));
+        .game
+        .tables
+        .and_then(|data| arrival_on(data, f.game.world, p.kind, p.target).map(|arrival| (p.target, arrival)));
     let at = p.flying.at;
-    host.ended(f.world, id, &p, Some(Arrived { on, at }));
-    f.world.destroy(id);
+    host.ended(f.game.world, id, &p, Some(Arrived { on, at }));
+    f.game.world.destroy(id);
 }
 
 /// `CProjectile::RaiseImpact` (0x007E89F0): to its event target, which is its owner where none was given (the store at
@@ -645,19 +655,25 @@ fn raise_impact(f: &mut Functions<'_>, id: u32, p: &mut Projectile, hits: Option
         p.event_target = p.owner;
     }
     let receiver = p.event_target;
-    if f.world.object(receiver).is_none() {
+    if f.game.world.object(receiver).is_none() {
         return;
     }
     if p.impact.as_ref().is_some_and(|e| e.kind != 0)
         && let Some(mut event) = p.impact.take()
     {
         event.creator = id;
-        queue_now(f.world, receiver, event);
+        queue_now(f.game.world, receiver, event);
         return;
     }
     if let Some(record) = p.ability {
         crate::game::combat::ability::queue_ability_cast_impact(
-            f.world, f.data, id, receiver, &record, &p.flying, hits,
+            f.game.world,
+            f.game.tables,
+            id,
+            receiver,
+            &record,
+            &p.flying,
+            hits,
         );
         return;
     }
@@ -674,6 +690,7 @@ fn raise_impact(f: &mut Functions<'_>, id: u32, p: &mut Projectile, hits: Option
 /// [`crate::game::items::item_props::landed_blow`]).
 fn raise_attack_impact(f: &mut Functions<'_>, id: u32, p: &Projectile, receiver: u32, hits: Option<&[u32]>) {
     let (area, at) = f
+        .game
         .world
         .get(id)
         .map_or((OBJECT_INVALID, p.flying.at), |o| (o.area, o.position));
@@ -700,7 +717,7 @@ fn raise_attack_impact(f: &mut Functions<'_>, id: u32, p: &Projectile, receiver:
             orientation: None,
         },
     ];
-    queue_now(f.world, receiver, e);
+    queue_now(f.game.world, receiver, e);
     if p.from_ammunition {
         let blow = Swing {
             hands: [p.record, Hand::RESET],

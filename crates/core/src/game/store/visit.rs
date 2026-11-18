@@ -35,16 +35,16 @@ pub fn open(world: &mut World, store: u32) -> bool {
 /// The store screen closed: the visit ended over the bound store, and the binding cleared. With no store bound the message
 /// reaches nothing (`Messages::Send` 0x004D20C6) and the binding is cleared all the same.
 pub fn close(f: &mut Functions<'_>) {
-    if let Some(store) = f.world.interface.store.take() {
+    if let Some(store) = f.game.world.interface.store.take() {
         end_visit(f, store);
     }
 }
 
 /// The visit's end over one store (the close handler's rule).
 fn end_visit(f: &mut Functions<'_>, store: u32) {
-    let party = f.world.party();
-    let sold = unmark(f.world, store, StoreMark::Sold);
-    let bought = unmark(f.world, party, StoreMark::Bought);
+    let party = f.game.world.party();
+    let sold = unmark(f.game.world, store, StoreMark::Sold);
+    let bought = unmark(f.game.world, party, StoreMark::Bought);
     f.with_flags(SILENT, |f| {
         for (items, to) in [(bought, party), (sold, store)] {
             for &item in &items {

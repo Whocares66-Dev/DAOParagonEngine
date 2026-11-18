@@ -136,7 +136,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
     // [`first_goals`]), from where the creature stands.
     let goals = (!points.walk.begun).then(|| {
         first_goals(
-            cx.f.world,
+            cx.f.game.world,
             &cx.ctx,
             object,
             here.xy(),
@@ -154,7 +154,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
         slot.blocked = c.blocked;
     }
     let mut mover = MultiMoveWalker {
-        world: &mut *cx.f.world,
+        world: &mut *cx.f.game.world,
         ctx: cx.ctx,
         object,
         here,

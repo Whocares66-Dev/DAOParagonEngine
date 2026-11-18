@@ -688,8 +688,8 @@ fn a_store_stocks_its_templates_entries_as_an_item_list_does() {
         }],
         ..Default::default()
     };
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&data);
     let area_fields = Default::default();
     crate::game::store::load::load(
         &mut f,

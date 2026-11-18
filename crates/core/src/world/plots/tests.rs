@@ -185,8 +185,8 @@ mod set_and_read {
                 CODEX,
                 1,
             );
-            let mut f = Functions::new(w);
-            f.data = Some(&data);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&data);
             f.load_plots_from_save(&saved, unread);
         }
 
@@ -738,8 +738,8 @@ mod set_and_read {
             if world.plots.plot("top1").is_none() {
                 quest_plots().enter(world);
             }
-            let mut f = Functions::new(world);
-            f.data = Some(&Quests);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.tables = Some(&Quests);
             f.set_plot_flag(plot, flag, true, 0, false);
         }
 
@@ -1011,8 +1011,8 @@ mod set_and_read {
             assert!(w.journal.in_progress.is_empty() && w.interface.quest_notices.is_empty());
             let mut w = World::default();
             quest_plots().enter(&mut w);
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&Shouting);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&Shouting);
             f.set_plot_flag("board_top", 5, true, 0, false);
             assert_eq!(w.journal.in_progress.len(), 1);
             assert_eq!(w.interface.quest_notices, [notice("board_top", false)]);
@@ -1202,8 +1202,8 @@ mod set_and_read {
             .plot(plot("lot100pt_bandits2_sub", 12, "lot100pt_bandits2"))
             .plot(plot("lot_plot_group", 14, ""))
             .enter(&mut world);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&data);
         for plot in [
             "lot100pt_chanter",
             "lot100pt_bandits2",
@@ -1213,6 +1213,7 @@ mod set_and_read {
             f.set_plot_flag(plot, 0, true, OBJECT_INVALID, false);
         }
         let listed: Vec<_> = f
+            .game
             .world
             .journal
             .in_progress
@@ -1289,16 +1290,17 @@ mod set_and_read {
                 ),
             ],
         );
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Plots);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Plots);
         f.set_plot_flag("gen00pt_generic_actions", 0, true, OBJECT_INVALID, false);
         f.set_plot_flag("lot100pt_bandits", 1, true, OBJECT_INVALID, false);
-        assert!(f.world.journal.in_progress.is_empty() && f.world.journal.completed.is_empty());
+        assert!(f.game.world.journal.in_progress.is_empty() && f.game.world.journal.completed.is_empty());
         f.set_plot_flag("lot100pt_bandits", 1, false, OBJECT_INVALID, false);
         f.set_plot_flag("lot100pt_bandits", 0, true, OBJECT_INVALID, false);
-        assert_eq!(f.world.journal.in_progress.len(), 1);
+        assert_eq!(f.game.world.journal.in_progress.len(), 1);
         f.set_plot_flag("lot100pt_bandits", 1, true, OBJECT_INVALID, false);
         let done: Vec<_> = f
+            .game
             .world
             .journal
             .completed
@@ -1306,7 +1308,7 @@ mod set_and_read {
             .map(|e| (e.resref.as_str(), e.text, e.completed))
             .collect();
         assert_eq!(done, [("lot100pt_bandits", Some(9), true)]);
-        assert!(f.world.journal.in_progress.is_empty());
+        assert!(f.game.world.journal.in_progress.is_empty());
     }
 
     /// A quest plot (entry type 1, no parent) `quest` whose stored flags' journal texts are: flag 0 id 9, "Find the
@@ -1342,11 +1344,11 @@ mod set_and_read {
     fn a_flag_whose_journal_string_does_not_resolve_files_no_entry() {
         let mut world = World::default();
         let data = has_text_plots(&mut world);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&data);
         f.set_plot_flag("quest", 2, true, OBJECT_INVALID, false);
         f.set_plot_flag("quest", 3, true, OBJECT_INVALID, false);
-        assert!(f.world.journal.in_progress.is_empty() && f.world.journal.completed.is_empty());
+        assert!(f.game.world.journal.in_progress.is_empty() && f.game.world.journal.completed.is_empty());
     }
 
     /// LocString::HasText (0x004D1ED0) is false for a resolved string of length 0 (the CMP at 0x004D1EE3): a flag whose
@@ -1355,13 +1357,14 @@ mod set_and_read {
     fn a_flag_whose_journal_text_is_empty_files_nothing() {
         let mut world = World::default();
         let data = has_text_plots(&mut world);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&data);
         f.set_plot_flag("quest", 1, true, OBJECT_INVALID, false);
-        assert!(f.world.journal.in_progress.is_empty());
+        assert!(f.game.world.journal.in_progress.is_empty());
         f.set_plot_flag("quest", 0, true, OBJECT_INVALID, false);
         f.set_plot_flag("quest", 1, true, OBJECT_INVALID, false);
         let listed: Vec<_> = f
+            .game
             .world
             .journal
             .in_progress
@@ -1377,10 +1380,11 @@ mod set_and_read {
     fn a_flag_whose_journal_text_is_not_empty_files_its_entry() {
         let mut world = World::default();
         let data = has_text_plots(&mut world);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&data);
         f.set_plot_flag("quest", 0, true, OBJECT_INVALID, false);
         let listed: Vec<_> = f
+            .game
             .world
             .journal
             .in_progress
@@ -1393,10 +1397,10 @@ mod set_and_read {
     #[test]
     fn stored_flags_start_from_the_file_and_are_kept() {
         let (mut world, mut scripts) = setup();
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OnePlot);
-        f.scripts = Some(&mut scripts);
-        let hero = f.world.hero();
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OnePlot);
+        f.game.scripts = Some(&mut scripts);
+        let hero = f.game.world.hero();
         assert!(f.plot_flag(GUID, 3, hero, false));
         assert!(!f.plot_flag("test", 4, hero, false));
         // Set by resref, read by GUID: one plot.
@@ -1405,16 +1409,16 @@ mod set_and_read {
         assert!(f.plot_flag(GUID, 4, hero, false));
         assert!(!f.plot_flag(GUID, 3, hero, false));
         // No script was run without being asked for.
-        assert!(f.log.is_empty(), "{:?}", f.log);
+        assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
     }
 
     #[test]
     fn the_plot_script_answers_defined_flags_and_hears_every_set() {
         let (mut world, mut scripts) = setup();
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OnePlot);
-        f.scripts = Some(&mut scripts);
-        let hero = f.world.hero();
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OnePlot);
+        f.game.scripts = Some(&mut scripts);
+        let hero = f.game.world.hero();
         // A defined flag: the script's answer, TRUE for 256, FALSE for 257, the script run
         // whether or not the caller asks for it.
         assert!(f.plot_flag(GUID, 256, hero, true));
@@ -1423,17 +1427,17 @@ mod set_and_read {
         assert!(f.plot_flag(GUID, 3, hero, false));
         assert!(f.plot_flag(GUID, 3, hero, true));
         assert_eq!(
-            f.log,
+            f.game.printed(),
             ["28", "256", "0", GUID, "28", "257", "0", GUID, "28", "3", "0", GUID]
         );
-        f.log.clear();
+        f.game.take_printed();
         // Setting a defined flag runs the script whatever is asked, and keeps nothing.
         f.set_plot_flag(GUID, 300, true, hero, false);
-        assert_eq!(f.log, ["27", "300", "1", GUID]);
-        f.log.clear();
+        assert_eq!(f.game.printed(), ["27", "300", "1", GUID]);
+        f.game.take_printed();
         // Setting: the script hears it (27, the flag, the new value) before it is stored.
         f.set_plot_flag(GUID, 5, true, hero, true);
-        assert_eq!(f.log, ["27", "5", "1", GUID]);
+        assert_eq!(f.game.printed(), ["27", "5", "1", GUID]);
         assert!(f.plot_flag(GUID, 5, hero, false));
     }
 
@@ -1443,10 +1447,10 @@ mod set_and_read {
     fn run_plot_script_answers_true_when_the_script_returns_nothing() {
         let (mut world, _) = setup();
         let mut scripts = Table(HashMap::new());
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OnePlot);
-        f.scripts = Some(&mut scripts);
-        let hero = f.world.hero();
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OnePlot);
+        f.game.scripts = Some(&mut scripts);
+        let hero = f.game.world.hero();
         assert!(f.plot_flag(GUID, 256, hero, true));
     }
 
@@ -1470,9 +1474,9 @@ mod set_and_read {
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OnePlot);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OnePlot);
+        f.game.scripts = Some(&mut scripts);
         let mut machine = Machine::default();
         machine.caller = hero;
         machine.run(&script, &mut f).unwrap();
@@ -1496,13 +1500,13 @@ mod set_and_read {
         });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
-        let mut f = Functions::new(world);
-        f.data = Some(&OnePlot);
-        f.scripts = Some(scripts);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&OnePlot);
+        f.game.scripts = Some(scripts);
         let mut machine = Machine::default();
         machine.caller = caller;
         let ran = machine.run(&script, &mut f).is_ok();
-        (ran, machine.stack().to_vec(), f.log)
+        (ran, machine.stack().to_vec(), f.game.take_printed())
     }
 
     fn plot_args(party: u32, plot: &str, flag: i32, call_script: Option<i32>) -> Vec<Value> {
@@ -1809,14 +1813,14 @@ mod set_and_read {
             Op::Retn,
         ]);
         let script = Arc::new(Script::assemble("test", ops));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OnePlot);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OnePlot);
+        f.game.scripts = Some(&mut scripts);
         let mut machine = Machine::default();
         machine.caller = hero;
         machine.run(&script, &mut f).unwrap();
         assert_eq!(
-            f.log,
+            f.game.printed(),
             [
                 "1",
                 "28",
@@ -1863,8 +1867,8 @@ mod set_and_read {
                 ..PlotData::default()
             }],
         );
-        let mut f = Functions::new(&mut world);
-        let pointed = |f: &Functions| f.world.journal.destinations.iter().any(|(t, _)| t == "npc");
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        let pointed = |f: &Functions| f.game.world.journal.destinations.iter().any(|(t, _)| t == "npc");
         f.set_plot_flag("assisting", 0, true, 0, false);
         assert!(pointed(&f));
         f.set_plot_flag("assisting", 1, true, 0, false);
@@ -1881,17 +1885,17 @@ mod set_and_read {
     #[test]
     fn an_unknown_plot_or_flag_is_never_set() {
         let (mut world, mut scripts) = setup();
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&OnePlot);
-        f.scripts = Some(&mut scripts);
-        let hero = f.world.hero();
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&OnePlot);
+        f.game.scripts = Some(&mut scripts);
+        let hero = f.game.world.hero();
         f.set_plot_flag("no_such_plot", 4, true, hero, false);
         f.set_plot_flag(GUID, 7, true, hero, false);
         assert!(!f.plot_flag("no_such_plot", 4, hero, false));
         assert!(!f.plot_flag(GUID, 7, hero, false));
         // A defined flag's set runs its script; one the plot lacks does not.
         f.set_plot_flag(GUID, 301, true, hero, false);
-        assert!(f.log.is_empty(), "{:?}", f.log);
+        assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
     }
 
     /// `Plots::FindFlagStruct` (0x0075C250) over a plot's flag list, as [`PlotData::flag`] answers it.
@@ -1974,9 +1978,10 @@ mod set_and_read {
     fn add_plot_destination_keeps_exact_tags_in_the_maps_key_order() {
         let mut world = World::default();
         crate::test_support::enter_plots(&mut world, [assisting(&["foo", "Foo", "bar", "foo"])]);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         f.set_plot_flag("assisting", 0, true, 0, false);
         let tags: Vec<(&str, usize)> = f
+            .game
             .world
             .journal
             .destinations
@@ -2001,12 +2006,19 @@ mod set_and_read {
     fn update_entry_sweep_keeps_its_index_after_a_removal() {
         let mut world = World::default();
         world.journal.orphans = vec![part("b", "a", 2), part("a", "p", 1), part("d", "p", 3)];
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         f.update_entry(part("p", "", 9));
-        let listed: Vec<&str> = f.world.journal.in_progress.iter().map(|e| e.resref.as_str()).collect();
+        let listed: Vec<&str> = f
+            .game
+            .world
+            .journal
+            .in_progress
+            .iter()
+            .map(|e| e.resref.as_str())
+            .collect();
         assert_eq!(listed, ["p", "a", "b"], "d was skipped");
-        assert_eq!(f.world.journal.orphans.len(), 1);
-        assert_eq!(f.world.journal.orphans[0].resref, "d");
+        assert_eq!(f.game.world.journal.orphans.len(), 1);
+        assert_eq!(f.game.world.journal.orphans[0].resref, "d");
     }
 }
 
@@ -2029,7 +2041,7 @@ mod quests {
     fn completing_a_group_completes_its_members_only_and_the_event_follows_the_flag() {
         let mut w = World::default();
         w.journal.in_progress = vec![entry("a", "g"), entry("b", "other"), entry("c", "g")];
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.complete_plot_group("g", false);
         assert_eq!(
             w.journal
@@ -2056,13 +2068,13 @@ mod quests {
         let mut w = World::default();
         w.journal.in_progress = vec![entry("q", ""), child("a", "q"), child("b", "a"), entry("other", "")];
         w.journal.active_quest = "b".into();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.complete_plot("Q", false);
         assert!(
             w.journal.completed.is_empty(),
             "0x006EBA40: a resref of another case finds nothing"
         );
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.complete_plot("q", false);
         let left: Vec<_> = w.journal.in_progress.iter().map(|e| e.resref.as_str()).collect();
         assert_eq!(left, ["other"]);
@@ -2080,7 +2092,7 @@ mod quests {
         );
         w.journal.in_progress.push(entry("z", ""));
         w.journal.active_quest = "z".into();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.complete_plot("z", false);
         assert!(w.journal.active_quest.is_empty());
     }
@@ -2099,7 +2111,7 @@ mod quests {
     fn complete_plot_group_completes_the_entries_of_the_group_exactly() {
         let mut w = World::default();
         w.journal.in_progress = vec![entry("a", "g"), entry("b", "G"), entry("c", "other"), entry("d", "g")];
-        Functions::new(&mut w).complete_plot_group("g", false);
+        crate::scripting::delivery::functions(&mut w).complete_plot_group("g", false);
         assert_eq!(resrefs(&w.journal.in_progress), ["b", "c"]);
         assert_eq!(resrefs(&w.journal.completed), ["a", "d"]);
     }
@@ -2113,7 +2125,7 @@ mod quests {
         let mut w = World::default();
         w.journal.completed = vec![done.clone()];
         w.journal.in_progress = vec![entry("b", "g"), entry("a", "g")];
-        Functions::new(&mut w).complete_plot_group("g", false);
+        crate::scripting::delivery::functions(&mut w).complete_plot_group("g", false);
         assert!(w.journal.in_progress.is_empty());
         assert_eq!(resrefs(&w.journal.completed), ["z", "b", "a"]);
         assert_eq!(w.journal.completed[0], done);
@@ -2126,7 +2138,7 @@ mod quests {
         let run = |fire: bool| {
             let mut w = World::default();
             w.journal.in_progress = vec![entry("a", "g"), entry("b", "g"), entry("c", "other")];
-            Functions::new(&mut w).complete_plot_group("g", fire);
+            crate::scripting::delivery::functions(&mut w).complete_plot_group("g", fire);
             let mut names: Vec<Vec<String>> = completions(&w).into_iter().map(|c| c.0).collect();
             names.sort();
             names
@@ -2141,7 +2153,7 @@ mod quests {
     fn complete_plot_group_a_member_moved_with_another_is_not_completed_again() {
         let mut w = World::default();
         w.journal.in_progress = vec![entry("q", "g"), member("part", "q", "g")];
-        Functions::new(&mut w).complete_plot_group("g", true);
+        crate::scripting::delivery::functions(&mut w).complete_plot_group("g", true);
         assert!(w.journal.in_progress.is_empty());
         assert_eq!(resrefs(&w.journal.completed), ["q", "part"]);
         assert_eq!(completions(&w).len(), 1);
@@ -2153,7 +2165,7 @@ mod quests {
     fn complete_plot_group_a_member_with_a_parent_is_only_marked() {
         let mut w = World::default();
         w.journal.in_progress = vec![entry("q", "other"), member("sub", "q", "g")];
-        Functions::new(&mut w).complete_plot_group("g", true);
+        crate::scripting::delivery::functions(&mut w).complete_plot_group("g", true);
         assert_eq!(resrefs(&w.journal.in_progress), ["q", "sub"]);
         let done: Vec<bool> = w.journal.in_progress.iter().map(|e| e.completed).collect();
         assert_eq!(done, [false, true]);
@@ -2168,7 +2180,7 @@ mod quests {
         w.journal.in_progress = vec![entry("a", "g"), child("b", "a")];
         w.journal.active_quest = "a".into();
         let before = w.journal.in_progress.clone();
-        Functions::new(&mut w).complete_plot_group("none", true);
+        crate::scripting::delivery::functions(&mut w).complete_plot_group("none", true);
         assert_eq!(w.journal.in_progress, before);
         assert!(w.journal.completed.is_empty());
         assert_eq!(w.journal.active_quest, "a");
@@ -2201,7 +2213,7 @@ mod quests {
         w.journal.in_progress = vec![entry("q", "")];
         w.journal.active_quest = "q".into();
         let before = w.journal.in_progress.clone();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.complete_plot("Q", true);
         f.complete_plot("missing", true);
         assert_eq!(w.journal.in_progress, before);
@@ -2215,7 +2227,7 @@ mod quests {
     fn complete_plot_marks_the_entry_completed() {
         let mut w = World::default();
         w.journal.in_progress = vec![entry("q", "")];
-        Functions::new(&mut w).complete_plot("q", false);
+        crate::scripting::delivery::functions(&mut w).complete_plot("q", false);
         assert_eq!(resrefs(&w.journal.completed), ["q"]);
         assert!(w.journal.completed[0].completed);
     }
@@ -2227,7 +2239,7 @@ mod quests {
         let mut w = World::default();
         w.journal.in_progress = vec![entry("q", ""), child("sub", "q"), child("orphan", "missing")];
         w.journal.active_quest = "sub".into();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.complete_plot("sub", true);
         f.complete_plot("orphan", true);
         assert_eq!(resrefs(&w.journal.in_progress), ["q", "sub", "orphan"]);
@@ -2255,7 +2267,7 @@ mod quests {
             child("d", "x"),
             entry("y", ""),
         ];
-        Functions::new(&mut w).complete_plot("q", false);
+        crate::scripting::delivery::functions(&mut w).complete_plot("q", false);
         assert_eq!(resrefs(&w.journal.in_progress), ["x", "d", "y"]);
         assert_eq!(resrefs(&w.journal.completed), ["old", "a", "q", "Q", "b", "c"]);
     }
@@ -2275,7 +2287,7 @@ mod quests {
             updated(child("done", "q"), true),
             updated(child("open", "q"), false),
         ];
-        Functions::new(&mut w).complete_plot("q", false);
+        crate::scripting::delivery::functions(&mut w).complete_plot("q", false);
         let flags: Vec<(&str, bool, bool)> = w
             .journal
             .completed
@@ -2295,10 +2307,10 @@ mod quests {
         let mut w = World::default();
         w.journal.in_progress = vec![entry("q", ""), child("part", "q"), entry("r", "")];
         w.journal.active_quest = "part".into();
-        Functions::new(&mut w).complete_plot("q", false);
+        crate::scripting::delivery::functions(&mut w).complete_plot("q", false);
         assert_eq!(w.journal.active_quest, "part");
         w.journal.active_quest = "r".into();
-        Functions::new(&mut w).complete_plot("r", false);
+        crate::scripting::delivery::functions(&mut w).complete_plot("r", false);
         assert_eq!(w.journal.active_quest, "");
     }
 
@@ -2318,8 +2330,8 @@ mod quests {
         ];
         let module = w.module();
         let data = names();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.complete_plot("q", true);
         f.complete_plot("r", false);
         assert_eq!(completions(&w), [(vec!["Bandits".to_owned()], module, module)]);
@@ -2332,8 +2344,8 @@ mod quests {
         let mut w = World::default();
         w.journal.in_progress = vec![named("no_id", None, 0), named("empty", Some(8), 0)];
         let data = names();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.complete_plot("no_id", true);
         f.complete_plot("empty", true);
         let mut strings: Vec<Vec<String>> = completions(&w).into_iter().map(|c| c.0).collect();
@@ -2455,7 +2467,7 @@ mod quests {
         let mut part = entry("part", "");
         part.parent = "quest".into();
         w.journal.orphans.push(part);
-        Functions::new(&mut w).update_entry(entry("quest", ""));
+        crate::scripting::delivery::functions(&mut w).update_entry(entry("quest", ""));
         let listed: Vec<_> = w.journal.in_progress.iter().map(|e| e.resref.as_str()).collect();
         assert_eq!(listed, ["quest", "part"]);
         assert!(w.journal.orphans.is_empty());
@@ -2469,7 +2481,7 @@ mod quests {
         let mut part = entry("part", "");
         part.parent = parent.into();
         w.journal.orphans.push(part);
-        Functions::new(&mut w).update_entry(entry(resref, ""));
+        crate::scripting::delivery::functions(&mut w).update_entry(entry(resref, ""));
         w.journal.orphans.is_empty()
     }
 
@@ -2532,7 +2544,7 @@ mod quests {
             e
         };
         let mut w = World::default();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         read_from_save(
             &mut f,
             vec![saved("quest", "")],
@@ -2563,7 +2575,7 @@ mod quests {
             ..Default::default()
         };
         let mut w = World::default();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         read_from_save(&mut f, vec![saved], vec![], vec![], u32::MAX, "");
         let e = &w.journal.in_progress[0];
         assert_eq!(
@@ -2592,7 +2604,7 @@ mod quests {
     #[test]
     fn journal_read_from_save_files_an_active_entry_as_saved() {
         let mut w = World::default();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         read_from_save(&mut f, vec![full("q", "", false)], vec![], vec![], u32::MAX, "q");
         assert_eq!(w.journal.in_progress, [full("q", "", false)]);
         assert!(w.journal.completed.is_empty());
@@ -2604,7 +2616,7 @@ mod quests {
     #[test]
     fn journal_read_from_save_completes_a_saved_completed_entry() {
         let mut w = World::default();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         read_from_save(
             &mut f,
             vec![full("part", "q", true)],
@@ -2630,7 +2642,7 @@ mod quests {
     #[test]
     fn journal_read_from_save_re_adds_the_third_list_by_its_six_fields() {
         let mut w = World::default();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         read_from_save(
             &mut f,
             vec![],
@@ -2655,7 +2667,7 @@ mod quests {
     #[test]
     fn journal_read_from_save_loads_the_third_list_after_the_active() {
         let mut w = World::default();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         read_from_save(
             &mut f,
             vec![full("q", "", false)],
@@ -2676,7 +2688,7 @@ mod quests {
     fn journal_read_from_save_marks_the_saved_resref_last() {
         let load = |marked: &str| {
             let mut w = World::default();
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             read_from_save(
                 &mut f,
                 vec![full("a", "", false), full("b", "", false)],
@@ -2734,8 +2746,8 @@ mod quests {
         w.journal.in_progress = active;
         w.journal.completed = completed;
         let data = names();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.update_entry(key);
         w.journal
     }
@@ -2819,7 +2831,7 @@ mod quests {
         let mut held = entry("part", "");
         held.parent = "q".into();
         w.journal.orphans = vec![held.clone()];
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.update_entry(entry("q", ""));
         assert!(w.journal.in_progress.is_empty());
         assert_eq!(w.journal.orphans, [held]);
@@ -2841,8 +2853,8 @@ mod quests {
         held.parent = "k".into();
         w.journal.orphans = vec![held];
         let data = names();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         let key = JournalEntry {
             area: "area_k".into(),
             offer_id: "offer_k".into(),
@@ -2877,7 +2889,7 @@ mod quests {
             ..Default::default()
         };
         let mut w = World::default();
-        Functions::new(&mut w).update_entry(given.clone());
+        crate::scripting::delivery::functions(&mut w).update_entry(given.clone());
         assert_eq!(w.journal.in_progress, [given]);
     }
 
@@ -2890,7 +2902,7 @@ mod quests {
         w.journal.add_plot_group("Grp", 0);
         let mut quest = entry("q", "given");
         quest.parent = "grp".into();
-        Functions::new(&mut w).update_entry(quest);
+        crate::scripting::delivery::functions(&mut w).update_entry(quest);
         let e = &w.journal.in_progress[0];
         assert_eq!((e.parent.as_str(), e.group.as_str()), ("", "grp"));
         assert_eq!(
@@ -2908,7 +2920,7 @@ mod quests {
         w.journal.add_plot_group("grp", 0);
         let mut under_quest = entry("part", "grp");
         under_quest.parent = "quest".into();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.update_entry(under_quest);
         f.update_entry(entry("q", "grp"));
         let filed: Vec<(&str, &str, &str)> = w
@@ -2929,7 +2941,7 @@ mod quests {
     #[test]
     fn update_entry_marks_the_first_entry_filed_with_none_marked() {
         let mut w = World::default();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.update_entry(entry("a", ""));
         f.update_entry(entry("b", ""));
         assert_eq!(w.journal.active_quest, "a");
@@ -2955,7 +2967,7 @@ mod quests {
         other.parent = "r".into();
         let mut w = World::default();
         w.journal.orphans = vec![held.clone(), other.clone()];
-        Functions::new(&mut w).update_entry(entry("q", ""));
+        crate::scripting::delivery::functions(&mut w).update_entry(entry("q", ""));
         assert_eq!(resrefs(&w.journal.in_progress), ["q", "part"]);
         assert_eq!(
             w.journal.in_progress[1],
@@ -2983,7 +2995,7 @@ mod quests {
         w.journal.in_progress = vec![entry("listed", "")];
         w.journal.completed = vec![entry("done", "")];
         w.journal.orphans = vec![held("listed", 7), held("done", 8)];
-        Functions::new(&mut w).update_entry(entry("q", ""));
+        crate::scripting::delivery::functions(&mut w).update_entry(entry("q", ""));
         assert!(w.journal.orphans.is_empty());
         assert_eq!(resrefs(&w.journal.in_progress), ["listed", "q"]);
         assert_eq!(
@@ -3147,9 +3159,9 @@ mod codex_and_tutorials {
         let mut w = World::default();
         w.journal.codex = crate::world::codex::Codex::with_groups([5]);
         w.journal.codex.add_codex_entry(5, "cod_a", 1);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&CodexData);
-        enter_known(f.world, codex_data_plot, &["cod_a"]);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&CodexData);
+        enter_known(f.game.world, codex_data_plot, &["cod_a"]);
         f.set_plot_flag("cod_a", 2, true, crate::scripting::value::OBJECT_INVALID, false);
         let c = &w.journal.codex;
         assert!(!c.groups[0].entries[0].locked);
@@ -3209,9 +3221,9 @@ mod codex_and_tutorials {
         /// The resrefs of the journal's active and completed lists after setting each flag TRUE in turn.
         fn lists(flags: &[i32]) -> (Vec<String>, Vec<String>) {
             let mut world = World::default();
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&Ending);
-            enter_known(f.world, ending_plot, &["quest"]);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&Ending);
+            enter_known(f.game.world, ending_plot, &["quest"]);
             for &flag in flags {
                 f.set_plot_flag("quest", flag, true, OBJECT_INVALID, false);
             }
@@ -3383,18 +3395,18 @@ mod codex_and_tutorials {
         /// What `run` printed, the world given its scripts and plots.
         fn printed(world: &mut World, run: impl FnOnce(&mut Functions<'_>)) -> Vec<String> {
             let mut scripts = scripts();
-            let mut f = Functions::new(world);
-            f.scripts = Some(&mut scripts);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.scripts = Some(&mut scripts);
             run(&mut f);
-            std::mem::take(&mut f.log)
+            f.game.take_printed()
         }
 
         /// The answer to GetPlotFlag of a defined flag of a plot whose script is `plot`.
         fn answer(plot: &str) -> bool {
             let (mut world, owner) = world();
             let mut scripts = scripts();
-            let mut f = Functions::new(&mut world);
-            f.scripts = Some(&mut scripts);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.scripts = Some(&mut scripts);
             f.plot_flag(plot, 256, owner, false)
         }
 
@@ -3596,7 +3608,7 @@ mod codex_and_tutorials {
                 let mut got = true;
                 let log = printed(&mut world, |f| {
                     f.set_plot_flag("probe", 3, true, owner, false);
-                    got = f.world.plots.stored_flag(PROBE_GUID, 3);
+                    got = f.game.world.plots.stored_flag(PROBE_GUID, 3);
                 });
                 assert!(log.is_empty(), "{log:?}");
                 assert!(got);
@@ -3617,7 +3629,7 @@ mod codex_and_tutorials {
                 let mut words = None;
                 let log = printed(&mut world, |f| {
                     f.set_plot_flag("probe", 300, true, owner, false);
-                    words = f.world.plots.find(PROBE_GUID).map(|e| e.flags());
+                    words = f.game.world.plots.find(PROBE_GUID).map(|e| e.flags());
                 });
                 assert_eq!(log.len(), 11, "{log:?}");
                 assert_eq!(log[0], SET_PLOT.to_string());
@@ -3698,9 +3710,9 @@ mod codex_and_tutorials {
         /// The tutorial pages after setting flag 0 of the plot of `entry_type` TRUE.
         fn pages(entry_type: i32) -> usize {
             let mut world = World::default();
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&Types);
-            enter_known(f.world, type_plot, &["20", "21", "22", "30", "31"]);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&Types);
+            enter_known(f.game.world, type_plot, &["20", "21", "22", "30", "31"]);
             f.set_plot_flag(&entry_type.to_string(), 0, true, OBJECT_INVALID, false);
             world.interface.tutorials.entries.len()
         }
@@ -3729,9 +3741,9 @@ mod codex_and_tutorials {
                 world.journal.codex = crate::world::codex::Codex::with_groups([entry_type]);
                 let resref = entry_type.to_string();
                 world.journal.codex.add_codex_entry(entry_type, &resref, 1);
-                let mut f = Functions::new(&mut world);
-                f.data = Some(&Types);
-                enter_known(f.world, type_plot, &["20", "21", "22", "30", "31"]);
+                let mut f = crate::scripting::delivery::functions(&mut world);
+                f.game.tables = Some(&Types);
+                enter_known(f.game.world, type_plot, &["20", "21", "22", "30", "31"]);
                 f.set_plot_flag(&resref, 0, true, OBJECT_INVALID, false);
                 let c = &world.journal.codex;
                 assert!(!c.groups[0].entries[0].locked, "type {entry_type} unlocks its entry");
@@ -3798,9 +3810,9 @@ mod codex_and_tutorials {
 
         /// After setting flag 0 of `plot` TRUE: the tutorial pages added, and which of flags 0 to 4 read set.
         fn chain(world: &mut World, plot: &str) -> (usize, Vec<bool>) {
-            let mut f = Functions::new(world);
-            f.data = Some(&Tutorials);
-            enter_known(f.world, tutorial_plot, &["chain", "gap", "shuffled"]);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.tables = Some(&Tutorials);
+            enter_known(f.game.world, tutorial_plot, &["chain", "gap", "shuffled"]);
             f.set_plot_flag(plot, 0, true, OBJECT_INVALID, false);
             let set = (0..5)
                 .map(|flag| f.plot_flag(plot, flag, OBJECT_INVALID, false))
@@ -4023,16 +4035,24 @@ mod codex_and_tutorials {
             assert!(w.interface.quest_notices.is_empty() && w.interface.quest_banners.is_empty());
             assert!(w.journal.codex.pending.is_empty());
             // The flag is kept all the same.
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&Capitals);
-            enter_known(f.world, capitals_plot, &["quest", "story", "tut", "part", "nameless"]);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&Capitals);
+            enter_known(
+                f.game.world,
+                capitals_plot,
+                &["quest", "story", "tut", "part", "nameless"],
+            );
             assert!(f.plot_flag("story", 0, OBJECT_INVALID, false));
         }
 
         fn set(world: &mut World, plot: &str, flag: i32) {
-            let mut f = Functions::new(world);
-            f.data = Some(&Capitals);
-            enter_known(f.world, capitals_plot, &["quest", "story", "tut", "part", "nameless"]);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.tables = Some(&Capitals);
+            enter_known(
+                f.game.world,
+                capitals_plot,
+                &["quest", "story", "tut", "part", "nameless"],
+            );
             f.set_plot_flag(plot, flag, true, OBJECT_INVALID, false);
         }
 
@@ -4058,9 +4078,13 @@ mod codex_and_tutorials {
                 2,
                 "flag 0's page and, by the chain, flag 1's"
             );
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&Capitals);
-            enter_known(f.world, capitals_plot, &["quest", "story", "tut", "part", "nameless"]);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&Capitals);
+            enter_known(
+                f.game.world,
+                capitals_plot,
+                &["quest", "story", "tut", "part", "nameless"],
+            );
             assert!(
                 f.plot_flag("TUT0C", 1, OBJECT_INVALID, false),
                 "the chain set flag 1 by the same key"
@@ -4097,7 +4121,7 @@ mod codex_and_tutorials {
         fn after(file: [u32; 4], sets: &[(i32, bool)]) -> [u32; 4] {
             let mut world = World::default();
             words(file).enter(&mut world);
-            let mut f = Functions::new(&mut world);
+            let mut f = crate::scripting::delivery::functions(&mut world);
             for &(flag, value) in sets {
                 f.set_plot_flag("words", flag, value, OBJECT_INVALID, false);
             }

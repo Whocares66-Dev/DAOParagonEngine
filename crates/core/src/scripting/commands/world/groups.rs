@@ -13,19 +13,21 @@ impl Functions<'_> {
         let group = m.pop_int()?;
         // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x0065BB3F): an area, the module or the party is none,
         // and nothing is written (`JZ` at 0x0065BB46).
-        let Some(x) = self.world.object(o) else { return Ok(()) };
+        let Some(x) = self.game.world.object(o) else {
+            return Ok(());
+        };
         let (creature, old) = (
             x.kind == ObjectType::Creature,
-            crate::game::combat::perception::group(self.world, o),
+            crate::game::combat::perception::group(self.game.world, o),
         );
         if creature && old == group {
             return Ok(());
         }
-        if let Some(x) = self.world.get_mut(o) {
+        if let Some(x) = self.game.world.get_mut(o) {
             x.state.insert("group", group);
         }
         if creature {
-            crate::game::combat::perception::group_changed(self.world, o, old);
+            crate::game::combat::perception::group_changed(self.game.world, o, old);
         }
         Ok(())
     }
@@ -36,7 +38,9 @@ impl Functions<'_> {
         // creature or any other the player has selected with it (party.rs).
         let o = m.pop_object()?;
         m.push(Value::Int(
-            crate::game::party::selection::selection(self.world).contains(&o).into(),
+            crate::game::party::selection::selection(self.game.world)
+                .contains(&o)
+                .into(),
         ));
         Ok(())
     }
@@ -47,7 +51,7 @@ impl Functions<'_> {
         // read; a group is never hostile to itself.
         let a = m.pop_int()?;
         let b = m.pop_int()?;
-        m.push(Value::Int(self.world.hostile(a, b).into()));
+        m.push(Value::Int(self.game.world.hostile(a, b).into()));
         Ok(())
     }
 
@@ -60,9 +64,9 @@ impl Functions<'_> {
         let a = m.pop_int()?;
         let b = m.pop_int()?;
         let value = m.pop_int()?;
-        if a != b && i32::from(self.world.hostile(a, b)) != value {
-            self.world.set_hostile(a, b, value == 1);
-            crate::game::combat::perception::group_hostility_changed(self.world, a, b);
+        if a != b && i32::from(self.game.world.hostile(a, b)) != value {
+            self.game.world.set_hostile(a, b, value == 1);
+            crate::game::combat::perception::group_hostility_changed(self.game.world, a, b);
         }
         Ok(())
     }
@@ -72,7 +76,7 @@ impl Functions<'_> {
         // the raw int) undone on any object, its groups' hostility again. Neither tells
         // perception.
         let o = m.pop_object()?;
-        if let Some(o) = self.world.get_mut(o) {
+        if let Some(o) = self.game.world.get_mut(o) {
             o.state.remove("reaction_override");
         }
         Ok(())
@@ -128,7 +132,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::scripting::commands::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                     .is_err()
             );
         }
@@ -176,7 +180,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::scripting::commands::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                     .is_err()
             );
             assert!(!w.hostile(3, 6));
@@ -337,7 +341,7 @@ mod tests {
             machine.caller = c;
             assert!(
                 machine
-                    .run(&script, &mut crate::scripting::commands::Functions::new(&mut w))
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                     .is_err()
             );
             assert_eq!(w.get(c).unwrap().state.get("group"), None);
@@ -459,7 +463,7 @@ mod tests {
         machine.caller = c;
         assert!(
             machine
-                .run(&script, &mut crate::scripting::commands::Functions::new(&mut w))
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                 .is_err()
         );
         assert_eq!(w.get(c).unwrap().state.get("reaction_override"), Some(&1));

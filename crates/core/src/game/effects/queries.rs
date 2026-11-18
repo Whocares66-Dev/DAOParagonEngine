@@ -76,7 +76,7 @@ impl Functions<'_> {
     /// The effects on an object a script's filter takes (GetEffects and its kin: a type of 0, an ability of 0 or below and
     /// an invalid creator each take any), the invalid ones too.
     pub(crate) fn effects_on(&self, object: u32, kind: i32, ability: i32, creator: u32) -> Vec<EffectData> {
-        self.world.get(object).map_or(Vec::new(), |o| {
+        self.game.world.get(object).map_or(Vec::new(), |o| {
             o.effects
                 .with_invalid()
                 .iter()

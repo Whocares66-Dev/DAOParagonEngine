@@ -58,15 +58,15 @@ pub(super) fn ranged_goal_in(
     least: f32,
 ) -> Vec2 {
     let (most, least) = clamp_range(most, least);
-    if f.world.walk_grid_of(object).is_none() {
+    if f.game.world.walk_grid_of(object).is_none() {
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     }
     let probe = f.safe_probe(object, false);
     let area = Area::new(install);
     let scene = area.scene();
     let ctx = area.context(&scene);
-    let mover = paragon_core::ai::move_update::mover_of(ctx.data, f.world, object);
-    let Some(grid) = f.world.walk_grid_of(object) else {
+    let mover = paragon_core::ai::move_update::mover_of(ctx.data, f.game.world, object);
+    let Some(grid) = f.game.world.walk_grid_of(object) else {
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     };
     let goal =

@@ -20,7 +20,7 @@ fn in_melee_ring(world: &mut World, caller: u32, args: &[Value]) -> Result<Vec<u
     let script = std::sync::Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    machine.run(&script, &mut Functions::new(world))?;
+    machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
     match machine.stack() {
         [Value::Array(tag, items)] if *tag == crate::game::combat::OBJECTS => {
             Ok(items.to_vec().iter().map(|v| v.object().expect("an object")).collect())

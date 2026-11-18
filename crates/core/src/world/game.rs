@@ -20,8 +20,8 @@ pub(crate) const HUMAN_SPACES: crate::test_support::Tables = crate::test_support
 /// Functions over `world` with [`HUMAN_SPACES`] for tables.
 #[cfg(test)]
 pub(crate) fn human_spaces(world: &mut crate::world::World) -> crate::scripting::commands::Functions<'_> {
-    let mut f = crate::scripting::commands::Functions::new(world);
-    f.data = Some(&HUMAN_SPACES);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&HUMAN_SPACES);
     f
 }
 
@@ -395,7 +395,6 @@ impl crate::world::World {
 mod tests {
     use super::*;
     use crate::gui::GameMode;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_APPEARANCE_TYPE;
     use crate::scripting::commands::names::GET_CREATURE_PROPERTY;
     use crate::scripting::commands::names::GET_CREATURE_PROPERTY_TYPE;
@@ -805,7 +804,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         match machine.stack() {
             [Value::String(s)] => s.to_string(),
             stack => panic!("ToString left {stack:?}"),
@@ -888,8 +889,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         let data = two_strings();
-        let mut functions = Functions::new(&mut world);
-        functions.data = Some(&data);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.tables = Some(&data);
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
     }
@@ -954,7 +955,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         assert_eq!(machine.stack(), [Value::String(Arc::from(""))]);
     }
 
@@ -989,7 +992,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let run = machine.run(&script, &mut Functions::new(world)).is_ok();
+        let run = machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .is_ok();
         (run, machine.stack().to_vec())
     }
 
@@ -1096,7 +1101,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let run = machine.run(&script, &mut Functions::new(&mut world)).is_ok();
+        let run = machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .is_ok();
         let stack = machine.stack().to_vec();
         (run, stack, world.get(c).unwrap().gore, world.get(p).unwrap().gore)
     }
@@ -1217,7 +1224,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let run = machine.run(&script, &mut Functions::new(world)).is_ok();
+        let run = machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .is_ok();
         (run, machine.stack().to_vec())
     }
 
@@ -1246,7 +1255,7 @@ mod tests {
         property: i32,
         kind: crate::world::properties::PropertyValue,
     ) -> Option<f32> {
-        Functions::new(world).property(o, property, kind)
+        crate::scripting::delivery::functions(world).property(o, property, kind)
     }
 
     fn death_effects(world: &crate::world::World, o: u32) -> usize {
@@ -1404,7 +1413,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let run = machine.run(&script, &mut Functions::new(&mut world)).is_ok();
+        let run = machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .is_ok();
         (run, machine.stack().to_vec())
     }
 
@@ -1473,7 +1484,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let run = machine.run(&script, &mut Functions::new(&mut world)).is_ok();
+        let run = machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .is_ok();
         (run, machine.stack().to_vec())
     }
 
@@ -1518,7 +1531,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let run = machine.run(&script, &mut Functions::new(&mut world)).is_ok();
+        let run = machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .is_ok();
         (run, machine.stack().to_vec())
     }
 
@@ -1553,7 +1568,7 @@ mod tests {
             ..Default::default()
         };
         let mut machine = Machine::default();
-        let answer = Functions::new(&mut world).call(&mut machine, GET_LOW_RES_TIMER, 0);
+        let answer = crate::scripting::delivery::functions(&mut world).call(&mut machine, GET_LOW_RES_TIMER, 0);
         assert_eq!(answer, Ok(()));
         assert_eq!(machine.stack(), &[Value::Int(1000)]);
         assert!(low_res_timer(1.0).0);
@@ -1565,7 +1580,7 @@ mod tests {
         for v in stack {
             machine.push(v.clone());
         }
-        let answer = Functions::new(world).call(&mut machine, GET_PARTY, 0);
+        let answer = crate::scripting::delivery::functions(world).call(&mut machine, GET_PARTY, 0);
         (answer, machine.stack().to_vec())
     }
 
@@ -1673,9 +1688,9 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut world = crate::world::World::default();
         let mut machine = Machine::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         if let Some(host) = host {
-            f.data = Some(host);
+            f.game.tables = Some(host);
         }
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
@@ -1699,8 +1714,8 @@ mod tests {
         for v in stack {
             machine.push(v.clone());
         }
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&host);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&host);
         // The call's count is the cells given: an M2DA getter pops its file name for more than 3 arguments alone.
         let answer = f.call(&mut machine, command, u8::try_from(stack.len()).expect("a few cells"));
         (answer, machine.stack().to_vec())
@@ -2191,9 +2206,9 @@ mod tests {
             machine.push(v.clone());
         }
         let data = seven_columns();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         if tables {
-            f.data = Some(&data);
+            f.game.tables = Some(&data);
         }
         let answer = f.call(&mut machine, GET_M2DA_COLUMNS, 0);
         (answer, machine.stack().to_vec())
@@ -2253,7 +2268,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -2346,7 +2363,7 @@ mod tests {
         if plots {
             one_plot().enter(&mut world);
         }
-        let mut functions = Functions::new(&mut world);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
     }
@@ -2420,7 +2437,7 @@ mod tests {
         if plots {
             one_plot().enter(&mut world);
         }
-        let mut functions = Functions::new(&mut world);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
     }
@@ -2517,7 +2534,7 @@ mod tests {
         if plots {
             one_plot().enter(&mut world);
         }
-        let mut functions = Functions::new(&mut world);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
         let run = machine.run(&script, &mut functions).is_ok();
         (run, machine.stack().to_vec())
     }
@@ -2575,7 +2592,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -2637,7 +2656,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let run = machine.run(&script, &mut Functions::new(world)).is_ok();
+        let run = machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .is_ok();
         (run, machine.stack().to_vec())
     }
 
@@ -2700,7 +2721,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -2770,9 +2793,9 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut world);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
         let run = machine.run(&script, &mut functions).is_ok();
-        let log = functions.log.clone();
+        let log = functions.game.printed().to_vec();
         (run, machine.stack().to_vec(), log)
     }
 
@@ -2861,7 +2884,9 @@ mod tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -2955,8 +2980,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         let data = two_strings();
-        let mut functions = Functions::new(world);
-        functions.data = Some(&data);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = Some(&data);
         machine.run(&script, &mut functions).unwrap();
         machine.stack().to_vec()
     }

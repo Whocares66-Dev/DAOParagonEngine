@@ -17,7 +17,7 @@ impl Functions<'_> {
     pub(crate) fn is_perceiving(&mut self, m: &mut Machine) -> Result<(), String> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
-        let creature = |id| self.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
+        let creature = |id| self.game.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
         let yes = creature(a) && self.creature_data(a).is_some_and(|c| c.perception.perceives(b));
         m.push(Value::Int(yes.into()));
         Ok(())
@@ -28,7 +28,7 @@ impl Functions<'_> {
         // any hostile in the creature's perception list; FALSE for anything not a
         // creature.
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+        let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let yes = creature && self.perceives_hostiles(o);
         m.push(Value::Int(yes.into()));
         Ok(())
@@ -39,9 +39,9 @@ impl Functions<'_> {
         // gate (FALSE unless it is a creature); the answer is the active party's, whoever
         // asks: any member perceiving a hostile. The pool outside the party is not asked.
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+        let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let yes = creature
-            && crate::game::party::membership::members(self.world)
+            && crate::game::party::membership::members(self.game.world)
                 .into_iter()
                 .any(|p| self.perceives_hostiles(p));
         m.push(Value::Int(yes.into()));
@@ -65,7 +65,7 @@ impl Functions<'_> {
         // update skips a dead perceiver) nor get the APPEAR that puts a party member back in combat state.
         let a = m.pop_object()?;
         let b = m.pop_object()?;
-        let creature = |id: u32| self.world.get(id).filter(|o| o.kind == ObjectType::Creature);
+        let creature = |id: u32| self.game.world.get(id).filter(|o| o.kind == ObjectType::Creature);
         let seen = match (creature(a), creature(b)) {
             (Some(x), Some(y)) => {
                 let d = crate::game::combat::perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
@@ -73,21 +73,21 @@ impl Functions<'_> {
                     && !x.creature.perception.perceives(b)
                     // The perceiver's area, `CCObject::Area` (0x00695180) as the handler finds it (0x0065A80C)
                     // and hands it on (0x006A2BB9: none, 0), and the other in it (+0x254, 0x006A2BF2).
-                    && self.world.area(a).is_some()
+                    && self.game.world.area(a).is_some()
                     && x.area == y.area
                     && self
-                        .data
-                        .and_then(|data| data.room_views(self.world, a, b))
+                        .game.tables
+                        .and_then(|data| data.room_views(self.game.world, a, b))
                         .unwrap_or(true)
-                    && !self.world.creature_dead(a)
+                    && !self.game.world.creature_dead(a)
                     && y.is_active()
-                    && !self.world.creature_dead(b)
+                    && !self.game.world.creature_dead(b)
                     && d < VISUAL_RADIUS
             }
             _ => false,
         };
         if seen {
-            crate::game::combat::perception::trigger_perception(self.world, a, b);
+            crate::game::combat::perception::trigger_perception(self.game.world, a, b);
         }
         m.push(Value::Int(seen.into()));
         Ok(())
@@ -114,7 +114,7 @@ impl Functions<'_> {
             // push_back with no lookup of the object).
             .filter(|&p| match filter {
                 0 => true,
-                1 => hostile_to(self.world, o, p), // IsHostileTo, 0x006B33AC
+                1 => hostile_to(self.game.world, o, p), // IsHostileTo, 0x006B33AC
                 _ => false,
             })
             .map(Value::Object)
@@ -149,7 +149,7 @@ impl Functions<'_> {
         // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`0x006713A1`), else 0.
         let ring = if args > 4 { m.pop_int()? } else { 0 }; // StackPopInteger called at 0x006713AE
         let found =
-            crate::game::combat::melee_ring::creatures_in_ring(self.world, owner, start, end, hostile_only, ring)
+            crate::game::combat::melee_ring::creatures_in_ring(self.game.world, owner, start, end, hostile_only, ring)
                 .into_iter()
                 .map(Value::Object)
                 .collect();

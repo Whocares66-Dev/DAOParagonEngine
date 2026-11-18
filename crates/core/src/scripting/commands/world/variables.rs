@@ -19,6 +19,7 @@ impl Functions<'_> {
         // `GetGameObjectById` (0x00657A28) does not find: the empty resource is pushed (0x00657AC8). A name not in the
         // table answers "" too (`ForScript_GetLocalResource` 0x00703370).
         let r = self
+            .game
             .world
             .get(o)
             .filter(|o| o.kind.has_script_state())
@@ -37,8 +38,8 @@ impl Functions<'_> {
         // name only. The table is GetLocalResource's: the module's, an area's or a CCObject's; the party, a world map and
         // a pin have none (slot 0x18 null, the `JZ` at 0x00657C37) and are left alone, as is an id `GetGameObjectById`
         // (0x00657BFC) does not find.
-        let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
-        if let Some(o) = self.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
+        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        if let Some(o) = self.game.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
             crate::scripting::commands::store(&mut o.locals.resources, name, r, declared_first);
         }
         Ok(())
@@ -54,7 +55,7 @@ impl Functions<'_> {
         // 0x18 non-null); the party, a world map and a pin have none (slot 0x18 null, the `JZ` at 0x00656CA5), nor
         // has an id `GetGameObjectById` (0x00656C68) does not find: the null location is pushed then
         // (StackPushEngineStructure(1, 0) at 0x00656CED, `CopyGameDefinedStructure` 0x00674AF0 copying none).
-        let v = match self.world.get(o).filter(|o| o.kind.has_script_state()) {
+        let v = match self.game.world.get(o).filter(|o| o.kind.has_script_state()) {
             None => Value::Engine(Engine {
                 kind: crate::game::commands::LOCATION,
                 id: 0,
@@ -79,8 +80,8 @@ impl Functions<'_> {
         // setters. The table is GetLocalLocation's: the module's, an area's or a CCObject's; the party, a world map and a
         // pin have none (slot 0x18 null, the `JZ` at 0x00656E56) and are left alone, as is an id `GetGameObjectById`
         // (0x00656E1B) does not find.
-        let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
-        if let Some(o) = self.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
+        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        if let Some(o) = self.game.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
             crate::scripting::commands::store(&mut o.locals.locations, name, l, declared_first);
         }
         Ok(())
@@ -96,7 +97,7 @@ impl Functions<'_> {
         // its slot 0x18 non-null); with none (the party, a world map, a pin: the `JZ` at 0x00656FD5) or no
         // object found (0x00656FA1), the handle -1 is pushed as it is (0x00656FE6; type 5 is copied as given
         // by `CopyGameDefinedStructure` 0x00674AF0). A name not in the table answers 0 (0x007030BA).
-        let v = match self.world.get(o).filter(|o| o.kind.has_script_state()) {
+        let v = match self.game.world.get(o).filter(|o| o.kind.has_script_state()) {
             None => Value::Engine(Engine {
                 kind: PLAYER,
                 id: NO_TABLE_PLAYER,
@@ -117,13 +118,13 @@ impl Functions<'_> {
     pub(crate) fn set_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
+        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
         let v = m.pop()?;
         if !matches!(v, Value::Engine(e) if e.kind == PLAYER) {
             return Err(format!("SetLocalPlayer given {v:?}"));
         }
         // 0x00657166: an object whose class has no variable table (the party, a world map, a pin) is left alone.
-        if let Some(o) = self.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
+        if let Some(o) = self.game.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
             let map = &mut o.locals.players;
             // ForScript_SetLocalPlayer (0x00703F50, called at 0x006571A9 with create 0): a declared name only, which
             // `Data::locals_declared_first` makes of every host's objects, as for the other setters. (The entry's flag byte, +0x10, which
@@ -144,7 +145,6 @@ impl Functions<'_> {
 mod get_local_location_tests {
     use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{
         GET_FACING_FROM_LOCATION, GET_LOCAL_LOCATION, SET_LOCAL_LOCATION, SET_LOCATION_POSITION,
     };
@@ -316,7 +316,9 @@ mod get_local_location_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+            .unwrap();
         match machine.stack() {
             [Value::Float(f)] => assert!((f + 90.0).abs() < 1e-3, "{f}"),
             s => panic!("{s:?}"),
@@ -344,7 +346,7 @@ mod get_local_location_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            let ran = machine.run(&script, &mut Functions::new(w));
+            let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             ran.map(|_| machine.stack().to_vec())
         };
         let name = || Value::String(Arc::from("SPOT"));
@@ -398,8 +400,8 @@ mod get_local_location_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
-        f.data = host;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = host;
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -440,7 +442,7 @@ mod get_local_location_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         ran.ok().map(|()| machine.stack().to_vec())
     }
 
@@ -606,7 +608,6 @@ mod get_local_location_tests {
 #[cfg(test)]
 mod get_local_player_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_LOCAL_PLAYER;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -749,7 +750,7 @@ mod get_local_player_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            let ran = machine.run(&script, &mut Functions::new(w));
+            let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             ran.map(|_| machine.stack().to_vec())
         };
         let name = || Value::String(Arc::from("P"));
@@ -776,7 +777,6 @@ mod get_local_player_tests {
 #[cfg(test)]
 mod set_local_player_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{GET_LOCAL_PLAYER, SET_LOCAL_PLAYER};
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -839,9 +839,9 @@ mod set_local_player_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         if declared {
-            f.data = Some(&Declared);
+            f.game.tables = Some(&Declared);
         }
         let result = machine.run(&script, &mut f);
         (result, machine.stack().to_vec())
@@ -1013,7 +1013,6 @@ mod set_local_player_tests {
 #[cfg(test)]
 mod get_local_resource_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_LOCAL_RESOURCE;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -1132,7 +1131,7 @@ mod get_local_resource_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            let ran = machine.run(&script, &mut Functions::new(w));
+            let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             ran.map(|_| machine.stack().to_vec())
         };
         let name = || Value::String(Arc::from("R"));
@@ -1188,7 +1187,6 @@ mod get_local_resource_tests {
 #[cfg(test)]
 mod set_local_resource_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{GET_LOCAL_RESOURCE, SET_LOCAL_RESOURCE};
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -1238,8 +1236,8 @@ mod set_local_resource_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
-        f.data = Some(&Declared);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&Declared);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -1357,7 +1355,11 @@ mod set_local_resource_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .is_err()
+        );
     }
 
     /// 0x00657C68 and 0x0070422C: the stored variable's changed byte (+0x10) is set, so the save writes it.

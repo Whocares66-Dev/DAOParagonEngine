@@ -185,14 +185,18 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
         match ending {
             Ending::Handler => {
                 let mut e = w.get(plate).unwrap().effects[0].clone();
-                Functions::new(&mut w).remove_area_of_effect(&mut e);
+                crate::scripting::delivery::functions(&mut w).remove_area_of_effect(&mut e);
                 assert_eq!(e.script.objects, [OBJECT_INVALID], "{ending:?}: object 0 none");
             }
             Ending::RemoveEffect => {
-                Functions::new(&mut w).remove_effect(plate, id);
+                crate::scripting::delivery::functions(&mut w).remove_effect(plate, id);
             }
             Ending::RemoveEffectById => {
-                crate::game::effects::life::remove_effect_by_id(&mut Functions::new(&mut w), plate, id);
+                crate::game::effects::life::remove_effect_by_id(
+                    &mut crate::scripting::delivery::functions(&mut w),
+                    plate,
+                    id,
+                );
             }
             Ending::HolderDestroyed => {
                 w.destroy(plate);
@@ -227,7 +231,7 @@ fn an_effects_removal_naming_no_area_effect_destroys_nothing() {
     ] {
         let mut e = aoe_effect(SPHERE_ROW);
         e.script.objects = objects;
-        Functions::new(&mut w).remove_area_of_effect(&mut e);
+        crate::scripting::delivery::functions(&mut w).remove_area_of_effect(&mut e);
         assert_eq!(e.script.objects, [OBJECT_INVALID], "{case}");
     }
     frame(&mut w, 16);
@@ -250,7 +254,7 @@ fn a_kept_effect_applied_again_makes_a_new_area_effect() {
     w.get_mut(plate).unwrap().state.insert("health", 1);
     apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
     let first = the_aoe(&w).unwrap();
-    Functions::new(&mut w).remove_all_effects_keep(plate);
+    crate::scripting::delivery::functions(&mut w).remove_all_effects_keep(plate);
     let mut kept = w.get(plate).unwrap().effects[0].clone();
     assert_eq!(kept.script.objects, [OBJECT_INVALID]);
     frame(&mut w, 16);
@@ -440,7 +444,7 @@ fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
     w.set_dead_for_test(dead, true);
     let asleep = joined_at(&mut w, ObjectType::Creature, area, v(0.5, 0.0, 0.0));
     w.get_mut(asleep).unwrap().active = false;
-    let l = Functions::new(&mut w).keep_location(crate::game::commands::Location {
+    let l = crate::scripting::delivery::functions(&mut w).keep_location(crate::game::commands::Location {
         area,
         position: Vec3::ZERO,
         facing: 0.0,

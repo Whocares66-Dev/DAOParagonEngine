@@ -473,27 +473,29 @@ pub fn check_use_why(
     tag: &str,
     given: u32,
 ) -> Result<(AbilityRow, u32), (i32, String)> {
-    if f.world.get(caster).is_none() || f.world.creature_dead(caster) {
+    if f.game.world.get(caster).is_none() || f.game.world.creature_dead(caster) {
         return Err((FAILED, "the caster is gone or dead".into()));
     }
-    if f.world
+    if f.game
+        .world
         .get(caster)
         .is_some_and(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err((FAILED, "the caster is not a creature".into()));
     }
     let row = f
-        .data
+        .game
+        .tables
         .and_then(|d| AbilityRow::read(d, ability))
         .ok_or_else(|| (FAILED, "the ability has no readable row in abi_base".to_owned()))?;
     let (item, item_tag) = if row.ability_type == ITEM_TYPE {
-        let item = item_for_use(f.world, caster, ability, tag, given).ok_or_else(|| {
+        let item = item_for_use(f.game.world, caster, ability, tag, given).ok_or_else(|| {
             (
                 FAILED,
                 "no item of that ability (and tag) in the caster's inventory".to_owned(),
             )
         })?;
-        (item, f.world.get(item).map(|o| o.tag.clone()).unwrap_or_default())
+        (item, f.game.world.get(item).map(|o| o.tag.clone()).unwrap_or_default())
     } else {
         (OBJECT_INVALID, String::new())
     };
@@ -517,7 +519,7 @@ pub fn use_item(
     ability: Option<i32>,
     point: Option<Vec3>,
 ) -> Result<i32, String> {
-    let world = &*f.world;
+    let world = &*f.game.world;
     let tag = {
         let o = world
             .get(item)
@@ -531,7 +533,7 @@ pub fn use_item(
         return Err("the item has no ability".into());
     }
     let (row, _) = check_use_why(f, caster, ability, &tag, item).map_err(|(_, why)| why)?;
-    let world = &mut *f.world;
+    let world = &mut *f.game.world;
     let target = match (target, point) {
         (Some(t), _) => t,
         (None, Some(_)) => OBJECT_INVALID,
@@ -663,13 +665,13 @@ pub fn ability_pending(
     at: Vec3,
 ) -> Result<(), i32> {
     let location = Location {
-        area: f.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+        area: f.game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
         position: at,
         facing: 0.0,
         orientation: None,
     };
     // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's, [`NOT_A_CREATURE`]).
-    if f.world.get(caster).is_none() {
+    if f.game.world.get(caster).is_none() {
         return Err(NOT_A_CREATURE);
     }
     // The command's result (+0x3D4) is read after the event (0x007A8568) and written nowhere before it: an answer left from
@@ -681,23 +683,24 @@ pub fn ability_pending(
     e.objects = vec![caster, target, item];
     e.locations = vec![location];
     if let Err(error) = f.run_on_object(caster, e) {
-        f.log
-            .push(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
+        f.game
+            .print(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
     }
     // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the quickbar's toggle of
     // the ability is reset whatever the answer.
-    let has_party_data = crate::gui::quickbar::has_party_data(f.world, caster);
-    let found = find_instance(f.world, f.data, caster, ability);
-    if let Some(o) = f.world.get_mut(caster) {
+    let has_party_data = crate::gui::quickbar::has_party_data(f.game.world, caster);
+    let found = find_instance(f.game.world, f.game.tables, caster, ability);
+    if let Some(o) = f.game.world.get_mut(caster) {
         o.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
     // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
-    let answer = f.world.get(caster).map(|o| o.command_result);
+    let answer = f.game.world.get(caster).map(|o| o.command_result);
     let item_ability = f
-        .data
+        .game
+        .tables
         .is_some_and(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE));
-    if item_ability && !crate::game::items::can_use::reserve_for_use(f.world, caster, item) {
+    if item_ability && !crate::game::items::can_use::reserve_for_use(f.game.world, caster, item) {
         return Err(FAILED);
     }
     match answer {
@@ -754,14 +757,15 @@ pub fn get_ability_gui_info(world: &World, data: Option<&dyn Data>, who: u32, ab
 /// `Combat::LineOfSight(caster, target, target id, 0)` (0x007A4DF3), [`attack_sight_ray`]; none: `Combat::LineOfSightToPoint(caster,
 /// point, -1)` (0x007A4DE1), [`point_sight_ray`]. Seen where the host has no collision; not where the caster is in no area or gone.
 pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point: Vec3) -> bool {
-    let ray = if f.world.get(target).is_some() {
+    let ray = if f.game.world.get(target).is_some() {
         crate::game::combat::attack::line_of_sight::attack_sight_ray(f, caster, target).map(|r| (r, target))
     } else {
-        crate::game::combat::attack::line_of_sight::point_sight_ray(f.world, caster, point)
+        crate::game::combat::attack::line_of_sight::point_sight_ray(f.game.world, caster, point)
             .map(|r| (r, crate::game::combat::attack::line_of_sight::NO_IGNORE))
     };
     let Some((ray, ignore)) = ray else { return false };
-    f.data
+    f.game
+        .tables
         .and_then(|d| d.attack_line_of_sight(ray.from, ray.to, ignore, ray.end, ray.mask))
         .unwrap_or(true)
 }
@@ -776,19 +780,23 @@ pub fn queue_aim_fire_if_seen(f: &Functions<'_>, caster: u32, target: u32, point
 pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, item: u32) -> Result<(), i32> {
     // No creature (the object's slot 0x10 answers none): -3, `COMMAND_FAILED_INVALID_DATA` (0x007A747A). The exe asks no
     // health of it.
-    if f.world
+    if f.game
+        .world
         .get(caster)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
     {
         return Err(crate::game::commands::INVALID_DATA);
     }
-    let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
-    if crate::game::effects::queries::effects_flags(f.world, f.data, caster) & disabled_mask(row.ability_type) != 0 {
+    let row = f.game.tables.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
+    if crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, caster)
+        & disabled_mask(row.ability_type)
+        != 0
+    {
         return Err(DISABLED);
     }
     if row.range == 0
         && target != caster
-        && f.world.get(target).is_some()
+        && f.game.world.get(target).is_some()
         && !crate::game::combat::attack::reach::in_striking_reach(f, caster, target)
     {
         return Err(FAILED);
@@ -805,8 +813,8 @@ pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32,
     };
     e.objects = vec![caster, item_object, target];
     if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
-        f.log
-            .push(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
+        f.game
+            .print(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
     }
     Ok(())
 }
@@ -831,17 +839,17 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&C
         e.ints = vec![ability];
         e.objects = vec![caster];
         e.locations = vec![Location {
-            area: f.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+            area: f.game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
             position: record.point,
             facing: 0.0,
             orientation: None,
         }];
         if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
-            f.log
-                .push(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
+            f.game
+                .print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
         }
     }
-    f.world.get_mut(caster).and_then(|o| o.creature.loaded.launched())
+    f.game.world.get_mut(caster).and_then(|o| o.creature.loaded.launched())
 }
 
 /// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at
@@ -862,9 +870,10 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&C
 /// let go (0x007A77F1). Any other is queued with no delay (`AIMaster::AddEventDeltaTime`, 0x007A781A) and its item let go at
 /// the use's end. The at-once impact is [`Functions::run_event_script`]'s.
 pub fn cast_impact(f: &mut Functions<'_>, caster: u32) {
-    let record = f.world.get(caster).map_or(CastRecord::RESET, |o| o.creature.cast);
+    let record = f.game.world.get(caster).map_or(CastRecord::RESET, |o| o.creature.cast);
     let item_ability = f
-        .data
+        .game
+        .tables
         .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, ""))
         .unwrap_or(0)
         == ITEM_TYPE;
@@ -874,27 +883,33 @@ pub fn cast_impact(f: &mut Functions<'_>, caster: u32) {
     e.objects = vec![caster, item_object, record.target];
     e.ints = vec![record.ability, record.resistance];
     e.locations = vec![Location {
-        area: f.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+        area: f.game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
         position: record.point,
         facing: 0.0,
         orientation: None,
     }];
-    let active_member = crate::game::party::membership::is_active_party_member(f.world, caster);
-    if !(item_ability && active_member) || f.scripts.is_none() {
-        queue_impact(f.world, caster, e);
+    let active_member = crate::game::party::membership::is_active_party_member(f.game.world, caster);
+    if !(item_ability && active_member) || f.game.scripts.is_none() {
+        queue_impact(f.game.world, caster, e);
         if item_ability && active_member {
-            crate::game::items::can_use::release_for_use(f.world, caster, record.item);
+            crate::game::items::can_use::release_for_use(f.game.world, caster, record.item);
         }
         return;
     }
-    let name = crate::scripting::events::event_script(f.world, f.data, caster, ABILITY_CAST_IMPACT, Some(ABILITY_CORE));
+    let name = crate::scripting::events::event_script(
+        f.game.world,
+        f.game.tables,
+        caster,
+        ABILITY_CAST_IMPACT,
+        Some(ABILITY_CORE),
+    );
     if let Err(error) = f.deliver(caster, e, &name) {
-        f.log.push(format!(
+        f.game.print(format!(
             "ABILITY_CAST_IMPACT (ability {}) of {caster}: {error}",
             record.ability
         ));
     }
-    crate::game::items::can_use::release_for_use(f.world, caster, record.item);
+    crate::game::items::can_use::release_for_use(f.game.world, caster, record.item);
 }
 
 /// `CProjectile::QueueAbilityCastImpact` (0x007E71C0): an ability projectile's impact, which `CProjectile::RaiseImpact`
@@ -1263,8 +1278,8 @@ mod tests {
 
     /// `usable` over a world and its tables.
     fn usable_with(world: &mut World, data: &dyn Data, caster: u32, ability: i32) -> Result<(), i32> {
-        let mut f = Functions::new(world);
-        f.data = Some(data);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(data);
         usable(&mut f, caster, ability)
     }
 
@@ -1275,8 +1290,8 @@ mod tests {
         caster: u32,
         ability: i32,
     ) -> Result<(AbilityRow, u32), (i32, String)> {
-        let mut f = Functions::new(world);
-        f.data = Some(data);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(data);
         check_use_why(&mut f, caster, ability, "", OBJECT_INVALID)
     }
 
@@ -1288,15 +1303,15 @@ mod tests {
         let (mut world, _scripts, caster, _) = scene(RESULT_SUCCESS);
         assert!(usable_with(&mut world, &effect_rows(), caster, ARCANE_BOLT).is_ok());
         let effects = effect_rows();
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&effects);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&effects);
         let stun = f.new_effect(1027, caster);
         let paralysis = f.new_effect(8, caster);
         assert_eq!((stun.flags, stun.animation), (543, 271));
         assert_eq!((paralysis.flags, paralysis.animation), (0, 0));
         assert_eq!(f.new_effect(0, caster).flags, 0);
         f.apply_effect_on_object(caster, paralysis);
-        assert_eq!(f.world.get(caster).unwrap().effects[0].flags, 0xFF);
+        assert_eq!(f.game.world.get(caster).unwrap().effects[0].flags, 0xFF);
         // Spells (bit 16) are among both effects' flags.
         assert_eq!(
             usable_with(&mut world, &effect_rows(), caster, ARCANE_BOLT).err(),
@@ -1405,8 +1420,8 @@ mod tests {
         );
         let rows = reason_rows();
         let reason = |w: &mut World| {
-            let mut f = Functions::new(w);
-            f.data = Some(&rows);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&rows);
             can_use_ability(&mut f, caster, ARCANE_BOLT, "")
                 .map(|_| ())
                 .map_err(|r| r.reason)
@@ -1428,8 +1443,8 @@ mod tests {
             if let Some(conjured) = conjuring {
                 crate::game::abilities::gate::conjuring_for_test(w, caster, conjured);
             }
-            let mut f = Functions::new(w);
-            f.data = Some(&rows);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&rows);
             can_use_ability(&mut f, caster, ability, "")
                 .map(|_| ())
                 .map_err(|r| r.reason)
@@ -1446,11 +1461,11 @@ mod tests {
         );
         let effects = effect_rows();
         let paralysis = {
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&effects);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&effects);
             f.new_effect(8, caster)
         };
-        Functions::new(&mut world).apply_effect_on_object(caster, paralysis);
+        crate::scripting::delivery::functions(&mut world).apply_effect_on_object(caster, paralysis);
         assert_eq!(reason(&mut world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
         // An active modal ability is usable with no more said (so it can be turned off).
         world.get_mut(caster).unwrap().creature.modal.push(ARCANE_BOLT);
@@ -1593,9 +1608,9 @@ mod tests {
     #[test]
     fn pending_runs_on_the_casters_script_and_reads_the_answer() {
         let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ROWS);
         assert_eq!(
             ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Ok(())
@@ -1604,8 +1619,8 @@ mod tests {
         assert_eq!(objects(&world, caster), [caster, target, OBJECT_INVALID]);
         // A refusal (COMMAND_RESULT_FAILED_NO_RESOURCES, -5 say) fails the command with -1.
         let (mut world, mut scripts, caster, target) = scene(-5);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
         assert_eq!(
             ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Err(FAILED)
@@ -1640,9 +1655,9 @@ mod tests {
             event_keeper("mage_core", result),
         )]));
         let answer = {
-            let mut f = Functions::new(&mut world);
-            f.scripts = Some(&mut scripts);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.scripts = Some(&mut scripts);
+            f.game.tables = Some(&ROWS);
             ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, at)
         };
         let event = world.get(caster).unwrap().locals.events.get("e").cloned();
@@ -1707,9 +1722,9 @@ mod tests {
                 "mage_core".to_owned(),
                 recorder("mage_core", answer(result)),
             )]));
-            let mut f = Functions::new(&mut world);
-            f.scripts = Some(&mut scripts);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.scripts = Some(&mut scripts);
+            f.game.tables = Some(&ROWS);
             let _ = ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO);
             let gui = &world.get(caster).unwrap().creature.ability_gui;
             assert_eq!(
@@ -1727,9 +1742,9 @@ mod tests {
         let (mut world, mut scripts, _, target) = scene(RESULT_SUCCESS);
         let gone = target + 1000;
         assert!(world.get(gone).is_none());
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ROWS);
         assert_eq!(
             ability_pending(&mut f, gone, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Err(NOT_A_CREATURE)
@@ -1759,9 +1774,9 @@ mod tests {
                 "mage_core".to_owned(),
                 recorder("mage_core", Vec::new()),
             )]));
-            let mut f = Functions::new(&mut world);
-            f.scripts = Some(&mut scripts);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.scripts = Some(&mut scripts);
+            f.game.tables = Some(&ROWS);
             assert_eq!(
                 ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
                 expected,
@@ -1773,17 +1788,17 @@ mod tests {
     #[test]
     fn cast_start_and_launch_run_ability_core() {
         let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ROWS);
         assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID), Ok(()));
         // ability_core, not mage_core, ran it, as the caster: object 2 the target.
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
         assert_eq!(objects(&world, caster), [caster, OBJECT_INVALID, target]);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ROWS);
-        f.world.get_mut(caster).unwrap().locals.ints.clear();
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ROWS);
+        f.game.world.get_mut(caster).unwrap().locals.ints.clear();
         let record = CastRecord {
             ability: ARCANE_BOLT,
             target,
@@ -1805,9 +1820,9 @@ mod tests {
         let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
         let mut scripts = keeper();
         world.get_mut(caster).unwrap().locals.events.clear();
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ROWS);
         assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID), Ok(()));
         let e = world
             .get(caster)
@@ -2347,8 +2362,8 @@ mod item_tests {
         ability: Option<i32>,
         point: Option<Vec3>,
     ) -> Result<i32, String> {
-        let mut f = Functions::new(world);
-        f.data = Some(&ITEM_ROWS);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&ITEM_ROWS);
         use_item(&mut f, caster, item, None, ability, point)
     }
 
@@ -2381,9 +2396,9 @@ mod item_tests {
             ],
         ));
         let mut scripts = Table(HashMap::from([("hero_core".to_owned(), script)]));
-        let mut f = Functions::new(world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ITEM_ROWS);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ITEM_ROWS);
         ability_pending(&mut f, hero, POULTICE, hero, item, Vec3::ZERO)
     }
 
@@ -2671,14 +2686,14 @@ mod item_tests {
                 })
                 .collect()
         };
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ITEM_ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ITEM_ROWS);
         assert_eq!(cast_start(&mut f, hero, POULTICE, hero, item), Ok(()));
         assert_eq!(objects(&world), [hero, item, hero]);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ITEM_ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ITEM_ROWS);
         let record = CastRecord {
             ability: POULTICE,
             target: hero,
@@ -2689,8 +2704,8 @@ mod item_tests {
         assert_eq!(objects(&world), [hero, u32::MAX, u32::MAX]);
         world.now = 1.0;
         world.get_mut(hero).unwrap().creature.cast = record;
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&ITEM_ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&ITEM_ROWS);
         cast_impact(&mut f, hero);
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.objects, [hero, item, hero]);
@@ -2841,7 +2856,6 @@ mod abilities_tests {
     use crate::game::party::item_abilities::ItemInstance;
     use crate::game::party::item_abilities::has_ability_source;
     use crate::game::party::membership::set_follower_state;
-    use crate::scripting::commands::Functions;
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::Op;
     use crate::scripting::machine::Script;
@@ -2963,18 +2977,22 @@ mod abilities_tests {
         let foe = creature(&mut w, area);
         w.get_mut(foe).unwrap().position = Vec3::new(4.0, 0.0, 0.0);
         let point = Vec3::new(0.0, 9.0, 0.0);
-        let end = crate::game::combat::attack::line_of_sight::attack_sight_ray(&Functions::new(&mut w), me, foe)
-            .unwrap()
-            .end;
+        let end = crate::game::combat::attack::line_of_sight::attack_sight_ray(
+            &crate::scripting::delivery::functions(&mut w),
+            me,
+            foe,
+        )
+        .unwrap()
+        .end;
         let clear = SightOf { ignore: foe, end };
         let blocked = SightOf {
             ignore: foe,
             end: point,
         };
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&clear);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&clear);
         assert!(crate::game::combat::ability::queue_aim_fire_if_seen(&f, me, foe, point));
-        f.data = Some(&blocked);
+        f.game.tables = Some(&blocked);
         assert!(
             !crate::game::combat::ability::queue_aim_fire_if_seen(&f, me, foe, point),
             "the point is not what a target's sight asks"
@@ -2999,15 +3017,15 @@ mod abilities_tests {
             ignore: crate::game::combat::attack::line_of_sight::NO_IGNORE,
             end: Vec3::new(1.0, 1.0, 1.0),
         };
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&clear);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&clear);
         assert!(crate::game::combat::ability::queue_aim_fire_if_seen(
             &f,
             me,
             OBJECT_INVALID,
             point
         ));
-        f.data = Some(&blocked);
+        f.game.tables = Some(&blocked);
         assert!(!crate::game::combat::ability::queue_aim_fire_if_seen(
             &f,
             me,
@@ -3044,8 +3062,8 @@ mod abilities_tests {
 
     /// `CanUseAbility` as the quickbar and the order ask it: the reason left written, or the refusal.
     fn can_use(w: &mut World, caster: u32, ability: i32, tag: &str) -> Result<Option<i32>, Refusal> {
-        let mut f = Functions::new(w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&ROWS);
         can_use_ability(&mut f, caster, ability, tag)
     }
 
@@ -3629,8 +3647,8 @@ mod abilities_tests {
         let c = creature(&mut w, area);
         let conjuring = |w: &mut World, ability: i32, conjured: i32| {
             crate::game::abilities::gate::conjuring_for_test(w, c, conjured);
-            let mut f = Functions::new(w);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&ROWS);
             can_use_ability(&mut f, c, ability, "").map_err(|r| r.reason)
         };
         assert_eq!(conjuring(&mut w, SPELL, SPELL), Err(Some(REASON_CASTING)));
@@ -3656,16 +3674,16 @@ mod abilities_tests {
             .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
         w.get_mut(c).unwrap().inventory.push(potion);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert_eq!(
             check_use_why(&mut f, c, ITEM, "", OBJECT_INVALID).map(|(_, i)| i),
             Ok(potion)
         );
         assert_eq!(check_use_why(&mut f, c, ITEM, "", potion).map(|(_, i)| i), Ok(potion));
         // The exe fetches a given item by its id alone (`GetItemById`, 0x0074413A): another's item is found as well.
-        let other = creature(f.world, area);
-        let theirs = item(f.world, other, 1, ITEM, "gen_im_potion", None);
+        let other = creature(f.game.world, area);
+        let theirs = item(f.game.world, other, 1, ITEM, "gen_im_potion", None);
         assert_eq!(check_use_why(&mut f, c, ITEM, "", theirs).map(|(_, i)| i), Ok(theirs));
         // `FindAbilityItem` (0x006A6400) called with its flag clear (0x007440A9): no item of the tag, so the first of the ability
         // is the one used (0x006A6487, 0x006A6489), a backpack's alone: a worn item of the ability is never found.
@@ -3673,18 +3691,19 @@ mod abilities_tests {
             check_use_why(&mut f, c, ITEM, "other", OBJECT_INVALID).map(|(_, i)| i),
             Ok(potion)
         );
-        let alone = creature(f.world, area);
-        f.world
+        let alone = creature(f.game.world, area);
+        f.game
+            .world
             .get_mut(alone)
             .unwrap()
             .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
-        item(f.world, alone, 1, ITEM, "worn_only", Some(0));
+        item(f.game.world, alone, 1, ITEM, "worn_only", Some(0));
         assert!(check_use_why(&mut f, alone, ITEM, "", OBJECT_INVALID).is_err());
         // No row: no use, whatever CanUseAbility would say.
         assert!(check_use_why(&mut f, c, 999, "", OBJECT_INVALID).is_err());
         assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_ok());
-        crate::test_support::set_health(f.world, c, 0.0);
+        crate::test_support::set_health(f.game.world, c, 0.0);
         assert!(
             check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_err(),
             "a dead caster"
@@ -3759,8 +3778,8 @@ mod abilities_tests {
     fn use_ability_start_0x00743f50_adds_the_held_conjure_effect_at_once() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert_eq!(add_conjure_effect(&mut f, c, 0, SPELL, 1000), 0);
         let id = add_conjure_effect(&mut f, c, 12, SPELL, 1500);
         assert_ne!(id, 0);
@@ -3815,8 +3834,8 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let id = {
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&ROWS);
             add_conjure_effect(&mut f, c, 12, SPELL, 1500)
         };
         assert_eq!(conjure_first_run(&mut w, Some(&ROWS), c, 2, 0, id), Ok(false));
@@ -3842,8 +3861,8 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         flags(&mut w, c, crate::game::effects::FLAG_DISABLE_SPELLS);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert_eq!(
             cast_start(&mut f, c, SPELL, c, OBJECT_INVALID),
             Err(crate::game::combat::ability::DISABLED)
@@ -3908,18 +3927,18 @@ mod abilities_tests {
         };
         let mut scripts = core();
         w.get_mut(c).unwrap().creature.cast = record(ITEM, potion);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
+        f.game.scripts = Some(&mut scripts);
         cast_impact(&mut f, c);
         assert!(w.next_due().is_none(), "nothing queued: it ran");
         assert_eq!(w.get(c).unwrap().locals.objects.get("o0"), Some(&c));
         assert!(w.get(potion).unwrap().item.as_ref().unwrap().reservations.is_empty());
         // A spell's impact, and an item's outside the party, are queued.
         w.get_mut(c).unwrap().creature.cast = record(SPELL, OBJECT_INVALID);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
+        f.game.scripts = Some(&mut scripts);
         cast_impact(&mut f, c);
         assert_eq!(
             w.next_due().map(|q| q.event.kind),
@@ -3930,9 +3949,9 @@ mod abilities_tests {
             target: other,
             ..record(ITEM, potion)
         };
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
+        f.game.scripts = Some(&mut scripts);
         cast_impact(&mut f, other);
         assert_eq!(
             w.next_due().map(|q| q.event.kind),
@@ -4129,8 +4148,8 @@ mod abilities_tests {
         let (mut w, area) = world();
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let c = creature(&mut w, area);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_ok());
         assert!(check_use_why(&mut f, placeable, SPELL, "", OBJECT_INVALID).is_err());
     }
@@ -4140,10 +4159,10 @@ mod abilities_tests {
     fn use_ability_start_0x00743f50_a_dead_caster_queues_nothing() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_ok());
-        crate::test_support::set_health(f.world, c, 0.0);
+        crate::test_support::set_health(f.game.world, c, 0.0);
         assert!(check_use_why(&mut f, c, SPELL, "", OBJECT_INVALID).is_err());
     }
 
@@ -4167,8 +4186,8 @@ mod abilities_tests {
         }
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert!(check_use_why(&mut f, c, 999, "", OBJECT_INVALID).is_err(), "no row");
     }
 
@@ -4183,8 +4202,8 @@ mod abilities_tests {
             .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, ITEM);
         let other = creature(&mut w, area);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert!(
             check_use_why(&mut f, c, ITEM, "", OBJECT_INVALID).is_err(),
             "none in the backpack"
@@ -4193,8 +4212,8 @@ mod abilities_tests {
             check_use_why(&mut f, c, ITEM, "", other).is_err(),
             "object 1 a creature"
         );
-        let potion = item(f.world, c, 1, ITEM, "gen_im_potion", None);
-        f.world.destroy(potion);
+        let potion = item(f.game.world, c, 1, ITEM, "gen_im_potion", None);
+        f.game.world.destroy(potion);
         assert!(check_use_why(&mut f, c, ITEM, "", potion).is_err(), "object 1 gone");
     }
 
@@ -4211,8 +4230,8 @@ mod abilities_tests {
         let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
         w.get_mut(c).unwrap().inventory.push(potion);
         let check = |w: &mut World, ability: i32, tag: &str| {
-            let mut f = Functions::new(w);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&ROWS);
             check_use_why(&mut f, c, ability, tag, OBJECT_INVALID).map(|(_, i)| i)
         };
         cool(&mut w, c, ITEM, "");
@@ -4630,7 +4649,7 @@ mod abilities_tests {
         };
         let mut ids = Vec::new();
         {
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             for tag in ["potion_a", "potion_a", "potion_b"] {
                 ids.push(restore_item(&mut f, party, &saved(tag), Holding::Pack).unwrap());
             }
@@ -4714,9 +4733,9 @@ mod abilities_tests {
             item: potion,
             ..crate::game::combat::CastRecord::RESET
         };
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
+        f.game.scripts = Some(&mut scripts);
         cast_impact(&mut f, c);
         let queued = w.next_due().expect("queued");
         assert_eq!(queued.event.objects[1], OBJECT_INVALID);
@@ -4730,8 +4749,8 @@ mod abilities_tests {
         let door = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let c = creature(&mut w, area);
         crate::test_support::set_health(&mut w, c, 0.0);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert_eq!(
             cast_start(&mut f, door, SPELL, c, OBJECT_INVALID),
             Err(crate::game::commands::INVALID_DATA)
@@ -4751,8 +4770,8 @@ mod abilities_tests {
         let near = creature(&mut w, area);
         w.get_mut(near).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
         let lever = w.add(ObjectType::Placeable, "l", "l", area, Vec3::new(50.0, 0.0, 0.0));
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert_eq!(
             cast_start(&mut f, c, MELEE_SHIELD, far, OBJECT_INVALID),
             Err(crate::game::combat::attack::FAILED)
@@ -4776,8 +4795,8 @@ mod abilities_tests {
         let far = creature(&mut w, area);
         w.get_mut(far).unwrap().position = Vec3::new(50.0, 0.0, 0.0);
         flags(&mut w, c, crate::game::effects::FLAG_DISABLE_ITEMS);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         assert_eq!(
             cast_start(&mut f, c, ITEM, far, OBJECT_INVALID),
             Err(crate::game::combat::ability::DISABLED)
@@ -4799,9 +4818,9 @@ mod abilities_tests {
             ..crate::game::combat::CastRecord::RESET
         };
         let mut scripts = core();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
+        f.game.scripts = Some(&mut scripts);
         cast_impact(&mut f, c);
         let queued = w.next_due().expect("queued");
         assert_eq!(queued.event.kind, crate::game::combat::ability::ABILITY_CAST_IMPACT);
@@ -4815,8 +4834,8 @@ mod abilities_tests {
     fn effect_matcher_vfx_is_0x00742d10_compares_the_engine_int_2_not_the_script_int_0() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         let id = add_conjure_effect(&mut f, c, 12, SPELL, 1500);
         for e in w.get_mut(c).unwrap().effects.iter_mut().filter(|e| e.id == id) {
             assert_eq!(
@@ -4827,12 +4846,12 @@ mod abilities_tests {
             e.script.ints[0] = 99;
         }
         let listed = |w: &World| w.get(c).unwrap().effects.iter().any(|e| e.id == id && !e.invalid);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         remove_visual_effects(&mut f, c, 99, SPELL);
         assert!(listed(&w), "the script int 0 is not what is compared");
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ROWS);
         remove_visual_effects(&mut f, c, 12, SPELL);
         assert!(!listed(&w), "the engine int 2 is");
     }

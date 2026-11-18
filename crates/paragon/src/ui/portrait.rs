@@ -332,8 +332,8 @@ fn write_hero_stats_xml(
     let Some(install) = install else { return };
     let players = daolib_sys::save::own_characters_dir();
     let data = crate::scripting::install_data::InstallData::new(&install.0, talks.as_deref());
-    let mut functions = paragon_core::scripting::commands::Functions::new(&mut world.0);
-    functions.data = Some(&data);
+    let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
+    functions.game.tables = Some(&data);
     let folder = folder.0.as_deref().unwrap_or_default();
     let Some(stats) = paragon_core::gui::hero_stats::write_hero_stats_xml(&functions, &players, folder) else {
         return;

@@ -17,10 +17,10 @@ impl Functions<'_> {
         // BeginTrainingStep (0x00663760): the event argument is popped only for more than 2 arguments, else it is 0
         // (`006637a2 JLE 0x006637b7` after `CMP argc,2` at 0x00663796, the local zeroed at 0x0066379b).
         let arg = if args > 2 { m.pop_int()? } else { 0 }; // StackPopInteger at 0x006637AE
-        if self.world.get(self.world.module()).is_none() {
+        if self.game.world.get(self.game.world.module()).is_none() {
             return Ok(());
         }
-        let ui = &mut self.world.interface; // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
+        let ui = &mut self.game.world.interface; // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
         ui.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step,
             kind,
@@ -37,7 +37,7 @@ impl Functions<'_> {
         // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
         // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
         let arg = if args > 1 { m.pop_int()? } else { 0 };
-        if let Some(slot) = self.world.interface.gui_highlights.get_mut(element) {
+        if let Some(slot) = self.game.world.interface.gui_highlights.get_mut(element) {
             *slot = Some(arg);
         }
         Ok(())
@@ -49,7 +49,7 @@ impl Functions<'_> {
     // (0x0066373A) is left: the control here is a value of the world's interface, always there. It answers 0.
     pub(crate) fn set_training_mode_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let mode = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x00663703
-        if self.world.get(self.world.module()).is_some() {
+        if self.game.world.get(self.game.world.module()).is_some() {
             self.set_training_mode(mode)?; // CALL 0x00692E90 at 0x00663751
         }
         Ok(())
@@ -58,7 +58,7 @@ impl Functions<'_> {
     // ShowTutorial 0x00651780: handler (DAOLib dev/script_commands)
     pub(crate) fn show_tutorial(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
-        self.log.push(format!("tutorial: {id}"));
+        self.game.print(format!("tutorial: {id}"));
         Ok(())
     }
 }
@@ -90,10 +90,7 @@ mod tests {
         args: u8,
         after: &[Value],
     ) -> (Result<(), ()>, Vec<Value>) {
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: BEGIN_TRAINING_STEP,
@@ -104,7 +101,9 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let result = machine.run(&script, &mut Functions::new(w)).map_err(|_| ());
+        let result = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|_| ());
         (result, machine.stack().to_vec())
     }
 
@@ -281,10 +280,7 @@ mod tests {
         args: u8,
         after: &[Value],
     ) -> (Result<(), ()>, Vec<Value>) {
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: HIGHLIGHT_GUI_ELEMENT,
@@ -295,7 +291,9 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let result = machine.run(&script, &mut Functions::new(w)).map_err(|_| ());
+        let result = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|_| ());
         (result, machine.stack().to_vec())
     }
 
@@ -467,10 +465,7 @@ mod tests {
     fn play_or_stop_music_0x0065cfd0_pops_the_name_and_goes_on() {
         use crate::scripting::commands::names::{PLAY_MUSIC, SHOW_TUTORIAL, STOP_MUSIC};
         use crate::{
-            scripting::{
-                commands::Functions,
-                machine::{Machine, Op, Script},
-            },
+            scripting::machine::{Machine, Op, Script},
             world::World,
         };
         use std::sync::Arc;
@@ -488,10 +483,10 @@ mod tests {
             ];
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             assert!(machine.run(&script, &mut f).is_ok());
             assert!(
-                f.log.iter().any(|l| l == "tutorial: 9"),
+                f.game.printed().iter().any(|l| l == "tutorial: 9"),
                 "the script ran past the music command"
             );
             assert_eq!(machine.stack(), []);

@@ -77,11 +77,11 @@ fn every_scene_shown_by_id_is_told_with_its_id() {
 #[test]
 fn a_scene_is_told_once_per_show() {
     let mut w = World::default();
-    let mut f = crate::scripting::commands::Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert!(crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
     assert!(!crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
-    crate::gui::system::gui_closed(f.world, Screen::Journal.id());
-    let mut f = crate::scripting::commands::Functions::new(&mut w);
+    crate::gui::system::gui_closed(f.game.world, Screen::Journal.id());
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert!(crate::gui::system::gui_opened(&mut f, Screen::Journal.id(), false));
 }
 

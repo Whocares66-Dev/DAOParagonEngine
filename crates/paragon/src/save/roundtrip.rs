@@ -12,7 +12,6 @@
 use crate::save::capture::game_record::capture;
 use crate::save::savegame;
 use daolib_sys::save::{Save, SavedArea};
-use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 use std::collections::BTreeMap;
@@ -133,7 +132,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
             area,
             paragon_core::math::Vec3::from_array(c.position),
         );
-        savegame::saved_objects::apply_creature(&mut Functions::new(world), id, c);
+        savegame::saved_objects::apply_creature(&mut paragon_core::scripting::delivery::functions(world), id, c);
     }
     for p in &saved.placeables {
         let id = world.add_as(
@@ -147,7 +146,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         if let Some(o) = world.get_mut(id) {
             o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
         }
-        savegame::saved_objects::apply_placeable(&mut Functions::new(world), id, p);
+        savegame::saved_objects::apply_placeable(&mut paragon_core::scripting::delivery::functions(world), id, p);
     }
     for s in &saved.stores {
         let id = world.add_as(
@@ -159,7 +158,12 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
             paragon_core::math::Vec3::from_array(s.position),
         );
         let template = paragon_data::templates::store_template(install, &s.template);
-        savegame::saved_objects::apply_store(&mut Functions::new(world), id, template.as_ref(), s);
+        savegame::saved_objects::apply_store(
+            &mut paragon_core::scripting::delivery::functions(world),
+            id,
+            template.as_ref(),
+            s,
+        );
     }
     for t in &saved.triggers {
         let id = world.add_as(
@@ -174,7 +178,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
             o.load_rotation(paragon_core::math::Quat::from_array(t.orientation));
         }
         savegame::saved_objects::apply_saved(
-            &mut Functions::new(world),
+            &mut paragon_core::scripting::delivery::functions(world),
             id,
             &savegame::SavedObject::Trigger(Box::new(t.clone())),
         );
@@ -192,7 +196,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
             o.load_rotation(paragon_core::math::Quat::from_array(w.orientation));
         }
         savegame::saved_objects::apply_saved(
-            &mut Functions::new(world),
+            &mut paragon_core::scripting::delivery::functions(world),
             id,
             &savegame::SavedObject::Waypoint(w.clone()),
         );

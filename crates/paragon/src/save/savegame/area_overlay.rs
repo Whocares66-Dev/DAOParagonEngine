@@ -357,7 +357,7 @@ pub fn restore_aoe(
     area: u32,
     s: &daolib_sys::save::SavedAoe,
 ) -> u32 {
-    let world = &mut *functions.world;
+    let world = &mut *functions.game.world;
     let id = world.add_as(
         Some(s.id),
         ObjectType::AreaOfEffect,
@@ -387,7 +387,7 @@ pub fn restore_aoe(
     };
     paragon_core::game::combat::aoe::read_fields(functions, id, saved);
     // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
-    if let Some(o) = functions.world.get_mut(id) {
+    if let Some(o) = functions.game.world.get_mut(id) {
         let facing = o.facing();
         if let Some(a) = o.aoe.as_mut() {
             a.place_corners(paragon_core::math::Vec3::from_array(s.position), facing);

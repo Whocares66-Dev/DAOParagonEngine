@@ -98,7 +98,7 @@ impl WorldMap {
 impl World {
     /// The click: [`Functions::world_map_travel`] with the world's own script machine.
     pub fn world_map_travel(&mut self, from_area: &str, index: usize) -> bool {
-        Functions::new(self).world_map_travel(from_area, index)
+        crate::scripting::delivery::functions(self).world_map_travel(from_area, index)
     }
 
     /// `WorldMapStartTravelling` (`WorldMap::StartTravelling` 0x00700990), in its order: the encounter's area and waypoint
@@ -129,7 +129,7 @@ impl World {
 
     /// The movie's pre-transition: [`Functions::world_map_pre_transition`] with the world's own script machine.
     pub fn world_map_pre_transition(&mut self) -> bool {
-        Functions::new(self).world_map_pre_transition()
+        crate::scripting::delivery::functions(self).world_map_pre_transition()
     }
 
     /// Step 2 of an area load (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, the CALL at 0x006C8FE1): with the world map
@@ -149,7 +149,7 @@ impl World {
 
     /// The movie's close: [`Functions::world_map_closed`] with the world's own script machine.
     pub fn world_map_closed(&mut self, kind: i32) {
-        Functions::new(self).world_map_closed(kind);
+        crate::scripting::delivery::functions(self).world_map_closed(kind);
     }
 
     /// Whether the loading screen is the world map (`GameModeLoading` +0x14C is 0x10, tested at 0x006C8FBA): the load's
@@ -240,10 +240,10 @@ impl Functions<'_> {
     /// 0x00700812), so the travel it starts is under way when the message's handler returns. False where nothing was
     /// raised: another mode than the GUI's, no primary map, or no pin at the index.
     pub fn world_map_travel(&mut self, from_area: &str, index: usize) -> bool {
-        let Some(event) = self.world.begin_travel_event(from_area, index) else {
+        let Some(event) = self.game.world.begin_travel_event(from_area, index) else {
             return false;
         };
-        let module = self.world.module();
+        let module = self.game.world.module();
         self.run_event_script(module, event);
         true
     }
@@ -253,8 +253,8 @@ impl Functions<'_> {
     /// (`RaisePreTransitionEvent` 0x00700830, `AIMaster::DeliverNow` at 0x007008AE). Every message acts; true always (the
     /// handler's answer).
     pub fn world_map_pre_transition(&mut self) -> bool {
-        if self.world.begin_transition() {
-            let module = self.world.module();
+        if self.game.world.begin_transition() {
+            let module = self.game.world.module();
             let mut event = EventData::new(PRE_TRANSITION);
             event.creator = OBJECT_INVALID;
             event.target = module;
@@ -266,8 +266,8 @@ impl Functions<'_> {
     /// The movie's `WorldMapClosed <n>` (0x00700610): the journey ended and WORLD_MAP_CLOSED delivered to the module
     /// (`AIMaster::DeliverNow` at 0x007006C6).
     pub fn world_map_closed(&mut self, kind: i32) {
-        let event = self.world.end_journey(kind);
-        let module = self.world.module();
+        let event = self.game.world.end_journey(kind);
+        let module = self.game.world.module();
         self.run_event_script(module, event);
     }
 }

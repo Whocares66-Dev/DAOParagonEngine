@@ -15,7 +15,7 @@ impl Functions<'_> {
         // GetCreatureMoney (0x0066A980): 0 for anything not a creature.
         let o = m.pop_object()?;
         let v = if self.purse(o).is_some() {
-            self.world.money(o)
+            self.game.world.money(o)
         } else {
             0
         };
@@ -31,11 +31,12 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let notify = m.pop_int()? != 0;
         if self.purse(o).is_some() {
-            let old = self.world.money(o);
-            self.world.set_money(o, coppers);
-            if notify && coppers != old && in_party(self.world, o) {
+            let old = self.game.world.money(o);
+            self.game.world.set_money(o, coppers);
+            if notify && coppers != old && in_party(self.game.world, o) {
                 let change = coppers.wrapping_sub(old);
-                self.world
+                self.game
+                    .world
                     .interface
                     .alert_requests
                     .push(crate::gui::AlertRequest::Money(change));
@@ -53,9 +54,10 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let notify = m.pop_int()? != 0;
         if self.purse(o).is_some() {
-            self.world.purse_add(o, coppers);
-            if notify && coppers != 0 && in_party(self.world, o) {
-                self.world
+            self.game.world.purse_add(o, coppers);
+            if notify && coppers != 0 && in_party(self.game.world, o) {
+                self.game
+                    .world
                     .interface
                     .alert_requests
                     .push(crate::gui::AlertRequest::Money(coppers));
@@ -74,7 +76,6 @@ mod tests {
     use crate::game::party::membership::set_follower_state;
     use crate::gui::interface_queues::take_alert_requests;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{
         ADD_CREATURE_MONEY, GET_CREATURE_MONEY, SET_CREATURE_MONEY, SET_FOLLOWER_STATE,
     };
@@ -188,7 +189,7 @@ mod tests {
             let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
             let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
-            let result = machine.run(&script, &mut Functions::new(w));
+            let result = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             (result, machine.stack().to_vec())
         };
         let mut w = World::default();

@@ -109,12 +109,12 @@ fn an_unlooted_corpse_decays_into_its_shown_bag() {
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let bag = bag_of(&mut w, c);
     let mut gone_at = None;
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     for update in 1..=UPDATES {
-        f.world.now += 1.0;
+        f.game.world.now += 1.0;
         decay_corpses(&mut f, 1.0);
-        f.world.destroy_due();
-        if gone_at.is_none() && f.world.get(c).is_none() {
+        f.game.world.destroy_due();
+        if gone_at.is_none() && f.game.world.get(c).is_none() {
             gone_at = Some(update);
         }
     }
@@ -142,16 +142,16 @@ fn an_emptied_bag_ends_the_corpses_interaction_and_starts_its_fade() {
     let bag = bag_of(&mut w, c);
     // The body bag template's "nothing may be added" (+0x618), which a bag's emptying asks.
     template_field(&mut w, bag, crate::game::items::loot::CANNOT_ADD, 1);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     crate::game::items::loot::fill_body_bag(&mut f, bag);
-    for item in f.world.backpack(bag).to_vec() {
-        f.world.destroy(item);
+    for item in f.game.world.backpack(bag).to_vec() {
+        f.game.world.destroy(item);
     }
     f.emptied(bag);
-    let o = f.world.get(c).unwrap();
+    let o = f.game.world.get(c).unwrap();
     assert_eq!(o.state.get("interactive").copied().unwrap_or(0), 0, "not interactive");
     assert!(o.creature.decay.fade.is_none(), "no fade before the next decay update");
-    assert!(!has_marker(f.world, c), "the marker off");
+    assert!(!has_marker(f.game.world, c), "the marker off");
     decay_corpses(&mut f, 0.1);
     assert!(
         w.get(c).unwrap().creature.decay.fade.is_some(),

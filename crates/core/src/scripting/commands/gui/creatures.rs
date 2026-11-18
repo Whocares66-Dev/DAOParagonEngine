@@ -15,8 +15,8 @@ impl Functions<'_> {
         // `Data::model_takes_appearance` answers none for a row with no kind). The host switches its weapons' trails by it.
         let o = m.pop_object()?;
         let on = m.pop_int()?;
-        let data = self.data;
-        if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+        let data = self.game.tables;
+        if let Some(c) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
             let first = c.creature.first_appearance.unwrap_or(c.appearance);
             let has_base = data.is_none_or(|d| d.model_takes_appearance(first, first).is_some()); // the virtual 0x60 call at 0x006A01BC
             if has_base {
@@ -44,11 +44,12 @@ impl Functions<'_> {
         // from the gates, so such a creature is only taken out of the controllers' interaction (the count's 0, below).
         let (o, enable) = Self::pop_object_property_value(m, args)?;
         let enable = enable != 0;
-        if !self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+        if !self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             return Ok(()); // the creature cast, slot 0x10 at 0x0066BEB8
         }
         let had = self.has_controller(o);
         if let Some(c) = self
+            .game
             .world
             .get_mut(o)
             .filter(|c| c.locals.ints.contains_key(PHYSICS_DISABLED))
@@ -56,10 +57,10 @@ impl Functions<'_> {
             c.locals.set_int(PHYSICS_DISABLED, i32::from(!enable)); // CALL 0x00703DB0 at 0x0066C046
         }
         if enable && !had {
-            self.world.create_physics_controller(self.data, o); // CALL 0x006B1ED0 at 0x0066C06D
+            self.game.world.create_physics_controller(self.game.tables, o); // CALL 0x006B1ED0 at 0x0066C06D
         }
         // `SetControllerInteractionCount` (0x0069EBB0) with 1 (0x0066C076) or 0 (0x0066C091).
-        crate::ai::movement::set_controller_interaction_count(self.world, o, i32::from(enable));
+        crate::ai::movement::set_controller_interaction_count(self.game.world, o, i32::from(enable));
         Ok(())
     }
 
@@ -68,7 +69,7 @@ impl Functions<'_> {
         // a creature (GetCreatureById) takes it as its set and its default (`ForScript_SetSoundSet`, flag 1).
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        crate::world::creature::set_sound_set::set_sound_set(self.world, o, &name, true);
+        crate::world::creature::set_sound_set::set_sound_set(self.game.world, o, &name, true);
         Ok(())
     }
 
@@ -78,8 +79,8 @@ impl Functions<'_> {
         // through to cases that do not take 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
         let (o, enabled) = Self::pop_object_property_value(m, args)?;
         let enabled = enabled != 0;
-        if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
-            self.world.look_at_asked.push((o, enabled)); // CALL 0x0069EA50 at 0x0066BFE3
+        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+            self.game.world.look_at_asked.push((o, enabled)); // CALL 0x0069EA50 at 0x0066BFE3
         }
         Ok(())
     }
@@ -91,7 +92,7 @@ impl Functions<'_> {
     pub(crate) fn create_pool_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
         let size = m.pop_int()?; // StackPopInteger, 0x0065994D
-        let area = crate::game::party::selection::get_controlled_creature_area(self.world); // CALL 0x005D6B30 at 0x0065995C
+        let area = crate::game::party::selection::get_controlled_creature_area(self.game.world); // CALL 0x005D6B30 at 0x0065995C
         let made = area.is_some_and(|area| self.create_pool(area, &template, size)); // CALL 0x00687410 at 0x00659981
         m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
         Ok(())
@@ -103,7 +104,6 @@ impl Functions<'_> {
 #[cfg(test)]
 mod create_pool_tests {
     use crate::gui::GameMode;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::CREATE_POOL;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -128,7 +128,7 @@ mod create_pool_tests {
         let mut machine = Machine::default();
         machine.caller = w.hero();
         let ran = machine
-            .run(&script, &mut Functions::new(w))
+            .run(&script, &mut crate::scripting::delivery::functions(w))
             .map(|_| ())
             .map_err(|e| e.to_string());
         (ran, machine.stack().to_vec())
@@ -226,10 +226,7 @@ mod tests {
     /// result and the stack left. The loads asked before are cleared first, so `sound_set_loads` holds this call's alone.
     fn set_sound_set(w: &mut crate::world::World, cells: &[Value], after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         use crate::scripting::commands::names::SET_SOUND_SET;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         w.sound_set_loads.clear();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
@@ -241,7 +238,9 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let result = machine.run(&script, &mut Functions::new(w)).map_err(|_| ());
+        let result = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|_| ());
         (result, machine.stack().to_vec())
     }
 
@@ -361,10 +360,7 @@ mod tests {
     /// EnableWeaponTrail (0x0065E420) over the cells given (the first is the top), its result and the stack it leaves.
     fn enable_weapon_trail(w: &mut crate::world::World, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
         use crate::scripting::commands::names::ENABLE_WEAPON_TRAIL;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
@@ -374,7 +370,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+        let result = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
     }
 

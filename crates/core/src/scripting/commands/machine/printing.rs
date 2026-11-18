@@ -27,7 +27,7 @@ impl Functions<'_> {
         if args >= 2 {
             m.pop_string()?;
         }
-        self.log.push(s.to_string());
+        self.game.print(s.to_string());
         Ok(())
     }
 
@@ -57,7 +57,7 @@ impl Functions<'_> {
     pub(in crate::scripting::commands) fn print_integer(&mut self, m: &mut Machine) -> Result<(), String> {
         let n = m.pop_int()?;
         m.pop_int()?;
-        self.log.push(n.to_string());
+        self.game.print(n.to_string());
         Ok(())
     }
 
@@ -67,7 +67,7 @@ impl Functions<'_> {
         let width = m.pop_int()?;
         let decimals = m.pop_int()?;
         m.pop_int()?;
-        self.log.push(float_to_string(f, width, decimals));
+        self.game.print(float_to_string(f, width, decimals));
         Ok(())
     }
 
@@ -75,7 +75,7 @@ impl Functions<'_> {
     pub(in crate::scripting::commands) fn print_string(&mut self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
         m.pop_int()?;
-        self.log.push(s.to_string());
+        self.game.print(s.to_string());
         Ok(())
     }
 
@@ -86,15 +86,15 @@ impl Functions<'_> {
     // as LogTrace's: the exe's file line (format 0x00B03AB0, source 0x00B082F8 and line 0x1025) is `ECLog`'s to shape.
     pub(in crate::scripting::commands) fn print_to_log(&mut self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
-        self.log
-            .push(format!("[{}] {s}", crate::world::game::SCRIPT_LOG_CHANNEL));
+        self.game
+            .print(format!("[{}] {s}", crate::world::game::SCRIPT_LOG_CHANNEL));
         Ok(())
     }
 
     // PrintToLogAndFlush 0x0064E250 (pops, writes nothing; the log line here is Paragon's trace).
     pub(in crate::scripting::commands) fn print_to_log_and_flush(&mut self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
-        self.log.push(s.to_string());
+        self.game.print(s.to_string());
         Ok(())
     }
 
@@ -103,7 +103,7 @@ impl Functions<'_> {
         // The object's id, as ObjectToString writes it.
         let o = m.pop_object()?;
         m.pop_int()?;
-        self.log.push(format!("{o:x}"));
+        self.game.print(format!("{o:x}"));
         Ok(())
     }
 
@@ -112,7 +112,7 @@ impl Functions<'_> {
         // As VectorToString writes it.
         let v = m.pop_vector()?;
         m.pop_int()?;
-        self.log.push(format!("{:.3} {:.3} {:.3}", v.x, v.y, v.z));
+        self.game.print(format!("{:.3} {:.3} {:.3}", v.x, v.y, v.z));
         Ok(())
     }
 
@@ -128,7 +128,6 @@ impl Functions<'_> {
 mod tests {
 
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::machine::tests_support::tests::{Table, execute_then_print, handle_then_print, s};
     use crate::scripting::commands::names::{DEPRECATED_EXECUTE_SCRIPT, GET_TAG, PRINT_OBJECT, PRINT_STRING};
     use crate::scripting::machine::{Host, Machine};
@@ -156,7 +155,7 @@ mod tests {
             ],
         ));
         let error = Machine::default()
-            .run(&script, &mut Functions::new(&mut world))
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
             .unwrap_err();
         assert!(error.what.contains("the stack is empty"), "{error}");
     }
@@ -208,14 +207,14 @@ mod tests {
                 Op::Retn,
             ],
         ));
-        let mut functions = Functions::new(&mut world);
-        functions.scripts = Some(&mut scripts);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut scripts);
         Machine::default().run(&script, &mut functions).unwrap();
         let expected = ["dog".to_owned(), format!("{dog:x}"), "after".to_owned()];
-        assert_eq!(functions.log, expected);
+        assert_eq!(functions.game.printed(), expected);
         // With no scripts to run it from, an error.
         let error = Machine::default()
-            .run(&script, &mut Functions::new(&mut world))
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
             .unwrap_err();
         assert!(error.what.contains("no scripts"), "{error}");
     }
@@ -272,13 +271,17 @@ mod tests {
             ],
         );
         let mut scripts = Table([("broken".to_owned(), Arc::new(broken))].into_iter().collect());
-        let mut functions = Functions::new(&mut world);
-        functions.scripts = Some(&mut scripts);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut scripts);
         let script = execute_then_print(Value::Object(dog), Value::String(Arc::from("broken")));
         Machine::default().run(&script, &mut functions).unwrap();
-        assert_eq!(functions.log.first().map(String::as_str), Some("inner"));
-        assert_eq!(functions.log.last().map(String::as_str), Some("after"));
-        assert!(!functions.log.iter().any(|l| l == "not reached"), "{:?}", functions.log);
+        assert_eq!(functions.game.printed().first().map(String::as_str), Some("inner"));
+        assert_eq!(functions.game.printed().last().map(String::as_str), Some("after"));
+        assert!(
+            !functions.game.printed().iter().any(|l| l == "not reached"),
+            "{:?}",
+            functions.game.take_printed()
+        );
     }
 
     /// A nested script that aborts with cells of its own on the stack has them cut by RunLoadedScript (0x00A31D00, the
@@ -302,8 +305,8 @@ mod tests {
             ],
         );
         let mut scripts = Table([("broken".to_owned(), Arc::new(broken))].into_iter().collect());
-        let mut functions = Functions::new(&mut world);
-        functions.scripts = Some(&mut scripts);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut scripts);
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -331,7 +334,7 @@ mod tests {
         machine.push(Value::String(Arc::from("prefix")));
         machine.push(Value::String(Arc::from("text")));
         Host::call(
-            &mut Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
             &mut machine,
             crate::scripting::commands::names::PRINT_TO_LOG_WINDOW,
             1,
@@ -340,7 +343,7 @@ mod tests {
         assert_eq!(machine.stack(), [Value::String(Arc::from("prefix"))]);
         machine.push(Value::String(Arc::from("text")));
         Host::call(
-            &mut Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
             &mut machine,
             crate::scripting::commands::names::PRINT_TO_LOG_WINDOW,
             2,
@@ -356,9 +359,9 @@ mod tests {
         for v in stack {
             machine.push(v.clone());
         }
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let answer = Host::call(&mut f, &mut machine, crate::scripting::commands::names::PRINT_TO_LOG, 1);
-        (answer, machine.stack().to_vec(), f.log)
+        (answer, machine.stack().to_vec(), f.game.take_printed())
     }
 
     /// `ScriptCommand::PRINTTOLOG` (0x00668820): with a string on top, that one cell is popped (`StackPopCells(1)` at
@@ -401,7 +404,7 @@ mod tests {
         let mut world = World::default();
         let mut machine = Machine::default();
         machine.push(Value::String(Arc::from("hello")));
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         Host::call(
             &mut f,
             &mut machine,
@@ -410,7 +413,7 @@ mod tests {
         )
         .unwrap();
         assert!(machine.stack().is_empty());
-        assert_ne!(f.log, [format!("[{SCRIPT_LOG_CHANNEL}] hello")]);
+        assert_ne!(f.game.printed(), [format!("[{SCRIPT_LOG_CHANNEL}] hello")]);
     }
 }
 

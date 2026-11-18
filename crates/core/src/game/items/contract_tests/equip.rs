@@ -243,11 +243,11 @@ impl Bench {
 
     /// `body` with the tables and the scripts, as a script command runs.
     pub(super) fn with<T>(&mut self, body: impl FnOnce(&mut Functions<'_>) -> T) -> T {
-        let mut f = Functions::new(&mut self.w);
-        f.data = Some(&self.data);
-        f.scripts = Some(&mut self.scripts);
+        let mut f = crate::scripting::delivery::functions(&mut self.w);
+        f.game.tables = Some(&self.data);
+        f.game.scripts = Some(&mut self.scripts);
         let out = body(&mut f);
-        self.log.append(&mut f.log);
+        self.log.append(&mut f.game.take_printed());
         out
     }
 

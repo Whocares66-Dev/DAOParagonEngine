@@ -4,7 +4,6 @@
 
 use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, SET_LOCATION_MODE_READD, set_location};
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{DO_AREA_TRANSITION, GET_OBJECT_BY_TAG, GET_TEAM, SET_TAG, SET_TEAM_ID};
 use crate::scripting::events::EventData;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -37,7 +36,7 @@ fn two_areas() -> (World, u32, u32, u32) {
 /// The script's SetLocation of `object` into `area` (`ScriptCommand::SETLOCATION` 0x0065B3B0 through the class's
 /// SetLocation, mode 0).
 fn script_moves(w: &mut World, object: u32, area: u32) {
-    Functions::new(w).set_location(object, area, Vec3::ZERO, None);
+    crate::scripting::delivery::functions(w).set_location(object, area, Vec3::ZERO, None);
 }
 
 /// The area events due now, as (area, kind, creator), in the queue's order: queued with no delay, and none run yet.
@@ -107,7 +106,13 @@ fn exit_and_enter_are_withheld_for_the_dead_the_readded_the_switched_off_and_any
         let (mut w, hero, a, b) = two_areas();
         let mover = (case.set_up)(&mut w, hero, a, b);
         let to = if case.mode == SET_LOCATION_MODE_READD { a } else { b };
-        set_location(&mut Functions::new(&mut w), mover, to, Vec3::ZERO, case.mode);
+        set_location(
+            &mut crate::scripting::delivery::functions(&mut w),
+            mover,
+            to,
+            Vec3::ZERO,
+            case.mode,
+        );
         assert_eq!(area_events(&mut w), (case.heard)(hero, a, b), "{}", case.name);
     }
 }
@@ -288,7 +293,13 @@ fn an_object_placed_again_in_its_own_area_is_listed_twice_in_its_team() {
     let [x, y] = [0, 1].map(|_| w.add(ObjectType::Creature, "c", "c", a, Vec3::ZERO));
     join_team(&mut w, x, 7);
     join_team(&mut w, y, 7);
-    set_location(&mut Functions::new(&mut w), x, a, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
+    set_location(
+        &mut crate::scripting::delivery::functions(&mut w),
+        x,
+        a,
+        Vec3::ZERO,
+        SET_LOCATION_MODE_MOVE,
+    );
     assert_eq!(team(&mut w, 7), [x, y, x]);
 }
 
@@ -402,8 +413,8 @@ fn rooms_change_only_when_the_partys_rooms_change_a_door_is_registered_or_its_st
     assert_eq!(rooms.state_of(3), Some(SeenBefore));
     // Its state set by the script command: the rooms are worked out again, through the door as it stands.
     w.get_mut(shut).unwrap().active = true;
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Doors);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Doors);
     f.for_script_set_placeable_state(shut, OPEN, false);
     assert!(frame(&mut w, a, &mut rooms, &[1], 0.0), "a state set on a door");
     assert_eq!(rooms.state_of(3), Some(InView));

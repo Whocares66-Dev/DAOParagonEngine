@@ -7,7 +7,6 @@ use crate::game::combat::attack::tests_support::{
     command_result as result_is, fight as scripted, pending, pending_ran, shot, turn, turn_scene,
 };
 use crate::game::combat::combat_data::WeaponStyle;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// Where the scenes' target stands from the attacker at the origin: 2 m along +x.
@@ -175,8 +174,8 @@ fn a_forced_result_runs_no_command_pending() {
         let (mut w, mut scripts, a, t) = scripted(1, 0);
         w.get_mut(a).unwrap().current.as_mut().unwrap().ints = vec![RESULT_MISS];
         w.get_mut(a).unwrap().command_result = 0;
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut scripts);
         let swing = attack_pending(&mut f, a, t, ranged).unwrap();
         let attacker = w.get(a).unwrap();
         assert_eq!(

@@ -103,7 +103,7 @@ pub(crate) fn handle(
             }
             KeyMessage::SelectPartyMemberUnderCursor { inclusive } => {
                 if let Some(target) = object {
-                    let mut f = paragon_core::scripting::commands::Functions::new(&mut world.0);
+                    let mut f = paragon_core::scripting::delivery::functions(&mut world.0);
                     paragon_core::game::party::selection::handle_message_select_party_member_under_cursor_message(
                         &mut f, target, inclusive,
                     );

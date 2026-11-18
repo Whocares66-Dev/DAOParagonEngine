@@ -80,7 +80,7 @@ fn a_removal_is_told_to_a_member_or_with_no_party() {
         let h = holder(&mut w, area, c.who);
         let item = carried(&mut w, h, false);
         let flags = w.inventory_flags;
-        Functions::new(&mut w).take_item(item);
+        crate::scripting::delivery::functions(&mut w).take_item(item);
         assert_eq!(
             !told_of(&w, EVENT_INVENTORY_REMOVED, item).is_empty(),
             c.told,
@@ -119,7 +119,7 @@ fn an_add_is_told_to_an_active_member_alone() {
         let controlled = crate::game::party::selection::controlled(&w);
         let item = loose_item(&mut w);
         let flags = w.inventory_flags;
-        Functions::new(&mut w).add_item(item, h);
+        crate::scripting::delivery::functions(&mut w).add_item(item, h);
         let told = told_of(&w, EVENT_INVENTORY_ADDED, item);
         let expected: Vec<u32> = match (c.told, c.to_controlled) {
             (false, _) => Vec::new(),

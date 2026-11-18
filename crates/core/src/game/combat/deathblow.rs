@@ -168,14 +168,15 @@ pub fn deathblow_start(
     host: DeathblowHost<'_>,
 ) -> DeathblowStarted {
     let creature = f
+        .game
         .world
         .get(attacker)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-    let attacker_apr = appearance_of(f.world, attacker, host.attacker_look);
+    let attacker_apr = appearance_of(f.game.world, attacker, host.attacker_look);
     if !creature || !crate::game::combat::attack::deathblow_start::combat_humanoid_look(f, attacker_apr.unwrap_or(0)) {
         return DeathblowStarted::NotHumanoid;
     }
-    f.world.remove_temporary_animation_trees(attacker);
+    f.game.world.remove_temporary_animation_trees(attacker);
     let choice = crate::game::combat::attack::deathblow_start::deathblow_choice(
         f,
         attacker,
@@ -192,6 +193,7 @@ pub fn deathblow_start(
     }
     // The record's dwarf offset: 1.0 (0x0074618F, the store of the float 1.0 at the record's +0x14).
     if let Some(r) = f
+        .game
         .world
         .sync_aligns
         .get_mut(&attacker)
@@ -199,14 +201,18 @@ pub fn deathblow_start(
     {
         r.dwarf_offset = 1.0;
     }
-    let target_apr = choice.victim.and_then(|v| appearance_of(f.world, v, host.target_look));
+    let target_apr = choice
+        .victim
+        .and_then(|v| appearance_of(f.game.world, v, host.target_look));
     if let Some(victim) = choice.victim {
         f.deathblow_death(attacker, victim, choice.row, choice.placement);
-        let tree = target_apr.and_then(|row| crate::game::effects::sync_pair::sync_tree_name(f.data?, row));
+        let tree = target_apr.and_then(|row| crate::game::effects::sync_pair::sync_tree_name(f.game.tables?, row));
         if let Some(tree) = tree {
-            f.world
+            f.game
+                .world
                 .apply_animation_tree(attacker, crate::animation::trees::APPLY_FIRST, &tree, true);
             if let Some(c) = f
+                .game
                 .world
                 .get_mut(attacker)
                 .and_then(|o| o.current.as_mut())
@@ -220,7 +226,7 @@ pub fn deathblow_start(
         }
     }
     let cast = if choice.row != 0 {
-        crate::game::effects::death::get_death_animation(f.data, choice.row, false, true)
+        crate::game::effects::death::get_death_animation(f.game.tables, choice.row, false, true)
     } else {
         crate::game::performing::DEATHBLOW_DEFAULT_CAST
     };
@@ -246,24 +252,30 @@ pub fn deathblow_bind(
     attacker_appearance: Option<i32>,
     target_appearance: Option<i32>,
 ) -> Option<crate::game::sync::Placement> {
-    f.world.sync_bind(attacker, target);
+    f.game.world.sync_bind(attacker, target);
     let spaces = crate::game::combat::attack::reach::ranged_spaces(f, attacker, target);
     let request = crate::game::sync::deathblow_request(target, placement, target_appearance, spaces);
     let placed = f
-        .data
-        .and_then(|d| crate::game::sync::compute_clip_placement(f.world, d, attacker, &request));
+        .game
+        .tables
+        .and_then(|d| crate::game::sync::compute_clip_placement(f.game.world, d, attacker, &request));
     let table = if request.table == 0 {
         crate::game::sync::TABLE_DEATHBLOW_DEFAULT
     } else {
         request.table
     };
     let value = target_appearance
-        .and_then(|row| f.data.and_then(|d| d.m2da_float(table, COLUMN_DWARF_OFFSET, row, "")))
+        .and_then(|row| {
+            f.game
+                .tables
+                .and_then(|d| d.m2da_float(table, COLUMN_DWARF_OFFSET, row, ""))
+        })
         .unwrap_or(0.0);
-    f.world
+    f.game
+        .world
         .sync_align_mut(attacker)
         .set_dwarf_offset_from_table(attacker_appearance == Some(DWARF_APPEARANCE), value);
-    if let Some(o) = f.world.get_mut(attacker) {
+    if let Some(o) = f.game.world.get_mut(attacker) {
         o.state.insert(MANUAL_PLACEMENT, 1);
     }
     placed
@@ -276,13 +288,14 @@ impl Functions<'_> {
     pub fn deathblow_safe_places(&mut self) {
         // `EndManualPlacement`'s `SnapToGround(0)` (0x006BA870) comes before the safe place is looked for.
         self.snap_ended_placements();
-        for attacker in std::mem::take(&mut self.world.deathblow_ends) {
-            let Some(at) = self.world.get(attacker).map(|o| o.position) else {
+        for attacker in std::mem::take(&mut self.game.world.deathblow_ends) {
+            let Some(at) = self.game.world.get(attacker).map(|o| o.position) else {
                 continue;
             };
             let probe = self.safe_probe(attacker, false);
             let Some(Some(found)) = self
-                .data
+                .game
+                .tables
                 .and_then(|d| d.snap_location(at, END_SAFE_REACH, None, &probe))
             else {
                 continue;

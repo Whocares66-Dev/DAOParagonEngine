@@ -316,20 +316,21 @@ pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
 
 impl Functions<'_> {
     pub(crate) fn creature_data(&self, o: u32) -> Option<&CreatureData> {
-        self.world.get(o).map(|o| &o.creature)
+        self.game.world.get(o).map(|o| &o.creature)
     }
 
     /// A creature's own data; none for any other object (the exe's handlers find the creature
     /// with `GetCreatureById`, null for anything else).
     pub(crate) fn creature_only_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
-        self.world
+        self.game
+            .world
             .get_mut(o)
             .filter(|o| o.kind == ObjectType::Creature)
             .map(|o| &mut o.creature)
     }
 
     pub(crate) fn is_creature(&self, o: u32) -> bool {
-        self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
+        self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
     }
 
     /// `CCCreatureStats::CountAbilities` (0x0071A2F0): how many abilities a creature holds in the type vector
@@ -344,10 +345,10 @@ impl Functions<'_> {
     /// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
     pub(crate) fn count_abilities(&self, o: u32, kind: i32, gui: i32) -> i32 {
         use crate::game::abilities::held::AbilityType;
-        let Some(c) = self.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
+        let Some(c) = self.game.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
             return 0;
         };
-        let data = self.data;
+        let data = self.game.tables;
         let held: Vec<i32> = match AbilityType::of_number(kind) {
             None => c.abilities.iter().copied().collect(),
             Some(kind) => c.abilities.of_type(kind).to_vec(),
@@ -376,14 +377,14 @@ impl Functions<'_> {
     /// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record. With no tables
     /// at hand there is no row, so FALSE.
     pub(crate) fn ability_available(&mut self, o: u32, ability: i32) -> bool {
-        let Some(d) = self.data else { return false };
+        let Some(d) = self.game.tables else { return false };
         let level = self.property(o, 15, TOTAL).unwrap_or(0.0);
         let mut bases = std::collections::HashMap::new();
         if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
             let base = self.property(o, attribute, crate::world::properties::BASE);
             bases.insert(attribute, base.unwrap_or(0.0));
         }
-        let world = &*self.world;
+        let world = &*self.game.world;
         ability_open(
             d,
             level,
@@ -413,7 +414,7 @@ impl Functions<'_> {
     /// passed.
     pub(crate) fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
         self.read_property_tables();
-        crate::game::abilities::gate::use_conditions(self.world, self.data, o, ability, asked).0
+        crate::game::abilities::gate::use_conditions(self.game.world, self.game.tables, o, ability, asked).0
     }
 }
 

@@ -11,7 +11,6 @@ use crate::game::combat::attack::tests_support::{
 };
 use crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED;
 use crate::game::effects::EffectData;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::world;
 use crate::world::World;
@@ -129,9 +128,9 @@ fn swing(
         attack_line_of_sight: Some(sight),
         ..crate::test_support::Collision::default()
     };
-    let mut f = Functions::new(w);
-    f.scripts = Some(scripts);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.scripts = Some(scripts);
+    f.game.tables = Some(&data);
     attack_pending(&mut f, attacker, target, false)
 }
 
@@ -148,8 +147,8 @@ fn a_swing_under_way_tests_only_its_attacker() {
         flags: FLAG_SWING_DISABLED,
     };
     let ask = |w: &mut World, c: u32| {
-        let mut f = Functions::new(w);
-        f.data = Some(&disabled);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&disabled);
         swing_run_failure(&f, c)
     };
     // (case, the attacker, the answer)

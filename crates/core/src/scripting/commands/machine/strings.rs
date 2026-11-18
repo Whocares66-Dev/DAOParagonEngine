@@ -144,7 +144,7 @@ impl Functions<'_> {
     pub(crate) fn print_resource(&mut self, m: &mut Machine) -> Result<(), String> {
         let r = m.stack_pop_resource()?; // StackPopResource, 0x0065369A
         m.pop_int()?;
-        self.log.push(r.to_string());
+        self.game.print(r.to_string());
         Ok(())
     }
 }

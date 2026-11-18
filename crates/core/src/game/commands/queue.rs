@@ -695,7 +695,7 @@ impl Functions<'_> {
     /// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
     /// Whether there was anything to clear ([`World::clear_all_commands_with`]).
     pub(crate) fn clear(&mut self, object: u32, hard: bool) -> bool {
-        self.world.clear_all_commands_with(object, hard, false)
+        self.game.world.clear_all_commands_with(object, hard, false)
     }
 
     /// The add behaviour of a command of `kind` given to an object (QueueCommand, 0x0073CD10):
@@ -709,12 +709,14 @@ impl Functions<'_> {
             return overridden; // 0x0073CDF4
         }
         let same = self
+            .game
             .world
             .get(object)
             .and_then(|o| o.current.as_ref())
             .is_some_and(|c| c.kind == kind);
         let column = if same { "AddBehaviorSelf" } else { "AddBehavior" };
-        self.data
+        self.game
+            .tables
             .and_then(|d| d.m2da_int(TABLE_COMMANDS, column, kind, ""))
             .unwrap_or(ADD_APPEND)
     }
@@ -736,6 +738,7 @@ impl Functions<'_> {
             ADD_SOFT_CLEAR => false,
             ADD_HARD_CLEAR => true,
             ADD_BY_TARGET => self
+                .game
                 .world
                 .get(object)
                 .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -830,10 +833,10 @@ pub fn queue_new_command(
     behaviour: i32,
     front: bool,
 ) -> bool {
-    if f.world.get(object).is_none() {
+    if f.game.world.get(object).is_none() {
         return false;
     }
-    command.id = f.world.next_command_id();
+    command.id = f.game.world.next_command_id();
     queue_command(f, object, command, behaviour, front)
 }
 
@@ -849,14 +852,14 @@ pub(crate) fn queue_command(
     behaviour: i32,
     front: bool,
 ) -> bool {
-    if f.world.get(object).is_none() {
+    if f.game.world.get(object).is_none() {
         return false;
     }
     if command.player_issued {
         f.player_command_added(object, command.kind);
     }
     f.apply_add_behaviour(object, &command, behaviour);
-    let Some(o) = f.world.get_mut(object) else {
+    let Some(o) = f.game.world.get_mut(object) else {
         return false;
     };
     let ability = (command.kind == USE_ABILITY && o.kind == crate::world::state::object::ObjectType::Creature)
@@ -921,7 +924,7 @@ mod commands_tests {
             crate::scripting::value::OBJECT_INVALID,
             crate::math::Vec3::ZERO,
         );
-        crate::scripting::commands::Functions::new(&mut w).add_ability(
+        crate::scripting::delivery::functions(&mut w).add_ability(
             hero,
             20,
             Some(ring),

@@ -639,7 +639,7 @@ pub fn update_shared_map_creatures(
 /// [`message_with`] for a caller with no scripts in hand: the world map's events to the module are delivered by the
 /// world's own script machine.
 pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
-    message_with(message, t, &mut Functions::new(world), log)
+    message_with(message, t, &mut crate::scripting::delivery::functions(world), log)
 }
 
 /// The map movies' messages: the world map's ([`super::world_map::message_with`]) and the minimap's scale. True where it

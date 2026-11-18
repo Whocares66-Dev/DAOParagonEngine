@@ -235,10 +235,10 @@ pub struct AttackOrder {
 /// data is a fresh `CDataArrays` each (0x007430D6, 0x00743162) or the command's copied (0x00743209), allocations that
 /// fail only out of memory.
 pub fn attack_start(f: &crate::scripting::commands::Functions<'_>, attacker: u32, target: u32) -> Option<AttackOrder> {
-    if f.world.get(attacker)?.kind != crate::world::state::object::ObjectType::Creature {
+    if f.game.world.get(attacker)?.kind != crate::world::state::object::ObjectType::Creature {
         return None;
     }
-    f.world.get(target)?;
+    f.game.world.get(target)?;
     let ranged = f.ranged_attack_range(attacker);
     let spaces = match ranged {
         Some(_) => crate::game::combat::attack::reach::ranged_spaces(f, attacker, target),

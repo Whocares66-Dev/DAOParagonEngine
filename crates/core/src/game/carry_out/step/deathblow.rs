@@ -64,7 +64,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     let target = command.objects.first().copied().unwrap_or(OBJECT_INVALID);
     let script_type = command.ints.first().copied().unwrap_or(0);
     let figures = host.deathblow_figures(target);
-    let bare_model = cx.f.world.get(attacker).is_some_and(|o| o.equipped.is_empty());
+    let bare_model = cx.f.game.world.get(attacker).is_some_and(|o| o.equipped.is_empty());
     let started = deathblow_start(
         cx.f,
         attacker,
@@ -84,7 +84,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
             host.info(&format!(
                 "{now:.2} s: object {attacker}'s deathblow on {target} starts nothing: the attacker is no combat humanoid"
             ));
-            cx.f.world.complete(attacker, START_REFUSED_END);
+            cx.f.game.world.complete(attacker, START_REFUSED_END);
             return;
         }
         DeathblowStarted::Refused(choice) => {
@@ -93,7 +93,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
                 choice.why
             ));
             stop_dead(host);
-            cx.f.world.complete(attacker, START_REFUSED_END);
+            cx.f.game.world.complete(attacker, START_REFUSED_END);
             return;
         }
         DeathblowStarted::Begun { choice, cast, placed } => (choice, cast, placed),
@@ -106,7 +106,7 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     // `AddPlayAnimationSubAction` (0x007A5FC0) adds nothing for the animation 0 and answers 0: none of the start's tail
     // runs (0x00746406), and the command has no sub-action.
     if cast == 0 {
-        cx.f.world.complete(attacker, START_REFUSED_END);
+        cx.f.game.world.complete(attacker, START_REFUSED_END);
         return;
     }
     if let Some(victim) = choice.victim {
@@ -116,12 +116,12 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
     // `AddPlayAnimationSubAction(cast, 0, 0, 1, -1, placement)` at 0x007463EF: the play at the list's back with byte 0
     // (`AddSubAction(0x25, .., 0, 0, 0)` at 0x007A5FC0), which the runner runs in this step.
     let play = PlayingAnimation::added_by_start(cast, placed, true);
-    if let Some(o) = cx.f.world.get_mut(attacker) {
+    if let Some(o) = cx.f.game.world.get_mut(attacker) {
         o.sub_actions.push(Entry::giving_way(SubAction::PlayAnimation(Box::new(
             PlayAnimationStep::new(play, PlayAddedBy::Deathblow),
         ))));
     }
-    cx.f.world.deathblow_begun(attacker, choice.placement);
+    cx.f.game.world.deathblow_begun(attacker, choice.placement);
 }
 
 /// `MovementController::SetState(0)` at the start's head (0x00745EC4), for every attacker that is a combat humanoid:
@@ -132,7 +132,7 @@ fn stop_dead<N>(host: &mut dyn CommandHost<N>) {
 
 /// The attacker turned to its victim where it stands, before its cast plays.
 fn face<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, victim: u32) {
-    let Some(to) = cx.f.world.get(victim).map(|o| o.position) else {
+    let Some(to) = cx.f.game.world.get(victim).map(|o| o.position) else {
         return;
     };
     let from = host.here();

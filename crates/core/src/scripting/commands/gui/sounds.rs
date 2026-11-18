@@ -14,6 +14,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let event = m.pop_string()?.to_string();
         let at = self
+            .game
             .world
             .get(o)
             .filter(|x| !matches!(x.kind, ObjectType::Area | ObjectType::Module | ObjectType::Party))
@@ -21,7 +22,8 @@ impl Functions<'_> {
         if let Some((area, position)) = at
             && !event.is_empty()
         {
-            self.world
+            self.game
+                .world
                 .interface
                 .sounds
                 .push(SoundRequest::Play { event, area, position });
@@ -33,7 +35,7 @@ impl Functions<'_> {
     /// (`SoundManager::StopByPath`).
     pub(crate) fn stop_sound(&mut self, m: &mut Machine) -> Result<(), String> {
         let event = m.pop_string()?.to_string();
-        self.world.interface.sounds.push(SoundRequest::Stop { event });
+        self.game.world.interface.sounds.push(SoundRequest::Stop { event });
         Ok(())
     }
 
@@ -43,9 +45,9 @@ impl Functions<'_> {
     /// saved as on).
     pub(crate) fn play_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
             x.state.insert(SOUND_PLAYING, 1);
-            self.world.interface.sounds.push(SoundRequest::StartObject(o));
+            self.game.world.interface.sounds.push(SoundRequest::StartObject(o));
         }
         Ok(())
     }
@@ -55,9 +57,9 @@ impl Functions<'_> {
     /// is (an Active sound stopped this way the sound object's tick may start again: the host's).
     pub(crate) fn stop_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
             x.state.insert(SOUND_PLAYING, 0);
-            self.world.interface.sounds.push(SoundRequest::StopObject(o));
+            self.game.world.interface.sounds.push(SoundRequest::StopObject(o));
         }
         Ok(())
     }
@@ -66,7 +68,8 @@ impl Functions<'_> {
     /// the music controller where the sound manager has one (`MusicController::SetIntensity`).
     pub(crate) fn set_music_intensity(&mut self, m: &mut Machine) -> Result<(), String> {
         let intensity = m.pop_int()?;
-        self.world
+        self.game
+            .world
             .interface
             .sounds
             .push(SoundRequest::MusicIntensity(intensity as f32));
@@ -82,12 +85,13 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;
         for id in self.in_players_area(ObjectType::Sound, &tag) {
-            let Some(x) = self.world.get_mut(id) else { continue };
+            let Some(x) = self.game.world.get_mut(id) else { continue };
             if x.sound_active() == active {
                 continue;
             }
             x.set_sound_flags(active, active);
-            self.world
+            self.game
+                .world
                 .interface
                 .sounds
                 .push(SoundRequest::ActivateObject { object: id, active });
@@ -102,12 +106,13 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         let state = m.pop_int()?;
         for id in self.in_players_area(ObjectType::Trigger, &tag) {
-            let Some(x) = self.world.get_mut(id) else { continue };
+            let Some(x) = self.game.world.get_mut(id) else { continue };
             if x.state.get(MUSIC_VOLUME_TRIGGER).copied().unwrap_or(0) == 0 {
                 continue;
             }
             x.state.insert(MUSIC_VOLUME_STATE, state);
-            self.world
+            self.game
+                .world
                 .interface
                 .sounds
                 .push(SoundRequest::MusicVolumeState { trigger: id, state });
@@ -123,8 +128,8 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let entry = m.pop_int()?;
         let probability = if args > 2 { m.pop_float()? } else { 0.0 };
-        if self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-            self.world.interface.sounds.push(SoundRequest::SoundSet {
+        if self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+            self.game.world.interface.sounds.push(SoundRequest::SoundSet {
                 creature: o,
                 entry,
                 probability,

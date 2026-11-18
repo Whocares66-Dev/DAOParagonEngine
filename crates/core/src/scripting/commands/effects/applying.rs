@@ -27,7 +27,7 @@ impl Functions<'_> {
         // Only an object whose type byte (+0x14) is 6 (a creature), 10 (a placeable), 12 (an area of effect) or 4 (an
         // area, which GetObjectById 0x005D5BE0 never answers) takes it; for any other, or none, the effect is freed
         // (0x0065CAFB-0x0065CB07, 0x0065CB6B).
-        if !self.world.get(target).is_some_and(|o| {
+        if !self.game.world.get(target).is_some_and(|o| {
             matches!(
                 o.kind,
                 ObjectType::Creature | ObjectType::Placeable | ObjectType::AreaOfEffect
@@ -40,11 +40,11 @@ impl Functions<'_> {
         // has slot 0x16C(0) called (0x0065CB52: `set_immortal` 0, whose Health minimum write is the exe's
         // property 7 write) so it dies. The exe does it after Prepare; Prepare reads neither the immortal flag
         // nor the health minimum, so the order shows nothing.
-        let immortal = crate::world::creature::immortal::is_immortal(self.world, target) != 0; // slot 0x168 at 0x0065CB40
+        let immortal = crate::world::creature::immortal::is_immortal(self.game.world, target) != 0; // slot 0x168 at 0x0065CB40
         if e.kind == TYPE_DEATH && immortal {
-            crate::world::creature::immortal::set_immortal(self.world, target, 0);
+            crate::world::creature::immortal::set_immortal(self.game.world, target, 0);
         }
-        prepare(self.world, &mut e, duration_type, duration, creator, ability);
+        prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
         self.apply_effect_on_object(target, e); // CALL 0x007A1A20 at 0x0065CB5C
         Ok(())
     }
@@ -63,19 +63,20 @@ impl Functions<'_> {
         let ability = if args > 5 { m.pop_int()? } else { 0 };
         // A null effect copy: nothing (effect_access.md).
         let Some(mut e) = e else { return Ok(()) };
-        if self.world.get(l.area).is_none_or(|a| a.kind != ObjectType::Area) {
+        if self.game.world.get(l.area).is_none_or(|a| a.kind != ObjectType::Area) {
             return Ok(());
         }
         let creator = if creator == OBJECT_INVALID { l.area } else { creator };
         let in_area = creator == l.area
             || self
+                .game
                 .world
                 .get(creator)
                 .is_some_and(|o| o.kind != ObjectType::Module && o.area == l.area);
         if !in_area {
             return Ok(());
         }
-        prepare(self.world, &mut e, duration_type, duration, creator, ability);
+        prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
         // The location's two vectors as they are: its position (+0x0, `SetVector(0)` at 0x0065C986) and its orientation
         // (+0x10, `SetVector(1)` at 0x0065C9AF), (0, 0, 0) for a location whose orientation was never set.
         e.script.vectors = vec![l.position, l.vector()];
@@ -128,7 +129,7 @@ impl Functions<'_> {
         let target = m.pop_object()?;
         let ignore_injuries = m.pop_int()? != 0;
         let death = m.pop_int()? != 0;
-        let data = self.data;
+        let data = self.game.tables;
         let ignores_death = |kind: i32| data.and_then(|d| d.m2da_int(136, "IgnoreDeath", kind, "")).unwrap_or(0) != 0;
         self.remove_effects_where(target, |e| {
             !(ignore_injuries && (500_001..=500_099).contains(&e.ability)) && !(death && ignores_death(e.kind))
@@ -144,17 +145,18 @@ impl Functions<'_> {
         let creator = m.pop_object()?;
         let ability = m.pop_int()?;
         let Some(area) = self
+            .game
             .world
             .get(creator)
             .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
             .map(|o| o.area)
-            .filter(|&a| self.world.get(a).is_some_and(|a| a.kind == ObjectType::Area))
+            .filter(|&a| self.game.world.get(a).is_some_and(|a| a.kind == ObjectType::Area))
         else {
             return Ok(());
         };
         // The area's list (+0x690, `LEA ESI,[EAX+0x690]` at 0x0067471F) walked in its order, by x (`World::objects_by_x`), so
         // the holders' removals, and the REMOVE_EFFECT events they raise, come in that order.
-        let here = self.world.objects_by_x(area);
+        let here = self.game.world.objects_by_x(area);
         for id in here {
             self.remove_effects_where(id, |e| e.creator == creator && (ability == 0 || e.ability == ability));
         }
@@ -179,6 +181,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let kind = if args > 2 { m.pop_int()? } else { 0 };
         let area = self
+            .game
             .world
             .get(creator)
             .and_then(|c| match c.kind {
@@ -186,8 +189,8 @@ impl Functions<'_> {
                 k if k.is_object() => Some(c.area),
                 _ => None,
             })
-            .filter(|&a| self.world.get(a).is_some_and(|a| a.kind == ObjectType::Area));
-        let mut holders: Vec<u32> = area.map_or_else(Vec::new, |area| self.world.objects_by_x(area));
+            .filter(|&a| self.game.world.get(a).is_some_and(|a| a.kind == ObjectType::Area));
+        let mut holders: Vec<u32> = area.map_or_else(Vec::new, |area| self.game.world.objects_by_x(area));
         holders.extend(area);
         let found: Vec<EffectData> = holders
             .into_iter()
@@ -207,6 +210,7 @@ impl Functions<'_> {
         let (object, flag, _) = Self::pop_object_property(m, args)?; // CALL 0x00A2F6D0 at 0x00668A2E
         let require_flag3 = flag > 0; // CALL 0x00A2F3C0 at 0x00668A5F
         let dying = self
+            .game
             .world
             .get(object)
             .is_some_and(|o| o.kind == ObjectType::Creature && has_top_death_effect(o, require_flag3)); // CALL 0x0079F4A0 at 0x00668B90
@@ -219,7 +223,7 @@ impl Functions<'_> {
         // together with a creature's base flags (0x006A9000, apr_base's DefaultEffectFlags, 0x00748434); 0 for an
         // area or the module.
         let (object, _, _) = Self::pop_object_property(m, args)?;
-        m.push(Value::Int(effects_flags(self.world, self.data, object)));
+        m.push(Value::Int(effects_flags(self.game.world, self.game.tables, object)));
         Ok(())
     }
 
@@ -246,12 +250,12 @@ impl Functions<'_> {
         let duration_type = i32::from(m.pop_int()? as u8);
         let duration = m.pop_float()?;
         let ability = m.pop_int()?;
-        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator_of(self.world, creator));
+        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator_of(self.game.world, creator));
         e.duration_type = duration_type;
         e.duration_ms = crate::ai::ai_slice::ms_of(duration) as i32;
         e.ability = ability;
         e.script.ints = vec![vfx];
-        if self.world.get(target).is_some_and(|o| o.kind.is_object()) {
+        if self.game.world.get(target).is_some_and(|o| o.kind.is_object()) {
             self.hold_effect(target, e);
         }
         Ok(())
@@ -263,7 +267,11 @@ impl Functions<'_> {
         // any other effect, or an OBJECT_SELF not a creature, is ignored (0x0066B3C0,
         // effect_access.md). Validity is not checked; twice applied is twice added.
         let e = self.pop_effect(m)?;
-        let creature = self.world.get(m.caller).is_some_and(|o| o.kind == ObjectType::Creature);
+        let creature = self
+            .game
+            .world
+            .get(m.caller)
+            .is_some_and(|o| o.kind == ObjectType::Creature);
         if creature && (e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY) {
             let sign = if command == REMOVE_EFFECT_MODIFY_PROPERTY {
                 -1.0
@@ -288,9 +296,9 @@ impl Functions<'_> {
         // A null effect (an `effect` variable never assigned): nothing prepared, nothing applied (`JZ` at
         // 0x006722D4, past the members' walk).
         let Some(mut e) = e else { return Ok(()) };
-        prepare(self.world, &mut e, duration_type, duration, creator, ability);
-        for member in crate::game::party::membership::members(self.world) {
-            if self.world.get(member).is_some() && !(exclude_creator && member == creator) {
+        prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
+        for member in crate::game::party::membership::members(self.game.world) {
+            if self.game.world.get(member).is_some() && !(exclude_creator && member == creator) {
                 self.apply_effect_on_object(member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
             }
         }
@@ -305,12 +313,14 @@ impl Functions<'_> {
         let damager = m.pop_object()?;
         let target = m.pop_object()?;
         let creature = |o: u32| {
-            self.world
+            self.game
+                .world
                 .get(o)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         };
         if creature(damager) && creature(target) {
-            self.world
+            self.game
+                .world
                 .interface
                 .floaties
                 .push(crate::gui::FloatyRequest::Damage { damager, target });
@@ -336,7 +346,7 @@ impl Functions<'_> {
         let creator = if args > 3 { m.pop_object()? } else { OBJECT_INVALID };
         let duration_type = if args > 4 { m.pop_int()? } else { 0 };
         let id = if args > 5 { m.pop_int()? } else { -1 };
-        let found: Vec<EffectData> = self.world.get(object).map_or_else(Vec::new, |o| {
+        let found: Vec<EffectData> = self.game.world.get(object).map_or_else(Vec::new, |o| {
             o.effects
                 .list
                 .iter()
@@ -642,7 +652,6 @@ mod tests {
         use crate::game::effects::EffectData;
         use crate::game::effects::{DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT};
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::{
             ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_OBJECT, ENGINE_APPLY_EFFECT_ON_PARTY,
         };
@@ -674,7 +683,7 @@ mod tests {
             ability: i32,
         ) -> EffectData {
             let effect = handle(w, e);
-            let l = Functions::new(w).keep_location(Location {
+            let l = crate::scripting::delivery::functions(w).keep_location(Location {
                 area,
                 position: Vec3::ZERO,
                 facing: 0.0,
@@ -826,7 +835,6 @@ mod tests {
         use crate::game::effects::script_commands::null_effect;
         use crate::game::effects::{DURATION_TEMPORARY, EFFECT, TYPE_DEATH};
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::ENGINE_APPLY_EFFECT_ON_OBJECT;
         use crate::scripting::machine::Machine;
         use crate::scripting::machine::Op;
@@ -864,7 +872,7 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            machine.run(&script, &mut Functions::new(w))?;
+            machine.run(&script, &mut crate::scripting::delivery::functions(w))?;
             Ok(machine.stack().to_vec())
         }
 
@@ -1083,7 +1091,6 @@ mod tests {
         use crate::game::effects::script_commands::null_effect;
         use crate::game::effects::{DURATION_TEMPORARY, EFFECT};
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::ENGINE_APPLY_EFFECT_AT_LOCATION;
         use crate::scripting::value::Engine;
         use crate::scripting::value::OBJECT_INVALID;
@@ -1106,7 +1113,7 @@ mod tests {
         }
 
         fn location(w: &mut World, area: u32, position: Vec3, orientation: Vec3) -> Value {
-            Functions::new(w).keep_location(Location {
+            crate::scripting::delivery::functions(w).keep_location(Location {
                 area,
                 position,
                 facing: 0.0,

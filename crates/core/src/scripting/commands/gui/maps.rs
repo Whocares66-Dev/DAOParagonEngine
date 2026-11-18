@@ -11,10 +11,10 @@ impl Functions<'_> {
         // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF; nothing
         // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
         // `GetControlledCreatureArea` CALL 0x00665036, JZ at 0x0066503D: no area of the controlled creature, nothing.
-        if let Some(area) = crate::game::party::selection::get_controlled_creature_area(self.world)
-            && !self.world.interface.revealed_maps.contains(&area)
+        if let Some(area) = crate::game::party::selection::get_controlled_creature_area(self.game.world)
+            && !self.game.world.interface.revealed_maps.contains(&area)
         {
-            self.world.interface.revealed_maps.push(area);
+            self.game.world.interface.revealed_maps.push(area);
         }
         Ok(())
     }
@@ -22,13 +22,13 @@ impl Functions<'_> {
     pub(crate) fn open_fade_map(&mut self) -> Result<(), String> {
         // OpenFadeMap (0x00665010, DAOLib dev/script_commands/arrays.md): only with a module (0x005D57E0), then
         // `ForScript_OpenFadeMap` (0x007000A0): `SetFullScreenGUIMessage("FadeMap")` (scene 0x1F, GUI mode 3).
-        if self.world.get(self.world.module()).is_some() {
+        if self.game.world.get(self.game.world.module()).is_some() {
             crate::gui::panels::openers::ask(
-                self.world,
+                self.game.world,
                 crate::gui::panels::openers::ScreenAsk::FullScreen(crate::gui::full_screen::Screen::FadeMap),
             ); // ForScript_OpenFadeMap's Messages::Send at 0x00700112
         }
-        self.log.push("gui: fade map".to_owned());
+        self.game.print("gui: fade map".to_owned());
         Ok(())
     }
 
@@ -40,10 +40,10 @@ impl Functions<'_> {
         // the name attribute at object+0xD4: DAOLib bio_appearance.md, checked).
         let o = m.pop_object()?;
         let id = m.pop_int()?;
-        if let Some(x) = self.world.get_mut(o) {
+        if let Some(x) = self.game.world.get_mut(o) {
             x.strings.remove("name");
             x.state.insert("name_strref", id);
-            self.world.interface.names.insert(o, id);
+            self.game.world.interface.names.insert(o, id);
         }
         Ok(())
     }
@@ -56,7 +56,7 @@ impl Functions<'_> {
         let pin = m.pop_object()?;
         let on = m.pop_int()? != 0;
         // The waypoint's own MapNoteEnabled (+0x444), which the area's placing and a save set as it loads.
-        if let Some(o) = self.world.get_mut(pin).filter(|o| o.kind == ObjectType::Waypoint) {
+        if let Some(o) = self.game.world.get_mut(pin).filter(|o| o.kind == ObjectType::Waypoint) {
             o.state.insert("map_note_enabled", on.into());
         }
         Ok(())
@@ -67,7 +67,7 @@ impl Functions<'_> {
         // else its template's ("map_note_enabled" where the host gives it, else 0); -1 for
         // anything not a waypoint.
         let pin = m.pop_object()?;
-        let v = match self.world.get(pin).filter(|o| o.kind == ObjectType::Waypoint) {
+        let v = match self.game.world.get(pin).filter(|o| o.kind == ObjectType::Waypoint) {
             None => -1,
             Some(o) => o.state.get("map_note_enabled").copied().unwrap_or(0),
         };
@@ -82,7 +82,11 @@ impl Functions<'_> {
     pub(crate) fn link_area_mini_maps(&mut self, m: &mut Machine) -> Result<(), String> {
         let a = m.pop_string()?;
         let b = m.pop_string()?;
-        self.world.interface.minimap_links.push((a.to_string(), b.to_string()));
+        self.game
+            .world
+            .interface
+            .minimap_links
+            .push((a.to_string(), b.to_string()));
         m.push(Value::Int(1));
         Ok(())
     }
@@ -94,7 +98,7 @@ impl Functions<'_> {
         m.pop_object()?;
         let tag = m.pop_string()?;
         let nth = m.pop_int()?;
-        let found = usize::try_from(nth).ok().and_then(|n| self.world.by_tag(&tag, n));
+        let found = usize::try_from(nth).ok().and_then(|n| self.game.world.by_tag(&tag, n));
         m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }
@@ -157,17 +161,16 @@ mod tests {
         args: u8,
         cells: &[Value],
     ) -> (Result<(), String>, Vec<Value>) {
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action { command, args });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+        let result = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
     }
 
@@ -413,10 +416,7 @@ mod tests {
     /// SetLocName run as a script runs it: whether the command succeeded, and the stack it left.
     fn set_loc_name_run(w: &mut crate::world::World, args: &[Value]) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::SET_LOC_NAME;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_LOC_NAME,
@@ -426,7 +426,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         (ran.is_ok(), machine.stack().to_vec())
     }
 

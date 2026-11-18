@@ -73,8 +73,8 @@ fn step_with(
     data: Option<&dyn crate::world::game::Data>,
 ) {
     let mut run = |w: &mut World| {
-        let mut f = Functions::new(w);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = data;
         let mut cx = StepCx {
             f: &mut f,
             ctx: crate::ai::move_update::PathContext {
@@ -818,7 +818,7 @@ fn oriented(v: Vec3) -> Location {
 /// What the move's last turn (`Turn` 0x007A6BA0) answers for `c` facing `facing` toward `l`'s orientation.
 fn turn_answer(w: &mut World, c: u32, l: &Location, facing: f32) -> TurnRun {
     match l.turn() {
-        Some(way) => turn_toward_run(&mut Functions::new(w), c, way, facing),
+        Some(way) => turn_toward_run(&mut crate::scripting::delivery::functions(w), c, way, facing),
         None => TurnRun::Done,
     }
 }
@@ -1993,7 +1993,7 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
         assert!(v.length_squared() < TURN_NO_WAY_SQUARED);
         assert_eq!(oriented(v).turn(), None, "{v:?}");
         assert_eq!(
-            turn_toward_run(&mut Functions::new(&mut w), c, v, 123.0),
+            turn_toward_run(&mut crate::scripting::delivery::functions(&mut w), c, v, 123.0),
             TurnRun::Done,
             "{v:?}"
         );
@@ -2244,7 +2244,9 @@ fn a_party_members_jump_onto_the_controlled_creatures_spot_lands_at_its_formatio
         },
     );
     events(&mut w);
-    let slot = crate::game::party::follow::place_in_party_formation(&Functions::new(&mut w), f, hero).expect("a slot");
+    let slot =
+        crate::game::party::follow::place_in_party_formation(&crate::scripting::delivery::functions(&mut w), f, hero)
+            .expect("a slot");
     assert_ne!(slot, on_it);
     step(&mut w, &mut Bare::default(), f, 0.0);
     assert_eq!(ended(&mut w, f), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
@@ -2864,7 +2866,7 @@ fn a_creatures_use_asks_the_use_spot_with_its_personal_space() {
         ..Bare::default()
     };
     step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-    let space = crate::game::combat::attack::reach::per_space(&Functions::new(&mut w), c);
+    let space = crate::game::combat::attack::reach::per_space(&crate::scripting::delivery::functions(&mut w), c);
     assert_eq!(host.asked_radius.get(), Some(space));
     assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
 }
@@ -2891,7 +2893,7 @@ fn a_uses_walk_keeps_no_move_target() {
         now += 0.05;
     }
     assert_eq!(
-        crate::ai::strafe::within_approach_range(&Functions::new(&mut w), c, at, false, false),
+        crate::ai::strafe::within_approach_range(&crate::scripting::delivery::functions(&mut w), c, at, false, false),
         Some(foe),
         "fixture: the range would answer the target"
     );

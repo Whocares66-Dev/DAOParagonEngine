@@ -22,7 +22,7 @@ impl Functions<'_> {
         let column = crate::trim(&popped, &crate::SPACE_AND_TAB).unwrap_or(&popped);
         // No data tables (no rules loaded) is no table found: the command's own empty answer is pushed (0x0065424E,
         // GetM2DAString's `JZ` at 0x0065400F: the lookup is skipped, not the push).
-        let data = self.data;
+        let data = self.game.tables;
         m.push(match command {
             GET_M2DA_INT => Value::Int(data.and_then(|d| d.m2da_int(table, column, row, &file)).unwrap_or(0)),
             GET_M2DA_FLOAT => Value::Float(
@@ -45,7 +45,7 @@ impl Functions<'_> {
     // GetM2DAColumns 0x00654AE0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_m2da_columns(&mut self, m: &mut Machine) -> Result<(), String> {
         let table = m.pop_int()?;
-        let columns = self.data.and_then(|d| d.m2da_columns(table));
+        let columns = self.game.tables.and_then(|d| d.m2da_columns(table));
         m.push(Value::Int(columns.unwrap_or(0)));
         Ok(())
     }
@@ -59,7 +59,7 @@ impl Functions<'_> {
         // handed the id alone (its third argument the constant 0, 0x00654C1A) and walks its tables in order without
         // reading +0x1C; the hero's gender ordered those tables (`Talks::set_female`).
         m.pop_int()?;
-        let s = self.data.and_then(|d| d.string(id));
+        let s = self.game.tables.and_then(|d| d.string(id));
         m.push(Value::String(Arc::from(s.unwrap_or_default())));
         Ok(())
     }

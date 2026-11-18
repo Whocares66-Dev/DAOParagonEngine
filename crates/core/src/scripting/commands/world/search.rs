@@ -31,7 +31,12 @@ impl Functions<'_> {
         // The reference by `GetObjectById` (0x005D5BE0 at 0x0066DBD8: an area, the module or the party is none) and its
         // area by `CCObject::Area` (0x00695180 at 0x0066DBE5: an area id naming no area is none); either missing
         // pushes OBJECT_INVALID, the handler's -1 (0x0066DB51), unsearched.
-        let source = self.world.object(from).map(|f| f.position).zip(self.world.area(from));
+        let source = self
+            .game
+            .world
+            .object(from)
+            .map(|f| f.position)
+            .zip(self.game.world.area(from));
         let found = source.and_then(|(at, area)| {
             let nearest = self.get_nearest_objects(area, at, from, -1, 1, false, false, include_self, &what); // CALL GetNearestObjects 0x0066DC0A
             match nearest[..] {
@@ -50,12 +55,12 @@ impl Functions<'_> {
         let tag = if args > 1 { m.pop_string()? } else { Arc::from("") }; // 0x00672D3A, only for more than 1 argument (scripting/commands.rs gives the empty default)
         // `GetAreaById` (0x005D5960, called at 0x00672D7B): an id that is no area (the module, any other object,
         // none at all) answers null and the empty vector is pushed (`JZ` at 0x00672D82, then 0x00672DC0).
-        let is_area = self.world.get(area).is_some_and(|o| o.kind == ObjectType::Area);
+        let is_area = self.game.world.get(area).is_some_and(|o| o.kind == ObjectType::Area);
         let ids: Vec<u32> = if !is_area {
             Vec::new()
         } else if tag.is_empty() {
             // No tag: the area's own list, +0x690 (0x00672D8A: `objectVector = area + 0x690`), in its x order.
-            self.world.objects_by_x(area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
+            self.game.world.objects_by_x(area) // the list `FindObjectIndexByX` keeps, CALL 0x006824AB
         } else if tag.encode_utf16().count() > crate::world::module::TAG_INDEX_UNITS {
             // `GetObjectsInAreaByTag` (0x00601860, called at 0x00672DAA) compares each index entry, which the index
             // holds cut to its first 64 units, with the whole tag (`std::operator==`, the call at 0x00601954, the
@@ -65,10 +70,11 @@ impl Functions<'_> {
             // A tag: the module's tag index from the tag's first entry, in the index's order (`FindTagIndex` 0x005FF370 at
             // 0x006018CE, the walk 0x006018E0..0x00601A38), the objects whose area is the one asked (the slot 0xA0 answer
             // against the area at 0x006019E0).
-            self.world
+            self.game
+                .world
                 .tagged(&tag) // `FindTagIndex`, CALL 0x006018CE
                 .into_iter()
-                .filter(|&id| self.world.get(id).is_some_and(|o| o.area == area))
+                .filter(|&id| self.game.world.get(id).is_some_and(|o| o.area == area))
                 .collect()
         };
         m.push(Value::array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
@@ -122,11 +128,12 @@ impl Functions<'_> {
         // `CCObject::Area` (0x00668E75, `World::area`): none, as for an area id naming nothing or no area, skips the
         // ray (the `JZ` at 0x00668ECB) and is FALSE; else its id must be the target's own area id (+0x254, the `CMP`
         // at 0x00668EA8).
-        let source_area = self.world.area(a);
-        let seen = match (self.world.object(a), self.world.object(b), source_area) {
+        let source_area = self.game.world.area(a);
+        let seen = match (self.game.world.object(a), self.game.world.object(b), source_area) {
             (Some(a), Some(b), Some(area)) if b.area == area => {
                 let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
-                self.data
+                self.game
+                    .tables
                     .and_then(|d| d.line_of_sight(eye(a.position), eye(b.position)))
                     .unwrap_or(true)
             }
@@ -146,10 +153,11 @@ impl Functions<'_> {
         let from = m.pop_vector()?;
         let to = m.pop_vector()?;
         let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
-        let in_area = self.world.object(m.caller).is_some() && self.world.area(m.caller).is_some();
+        let in_area = self.game.world.object(m.caller).is_some() && self.game.world.area(m.caller).is_some();
         let seen = in_area
             && self
-                .data
+                .game
+                .tables
                 .and_then(|d| d.line_of_sight(eye(from), eye(to)))
                 .unwrap_or(true);
         m.push(Value::Int(seen.into()));
@@ -164,6 +172,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let trigger = m.pop_object()?;
         let inside = self
+            .game
             .world
             .get(o)
             .is_some_and(|c| c.kind == ObjectType::Creature && c.creature.regions.contains(&trigger));
@@ -176,7 +185,6 @@ impl Functions<'_> {
 mod tests {
 
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::CHECK_LINE_OF_SIGHT_OBJECT;
 
     use crate::scripting::commands::world::tests_support::tests::Sight;
@@ -347,8 +355,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
-        f.data = host;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = host;
         machine.run(&script, &mut f).ok()?;
         Some(machine.stack().to_vec())
     }

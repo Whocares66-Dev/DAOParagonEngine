@@ -637,8 +637,8 @@ pub fn first_goals(
     if world.walk_grid_of(object).is_none() {
         return places.to_vec();
     }
-    let mut f = crate::scripting::commands::Functions::new(world);
-    f.data = ctx.data;
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = ctx.data;
     let probe = f.safe_probe(object, false);
     let mover = mover_of(ctx.data, world, object);
     let Some(grid) = world.walk_grid_of(object) else {

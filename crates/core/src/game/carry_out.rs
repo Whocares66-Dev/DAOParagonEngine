@@ -114,7 +114,7 @@ pub fn speak_to(
     speaker: u32,
     command: &CommandData,
 ) -> i32 {
-    if f.world.get(target).is_none() || f.world.is_dead(target) {
+    if f.game.world.get(target).is_none() || f.game.world.is_dead(target) {
         return crate::game::combat::attack::FAILED;
     }
     let mut e = EventData::new(EVENT_TYPE_DIALOGUE);
@@ -511,7 +511,7 @@ pub(crate) mod tests {
     use crate::ai::movement::movement_controller::MovementController;
     use crate::ai::pathfinding::Mover;
     use crate::ai::pathfinding::grid::WalkGrid;
-    use crate::{scripting::commands::Functions, world::World};
+    use crate::world::World;
 
     /// A body that has no clips, poses or level: the step's rule alone.
     #[derive(Default)]
@@ -745,8 +745,8 @@ pub(crate) mod tests {
         now: f32,
         data: Option<&dyn crate::world::game::Data>,
     ) {
-        let mut f = Functions::new(w);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = data;
         // The owner's timer step: the time since its last step here, a frame's for its first.
         let update_ms = host
             .stepped_at

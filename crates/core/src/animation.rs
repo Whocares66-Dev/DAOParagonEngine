@@ -385,8 +385,8 @@ mod tests {
                 crate::math::Vec3::ZERO,
             );
             let d = rows(model);
-            let mut f = crate::scripting::commands::Functions::new(&mut world);
-            f.data = Some(&d);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&d);
             f.animation_loops(c, row)
         };
         assert!(loops(Some(None), LOOP_ROW));
@@ -1435,7 +1435,6 @@ mod animation_tests {
         use crate::game::commands::DEATHBLOW;
         use crate::math::Quat;
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::test_support::{creature, world};
         use crate::world::World;
 
@@ -1476,8 +1475,8 @@ mod animation_tests {
         #[test]
         fn a_paired_deathblow_places_its_attacker_walks_its_root_and_ends_in_a_reverse() {
             let (mut w, attacker, victim) = deathblow_pair();
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&NO_TABLES);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&NO_TABLES);
             let stand_off = ranged_spaces(&f, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
             let placed =
                 crate::game::combat::deathblow::deathblow_bind(&mut f, attacker, victim, 0, Some(1), Some(1)).unwrap();
@@ -1549,7 +1548,7 @@ mod animation_tests {
             let (mut w, attacker, victim) = deathblow_pair();
             assert!(!crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
             crate::game::combat::deathblow::deathblow_bind(
-                &mut Functions::new(&mut w),
+                &mut crate::scripting::delivery::functions(&mut w),
                 attacker,
                 victim,
                 0,
@@ -1644,7 +1643,6 @@ mod animation_tests {
         use crate::game::effects::EffectData;
         use crate::game::effects::sync_pair::Taken;
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::ENGINE_APPLY_EFFECT_ON_OBJECT;
         use crate::scripting::machine::Machine;
         use crate::scripting::machine::Op;
@@ -1718,8 +1716,8 @@ mod animation_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = attacker;
-            let mut f = Functions::new(w);
-            f.data = Some(&TABLES);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&TABLES);
             machine.run(&script, &mut f).unwrap();
         }
 

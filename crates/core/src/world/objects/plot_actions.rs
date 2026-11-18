@@ -225,10 +225,10 @@ impl Functions<'_> {
     /// The plot actions' list loaded from plotactiondefines ([`PlotActions::load_army_infos_from_gda`]) the first time it is
     /// needed.
     pub(crate) fn plot_action_table(&mut self) {
-        if self.world.plot_actions.table.is_empty()
-            && let Some(d) = self.data
+        if self.game.world.plot_actions.table.is_empty()
+            && let Some(d) = self.game.tables
         {
-            self.world.plot_actions.load_army_infos_from_gda(d);
+            self.game.world.plot_actions.load_army_infos_from_gda(d);
         }
     }
 }
@@ -267,8 +267,8 @@ impl Functions<'_> {
     /// 0x0068AF30, which the app runs: the cutoff it hands the scene is camera/cutoff.rs's, `RoomsSeen` and the rooms' fade are
     /// world/rooms.rs's, and its layout update is the engine's own streaming of the area's chunks, which Bevy's assets replace) and then the army's cooldowns.
     pub fn update_module(&mut self, dt: f32) {
-        if self.world.module() == crate::scripting::value::OBJECT_INVALID
-            || !self.world.game_mode_controller.mode().updates_module()
+        if self.game.world.module() == crate::scripting::value::OBJECT_INVALID
+            || !self.game.world.game_mode_controller.mode().updates_module()
         {
             return;
         }
@@ -285,18 +285,18 @@ impl Functions<'_> {
     /// (+0x2C, 0x006FC9EC: where the wstring's length +0xE0 is not 0), run in place of the target's. The cooldown stays at 0
     /// afterwards, so the event is sent once.
     pub fn update_army_cooldowns(&mut self, dt: f32) {
-        if self.world.paused() {
+        if self.game.world.paused() {
             return;
         }
-        let controlled = crate::game::party::selection::controlled(self.world);
-        if self.world.get(controlled).is_none() {
+        let controlled = crate::game::party::selection::controlled(self.game.world);
+        if self.game.world.get(controlled).is_none() {
             return;
         }
         // The list is read again at each step (0x006FCA1B): a script the event runs may change it.
         let mut i = 0;
-        while let Some(&id) = self.world.plot_actions.shown.get(i) {
+        while let Some(&id) = self.game.world.plot_actions.shown.get(i) {
             i += 1;
-            let Some(c) = self.world.plot_actions.cooldowns.get_mut(&id) else {
+            let Some(c) = self.game.world.plot_actions.cooldowns.get_mut(&id) else {
                 continue;
             };
             if c.remaining <= 0.0 {
@@ -464,8 +464,8 @@ mod tests {
         ];
         let script = std::sync::Arc::new(Script::assemble("set", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&defines);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&defines);
         machine.run(&script, &mut f).unwrap();
         assert_eq!(w.plot_actions.shown, [4, 0, 0, 0, 0]);
         assert!(w.plot_actions.new_set);
@@ -490,8 +490,8 @@ mod tests {
             let script = std::sync::Arc::new(Script::assemble("set", ops));
             let mut machine = crate::scripting::machine::Machine::default();
             let defines = Defines(vec![(Some(4), Some(2))]);
-            let mut f = Functions::new(w);
-            f.data = Some(&defines);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&defines);
             let ok = machine.run(&script, &mut f).is_ok();
             (ok, machine.stack().to_vec())
         };
@@ -523,7 +523,7 @@ mod tests {
         ];
         let script = std::sync::Arc::new(Script::assemble("enabled", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
     }
@@ -620,7 +620,7 @@ mod tests {
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("state", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
     }
@@ -709,7 +709,7 @@ mod tests {
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("count", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
     }
@@ -928,9 +928,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("get_count", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         if let Some(d) = data {
-            f.data = Some(d);
+            f.game.tables = Some(d);
         }
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
@@ -1013,9 +1013,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("get", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         if let Some(d) = data {
-            f.data = Some(d);
+            f.game.tables = Some(d);
         }
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
@@ -1269,8 +1269,8 @@ mod tests {
         ];
         let script = std::sync::Arc::new(Script::assemble("count", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&defines);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&defines);
         machine.run(&script, &mut f).unwrap();
         assert_eq!(local(&w, target, "count"), ARMY_INFO_DEFAULT_COUNT);
         assert_eq!(w.plot_actions.table, [(4, 1)]);
@@ -1455,7 +1455,7 @@ mod tests {
     fn set_plot_action_cooldown_0x006fcf40_a_second_call_starts_it_again() {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 1, target, "a");
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 3.0);
         w.plot_actions.set_plot_action_cooldown(1, 10.0, 8, 2, target + 1, "");
         assert_eq!(
@@ -1504,7 +1504,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("caller", ops));
         let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         machine.run(&script, &mut f).unwrap();
         let c = &w.plot_actions.cooldowns[&1];
         assert_eq!((c.caller, c.target, c.event, c.total), (hero, target, 1001, 5.0));
@@ -1587,7 +1587,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("wrong", ops));
         let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
-        let result = machine.run(&script, &mut Functions::new(&mut w));
+        let result = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(result.is_err());
         assert!(w.plot_actions.cooldowns.is_empty());
     }
@@ -1755,7 +1755,7 @@ mod tests {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         w.set_paused(true);
-        Functions::new(&mut w).update_army_cooldowns(2.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(2.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
         assert_eq!(w.plot_actions.cooldowns[&1].percent, 1.0);
         assert!(queued(&w).is_empty());
@@ -1767,7 +1767,7 @@ mod tests {
         let (mut w, _, target) = army();
         w.party_state.selection.put(&[]);
         w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
-        Functions::new(&mut w).update_army_cooldowns(2.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(2.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
         assert!(queued(&w).is_empty());
     }
@@ -1779,7 +1779,7 @@ mod tests {
         for id in [1, 2, 3] {
             w.plot_actions.set_plot_action_cooldown(id, 4.0, 7, 0, target, "");
         }
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 3.0);
         assert_eq!(w.plot_actions.cooldowns[&2].remaining, 4.0, "state 0: not shown");
         assert_eq!(w.plot_actions.cooldowns[&3].remaining, 4.0, "set 2: not shown");
@@ -1792,7 +1792,7 @@ mod tests {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
         w.plot_actions.set_set(0);
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 4.0);
     }
 
@@ -1801,9 +1801,9 @@ mod tests {
     fn update_cooldowns_0x006fc7b0_passes_an_ended_cooldown_by() {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(queued(&w).len(), 1);
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 0.0);
         assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
         assert_eq!(queued(&w).len(), 1, "sent once");
@@ -1814,9 +1814,9 @@ mod tests {
     fn update_cooldowns_0x006fc7b0_takes_dt_off_and_stops_at_0() {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
-        Functions::new(&mut w).update_army_cooldowns(1.5);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.5);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 2.5);
-        Functions::new(&mut w).update_army_cooldowns(10.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(10.0);
         assert_eq!(w.plot_actions.cooldowns[&1].remaining, 0.0);
     }
 
@@ -1825,9 +1825,9 @@ mod tests {
     fn update_cooldowns_0x006fc7b0_percent_is_what_is_left_of_the_whole() {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.75);
-        Functions::new(&mut w).update_army_cooldowns(5.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(5.0);
         assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
     }
 
@@ -1836,9 +1836,9 @@ mod tests {
     fn update_cooldowns_0x006fc7b0_sends_the_event_only_at_0() {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 2.0, 7, 0, target, "");
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert!(queued(&w).is_empty(), "time is left");
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(queued(&w).len(), 1);
     }
 
@@ -1850,7 +1850,7 @@ mod tests {
         let caller = target + 100;
         w.plot_actions
             .set_plot_action_cooldown(1, 1.0, 1001, caller, target, "");
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         let pending = w.given_events();
         assert_eq!(pending.len(), 1);
         let (to, q) = &pending[0];
@@ -1866,13 +1866,13 @@ mod tests {
     fn update_cooldowns_0x006fc7b0_the_script_is_the_events_own() {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "named");
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         let q = queued(&w);
         assert_eq!(q[0].script.as_deref(), Some("named"));
         assert!(q[0].event.strings.is_empty(), "not string 0");
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
-        Functions::new(&mut w).update_army_cooldowns(1.0);
+        crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(queued(&w)[0].script, None);
     }
 
@@ -1883,11 +1883,11 @@ mod tests {
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         let mut scripts = Table::default().with("t", set_int(target, "heard", 1));
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut scripts);
         f.update_army_cooldowns(1.0);
-        assert_eq!(local(f.world, target, "heard"), 1, "delivered inside the call");
-        assert!(queued(f.world).is_empty(), "nothing waits on the queue");
+        assert_eq!(local(f.game.world, target, "heard"), 1, "delivered inside the call");
+        assert!(queued(f.game.world).is_empty(), "nothing waits on the queue");
     }
 
     /// The cooldown's script runs in place of the target's own (`RunEventScript` 0x00698960 takes the event's +0x2C).
@@ -1898,11 +1898,11 @@ mod tests {
         let mut scripts = Table::default()
             .with("t", set_int(target, "own", 1))
             .with("named", set_int(target, "named", 1));
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut scripts);
         f.update_army_cooldowns(1.0);
-        assert_eq!(local(f.world, target, "named"), 1);
-        assert_eq!(local(f.world, target, "own"), 0);
+        assert_eq!(local(f.game.world, target, "named"), 1);
+        assert_eq!(local(f.game.world, target, "own"), 0);
     }
 
     /// 0x006FCA1B/0x006FC820: the list's size and entry are read again at each step, after the earlier slot's event has run
@@ -1926,13 +1926,13 @@ mod tests {
             },
         ];
         let mut scripts = Table::default().with("t", hide);
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut scripts);
         f.update_army_cooldowns(1.0);
-        assert_eq!(f.world.plot_actions.shown, [1, 0, 0, 0, 0]);
-        assert_eq!(f.world.plot_actions.cooldowns[&1].remaining, 0.0);
+        assert_eq!(f.game.world.plot_actions.shown, [1, 0, 0, 0, 0]);
+        assert_eq!(f.game.world.plot_actions.cooldowns[&1].remaining, 0.0);
         assert_eq!(
-            f.world.plot_actions.cooldowns[&2].remaining, 4.0,
+            f.game.world.plot_actions.cooldowns[&2].remaining, 4.0,
             "off the list before its turn"
         );
     }

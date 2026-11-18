@@ -172,8 +172,8 @@ impl Functions<'_> {
     /// `AnimBase::IsAnimationLooping` ([`crate::animation::is_animation_looping`]) over what its model says of the clip; an
     /// object with no animation base (0x006953A6) takes the table's `Type` bit alone, as that function does with no model.
     pub fn animation_loops(&self, creature: u32, row: i32) -> bool {
-        let Some(data) = self.data else { return false };
-        object_animation_loops(self.world, data, creature, row)
+        let Some(data) = self.game.tables else { return false };
+        object_animation_loops(self.game.world, data, creature, row)
     }
 
     /// `CCObject::ReplayEffectAnimation(playPause)` (0x006964D0), as a conversation's or a cut's release runs it (0x007F2B22):
@@ -183,12 +183,16 @@ impl Functions<'_> {
     /// ([`Self::animation_loops`], 0x00695390), at most five steps, and played only if it ends on one; with no top effect
     /// animation, the pause (1) where `play_pause` is set, else nothing.
     pub(crate) fn replay_effect_animation(&self, creature: u32, play_pause: bool) -> Option<i32> {
-        let o = self.world.get(creature)?;
+        let o = self.game.world.get(creature)?;
         let mut row = top_animation_effect(o).map_or(0, |e| e.animation);
         if row == 0 {
             return play_pause.then_some(crate::game::performing::PAUSE_ROW);
         }
-        let transition = |r: i32| self.data.map_or(0, |d| crate::game::performing::row_transition(d, r));
+        let transition = |r: i32| {
+            self.game
+                .tables
+                .map_or(0, |d| crate::game::performing::row_transition(d, r))
+        };
         let mut loops = self.animation_loops(creature, row);
         for _ in 0..5 {
             if loops {
@@ -218,13 +222,13 @@ impl Functions<'_> {
             return;
         }
         // Every `CCObject` has the effects list (made in `CCObject::CCObject`, 0x00699A13), so a placeable queues the command too.
-        let Some(o) = self.world.get(target) else { return };
+        let Some(o) = self.game.world.get(target) else { return };
         let outranks = e.duration_type == DURATION_INSTANT
             && top_animation_effect(o).is_some_and(|top| priority >= animation_priority(top));
         if has_execute_effect(o) && !outranks {
             return;
         }
-        queue_execute_effect(self.world, target, e);
+        queue_execute_effect(self.game.world, target, e);
     }
 
     /// What the apply (0x007A0E30, at 0x007A11DC..0x007A1225, after the APPLY_EFFECT script has run; DAOLib dev/COMBAT.md, "An
@@ -237,7 +241,9 @@ impl Functions<'_> {
     /// already, is lengthened again: the manager adds the clip to the duration (+0x2C, 0x007A1203) and leaves the elapsed
     /// time, so its end moves by the clip.
     pub(super) fn animate_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
-        let Some(o) = self.world.get(target) else { return true };
+        let Some(o) = self.game.world.get(target) else {
+            return true;
+        };
         if o.kind != ObjectType::Creature || e.animation <= 0 {
             return true;
         }
@@ -256,7 +262,8 @@ impl Functions<'_> {
         let gender = o.state.get("gender").copied().unwrap_or(1);
         // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) answers it.
         let clip_ms = self
-            .data
+            .game
+            .tables
             .and_then(|d| d.animation_length(o.appearance, gender, e.animation))
             .map_or(0, |seconds| crate::ai::ai_slice::ms_of(seconds) as i32);
         if instant {
@@ -442,8 +449,8 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game:
     let Some(row) = playing.filter(|&r| r != crate::game::performing::PAUSE_ROW) else {
         return false;
     };
-    let mut f = Functions::new(world);
-    f.data = Some(data);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(data);
     if !f.animation_loops(object, row) {
         return false;
     }

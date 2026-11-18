@@ -47,13 +47,15 @@ pub(crate) const EVENT_ITEM_ONHIT: i32 = 65;
 impl Functions<'_> {
     /// A property row's column; 0 where there is no table or row.
     pub(crate) fn property_int(&self, id: i32, column: &str) -> i32 {
-        self.data
+        self.game
+            .tables
             .and_then(|d| d.m2da_int(ITEM_PROPERTIES, column, id, ""))
             .unwrap_or(0)
     }
 
     fn property_float(&self, id: i32, column: &str) -> f32 {
-        self.data
+        self.game
+            .tables
             .and_then(|d| d.m2da_float(ITEM_PROPERTIES, column, id, ""))
             .unwrap_or(0.0)
     }
@@ -73,7 +75,7 @@ impl Functions<'_> {
     /// The creature wearing an item (in a slot of its active set), if any.
     pub(crate) fn wearer(&self, item: u32) -> Option<u32> {
         let owner = self.item(item)?.owner;
-        let o = self.world.get(owner)?;
+        let o = self.game.world.get(owner)?;
         (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
     }
 
@@ -124,7 +126,8 @@ impl Functions<'_> {
             return None;
         }
         let scaling = self
-            .data
+            .game
+            .tables
             .and_then(|d| d.m2da_string(ITEM_PROPERTIES, "ScalingVector", id, ""))
             .unwrap_or_default();
         let mut floats = [self.property_float(id, "Float0"), self.property_float(id, "Float1")];
@@ -213,7 +216,7 @@ impl Functions<'_> {
         if let Some(i) = self.item_mut(item) {
             i.props.property_effects.iter_mut().for_each(|e| *e = -1);
         }
-        let ids: Vec<i32> = self.world.get(wearer).map_or(Vec::new(), |o| {
+        let ids: Vec<i32> = self.game.world.get(wearer).map_or(Vec::new(), |o| {
             o.effects
                 .valid()
                 .filter(|e| e.creator == outer && e.duration_type == DURATION_EQUIPPED)
@@ -313,7 +316,7 @@ impl Functions<'_> {
             e.ints = vec![id, power];
             // `AddEventDeltaTime(0, 0, item, item, 10, ev)` (0x00758210): due now, behind the events due with it, and
             // waiting while the world is held. A delay of 0 is always below a day, so the call never refuses.
-            self.world.add_event_delta_time(item, 0, 0, e, None);
+            self.game.world.add_event_delta_time(item, 0, 0, e, None);
         }
         // The raise recurses over the runes (+0x4BC) after the item's own events are posted: the post loop at 0x007581D0 ends
         // (0x007581E3, the post `CALL` at 0x00758210) before the rune loop at 0x0075824B, so the item's events run first among those due together.
@@ -344,7 +347,8 @@ pub fn landed_blow(
             continue;
         }
         let held = |f: &Functions<'_>, c: u32, slot: i32| {
-            f.world
+            f.game
+                .world
                 .get(c)
                 .and_then(|o| o.equipped.get(&slot).copied())
                 .filter(|i| f.item(*i).is_some())

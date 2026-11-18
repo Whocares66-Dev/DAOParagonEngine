@@ -61,7 +61,7 @@ pub fn deathblow_position(
 /// [`deathblow_position`] for two creatures of the world: the rows are the target's apr_base ID's in tables 118 to 122, its
 /// orientation the facing's (-sin, cos, 0), the radius the attacker's personal space.
 pub(super) fn deathblow_position_of(f: &Functions<'_>, attacker: u32, target: u32, appearance: i32) -> i32 {
-    let (Some(a), Some(t), Some(data)) = (f.world.get(attacker), f.world.get(target), f.data) else {
+    let (Some(a), Some(t), Some(data)) = (f.game.world.get(attacker), f.game.world.get(target), f.game.tables) else {
         return 0;
     };
     let rows = std::array::from_fn(|i| {

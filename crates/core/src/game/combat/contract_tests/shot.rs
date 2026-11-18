@@ -7,7 +7,6 @@ use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::projectile::{Flying, LONGEST_FLIGHT, RESULT_BLOCKED, Struck, block_arrow};
 use crate::game::combat::projectile_manager::pick_target_hook;
 use crate::game::effects::projectiles::{Arrived, Projectile, ProjectileHost};
-use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 
@@ -48,7 +47,7 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
 
 /// The clip's "Projectile Load": the arrow made, flown with [`FLOWN`].
 fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
-    let id = Functions::new(w)
+    let id = crate::scripting::delivery::functions(w)
         .load_attack_projectile(shooter, target, ROW)
         .expect("an arrow");
     w.get_mut(id).unwrap().projectile.as_mut().unwrap().flight = Some(FLOWN);
@@ -57,7 +56,7 @@ fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
 
 /// The clip's "Projectile Fire": the oldest loaded arrow loosed.
 fn fire(w: &mut World, shooter: u32) {
-    let mut f = Functions::new(w);
+    let mut f = crate::scripting::delivery::functions(w);
     if let Some(id) = crate::game::combat::ability::projectile_launched(&mut f, shooter, None) {
         f.launch_projectile(id);
     }
@@ -88,7 +87,7 @@ impl ProjectileHost for Level {
 /// One frame of the projectile manager's update, 0.05 s on: the ATTACK_IMPACT events given to `to` in it.
 fn frame(w: &mut World, level: &mut Level, to: u32) -> Vec<EventData> {
     w.now += 0.05;
-    crate::game::combat::projectile_manager::update_projectiles(&mut Functions::new(w), level);
+    crate::game::combat::projectile_manager::update_projectiles(&mut crate::scripting::delivery::functions(w), level);
     w.take_due_for_test()
         .into_iter()
         .filter(|(at, e)| *at == to && e.kind == crate::game::combat::attack::ATTACK_IMPACT)

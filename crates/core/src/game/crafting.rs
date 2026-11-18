@@ -107,17 +107,17 @@ pub fn recipe_row(data: &dyn Data, id: i32) -> Option<RecipeRow> {
 /// Nothing without the party's `Inventory`. Whether an item was made; the event is raised either way, the craft's answer
 /// not being read (0x00726478).
 pub fn craft_item(f: &mut Functions<'_>, recipe: i32, character: u32) -> bool {
-    if f.world.get(f.world.party()).is_none() {
+    if f.game.world.get(f.game.world.party()).is_none() {
         return false;
     }
     let made = f.craft_recipe(recipe);
-    let module = f.world.module();
+    let module = f.game.world.module();
     let mut e = EventData::new(EVENT_CRAFT_ITEM);
     e.creator = module;
     e.target = module;
     e.objects = vec![character];
     if let Err(error) = f.run_on_object(module, e) {
-        f.log.push(format!("CRAFT_ITEM {recipe}: {error}"));
+        f.game.print(format!("CRAFT_ITEM {recipe}: {error}"));
     }
     made
 }
@@ -143,9 +143,9 @@ impl Functions<'_> {
     /// How many of a tag the party's backpack holds (`ItemLocation::CountByTag` 0x007615F0): a stack's size where it stacks,
     /// else 1 each; the tag compared exactly, case included (0x00761657).
     pub fn backpack_count(&self, tag: &str) -> i32 {
-        backpack(self.world)
+        backpack(self.game.world)
             .into_iter()
-            .filter(|&i| self.world.get(i).is_some_and(|o| o.tag == tag))
+            .filter(|&i| self.game.world.get(i).is_some_and(|o| o.tag == tag))
             .map(|i| {
                 if self.stacks(i) {
                     self.item(i).map_or(0, |d| d.stack)
@@ -160,10 +160,10 @@ impl Functions<'_> {
     /// recipe not learnt (0x0073FE5D) or not in the table, an ingredient short (0x0073FF98), a product that cannot be made
     /// (0x0074002F); nothing has changed then.
     fn craft_recipe(&mut self, id: i32) -> bool {
-        if !self.world.party_recipes().contains(&id) {
+        if !self.game.world.party_recipes().contains(&id) {
             return false;
         }
-        let Some(row) = self.data.and_then(|d| recipe_row(d, id)) else {
+        let Some(row) = self.game.tables.and_then(|d| recipe_row(d, id)) else {
             return false;
         };
         if row
@@ -181,7 +181,7 @@ impl Functions<'_> {
         }
         // The backpack's own add (`ItemLocation::AddItemFindingPlace` 0x00761940 at 0x0074014F), not the inventory's: the
         // product is not routed as a recipe, money or a plot item would be.
-        let party = self.world.party();
+        let party = self.game.world.party();
         self.add_to_location(product, party);
         true
     }
@@ -191,9 +191,9 @@ impl Functions<'_> {
     fn use_up(&mut self, tag: &str, count: i32) {
         let mut left = count;
         while left > 0 {
-            let Some(item) = backpack(self.world)
+            let Some(item) = backpack(self.game.world)
                 .into_iter()
-                .find(|&i| self.world.get(i).is_some_and(|o| o.tag == tag))
+                .find(|&i| self.game.world.get(i).is_some_and(|o| o.tag == tag))
             else {
                 break;
             };

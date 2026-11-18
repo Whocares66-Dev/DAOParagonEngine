@@ -4,7 +4,6 @@
 use super::*;
 use crate::game::combat::combat_data::CombatState;
 use crate::game::combat::threat::{ThreatTable, threat_update};
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     CLEAR_ENEMY_THREAT, CLEAR_THREAT_TABLE, GET_THREAT_ENEMY, GET_THREAT_TABLE_SIZE, GET_THREAT_VALUE_BY_INDEX,
     GET_THREAT_VALUE_BY_OBJECT_ID, UPDATE_THREAT_TABLE,
@@ -353,7 +352,7 @@ fn in_combat(w: &mut World, rate: f32) -> (u32, u32) {
 
 /// `c`'s update of the threat table over `ms` frame milliseconds.
 fn update(w: &mut World, c: u32, ms: f32) {
-    threat_update(&mut Functions::new(w), c, ms);
+    threat_update(&mut crate::scripting::delivery::functions(w), c, ms);
 }
 
 /// Whenever a creature's combat state is not 0, at each of its updates the threat table shall move every threat by
@@ -508,7 +507,9 @@ fn threat_cools_and_nears_at_each_update_in_combat_and_the_most_hated_is_first()
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(far), F(20.0)]);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(near), F(10.0)]);
     w.get_mut(c).unwrap().properties.store(THREAT_DECREASE_RATE, BASE, -0.5);
-    let pass = |w: &mut World, ms: f32| crate::game::combat::threat::decay_threat(&mut Functions::new(w), ms);
+    let pass = |w: &mut World, ms: f32| {
+        crate::game::combat::threat::decay_threat(&mut crate::scripting::delivery::functions(w), ms)
+    };
     pass(&mut w, 1000.0);
     assert_eq!(
         call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]),

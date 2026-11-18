@@ -38,7 +38,7 @@ impl Functions<'_> {
         // for a kind of 0), and no later call makes another for a creature: the kind mask it gives (+0x10) is that of
         // the first row, whatever the creature becomes after, and a creature whose first row has no kind has no base
         // and no test (0x00674DEB: the base's virtual 0x60, called at 0x00674DE7, answers none).
-        let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) else {
+        let Some(c) = self.game.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) else {
             return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
         };
         let first = *c.creature.first_appearance.get_or_insert(c.appearance);
@@ -60,13 +60,14 @@ impl Functions<'_> {
         // A loaded model whose kind bits do not overlap the copy's (0x00674DF6 to 0x00674E04: `(base +0x10) &
         // GetModelKind(copy)` zero) is left as it is, the creature's row too.
         if !self
-            .data
+            .game
+            .tables
             .and_then(|d| d.model_takes_appearance(first, target))
             .unwrap_or(true)
         {
             return Ok(());
         }
-        if let Some(c) = self.world.get_mut(o) {
+        if let Some(c) = self.game.world.get_mut(o) {
             c.appearance = target;
         }
         // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
@@ -83,9 +84,10 @@ impl Functions<'_> {
         // `World::moving` as its walkers move.
         let o = m.pop_object()?;
         let moving = self
+            .game
             .world
             .get(o)
-            .is_some_and(|c| c.kind == ObjectType::Creature && self.world.moving.contains(&o));
+            .is_some_and(|c| c.kind == ObjectType::Creature && self.game.world.moving.contains(&o));
         m.push(Value::Int(moving.into()));
         Ok(())
     }
@@ -98,8 +100,9 @@ impl Functions<'_> {
         // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
         let o = m.pop_object()?;
         let can = self.is_creature(o)
-            && !crate::game::party::membership::in_pool(self.world, o)
+            && !crate::game::party::membership::in_pool(self.game.world, o)
             && self
+                .game
                 .world
                 .get(o)
                 .is_some_and(|o| o.state.get("no_perm_death").copied().unwrap_or(0) == 0);
@@ -111,7 +114,7 @@ impl Functions<'_> {
     pub(crate) fn get_creature_body_bag(&mut self, m: &mut Machine) -> Result<(), String> {
         // The body bag SpawnBodyBag recorded (the exe's CCCreature +0x790), a destroyed one's id too; else none.
         let o = m.pop_object()?;
-        m.push(Value::Object(get_creature_body_bag(self.world, o)));
+        m.push(Value::Object(get_creature_body_bag(self.game.world, o)));
         Ok(())
     }
 
@@ -137,8 +140,8 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let row = m.pop_int()?;
         let force = m.pop_int()? != 0; // 0x00659358
-        if self.world.get(o).is_some() {
-            self.world.additive_animations.push((o, row, force));
+        if self.game.world.get(o).is_some() {
+            self.game.world.additive_animations.push((o, row, force));
         }
         Ok(())
     }
@@ -150,6 +153,7 @@ impl Functions<'_> {
     pub(crate) fn set_bodybag_decay_delay(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, ms) = Self::pop_object_property_value(m, args)?;
         let creature = self
+            .game
             .world
             .get(o)
             .filter(|b| b.kind == ObjectType::Placeable)
@@ -162,7 +166,7 @@ impl Functions<'_> {
             .map(|&c| c as u32)
             .filter(|&c| self.is_creature(c));
         if let Some(creature) = creature {
-            crate::game::combat::decay::set_decay_delay(self.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
+            crate::game::combat::decay::set_decay_delay(self.game.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
         }
         Ok(())
     }

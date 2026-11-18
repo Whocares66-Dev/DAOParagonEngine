@@ -29,10 +29,10 @@ pub fn with_install_data<T>(
     call: impl FnOnce(&mut paragon_core::scripting::commands::Functions<'_>) -> T,
 ) -> T {
     let data = InstallData::new(install, None);
-    let mut functions = paragon_core::scripting::commands::Functions::new(world);
-    functions.data = Some(&data);
+    let mut functions = paragon_core::scripting::delivery::functions(world);
+    functions.game.tables = Some(&data);
     let answer = call(&mut functions);
-    for line in functions.log.drain(..) {
+    for line in functions.game.take_printed().into_iter() {
         info!("script: {line}");
     }
     answer
@@ -42,8 +42,8 @@ pub fn with_install_data<T>(
 /// No script runs.
 pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, placeable: u32, utp: &str) {
     let data = InstallData::new(install, None);
-    let mut functions = paragon_core::scripting::commands::Functions::new(world);
-    functions.data = Some(&data);
+    let mut functions = paragon_core::scripting::delivery::functions(world);
+    functions.game.tables = Some(&data);
     paragon_core::game::items::give_placeable_items(&mut functions, placeable, utp);
 }
 

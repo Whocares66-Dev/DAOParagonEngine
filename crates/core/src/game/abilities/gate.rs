@@ -68,11 +68,12 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
 /// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag`, its source item an item that
 /// exists, and the creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0).
 fn can_use_item(f: &mut Functions<'_>, creature: u32, ability: i32, tag: &str) -> bool {
-    let Some(item) = crate::game::party::item_abilities::instance_of(f.world, creature, ability, tag).map(|i| i.item)
+    let Some(item) =
+        crate::game::party::item_abilities::instance_of(f.game.world, creature, ability, tag).map(|i| i.item)
     else {
         return false;
     };
-    if f.world.get(item).is_none_or(|o| o.item.is_none()) {
+    if f.game.world.get(item).is_none_or(|o| o.item.is_none()) {
         return false;
     }
     f.can_use_item(creature, item)
@@ -85,26 +86,26 @@ pub fn can_use_ability(f: &mut Functions<'_>, caster: u32, ability: i32, tag: &s
     if ability == 0 {
         return Err(no(FAILED, None, "no ability".into()));
     }
-    if f.world.get(caster).is_none() {
+    if f.game.world.get(caster).is_none() {
         return Err(no(FAILED, None, "the caster is gone".into()));
     }
-    let data = f.data;
+    let data = f.game.tables;
     let ability_type = data
         .and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, ""))
         .unwrap_or(0);
     if ability_type == ITEM_TYPE {
-        if !crate::game::party::item_abilities::has_ability_source(f.world, caster, ability, tag, None) {
+        if !crate::game::party::item_abilities::has_ability_source(f.game.world, caster, ability, tag, None) {
             return Err(no(
                 FAILED,
                 Some(REASON_NO_ITEM),
                 "the caster has no source of that item ability (and tag)".into(),
             ));
         }
-        if crate::gui::quickbar::has_party_data(f.world, caster) && !can_use_item(f, caster, ability, tag) {
+        if crate::gui::quickbar::has_party_data(f.game.world, caster) && !can_use_item(f, caster, ability, tag) {
             return Err(no(FAILED, Some(0), "the caster may not use the ability's item".into()));
         }
     }
-    let world = &*f.world;
+    let world = &*f.game.world;
     let Some(o) = world.get(caster) else {
         return Err(no(FAILED, None, "the caster is gone".into()));
     };

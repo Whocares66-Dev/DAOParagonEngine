@@ -17,7 +17,7 @@ impl Functions<'_> {
         // slot +0x18, 0x00655AC9/0x00655ADA, as `GetObjectById` 0x005D5BE0 takes it): the module, an area or the
         // party is no object, and the answer stays -1 (0x00655A59). No area test: two objects in different areas
         // give the plain difference of their positions (+0x120, `SUBPS` at 0x00655B2A, `Magnitude` 0x00451990).
-        let d = match (self.world.object(a), self.world.object(b)) {
+        let d = match (self.game.world.object(a), self.game.world.object(b)) {
             (Some(a), Some(b)) => a.position.distance(b.position),
             _ => -1.0,
         };
@@ -74,9 +74,10 @@ impl Functions<'_> {
             let include_self_from = if command == GET_NEAREST_OBJECT { 6 } else { 7 };
             let include_self = (if args >= include_self_from { m.pop_int()? } else { 0 }) != 0;
             let source = self
+                .game
                 .world
                 .object(from)
-                .and_then(|o| self.world.area(from).map(|area| (area, o.position)));
+                .and_then(|o| self.game.world.area(from).map(|area| (area, o.position)));
             let found = source.map_or_else(Vec::new, |(area, at)| {
                 self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what) // 0x00671800
             });
@@ -84,12 +85,12 @@ impl Functions<'_> {
             return Ok(());
         };
         let count = count as usize;
-        let sorted = if self.world.get(l.area).is_some() {
-            self.world.objects_by_x(l.area)
+        let sorted = if self.game.world.get(l.area).is_some() {
+            self.game.world.objects_by_x(l.area)
         } else {
             Vec::new()
         };
-        let world = &*self.world;
+        let world = &*self.game.world;
         let found = crate::world::area_index::nearest_objects(
             &sorted,
             l.position,

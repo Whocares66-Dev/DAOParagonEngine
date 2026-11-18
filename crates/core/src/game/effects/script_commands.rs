@@ -31,15 +31,15 @@ impl Functions<'_> {
     /// OBJECT_INVALID (effect_access.md). EffectAreaOfEffect (0x00662610) does not take it: it stores the caller's id
     /// as it is (`CGameEffect::SetCreator` 0x00A65250 at 0x006627C1).
     pub(crate) fn self_creator(&self, m: &Machine) -> u32 {
-        if self.world.get(m.caller).is_some() {
-            creator_of(self.world, m.caller)
+        if self.game.world.get(m.caller).is_some() {
+            creator_of(self.game.world, m.caller)
         } else {
             OBJECT_INVALID
         }
     }
 
     pub(crate) fn keep_effect(&mut self, e: EffectData) -> Value {
-        let id = self.world.keep(EngineData::Effect(e));
+        let id = self.game.world.keep(EngineData::Effect(e));
         Value::Engine(Engine { kind: EFFECT, id })
     }
 
@@ -55,7 +55,7 @@ impl Functions<'_> {
     pub(crate) fn pop_effect_or_null(&mut self, m: &mut Machine) -> Result<Option<EffectData>, String> {
         match m.pop()? {
             Value::Engine(Engine { kind: EFFECT, id: 0 }) => Ok(None),
-            Value::Engine(Engine { kind: EFFECT, id }) => Ok(Some(match self.world.engine(id) {
+            Value::Engine(Engine { kind: EFFECT, id }) => Ok(Some(match self.game.world.engine(id) {
                 Some(EngineData::Effect(e)) => e.clone(),
                 _ => EffectData::default(),
             })),

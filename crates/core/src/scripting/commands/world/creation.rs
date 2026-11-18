@@ -20,7 +20,7 @@ impl Functions<'_> {
         // due time is in the past).
         let o = m.pop_object()?;
         let delay = m.pop_int()?;
-        let Some(x) = self.world.object(o) else {
+        let Some(x) = self.game.world.object(o) else {
             return Ok(());
         };
         // CCItem's slot (0x00752C90) takes the item out before the base slot tests the pending flag
@@ -28,11 +28,11 @@ impl Functions<'_> {
         // destroy is pending still leaves its holder on a later call with no delay.
         let item = x.kind == ObjectType::Item;
         // The pending flag's test and set are the base slot's (`destroy::queue`, 0x00696A60..0x00696A6F).
-        let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
+        let at = self.game.world.now + f64::from(delay.max(0)) / 1000.0;
         if item {
             self.for_script_destroy_object(o, delay, at); // slot 0x198, CALL EDX at 0x00659A37
         } else {
-            crate::world::destroy::queue(self.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
+            crate::world::destroy::queue(self.game.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
         }
         Ok(())
     }
@@ -42,7 +42,7 @@ impl Functions<'_> {
         // set it, TRUE by default (Object::destroyable); FALSE for no object, an area, the
         // module or the party.
         let o = m.pop_object()?;
-        let yes = self.world.get(o).is_some_and(|o| o.destroyable());
+        let yes = self.game.world.get(o).is_some_and(|o| o.destroyable());
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -54,7 +54,7 @@ impl Functions<'_> {
         // for an area, the module or the party.
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        if let Some(o) = self.world.object_mut(o) {
+        if let Some(o) = self.game.world.object_mut(o) {
             o.state.insert("destroyable", (v != 0).into());
         }
         Ok(())
@@ -92,7 +92,6 @@ impl Functions<'_> {
 mod destroy_object_tests {
     use crate::game::items::{ItemData, ItemTemplate};
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::DESTROY_OBJECT;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -319,7 +318,7 @@ mod destroy_object_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            let ran = machine.run(&script, &mut Functions::new(w));
+            let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             ran.map(|_| machine.stack().to_vec())
         };
         assert!(run(&mut w, Value::Int(0), Value::Object(p)).is_err());
@@ -335,7 +334,6 @@ mod destroy_object_tests {
 #[cfg(test)]
 mod is_destroyable_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{IS_DESTROYABLE, SET_DESTROYABLE};
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -420,7 +418,7 @@ mod is_destroyable_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            let ran = machine.run(&script, &mut Functions::new(w));
+            let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             ran.map(|_| machine.stack().to_vec())
         };
         assert_eq!(run(&mut w, Value::Object(p)).unwrap(), [Value::Int(5), Value::Int(1)]);
@@ -433,7 +431,6 @@ mod is_destroyable_tests {
 #[cfg(test)]
 mod set_destroyable_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{DESTROY_OBJECT, IS_DESTROYABLE, SET_DESTROYABLE};
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -559,7 +556,7 @@ mod set_destroyable_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            let ran = machine.run(&script, &mut Functions::new(w));
+            let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
             ran.map(|_| machine.stack().to_vec())
         };
         assert!(run(&mut w, Value::Int(0), Value::Object(p)).is_err());

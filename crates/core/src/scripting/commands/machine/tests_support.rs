@@ -1,12 +1,12 @@
 //! Test helpers the scripting command tests of several files share.
 
 pub(crate) mod tests {
+    use crate::scripting::commands::EVENT;
     use crate::scripting::commands::names::{
         DEPRECATED_EXECUTE_SCRIPT, EVENT as EVENT_COMMAND, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE,
         HANDLE_EVENT, INT_TO_STRING, PRINT_OBJECT, PRINT_STRING,
     };
     use crate::scripting::commands::names::{GET_EVENT_FLOAT, SET_EVENT_FLOAT, SET_EVENT_STRING};
-    use crate::scripting::commands::{EVENT, Functions};
     use crate::scripting::events::{EventData, Scripts};
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::{Op, Script};
@@ -52,7 +52,9 @@ pub(crate) mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         let [Value::Engine(Engine { id, .. })] = machine.stack() else {
             panic!("one event pushed: {:?}", machine.stack());
         };
@@ -86,7 +88,9 @@ pub(crate) mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = caller;
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -164,10 +168,10 @@ pub(crate) mod tests {
         );
         let mut machine = Machine::default();
         machine.caller = caller;
-        let mut functions = Functions::new(world);
-        functions.scripts = Some(scripts);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.scripts = Some(scripts);
         machine.run(&Arc::new(script), &mut functions).unwrap();
-        functions.log
+        functions.game.take_printed()
     }
 
     /// `Deprecated_ExecuteScript(name, target)` (0x00653DE0) with these cells, the name's on top, then a print of "after".
@@ -215,7 +219,6 @@ pub(crate) mod tests {
 }
 
 pub(crate) mod script_command_tests {
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{FLOAT_TO_INT, INT_TO_STRING};
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::Value;
@@ -258,7 +261,7 @@ pub(crate) mod script_command_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = caller;
-        let mut functions = Functions::new(world);
+        let mut functions = crate::scripting::delivery::functions(world);
         machine.run(&script, &mut functions).unwrap();
         machine.stack().to_vec()
     }
@@ -283,7 +286,7 @@ pub(crate) mod script_command_tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -316,7 +319,7 @@ pub(crate) mod script_command_tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -343,9 +346,9 @@ pub(crate) mod script_command_tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut world);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
         let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
-        let log = functions.log.clone();
+        let log = functions.game.printed().to_vec();
         (result, machine.stack().to_vec(), log)
     }
 

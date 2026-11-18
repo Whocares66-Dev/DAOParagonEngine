@@ -280,28 +280,29 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
 /// frame's rebuild saw them, the nearer side of each branch first; the sphere is centred on the mover's own position (+0x120,
 /// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party filter (0x0073F0E0's third argument) is 0.
 pub fn near(f: &Functions<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
-    let Some((area, centre)) = f.world.get(mover).map(|o| (o.area, o.position)) else {
+    let Some((area, centre)) = f.game.world.get(mover).map(|o| (o.area, o.position)) else {
         return Vec::new();
     };
-    if !view(f.world, mover, mover) {
+    if !view(f.game.world, mover, mover) {
         return Vec::new();
     }
     let reach = crate::game::combat::attack::reach::per_space(f, mover) + NEAR_PAD;
     // The query is made with the mask of the room at the mover's place (`RoomAt` of +0x120, its +0x278, 0x0073F156).
     let query = f
-        .data
-        .and_then(|d| d.rooms_seen(f.world, mover))
+        .game
+        .tables
+        .and_then(|d| d.rooms_seen(f.game.world, mover))
         .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    crate::world::area::creature_tree::creatures_near(f.world, area, query, centre, reach)
+    crate::world::area::creature_tree::creatures_near(f.game.world, area, query, centre, reach)
         .into_iter()
         .filter(|&id| id != mover)
         .filter_map(|id| {
-            let o = f.world.get(id)?;
+            let o = f.game.world.get(id)?;
             if o.locals
                 .ints
                 .get(crate::game::effects::death::SPAWN_DEAD)
                 .is_some_and(|d| *d >= 1)
-                || !view(f.world, mover, id)
+                || !view(f.game.world, mover, id)
             {
                 return None;
             }
@@ -322,8 +323,9 @@ fn ghost(world: &World, o: u32) -> bool {
 /// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the column
 /// hash 0x744DFB70); 0 where the table has none.
 fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
-    let appearance = f.world.get(o).map_or(0, |o| o.appearance);
-    f.data
+    let appearance = f.game.world.get(o).map_or(0, |o| o.appearance);
+    f.game
+        .tables
         .and_then(|d| {
             d.m2da_int(
                 crate::game::combat::attack::TABLE_APPEARANCE,
@@ -339,13 +341,13 @@ fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
 /// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
 /// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
 pub fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
-    if b == crate::game::party::selection::controlled(f.world) && in_combat(f.world, b) {
+    if b == crate::game::party::selection::controlled(f.game.world) && in_combat(f.game.world, b) {
         return false;
     }
-    if !crate::game::creature_update::party_byte(f.world, b) {
+    if !crate::game::creature_update::party_byte(f.game.world, b) {
         return false;
     }
-    f.world.get(b).is_some_and(|o| {
+    f.game.world.get(b).is_some_and(|o| {
         o.commands.is_empty()
             && o.current
                 .as_ref()
@@ -370,7 +372,7 @@ fn push(
     if !pushable(f, b, in_combat) {
         return false;
     }
-    let Some((there, area, facing)) = f.world.get(b).map(|o| (o.position, o.area, o.facing())) else {
+    let Some((there, area, facing)) = f.game.world.get(b).map(|o| (o.position, o.area, o.facing())) else {
         return false;
     };
     let p = project_on_line(at, probe, there);
@@ -380,7 +382,7 @@ fn push(
     let spot = p + (away * spaces);
     let reach = PUSH_REACH * crate::game::combat::attack::reach::per_space(f, b);
     let probe_b = f.safe_probe(b, false);
-    let Some(Some(found)) = f.data.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
+    let Some(Some(found)) = f.game.tables.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
         return false;
     };
     // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6 clear,
@@ -423,15 +425,15 @@ pub fn judge(
     follow: bool,
     in_combat: &dyn Fn(&World, u32) -> bool,
 ) -> Verdict {
-    let mover_in_party = crate::game::creature_update::party_byte(f.world, mover);
+    let mover_in_party = crate::game::creature_update::party_byte(f.game.world, mover);
     let mover_bump = bump_level(f, mover);
-    let controlled = crate::game::party::selection::controlled(f.world);
+    let controlled = crate::game::party::selection::controlled(f.game.world);
     let mut blocked = false;
     for &b in list {
-        if ghost(f.world, b) {
+        if ghost(f.game.world, b) {
             continue;
         }
-        let b_in_party = crate::game::creature_update::party_byte(f.world, b);
+        let b_in_party = crate::game::creature_update::party_byte(f.game.world, b);
         let pushed = if !mover_in_party {
             b_in_party && bump_level(f, b) <= mover_bump && push(f, mover, at, probe, b, in_combat)
         } else if !b_in_party {
@@ -502,14 +504,14 @@ pub fn step(
     in_combat: &dyn Fn(&World, u32) -> bool,
     view: &dyn Fn(&World, u32, u32) -> bool,
 ) -> Verdict {
-    if !fighting && ghost(f.world, mover) {
+    if !fighting && ghost(f.game.world, mover) {
         return Verdict::Clear;
     }
     let probe = probe(at, delta);
     let near = near(f, mover, view);
     let list = in_the_way(at, radius(f, mover), probe, &near);
     if fighting {
-        react(f.world, blocked, mover, &list);
+        react(f.game.world, blocked, mover, &list);
         return if list.is_empty() {
             Verdict::Clear
         } else {
@@ -518,7 +520,7 @@ pub fn step(
     }
     let verdict = judge(f, mover, at, probe, &list, follow, in_combat);
     if verdict == Verdict::Blocked {
-        react(f.world, blocked, mover, &list);
+        react(f.game.world, blocked, mover, &list);
     }
     verdict
 }
@@ -536,7 +538,7 @@ pub fn drive(
     in_combat: &dyn Fn(&World, u32) -> bool,
     view: &dyn Fn(&World, u32, u32) -> bool,
 ) {
-    if ghost(f.world, mover) {
+    if ghost(f.game.world, mover) {
         return;
     }
     let probe = probe(at, direction);
@@ -871,7 +873,7 @@ mod tests {
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, a, &[b]);
         assert_eq!(blocked, Blocked::Clear);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(
             judge(
                 &mut f,
@@ -899,7 +901,7 @@ mod tests {
         crate::world::area::creature_tree::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
             crate::world::rooms::RoomMask::ALL
         });
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let delta = Vec3::new(0.0, 1.0, 0.0);
         let mut blocked = Blocked::Clear;
         let out_of_combat = step(
@@ -939,7 +941,7 @@ mod tests {
         let stranger = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         crate::game::creature_update::refresh_party_byte(&mut world, hero);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, follower, at, p, &[stranger], true, &|_, _| false),
@@ -1027,8 +1029,8 @@ mod tests {
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         crate::game::creature_update::refresh_party_byte(&mut world, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         // The controlled hero walking into an idle member: pushed, so nothing blocks.
         assert_eq!(judge(&mut f, hero, at, p, &[one], false, &|_, _| false), Verdict::Clear);
@@ -1061,8 +1063,8 @@ mod tests {
         let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(judge(&mut f, hero, at, p, &[one], false, &|_, _| false), Verdict::Clear);
         let moved = world
@@ -1268,8 +1270,8 @@ mod tests {
         let one = member(&mut world, Vec3::new(0.3, 0.4, 0.0));
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         // The line has no length: the projection is the walker's place, and the spot both personal spaces (0.7) from it
         // along (0.6, 0.8).
         let at = Vec3::ZERO;
@@ -1301,8 +1303,8 @@ mod tests {
         let one = member(&mut world, Vec3::new(0.0, 0.5, 0.0));
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         // The member stands in the hero's near list: the drive's own search is the world's, so the list is given to `judge`
         // as `drive` makes it; the push is the same call.
         let p = probe(Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
@@ -1329,8 +1331,8 @@ mod tests {
         world.get_mut(wolf).unwrap().appearance = 1;
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(judge(&mut f, ogre, at, p, &[one], false, &|_, _| false), Verdict::Clear);
         // Pushed once: a member with a move queued is no longer pushable, and blocks the next.
@@ -1345,8 +1347,8 @@ mod tests {
         let man = creature(&mut world2, Vec3::ZERO);
         world2.get_mut(man).unwrap().appearance = 1;
         crate::game::party::selection::restore_selected(&mut world2, hero2, hero2);
-        let mut f = Functions::new(&mut world2);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world2);
+        f.game.tables = Some(&tables);
         // A lower bump level does not push.
         assert_eq!(
             judge(&mut f, man, at, p, &[member2], false, &|_, _| false),
@@ -1380,7 +1382,7 @@ mod tests {
         let (mut world, a) = walker_world();
         let b = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
         rebuild(&mut world);
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(near_ids(&f, a, &|_, _, _| true), vec![b]);
         // Its own room unseen: no room at its place.
         assert!(near_ids(&f, a, &|_, w, o| w != o).is_empty());
@@ -1397,7 +1399,7 @@ mod tests {
         // 3-D: the height counts.
         let above = creature(&mut world, Vec3::new(0.0, 0.0, reach + 0.01));
         rebuild(&mut world);
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         let ids = near_ids(&f, a, &|_, _, _| true);
         assert_eq!(ids, vec![edge]);
         assert!(!ids.contains(&past) && !ids.contains(&above));
@@ -1408,7 +1410,7 @@ mod tests {
     fn objects_near_creature_0x0073f0e0_leaves_the_walker_out() {
         let (mut world, a) = walker_world();
         rebuild(&mut world);
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         assert!(near_ids(&f, a, &|_, _, _| true).is_empty());
     }
 
@@ -1435,7 +1437,7 @@ mod tests {
             }
         }
         rebuild(&mut world);
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         let mut ids = near_ids(&f, a, &|_, _, _| true);
         ids.sort_unstable();
         assert_eq!(ids, kept);
@@ -1450,7 +1452,7 @@ mod tests {
         let seen = creature(&mut world, Vec3::new(0.5, 0.0, 0.0));
         let hidden = creature(&mut world, Vec3::new(-0.5, 0.0, 0.0));
         rebuild(&mut world);
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(near_ids(&f, a, &|_, _, o| o != hidden), vec![seen]);
     }
 
@@ -1474,21 +1476,21 @@ mod tests {
     #[test]
     fn can_be_pushed_aside_not_the_controlled_one_in_combat() {
         let (mut world, hero, _) = pushing_world();
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         assert!(!pushable(&f, hero, &|_, _| true));
     }
 
     #[test]
     fn can_be_pushed_aside_the_controlled_one_out_of_combat_like_any_other() {
         let (mut world, hero, _) = pushing_world();
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         assert!(pushable(&f, hero, &|_, _| false));
     }
 
     #[test]
     fn can_be_pushed_aside_one_not_controlled_even_in_combat() {
         let (mut world, hero, one) = pushing_world();
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         // IsInCombat is asked of the controlled creature only.
         let in_combat = |_: &World, id: u32| id != hero;
         assert!(pushable(&f, one, &in_combat));
@@ -1502,7 +1504,7 @@ mod tests {
         let escort = creature(&mut world, Vec3::ZERO);
         crate::game::party::membership::add_non_party_follower(&mut world, escort);
         crate::game::creature_update::refresh_party_byte(&mut world, escort);
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         assert!(!pushable(&f, stranger, &|_, _| false));
         assert!(
             pushable(&f, escort, &|_, _| false),
@@ -1515,18 +1517,18 @@ mod tests {
         let (mut world, _, one) = pushing_world();
         world.get_mut(one).unwrap().commands.push_back(command(WAIT));
         {
-            let f = Functions::new(&mut world);
+            let f = crate::scripting::delivery::functions(&mut world);
             assert!(!pushable(&f, one, &|_, _| false), "with none under way");
         }
         world.get_mut(one).unwrap().current = Some(command(WAIT));
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         assert!(!pushable(&f, one, &|_, _| false), "with a Wait under way");
     }
 
     #[test]
     fn can_be_pushed_aside_an_idle_member_with_no_command() {
         let (mut world, _, one) = pushing_world();
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         assert!(pushable(&f, one, &|_, _| false));
     }
 
@@ -1535,7 +1537,7 @@ mod tests {
         for kind in [WAIT, PLAY_ANIMATION] {
             let (mut world, _, one) = pushing_world();
             world.get_mut(one).unwrap().current = Some(command(kind));
-            let f = Functions::new(&mut world);
+            let f = crate::scripting::delivery::functions(&mut world);
             assert!(pushable(&f, one, &|_, _| false), "kind {kind}");
         }
     }
@@ -1549,7 +1551,7 @@ mod tests {
         ] {
             let (mut world, _, one) = pushing_world();
             world.get_mut(one).unwrap().current = Some(command(kind));
-            let f = Functions::new(&mut world);
+            let f = crate::scripting::delivery::functions(&mut world);
             assert!(!pushable(&f, one, &|_, _| false), "kind {kind}");
         }
     }
@@ -1609,8 +1611,8 @@ mod tests {
             asked: std::cell::Cell::new(None),
             found: Some(Vec3::new(9.0, 9.0, 0.0)),
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, hero, at, p, &[one], false, &|_, _| false),
@@ -1630,8 +1632,8 @@ mod tests {
             asked: std::cell::Cell::new(None),
             found: Some(Vec3::ZERO),
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         // A line of no length: the projection is the walker's place, both ways are (0.6, 0.8), the spaces 0.2 + 0.5.
         assert_eq!(
             judge(&mut f, hero, Vec3::ZERO, Vec3::ZERO, &[one], false, &|_, _| false),
@@ -1646,8 +1648,8 @@ mod tests {
         // ways are (1, 0) and (0.6, 0.8), their sum (1.6, 0.8).
         let mut world = World::default();
         let (hero, one) = hero_and_member(&mut world, Vec3::new(0.3, 0.4, 0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         assert_eq!(
             judge(
                 &mut f,
@@ -1679,8 +1681,8 @@ mod tests {
             asked: std::cell::Cell::new(None),
             found: None,
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, hero, at, p, &[one], false, &|_, _| false),
@@ -1703,8 +1705,8 @@ mod tests {
             asked: std::cell::Cell::new(None),
             found: Some(found),
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(judge(&mut f, hero, at, p, &[one], false, &|_, _| false), Verdict::Clear);
         let o = world.get(one).unwrap();
@@ -1726,7 +1728,7 @@ mod tests {
     fn push_aside_0x006ac0a0_without_a_creature_or_an_area_pushes_nothing() {
         let mut world = World::default();
         let (hero, one) = hero_and_member(&mut world, Vec3::new(0.1, 0.5, 0.0));
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, hero, at, p, &[one], false, &|_, _| false),
@@ -1753,8 +1755,8 @@ mod tests {
             crate::world::rooms::RoomMask::ALL
         });
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let mut blocked = Blocked::Clear;
         let verdict = step(
             &mut f,
@@ -1803,8 +1805,8 @@ mod tests {
         let unset = member(&mut world, Vec3::new(-0.1, 0.5, 0.0));
         world.get_mut(unset).unwrap().creature.timers.party_byte = false;
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, hero, at, p, &[escort], false, &|_, _| false),
@@ -1836,8 +1838,8 @@ mod tests {
         world.get_mut(tall).unwrap().appearance = 2;
         crate::game::party::selection::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, walker, at, p, &[other], false, &|_, _| false),
@@ -1867,8 +1869,8 @@ mod tests {
         world.get_mut(one).unwrap().position = Vec3::new(0.1, 0.5, 0.0);
         let stranger = creature(&mut world, Vec3::new(-0.1, 0.5, 0.0));
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, walker, at, p, &[stranger], false, &|_, _| false),
@@ -1892,14 +1894,14 @@ mod tests {
         let (hero, one) = hero_and_member(&mut world, Vec3::new(0.1, 0.5, 0.0));
         let walker = member(&mut world, Vec3::ZERO);
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, walker, at, p, &[hero, one], true, &|_, _| false),
             Verdict::Done
         );
-        assert!(f.world.get(one).unwrap().commands.is_empty());
+        assert!(f.game.world.get(one).unwrap().commands.is_empty());
         assert_eq!(
             judge(&mut f, walker, at, p, &[hero, one], false, &|_, _| false),
             Verdict::Blocked
@@ -1916,14 +1918,14 @@ mod tests {
         let two = member(&mut world, Vec3::new(-0.1, 0.5, 0.0));
         let stranger = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, hero, at, p, &[stranger, one], false, &|_, _| false),
             Verdict::Blocked
         );
-        assert!(f.world.get(one).unwrap().commands.front().is_some());
+        assert!(f.game.world.get(one).unwrap().commands.front().is_some());
         assert_eq!(judge(&mut f, hero, at, p, &[two], false, &|_, _| false), Verdict::Clear);
         // An empty list answers 0 (0x007A391A).
         assert_eq!(judge(&mut f, hero, at, p, &[], false, &|_, _| false), Verdict::Clear);
@@ -1942,8 +1944,8 @@ mod tests {
             world.get_mut(ghost).unwrap().state.insert("ghost", 1);
         }
         let tables = Tables(std::cell::Cell::new(0.0));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
             judge(&mut f, hero, at, p, &[stranger, one], false, &|_, _| false),
@@ -1966,8 +1968,8 @@ mod tests {
             asked: std::cell::Cell::new(None),
             found: Some(Vec3::new(3.0, 3.0, 0.0)),
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         // The line along x: the member at (0.4, 0.3) projects to (0.4, 0); the ways from it and from the walker are (0, 1)
         // and (0.8, 0.6), their sum (0.8, 1.6); the spaces 0.2 + 0.5.
         let (at, p) = (Vec3::ZERO, Vec3::new(0.25, 0.0, 0.0));
@@ -1985,8 +1987,8 @@ mod tests {
             asked: std::cell::Cell::new(None),
             found: None,
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         assert_eq!(
             judge(&mut f, hero, at, p, &[one], false, &|_, _| false),
             Verdict::Blocked
@@ -2015,8 +2017,8 @@ mod tests {
                 crate::world::rooms::RoomMask::ALL
             });
             let tables = Tables(std::cell::Cell::new(0.0));
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&tables);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&tables);
             let mut blocked = Blocked::Clear;
             let verdict = step(
                 &mut f,
@@ -2220,8 +2222,8 @@ mod tests {
         let delta = Vec3::new(0.0, 1.0, 0.0);
         let mut world = World::default();
         let (walker, ahead) = walker_and_member_ahead(&mut world);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let mut blocked = Blocked::Clear;
         let verdict = step(
             &mut f,
@@ -2239,8 +2241,8 @@ mod tests {
         assert!(world.get(ahead).unwrap().commands.is_empty());
         let mut world = World::default();
         let (walker, ahead) = walker_and_member_ahead(&mut world);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&tables);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&tables);
         let mut blocked = Blocked::Clear;
         let verdict = step(
             &mut f,
@@ -2265,7 +2267,7 @@ mod tests {
         let mut world = World::default();
         let (walker, _) = walker_and_member_ahead(&mut world);
         let streams = world.random;
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut blocked = Blocked::Clear;
         let verdict = step(
             &mut f,
@@ -2295,7 +2297,7 @@ mod tests {
             crate::world::rooms::RoomMask::ALL
         });
         let (want, streams) = rolled(&world, 1);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut blocked = Blocked::Clear;
         let verdict = step(
             &mut f,

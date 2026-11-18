@@ -59,7 +59,7 @@ impl Scripts for Watch {
             ints.get(AMBIENT_SYSTEM_STATE).copied(),
             ints.get(AMBIENT_ANIM_PATTERN).copied(),
         ));
-        crate::scripting::commands::Functions::new(world).release_look_at(creature, None)
+        crate::scripting::delivery::functions(world).release_look_at(creature, None)
     }
 
     fn deliver_now(&mut self, world: &mut World, receiver: u32, event: EventData) {

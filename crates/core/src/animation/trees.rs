@@ -2495,7 +2495,6 @@ mod weapon_tree_tests {
     /// An EquipItem script command (392) run over the cells: what it leaves in the wearer's queue of tree orders.
     fn equip(w: &mut World, d: &TableRows, creature: u32, item: u32, slot: i32) -> bool {
         use crate::scripting::{
-            commands::Functions,
             machine::{Machine, Op, Script},
             value::Value,
         };
@@ -2515,8 +2514,8 @@ mod weapon_tree_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = creature;
-        let mut f = Functions::new(w);
-        f.data = Some(d);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(d);
         machine.run(&script, &mut f).unwrap();
         machine.stack().last() == Some(&Value::Int(1))
     }
@@ -2562,7 +2561,6 @@ mod weapon_tree_tests {
         );
         // Taken off (UnequipItem, 393): `OnItemUnequipped` 0x006C1A95 asks them removed.
         use crate::scripting::{
-            commands::Functions,
             machine::{Machine, Op, Script},
             value::Value,
         };
@@ -2578,8 +2576,8 @@ mod weapon_tree_tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&d);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&d);
         machine.run(&script, &mut f).unwrap();
         assert_eq!(
             orders(&mut w),
@@ -2711,8 +2709,8 @@ mod weapon_tree_tests {
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let mut f = crate::scripting::commands::Functions::new(&mut w);
-        f.data = Some(&cells);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&cells);
         f.set_modal_ability(c, MODE, true, false);
         f.set_modal_ability(c, MODE, false, false);
         f.set_modal_ability(c, MODE, true, true);

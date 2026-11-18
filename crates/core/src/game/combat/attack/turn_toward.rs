@@ -16,7 +16,7 @@ pub const TURN_DISABLED: i32 = crate::game::combat::ability::DISABLED;
 
 /// Whether the creature's effects forbid its turn to face (`TurnToward`, asked only when the angle is over a degree).
 pub fn turn_disabled(f: &mut Functions<'_>, object: u32) -> bool {
-    crate::game::effects::queries::effects_flags(f.world, f.data, object) & FLAG_TURN_DISABLED != 0
+    crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, object) & FLAG_TURN_DISABLED != 0
 }
 
 /// The angle within which `CSSubActionHandler::TurnToward` (0x007A51F0) is done, degrees: the float 1.0 at 0x00B596AC, read at
@@ -77,12 +77,12 @@ pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f3
 /// answer -1). The ranged test is the owner's `HasRangedWeapon` (0x007A6A76 `JNZ` on its answer). `TurnToPoint` (40, 0x007A6AF0) turns
 /// toward its data's point.
 pub fn turn_goal(f: &Functions<'_>, owner: u32, target: u32) -> Option<Vec3> {
-    let o = f.world.get(owner)?;
-    if o.kind != crate::world::state::object::ObjectType::Creature || f.world.is_dead(owner) {
+    let o = f.game.world.get(owner)?;
+    if o.kind != crate::world::state::object::ObjectType::Creature || f.game.world.is_dead(owner) {
         return None;
     }
     let here = o.position;
-    let t = f.world.get(target)?;
+    let t = f.game.world.get(target)?;
     if f.ranged_attack_range(owner).is_some() {
         Some(t.position)
     } else {
@@ -137,14 +137,14 @@ pub struct PendingTurn {
 /// `Cross(d, UnitZ)` (0x007A363B).
 pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
     use crate::world::state::object::ObjectType;
-    if f.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
+    if f.game.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
         return Err(-3);
     }
-    let flags = crate::game::effects::queries::effects_flags(f.world, f.data, owner);
+    let flags = crate::game::effects::queries::effects_flags(f.game.world, f.game.tables, owner);
     if flags & (FLAG_SWING_DISABLED | FLAG_TURN_DISABLED) != 0 {
         return Err(crate::game::combat::ability::DISABLED);
     }
-    if f.world.get(target).is_none() {
+    if f.game.world.get(target).is_none() {
         return Err(TARGET_DESTROYED);
     }
     let mut e = EventData::new(COMMAND_PENDING);
@@ -153,9 +153,10 @@ pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Re
     e.ints = vec![crate::game::commands::ATTACK, 1];
     e.objects = vec![owner, target];
     if let Err(error) = f.run_on_object(owner, e) {
-        f.log.push(format!("COMMAND_PENDING of {owner}: {error}"));
+        f.game.print(format!("COMMAND_PENDING of {owner}: {error}"));
     }
     let Some((here, orientation)) = f
+        .game
         .world
         .get(owner)
         .filter(|o| o.command_result == 1)

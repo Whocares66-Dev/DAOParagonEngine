@@ -505,7 +505,7 @@ fn a_stationary_area_effect_counts_the_cells_it_holds() {
         ],
         [1, 0, 0]
     );
-    Functions::new(&mut w).area_of_effect_destroy_event(aoe);
+    crate::scripting::delivery::functions(&mut w).area_of_effect_destroy_event(aoe);
     let g = synced(&mut w, area, &g);
     assert!(!g.area_of_effect_marked(aoe), "given back at its removal");
     assert_eq!([g.placeable_count(10, 10), g.placeable_count(10, 12)], [0, 0]);
@@ -542,11 +542,11 @@ fn a_stationary_area_effect_counts_the_cells_it_holds() {
     let ids: Vec<u32> = (0..4).map(|_| placed(&mut w, area, cell_10, true)).collect();
     let g = synced(&mut w, area, &open_grid(0.5));
     assert_eq!(g.placeable_count(10, 10), 3);
-    Functions::new(&mut w).area_of_effect_destroy_event(ids[0]);
+    crate::scripting::delivery::functions(&mut w).area_of_effect_destroy_event(ids[0]);
     let g = synced(&mut w, area, &g);
     assert_eq!(g.placeable_count(10, 10), 2, "one off the capped 3");
     for &id in &ids[1..] {
-        Functions::new(&mut w).area_of_effect_destroy_event(id);
+        crate::scripting::delivery::functions(&mut w).area_of_effect_destroy_event(id);
     }
     assert_eq!(synced(&mut w, area, &g).placeable_count(10, 10), 0);
 }

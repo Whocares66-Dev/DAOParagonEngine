@@ -160,8 +160,8 @@ fn run(w: &mut World, data: Option<&dyn crate::world::game::Data>, args: &[Value
     ops.push(Op::Retn);
     let script = std::sync::Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut f = Functions::new(w);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = data;
     machine.run(&script, &mut f).ok()?;
     Some(machine.stack().to_vec())
 }

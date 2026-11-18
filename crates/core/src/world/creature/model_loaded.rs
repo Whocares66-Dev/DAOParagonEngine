@@ -31,14 +31,16 @@ pub const MODEL_LEVEL_SWAPPED: i32 = 1;
 /// call (0x006C218C), whose answer is dropped.
 pub fn on_created(f: &mut Functions, creature: u32) {
     let disabled = f
+        .game
         .world
         .get(creature)
         .is_some_and(|o| o.locals.ints.get(crate::gui::PHYSICS_DISABLED).is_some_and(|&v| v != 0));
     if disabled {
-        crate::ai::movement::set_controller_interaction_count(f.world, creature, 0); // CALL 0x0069EBB0 at 0x006C2074
+        crate::ai::movement::set_controller_interaction_count(f.game.world, creature, 0); // CALL 0x0069EBB0 at 0x006C2074
     }
     on_model_loaded(f, creature, MODEL_LOADED); // LoadAppearance 0x006C1E00 at 0x006C20CD
-    if f.world
+    if f.game
+        .world
         .get(creature)
         .is_some_and(|o| crate::game::effects::death::has_top_death_effect(o, false))
     {
@@ -66,21 +68,26 @@ pub fn on_created(f: &mut Functions, creature: u32) {
 /// Either way the fade is applied to the model (`ApplyFade(1)` 0x00695080, 0x006C06C9), the host's drawing of
 /// [`crate::game::combat::decay::CorpseDecay::fade`]. Any other mode does nothing more.
 pub fn on_model_loaded(f: &mut Functions<'_>, creature: u32, mode: i32) {
-    if !f.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+    if !f
+        .game
+        .world
+        .get(creature)
+        .is_some_and(|o| o.kind == ObjectType::Creature)
+    {
         return;
     }
     match mode {
         MODEL_LOADED => {
             crate::game::combat::melee_ring::create_melee_rings(f, creature); // CALL 0x006AC2A0 at 0x006C058E
-            let world = &mut *f.world;
+            let world = &mut *f.game.world;
             let Some(o) = world.get_mut(creature) else { return };
             recheck_instant(o, false); // CALL 0x006A8580 at 0x006C061C
             let statue = o.state.get("statue").copied().unwrap_or(0) != 0; // MOVZX EAX, byte [ESI + 0xC94]
             set_is_statue(world, creature, statue); // CALL 0x0069F4A0 at 0x006C062B
         }
         MODEL_LEVEL_SWAPPED => {
-            crate::animation::sync_align::refresh_with_partner(f.world, creature); // CALL 0x007C1A60 at 0x006C06B9
-            if let Some(o) = f.world.get_mut(creature) {
+            crate::animation::sync_align::refresh_with_partner(f.game.world, creature); // CALL 0x007C1A60 at 0x006C06B9
+            if let Some(o) = f.game.world.get_mut(creature) {
                 o.creature.timers.stealth_dirty = true; // MOV byte [ESI + 0x7F8], 1 at 0x006C06BE
             }
         }

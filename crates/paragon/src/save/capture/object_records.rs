@@ -504,7 +504,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
+            let mut f = paragon_core::scripting::delivery::functions(&mut world);
             savegame::saved_objects::apply_creature(&mut f, id, &saved);
         }
         let again = creature_of(&world, id, false, &|_, _| None).expect("captured");
@@ -853,7 +853,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
+            let mut f = paragon_core::scripting::delivery::functions(&mut fresh);
             savegame::saved_objects::apply_creature(&mut f, corpse, &creature);
             savegame::saved_objects::apply_placeable(&mut f, bag, &placeable);
         }
@@ -914,7 +914,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
+            let mut f = paragon_core::scripting::delivery::functions(&mut fresh);
             savegame::saved_objects::apply_placeable(&mut f, bag, &placeable);
         }
         assert_eq!(
@@ -1240,7 +1240,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
+            let mut f = paragon_core::scripting::delivery::functions(&mut fresh);
             savegame::saved_objects::apply_placeable(&mut f, chest, &placeable);
         }
         assert_eq!(fresh.get(chest).unwrap().placeable.as_ref().unwrap().trap_detected(), 1);
@@ -1294,7 +1294,7 @@ mod tests {
         );
         fresh.get_mut(chest).unwrap().state.insert("pick_lock_level", 10_000);
         {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut fresh);
+            let mut f = paragon_core::scripting::delivery::functions(&mut fresh);
             savegame::saved_objects::apply_placeable(&mut f, chest, &placeable);
         }
         let state = &fresh.get(chest).unwrap().state;

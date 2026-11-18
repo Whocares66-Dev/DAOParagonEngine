@@ -30,13 +30,13 @@ pub(super) fn draw_or_sheathe<N>(
     length_ms: &mut i32,
 ) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    if cx.f.world.creature_dead(object) {
+    if cx.f.game.world.creature_dead(object) {
         return Answer::GoingOn;
     }
     if !*begun {
         *begun = true;
         let data = match on {
-            DrawOn::Command => cx.f.world.get(object).and_then(|o| o.current.clone()),
+            DrawOn::Command => cx.f.game.world.get(object).and_then(|o| o.current.clone()),
             DrawOn::Draw => Some(CommandData {
                 ints: vec![DRAW],
                 ..CommandData::default()
@@ -46,7 +46,7 @@ pub(super) fn draw_or_sheathe<N>(
             return Answer::GoingOn;
         };
         // The handler's `RET` at 0x007A298A: done at once, its clip not played.
-        let Some(seconds) = host.sheathing(cx.f.world, object, &data, now) else {
+        let Some(seconds) = host.sheathing(cx.f.game.world, object, &data, now) else {
             return Answer::Done;
         };
         *length_ms = (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;

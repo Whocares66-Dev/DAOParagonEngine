@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use crate::gui::GameMode;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_WORLD_MAP_GUI_STATUS, WORLD_MAP_START_TRAVELLING,
 };
@@ -152,7 +151,7 @@ pub(crate) fn command(w: &mut World, command: u16, cells: &[Value], args: u8) ->
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine
-        .run(&script, &mut Functions::new(w))
+        .run(&script, &mut crate::scripting::delivery::functions(w))
         .map_err(|e| format!("{e:?}"))?;
     Ok(machine.stack().to_vec())
 }

@@ -184,10 +184,10 @@ fn presave_world() -> (World, u32) {
 /// PRESAVE raised: what the module's script printed, whether it was raised, the events left queued.
 fn raise(w: &mut World) -> (Vec<String>, bool, usize) {
     let mut scripts = module_printer();
-    let mut f = crate::scripting::commands::Functions::new(w);
-    f.scripts = Some(&mut scripts);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.scripts = Some(&mut scripts);
     let raised = raise_module_presave(&mut f);
-    let log = std::mem::take(&mut f.log);
+    let log = f.game.take_printed();
     drop(f);
     (log, raised, w.queue_len())
 }

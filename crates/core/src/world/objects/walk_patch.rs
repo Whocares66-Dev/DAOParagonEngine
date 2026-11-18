@@ -190,6 +190,7 @@ impl Functions<'_> {
     /// stamped (0x0074F867), with no test of activity. A placeable whose type has no model keeps -1.
     pub(crate) fn add_to_scene_walk_patch(&mut self, o: u32) {
         let Some(appearance) = self
+            .game
             .world
             .get(o)
             .filter(|p| p.placeable.is_some())
@@ -197,16 +198,17 @@ impl Functions<'_> {
         else {
             return;
         };
-        let Some(mask) = self.data.and_then(|d| d.placeable_groups_mask(appearance)) else {
+        let Some(mask) = self.game.tables.and_then(|d| d.placeable_groups_mask(appearance)) else {
             return;
         };
         let first = self
+            .game
             .world
             .get_mut(o)
             .and_then(|p| p.placeable.as_mut())
             .is_some_and(|p| p.take_collision_mask(mask));
         if first {
-            self.world.apply_current_walk_patch(o, PatchWrite::Stamp);
+            self.game.world.apply_current_walk_patch(o, PatchWrite::Stamp);
         }
     }
 
@@ -215,6 +217,7 @@ impl Functions<'_> {
     /// lift and one alive loses it.
     pub(crate) fn lift_walk_patch_at_death(&mut self, o: u32, health: i32) {
         let Some(appearance) = self
+            .game
             .world
             .get(o)
             .filter(|p| p.placeable.is_some())
@@ -222,8 +225,8 @@ impl Functions<'_> {
         else {
             return;
         };
-        if health < 1 && crate::world::objects::placeable::removed_when_dead(self.data, appearance) {
-            self.world.apply_current_walk_patch(o, PatchWrite::Lift);
+        if health < 1 && crate::world::objects::placeable::removed_when_dead(self.game.tables, appearance) {
+            self.game.world.apply_current_walk_patch(o, PatchWrite::Lift);
         }
     }
 }
@@ -473,16 +476,16 @@ mod tests {
             mask: Some(STAMPING_MASK),
             removed_when_dead: false,
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&modelled);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&modelled);
         f.on_model_ready(p, false);
         assert_eq!(kind(&world, area), SHUT);
         let other = Install {
             mask: Some(ITEMS_MASK),
             removed_when_dead: false,
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&other);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&other);
         f.on_model_ready(p, false);
         assert_eq!(
             world.get(p).unwrap().placeable.as_ref().unwrap().collision_mask(),
@@ -496,8 +499,8 @@ mod tests {
             mask: None,
             removed_when_dead: false,
         };
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&no_model);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&no_model);
         f.on_model_ready(bare, false);
         assert_eq!(kind(&world, area), LEVEL, "no model: never stamped");
         assert_eq!(
@@ -518,8 +521,8 @@ mod tests {
                 mask: None,
                 removed_when_dead,
             };
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&install);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&install);
             f.set_placeable_current_health(door, 0);
             assert_eq!(
                 kind(&world, area) == SHUT,

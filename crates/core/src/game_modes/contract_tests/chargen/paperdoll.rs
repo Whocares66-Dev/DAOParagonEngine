@@ -8,7 +8,6 @@ use crate::game_modes::chargen::gui_paperdoll::{
     COMMIT_EMPTIED_APPEARANCE, HEAD_CAMERA_MODE, PortraitRecord, command_apply_morph_execute, commit_head_morph,
     handle_message_update_portrait_message, paper_creature_voice_at_listener, set_portrait_background,
 };
-use crate::scripting::commands::Functions;
 use crate::world::creature::set_sound_set::sound_set;
 
 /// A portrait with every field distinct, so a field written to the wrong place shows.
@@ -190,7 +189,7 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
         let mut field = saved;
         let mut asked = false;
         let done = commit_head_morph(
-            &mut Functions::new(&mut w),
+            &mut crate::scripting::delivery::functions(&mut w),
             paperdoll,
             || {
                 asked = true;

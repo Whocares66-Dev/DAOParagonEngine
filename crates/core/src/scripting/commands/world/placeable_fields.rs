@@ -39,17 +39,21 @@ impl Functions<'_> {
         // GetNameStrref (0x00669370, objects.md) find the object with `GetObjectById`: an
         // object not there, an area, the module or the party answers 0 (the name's strref
         // too, not -1).
-        let unread = OBJECT_ONLY.contains(&command) && self.world.object(o).is_none();
+        let unread = OBJECT_ONLY.contains(&command) && self.game.world.object(o).is_none();
         let v = if unread {
             0
-        } else if refused(self.world, o) {
+        } else if refused(self.game.world, o) {
             if command == GET_PLACEABLE_STATE {
                 NOT_PLACEABLE
             } else {
                 0
             }
         } else if let Some(word) = word {
-            self.world.get(o).and_then(|p| p.placeable.as_ref()).map_or(0, word)
+            self.game
+                .world
+                .get(o)
+                .and_then(|p| p.placeable.as_ref())
+                .map_or(0, word)
         } else {
             field.map_or(0, |&(_, _, key, default)| self.state_of(o, key, default))
         };
@@ -69,7 +73,7 @@ impl Functions<'_> {
         };
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        if refused(self.world, o) {
+        if refused(self.game.world, o) {
             return Ok(());
         }
         match (command, key) {
@@ -77,7 +81,7 @@ impl Functions<'_> {
             (SET_TRAP_DETECTED, _) => self.set_trap_detected(o, v),
             (_, Some("health")) => self.set_health(o, v),
             (_, Some(key)) => {
-                if let Some(o) = self.world.get_mut(o) {
+                if let Some(o) = self.game.world.get_mut(o) {
                     o.state.insert(key, v);
                 }
             }
@@ -97,15 +101,20 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // `GetPlaceableById` (0x005D5B40, the `JZ` at 0x0065F35D): anything not a placeable gives the empty string, both
         // reads below behind it.
-        let s = self.world.get(o).filter(|_| !refused(self.world, o)).and_then(|p| {
-            p.strings.get(key).cloned().or_else(|| {
-                // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its talk-table string
-                // taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through 0x004D1D50); a string
-                // the table lacks, or no table, is empty.
-                let id = p.state.get("popup_strref").copied().filter(|_| key == "popup_text")?;
-                self.data?.string(id)
-            })
-        });
+        let s = self
+            .game
+            .world
+            .get(o)
+            .filter(|_| !refused(self.game.world, o))
+            .and_then(|p| {
+                p.strings.get(key).cloned().or_else(|| {
+                    // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its talk-table string
+                    // taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through 0x004D1D50); a string
+                    // the table lacks, or no table, is empty.
+                    let id = p.state.get("popup_strref").copied().filter(|_| key == "popup_text")?;
+                    self.game.tables?.string(id)
+                })
+            });
         m.push(Value::String(Arc::from(s.unwrap_or_default())));
         Ok(())
     }
@@ -124,7 +133,7 @@ impl Functions<'_> {
         // The object, the action, success and variation all popped first (0x0065EECD..0x0065EF14), then found by
         // `GetPlaceableById` (0x005D5B40, called at 0x0065EF27): anything not a placeable is left alone, its action
         // under way too (the `JZ` at 0x0065EF2E past the call).
-        if refused(self.world, o) {
+        if refused(self.game.world, o) {
             return Ok(());
         }
         self.placeable_action_result(o, action, success, variation);
@@ -140,10 +149,11 @@ impl Functions<'_> {
         // bits); 0 where the row or the tables are missing (the constructor's default, not
         // read), and for anything not a placeable. "base_type" where the host gives one.
         let o = m.pop_object()?;
-        let v = match self.world.get(o).filter(|_| !refused(self.world, o)) {
+        let v = match self.game.world.get(o).filter(|_| !refused(self.game.world, o)) {
             None => 0,
             Some(p) => p.state.get("base_type").copied().unwrap_or_else(|| {
-                self.data
+                self.game
+                    .tables
                     .and_then(|d| d.m2da_int(93, "BaseType", p.appearance, ""))
                     .map_or(0, |t| t & 0xFF)
             }),

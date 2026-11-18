@@ -309,7 +309,7 @@ fn a_suspensions_stops_are_at_once() {
     let c = drawn(&mut w, "");
     hold_started_visual(&mut w, c, SCRIPTED_TYPE, FIRST_ID);
     rule(&mut w, None, |functions| {
-        keeping(functions, c, |f| stop_all_effect_visuals(f.world, c))
+        keeping(functions, c, |f| stop_all_effect_visuals(f.game.world, c))
     });
     assert_eq!(w.visuals.stops(), [(c, FIRST_ID, true)], "the immediate byte held");
 }

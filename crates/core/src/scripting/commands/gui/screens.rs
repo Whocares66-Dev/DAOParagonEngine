@@ -18,8 +18,8 @@ impl Functions<'_> {
         let table = if args >= 2 { m.pop_int()? } else { 206 }; // CALL 0x00A2F3C0 at 0x00660F52 (206 for a shorter call: `Functions::call`)
         // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
         // 0x00660FA6), the earlier hint kept.
-        if let Some(strref) = self.data.and_then(|d| set_load_hint(d, table, hint)) {
-            self.world.interface.load_hint = Some(strref);
+        if let Some(strref) = self.game.tables.and_then(|d| set_load_hint(d, table, hint)) {
+            self.game.world.interface.load_hint = Some(strref);
         }
         Ok(())
     }
@@ -33,8 +33,8 @@ impl Functions<'_> {
         // still answers the old mode, and requests made in one frame collapse to the last (0x006414A0).
         let mode = m.pop_int()?;
         match GameMode::try_from(mode) {
-            Ok(mode) => self.world.set_game_mode(mode, false), // CALL 0x0065E511
-            Err(mode) => self.log.push(format!("SetGameMode: no game mode {mode}, dropped")),
+            Ok(mode) => self.game.world.set_game_mode(mode, false), // CALL 0x0065E511
+            Err(mode) => self.game.print(format!("SetGameMode: no game mode {mode}, dropped")),
         }
         Ok(())
     }
@@ -66,7 +66,7 @@ impl Functions<'_> {
                 .collect(),
             _ => Vec::new(),
         };
-        self.world.ask_cutscene(cutscene, replacements);
+        self.game.world.ask_cutscene(cutscene, replacements);
         Ok(())
     }
 
@@ -89,11 +89,11 @@ impl Functions<'_> {
         } else {
             0
         }) != 0; // StackPopInteger, CALL 0x0066A5E9
-        self.world.interface.end_credits_music = credits; // 0x0066A61D
+        self.game.world.interface.end_credits_music = credits; // 0x0066A61D
         // `ReturnToStartMenu(credits)`, the CALL at 0x0066A633: unpaused through SetPaused, the pregame scene, and GM_PREGAME
         // filed, not switched (the controller's update takes it).
-        self.world.return_to_start_menu(credits); // CALL 0x0066A633
-        self.log.push(if credits {
+        self.game.world.return_to_start_menu(credits); // CALL 0x0066A633
+        self.game.print(if credits {
             "gui: start menu, credits first".to_owned()
         } else {
             "gui: start menu".to_owned()
@@ -112,34 +112,39 @@ impl Functions<'_> {
         let container = m.pop_object()?;
         let player = m.pop_object()?;
         let can_add = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
-        let opener = self.world.get(player).is_some_and(|p| p.kind == ObjectType::Creature);
-        let kind = self.world.get(container).map(|o| o.kind);
+        let opener = self
+            .game
+            .world
+            .get(player)
+            .is_some_and(|p| p.kind == ObjectType::Creature);
+        let kind = self.game.world.get(container).map(|o| o.kind);
         let inventory = matches!(
             kind,
             Some(ObjectType::Creature | ObjectType::Placeable | ObjectType::Store)
         );
         if opener && inventory {
             if kind == Some(ObjectType::Placeable)
-                && let Some(o) = self.world.get_mut(container)
+                && let Some(o) = self.game.world.get_mut(container)
             {
                 o.state
                     .insert(crate::game::items::loot::CANNOT_ADD, i32::from(!can_add));
             }
-            self.world.interface.open_container = Some(container);
-            self.world.interface.open_container_can_add = can_add;
+            self.game.world.interface.open_container = Some(container);
+            self.game.world.interface.open_container_can_add = can_add;
             // `ShowContainerGUIMessage` sent to the GUI system (0x0060C670), which shows the inventory as the
             // container's view (0x0060C530).
-            crate::gui::panels::openers::ask(self.world, crate::gui::panels::openers::ScreenAsk::Container);
+            crate::gui::panels::openers::ask(self.game.world, crate::gui::panels::openers::ScreenAsk::Container);
             // The panel's opening plays the placeable's sound (`GUIInventory::OnShow` 0x00731280 ->
             // `CCPlaceable::PlayOpenContainerSound` 0x0074C2B0).
             let sound = self
+                .game
                 .world
                 .get(container)
                 .filter(|o| o.kind == ObjectType::Placeable)
-                .and_then(|o| crate::world::objects::placeables::open_container_sound(self.data, o.appearance));
-            self.world.interface.open_container_sound = sound;
+                .and_then(|o| crate::world::objects::placeables::open_container_sound(self.game.tables, o.appearance));
+            self.game.world.interface.open_container_sound = sound;
         }
-        self.log.push("gui: inventory".to_owned());
+        self.game.print("gui: inventory".to_owned());
         Ok(())
     }
 
@@ -147,8 +152,8 @@ impl Functions<'_> {
         // OpenItemUpgradeGUI (0x0065AC40, DAOLib dev/script_commands/stores.md): no arguments, no conditions:
         // `SetFullScreenGUIMessage("ItemUpgrade")` to the GUI system (0x0060B260: the scene by name, 0x25, GUI mode 3,
         // the scene opened).
-        crate::gui::panels::openers::ask(self.world, ScreenAsk::FullScreen(Screen::ItemUpgrade)); // Messages::Send at 0x0065AC9A
-        self.log.push("gui: item upgrade".to_owned());
+        crate::gui::panels::openers::ask(self.game.world, ScreenAsk::FullScreen(Screen::ItemUpgrade)); // Messages::Send at 0x0065AC9A
+        self.game.print("gui: item upgrade".to_owned());
         Ok(())
     }
 
@@ -160,10 +165,10 @@ impl Functions<'_> {
         // is made and no mode is asked for: nothing happens and the script goes on.
         let name = m.stack_pop_resource()?; // StackPopResource, 0x0065DC7A
         let stem = name.split('.').next().unwrap_or_default().to_owned();
-        self.log.push(format!("gui: slideshow {stem}"));
-        let opens = self.data.is_some_and(|d| d.conversation_opens(&stem)); // `Conversation::Open` CALL 0x0068CF49
+        self.game.print(format!("gui: slideshow {stem}"));
+        let opens = self.game.tables.is_some_and(|d| d.conversation_opens(&stem)); // `Conversation::Open` CALL 0x0068CF49
         if opens {
-            self.world.interface.slideshow = Some(stem);
+            self.game.world.interface.slideshow = Some(stem);
         }
         Ok(())
     }
@@ -181,12 +186,12 @@ impl Functions<'_> {
         // command with -639 (`JNZ` at 0x0065ED02) before the movie is queued or the mode asked for.
         let name = m.stack_pop_resource()?.to_string(); // StackPopResource at 0x0065ECFB
         if !name.is_empty() {
-            self.world.interface.movies.push(name.clone());
+            self.game.world.interface.movies.push(name.clone());
         }
         // Filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0), the OnMovie ducking event played
         // (0x006DC6FD) and the not-finished byte set (0x006DC713): the controller takes the mode at its update.
-        self.world.play_movie(); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
-        self.log.push(format!("gui: movie {name}"));
+        self.game.world.play_movie(); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
+        self.game.print(format!("gui: movie {name}"));
         Ok(())
     }
 
@@ -195,9 +200,9 @@ impl Functions<'_> {
         // sent as ShowCraftingGUIMessage (0x0060B300: the crafting scene's Skill, the screen opened unless it is up).
         let skill = m.pop_int()?;
         if skill != 0 {
-            crate::gui::panels::openers::ask(self.world, ScreenAsk::Crafting { skill });
+            crate::gui::panels::openers::ask(self.game.world, ScreenAsk::Crafting { skill });
         }
-        self.log.push(format!("gui: crafting {skill}"));
+        self.game.print(format!("gui: crafting {skill}"));
         Ok(())
     }
 
@@ -205,7 +210,7 @@ impl Functions<'_> {
         // ShowChantersGUI(nBoard): the board is built for the screen (chanters.rs).
         let board = m.pop_int()?;
         self.show_chanters(board);
-        self.log.push(format!("gui: chanter's board {board}"));
+        self.game.print(format!("gui: chanter's board {board}"));
         Ok(())
     }
 
@@ -221,7 +226,7 @@ impl Functions<'_> {
                 what = s.to_string();
             }
         }
-        self.log.push(if what.is_empty() {
+        self.game.print(if what.is_empty() {
             format!("gui: {name}")
         } else {
             format!("gui: {name} {what}")
@@ -234,8 +239,8 @@ impl Functions<'_> {
         // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
         // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
         let table = if args >= 2 { m.pop_int()? } else { 205 }; // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call: `Functions::call`)
-        if let Some(strref) = self.data.and_then(|d| set_death_hint(d, table, hint)) {
-            self.world.interface.death_hint = Some(strref);
+        if let Some(strref) = self.game.tables.and_then(|d| set_death_hint(d, table, hint)) {
+            self.game.world.interface.death_hint = Some(strref);
         }
         Ok(())
     }
@@ -244,11 +249,11 @@ impl Functions<'_> {
         // ShowDeathScreen(bCaptured) (0x00660D60, DAOLib dev/script_commands/spells_combat.md): CapturedOnDeath is
         // 1 alone, then the game mode dead (2) always; the screen is the host's (GameModeDead shows GUIDeath).
         let captured = m.pop_int()? == 1;
-        self.world.interface.captured_on_death = captured;
+        self.game.world.interface.captured_on_death = captured;
         // Filed (SHOWDEATHSCREEN's `SetGameMode(2, 0)`, the CALL at 0x00660DB1).
-        self.world.set_game_mode(GameMode::Dead, false); // CALL 0x00660DB1
-        self.log
-            .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
+        self.game.world.set_game_mode(GameMode::Dead, false); // CALL 0x00660DB1
+        self.game
+            .print(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
         Ok(())
     }
 
@@ -258,8 +263,8 @@ impl Functions<'_> {
         // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
         // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end (`GameModeController::TakeRequest` 0x00640C60: a mode that is neither a base mode, finished nor interruptible takes no request, 0x00640CAE; a conversation's and a cutscene's modes override neither).
         // Filed here (CALL 0x007183B1); the controller's update takes it, and the host's party picker runs its enter.
-        self.world.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
-        self.log.push("gui: party picker".into());
+        self.game.world.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
+        self.game.print("gui: party picker".into());
         Ok(())
     }
 
@@ -268,9 +273,9 @@ impl Functions<'_> {
         // tree's `Store` and sends `SetFullScreenGUIMessage("Store")` (0x007EB9D0: the GUI mode, which pauses); anything
         // else nothing.
         let store = m.pop_object()?;
-        if crate::game::store::visit::open(self.world, store) {
-            crate::gui::panels::openers::ask(self.world, ScreenAsk::FullScreen(Screen::Store));
-            self.log.push("gui: store".into());
+        if crate::game::store::visit::open(self.game.world, store) {
+            crate::gui::panels::openers::ask(self.game.world, ScreenAsk::FullScreen(Screen::Store));
+            self.game.print("gui: store".into());
         }
         Ok(())
     }
@@ -282,21 +287,21 @@ impl Functions<'_> {
         // and stage are the host's.
         let area = m.pop_string()?.to_string();
         let table = m.pop_string()?.to_string();
-        self.world.interface.party_picker_area = area;
-        self.world.interface.party_picker_table = table;
+        self.game.world.interface.party_picker_area = area;
+        self.game.world.interface.party_picker_table = table;
         Ok(())
     }
 
     // SetPartyPickerGUIStatus 0x00663660: handler (DAOLib dev/script_commands)
     pub(crate) fn set_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         ui.party_picker = m.pop_int()?;
         Ok(())
     }
 
     // GetPartyPickerGUIStatus 0x006636B0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_party_picker_gui_status(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         m.push(Value::Int(ui.party_picker));
         Ok(())
     }
@@ -331,10 +336,7 @@ mod tests {
     #[test]
     fn show_general_scoreboard_gui_0x00663030_always_succeeds_and_the_script_goes_on() {
         use crate::scripting::commands::names::SHOW_GENERAL_SCOREBOARD_GUI;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let (mut w, _) = crate::test_support::world();
         let show = || Op::Action {
             command: SHOW_GENERAL_SCOREBOARD_GUI,
@@ -344,7 +346,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(ran.is_ok(), "the command does not fail");
         assert_eq!(
             machine.stack().to_vec(),
@@ -383,10 +385,7 @@ mod tests {
     #[test]
     fn show_championship_scoreboard_gui_0x006630d0_returns_zero_and_the_script_goes_on() {
         use crate::scripting::commands::names::SHOW_CHAMPIONSHIP_SCOREBOARD_GUI;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let (mut w, _) = crate::test_support::world();
         let show = || Op::Action {
             command: SHOW_CHAMPIONSHIP_SCOREBOARD_GUI,
@@ -396,7 +395,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(ran.is_ok(), "the command does not fail");
         assert_eq!(
             machine.stack().to_vec(),
@@ -411,10 +410,7 @@ mod tests {
     #[test]
     fn show_championship_scoreboard_gui_0x006630d0_requests_the_championship_scoreboard() {
         use crate::scripting::commands::names::SHOW_CHAMPIONSHIP_SCOREBOARD_GUI;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let (mut w, _) = crate::test_support::world();
         let ops = vec![
             Op::Action {
@@ -426,9 +422,9 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut functions = Functions::new(&mut w);
+        let mut functions = crate::scripting::delivery::functions(&mut w);
         machine.run(&script, &mut functions).unwrap();
-        assert_eq!(functions.log, ["gui: championship scoreboard"]);
+        assert_eq!(functions.game.printed(), ["gui: championship scoreboard"]);
     }
 
     /// `ScriptCommand::SHOWTOURNAMENTSCOREBOARDGUI` 0x00663170 reads nothing from the script's stack (no StackPop call
@@ -450,10 +446,7 @@ mod tests {
     #[test]
     fn show_tournament_scoreboard_gui_0x00663170_returns_zero_and_the_script_goes_on() {
         use crate::scripting::commands::names::SHOW_TOURNAMENT_SCOREBOARD_GUI;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let (mut w, _) = crate::test_support::world();
         let show = || Op::Action {
             command: SHOW_TOURNAMENT_SCOREBOARD_GUI,
@@ -463,7 +456,7 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(ran.is_ok(), "the command does not fail");
         assert_eq!(
             machine.stack().to_vec(),
@@ -478,10 +471,7 @@ mod tests {
     #[test]
     fn show_tournament_scoreboard_gui_0x00663170_requests_the_tournament_scoreboard() {
         use crate::scripting::commands::names::SHOW_TOURNAMENT_SCOREBOARD_GUI;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let (mut w, _) = crate::test_support::world();
         let ops = vec![
             Op::Action {
@@ -493,9 +483,9 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut functions = Functions::new(&mut w);
+        let mut functions = crate::scripting::delivery::functions(&mut w);
         machine.run(&script, &mut functions).unwrap();
-        assert_eq!(functions.log, ["gui: tournament scoreboard"]);
+        assert_eq!(functions.game.printed(), ["gui: tournament scoreboard"]);
     }
 
     /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 reads nothing from the script's stack (`RET 0x8` at 0x0066365A, no
@@ -515,10 +505,7 @@ mod tests {
     #[test]
     fn show_party_picker_gui_0x006635e0_returns_zero_and_the_script_goes_on() {
         use crate::scripting::commands::names::SHOW_PARTY_PICKER_GUI;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = crate::world::World::default();
         let show = || Op::Action {
             command: SHOW_PARTY_PICKER_GUI,
@@ -527,7 +514,7 @@ mod tests {
         let ops = vec![show(), Op::Const(I(9)), Op::Retn];
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(ran.is_ok(), "the command does not fail");
         assert_eq!(
             machine.stack().to_vec(),
@@ -590,16 +577,15 @@ mod tests {
         cells: &[Value],
         commands: &[(u16, u8)],
     ) -> (bool, Vec<Value>) {
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.extend(commands.iter().map(|&(command, args)| Op::Action { command, args }));
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let ran = machine.run(&script, &mut Functions::new(w)).is_ok();
+        let ran = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .is_ok();
         (ran, machine.stack().to_vec())
     }
 
@@ -747,10 +733,7 @@ mod tests {
     #[test]
     fn get_party_picker_gui_status_0x006636b0_returns_zero_and_the_script_goes_on() {
         use crate::scripting::commands::names::GET_PARTY_PICKER_GUI_STATUS;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut w = crate::world::World::default();
         w.interface.party_picker = 1;
         let ops = vec![
@@ -763,7 +746,7 @@ mod tests {
         ];
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(ran.is_ok(), "the command does not fail");
         assert_eq!(
             machine.stack().to_vec(),
@@ -1108,10 +1091,7 @@ mod tests {
     /// Runs 5 then `cell` then OpenStore then `Retn` in `w`: whether the run succeeded, the stack left and the log.
     fn open_store_run(w: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>, Vec<String>) {
         use crate::scripting::commands::names::OPEN_STORE;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let ops = vec![
             Op::Const(I(5)),
             Op::Const(cell),
@@ -1123,9 +1103,9 @@ mod tests {
         ];
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(w);
+        let mut functions = crate::scripting::delivery::functions(w);
         let ran = machine.run(&script, &mut functions).is_ok();
-        let log = std::mem::take(&mut functions.log);
+        let log = functions.game.take_printed();
         (ran, machine.stack().to_vec(), log)
     }
 
@@ -1268,10 +1248,7 @@ mod tests {
     /// Runs SetDeathHint with `cells` (the first on top) and the [`Hints`] host, or none: whether it ran and the stack left.
     fn set_death_hint_with(w: &mut crate::world::World, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::SET_DEATH_HINT;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_DEATH_HINT,
@@ -1280,9 +1257,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         if host {
-            f.data = Some(&Hints);
+            f.game.tables = Some(&Hints);
         }
         let ran = machine.run(&script, &mut f).is_ok();
         (ran, machine.stack().to_vec())
@@ -1381,10 +1358,7 @@ mod tests {
     /// Runs SetLoadHint with `cells` (the first on top) and the [`Hints`] host, or none: whether it ran and the stack left.
     fn set_load_hint_with(w: &mut crate::world::World, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::SET_LOAD_HINT;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_LOAD_HINT,
@@ -1393,9 +1367,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         if host {
-            f.data = Some(&Hints);
+            f.game.tables = Some(&Hints);
         }
         let ran = machine.run(&script, &mut f).is_ok();
         (ran, machine.stack().to_vec())

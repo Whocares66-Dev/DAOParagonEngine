@@ -82,12 +82,12 @@ impl Functions<'_> {
             // (party +0x20C) the argument's int (ForScript_StringToInt) is learnt (`Inventory::LearnRecipe` 0x007408B0:
             // appended unless known) and the answer is "Added recipe %d".
             "addrecipe" => {
-                if rest.is_empty() || self.world.get(self.world.party()).is_none() {
+                if rest.is_empty() || self.game.world.get(self.game.world.party()).is_none() {
                     "AddRecipe [recipe ID]".to_owned()
                 } else {
                     let id = crate::scripting::commands::leading_int(rest);
-                    let party = self.world.party();
-                    crate::game::crafting::learn_recipe(self.world, party, id);
+                    let party = self.game.world.party();
+                    crate::game::crafting::learn_recipe(self.game.world, party, id);
                     format!("Added recipe {id}")
                 }
             }
@@ -111,33 +111,25 @@ impl Functions<'_> {
                 let text = rest[from..]
                     .find(|c| !SPACE.contains(&c))
                     .map_or("", |k| &rest[from + k..]);
-                let caller = crate::game::party::selection::controlled(self.world);
-                let found = self
-                    .scripts
-                    .as_deref_mut()
-                    .and_then(|scripts| scripts.load(name).map(|script| (script, scripts)));
+                let caller = crate::game::party::selection::controlled(self.game.world);
+                let found = self.game.scripts.as_deref_mut().and_then(|scripts| scripts.load(name));
                 match found {
                     None => "Failure: No such script".to_owned(),
-                    Some((script, scripts)) => {
-                        let module = self.world.module();
+                    Some(script) => {
+                        let module = self.game.world.module();
                         if let Some(module) = self
+                            .game
                             .world
                             .get_mut(module)
                             .filter(|module| module.locals.strings.contains_key(RUNSCRIPT_VAR))
                         {
                             module.locals.strings.insert(RUNSCRIPT_VAR.to_owned(), text.to_owned());
                         }
-                        let mut inner = Functions {
-                            world: &mut *self.world,
-                            log: Vec::new(),
-                            event: None,
-                            scripts: Some(scripts),
-                            data: self.data,
-                        };
-                        let mut machine = Machine::default();
-                        machine.caller = caller;
-                        let result = machine.run(&script, &mut inner);
-                        self.log.append(&mut inner.log);
+                        let result = crate::scripting::delivery::nested(&mut self.game, None, |inner| {
+                            let mut machine = Machine::default();
+                            machine.caller = caller;
+                            machine.run(&script, inner)
+                        });
                         result.map_err(|e| format!("in {e}"))?;
                         "Success".to_owned()
                     }
@@ -147,7 +139,7 @@ impl Functions<'_> {
             _ => format!("ERROR: Cannot execute function \"{line}\""),
         };
         if !quiet {
-            self.log.push(format!("console: {line}: {answer}"));
+            self.game.print(format!("console: {line}: {answer}"));
         }
         Ok(answer)
     }
@@ -156,7 +148,6 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::RUNSCRIPT_VAR;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{
         DEBUG_CONSOLE_COMMAND, GET_LOCAL_STRING, GET_MODULE, PRINT_OBJECT, PRINT_STRING,
     };
@@ -234,14 +225,14 @@ mod tests {
             ],
         ));
         let mut echo = Echo;
-        let mut functions = Functions::new(world);
-        functions.scripts = Some(&mut echo);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.scripts = Some(&mut echo);
         let mut machine = Machine::default();
         machine.run(&script, &mut functions).unwrap();
         let Some(Value::String(answer)) = machine.stack().first() else {
             panic!("no answer: {:?}", machine.stack());
         };
-        let mut log = functions.log;
+        let mut log = functions.game.take_printed();
         // The console's own line of the answer is the last.
         log.pop();
         (answer.to_string(), log)
@@ -375,12 +366,12 @@ mod tests {
     #[test]
     fn console_execute_0x008425c0_fails_on_a_line_of_only_whitespace() {
         let mut world = World::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         for line in [" ", " \t\n ", "\n"] {
             assert!(f.console_command(line).is_err(), "{line:?}");
         }
-        assert!(f.log.is_empty(), "{:?}", f.log);
-        assert!(f.world.party_recipes().is_empty());
+        assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
+        assert!(f.game.world.party_recipes().is_empty());
     }
 
     /// Console::ExecuteCommand 0x008425C0: the argument is the line from the first character after the word that is not
@@ -401,9 +392,9 @@ mod tests {
     #[test]
     fn console_execute_0x008425c0_answers_an_unknown_nested_command_with_nothing() {
         let mut world = World::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert_eq!(f.console_command("addrecipe [nosuch]5").unwrap(), "Added recipe 5");
-        assert_eq!(f.world.party_recipes(), [5]);
+        assert_eq!(f.game.world.party_recipes(), [5]);
     }
 
     /// Console::ExecuteCommand 0x008425C0: with the flag clear the answer is printed (PrintAt, slot +0x30, at 0x0084287C for
@@ -412,16 +403,22 @@ mod tests {
     #[test]
     fn console_execute_0x008425c0_prints_only_the_unflagged_answer() {
         let mut world = World::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let line = "refreshmoduleresources [refreshmoduleresources] [nosuch]";
         assert_eq!(f.console_command(line).unwrap(), "Module Resources Refreshed");
-        assert_eq!(f.log, [format!("console: {line}: Module Resources Refreshed")]);
-        f.log.clear();
+        assert_eq!(
+            f.game.printed(),
+            [format!("console: {line}: Module Resources Refreshed")]
+        );
+        f.game.take_printed();
         assert_eq!(
             f.console_command("nosuch").unwrap(),
             "ERROR: Cannot execute function \"nosuch\""
         );
-        assert_eq!(f.log, ["console: nosuch: ERROR: Cannot execute function \"nosuch\""]);
+        assert_eq!(
+            f.game.printed(),
+            ["console: nosuch: ERROR: Cannot execute function \"nosuch\""]
+        );
     }
 }
 
@@ -452,7 +449,6 @@ mod console_tests {
 
     /// The command's script run with `cells` pushed under it (the first on top): whether the run failed, and the stack left.
     fn run_with(world: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
-        use crate::scripting::commands::Functions;
         use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
@@ -462,7 +458,9 @@ mod console_tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let failed = machine.run(&script, &mut Functions::new(world)).is_err();
+        let failed = machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .is_err();
         (failed, machine.stack().to_vec())
     }
 

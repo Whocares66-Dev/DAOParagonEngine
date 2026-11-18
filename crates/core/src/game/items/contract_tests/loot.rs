@@ -173,11 +173,11 @@ fn scene() -> Scene {
 impl Scene {
     /// A call with the test data and scripts: its answer, and what the scripts printed, each line's digits.
     fn with<T>(&mut self, call: impl FnOnce(&mut Functions<'_>) -> T) -> (T, Vec<String>) {
-        let mut f = Functions::new(&mut self.world);
-        f.data = Some(&Tables);
-        f.scripts = Some(&mut self.scripts);
+        let mut f = crate::scripting::delivery::functions(&mut self.world);
+        f.game.tables = Some(&Tables);
+        f.game.scripts = Some(&mut self.scripts);
         let answer = call(&mut f);
-        let printed = std::mem::take(&mut f.log);
+        let printed = f.game.take_printed();
         (
             answer,
             printed

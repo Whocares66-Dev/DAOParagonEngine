@@ -215,17 +215,20 @@ impl Functions<'_> {
     /// std::wstring::compare 0x00414170, whose loop 0x00413800 folds nothing; sounds.md). None with no controlled creature.
     pub(crate) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
         let Some(area) = self
+            .game
             .world
-            .get(crate::game::party::selection::controlled(self.world))
+            .get(crate::game::party::selection::controlled(self.game.world))
             .map(|o| o.area)
         else {
             return Vec::new();
         };
-        self.world
+        self.game
+            .world
             .ids()
             .into_iter()
             .filter(|&id| {
-                self.world
+                self.game
+                    .world
                     .get(id)
                     .is_some_and(|o| o.kind == kind && o.area == area && o.tag == tag)
             })
@@ -256,7 +259,7 @@ impl Functions<'_> {
     /// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it ends (0x006930A2)
     /// is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
     pub(crate) fn set_training_mode(&mut self, requested: i32) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         let mut mode = requested;
         if mode != 0 {
             let bit = if ui.tutorials.show && mode <= 32 {
@@ -284,10 +287,10 @@ impl Functions<'_> {
             // The ending clears every GUI highlight (0x0069307B, 0x0060EAE0), then works by the game mode (0x006930BE).
             ui.training_mode = 0; // 0x00693064
             ui.gui_highlights = [None; GUI_HIGHLIGHTS];
-            let game_mode = self.world.game_mode_controller.mode(); // GetGameMode, CALL 0x005D5E70 at 0x006930BE
+            let game_mode = self.game.world.game_mode_controller.mode(); // GetGameMode, CALL 0x005D5E70 at 0x006930BE
             match game_mode {
                 GameMode::Explore | GameMode::Combat => {
-                    self.world.set_paused(false); // `SetPaused(0, 0)`, 0x00693140
+                    self.game.world.set_paused(false); // `SetPaused(0, 0)`, 0x00693140
                 }
                 GameMode::Gui => ui.gui_was_paused = false, // GameModeGUI +0x94, 0x006930E6
                 GameMode::CharGen => ui.chargen.was_paused = false, // GameModeCharGen +0x85, 0x00693109
@@ -296,17 +299,17 @@ impl Functions<'_> {
             }
             return Ok(());
         }
-        if self.world.game_mode_controller.mode().is_explore_or_combat() {
-            self.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
+        if self.game.world.game_mode_controller.mode().is_explore_or_combat() {
+            self.game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
         }
-        self.world.interface.training_mode = mode; // 0x00692FD0
-        let controlled = crate::game::party::selection::controlled(self.world);
-        if self.world.get(controlled).is_some() {
+        self.game.world.interface.training_mode = mode; // 0x00692FD0
+        let controlled = crate::game::party::selection::controlled(self.game.world);
+        if self.game.world.get(controlled).is_some() {
             let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
             event.ints = vec![mode];
             // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
             if let Err(error) = self.deliver(controlled, event, crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT) {
-                self.log.push(format!("training begin {mode}: {error}"));
+                self.game.print(format!("training begin {mode}: {error}"));
             }
         }
         Ok(())
@@ -318,11 +321,11 @@ impl Functions<'_> {
     /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list, no
     /// such creature or a creature in no area, and the handlers then do nothing.
     pub(crate) fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
-        let area = crate::game::party::selection::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
+        let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664A52
         if area.is_none() {
             return;
         }
-        let sky = &mut self.world.interface.atmosphere;
+        let sky = &mut self.game.world.interface.atmosphere;
         match sky.iter_mut().find(|(p, _)| *p == param) {
             Some(entry) => entry.1 = value,
             None => sky.push((param, value)),
@@ -344,7 +347,6 @@ pub(crate) fn play_or_stop_music(m: &mut Machine) -> Result<(), String> {
 #[cfg(test)]
 mod atmosphere_tests {
     use crate::gui::script_commands::{CLOUD_COLOUR, CLOUD_COLOUR_FLOATS, FOG_COLOUR, SUN_COLOUR, SUN_COLOUR_FLOATS};
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{RESET_ATMOSPHERE, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB};
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::Value;
@@ -364,7 +366,9 @@ mod atmosphere_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string())
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|e| e.to_string())
     }
 
     /// With no controlled area the handlers return 0 before the id is examined (JZ at 0x00664A59, 0x00664DD1); with one, an id
@@ -691,10 +695,7 @@ mod tests {
     ) -> (Result<(), String>, Vec<Value>) {
         use crate::scripting::commands::names::GET_STRING_BY_STRING_ID;
         use crate::{
-            scripting::{
-                commands::Functions,
-                machine::{Machine, Op, Script},
-            },
+            scripting::machine::{Machine, Op, Script},
             world::World,
         };
         use std::sync::Arc;
@@ -711,8 +712,8 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut w);
-        functions.data = data;
+        let mut functions = crate::scripting::delivery::functions(&mut w);
+        functions.game.tables = data;
         let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
     }
@@ -782,10 +783,7 @@ mod tests {
     fn play_or_stop_music_0x0065cfd0_asks_for_no_sound() {
         use crate::scripting::commands::names::{PLAY_MUSIC, STOP_MUSIC};
         use crate::{
-            scripting::{
-                commands::Functions,
-                machine::{Machine, Op, Script},
-            },
+            scripting::machine::{Machine, Op, Script},
             world::World,
         };
         use std::sync::Arc;
@@ -799,9 +797,9 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             {
-                let mut f = Functions::new(&mut w);
+                let mut f = crate::scripting::delivery::functions(&mut w);
                 assert!(machine.run(&script, &mut f).is_ok());
-                assert!(f.log.is_empty());
+                assert!(f.game.printed().is_empty());
             }
             assert!(w.interface.sounds.is_empty());
             assert!(!w.interface.end_credits_music);
@@ -836,10 +834,7 @@ mod tests {
     /// arguments, with [`CLEAR_ROWS`]: whether it succeeded, and the stack it left.
     fn clear_ability_list_run(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::CHAR_GEN_CLEAR_ABILITY_LIST;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops = vec![Op::Const(I(5))];
         ops.extend(cells.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
@@ -850,8 +845,8 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
-        f.data = Some(&CLEAR_ROWS);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&CLEAR_ROWS);
         let ran = machine.run(&script, &mut f);
         (ran.is_ok(), machine.stack().to_vec())
     }

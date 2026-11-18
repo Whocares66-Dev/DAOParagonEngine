@@ -257,12 +257,13 @@ impl Functions<'_> {
         let id = if kind == 0 {
             0
         } else {
-            let running = &mut self.world.effect_events;
+            let running = &mut self.game.world.effect_events;
             running.last_id = following(running.last_id);
             running.last_id
         };
         let row = |column: &str| {
-            self.data
+            self.game
+                .tables
                 .and_then(|d| d.m2da_int(TABLE_EFFECTS, column, kind, ""))
                 .unwrap_or(0)
         };

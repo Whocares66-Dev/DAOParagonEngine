@@ -25,7 +25,6 @@ use std::sync::Arc;
 const HEALED: f32 = 25.0;
 
 use super::*;
-use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -44,7 +43,9 @@ pub(crate) fn call(world: &mut World, caller: u32, command: u16, args: &[Value])
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    machine.run(&script, &mut Functions::new(world)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(world))
+        .unwrap();
     machine.stack().to_vec()
 }
 
@@ -233,7 +234,7 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
         innate(3, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER + 1, false),
     ]
     .into();
-    Functions::new(&mut w).remove_markers(c);
+    crate::scripting::delivery::functions(&mut w).remove_markers(c);
     // The ended one is listed invalid until the holder's update, beside the one that was invalid before.
     let valid: Vec<i32> = w
         .get(c)
@@ -267,7 +268,7 @@ fn remove_death_effects_takes_only_the_death_duration() {
         lasting(5, 3),
     ]
     .into();
-    Functions::new(&mut w).remove_death_effects(c);
+    crate::scripting::delivery::functions(&mut w).remove_death_effects(c);
     let left: Vec<i32> = w
         .get(c)
         .unwrap()
@@ -292,8 +293,8 @@ fn call_abi(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut f = Functions::new(world);
-    f.data = Some(&AbilityRows);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&AbilityRows);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -1001,7 +1002,9 @@ fn is_moving_pops_one_object_and_pushes_one_int() {
     ));
     let mut machine = Machine::default();
     machine.caller = c;
-    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+        .unwrap();
     assert_eq!(machine.stack(), [I(7), I(1)]);
 }
 
@@ -1308,7 +1311,11 @@ fn getcreaturegorelevel_0x0065d5d0_fails_without_an_object() {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+    assert!(
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+            .is_err()
+    );
 }
 
 /// GetCreatureGoreLevel (0x0065D5D0): anything GetCreatureById does not answer (no object, a placeable) gets the 0.0 stored
@@ -1905,8 +1912,8 @@ fn aborts(world: &mut World, command: u16, args: &[Value]) -> bool {
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut f = Functions::new(world);
-    f.data = Some(&AbilityRows);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&AbilityRows);
     machine.run(&script, &mut f).is_err()
 }
 
@@ -1996,7 +2003,11 @@ fn get_health_with_no_object_to_pop_aborts() {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+    assert!(
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+            .is_err()
+    );
 }
 
 /// IsDead 0x0065A3A0 of a creature: its current health truncated to an int at or below 0
@@ -2082,7 +2093,9 @@ fn is_dead_0x0065a3a0_pops_one_object_and_pushes_one_int() {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+        .unwrap();
     assert_eq!(machine.stack(), [I(7), I(0)]);
 }
 
@@ -2102,7 +2115,7 @@ fn set_dead_aborts_the_script() {
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let error = Machine::default()
-        .run(&script, &mut Functions::new(&mut w))
+        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
         .unwrap_err();
     assert!(error.what.contains("-642"), "{error}");
 }
@@ -2392,8 +2405,8 @@ fn ability_lists_by_type_and_cooldown() {
             ],
         ));
         let mut machine = Machine::default();
-        let mut f = Functions::new(w);
-        f.data = Some(&ABILITIES);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&ABILITIES);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
@@ -2454,8 +2467,8 @@ fn ability_list(w: &mut World, c: u32, kind: i32, cooling: i32) -> Vec<i32> {
         ],
     ));
     let mut machine = Machine::default();
-    let mut f = Functions::new(w);
-    f.data = Some(&ABILITY_TYPES);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&ABILITY_TYPES);
     machine.run(&script, &mut f).unwrap();
     match machine.stack() {
         [Value::Array(INTS, v)] => v
@@ -2588,8 +2601,8 @@ fn ability_list_cooldown_filter_drops_the_last_in_place() {
         ],
     ));
     let mut machine = Machine::default();
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&ABILITIES);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&ABILITIES);
     machine.run(&script, &mut f).unwrap();
     assert_eq!(machine.stack(), [Value::array(INTS, vec![I(10), I(11)])]);
 }
@@ -2619,8 +2632,8 @@ fn ability_list_keeps_each_types_order() {
             ],
         ));
         let mut machine = Machine::default();
-        let mut f = Functions::new(w);
-        f.data = Some(&ABILITIES);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&ABILITIES);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
@@ -2799,7 +2812,9 @@ fn get_creature_body_bag_0x0065f3d0_pushes_one_object() {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+        .unwrap();
     assert_eq!(machine.stack(), [I(9), O(OBJECT_INVALID)]);
 }
 
@@ -2880,7 +2895,9 @@ fn spawn_one_argument(w: &mut World, c: u32, under: Value) -> Vec<Value> {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    machine.run(&script, &mut Functions::new(w)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(w))
+        .unwrap();
     machine.stack().to_vec()
 }
 
@@ -3444,7 +3461,7 @@ fn rank_strength_permanent_death_and_the_cast_record() {
             ..CastRecord::RESET
         }
     );
-    crate::game::combat::ability::cast_impact(&mut Functions::new(&mut w), c);
+    crate::game::combat::ability::cast_impact(&mut crate::scripting::delivery::functions(&mut w), c);
     let (_, q) = w.next_due_to().unwrap();
     assert_eq!(q.event.ints, [10500, 3]);
 }
@@ -3595,8 +3612,8 @@ fn get_conditioned_abilities_0x006743a0_pops_object_then_conditions_and_pushes_o
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&AbilityRows);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&AbilityRows);
         machine.run(&script, &mut f).unwrap();
         assert_eq!(machine.stack(), [I(7), Value::array(INTS, found)], "asked {asked:#x}");
     }
@@ -3725,7 +3742,9 @@ fn get_abilities_due_to_aoes_0x006734b0_pops_one_object_and_pushes_one_array() {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+            .unwrap();
         assert_eq!(machine.stack(), [I(7), Value::array(INTS, found)]);
     }
 }
@@ -4107,8 +4126,8 @@ impl crate::world::game::Data for RowZero {
 
 /// `HasAbilityPreRequisites` (0x00715E10) asked with the tables given.
 fn pre_requisites(w: &mut World, d: &dyn crate::world::game::Data, args: &str) -> Option<bool> {
-    let mut f = Functions::new(w);
-    f.data = Some(d);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(d);
     f.has_ability_pre_requisites(args)
 }
 
@@ -4314,8 +4333,8 @@ fn count_abilities_of(w: &mut World, o: u32, kind: i32, gui: i32) -> Vec<Value> 
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut f = Functions::new(w);
-    f.data = Some(&COUNT_ROWS);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&COUNT_ROWS);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -4479,7 +4498,7 @@ fn mana_world(with_mana: bool) -> (World, u32) {
     let mut w = World::default();
     w.set_property_rows(rows);
     let c = creature(&mut w);
-    Functions::new(&mut w).set_property(c, MANA_STAMINA, crate::world::properties::BASE, 30.0);
+    crate::scripting::delivery::functions(&mut w).set_property(c, MANA_STAMINA, crate::world::properties::BASE, 30.0);
     (w, c)
 }
 
@@ -4495,7 +4514,7 @@ fn depleted_creators(w: &mut World, c: u32) -> Vec<u32> {
 /// Sets property 8's current through `SetCreatureProperty`'s path (`CCCreatureStats::SetCurrent` 0x0071B320, which notifies
 /// with the current from before).
 fn set_mana(w: &mut World, c: u32, current: f32) {
-    Functions::new(w).set_property(c, MANA_STAMINA, crate::world::properties::CURRENT, current);
+    crate::scripting::delivery::functions(w).set_property(c, MANA_STAMINA, crate::world::properties::CURRENT, current);
 }
 
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a current above 0 before the write and at or below 0 after it queues
@@ -4516,7 +4535,7 @@ fn on_mana_stamina_changed_0x006afb90_from_zero_raises_nothing() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 0.0);
     set_mana(&mut w, c, 0.0);
-    Functions::new(&mut w).mana_changed(c, MANA_STAMINA, -4.0);
+    crate::scripting::delivery::functions(&mut w).mana_changed(c, MANA_STAMINA, -4.0);
     assert!(depleted_creators(&mut w, c).is_empty());
 }
 
@@ -4549,7 +4568,7 @@ fn on_mana_stamina_changed_0x006afb90_of_a_creature_with_the_event_off_raises_no
 #[test]
 fn on_mana_stamina_changed_0x006afb90_without_the_property_reads_zero_and_raises() {
     let (mut w, c) = mana_world(false);
-    Functions::new(&mut w).mana_changed(c, MANA_STAMINA, 10.0);
+    crate::scripting::delivery::functions(&mut w).mana_changed(c, MANA_STAMINA, 10.0);
     assert_eq!(depleted_creators(&mut w, c), [c]);
 }
 
@@ -4559,7 +4578,7 @@ fn on_mana_stamina_changed_0x006afb90_without_the_property_reads_zero_and_raises
 fn on_mana_stamina_changed_0x006afb90_of_a_nan_old_value_raises_nothing() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 0.0);
-    Functions::new(&mut w).mana_changed(c, MANA_STAMINA, f32::NAN);
+    crate::scripting::delivery::functions(&mut w).mana_changed(c, MANA_STAMINA, f32::NAN);
     assert!(depleted_creators(&mut w, c).is_empty());
 }
 
@@ -4572,7 +4591,7 @@ fn on_mana_stamina_changed_0x006afb90_of_a_nan_current_raises_nothing() {
         .unwrap()
         .properties
         .store(MANA_STAMINA, crate::world::properties::CURRENT, f32::NAN);
-    Functions::new(&mut w).mana_changed(c, MANA_STAMINA, 10.0);
+    crate::scripting::delivery::functions(&mut w).mana_changed(c, MANA_STAMINA, 10.0);
     assert!(depleted_creators(&mut w, c).is_empty());
 }
 
@@ -4732,7 +4751,9 @@ fn get_creature_attribute_0x0066d0a0_pops_object_property_type_and_pushes_one_in
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+        .unwrap();
     assert_eq!(machine.stack(), [I(7), I(30)]);
 }
 
@@ -4863,7 +4884,9 @@ fn set_creature_max_mana_or_stamina_0x0066ce90_pops_the_object_then_the_int_and_
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = c;
-    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+        .unwrap();
     assert_eq!(machine.stack(), [I(7)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(12)]);
 }
@@ -4983,9 +5006,9 @@ fn notify_property_changed_0x00719a00_of_a_non_creature_notifies_nothing() {
     props.store(MANA_STAMINA, CURRENT, 0.0);
     props.store(HEALTH, BASE, 50.0);
     props.store(HEALTH, CURRENT, 50.0);
-    Functions::new(&mut w).mana_changed(p, MANA_STAMINA, 10.0);
+    crate::scripting::delivery::functions(&mut w).mana_changed(p, MANA_STAMINA, 10.0);
     assert!(depleted_creators(&mut w, p).is_empty());
-    Functions::new(&mut w).set_property(p, HEALTH, CURRENT, 0.0);
+    crate::scripting::delivery::functions(&mut w).set_property(p, HEALTH, CURRENT, 0.0);
     assert_eq!(death_effects(&w, p), 0);
 }
 
@@ -4997,17 +5020,17 @@ fn notify_property_changed_0x00719a00_hands_health_its_flag() {
     use crate::world::properties::{BASE, CURRENT};
     let mut w = World::default();
     let c = creature(&mut w);
-    Functions::new(&mut w).set_property(c, HEALTH, BASE, 50.0);
-    Functions::new(&mut w).set_property(c, HEALTH, CURRENT, 50.0);
-    Functions::new(&mut w).update_property(c, HEALTH, CURRENT, -100.0);
+    crate::scripting::delivery::functions(&mut w).set_property(c, HEALTH, BASE, 50.0);
+    crate::scripting::delivery::functions(&mut w).set_property(c, HEALTH, CURRENT, 50.0);
+    crate::scripting::delivery::functions(&mut w).update_property(c, HEALTH, CURRENT, -100.0);
     assert!(w.creature_dead(c));
     assert_eq!(death_effects(&w, c), 0);
 
     let mut w = World::default();
     let c = creature(&mut w);
-    Functions::new(&mut w).set_property(c, HEALTH, BASE, 50.0);
-    Functions::new(&mut w).set_property(c, HEALTH, CURRENT, 50.0);
-    Functions::new(&mut w).set_property(c, HEALTH, CURRENT, 0.0);
+    crate::scripting::delivery::functions(&mut w).set_property(c, HEALTH, BASE, 50.0);
+    crate::scripting::delivery::functions(&mut w).set_property(c, HEALTH, CURRENT, 50.0);
+    crate::scripting::delivery::functions(&mut w).set_property(c, HEALTH, CURRENT, 0.0);
     assert!(w.creature_dead(c));
     assert_eq!(death_effects(&w, c), 1);
 }
@@ -5019,7 +5042,12 @@ fn notify_property_changed_0x00719a00_hands_mana_its_old_value() {
     let (mut w, c) = mana_world(true);
     set_mana(&mut w, c, 30.0);
     assert!(depleted_creators(&mut w, c).is_empty());
-    Functions::new(&mut w).update_property(c, MANA_STAMINA, crate::world::properties::CURRENT, -30.0);
+    crate::scripting::delivery::functions(&mut w).update_property(
+        c,
+        MANA_STAMINA,
+        crate::world::properties::CURRENT,
+        -30.0,
+    );
     assert_eq!(depleted_creators(&mut w, c), [c]);
 }
 
@@ -5034,8 +5062,8 @@ fn notify_property_changed_0x00719a00_of_another_property_notifies_nothing() {
     props.store(MANA_STAMINA, CURRENT, 0.0);
     props.store(HEALTH, BASE, 50.0);
     props.store(HEALTH, CURRENT, 0.0);
-    Functions::new(&mut w).set_property(c, 1, BASE, 0.0);
-    Functions::new(&mut w).mana_changed(c, 1, 10.0);
+    crate::scripting::delivery::functions(&mut w).set_property(c, 1, BASE, 0.0);
+    crate::scripting::delivery::functions(&mut w).mana_changed(c, 1, 10.0);
     assert!(depleted_creators(&mut w, c).is_empty());
     assert_eq!(death_effects(&w, c), 0);
 }
@@ -5066,7 +5094,7 @@ fn set_modifier_world() -> (World, u32) {
     let mut w = World::default();
     w.set_property_rows(rows);
     let c = creature(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     f.set_property(c, HEALTH, BASE, 50.0);
     f.set_property(c, HEALTH, CURRENT, 50.0);
     f.set_property(c, MANA_STAMINA, BASE, 30.0);
@@ -5077,11 +5105,11 @@ fn set_modifier_world() -> (World, u32) {
 
 /// `SetCreatureProperty`'s modifier: `CCCreatureStats::SetModifier` 0x0071B280 with flag 1 (0x00669982).
 fn set_modifier(w: &mut World, o: u32, p: i32, value: f32) {
-    Functions::new(w).set_property(o, p, crate::world::properties::MODIFIER, value);
+    crate::scripting::delivery::functions(w).set_property(o, p, crate::world::properties::MODIFIER, value);
 }
 
 fn current(w: &mut World, o: u32, p: i32) -> f32 {
-    Functions::new(w)
+    crate::scripting::delivery::functions(w)
         .property(o, p, crate::world::properties::CURRENT)
         .unwrap()
 }
@@ -5093,7 +5121,7 @@ fn set_modifier_0x0071b280_writes_the_modifier_and_keeps_the_current_within_the_
     use crate::world::properties::{MODIFIER, TOTAL};
     let (mut w, c) = set_modifier_world();
     set_modifier(&mut w, c, HEALTH, -20.0);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(f.property(c, HEALTH, MODIFIER), Some(-20.0));
     assert_eq!(f.property(c, HEALTH, TOTAL), Some(30.0));
     assert_eq!(current(&mut w, c, HEALTH), 30.0);
@@ -5177,7 +5205,11 @@ fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
         .store(HEALTH, crate::world::properties::CURRENT, 0.5);
     set_modifier(&mut w, c, SET_MODIFIER_OTHER, 5.0);
     assert_eq!(
-        Functions::new(&mut w).property(c, SET_MODIFIER_OTHER, crate::world::properties::MODIFIER),
+        crate::scripting::delivery::functions(&mut w).property(
+            c,
+            SET_MODIFIER_OTHER,
+            crate::world::properties::MODIFIER
+        ),
         Some(5.0)
     );
     assert_eq!(death_effects(&w, c), 0);
@@ -5188,7 +5220,13 @@ fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
 /// from the passives (`ApplyPassive`, 0x0071B82F) and an item's stats (`ApplyItemStats`, 0x0071B582), 0 from the engine's
 /// effects.
 fn add_modifier(w: &mut World, o: u32, p: i32, value: f32, flag: bool) {
-    Functions::new(w).update_property_flagged(o, p, crate::world::properties::MODIFIER, value, flag);
+    crate::scripting::delivery::functions(w).update_property_flagged(
+        o,
+        p,
+        crate::world::properties::MODIFIER,
+        value,
+        flag,
+    );
 }
 
 /// `CCCreatureStats::AddModifier` 0x0071B2D0 adds to the modifier (`CreatureProperties::AddModifier` 0x0071B2F6), so two
@@ -5199,7 +5237,7 @@ fn add_modifier_0x0071b2d0_accumulates_and_keeps_the_current_within_the_total() 
     let (mut w, c) = set_modifier_world();
     add_modifier(&mut w, c, HEALTH, -10.0, true);
     add_modifier(&mut w, c, HEALTH, -15.0, true);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(f.property(c, HEALTH, MODIFIER), Some(-25.0));
     assert_eq!(f.property(c, HEALTH, TOTAL), Some(25.0));
     assert_eq!(current(&mut w, c, HEALTH), 25.0);
@@ -5291,7 +5329,13 @@ fn add_modifier_0x0071b2d0_of_a_non_creature_notifies_nothing() {
 
 /// `CCCreatureStats::AddToCurrent` 0x0071B370 with the caller's flag: 1 from `UpdateCreatureProperty` (0x00669A87).
 fn add_to_current(w: &mut World, o: u32, p: i32, value: f32, flag: bool) {
-    Functions::new(w).update_property_flagged(o, p, crate::world::properties::CURRENT, value, flag);
+    crate::scripting::delivery::functions(w).update_property_flagged(
+        o,
+        p,
+        crate::world::properties::CURRENT,
+        value,
+        flag,
+    );
 }
 
 /// `CCCreatureStats::AddToCurrent` 0x0071B370 adds the value to the current (`CreatureProperties::AddCurrent` 0x0071A710 at
@@ -5307,7 +5351,7 @@ fn add_to_current_0x0071b370_adds_to_the_current_within_the_total() {
     assert_eq!(current(&mut w, c, HEALTH), 50.0, "held at the total");
     add_to_current(&mut w, c, MANA_STAMINA, -100.0, true);
     assert_eq!(current(&mut w, c, MANA_STAMINA), 0.0, "held at 0");
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(f.property(c, HEALTH, BASE), Some(50.0));
     assert_eq!(f.property(c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
 }
@@ -5397,7 +5441,7 @@ fn update_creature_property_0x006699c0_of_another_kind_neither_writes_nor_notifi
             &[O(c), I(HEALTH), F(-10.0), I(kind)],
         );
     }
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(f.property(c, HEALTH, BASE), Some(50.0));
     assert_eq!(f.property(c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
     assert_eq!(current(&mut w, c, HEALTH), 0.5);
@@ -5416,7 +5460,7 @@ fn update_creature_property_0x006699c0_kind_current_adds_to_the_current() {
         &[O(c), I(HEALTH), F(-20.0), I(CURRENT.number())],
     );
     assert_eq!(current(&mut w, c, HEALTH), 30.0);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(f.property(c, HEALTH, BASE), Some(50.0));
     assert_eq!(f.property(c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
 }
@@ -5438,7 +5482,7 @@ fn update_creature_property_0x006699c0_kind_modifier_adds_to_the_modifier() {
         UPDATE_CREATURE_PROPERTY,
         &[O(c), I(HEALTH), F(-10.0), I(MODIFIER.number())],
     );
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(f.property(c, HEALTH, MODIFIER), Some(-15.0));
     assert_eq!(f.property(c, HEALTH, BASE), Some(50.0));
     assert_eq!(f.property(c, HEALTH, TOTAL), Some(35.0));
@@ -5516,7 +5560,7 @@ fn update_creature_property_0x006699c0_pops_its_four_arguments_in_order_and_push
 /// `CCCreature::SetCurrentHealth` (0x006A7DD0) as Paragon runs it: `CCCreatureStats::SetCurrent(7, value, flag)` (0x006A7DEF
 /// `PUSH 0x7`, 0x006A7DFA), which is `Functions::set_property` of the health's current, with its flag 1.
 fn set_current_health(w: &mut World, o: u32, value: i32) {
-    Functions::new(w).set_property(o, HEALTH, crate::world::properties::CURRENT, value as f32);
+    crate::scripting::delivery::functions(w).set_property(o, HEALTH, crate::world::properties::CURRENT, value as f32);
 }
 
 /// `SetCurrentHealth` (0x006A7DD0) writes the int value, made a float (FILD at 0x006A7DE6), as property 7's current; the base
@@ -5528,7 +5572,10 @@ fn set_current_health_0x006a7dd0_writes_the_current_health() {
     set_current_health(&mut w, c, 30);
     assert_eq!(current(&mut w, c, HEALTH), 30.0);
     assert_eq!(w.health_of(c), 30);
-    assert_eq!(Functions::new(&mut w).property(c, HEALTH, BASE), Some(50.0));
+    assert_eq!(
+        crate::scripting::delivery::functions(&mut w).property(c, HEALTH, BASE),
+        Some(50.0)
+    );
     assert_eq!(death_effects(&w, c), 0);
 }
 
@@ -5595,7 +5642,7 @@ fn write_health(w: &mut World, c: u32, value: f32, flag: bool) {
         .unwrap()
         .properties
         .store(HEALTH, crate::world::properties::CURRENT, value);
-    Functions::new(w).notify_property_changed(c, HEALTH, old, flag);
+    crate::scripting::delivery::functions(w).notify_property_changed(c, HEALTH, old, flag);
 }
 
 /// The creature dead as a stored health of 0 leaves it, with no handler run.
@@ -5695,7 +5742,7 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     );
     o.properties.store(HEALTH, crate::world::properties::BASE, 50.0);
     o.properties.store(HEALTH, crate::world::properties::CURRENT, 50.0);
-    Functions::new(w).refresh_survival();
+    crate::scripting::delivery::functions(w).refresh_survival();
     assert_eq!(w.survival.rank, 3);
     m
 }
@@ -6181,8 +6228,8 @@ fn call_can_use(w: &mut World, data: &dyn crate::world::game::Data, args: &[Valu
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut f = Functions::new(w);
-    f.data = Some(data);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(data);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -6688,7 +6735,7 @@ fn two_sets() -> (World, u32, u32, u32) {
     };
     let (first, second) = (sword(&mut w), sword(&mut w));
     {
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert!(f.equip(c, first, SLOT_MAIN, -1));
         assert!(f.equip(c, second, SLOT_MAIN, 1));
     }
@@ -6845,8 +6892,8 @@ fn set_appearance_type(w: &mut World, object: u32, row: i32, as_original: i32) -
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = object;
-    let mut f = Functions::new(w);
-    f.data = Some(&ModelKinds);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&ModelKinds);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -7057,7 +7104,9 @@ fn get_perceived_creature_list_0x00670d40_pops_object_then_filter_and_pushes_one
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+            .unwrap();
         assert_eq!(machine.stack(), [I(7), Value::array(OBJECTS, ids)]);
     }
 }
@@ -7187,8 +7236,8 @@ fn get_ability_list_0x00673080_pops_object_type_then_flag_and_pushes_one_array()
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ABILITY_TYPES);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ABILITY_TYPES);
         machine.run(&script, &mut f).unwrap();
         assert_eq!(
             machine.stack(),

@@ -20,7 +20,6 @@ use crate::game::combat::deathblow::{
 };
 use crate::game::commands::{ATTACK, CLEARED, CommandData, DEATHBLOW, EXECUTE_EFFECT, SUCCESSFUL};
 use crate::math::{Quat, Vec2};
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::{Tables, creature, world};
 use crate::world::game::Data;
@@ -145,8 +144,8 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
         end(&mut w, c, CLEARED);
     }
     w.placed.clear();
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Unsafe);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Unsafe);
     f.deathblow_safe_places();
     assert_eq!(w.get(unsafe_place).unwrap().position, Vec3::new(1.0, 0.0, 0.0));
     assert_eq!(w.get(safe).unwrap().position, Vec3::new(3.0, 0.0, 0.0));
@@ -329,8 +328,8 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
         Busy::Queued(kind, is_static) => o.commands.push_back(command(kind, is_static)),
     }
     let target = if no_target { OBJECT_INVALID } else { t };
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Rows);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Rows);
     deathblow_choice(&f, a, target, kind, true, Some((1, 1)), None, playing, &mut || 0)
 }
 
@@ -447,8 +446,8 @@ fn pair(w: &mut World, row: i32, target_row: i32) -> (u32, u32) {
 
 /// The start of `a`'s blow of type `kind` at `t` over [`KIT`], a main hand of `hand`.
 fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, i32)) -> DeathblowStarted {
-    let mut f = Functions::new(w);
-    f.data = Some(&KIT);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&KIT);
     let mut rand = || 0;
     let host = DeathblowHost {
         gore: true,
@@ -579,8 +578,8 @@ fn a_deathblow_with_no_victim_kills_lends_and_binds_nothing() {
         assert!(deaths(&w, a).is_empty() && !bound(&w, a), "{case}");
         assert!(w.get(a).unwrap().creature.tree_orders.is_empty(), "{case}");
     }
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&KIT);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&KIT);
     f.deathblow_death(a, t, 0, 0);
     let (choice, ..) = begun(start(&mut w, a, t, 0, BLADE));
     assert_eq!(choice.victim, None, "a target already dying");
@@ -793,8 +792,8 @@ fn a_dwarfs_offset_is_the_victims_rows() {
         let a = attacker(&mut w);
         let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(3.0, 0.0, 0.0));
         w.sync_align_mut(a).set_dwarf_offset(HELD);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&DWARF);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&DWARF);
         deathblow_bind(&mut f, a, t, 0, Some(attacker_row), Some(DWARF_APPEARANCE + 1));
         assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
         assert_eq!(
@@ -843,8 +842,8 @@ fn a_deathblows_cast_is_placed_against_its_bound_victim() {
         let a = attacker(&mut w);
         let near = w.add(ObjectType::Creature, "near", "near", 0, Vec3::new(10.0, 0.0, 0.0));
         let t = w.add(ObjectType::Creature, "target", "target", 0, at);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Unsafe);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Unsafe);
         let placed = deathblow_bind(&mut f, a, t, 0, None, None).expect("a placement");
         assert_eq!(w.sync_align(a).unwrap().bound, Some(t), "{case}");
         assert_ne!(
@@ -900,8 +899,8 @@ fn a_humanoid_is_a_creature_whose_combat_tree_names_combat_humanoid() {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     for (case, data, appearance, humanoid) in cases {
         w.get_mut(c).unwrap().appearance = appearance;
-        let mut f = Functions::new(&mut w);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = data;
         assert_eq!(combat_humanoid(&f, c), humanoid, "{case}");
     }
 }
@@ -947,8 +946,8 @@ fn weapon_row(id: i32, piercing: i32, wield: i32) -> (i32, [Option<i32>; 5]) {
 fn picked_from(table: &dyn Data, weapon: (i32, i32), roll: u32) -> (i32, u32) {
     let mut w = World::default();
     let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(table);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(table);
     let mut drawn = 0;
     let choice = deathblow_choice(&f, a, OBJECT_INVALID, 0, false, Some(weapon), None, None, &mut || {
         drawn += 1;
@@ -1231,8 +1230,8 @@ fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
         let t = w.add(ObjectType::Creature, "t", "t", 0, Vec3::ZERO);
         w.get_mut(t).unwrap().appearance = target_row;
         w.get_mut(t).unwrap().set_facing(0.0);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&LARGE_TABLES);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&LARGE_TABLES);
         let choice = deathblow_choice(&f, a, t, 0, false, Some((1, 1)), None, None, &mut || 0);
         assert_eq!(choice.placement, placement, "{case}");
     }

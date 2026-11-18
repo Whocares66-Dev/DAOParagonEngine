@@ -594,8 +594,8 @@ pub fn client_update(
     if client_update_combatant_block(world, id) {
         refresh_shown_level(world, id);
         refresh_pool_member_state(world, data, id);
-        let mut f = crate::scripting::commands::Functions::new(world);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = data;
         crate::game::effects::refresh_hand_item_stealth(&mut f, id);
     }
     woke

@@ -116,7 +116,7 @@ impl Places {
 
     /// A location kept for a script.
     fn keep(&mut self, l: Location) -> Value {
-        Functions::new(&mut self.w).keep_location(l)
+        crate::scripting::delivery::functions(&mut self.w).keep_location(l)
     }
 }
 
@@ -151,7 +151,9 @@ fn run(w: &mut World, caller: u32, command: u16, args: u8, cells: &[Value]) -> (
     let script = Arc::new(Script::assemble("places", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    let ok = machine.run(&script, &mut Functions::new(w)).is_ok();
+    let ok = machine
+        .run(&script, &mut crate::scripting::delivery::functions(w))
+        .is_ok();
     (ok, machine.stack().to_vec())
 }
 
@@ -797,7 +799,7 @@ enum Mover {
 
 /// The class's SetLocation of `object` (`CCObject::SetLocation` 0x00696F90 and the class's own) with the mode given.
 fn class_set_location(w: &mut World, object: u32, area: u32, at: Vec3, mode: i32) {
-    set_location(&mut Functions::new(w), object, area, at, mode);
+    set_location(&mut crate::scripting::delivery::functions(w), object, area, at, mode);
 }
 
 /// When an object is set into an area or out of one, `CCObject::SetLocation` shall immediately queue EXIT for the
@@ -1005,7 +1007,7 @@ fn set_location_puts_the_object_at_the_back_of_its_team() {
             .team(ObjectType::Creature.type_byte(), team)
             .to_vec()
     };
-    Functions::new(&mut w).set_location(first, here, Vec3::new(1.0, 1.0, 0.0), None);
+    crate::scripting::delivery::functions(&mut w).set_location(first, here, Vec3::new(1.0, 1.0, 0.0), None);
     assert_eq!(team(&w, TEAM), [first, second], "the script's move within the area");
     class_set_location(&mut w, first, here, Vec3::new(1.0, 1.0, 0.0), SET_LOCATION_MODE_MOVE);
     assert_eq!(team(&w, TEAM), [first, second, first], "listed again, at the back");
@@ -1395,7 +1397,7 @@ fn event_value(w: &mut World, creator: u32, names: &[&str]) -> Value {
     let mut e = EventData::new(SCRIPT_EVENT);
     e.creator = creator;
     e.resources = names.iter().map(|n| n.to_string()).collect();
-    Functions::new(w).event_value(e)
+    crate::scripting::delivery::functions(w).event_value(e)
 }
 
 /// SetEventLocation of a location in the creator's area at `position` at `index` on `ev`: the event it pushes.
@@ -1541,7 +1543,7 @@ fn set_event_location_changes_only_the_vector() {
     e.target = c;
     e.ints = vec![4, 5];
     e.objects = vec![c];
-    let ev = Functions::new(&mut p.w).event_value(e.clone());
+    let ev = crate::scripting::delivery::functions(&mut p.w).event_value(e.clone());
     let ev = set_event_vector(&mut p, ev, 0, Vec3::new(1.0, 2.0, 3.0));
     let mut got = event_of(&p.w, &ev);
     let at = p.cmd(GET_EVENT_LOCATION, &[ev, I(0)]);

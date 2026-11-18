@@ -17,12 +17,12 @@ impl Functions<'_> {
         // controlled the -1 it answers is no creature, and the command -1.
         let o = m.pop_object()?;
         let o = if o == OBJECT_INVALID {
-            crate::game::party::selection::controlled(self.world)
+            crate::game::party::selection::controlled(self.game.world)
         } else {
             o
         };
-        let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-        m.push(Value::Int(if creature { self.world.max_slots(o) } else { -1 }));
+        let creature = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+        m.push(Value::Int(if creature { self.game.world.max_slots(o) } else { -1 }));
         Ok(())
     }
 
@@ -36,13 +36,13 @@ impl Functions<'_> {
         let size = m.pop_int()?;
         let o = m.pop_object()?;
         let o = if o == OBJECT_INVALID {
-            crate::game::party::selection::controlled(self.world)
+            crate::game::party::selection::controlled(self.game.world)
         } else {
             o
         };
-        if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
-            let pack = self.world.pack_of(o);
-            if let Some(p) = self.world.get_mut(pack) {
+        if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
+            let pack = self.game.world.pack_of(o);
+            if let Some(p) = self.game.world.get_mut(pack) {
                 p.state.insert(
                     crate::game::items::list_item_location::MAX_SLOTS,
                     size.clamp(1, MAX_INVENTORY),
@@ -71,7 +71,7 @@ impl Functions<'_> {
         // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone (`006724F7`), else 0.
         let ignore_plot = (if args > 4 { m.pop_int()? } else { 0 }) != 0;
         let matches_tag = |object: &crate::world::state::object::Object| tag.is_empty() || *object.tag == *tag;
-        let found: Vec<u32> = match self.world.get(o).map(|o| o.kind) {
+        let found: Vec<u32> = match self.game.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
                 let equipped = if option > 0 {
                     self.held(o, OPTION_EQUIPPED)
@@ -95,7 +95,7 @@ impl Functions<'_> {
                 };
                 // Each item: the base type (the item's +0x464 as a word, 0x006725D1) when one is asked, then the tag.
                 let wanted = |i: u32| {
-                    let Some(object) = self.world.get(i) else {
+                    let Some(object) = self.game.world.get(i) else {
                         return false;
                     };
                     let data = object.item.as_ref();
@@ -106,7 +106,7 @@ impl Functions<'_> {
             Some(ObjectType::Placeable | ObjectType::Store) => self
                 .held(o, OPTION_BACKPACK)
                 .into_iter()
-                .filter(|&i| self.world.get(i).is_some_and(matches_tag))
+                .filter(|&i| self.game.world.get(i).is_some_and(matches_tag))
                 .collect(),
             _ => Vec::new(),
         };
@@ -190,7 +190,7 @@ impl Functions<'_> {
         // The tag match is exact, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30, reached by the slot-8 call at 0x006661A1; `held_by_tag_in` ignores case.
         let exact = |f: &Self, option| {
             let mut items = f.held_by_tag_in(o, &tag, option);
-            items.retain(|&i| f.world.get(i).is_some_and(|i| *i.tag == *tag));
+            items.retain(|&i| f.game.world.get(i).is_some_and(|i| *i.tag == *tag));
             items
         };
         // `Inventory::RemoveByTag` (0x00740430), a creature's or the party's: the Backpack's (+0x8) `RemoveByTag` first
@@ -198,7 +198,7 @@ impl Functions<'_> {
         // the whole count again (EBX at 0x007404CF), its items appended to the move (0x007404ED) but not its count: the
         // move's +0x34 the creature compares with `n` is the Backpack's alone. The Money (+0x28, copper) is never walked.
         // A placeable's or a store's one list is all Backpack here.
-        let inventory = self.world.is_inventory(o);
+        let inventory = self.game.world.is_inventory(o);
         let list_of = |f: &Self, i: u32| {
             let kind = f.item(i).map(InventoryList::of);
             if inventory {
@@ -226,7 +226,7 @@ impl Functions<'_> {
             // A creature drops the Inventory's move for its equipment's (0x006B350F): what the Inventory took is
             // out of the pack and destroyed by no one. The party, a placeable and a store hand the move on as it
             // is (`ItemPossessor::TakeItemsByTag` 0x00763070), and the command destroys every item in it.
-            let dropped = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+            let dropped = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
             let mut out = |f: &mut Self, item: u32| {
                 f.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
                 if !dropped {
@@ -319,7 +319,7 @@ impl Functions<'_> {
         // (`CCPlaceable::FindItemByTag` 0x0074CFA0) and a store's (`Store::FindItemByTag` 0x007EB4E0) walk their one
         // list as it is.
         let backpack = self.held_by_tag_in(o, &tag, OPTION_BACKPACK);
-        let backpack = if self.world.is_inventory(o) {
+        let backpack = if self.game.world.is_inventory(o) {
             let mut listed = self.backpack_then_plot(backpack);
             listed.retain(|&i| {
                 self.item(i)
@@ -332,7 +332,7 @@ impl Functions<'_> {
         let first = backpack
             .into_iter()
             .chain(self.held_by_tag_in(o, &tag, OPTION_EQUIPPED))
-            .find(|&i| self.world.get(i).is_some_and(|i| *i.tag == *tag));
+            .find(|&i| self.game.world.get(i).is_some_and(|i| *i.tag == *tag));
         m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }
@@ -363,7 +363,7 @@ impl Functions<'_> {
         if !self.is_placeable(chest) {
             return Ok(());
         }
-        let party = self.world.party();
+        let party = self.game.world.party();
         let mut items: Vec<u32> = self.held(party, OPTION_BACKPACK);
         items.retain(|&i| {
             self.item(i)
@@ -371,7 +371,7 @@ impl Functions<'_> {
         });
         // Every item the Backpack's iterator yields is noted first (0x00638D86..0x00638E0E), all before any moves.
         for &item in &items {
-            self.world.party_state.stored_items.insert(
+            self.game.world.party_state.stored_items.insert(
                 item,
                 StoredItem {
                     owner: party,
@@ -401,11 +401,17 @@ impl Functions<'_> {
         // the live slots (+0x24), then set 0's and set 1's storage (+0x48, +0x68), so every set's go.
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
-        if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature) {
+        if !self.is_placeable(chest)
+            || self
+                .game
+                .world
+                .get(follower)
+                .is_none_or(|o| o.kind != ObjectType::Creature)
+        {
             return Ok(());
         }
-        let active = active_set(self.world, follower);
-        let worn: Vec<(u32, i32, i32)> = self.world.get(follower).map_or(Vec::new(), |o| {
+        let active = active_set(self.game.world, follower);
+        let worn: Vec<(u32, i32, i32)> = self.game.world.get(follower).map_or(Vec::new(), |o| {
             o.equipped
                 .iter()
                 .map(|(&s, &i)| (i, s, active))
@@ -413,7 +419,7 @@ impl Functions<'_> {
                 .collect()
         });
         for (item, slot, set) in worn {
-            self.world.party_state.stored_items.insert(
+            self.game.world.party_state.stored_items.insert(
                 item,
                 StoredItem {
                     owner: follower,
@@ -436,7 +442,7 @@ impl Functions<'_> {
         if !self.is_placeable(chest) {
             return Ok(());
         }
-        let party = self.world.party();
+        let party = self.game.world.party();
         for item in self.stored_in(chest, party) {
             self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, party));
         }
@@ -449,7 +455,13 @@ impl Functions<'_> {
         // with the follower back to their slot and set, the slot's refusal not asked (g_inventoryFlags |= 0x100 at 0x00639467).
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
-        if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature) {
+        if !self.is_placeable(chest)
+            || self
+                .game
+                .world
+                .get(follower)
+                .is_none_or(|o| o.kind != ObjectType::Creature)
+        {
             return Ok(());
         }
         for item in self.stored_in(chest, follower) {
@@ -458,7 +470,7 @@ impl Functions<'_> {
             // stored, the emptied check), which `take_item` is. The moves run with the inventory flags' 0x100 held
             // (NO_WRAPPER_CHECK: ItemLocation::CanAddChecked 0x007611A0 answers true while it is set, 0x0063942C), as
             // 346 and 347 run theirs, so an item the follower could no longer equip goes back all the same.
-            if let Some(at) = self.world.party_state.stored_items.get(&item).copied() {
+            if let Some(at) = self.game.world.party_state.stored_items.get(&item).copied() {
                 let (slot, set) = (at.slot as i32, at.weapon_set as i32);
                 self.with_flags(NO_WRAPPER_CHECK, |f| {
                     f.take_item(item); // MoveItemTo's RemoveItem call, 0x00762AC5

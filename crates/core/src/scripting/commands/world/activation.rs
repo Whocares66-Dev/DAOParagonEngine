@@ -16,7 +16,7 @@ impl Functions<'_> {
         let vfx = if args > 3 { m.pop_int()? } else { 0 };
         // `GetObjectById` (0x005D5BE0, called at 0x00661958): an area, the module or the party answers null as no
         // object does, and nothing is done (0x00661961): `World::object`.
-        let Some(object) = self.world.object(o) else {
+        let Some(object) = self.game.world.object(o) else {
             return Ok(());
         };
         let (kind, appearance, gender, is_active, pending) = (
@@ -33,7 +33,8 @@ impl Functions<'_> {
         // `CCCreature::AnimationLength` (0x00694E50, called at 0x00661A0F and 0x00661B9E): the clip's whole
         // milliseconds, of the host's length in seconds (`crate::animation::animation_length`).
         let length_ms = self
-            .data
+            .game
+            .tables
             .and_then(|d| d.animation_length(appearance, gender, animation))
             .map(|s| crate::animation::animation_length(true, animation, Some(s), false));
         if active {
@@ -43,7 +44,7 @@ impl Functions<'_> {
             }
             // The pending animated deactivation (+0x421) is ended by clearing every command first (0x006619A2).
             if pending {
-                self.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
+                self.game.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
             }
             self.set_active(o, true); // slot 0x140(1), with the tables: a creature's activation snaps it
             // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of the
@@ -56,7 +57,7 @@ impl Functions<'_> {
             // with no length from the host no Wait is queued, where the exe's `AnimationLength` answers 0 for an
             // object with no animation object (0x00694E58) and queues a Wait of 0 ms, which holds nothing.
             if animated && kind == ObjectType::Creature {
-                self.world.appear_clips.push((o, animation));
+                self.game.world.appear_clips.push((o, animation));
                 if let Some(ms) = length_ms {
                     let wait_ms =
                         ms - crate::game::performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
@@ -86,7 +87,7 @@ impl Functions<'_> {
                     ..crate::game::commands::CommandData::default()
                 };
                 crate::game::commands::queue::queue_new_command(self, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
-                if let Some(x) = self.world.get_mut(o) {
+                if let Some(x) = self.game.world.get_mut(o) {
                     x.deactivating = true;
                 }
                 self.set_object_interactive(o, false); // SetObjectInteractive(0), 0x0069BA70

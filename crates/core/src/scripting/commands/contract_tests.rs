@@ -5,7 +5,6 @@
 //! 0 and leaves the stack as it was) and answers -639 on a failed pop, which stops the script (`JL` at 0x00A30998).
 //! Each row's cells and push are its handler's own calls in order, from the stored disassembly at the address given.
 
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADD_GENERAL_SCOREBOARD_ENTRY, ADD_ITEM_VISUAL_EFFECT, BEGIN_TRAINING_STEP, CLEAR_ALL_COMMANDS,
     CLEAR_AMBIENT_DIALOGS, DESTROY_OBJECT, DO_AREA_TRANSITION, ENABLE_WEAPON_TRAIL, ENABLEV_EVENT, EVENT,
@@ -434,7 +433,12 @@ fn run(c: &Contract, cells: Vec<Value>, count: u8) -> (Result<(), String>, Vec<V
     for v in cells {
         machine.push(v);
     }
-    let result = Host::call(&mut Functions::new(&mut world), &mut machine, c.command, count);
+    let result = Host::call(
+        &mut crate::scripting::delivery::functions(&mut world),
+        &mut machine,
+        c.command,
+        count,
+    );
     (result, machine.stack().to_vec())
 }
 
@@ -594,7 +598,7 @@ fn a_number_with_no_handler_fails_the_script_and_pops_nothing() {
         .chain(&[table_bound, u16::MAX])
     {
         let mut world = World::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut m = Machine::default();
         for c in &cells {
             m.push(c.clone());
@@ -612,7 +616,6 @@ fn a_number_with_no_handler_fails_the_script_and_pops_nothing() {
 /// at the address given). Rows whose cells include a location, an effect, a resource or an array are `WORLD_READERS`, below.
 mod count_readers {
     use super::{BELOW, Cell, Cell::Int, Cell::Object, Cell::Str};
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names as n;
     use crate::scripting::commands::{OBJECT_PROPERTY_GETTERS, OBJECT_PROPERTY_SETTERS};
     use crate::scripting::machine::{Host, Machine};
@@ -707,7 +710,12 @@ mod count_readers {
         for (i, cell) in popped.iter().enumerate().rev() {
             machine.push(value(*cell, resource_at(i)));
         }
-        let result = Host::call(&mut Functions::new(&mut world), &mut machine, r.command, count);
+        let result = Host::call(
+            &mut crate::scripting::delivery::functions(&mut world),
+            &mut machine,
+            r.command,
+            count,
+        );
         let stack = machine.stack();
         let whole = result.is_ok() && stack.len() <= 2 && stack.first() == Some(&Value::Int(BELOW));
         (!whole).then(|| format!("command {} at count {count}: {result:?}, left {stack:?}", r.command))
@@ -864,7 +872,12 @@ mod count_readers {
             let value = made(*cell, &mut world);
             machine.push(value);
         }
-        let result = Host::call(&mut Functions::new(&mut world), &mut machine, r.command, count);
+        let result = Host::call(
+            &mut crate::scripting::delivery::functions(&mut world),
+            &mut machine,
+            r.command,
+            count,
+        );
         let stack = machine.stack();
         let whole = result.is_ok() && stack.len() <= 2 && stack.first() == Some(&Value::Int(BELOW));
         (!whole).then(|| format!("command {} at count {count}: {result:?}, left {stack:?}", r.command))

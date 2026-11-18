@@ -297,8 +297,8 @@ mod tests {
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("t", ops));
-        let mut f = crate::scripting::commands::Functions::new(w);
-        f.data = Some(&AddRows);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&AddRows);
         Machine::default().run(&script, &mut f).unwrap();
     }
 

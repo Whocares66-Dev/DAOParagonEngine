@@ -164,26 +164,28 @@ pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
 /// past the item's property list (0x006ACFDB; `GetItemRequirements` 0x00715440 walks the item's own list, and Paragon
 /// passes the property's id from that list, not an index).
 pub fn item_restriction_answer(f: &mut Functions<'_>, creature: u32, item: u32, property: i32) -> i32 {
-    if let Some(o) = f.world.get_mut(creature) {
+    if let Some(o) = f.game.world.get_mut(creature) {
         o.state.insert(CAN_USE_ITEM, 0);
     }
     let script = f
-        .data
+        .game
+        .tables
         .and_then(|d| d.m2da_string(ITEM_PROPERTIES, "ConditionScript", property, ""))
         .unwrap_or_default();
     let mut e = EventData::new(EVENT_RESTRICTION);
     e.creator = creature;
     e.objects = vec![item, creature];
     e.ints = vec![property];
-    if f.scripts.is_some() {
+    if f.game.scripts.is_some() {
         if let Err(error) = f.deliver(creature, e, &script) {
-            f.log.push(format!("an item's restriction: {error}"));
+            f.game.print(format!("an item's restriction: {error}"));
         }
     } else if !script.is_empty() {
         // No script machine in this call's hands: the world's own runs the row's script, inside this call.
-        f.world.deliver_now(creature, e, Some(script));
+        f.game.world.deliver_now(creature, e, Some(script));
     }
-    f.world
+    f.game
+        .world
         .get(creature)
         .and_then(|o| o.state.get(CAN_USE_ITEM).copied())
         .unwrap_or(0)
@@ -223,7 +225,12 @@ impl Functions<'_> {
     /// the list mid-loop: the count is fixed at 0x006AE9C3, and the list is copied here before the loop); the null
     /// check of the event's allocation (0x006AEA8F, C++ storage).
     pub(crate) fn can_use_item(&mut self, creature: u32, item: u32) -> bool {
-        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        if self
+            .game
+            .world
+            .get(creature)
+            .is_none_or(|o| o.kind != ObjectType::Creature)
+        {
             return false;
         }
         let Some(i) = self.item(item) else {
@@ -232,16 +239,17 @@ impl Functions<'_> {
         let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
         let properties = i.props.properties.clone();
         // Only the one value is no ability here (`CMP EAX, 0x30D40` at 0x006AE916): any other, a negative one too, is held by the lock.
-        if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(self.world, creature)) {
+        if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(self.game.world, creature)) {
             return false;
         }
-        let Some(d) = self.data else {
+        let Some(d) = self.game.tables else {
             return true;
         };
         if !ignores_requirements(Some(d), &properties) {
-            let in_pool = crate::game::party::membership::in_pool(self.world, creature);
+            let in_pool = crate::game::party::membership::in_pool(self.game.world, creature);
             for index in 0..requirement_count(d, base) {
                 let has_magic = self
+                    .game
                     .world
                     .get(creature)
                     .is_some_and(|o| o.abilities.holds(COMBAT_MAGIC));
@@ -264,7 +272,7 @@ impl Functions<'_> {
             }
         }
         // The tail: a slot the creature can equip it in, then a stack not used in full by others (0x006AEB7C).
-        let tag = self.world.get(creature).map_or("", |o| o.tag.as_str());
+        let tag = self.game.world.get(creature).map_or("", |o| o.tag.as_str());
         let item_slots = self.base_column(item, "EquippableSlots").unwrap_or(0);
         slot_fits(item_slots, available_slots(d, tag))
             && self
@@ -283,7 +291,7 @@ impl Functions<'_> {
         let mut rest = args;
         let creature = read_unsigned(&mut rest)?;
         let item = read_unsigned(&mut rest)?;
-        let is = |id: u32, kind: ObjectType| self.world.get(id).is_some_and(|o| o.kind == kind);
+        let is = |id: u32, kind: ObjectType| self.game.world.get(id).is_some_and(|o| o.kind == kind);
         (is(creature, ObjectType::Creature) && is(item, ObjectType::Item)).then(|| self.can_use_item(creature, item))
     }
 }

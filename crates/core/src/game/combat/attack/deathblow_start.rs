@@ -15,12 +15,13 @@ const POSITIONAL_LAST: i32 = 23;
 /// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree` contains
 /// "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
 pub fn combat_humanoid(f: &Functions<'_>, creature: u32) -> bool {
-    combat_humanoid_look(f, f.world.get(creature).map_or(0, |o| o.appearance))
+    combat_humanoid_look(f, f.game.world.get(creature).map_or(0, |o| o.appearance))
 }
 
 /// [`combat_humanoid`] of an apr_base row.
 pub fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
-    f.data
+    f.game
+        .tables
         .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, ""))
         .is_some_and(|tree| tree.contains("combat_humanoid"))
 }
@@ -77,7 +78,8 @@ pub fn deathblow_choice(
     rand: &mut dyn FnMut() -> u32,
 ) -> DeathblowChoice {
     let victim = (target != attacker).then_some(target).filter(|&t| {
-        f.world
+        f.game
+            .world
             .get(t)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     });
@@ -90,7 +92,7 @@ pub fn deathblow_choice(
     if kind != 0 {
         return choice(kind, script_placement(kind), victim, "the script's row".into());
     }
-    let Some(data) = f.data else {
+    let Some(data) = f.game.tables else {
         return choice(0, 0, victim, "no data".into());
     };
     let piercing = match f.main_hand_piercing(attacker).or(standin.map(|s| s.0)) {
@@ -104,7 +106,7 @@ pub fn deathblow_choice(
         (0, Some((_, wield))) => wield,
         (style, _) => style,
     };
-    let Some((t, o)) = victim.and_then(|t| Some((t, f.world.get(t)?))) else {
+    let Some((t, o)) = victim.and_then(|t| Some((t, f.game.world.get(t)?))) else {
         let (row, key) = sync_death_match(data, 0, piercing, 0, 0, style, rand);
         return choice(row, 0, None, format!("no target: {key}"));
     };

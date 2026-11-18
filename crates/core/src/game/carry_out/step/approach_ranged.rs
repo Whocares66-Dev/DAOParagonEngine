@@ -160,7 +160,7 @@ fn answer<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
         Walked::Failed(status) => Answer::Failed(status),
         Walked::NoPath => {
             walk.let_go(host);
-            Answer::Failed(cx.f.world.no_path_status(cx.object))
+            Answer::Failed(cx.f.game.world.no_path_status(cx.object))
         }
     }
 }
@@ -190,10 +190,10 @@ fn target_gone(world: &World, object: u32, step: &ApproachRanged) -> bool {
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachRanged) -> Answer {
     let (object, now) = (cx.object, cx.now);
     step.walk.begun = true;
-    if target_gone(cx.f.world, object, step) {
+    if target_gone(cx.f.game.world, object, step) {
         return Answer::Failed(TARGET_DESTROYED);
     }
-    let Some(there) = cx.f.world.get(step.target).map(|t| t.position.xy()) else {
+    let Some(there) = cx.f.game.world.get(step.target).map(|t| t.position.xy()) else {
         return Answer::Failed(TARGET_DESTROYED);
     };
     let here = host.here();
@@ -212,8 +212,8 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return arrived(cx, host, &mut step.walk);
     };
     let away = step.away;
-    let mover = mover_of(cx.ctx.data, cx.f.world, object);
-    let (grid, random) = cx.f.world.walk_grid_and_random(object);
+    let mover = mover_of(cx.ctx.data, cx.f.game.world, object);
+    let (grid, random) = cx.f.game.world.walk_grid_and_random(object);
     let goal = grid.and_then(|g| {
         // The mover as the pathfinder sees it, its class too: a ghost (the wisps) minds no creature's stamp (kind 6).
         // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and puts it
@@ -239,17 +239,18 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         })
     });
     let Some(goal) = goal else {
-        return Answer::Failed(cx.f.world.no_path_status(object));
+        return Answer::Failed(cx.f.game.world.no_path_status(object));
     };
     // The path is the whole walk here, its start the creature's place and its goal the away goal (`SetStart` 0x00A62990,
     // `SetGoal` 0x00A629C0 in `RequestPath` 0x0073EA80).
     let path = vec![here, goal];
     let flag =
-        cx.f.world
+        cx.f.game
+            .world
             .get(object)
             .and_then(|o| o.current.as_ref())
             .is_some_and(run_flag);
-    let fighting = approach::fighting(cx.f.world, object);
+    let fighting = approach::fighting(cx.f.game.world, object);
     let w = host.parts().1;
     w.running = runs(flag, fighting, here, goal, &path);
     w.path = path;
@@ -276,18 +277,18 @@ fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut 
     if !(step.walk.moving || step.walk.searching.is_some()) {
         return None;
     }
-    if target_gone(cx.f.world, object, step) {
+    if target_gone(cx.f.game.world, object, step) {
         fail_walk(cx, host, "loses its target");
         return Some(Answer::Failed(TARGET_DESTROYED));
     }
     // A walk waiting for a creature in its way searches nothing (the move update answers at its head in state 4,
     // 0x007A9190); its re-goal is taken when the wait is out.
-    let stop_left = host.stop_left(cx.f.world, object);
+    let stop_left = host.stop_left(cx.f.game.world, object);
     let here = host.here();
     if matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
         return None;
     }
-    let there = cx.f.world.get(step.target).map(|t| t.position)?;
+    let there = cx.f.game.world.get(step.target).map(|t| t.position)?;
     if !approach::goal_moved(Some(seen), here.xy(), there.xy(), stop_left) {
         return None;
     }

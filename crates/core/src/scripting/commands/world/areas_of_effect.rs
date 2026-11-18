@@ -10,7 +10,12 @@ impl Functions<'_> {
         // GetAOEFlags (0x00668A20, the AOE cast's block at 0x00668CA7, aoe.md): the area of effect's +0x4DC;
         // 0 for anything else.
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        let flags = self.world.get(o).and_then(|o| o.aoe.as_ref()).map_or(0, |a| a.flags);
+        let flags = self
+            .game
+            .world
+            .get(o)
+            .and_then(|o| o.aoe.as_ref())
+            .map_or(0, |a| a.flags);
         m.push(Value::Int(flags));
         Ok(())
     }
@@ -18,7 +23,7 @@ impl Functions<'_> {
     pub(crate) fn set_aoe_flags(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetAOEFlags (0x0066BE50, at 0x0066C0EE): the int whole into +0x4DC; nothing for anything else.
         let (o, flags) = Self::pop_object_property_value(m, args)?;
-        if let Some(a) = self.world.get_mut(o).and_then(|o| o.aoe.as_mut()) {
+        if let Some(a) = self.game.world.get_mut(o).and_then(|o| o.aoe.as_mut()) {
             a.flags = flags;
         }
         Ok(())
@@ -27,7 +32,7 @@ impl Functions<'_> {
     pub(crate) fn get_creatures_in_aoe(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetCreaturesInAOE (0x00672CC0 → 0x007E5E60): the area's creatures listed in the area of effect.
         let aoe = m.pop_object()?;
-        let creatures = crate::game::combat::aoe::creatures_in(self.world, aoe);
+        let creatures = crate::game::combat::aoe::creatures_in(self.game.world, aoe);
         m.push(Value::array(
             OBJECTS,
             creatures.into_iter().map(Value::Object).collect(),
@@ -42,7 +47,7 @@ impl Functions<'_> {
         let creature = m.pop_object()?;
         let aoe = m.pop_object()?;
         m.push(Value::Int(
-            crate::game::combat::aoe::listed(self.world, creature, aoe).into(),
+            crate::game::combat::aoe::listed(self.game.world, creature, aoe).into(),
         ));
         Ok(())
     }

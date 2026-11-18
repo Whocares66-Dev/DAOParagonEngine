@@ -54,7 +54,7 @@ pub(crate) fn run_script(
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    machine.run(&script, &mut Functions::new(w))
+    machine.run(&script, &mut crate::scripting::delivery::functions(w))
 }
 
 /// A creature at `at` in an area of its own, the hero's, so the world's pass updates it.
@@ -426,8 +426,8 @@ pub(crate) fn stand(radius: f32, space: f32, offset: f32) -> f32 {
 
 /// Functions over `world` with the fixtures' install.
 pub(crate) fn with_book(world: &mut World) -> Functions<'_> {
-    let mut f = Functions::new(world);
-    f.data = Some(&Book);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&Book);
     f
 }
 
@@ -654,21 +654,21 @@ pub(crate) fn run(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<String> {
     let mut machine = Machine::default();
     machine.caller = caller;
     let mut scripts = Table;
-    let mut functions = Functions::new(world);
-    functions.scripts = Some(&mut scripts);
-    functions.data = Some(&PERSISTENT);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.scripts = Some(&mut scripts);
+    functions.game.tables = Some(&PERSISTENT);
     machine.run(&script, &mut functions).unwrap();
-    functions.log
+    functions.game.take_printed()
 }
 
 /// A [`Functions`] over `world` with the plate's script and [`PERSISTENT`], given to `body`: what the scripts printed.
 pub(crate) fn with_scripts(world: &mut World, body: impl FnOnce(&mut Functions<'_>)) -> Vec<String> {
     let mut scripts = Table;
-    let mut f = Functions::new(world);
-    f.scripts = Some(&mut scripts);
-    f.data = Some(&PERSISTENT);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.scripts = Some(&mut scripts);
+    f.game.tables = Some(&PERSISTENT);
     body(&mut f);
-    std::mem::take(&mut f.log)
+    f.game.take_printed()
 }
 
 /// One update of the world: the area effects' updates, the creatures' crossings, then the events due: what ran.
@@ -765,8 +765,8 @@ pub(crate) fn apply_with(
     e: &mut EffectData,
     notify: Notify,
 ) -> AreaOfEffectApplied {
-    let mut f = Functions::new(w);
-    f.data = Some(tables);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(tables);
     f.apply_area_of_effect(holder, e, notify)
 }
 

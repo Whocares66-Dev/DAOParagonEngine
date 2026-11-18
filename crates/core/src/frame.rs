@@ -319,7 +319,7 @@ impl UpdateRun {
                 }
                 (Stage::Effects | Stage::StatueEnd | Stage::Heartbeat, None) | (Stage::Over, _) => {
                     if let Some(owed) = self.owed.take() {
-                        end_owed(f.world, &owed);
+                        end_owed(f.game.world, &owed);
                     }
                     self.stage = Stage::Over;
                     return None;
@@ -340,18 +340,19 @@ pub fn take_owed(world: &mut World) -> Vec<Owed> {
 fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut Dispatched) -> Option<Turn> {
     let id = owed.id;
     if !f
+        .game
         .world
         .get(id)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature && o.active)
     {
         return None;
     }
-    f.world.slice.begin_out_of_turn(id, owed.ms);
-    let turn = blocks(f.world, id);
+    f.game.world.slice.begin_out_of_turn(id, owed.ms);
+    let turn = blocks(f.game.world, id);
     if turn.ambient
-        && let Some(scripts) = f.scripts.as_deref_mut()
+        && let Some(scripts) = f.game.scripts.as_deref_mut()
     {
-        crate::game::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
+        crate::game::creature_update::ambient(f.game.world, scripts, f.game.tables, id, frame.frame_ms, done);
     }
     Some(turn)
 }
@@ -372,11 +373,11 @@ fn end_owed(world: &mut World, owed: &Owed) {
 /// ([`crate::game::creature_update::ambient`], its AMBIENT_CONTINUE run at once, logged in `done`). The host's twitch follows where
 /// the flag is set (0x006BE6D2), before the effects.
 fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) -> Option<Turn> {
-    let turn = turn_of(f.world, id)?;
+    let turn = turn_of(f.game.world, id)?;
     if turn.ambient
-        && let Some(scripts) = f.scripts.as_deref_mut()
+        && let Some(scripts) = f.game.scripts.as_deref_mut()
     {
-        crate::game::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
+        crate::game::creature_update::ambient(f.game.world, scripts, f.game.tables, id, frame.frame_ms, done);
     }
     Some(turn)
 }
@@ -399,8 +400,8 @@ fn statue_block_with(
     let id = turn.id;
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
     crate::game::effects::age::age_effects(f, id);
-    if let Some(data) = f.data {
-        crate::game::effects::animation::pending_effect(f.world, id, data, host.playing(id));
+    if let Some(data) = f.game.tables {
+        crate::game::effects::animation::pending_effect(f.game.world, id, data, host.playing(id));
     }
     // V8d: a hidden corpse (0x006BE771).
     crate::game::combat::decay::decay_corpse_hidden(f, id, crate::ai::ai_slice::secs_of_ms(ms));
@@ -416,17 +417,17 @@ fn statue_block_with(
             rooms: &rooms,
             sight: &sight,
         };
-        crate::game::combat::perception::perceive_one(f.world, perception, id, f.data, senses);
+        crate::game::combat::perception::perceive_one(f.game.world, perception, id, f.game.tables, senses);
     }
     if !turn.statue_block {
         return;
     }
     // V8f: the statue block (0x006BE7A9): the party byte (0x006BE7E8), the threat table (0x006BE7EE), the roam check
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
-    crate::game::creature_update::statue_party_byte(f.world, id);
+    crate::game::creature_update::statue_party_byte(f.game.world, id);
     crate::game::combat::threat::threat_update(f, id, ms);
-    crate::game::creature_update::check_roam_distance(f.world, id, ms);
-    crate::game::combat::combat_data::clear_creatures_target_if_gone(f.world, id);
+    crate::game::creature_update::check_roam_distance(f.game.world, id, ms);
+    crate::game::combat::combat_data::clear_creatures_target_if_gone(f.game.world, id);
     crate::world::properties::regeneration::regenerate_one(f, id, crate::ai::ai_slice::secs_of_ms(ms));
     crate::game::combat::melee_ring::refresh_melee_ring(f, id, crate::game::combat::melee_ring::Walls::WalkGrid);
 }
@@ -437,9 +438,9 @@ fn statue_block_with(
 /// COMMAND_COMPLETE run at once ([`crate::scripting::events::end_finished_command`]), so the objects after it see what its handler did. The
 /// host's command step follows.
 fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
-    crate::game::creature_update::heartbeat(f.world, id, frame.frame_ms);
-    crate::scripting::events::end_finished_command(f.world, id);
-    done.absorb(f.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
+    crate::game::creature_update::heartbeat(f.game.world, id, frame.frame_ms);
+    crate::scripting::events::end_finished_command(f.game.world, id);
+    done.absorb(f.game.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
 }
 
 /// The update of an object of level 0 that is no creature, at its turn: a placeable's (`CCPlaceable::Update` 0x0074DA40: its
@@ -454,14 +455,14 @@ fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut 
 /// ([`crate::game::carry_out::step_object_commands`]).
 pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
     use crate::world::state::object::ObjectType;
-    match f.world.get(id).map(|o| o.kind) {
+    match f.game.world.get(id).map(|o| o.kind) {
         Some(ObjectType::Placeable) => {
             // Its turn toward the angle `SetFacingAngle` was given (`UpdateTurn` 0x0074CE50, called by `CCPlaceable::AIUpdate`
             // 0x0074D8C0 at 0x0074DA28 with the frame's seconds; the exe's is the client pass's, here the object's own turn; the
             // rest of that update is `placeable_ai_update`, the app's client pass).
             crate::world::objects::placeables::placeable_update_turn(
-                f.world,
-                f.data,
+                f.game.world,
+                f.game.tables,
                 id,
                 (f64::from(frame.frame_ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32,
             );
@@ -481,10 +482,10 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
         // A trigger's update has no effects holder call (`CCTrigger::Update` 0x00798DB0: `ObjectTimer`, `StepCommands`).
         _ => {}
     }
-    crate::scripting::events::end_finished_command(f.world, id);
-    done.absorb(f.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
-    let update_ms = f.world.update_ms(id, frame.frame_ms);
-    crate::game::carry_out::step_object_commands(f.world, id, update_ms);
+    crate::scripting::events::end_finished_command(f.game.world, id);
+    done.absorb(f.game.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
+    let update_ms = f.game.world.update_ms(id, frame.frame_ms);
+    crate::game::carry_out::step_object_commands(f.game.world, id, update_ms);
 }
 
 /// What `CSAreaList::UpdateStep` (0x006FA700) does of the area step, called by `CCModule::UpdateAreaList` at the end of
@@ -501,15 +502,15 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
 /// 0x006C915E), since Paragon's load is those events and not the exe's machine. Left out: the negative cursor's exit
 /// (0x006FA748), which no code makes (the cursor is only zeroed or incremented: 0x006FBEA7, 0x006FA76F, 0x006FA77D).
 pub fn update_step(f: &mut Functions<'_>) -> bool {
-    let cursor = f.world.area_cursor;
-    let Some(tag) = f.world.current_list_entries().get(cursor).map(|t| (*t).to_owned()) else {
-        f.world.area_cursor = 0; // 0x006FA77D
+    let cursor = f.game.world.area_cursor;
+    let Some(tag) = f.game.world.current_list_entries().get(cursor).map(|t| (*t).to_owned()) else {
+        f.game.world.area_cursor = 0; // 0x006FA77D
         return false;
     };
-    if let Some(area) = crate::world::transition::area_named(f.world, &tag) {
+    if let Some(area) = crate::world::transition::area_named(f.game.world, &tag) {
         crate::game::effects::age::age_area_effects(f, area); // CALL 0x006FA76A
     }
-    f.world.area_cursor = cursor + 1;
+    f.game.world.area_cursor = cursor + 1;
     true
 }
 
@@ -523,16 +524,17 @@ pub fn update_creatures(
     step: &mut dyn FnMut(&mut Functions<'_>, u32),
 ) -> Dispatched {
     let mut done = Dispatched::default();
-    let perceives = f.world.game_mode_controller.mode() != crate::gui::GameMode::Dialog;
-    let Some(frame) = begin(f.world, frame_ms, loading, perceives, host) else {
+    let perceives = f.game.world.game_mode_controller.mode() != crate::gui::GameMode::Dialog;
+    let Some(frame) = begin(f.game.world, frame_ms, loading, perceives, host) else {
         return done;
     };
     // The updates called out of the pass's order since the last pass, each whole, before the levels' walk.
-    for owed in take_owed(f.world) {
+    for owed in take_owed(f.game.world) {
         run_whole(f, &frame, host, &mut UpdateRun::owed(owed), step, &mut done);
     }
-    while let Some(id) = crate::ai::ai_slice::next_creature(f.world) {
-        if f.world
+    while let Some(id) = crate::ai::ai_slice::next_creature(f.game.world) {
+        if f.game
+            .world
             .get(id)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
@@ -595,9 +597,13 @@ mod tests {
         assert!(w.world_held(), "fixture: held");
         w.area_cursor = CURSOR_OFF_START;
         let mut stepped = Vec::new();
-        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |_, id| {
-            stepped.push(id)
-        });
+        update_creatures(
+            &mut crate::scripting::delivery::functions(&mut w),
+            16.0,
+            false,
+            &OpenHost,
+            &mut |_, id| stepped.push(id),
+        );
         assert!(stepped.is_empty(), "{stepped:?}");
         assert!(w.update_skipped(c));
         assert_eq!(w.area_cursor, CURSOR_OFF_START, "the area list did not step");
@@ -611,9 +617,13 @@ mod tests {
         let c = creature(&mut w, "c", 0);
         w.area_cursor = CURSOR_OFF_START;
         let mut during = Vec::new();
-        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |f, id| {
-            during.push((id, f.world.area_cursor))
-        });
+        update_creatures(
+            &mut crate::scripting::delivery::functions(&mut w),
+            16.0,
+            false,
+            &OpenHost,
+            &mut |f, id| during.push((id, f.game.world.area_cursor)),
+        );
         assert!(during.contains(&(c, CURSOR_OFF_START)), "{during:?}");
         assert!(during.iter().all(|(_, cursor)| *cursor == CURSOR_OFF_START));
         assert_eq!(w.area_cursor, 0, "stepped once, past the end of no list");
@@ -631,14 +641,14 @@ mod tests {
         let c = creature(&mut w, "c", 1);
         w.get_mut(b).unwrap().creature.combat.set_attack_target(Some(c));
         let mut stepped = Vec::new();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
-            if f.world.creature_dead(id) || id == f.world.hero() {
+            if f.game.world.creature_dead(id) || id == f.game.world.hero() {
                 return;
             }
             stepped.push(id);
             if id == a {
-                f.world.set_dead_for_test(c, true);
+                f.game.world.set_dead_for_test(c, true);
             }
         });
         assert_eq!(stepped, [a, b], "the dead creature's step does not run");
@@ -664,9 +674,9 @@ mod tests {
         }
         let frame = |w: &mut World| {
             let mut stepped = Vec::new();
-            let mut f = Functions::new(w);
+            let mut f = crate::scripting::delivery::functions(w);
             update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
-                if id == f.world.hero() {
+                if id == f.game.world.hero() {
                     return;
                 }
                 stepped.push(id);
@@ -709,7 +719,7 @@ mod tests {
         w.start_next(p, None);
         w.complete(p, crate::game::commands::SUCCESSFUL);
         w.step += 1;
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(w.slice.list(0), &[p], "the placeable is level 0's");
         assert!(
@@ -728,7 +738,7 @@ mod tests {
 
     /// One frame of `ms` milliseconds with no scripts.
     fn frame(w: &mut World, ms: f32) {
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
     }
 
@@ -752,11 +762,18 @@ mod tests {
         }
         w.frozen.clear();
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, before, "held: no update");
-        crate::conversation::scene_objects::send_ambient_continue(&mut Functions::new(&mut w), c);
+        crate::conversation::scene_objects::send_ambient_continue(
+            &mut crate::scripting::delivery::functions(&mut w),
+            c,
+        );
         let mut stepped = Vec::new();
-        update_creatures(&mut Functions::new(&mut w), 16.0, false, &OpenHost, &mut |f, id| {
-            stepped.push((id, f.world.update_ms(id, 0.0)))
-        });
+        update_creatures(
+            &mut crate::scripting::delivery::functions(&mut w),
+            16.0,
+            false,
+            &OpenHost,
+            &mut |f, id| stepped.push((id, f.game.world.update_ms(id, 0.0))),
+        );
         assert_eq!(stepped.first(), Some(&(c, 80.0)), "first, with the five frames held");
         let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();
         assert_eq!(own, [80.0, 16.0], "then its turn of the pass, counted from the call");
@@ -858,14 +875,14 @@ mod tests {
         assert!(w.start_next(p, None).is_some());
         w.complete(p, crate::game::commands::SUCCESSFUL);
         w.step += 1;
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut scripts);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(
-            f.log.first(),
+            f.game.printed().first(),
             Some(&crate::game::commands::WAIT.to_string()),
             "the REMOVE_EFFECT ran with the command still current: {:?}",
-            f.log
+            f.game.printed()
         );
         assert!(w.get(p).unwrap().effects.is_empty(), "the effect ended");
         assert!(w.get(p).unwrap().current.is_none(), "then the command did");
@@ -1055,14 +1072,14 @@ mod tests {
             duration_type: crate::game::effects::DURATION_TEMPORARY,
             ..Default::default()
         });
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut scripts);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(
-            f.log.first(),
+            f.game.printed().first(),
             Some(&crate::game::commands::WAIT.to_string()),
             "the REMOVE_EFFECT ran with the command still current: {:?}",
-            f.log
+            f.game.printed()
         );
         assert!(w.get(i).unwrap().effects.is_empty(), "the effect ended");
         assert!(w.get(i).unwrap().current.is_none(), "then the command did");
@@ -1093,7 +1110,7 @@ mod tests {
     fn update_0x00798db0_a_trigger_ends_its_finished_command_at_its_turn() {
         let mut w = World::default();
         let t = finished_trigger(&mut w, true);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert!(w.slice.list(0).contains(&t), "the trigger is level 0's");
         assert!(w.get(t).unwrap().current.is_none(), "its finished command ended");
@@ -1105,7 +1122,7 @@ mod tests {
     fn update_0x00798db0_an_inactive_trigger_keeps_its_finished_command() {
         let mut w = World::default();
         let t = finished_trigger(&mut w, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert!(w.finished(t), "still current, still finished");
     }
@@ -1129,7 +1146,7 @@ mod tests {
         let trigger = with_instant(&mut w, ObjectType::Trigger);
         let placeable = with_instant(&mut w, ObjectType::Placeable);
         for _ in 0..2 {
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         }
         assert!(w.get(placeable).unwrap().effects.is_empty(), "the placeable's aged");
@@ -1147,14 +1164,14 @@ mod tests {
         let c = creature(&mut w, "c", 2);
         let b = creature(&mut w, "b", 1);
         let mut stepped = Vec::new();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
-            if id == f.world.hero() {
+            if id == f.game.world.hero() {
                 return;
             }
             stepped.push(id);
             if id == a {
-                crate::ai::ai_level::store_ai_level(f.world, b, 2);
+                crate::ai::ai_level::store_ai_level(f.game.world, b, 2);
             }
         });
         assert_eq!(stepped, [a, b, c]);
@@ -1202,7 +1219,7 @@ mod tests {
         let spent = aoe(&mut w, 0);
         // Two frames: the first update of each only sets its ObjectTimer.
         for _ in 0..2 {
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         }
         assert!(w.get(lasting).unwrap().effects.is_empty(), "aged at its turn");
@@ -1248,7 +1265,7 @@ mod tests {
         let lasting = aoe(&mut w, 60_000);
         let spent = aoe(&mut w, 0);
         w.step += 1;
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert!(w.get(lasting).unwrap().current.is_none(), "its finished command ended");
         assert!(w.finished(spent), "destroying itself, its step not run");
@@ -1267,7 +1284,7 @@ mod tests {
                 creature(&mut w, &format!("c{i}"), level);
             }
             let mut order = Vec::new();
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, id| order.push(id));
             order
         };
@@ -1327,7 +1344,7 @@ mod tests {
         w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
         let frame = |w: &mut World, ms: f32| {
             let mut stepped = false;
-            let mut f = Functions::new(w);
+            let mut f = crate::scripting::delivery::functions(w);
             update_creatures(&mut f, ms, false, &OpenHost, &mut |_, id| stepped |= id == c);
             stepped
         };
@@ -1360,7 +1377,7 @@ mod tests {
             w.get_mut(c).unwrap().creature.heartbeat = Some(0.05);
         }
         for ms in [16.0, 100.0] {
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
         }
         let beats: Vec<_> = w
@@ -1387,7 +1404,7 @@ mod tests {
         w.get_mut(at).unwrap().creature.heartbeat = Some(crate::ai::ai_slice::secs_of_ms(250.0));
         w.get_mut(off).unwrap().creature.heartbeat = Some(0.0);
         for ms in [16.0, 250.0] {
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
         }
         assert!(
@@ -1408,10 +1425,10 @@ mod tests {
         w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
         let mut seen = Vec::new();
         for ms in [16.0, 100.0] {
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, ms, false, &OpenHost, &mut |f, id| {
                 if id == c {
-                    seen.push(f.world.get(c).unwrap().creature.timers.heartbeat_s);
+                    seen.push(f.game.world.get(c).unwrap().creature.timers.heartbeat_s);
                 }
             });
         }
@@ -1430,7 +1447,7 @@ mod tests {
         /// Fixture: one frame's milliseconds.
         const FRAME_MS: f32 = 16.0;
         let mut stepped = Vec::new();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, FRAME_MS, false, &OpenHost, &mut |_, id| stepped.push(id));
         assert!(stepped.contains(&a) && !stepped.contains(&b), "{stepped:?}");
     }

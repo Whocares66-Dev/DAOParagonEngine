@@ -270,8 +270,8 @@ fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() 
     crate::ai::ai_level::store_ai_level(&mut w, b, 3);
     w.get_mut(a).unwrap().script = "a_handler".into();
     fn frame<'a>(w: &'a mut World, scripts: Option<&'a mut (dyn crate::scripting::events::Scripts + 'a)>) {
-        let mut f = Functions::new(w);
-        f.scripts = scripts;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.scripts = scripts;
         update_creatures(&mut f, 16.0, false, &Sight::default(), &mut |_, _| {});
     }
     frame(&mut w, None);

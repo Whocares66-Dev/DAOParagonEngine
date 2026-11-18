@@ -10,6 +10,7 @@ use crate::game::effects::EFFECT;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::scripting::commands::NO_PERM_DEATH_CLEAR;
 use crate::scripting::commands::names::{
     APPLY_EFFECT_VISUAL_EFFECT, BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR,
     CREATE_OBJECT, DESTROY_OBJECT, FILTER_OBJECTS_IN_SHAPE, GET_ANGLE_BETWEEN_OBJECTS, GET_LOCAL_ITEM_PROPERTY,
@@ -22,7 +23,6 @@ use crate::scripting::commands::names::{
     SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE, SET_POSITION, SET_TAG, SET_TEAM_ID,
     SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
 };
-use crate::scripting::commands::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
@@ -59,7 +59,7 @@ fn run(world: &mut World, caller: u32, mut ops: Vec<Op>) -> Vec<Value> {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    let mut functions = Functions::new(world);
+    let mut functions = crate::scripting::delivery::functions(world);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -157,8 +157,8 @@ fn activating_with_an_animation_queues_a_static_wait() {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(world);
-        functions.data = Some(&rows);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = Some(&rows);
         machine.run(&script, &mut functions).unwrap();
     };
     set(&mut world, wisp, 1, 1533);
@@ -201,8 +201,8 @@ fn set_object_active(world: &mut World, o: u32, active: bool, animation: i32, vf
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let data = appear_clips();
-    let mut functions = Functions::new(world);
-    functions.data = Some(&data);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(&data);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -448,7 +448,7 @@ fn area_with(world: &mut World) -> u32 {
 /// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing without).
 fn controlled_in(world: &mut World, area: u32) -> u32 {
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(world), hero, false);
+    crate::game::party::selection::select(&mut crate::scripting::delivery::functions(world), hero, false);
     hero
 }
 
@@ -491,8 +491,8 @@ fn set_position(world: &mut World, data: &Terrain, o: u32, to: Vec3, safe: bool)
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));
-    let mut functions = Functions::new(world);
-    functions.data = Some(data);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(data);
     Machine::default().run(&script, &mut functions).unwrap();
 }
 
@@ -530,8 +530,8 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = caller;
-        let mut f = Functions::new(w);
-        f.data = Some(&rays);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&rays);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
@@ -642,8 +642,8 @@ fn set_position_raw(world: &mut World, data: &Terrain, under: Vec<Op>) -> (Resul
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
-    functions.data = Some(data);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(data);
     let result = machine
         .run(&script, &mut functions)
         .map(|_| ())
@@ -790,8 +790,8 @@ fn set_position_0x006555f9_a_party_member_onto_the_controlled_spot_takes_its_for
         });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
-        let mut f = Functions::new(w);
-        f.data = Some(&asked);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&asked);
         Machine::default().run(&script, &mut f).unwrap();
     };
     // No party byte: asked where it was told.
@@ -916,8 +916,8 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
             Op::Retn,
         ];
         let script = Arc::new(Script::assemble("test", ops));
-        let mut f = Functions::new(w);
-        f.data = Some(&Crate);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&Crate);
         Machine::default().run(&script, &mut f).unwrap();
     };
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
@@ -1001,8 +1001,8 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
         orientation: None,
     };
     let make = |w: &mut World, x: f32| {
-        let mut f = Functions::new(w);
-        f.data = Some(&Made);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&Made);
         f.create_object(32, "hurlock", at(x), "", true, NO_PERM_DEATH_CLEAR)
     };
     let inside = make(&mut w, 5.0);
@@ -1053,24 +1053,24 @@ fn a_pooled_template_is_taken_from_its_pool() {
     let mut w = World::default();
     let (area, first, second) = pooled(&mut w);
     let before = w.ids().len();
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
         f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
         first
     );
-    assert!(f.world.get(first).unwrap().active);
-    assert_eq!(f.world.get(first).unwrap().position, Vec3::new(3.0, 4.0, 0.0));
-    assert!(!f.world.get_pool_available(first));
+    assert!(f.game.world.get(first).unwrap().active);
+    assert_eq!(f.game.world.get(first).unwrap().position, Vec3::new(3.0, 4.0, 0.0));
+    assert!(!f.game.world.get_pool_available(first));
     // A resource name is lower case in the exe (`CResRef::SetFromWString` 0x00A2A220), so the case asked does not matter.
     assert_eq!(
         f.create_object(32, "HURLOCK", here(area), "", false, NO_PERM_DEATH_CLEAR),
         second
     );
     assert!(
-        !f.world.get(second).unwrap().active,
+        !f.game.world.get(second).unwrap().active,
         "bSpawnActive 0 leaves it inactive"
     );
-    assert_eq!(f.world.ids().len(), before, "nothing was made");
+    assert_eq!(f.game.world.ids().len(), before, "nothing was made");
 }
 
 /// `CCObject::SetEventScript` (0x00651A90) as CreateObject's handler (0x00669550) calls it with the script asked: the
@@ -1081,7 +1081,7 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
     let mut w = World::default();
     let (area, first, _) = pooled(&mut w);
     w.get_mut(first).unwrap().script = "old_script".into();
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     let taken = f.create_object(
         CREATURE_TYPE,
         "hurlock",
@@ -1091,7 +1091,7 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
         NO_PERM_DEATH_CLEAR,
     );
     assert_eq!(taken, first);
-    assert_eq!(f.world.get(first).unwrap().script, "new_script");
+    assert_eq!(f.game.world.get(first).unwrap().script, "new_script");
     let made = f.create_object(
         CREATURE_TYPE,
         "wolf",
@@ -1101,7 +1101,7 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
         NO_PERM_DEATH_CLEAR,
     );
     assert_ne!(made, OBJECT_INVALID);
-    assert_eq!(f.world.get(made).unwrap().script, "wolf_script");
+    assert_eq!(f.game.world.get(made).unwrap().script, "wolf_script");
 }
 
 /// Fixture: `OBJECT_TYPE_PLACEABLE`, script constant 512 (the type argument of CreateObject, `ObjectType::bit`).
@@ -1117,12 +1117,12 @@ fn create_object_0x0068789f_looks_the_pool_up_for_any_type() {
     let mut w = World::default();
     let (area, first, _) = pooled(&mut w);
     let before = w.ids().len();
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
         f.create_object(PLACEABLE_TYPE, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
         first
     );
-    assert_eq!(f.world.ids().len(), before);
+    assert_eq!(f.game.world.ids().len(), before);
 }
 
 /// `CCArea::CreateObject` (0x00687830, 0x0068793B): the factory is called on the controlled creature's area, so a location
@@ -1132,10 +1132,10 @@ fn create_object_0x0068793b_makes_the_object_in_the_controlled_creatures_area() 
     let mut w = World::default();
     let area = area_with(&mut w);
     let other = w.add(ObjectType::Area, "other", "other", w.module(), Vec3::ZERO);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     let id = f.create_object(CREATURE_TYPE, "hurlock", here(other), "", true, NO_PERM_DEATH_CLEAR);
     assert_ne!(id, OBJECT_INVALID);
-    assert_eq!(f.world.get(id).unwrap().area, area);
+    assert_eq!(f.game.world.get(id).unwrap().area, area);
 }
 
 /// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x00686320): the new creature's slot 0x158 is `RestoreState`
@@ -1144,10 +1144,10 @@ fn create_object_0x0068793b_makes_the_object_in_the_controlled_creatures_area() 
 fn create_object_from_template_0x00686320_restores_the_state() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     let id = f.create_object(CREATURE_TYPE, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
     assert_ne!(id, OBJECT_INVALID);
-    assert!(f.world.get(id).unwrap().state.contains_key("ai_level"));
+    assert!(f.game.world.get(id).unwrap().state.contains_key("ai_level"));
 }
 
 /// Ground at 7 m everywhere; a creature template `wolf.utc` and a placeable template `chest.utp`, nothing else.
@@ -1176,10 +1176,10 @@ impl crate::world::game::Data for Factory {
 fn create_object_from_template_0x0068627c_makes_a_creature() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
-    assert_eq!(f.world.get(id).map(|o| o.kind), Some(ObjectType::Creature));
+    assert_eq!(f.game.world.get(id).map(|o| o.kind), Some(ObjectType::Creature));
 }
 
 /// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x00686232 and 0x00686272): type 10 makes a placeable from its utp
@@ -1188,10 +1188,10 @@ fn create_object_from_template_0x0068627c_makes_a_creature() {
 fn create_object_from_template_0x00686232_makes_a_placeable_from_its_utp() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     let id = f.create_object(PLACEABLE_TYPE, "chest", here(area), "", true, NO_PERM_DEATH_CLEAR);
-    assert_eq!(f.world.get(id).map(|o| o.kind), Some(ObjectType::Placeable));
+    assert_eq!(f.game.world.get(id).map(|o| o.kind), Some(ObjectType::Placeable));
     assert_eq!(
         f.create_object(PLACEABLE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR),
         OBJECT_INVALID
@@ -1228,10 +1228,10 @@ impl crate::world::game::Data for LeverTemplate {
 fn init_from_template_0x0074bb60_makes_the_placeable_with_its_templates_fields() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&LeverTemplate);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&LeverTemplate);
     let id = f.create_object(PLACEABLE_TYPE, "lever", here(area), "", true, NO_PERM_DEATH_CLEAR);
-    let o = f.world.get(id).expect("made");
+    let o = f.game.world.get(id).expect("made");
     assert_eq!(o.kind, ObjectType::Placeable);
     assert_eq!(
         (o.tag.as_str(), o.script.as_str(), o.appearance),
@@ -1246,15 +1246,15 @@ fn create_object_from_template_0x0068622c_makes_only_creatures_and_placeables() 
     let mut w = World::default();
     let area = area_with(&mut w);
     let before = w.ids().len();
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     for kind in [ObjectType::Item, ObjectType::Waypoint, ObjectType::Trigger] {
         assert_eq!(
             f.create_object(kind.bit(), "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR),
             OBJECT_INVALID
         );
     }
-    assert_eq!(f.world.ids().len(), before);
+    assert_eq!(f.game.world.ids().len(), before);
 }
 
 /// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x00686388): a template that does not load answers null and the
@@ -1264,8 +1264,8 @@ fn create_object_from_template_0x00686388_leaves_nothing_when_the_template_does_
     let mut w = World::default();
     let area = area_with(&mut w);
     let before = w.ids().len();
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     assert_eq!(
         f.create_object(CREATURE_TYPE, "nobody", here(area), "", true, NO_PERM_DEATH_CLEAR),
         OBJECT_INVALID
@@ -1274,7 +1274,7 @@ fn create_object_from_template_0x00686388_leaves_nothing_when_the_template_does_
         f.create_object(PLACEABLE_TYPE, "nobody", here(area), "", true, NO_PERM_DEATH_CLEAR),
         OBJECT_INVALID
     );
-    assert_eq!(f.world.ids().len(), before);
+    assert_eq!(f.game.world.ids().len(), before);
 }
 
 /// A creature template `wolf.utc` with its own tag and script, and nothing else.
@@ -1306,13 +1306,13 @@ fn load_template_0x006a27b0_a_missing_utc_makes_no_creature() {
     let mut w = World::default();
     let area = area_with(&mut w);
     let before = w.ids().len();
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&WolfTemplate);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&WolfTemplate);
     assert_eq!(
         f.create_object(CREATURE_TYPE, "bear", here(area), "", true, NO_PERM_DEATH_CLEAR),
         OBJECT_INVALID
     );
-    assert_eq!(f.world.ids().len(), before);
+    assert_eq!(f.game.world.ids().len(), before);
 }
 
 /// `CCCreature::LoadTemplate` (0x006A27B0): a utc that is there is read into the creature (slot 0x5C at 0x006A2877)
@@ -1321,10 +1321,10 @@ fn load_template_0x006a27b0_a_missing_utc_makes_no_creature() {
 fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&WolfTemplate);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&WolfTemplate);
     let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
-    let o = f.world.get(id).expect("made");
+    let o = f.game.world.get(id).expect("made");
     assert_eq!(o.kind, ObjectType::Creature);
     assert_eq!((o.tag.as_str(), o.script.as_str()), ("grey_wolf", "wolf_core"));
 }
@@ -1336,8 +1336,8 @@ fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
 fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&WolfTemplate);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&WolfTemplate);
     let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
     assert_ne!(id, OBJECT_INVALID);
     let answer = crate::game::combat::tests::call(
@@ -1355,12 +1355,12 @@ fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
 fn create_object_from_template_0x0068633d_takes_the_grounds_height() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     let mut l = here(area);
     l.position = Vec3::new(3.0, 4.0, 100.0);
     let id = f.create_object(PLACEABLE_TYPE, "chest", l, "", true, NO_PERM_DEATH_CLEAR);
-    assert_eq!(f.world.get(id).unwrap().position, Vec3::new(3.0, 4.0, 7.0));
+    assert_eq!(f.game.world.get(id).unwrap().position, Vec3::new(3.0, 4.0, 7.0));
 }
 
 /// `CreateObject` (0x00669550) keeps a non-zero `bNoPermDeath` as the pooled creature's +0xBD8, and a zero leaves it unset.
@@ -1368,14 +1368,14 @@ fn create_object_from_template_0x0068633d_takes_the_grounds_height() {
 fn a_pooled_creature_keeps_a_nonzero_no_perm_death() {
     let mut w = World::default();
     let (area, first, second) = pooled(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(f.create_object(32, "hurlock", here(area), "", true, 1), first);
-    assert_eq!(f.world.get(first).unwrap().state.get("no_perm_death"), Some(&1));
+    assert_eq!(f.game.world.get(first).unwrap().state.get("no_perm_death"), Some(&1));
     assert_eq!(
         f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
         second
     );
-    assert_eq!(f.world.get(second).unwrap().state.get("no_perm_death"), None);
+    assert_eq!(f.game.world.get(second).unwrap().state.get("no_perm_death"), None);
 }
 
 /// `CREATEOBJECT` (0x00669550, 0x0066977A): a creature made new has no pool reference (+0xB60 null), so a non-zero
@@ -1384,10 +1384,10 @@ fn a_pooled_creature_keeps_a_nonzero_no_perm_death() {
 fn create_object_0x0066977a_a_new_creature_does_not_keep_no_perm_death() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, 1);
     assert_ne!(id, OBJECT_INVALID);
-    assert_eq!(f.world.get(id).unwrap().state.get("no_perm_death"), None);
+    assert_eq!(f.game.world.get(id).unwrap().state.get("no_perm_death"), None);
 }
 
 /// `CREATEOBJECT` (0x00669550, 0x006696A3 to 0x006696C4): the factory is given `(int)(log(nType) / log(2)) + 1`, the
@@ -1396,7 +1396,7 @@ fn create_object_0x0066977a_a_new_creature_does_not_keep_no_perm_death() {
 fn create_object_0x006696a3_makes_the_type_of_the_masks_highest_bit() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     let both = f.create_object(
         CREATURE_TYPE | PLACEABLE_TYPE,
         "chest",
@@ -1405,9 +1405,9 @@ fn create_object_0x006696a3_makes_the_type_of_the_masks_highest_bit() {
         true,
         NO_PERM_DEATH_CLEAR,
     );
-    assert_eq!(f.world.get(both).map(|o| o.kind), Some(ObjectType::Placeable));
+    assert_eq!(f.game.world.get(both).map(|o| o.kind), Some(ObjectType::Placeable));
     let low = f.create_object(CREATURE_TYPE | 4, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
-    assert_eq!(f.world.get(low).map(|o| o.kind), Some(ObjectType::Creature));
+    assert_eq!(f.game.world.get(low).map(|o| o.kind), Some(ObjectType::Creature));
 }
 
 /// `CREATEOBJECT` (0x00669550): a type of 0 or less has no type bit (the log is -inf or NaN), so nothing is made and
@@ -1417,14 +1417,14 @@ fn create_object_0x006696a3_a_type_of_zero_or_less_makes_nothing() {
     let mut w = World::default();
     let area = area_with(&mut w);
     let before = w.ids().len();
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     for kind in [0, -1, i32::MIN] {
         assert_eq!(
             f.create_object(kind, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR),
             OBJECT_INVALID
         );
     }
-    assert_eq!(f.world.ids().len(), before);
+    assert_eq!(f.game.world.ids().len(), before);
 }
 
 /// `CREATEOBJECT` (0x00669550, 0x00669714 to 0x00669734): the made object's orientation is the location's vector as it
@@ -1433,7 +1433,7 @@ fn create_object_0x006696a3_a_type_of_zero_or_less_makes_nothing() {
 fn create_object_0x00669734_takes_the_locations_vector_raw() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     let v = Vec3::new(0.0, 2.0, 1.0);
     let id = f.create_object(
         CREATURE_TYPE,
@@ -1443,7 +1443,7 @@ fn create_object_0x00669734_takes_the_locations_vector_raw() {
         true,
         NO_PERM_DEATH_CLEAR,
     );
-    assert_eq!(f.world.get(id).unwrap().orientation, v);
+    assert_eq!(f.game.world.get(id).unwrap().orientation, v);
 }
 
 /// `CREATEOBJECT` (0x00669550, 0x00669739 to 0x0066974B): the made object's slot 0x140, SetActive, is called with
@@ -1452,11 +1452,11 @@ fn create_object_0x00669734_takes_the_locations_vector_raw() {
 fn create_object_0x0066974b_makes_the_object_active_as_asked() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     let on = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
     let off = f.create_object(CREATURE_TYPE, "wolf", here(area), "", false, NO_PERM_DEATH_CLEAR);
-    assert!(f.world.get(on).unwrap().active);
-    assert!(!f.world.get(off).unwrap().active);
+    assert!(f.game.world.get(on).unwrap().active);
+    assert!(!f.game.world.get(off).unwrap().active);
 }
 
 /// `CREATEOBJECT` (0x00669550, 0x0066974D to 0x00669754): an empty override script skips `SetEventScript`, so the object
@@ -1465,12 +1465,12 @@ fn create_object_0x0066974b_makes_the_object_active_as_asked() {
 fn create_object_0x00669754_an_empty_script_leaves_the_templates() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&LeverTemplate);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&LeverTemplate);
     let id = f.create_object(PLACEABLE_TYPE, "lever", here(area), "", true, NO_PERM_DEATH_CLEAR);
-    assert_eq!(f.world.get(id).unwrap().script, "lever_script");
+    assert_eq!(f.game.world.get(id).unwrap().script, "lever_script");
     let over = f.create_object(PLACEABLE_TYPE, "lever", here(area), "mine", true, NO_PERM_DEATH_CLEAR);
-    assert_eq!(f.world.get(over).unwrap().script, "mine");
+    assert_eq!(f.game.world.get(over).unwrap().script, "mine");
 }
 
 /// A pool with nothing available gives nothing; a member made available again (`SetActive(false)`, 0x006B5D90 ->
@@ -1479,7 +1479,7 @@ fn create_object_0x00669754_an_empty_script_leaves_the_templates() {
 fn an_exhausted_pool_gives_nothing_and_a_freed_member_is_reused() {
     let mut w = World::default();
     let (area, first, second) = pooled(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
         f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
         first
@@ -1492,9 +1492,9 @@ fn an_exhausted_pool_gives_nothing_and_a_freed_member_is_reused() {
         f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
         OBJECT_INVALID
     );
-    f.world.set_active(first, false);
+    f.game.world.set_active(first, false);
     assert!(
-        f.world.get_pool_available(first),
+        f.game.world.get_pool_available(first),
         "SetActive(false) frees a pooled creature"
     );
     assert_eq!(
@@ -1502,7 +1502,7 @@ fn an_exhausted_pool_gives_nothing_and_a_freed_member_is_reused() {
         first
     );
     // Being active is not being available: the second, active and taken, stays taken.
-    assert!(!f.world.get_pool_available(second));
+    assert!(!f.game.world.get_pool_available(second));
 }
 
 /// `CCArea::CreateObject` (0x00687830, 0x006878DE to 0x006878E7): a slot whose creature no longer exists
@@ -1512,7 +1512,7 @@ fn create_object_0x006878e5_passes_over_a_slot_whose_creature_is_gone() {
     let mut w = World::default();
     let (area, first, second) = pooled(&mut w);
     w.destroy(first);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
         f.create_object(CREATURE_TYPE, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
         second
@@ -1526,11 +1526,11 @@ fn create_object_0x006878e5_passes_over_a_slot_whose_creature_is_gone() {
 fn create_object_0x00687896_keys_the_pool_with_the_extension_kept() {
     let mut w = World::default();
     let (area, first, second) = pooled(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     let made = f.create_object(CREATURE_TYPE, "hurlock.utc", here(area), "", true, NO_PERM_DEATH_CLEAR);
     assert_ne!(made, OBJECT_INVALID);
     assert!(made != first && made != second);
-    assert!(f.world.get_pool_available(first) && f.world.get_pool_available(second));
+    assert!(f.game.world.get_pool_available(first) && f.game.world.get_pool_available(second));
 }
 
 /// `SetActive(false)` frees a pooled creature unless its head is gone (the appearance's +0x5D).
@@ -1562,13 +1562,13 @@ fn a_taken_corpse_is_reset() {
     }
     w.set_dead_for_test(first, true);
     assert!(w.creature_dead(first));
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
         f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
         first
     );
-    assert!(!f.world.creature_dead(first));
-    assert_eq!(f.world.get(first).unwrap().state.get("team"), Some(&2));
+    assert!(!f.game.world.creature_dead(first));
+    assert_eq!(f.game.world.get(first).unwrap().state.get("team"), Some(&2));
 }
 
 /// The pool's slots: `CreatePool` 0x00687410 opens `size` empty slots, in the loading mode only, for 1 to 50 and a template with no
@@ -1577,35 +1577,35 @@ fn a_taken_corpse_is_reset() {
 fn a_pool_is_opened_empty_and_filled_at_the_load() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert!(!f.create_pool(area, "wolf", 3), "not outside the loading mode");
-    f.world.game_mode_controller.set_mode_for_test(GameMode::Loading);
+    f.game.world.game_mode_controller.set_mode_for_test(GameMode::Loading);
     assert!(!f.create_pool(area, "wolf", 0));
     assert!(!f.create_pool(area, "wolf", 51));
     assert!(f.create_pool(area, "wolf.utc", 3));
     assert!(!f.create_pool(area, "Wolf.utc", 3), "that pool exists");
     // The key is the exact resource text, extension and all (`CCArea::CreatePool` 0x0068749B): `wolf` is another pool.
     assert!(f.create_pool(area, "wolf", 1));
-    assert_eq!(f.world.pool(area, "wolf").map(<[u32]>::len), Some(1));
+    assert_eq!(f.game.world.pool(area, "wolf").map(<[u32]>::len), Some(1));
     assert_eq!(
-        f.world.pool(area, "wolf.utc"),
+        f.game.world.pool(area, "wolf.utc"),
         Some(&[crate::world::pool::EMPTY_SLOT; 3][..])
     );
-    assert_eq!(f.world.first_available_pooled(area, "wolf.utc"), None);
+    assert_eq!(f.game.world.first_available_pooled(area, "wolf.utc"), None);
     f.create_pool_creatures(area);
-    let slots = f.world.pool(area, "wolf.utc").unwrap().to_vec();
+    let slots = f.game.world.pool(area, "wolf.utc").unwrap().to_vec();
     assert_eq!(slots.len(), 3);
     for (i, id) in slots.iter().enumerate() {
-        let o = f.world.get(*id).expect("made");
+        let o = f.game.world.get(*id).expect("made");
         assert_eq!(o.tag, format!("pool_wolf{i}"));
         assert!(!o.active);
         assert_eq!(o.position, crate::world::pool::PARKING);
-        assert!(f.world.get_pool_available(*id));
+        assert!(f.game.world.get_pool_available(*id));
     }
     // Again: no slot is empty, nothing more is made.
-    let count = f.world.ids().len();
+    let count = f.game.world.ids().len();
     f.create_pool_creatures(area);
-    assert_eq!(f.world.ids().len(), count);
+    assert_eq!(f.game.world.ids().len(), count);
 }
 
 /// An area with a pool of `size` empty slots of `template`, opened in the loading mode as `CreatePool` (0x00687410) needs.
@@ -1622,14 +1622,14 @@ fn area_with_pool(w: &mut World, template: &str, size: i32) -> u32 {
 fn create_pool_creatures_0x00687570_fills_each_empty_slot_with_a_creature() {
     let mut w = World::default();
     let area = area_with_pool(&mut w, "wolf.utc", 2);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
-    let slots = f.world.pool(area, "wolf.utc").unwrap().to_vec();
+    let slots = f.game.world.pool(area, "wolf.utc").unwrap().to_vec();
     assert_eq!(slots.len(), 2);
     for id in &slots {
         assert_ne!(*id, crate::world::pool::EMPTY_SLOT);
-        let o = f.world.get(*id).expect("made");
+        let o = f.game.world.get(*id).expect("made");
         assert_eq!(o.kind, ObjectType::Creature);
         assert_eq!(o.resref, "wolf");
     }
@@ -1646,16 +1646,16 @@ fn create_pool_creatures_0x00687570_leaves_filled_slots_alone() {
     let member = w.add(ObjectType::Creature, "old_wolf", "wolf", area, Vec3::ZERO);
     w.ensure_pool_ref(member, "wolf.utc");
     w.add_pooled_object(area, member);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
-    let slots = f.world.pool(area, "wolf.utc").unwrap().to_vec();
+    let slots = f.game.world.pool(area, "wolf.utc").unwrap().to_vec();
     assert_eq!(slots[1], member);
-    assert_eq!(f.world.get(member).unwrap().tag, "old_wolf");
-    let count = f.world.ids().len();
+    assert_eq!(f.game.world.get(member).unwrap().tag, "old_wolf");
+    let count = f.game.world.ids().len();
     f.create_pool_creatures(area);
-    assert_eq!(f.world.ids().len(), count);
-    assert_eq!(f.world.pool(area, "wolf.utc").unwrap(), &slots[..]);
+    assert_eq!(f.game.world.ids().len(), count);
+    assert_eq!(f.game.world.pool(area, "wolf.utc").unwrap(), &slots[..]);
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570): the creatures are made at (65505, 65505, 0) (0x00B07ECC at 0x006875B0, FLDZ at
@@ -1664,10 +1664,10 @@ fn create_pool_creatures_0x00687570_leaves_filled_slots_alone() {
 fn create_pool_creatures_0x00687570_makes_them_at_the_parking_place() {
     let mut w = World::default();
     let area = area_with_pool(&mut w, "wolf.utc", 1);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     f.create_pool_creatures(area);
-    let id = f.world.pool(area, "wolf.utc").unwrap()[0];
-    assert_eq!(f.world.get(id).unwrap().position, crate::world::pool::PARKING);
+    let id = f.game.world.pool(area, "wolf.utc").unwrap()[0];
+    assert_eq!(f.game.world.get(id).unwrap().position, crate::world::pool::PARKING);
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570): the pool reference is ensured (0x0069FCC0) with the pool's key, the map's text as
@@ -1676,12 +1676,12 @@ fn create_pool_creatures_0x00687570_makes_them_at_the_parking_place() {
 fn create_pool_creatures_0x00687570_names_the_reference_with_the_pools_key() {
     let mut w = World::default();
     let area = area_with_pool(&mut w, "Wolf.UTC", 1);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
-    let id = f.world.pool(area, "wolf.utc").unwrap()[0];
+    let id = f.game.world.pool(area, "wolf.utc").unwrap()[0];
     assert_eq!(
-        f.world.get(id).unwrap().creature.pool,
+        f.game.world.get(id).unwrap().creature.pool,
         Some(crate::world::pool::PoolRef {
             name: "wolf.utc".to_owned(),
             available: true
@@ -1695,15 +1695,16 @@ fn create_pool_creatures_0x00687570_names_the_reference_with_the_pools_key() {
 fn create_pool_creatures_0x00687570_tags_by_stem_and_slot_index() {
     let mut w = World::default();
     let area = area_with_pool(&mut w, "Wolf.utc", 3);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
     let tags: Vec<String> = f
+        .game
         .world
         .pool(area, "wolf.utc")
         .unwrap()
         .iter()
-        .map(|id| f.world.get(*id).unwrap().tag.clone())
+        .map(|id| f.game.world.get(*id).unwrap().tag.clone())
         .collect();
     assert_eq!(tags, ["pool_wolf0", "pool_wolf1", "pool_wolf2"]);
 }
@@ -1714,15 +1715,15 @@ fn create_pool_creatures_0x00687570_tags_by_stem_and_slot_index() {
 fn create_pool_creatures_0x00687570_leaves_them_inactive_and_available() {
     let mut w = World::default();
     let area = area_with_pool(&mut w, "wolf.utc", 2);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
-    let slots = f.world.pool(area, "wolf.utc").unwrap().to_vec();
+    let slots = f.game.world.pool(area, "wolf.utc").unwrap().to_vec();
     for id in &slots {
-        assert!(!f.world.get(*id).unwrap().active);
-        assert!(f.world.get_pool_available(*id));
+        assert!(!f.game.world.get(*id).unwrap().active);
+        assert!(f.game.world.get_pool_available(*id));
     }
-    assert_eq!(f.world.first_available_pooled(area, "wolf.utc"), Some(slots[0]));
+    assert_eq!(f.game.world.first_available_pooled(area, "wolf.utc"), Some(slots[0]));
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570): a template that does not load (the factory's null, JZ at 0x006876C4) leaves its
@@ -1732,15 +1733,15 @@ fn create_pool_creatures_0x00687570_leaves_a_slot_empty_when_the_template_does_n
     let mut w = World::default();
     let area = area_with_pool(&mut w, "bear.utc", 2);
     assert!(w.create_pool(area, "wolf.utc", 1));
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
     assert_eq!(
-        f.world.pool(area, "bear.utc"),
+        f.game.world.pool(area, "bear.utc"),
         Some(&[crate::world::pool::EMPTY_SLOT; 2][..])
     );
-    let wolf = f.world.pool(area, "wolf.utc").unwrap()[0];
-    assert!(f.world.get(wolf).is_some());
+    let wolf = f.game.world.pool(area, "wolf.utc").unwrap()[0];
+    assert!(f.game.world.get(wolf).is_some());
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570): only the area's own map (`this`+0x1D0, 0x006875D7) is walked; another area's
@@ -1751,15 +1752,15 @@ fn create_pool_creatures_0x00687570_fills_only_the_areas_pools() {
     let area = area_with_pool(&mut w, "wolf.utc", 1);
     let other = w.add(ObjectType::Area, "other", "other", w.module(), Vec3::ZERO);
     assert!(w.create_pool(other, "wolf.utc", 1));
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
     assert_ne!(
-        f.world.pool(area, "wolf.utc").unwrap()[0],
+        f.game.world.pool(area, "wolf.utc").unwrap()[0],
         crate::world::pool::EMPTY_SLOT
     );
     assert_eq!(
-        f.world.pool(other, "wolf.utc"),
+        f.game.world.pool(other, "wolf.utc"),
         Some(&[crate::world::pool::EMPTY_SLOT][..])
     );
 }
@@ -1771,11 +1772,11 @@ fn create_pool_creatures_0x00687570_fills_only_the_areas_pools() {
 fn create_pool_creatures_0x00687570_makes_them_from_the_pools_lower_case_key() {
     let mut w = World::default();
     let area = area_with_pool(&mut w, "Wolf.UTC", 1);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
-    let id = f.world.pool(area, "wolf.utc").unwrap()[0];
-    let o = f.world.get(id).expect("made from wolf.utc");
+    let id = f.game.world.pool(area, "wolf.utc").unwrap()[0];
+    let o = f.game.world.get(id).expect("made from wolf.utc");
     assert_eq!(o.kind, ObjectType::Creature);
     assert_eq!(o.resref, "wolf");
 }
@@ -1787,11 +1788,11 @@ fn create_pool_creatures_0x00687570_makes_nothing_for_an_area_without_pools() {
     let mut w = World::default();
     let area = area_with(&mut w);
     let count = w.ids().len();
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Factory);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Factory);
     f.create_pool_creatures(area);
-    assert_eq!(f.world.ids().len(), count);
-    assert_eq!(f.world.pool(area, "wolf.utc"), None);
+    assert_eq!(f.game.world.ids().len(), count);
+    assert_eq!(f.game.world.pool(area, "wolf.utc"), None);
 }
 
 /// A save's pool members rejoin the pool in the order the area loads them (`AddPooledObject` 0x00687360 appends once and fills
@@ -1833,7 +1834,7 @@ fn a_saves_pool_is_restored_with_its_availability() {
     assert_eq!(w.pool(area, "Ghoul"), Some(&[a, b, c][..]), "appended once, in order");
     assert_eq!(w.first_available_pooled(area, "ghoul"), Some(b));
     w.game_mode_controller.set_mode_for_test(GameMode::Loading);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert!(!f.create_pool(area, "ghoul", 5), "the area's pool exists");
 }
 
@@ -1843,15 +1844,16 @@ fn a_saves_pool_is_restored_with_its_availability() {
 fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
     let mut w = World::default();
     let (area, first, _) = pooled(&mut w);
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     assert_eq!(
         f.create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR),
         first
     );
-    f.world.set_dead_for_test(first, true);
-    f.world.get_mut(first).unwrap().creature.decay.dead_ms = 59_000.0;
+    f.game.world.set_dead_for_test(first, true);
+    f.game.world.get_mut(first).unwrap().creature.decay.dead_ms = 59_000.0;
     // Its death effect, DEATH raised: UpdateCorpseDecay decays nothing else (0x006BC691).
-    f.world
+    f.game
+        .world
         .get_mut(first)
         .unwrap()
         .effects
@@ -1863,13 +1865,13 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
             },
             ..Default::default()
         });
-    f.world.now += 2.0;
+    f.game.world.now += 2.0;
     crate::game::combat::decay::decay_corpses(&mut f, 2.0);
-    f.world.destroy_due();
-    let o = f.world.get(first).expect("a pooled creature is not destroyed");
+    f.game.world.destroy_due();
+    let o = f.game.world.get(first).expect("a pooled creature is not destroyed");
     assert!(!o.active);
-    assert!(f.world.get_pool_available(first));
-    assert_eq!(f.world.first_available_pooled(area, "hurlock"), Some(first));
+    assert!(f.game.world.get_pool_available(first));
+    assert_eq!(f.game.world.first_available_pooled(area, "hurlock"), Some(first));
 }
 
 /// GetResRef (0x006594E0) reads the wide string at +0x1CC, which `CCCreature::LoadTemplate` (0x006A27B0) filled from the resref it
@@ -3579,8 +3581,8 @@ fn create(world: &mut World, area: u32, template: &str, script: &str, active: i3
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = area;
-    let mut functions = Functions::new(world);
-    functions.data = Some(&Templates);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(&Templates);
     machine.run(&script, &mut functions).unwrap();
     let [Value::Object(made)] = machine.stack()[..] else {
         panic!("{:?}", machine.stack())
@@ -4121,8 +4123,8 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     world.set_dead_for_test(c, true);
     assert_eq!(run(&mut world, c, ops.clone())[0], Value::Int(1));
     // The host's grid has the say too: IsFree refusing a place makes it unsafe with no creature near.
-    let mut f = Functions::new(&mut world);
-    f.data = Some(&Walled);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = Some(&Walled);
     let mut ops = location(area, 12.0, 0.0, 0.0);
     ops.push(Op::Action {
         command: IS_LOCATION_SAFE,
@@ -4205,7 +4207,7 @@ fn the_item_property_locals_have_no_handler_and_pop_nothing() {
         for cell in &cells {
             machine.push(cell.clone());
         }
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         assert!(f.call(&mut machine, command, count).is_err());
         assert_eq!(machine.stack(), cells);
     }
@@ -4248,8 +4250,8 @@ fn a_placeable_states_change_refreshes_its_action_labels_and_the_same_state_does
     world.get_mut(door).unwrap().appearance = 1;
     let data = labelled();
     let set = |world: &mut World, state: i32| {
-        let mut f = Functions::new(world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&data);
         f.set_placeable_state(door, state);
     };
     let labels = |world: &World| {
@@ -4291,8 +4293,8 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     world.get_mut(kept).unwrap().appearance = 1;
     world.now = 10.0;
     let set = |world: &mut World, o: u32, state: i32| {
-        let mut f = Functions::new(world);
-        f.data = Some(&GATE);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&GATE);
         f.set_placeable_state(o, state);
     };
     world.get_mut(gate).unwrap().state.insert("health", 150);
@@ -4341,7 +4343,14 @@ fn create_object_without_a_controlled_creature_makes_nothing() {
         facing: 0.0,
         orientation: None,
     };
-    let made = Functions::new(&mut world).create_object(32, "hurlock", l, "", true, NO_PERM_DEATH_CLEAR);
+    let made = crate::scripting::delivery::functions(&mut world).create_object(
+        32,
+        "hurlock",
+        l,
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
     assert_eq!(made, crate::scripting::value::OBJECT_INVALID);
     assert_eq!(world.ids().len(), before);
 }
@@ -4369,8 +4378,8 @@ fn a_door_opens_and_closes_by_its_state_controller() {
             ],
         ));
         let data = door_rows();
-        let mut f = Functions::new(world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&data);
         Machine::default().run(&script, &mut f).unwrap();
     };
     let state = |world: &World| world.get(door).unwrap().placeable.as_ref().unwrap().state();
@@ -4410,8 +4419,8 @@ fn a_door_opens_and_closes_by_its_state_controller() {
     assert!(world.get(door).unwrap().active);
     // A state with no action (Dead, 3): still drawn, no longer interactive.
     let data = door_rows();
-    let mut f = Functions::new(&mut world);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = Some(&data);
     f.set_placeable_state(door, 3);
     let d = world.get(door).unwrap();
     assert!(d.active);
@@ -4445,8 +4454,8 @@ fn the_cluster_of_enemies_an_area_takes() {
     add(Vec3::new(50.0, 0.0, 0.0), 1);
     let cluster = |world: &mut World, size: i32, fail: i32| {
         rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
-        let mut f = Functions::new(world);
-        f.data = Some(&AREAS);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&AREAS);
         f.cluster_center(me, 10, size, fail)
     };
     // Two enemies and an ally between them; no ally fails it. The tree's walk meets me, (10, 0), (11, 0), then the ally
@@ -4461,8 +4470,8 @@ fn the_cluster_of_enemies_an_area_takes() {
     // A placeable asks for none.
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
-    let mut f = Functions::new(&mut world);
-    f.data = Some(&AREAS);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = Some(&AREAS);
     assert_eq!(f.cluster_center(p, 10, 1, 0).area, OBJECT_INVALID);
 }
 
@@ -4486,8 +4495,8 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
         world.get_mut(o).unwrap().state.insert("group", 1);
     }
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
-    let mut f = Functions::new(&mut world);
-    f.data = Some(&AREAS);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = Some(&AREAS);
     let l = f.cluster_center(me, 10, 2, 0);
     assert_eq!(l.area, area);
     assert!(
@@ -4516,8 +4525,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         o
     };
     let cluster = |world: &mut World| {
-        let mut f = Functions::new(world);
-        f.data = Some(&AREAS);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&AREAS);
         f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
     };
     let a = enemy(&mut world, Vec3::new(10.0, 0.0, 0.0));
@@ -4553,8 +4562,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
             state.insert("stealth", 1);
         }
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&AREAS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&AREAS);
         f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
     };
     assert!(stealthy(Vec3::new(2.0, 0.0, 0.0)), "a pair within the radius is seen");
@@ -4623,8 +4632,8 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
 
 /// `GetClusterCenter` for the creator, ability 10 with `data`'s area, `size` enemies at least and `fail` per ally.
 fn cluster_with(world: &mut World, data: &dyn crate::world::game::Data, me: u32, size: i32, fail: i32) -> Location {
-    let mut f = Functions::new(world);
-    f.data = Some(data);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(data);
     f.cluster_center(me, 10, size, fail)
 }
 
@@ -5054,8 +5063,8 @@ fn placeable_and_aoe_fields_by_the_objects_kind() {
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
-    functions.data = Some(&BASE_TYPES);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
+    functions.game.tables = Some(&BASE_TYPES);
     machine.run(&script, &mut functions).unwrap();
     assert_eq!(machine.stack(), [I(220)]);
     // SetAOEFlags on what is not an area of effect: nothing.
@@ -5080,8 +5089,8 @@ fn get_placeable_base_type(world: &mut World, data: Option<&dyn crate::world::ga
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
-    functions.data = data;
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = data;
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -5305,7 +5314,9 @@ fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
     for caller in [c, OBJECT_INVALID] {
         let mut machine = Machine::default();
         machine.caller = caller;
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         assert_eq!(machine.stack(), [Value::Int(4), Value::Int(1)]);
     }
 }
@@ -5378,7 +5389,9 @@ fn get_conversation_entry_parameter_0x0065dbd0_pops_nothing_whatever_the_caller(
     for caller in [c, OBJECT_INVALID] {
         let mut machine = Machine::default();
         machine.caller = caller;
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         assert_eq!(machine.stack(), [Value::Int(1), Value::Int(9)]);
     }
 }
@@ -5467,7 +5480,14 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
     let mut w = World::default();
     let area = area_with(&mut w);
     w.enter_mode(GameMode::Explore);
-    let id = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    let id = crate::scripting::delivery::functions(&mut w).create_object(
+        32,
+        "hurlock",
+        here(area),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
     assert_eq!(crate::world::objects::scene::scene_alpha(&w, id), 0.0);
     assert!(w.band_pass_due, "the activation asks for the pass at once");
     crate::world::objects::scene::set_visible(&mut w, id, true, 0.1, 0.1);
@@ -5486,7 +5506,14 @@ fn set_visible_0x0069a950_lists_a_made_object_at_its_first_show() {
     let mut w = World::default();
     let area = area_with(&mut w);
     w.enter_mode(GameMode::Explore);
-    let made = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    let made = crate::scripting::delivery::functions(&mut w).create_object(
+        32,
+        "hurlock",
+        here(area),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
     assert!(!w.visible_order().contains(&made), "made, not yet shown: not listed");
     let later = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     crate::world::objects::scene::set_visible(&mut w, made, true, 0.1, 0.1);
@@ -5638,18 +5665,18 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.model_levels.insert(c, 3);
     {
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         f.anim_event_vfx_instant(c, "0");
         f.anim_event_vfx_instant(c, "1514");
-        assert!(f.world.visuals.played_once().is_empty());
-        f.world.model_levels.insert(c, 0);
+        assert!(f.game.world.visuals.played_once().is_empty());
+        f.game.world.model_levels.insert(c, 0);
         f.anim_event_vfx_instant(c, "1514");
     }
     assert_eq!(world.visuals.played_once().len(), 1);
     let (target, e) = &world.visuals.played_once()[0];
     assert_eq!((*target, e.script.ints.as_slice(), e.creator), (c, &[1514][..], c));
     // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
-    crate::game::effects::age::expire_effects(&mut Functions::new(&mut world));
+    crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut world));
     assert!(world.get(c).unwrap().effects.is_empty());
 }
 
@@ -5746,8 +5773,8 @@ fn begin_conversation_answers_whether_the_file_opens() {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(world);
-        functions.data = Some(&data);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = Some(&data);
         machine.run(&script, &mut functions).unwrap();
         machine.stack().to_vec()
     };
@@ -5788,8 +5815,8 @@ fn begin_conversation(
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
-    functions.data = Some(&data);
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(&data);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -5960,8 +5987,8 @@ fn begin_conversation_0x0065d9a0_a_name_that_is_no_resource_fails_the_script() {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     let ran = {
-        let mut functions = Functions::new(&mut world);
-        functions.data = Some(&data);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.tables = Some(&data);
         machine.run(&script, &mut functions).map(|_| ())
     };
     assert!(ran.is_err());
@@ -6087,7 +6114,6 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
     use crate::scripting::commands::names::GET_PLACEABLE_POPUP_TEXT;
     use crate::scripting::value::Value::Object as O;
     use crate::scripting::{
-        commands::Functions,
         machine::{Machine, Op, Script},
         value::Value,
     };
@@ -6109,8 +6135,8 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
     let mut machine = Machine::default();
     machine.caller = hero;
     let data = popup_talk();
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&data);
     machine.run(&script, &mut f).unwrap();
     assert_eq!(machine.stack(), [Value::String("Pull the lever".into())]);
 }
@@ -6133,8 +6159,8 @@ fn get_placeable_popup_text(
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(world);
-    functions.data = data;
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = data;
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -6241,7 +6267,7 @@ fn get_plot_reward_id(under: i32, plot: &str, flag: i32) -> Vec<Value> {
     ];
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
-    let mut functions = Functions::new(&mut world);
+    let mut functions = crate::scripting::delivery::functions(&mut world);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }
@@ -6384,7 +6410,6 @@ fn get_placeable_popup_text_0x0065f2e0_pops_one_object_and_pushes_one_string() {
 mod pooled_creature {
     use crate::game::commands::Location;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::test_support::world;
     use crate::world::state::object::ObjectType;
 
@@ -6392,7 +6417,7 @@ mod pooled_creature {
     fn pooled_world() -> (crate::world::World, u32, u32) {
         let (mut w, area) = world();
         let hero = w.hero();
-        crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(&mut w), hero, false);
+        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w), hero, false);
         let id = w.add(
             ObjectType::Creature,
             "pool_hurlock0",
@@ -6420,9 +6445,9 @@ mod pooled_creature {
     #[test]
     fn reset_pooled_creature_plays_the_idle_row_0x006aba30() {
         let (mut w, area, id) = pooled_world();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
-        assert_eq!(f.world.idle_plays, [id, id]);
+        assert_eq!(f.game.world.idle_plays, [id, id]);
     }
 
     /// The reset puts the creature back at the end of its original team's list (RemoveObjectFromTeam, then AddObjectToTeam,
@@ -6435,16 +6460,17 @@ mod pooled_creature {
         for o in [id, other] {
             w.change_team(o, 2);
         }
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
         assert_eq!(
-            f.world.team_of(id),
+            f.game.world.team_of(id),
             2,
             "0x006AB9FB: the original is the current where none was recorded"
         );
-        let in_area = f.world.area(id).unwrap();
+        let in_area = f.game.world.area(id).unwrap();
         assert_eq!(
-            f.world
+            f.game
+                .world
                 .area_lists(in_area)
                 .unwrap()
                 .team(ObjectType::Creature.type_byte(), 2),
@@ -6464,10 +6490,10 @@ mod pooled_creature {
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
         }
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(c);
-        assert_eq!(f.world.get(c).unwrap().state["team"], 7);
-        assert!(!f.world.idle_plays.contains(&c));
+        assert_eq!(f.game.world.get(c).unwrap().state["team"], 7);
+        assert!(!f.game.world.idle_plays.contains(&c));
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB91E): a pooled creature still available (not taken) is left as
@@ -6483,11 +6509,11 @@ mod pooled_creature {
             x.properties.store(crate::game::combat::HEALTH, BASE, 50.0);
             x.properties.store(crate::game::combat::HEALTH, CURRENT, 5.0);
         }
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(id);
-        assert_eq!(f.world.get(id).unwrap().state["team"], 7);
+        assert_eq!(f.game.world.get(id).unwrap().state["team"], 7);
         assert_eq!(f.property(id, crate::game::combat::HEALTH, CURRENT), Some(5.0));
-        assert!(!f.world.idle_plays.contains(&id));
+        assert!(!f.game.world.idle_plays.contains(&id));
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB962 to 0x006AB98A): a taken creature's health (property 7) is
@@ -6502,7 +6528,7 @@ mod pooled_creature {
             x.properties.store(crate::game::combat::HEALTH, CURRENT, 5.0);
         }
         w.set_pool_available(id, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(id);
         assert_eq!(f.property(id, crate::game::combat::HEALTH, CURRENT), Some(50.0));
     }
@@ -6519,7 +6545,7 @@ mod pooled_creature {
             x.properties.store(8, CURRENT, 3.0);
         }
         w.set_pool_available(id, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(id);
         assert_eq!(f.property(id, 8, CURRENT), Some(12.0));
     }
@@ -6551,12 +6577,12 @@ mod pooled_creature {
             x.state.insert("team_original", 2);
         }
         w.set_pool_available(id, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(id);
-        let x = f.world.get(id).unwrap();
+        let x = f.game.world.get(id).unwrap();
         assert!(x.properties.property(8).is_none());
         assert_eq!(x.state["team"], 2);
-        assert_eq!(f.world.idle_plays, [id]);
+        assert_eq!(f.game.world.idle_plays, [id]);
         assert_eq!(f.property(id, crate::game::combat::HEALTH, CURRENT), Some(50.0));
     }
 
@@ -6568,10 +6594,10 @@ mod pooled_creature {
         w.change_team(id, 7);
         w.get_mut(id).unwrap().state.insert("team_original", 2);
         w.set_pool_available(id, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(id);
-        assert_eq!(f.world.team_of(id), 2);
-        let teams = f.world.area_lists(area).unwrap();
+        assert_eq!(f.game.world.team_of(id), 2);
+        let teams = f.game.world.area_lists(area).unwrap();
         assert_eq!(
             teams.team(ObjectType::Creature.type_byte(), 2),
             [id],
@@ -6597,10 +6623,10 @@ mod pooled_creature {
             x.state.insert("team_original", 2);
         }
         w.set_pool_available(id, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(id);
-        assert_eq!(f.world.team_of(id), 7);
-        assert_eq!(f.world.idle_plays, [id]);
+        assert_eq!(f.game.world.team_of(id), 7);
+        assert_eq!(f.game.world.idle_plays, [id]);
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006ABA30): one run on a taken creature calls slot 0xB0,
@@ -6609,9 +6635,9 @@ mod pooled_creature {
     fn reset_pooled_creature_0x006aba30_plays_the_idle_row_once() {
         let (mut w, _, id) = pooled_world();
         w.set_pool_available(id, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(id);
-        assert_eq!(f.world.idle_plays, [id]);
+        assert_eq!(f.game.world.idle_plays, [id]);
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB9EA): a taken creature in no area keeps its current team (the
@@ -6626,10 +6652,10 @@ mod pooled_creature {
             x.state.insert("team_original", 2);
         }
         w.set_pool_available(id, false);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.reset_pooled_creature(id);
-        assert_eq!(f.world.team_of(id), 7);
-        assert!(f.world.idle_plays.contains(&id));
+        assert_eq!(f.game.world.team_of(id), 7);
+        assert!(f.game.world.idle_plays.contains(&id));
     }
 }
 
@@ -6644,7 +6670,7 @@ fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
     for name in ["charlie", "alpha", "bravo"] {
         assert!(w.create_pool(area, name, 1));
     }
-    Functions::new(&mut w).create_pool_creatures(area);
+    crate::scripting::delivery::functions(&mut w).create_pool_creatures(area);
     let id = |name: &str| w.pool(area, name).unwrap()[0];
     assert!(
         id("alpha") < id("bravo") && id("bravo") < id("charlie"),
@@ -6663,7 +6689,7 @@ fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
     for name in ["delta", "alpha", "echo", "bravo", "charlie"] {
         assert!(w.create_pool(area, name, 1));
     }
-    Functions::new(&mut w).create_pool_creatures(area);
+    crate::scripting::delivery::functions(&mut w).create_pool_creatures(area);
     let mut by_id: Vec<(u32, &str)> = ["alpha", "bravo", "charlie", "delta", "echo"]
         .into_iter()
         .map(|n| (w.pool(area, n).unwrap()[0], n))
@@ -6894,8 +6920,8 @@ fn set_placeable_action_result(world: &mut World, o: u32, action: i32, success: 
     ));
     let mut machine = Machine::default();
     let data = action_results();
-    let mut f = Functions::new(world);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&data);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }

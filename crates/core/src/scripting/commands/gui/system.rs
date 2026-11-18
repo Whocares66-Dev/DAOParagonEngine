@@ -13,7 +13,7 @@ impl Functions<'_> {
         let z = m.pop_float()?;
         // 0x006667CC: `TEST AH,0x41` is also true for an unordered compare, so a NaN takes the <= 0 path and stores -1.
         let z = if z.is_nan() { 0.0 } else { z.clamp(0.0, 1.0) };
-        self.world.interface.camera_zoom = Some(z + z - 1.0); // 0x006667E1: value + value - 1.0
+        self.game.world.interface.camera_zoom = Some(z + z - 1.0); // 0x006667E1: value + value - 1.0
         Ok(())
     }
 
@@ -80,13 +80,14 @@ impl Functions<'_> {
         let label = m.pop_string()?;
         let text = if &*heading == "OnlineOptions" {
             "Access Denied".to_owned()
-        } else if self.data.is_some_and(|d| d.run_cutscene_launch())
+        } else if self.game.tables.is_some_and(|d| d.run_cutscene_launch())
             && heading.eq_ignore_ascii_case("DebugOptions")
             && label.eq_ignore_ascii_case("SkipCharGen")
         {
             "1".to_owned()
         } else {
-            self.data
+            self.game
+                .tables
                 .and_then(|d| d.ini_value(&heading, &label))
                 // ReadIniString 0x004E1BF0 fails on a count of 0xFF (CMP at 0x004E1C66) or 0xFE (0x004E1C6E).
                 .filter(|v| !matches!(v.encode_utf16().count(), 0xFE | 0xFF) && v != "(UNASSIGNED)")
@@ -98,7 +99,7 @@ impl Functions<'_> {
 
     // SetCheatUsedFlag 0x00665890 (ForScript_SetCheatUsedFlag 0x00643570: the save's version struct's field 0x3E87 set to 1 when the struct has it). Kept here; the host's save writer is to write it (the VERS struct's cheat byte).
     pub(crate) fn set_cheat_used_flag(&mut self) -> Result<(), String> {
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         ui.cheat_used = true;
         Ok(())
     }
@@ -109,10 +110,10 @@ impl Functions<'_> {
     // byte read at 0x0066A7C2, `SETZ` at 0x0066A7C9). Either way it answers 0, a training mode's refusal included.
     pub(crate) fn toggle_game_pause(&mut self, m: &mut Machine) -> Result<(), String> {
         let paused = match m.stack().last().and_then(Value::int) {
-            Some(_) => m.pop_int()? != 0, // StackPopInteger, CALL 0x0066A7AB
-            None => !self.world.paused(), // CALL 0x00838210 at 0x0066A7C2
+            Some(_) => m.pop_int()? != 0,      // StackPopInteger, CALL 0x0066A7AB
+            None => !self.game.world.paused(), // CALL 0x00838210 at 0x0066A7C2
         };
-        self.world.set_paused(paused); // CALL 0x005D6740
+        self.game.world.set_paused(paused); // CALL 0x005D6740
         Ok(())
     }
 
@@ -120,7 +121,7 @@ impl Functions<'_> {
     // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
     // GetTime 0x00653C50: handler (DAOLib dev/script_commands)
     pub(crate) fn get_time(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.world.now as i32));
+        m.push(Value::Int(self.game.world.now as i32));
         Ok(())
     }
 
@@ -129,7 +130,7 @@ impl Functions<'_> {
     // be up to a second behind this one, which truncates the sum.
     // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its last reading added to the running total). Each reading's added change telescopes to the clock's whole seconds now less those at the sample the reset or load took (`World::set_clocks`, `reset_play_time`), which is what truncating `play_time` gives.
     pub(crate) fn get_play_time(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.world.play_time() as i32));
+        m.push(Value::Int(self.game.world.play_time() as i32));
         Ok(())
     }
 
@@ -139,7 +140,7 @@ impl Functions<'_> {
     // can't be read can't be played. "" or an unknown UID: 0.
     pub(crate) fn get_prc_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
         let uid = m.pop_string()?;
-        let whole = !uid.is_empty() && self.data.is_some_and(|d| d.addin_whole(&uid));
+        let whole = !uid.is_empty() && self.game.tables.is_some_and(|d| d.addin_whole(&uid));
         m.push(Value::Int(whole.into()));
         Ok(())
     }
@@ -169,24 +170,24 @@ impl Functions<'_> {
 
     // GetGraphicsDetailLevel: the host's option.
     pub(crate) fn get_graphics_detail_level(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.world.interface.graphics_detail_level));
+        m.push(Value::Int(self.game.world.interface.graphics_detail_level));
         Ok(())
     }
 
     // The options the host sets (DragonAge.ini): GetAutoPauseCombatStatus 0x0065E520, GetShowSpecialMoveFloaties
     // 0x00666340 and GetGamePlotAssist 0x00666B10 read them from ClientOptions.
     pub(crate) fn get_auto_pause_combat_status(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.world.interface.auto_pause_combat.into()));
+        m.push(Value::Int(self.game.world.interface.auto_pause_combat.into()));
         Ok(())
     }
 
     pub(crate) fn get_show_special_move_floaties(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.world.interface.show_special_move_floaties.into()));
+        m.push(Value::Int(self.game.world.interface.show_special_move_floaties.into()));
         Ok(())
     }
 
     pub(crate) fn get_game_plot_assist(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.world.interface.plot_assist));
+        m.push(Value::Int(self.game.world.interface.plot_assist));
         Ok(())
     }
 
@@ -202,7 +203,7 @@ impl Functions<'_> {
     // entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon makes no such
     // connection, so it lists none and only the add-ins count.
     pub(crate) fn is_prc_available(&mut self, m: &mut Machine) -> Result<(), String> {
-        let listed = self.data.is_some_and(|d| d.addin_count() > 0); // the manager's list, CALL 0x0066D955
+        let listed = self.game.tables.is_some_and(|d| d.addin_count() > 0); // the manager's list, CALL 0x0066D955
         m.push(Value::Int(listed.into())); // StackPushInteger, CALL 0x0066D9DF
         Ok(())
     }
@@ -304,10 +305,7 @@ mod tests {
     /// instruction after it runs, a second call included.
     #[test]
     fn set_cheat_used_flag_0x00665890_always_succeeds_and_the_script_goes_on() {
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let (mut w, _) = crate::test_support::world();
         let set = || Op::Action {
             command: SET_CHEAT_USED_FLAG,
@@ -317,7 +315,11 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_ok());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .is_ok()
+        );
         assert_eq!(machine.stack().to_vec(), [I(9)]);
         assert!(w.interface.cheat_used);
     }
@@ -349,10 +351,7 @@ mod tests {
     fn get_platform_0x00651ab0_lets_the_script_go_on() {
         use crate::scripting::commands::names::{GET_PLATFORM, SHOW_TUTORIAL};
         use crate::{
-            scripting::{
-                commands::Functions,
-                machine::{Machine, Op, Script},
-            },
+            scripting::machine::{Machine, Op, Script},
             world::World,
         };
         use std::sync::Arc;
@@ -371,7 +370,11 @@ mod tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_ok());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .is_ok()
+        );
         assert_eq!(machine.stack(), [I(1)]);
     }
 
@@ -438,17 +441,16 @@ mod tests {
         command: u16,
         cells: &[Value],
     ) -> (Result<(), String>, Vec<Value>) {
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action { command, args: 0 });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+        let result = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
     }
 

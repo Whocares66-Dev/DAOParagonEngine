@@ -65,6 +65,7 @@ pub(crate) const DEATHBLOW_BLOOD_EFFECT: i32 = 0x3F7;
 /// (0x006A635D). The effect is instant, so it goes to the host to play once ([`visuals::Order::PlayOnce`]).
 pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: &str) {
     let Some(appearance) = f
+        .game
         .world
         .get(object)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -72,7 +73,8 @@ pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: 
     else {
         return;
     };
-    if f.data
+    if f.game
+        .tables
         .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
     {
         return;
@@ -98,6 +100,7 @@ pub const DECAPITATE_BLOOD_VFX: i32 = 0x402;
 /// it; one that cannot bleed, nothing. Not for a thing that is not a creature.
 pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
     let Some(appearance) = f
+        .game
         .world
         .get(object)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -105,12 +108,13 @@ pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
     else {
         return;
     };
-    if f.data
+    if f.game
+        .tables
         .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
     {
         return;
     }
-    f.world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
+    f.game.world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
 }
 
 /// The engine integer `EffectMatcher::VfxIs` (0x00742D10) reads: `PUSH 0x2` before `CDataArrays::GetInteger` (0x00742D14).

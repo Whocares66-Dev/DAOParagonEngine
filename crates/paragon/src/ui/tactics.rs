@@ -84,6 +84,6 @@ pub(crate) fn question(
     args: &str,
 ) -> Option<(Vec<i32>, Option<Vec<i32>>)> {
     crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-        screen::question(f.world, f.data?, name, args)
+        screen::question(f.game.world, f.game.tables?, name, args)
     })
 }

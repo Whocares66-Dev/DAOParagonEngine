@@ -332,24 +332,25 @@ impl Functions<'_> {
         uber: bool,
     ) -> Option<CodexUpdate> {
         let update = self
+            .game
             .world
             .journal
             .codex
             .update_entry(resref, flag, text, updated, notify, uber)?;
         // `AddCodexAlert` does nothing in game mode 9 (the loading mode, 0x00629D00); the banner has no such test.
-        let loading = self.world.game_mode_controller.mode() == crate::gui::GameMode::Loading;
+        let loading = self.game.world.game_mode_controller.mode() == crate::gui::GameMode::Loading;
         if update.alert == Some(CodexAlert::Banner) || (update.alert.is_some() && !loading) {
-            self.world.journal.codex.pending.push(update.clone());
+            self.game.world.journal.codex.pending.push(update.clone());
         }
         if notify {
-            let module = self.world.module();
+            let module = self.game.world.module();
             let mut e = EventData::new(CODEX_UPDATED_EVENT);
             e.creator = module;
             e.target = module;
             e.strings = vec![resref.to_owned()];
             e.ints = vec![i32::from(update.was_locked), update.name as i32, text as i32];
-            let at = self.world.now;
-            self.world.queue_delayed_to(
+            let at = self.game.world.now;
+            self.game.world.queue_delayed_to(
                 module,
                 Queued {
                     at,
@@ -705,7 +706,7 @@ mod tests {
         let mut w = world_with_entry();
         let before = w.journal.codex.clone();
         assert_eq!(
-            Functions::new(&mut w).update_codex_entry("cod_none", 0, 5, true, true, true),
+            crate::scripting::delivery::functions(&mut w).update_codex_entry("cod_none", 0, 5, true, true, true),
             None
         );
         assert_eq!(w.journal.codex, before);
@@ -743,7 +744,7 @@ mod tests {
     #[test]
     fn update_codex_entry_without_notify_raises_nothing() {
         let mut w = world_with_entry();
-        let u = Functions::new(&mut w)
+        let u = crate::scripting::delivery::functions(&mut w)
             .update_codex_entry("cod_a", 0, 5, true, false, true)
             .unwrap();
         assert_eq!(u.alert, None);
@@ -757,7 +758,7 @@ mod tests {
     fn update_codex_entry_an_open_entry_gets_the_plain_alert() {
         for uber in [false, true] {
             let mut w = world_with_entry();
-            let mut f = Functions::new(&mut w);
+            let mut f = crate::scripting::delivery::functions(&mut w);
             f.update_codex_entry("cod_a", 0, 5, false, false, false);
             let u = f.update_codex_entry("cod_a", 1, 6, true, true, uber).unwrap();
             assert!(!u.was_locked);
@@ -771,14 +772,14 @@ mod tests {
     #[test]
     fn update_codex_entry_a_locked_entry_gets_the_banner_only_with_uber() {
         let mut w = world_with_entry();
-        let u = Functions::new(&mut w)
+        let u = crate::scripting::delivery::functions(&mut w)
             .update_codex_entry("cod_a", 0, 5, true, true, true)
             .unwrap();
         assert!(u.was_locked);
         assert_eq!(u.alert, Some(CodexAlert::Banner));
         assert_eq!((u.resref.as_str(), u.name), ("cod_a", 10));
         let mut w = world_with_entry();
-        let u = Functions::new(&mut w)
+        let u = crate::scripting::delivery::functions(&mut w)
             .update_codex_entry("cod_a", 0, 5, true, true, false)
             .unwrap();
         assert!(u.was_locked);
@@ -790,7 +791,7 @@ mod tests {
     #[test]
     fn update_codex_entry_queues_the_event_to_the_module_now() {
         let mut w = world_with_entry();
-        Functions::new(&mut w).update_codex_entry("cod_a", 0, 5, true, true, false);
+        crate::scripting::delivery::functions(&mut w).update_codex_entry("cod_a", 0, 5, true, true, false);
         let module = w.module();
         let events = codex_events(&w);
         assert_eq!(events.len(), 1);
@@ -812,7 +813,7 @@ mod tests {
     #[test]
     fn update_codex_entry_fills_the_event_with_resref_unlock_name_and_text() {
         let mut w = world_with_entry();
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.update_codex_entry("cod_a", 0, 5, true, true, false);
         f.update_codex_entry("cod_a", 1, 6, true, true, false);
         let events = codex_events(&w);
@@ -829,15 +830,15 @@ mod tests {
     fn update_codex_entry_loading_drops_the_plain_alert_but_not_the_banner() {
         let mut w = world_with_entry();
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         f.update_codex_entry("cod_a", 0, 5, true, true, false);
-        assert!(f.world.journal.codex.pending.is_empty());
+        assert!(f.game.world.journal.codex.pending.is_empty());
         f.update_codex_entry("cod_a", 1, 6, true, true, false);
-        assert!(f.world.journal.codex.pending.is_empty());
+        assert!(f.game.world.journal.codex.pending.is_empty());
         assert_eq!(codex_events(&w).len(), 2);
         let mut w = world_with_entry();
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
-        let u = Functions::new(&mut w)
+        let u = crate::scripting::delivery::functions(&mut w)
             .update_codex_entry("cod_a", 0, 5, true, true, true)
             .unwrap();
         assert_eq!(w.journal.codex.pending, [u]);

@@ -153,9 +153,9 @@ fn a_property_of_another_type_runs_no_script() {
 /// Whether the interface's question for the restriction [`RESTRICTION_PROPERTY`] is answered true, its script one of `conditions`.
 fn meets(g: &mut Game, conditions: &mut Conditions, c: u32, item: u32) -> bool {
     let sheets = sheets();
-    let mut f = Functions::new(&mut g.w);
-    f.data = Some(&sheets);
-    f.scripts = Some(conditions);
+    let mut f = crate::scripting::delivery::functions(&mut g.w);
+    f.game.tables = Some(&sheets);
+    f.game.scripts = Some(conditions);
     meets_item_property_condition(&mut f, c, item, RESTRICTION_PROPERTY)
 }
 

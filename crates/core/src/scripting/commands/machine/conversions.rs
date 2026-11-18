@@ -62,7 +62,7 @@ mod tests {
         GET_EVENT_INTEGER, INT_TO_STRING, PRINT_STRING,
     };
     use crate::scripting::commands::{
-        CRT_SIGNIFICANT_DIGITS, FLOAT_TO_STRING_MAX_DECIMALS, FLOAT_TO_STRING_MAX_WIDTH, Functions, X87_INDEFINITE,
+        CRT_SIGNIFICANT_DIGITS, FLOAT_TO_STRING_MAX_DECIMALS, FLOAT_TO_STRING_MAX_WIDTH, X87_INDEFINITE,
     };
     use crate::scripting::events::dispatch;
     use crate::scripting::events::{EventData, Queued};
@@ -219,7 +219,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = module;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
         }
     }
 
@@ -253,7 +257,7 @@ mod tests {
             machine.push(v.clone());
         }
         let answer = Host::call(
-            &mut Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
             &mut machine,
             crate::scripting::commands::names::FLOAT_TO_STRING,
             3,
@@ -391,7 +395,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.push(Value::String(Arc::from("abcd")));
         Host::call(
-            &mut Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
             &mut machine,
             crate::scripting::commands::names::GET_STRING_LENGTH,
             1,

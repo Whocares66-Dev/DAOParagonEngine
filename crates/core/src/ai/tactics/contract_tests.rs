@@ -6,7 +6,6 @@ use super::row::NamedFollower;
 use super::screen;
 use crate::gui::panels::crafting::ItemDisplay;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADD_TACTIC_PRESET_ID, GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, GET_NUM_TACTICS, GET_TACTIC_COMMAND,
     GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_COMMAND_PARAM, GET_TACTIC_CONDITION, GET_TACTIC_CONDITION_OBJECT,
@@ -124,8 +123,8 @@ pub(super) fn call(w: &mut World, caller: u32, command: u16, args: &[Value]) -> 
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    let mut f = Functions::new(w);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&data);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -170,8 +169,8 @@ pub(super) fn set_entry(w: &mut World, c: u32, i: i32, row: [i32; 5]) {
 /// The screen's message to `c`'s tactics, with the tables and no item templates.
 pub(super) fn send(w: &mut World, c: u32, text: &str) -> bool {
     let data = tables();
-    let mut f = Functions::new(w);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&data);
     screen::message(
         &mut f,
         c,
@@ -296,7 +295,10 @@ fn set_tactic_entry_writes_a_valid_row_and_leaves_an_invalid_one() {
     ]);
     machine.caller = hero;
     machine
-        .run(&Arc::new(Script::assemble("t", code)), &mut Functions::new(&mut w))
+        .run(
+            &Arc::new(Script::assemble("t", code)),
+            &mut crate::scripting::delivery::functions(&mut w),
+        )
         .unwrap();
     assert_eq!(row_ints(&mut w, a, 1), [0; 5]);
 }
@@ -370,8 +372,8 @@ fn a_predefined_preset_runs_event_83_on_reset_rows_and_is_then_the_creatures() {
             },
             Op::Retn,
         ];
-        let mut f = Functions::new(w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.scripts = Some(&mut scripts);
         Machine::default()
             .run(&Arc::new(Script::assemble("c", code)), &mut f)
             .unwrap();

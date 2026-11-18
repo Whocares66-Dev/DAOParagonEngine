@@ -118,7 +118,7 @@ pub fn quickslot_usable(
     o: u32,
     slot: i32,
 ) -> Result<(), Option<i32>> {
-    let bar = f.world.interface.quickbars.get(&o).ok_or(None)?;
+    let bar = f.game.world.interface.quickbars.get(&o).ok_or(None)?;
     let s = bar.slots.get(&(bar.current, slot)).ok_or(None)?;
     if s.ability == 0 {
         return Err(None);
@@ -148,6 +148,7 @@ pub fn quickslot_usable(
 /// slot from the bar.
 pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
     let Some(keys) = f
+        .game
         .world
         .interface
         .quickbars
@@ -158,23 +159,25 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
         return;
     };
     for key in keys {
-        let s = &f.world.interface.quickbars[&o].slots[&key];
+        let s = &f.game.world.interface.quickbars[&o].slots[&key];
         let (ability, tag, has_resref) = (s.ability, s.tag.clone(), !s.template.is_empty());
         // 0x0062E72D, 0x0062E735: a record with an ability; `FindInstance` at 0x0062E740.
-        if ability == 0 || crate::game::combat::ability::find_instance_for(f.world, f.data, o, ability, &tag).is_some()
+        if ability == 0
+            || crate::game::combat::ability::find_instance_for(f.game.world, f.game.tables, o, ability, &tag).is_some()
         {
             continue;
         }
         let kind = f
-            .data
+            .game
+            .tables
             .and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, ""))
             .unwrap_or(0);
         // 0x0062E750: the resref not empty; then `CreateAbilityInstance` (0x0062E763), an item ability's in its list.
         if has_resref && kind == crate::game::combat::ability::ITEM_TYPE {
-            crate::game::party::item_abilities::create_ability_instance(f.world, o, ability, &tag);
+            crate::game::party::item_abilities::create_ability_instance(f.game.world, o, ability, &tag);
         }
     }
-    if let Some(bar) = f.world.interface.quickbars.get_mut(&o) {
+    if let Some(bar) = f.game.world.interface.quickbars.get_mut(&o) {
         bar.dirty = false; // 0x0062E7B9
     }
 }
@@ -191,16 +194,17 @@ pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
 ///
 /// So the marks the movie reads lag behind: a slot's reason is asked once a cycle, and all are shown at its end.
 pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
-    if !has_party_data(f.world, o) {
+    if !has_party_data(f.game.world, o) {
         return;
     }
-    let controlled = crate::game::party::selection::controlled(f.world);
-    if controlled != o && f.world.interface.selected_char != Some(o) {
+    let controlled = crate::game::party::selection::controlled(f.game.world);
+    if controlled != o && f.game.world.interface.selected_char != Some(o) {
         return;
     }
-    let cursor = f.world.interface.quickbar_cursor.get(&o).copied().unwrap_or(0);
+    let cursor = f.game.world.interface.quickbar_cursor.get(&o).copied().unwrap_or(0);
     refresh_quickslot_usable(f, o, Some(cursor));
     let count = f
+        .game
         .world
         .interface
         .quickbars
@@ -212,7 +216,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
         publish_quickslot_reasons(f, o);
         0
     };
-    f.world.interface.quickbar_cursor.insert(o, next);
+    f.game.world.interface.quickbar_cursor.insert(o, next);
 }
 
 /// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830) as the world takes it: the GUI system's `SelectedChar` attribute
@@ -225,7 +229,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
 /// side, the screens' creature, is [`super::tree::Tree::set_selected_char`], which asks for this
 /// ([`super::tree::Tree::selected_asks`]).
 pub fn set_selected_char(f: &mut Functions<'_>, creature: u32) {
-    f.world.interface.selected_char = Some(creature);
+    f.game.world.interface.selected_char = Some(creature);
     update_quickbar_usable(f, creature);
     rebuild_movie_quick_slots(f, creature);
 }
@@ -240,14 +244,15 @@ pub fn set_selected_char(f: &mut Functions<'_>, creature: u32) {
 /// `seconds` is the frame's, asked of the client pass only for whether the creature's update runs.
 pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
     let ids: Vec<u32> = f
+        .game
         .world
         .ids()
         .into_iter()
-        .filter(|&o| has_party_data(f.world, o))
+        .filter(|&o| has_party_data(f.game.world, o))
         .collect();
     for o in ids {
-        if f.world.client_secs(o, seconds).is_some()
-            && crate::game::creature_update::client_update_combatant_block(f.world, o)
+        if f.game.world.client_secs(o, seconds).is_some()
+            && crate::game::creature_update::client_update_combatant_block(f.game.world, o)
         {
             update_quickbar_usable(f, o); // CALL 0x006BD6B0
             rebuild_movie_quick_slots(f, o); // CALL 0x006BD6BE
@@ -270,25 +275,25 @@ pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
 /// last pass (`AbilityChains::RefreshReadyFlags` 0x0062E7D0, `CollectEntriesNotIn` 0x0062E2C0). Neither is ported and the
 /// instances' IsWarning (+0x98) is not kept, so the tree answers `PendingActivation` 0 (tree.rs).
 pub fn update_quickbars(f: &mut Functions<'_>) {
-    let members = if crate::game::party::membership::in_camp(f.world) {
-        crate::game::party::membership::pool(f.world)
+    let members = if crate::game::party::membership::in_camp(f.game.world) {
+        crate::game::party::membership::pool(f.game.world)
     } else {
-        crate::game::party::membership::members(f.world)
+        crate::game::party::membership::members(f.game.world)
     };
     // The once flag of the money event (0x0062FEBB): set at the first member whose purse was written.
     let mut money_told = false;
     for o in members {
-        if f.world.get(o).is_some() {
+        if f.game.world.get(o).is_some() {
             // The creature's own update runs the rebuild each frame (`RefreshIsInParty` 0x006BD4D0, 0x006BD6BE).
             rebuild_movie_quick_slots(f, o);
             update_quickbar_usable(f, o); // CALL 0x0062FE23
             // The pool member's state, whatever the creature's own update does (CALL 0x0062FE2A): the GUI mode, whose world
             // stands still, takes a member's changed effects here.
-            crate::game::creature_update::refresh_pool_member_state(f.world, f.data, o);
+            crate::game::creature_update::refresh_pool_member_state(f.game.world, f.game.tables, o);
             // 0x0062FE98: the Money attribute's change byte, cleared as it is tested; the event once per pass.
-            if crate::game::party::member_gui_stats::take_money_changed(f.world, o) && !money_told {
+            if crate::game::party::member_gui_stats::take_money_changed(f.game.world, o) && !money_told {
                 money_told = true;
-                crate::game::party::member_gui_stats::announce_money(f.world, o);
+                crate::game::party::member_gui_stats::announce_money(f.game.world, o);
             }
         }
     }
@@ -299,14 +304,14 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
 /// (+0x64) and the record marked changed where it differs from the one kept before (+0x68). Whether it may be used is not
 /// kept: the reason is what is shown.
 fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
-    let Some(keys) = f.world.interface.quickbars.get(&o).map(Quickbar::current_slots) else {
+    let Some(keys) = f.game.world.interface.quickbars.get(&o).map(Quickbar::current_slots) else {
         return;
     };
     for (n, key) in keys.into_iter().enumerate() {
         if at.is_some_and(|at| at as usize != n) {
             continue;
         }
-        let Some((ability, tag)) = f.world.interface.quickbars[&o]
+        let Some((ability, tag)) = f.game.world.interface.quickbars[&o]
             .slots
             .get(&key)
             .map(|s| (s.ability, s.tag.clone()))
@@ -319,6 +324,7 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
         }
         .unwrap_or(-1);
         if let Some(s) = f
+            .game
             .world
             .interface
             .quickbars
@@ -335,13 +341,13 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
 /// refreshed first (`RefreshQuickslotUsable(1)` at 0x0071D369); then each record's reason is set on its ability instance
 /// (`SetInstanceError` 0x0062AFD0), in the bar's order, so of two records of one instance the later's stands.
 fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
-    let Some(bar) = f.world.interface.quickbars.get(&o) else {
+    let Some(bar) = f.game.world.interface.quickbars.get(&o) else {
         return;
     };
     if bar.current_slots().iter().any(|k| bar.slots[k].changed) {
         refresh_quickslot_usable(f, o, None);
     }
-    let world: &crate::world::World = f.world;
+    let world: &crate::world::World = f.game.world;
     let Some(bar) = world.interface.quickbars.get(&o) else {
         return;
     };
@@ -356,7 +362,7 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
         })
         .map(|s| ((s.ability, s.tag.clone()), s.reason))
         .collect();
-    if let Some(bar) = f.world.interface.quickbars.get_mut(&o) {
+    if let Some(bar) = f.game.world.interface.quickbars.get_mut(&o) {
         bar.errors.extend(found);
     }
 }
@@ -405,12 +411,12 @@ pub(crate) fn ensure_party_data(world: &mut crate::world::World, o: u32) {
 /// 8. the ability it held before, an item ability (type 4) the creature has no source for any more, is let go of
 ///    (0x0071F4A5, `RemoveAbility(ability, 4, tag, 2)`, [`drop_item_ability`]).
 pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
-    if !has_party_data(f.world, o) {
+    if !has_party_data(f.game.world, o) {
         return;
     }
     if ability == 0 {
         // 0x0062C0F0: a slot below 50 only; none above it holds anything.
-        let bar = f.world.interface.quickbars.entry(o).or_default();
+        let bar = f.game.world.interface.quickbars.entry(o).or_default();
         let current = bar.current;
         bar.slots.remove(&(current, slot));
         return;
@@ -422,11 +428,11 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     let item = if tag.is_empty() {
         OBJECT_INVALID
     } else {
-        crate::game::combat::ability::find_ability_item(f.world, o, ability, tag, false).unwrap_or(OBJECT_INVALID)
+        crate::game::combat::ability::find_ability_item(f.game.world, o, ability, tag, false).unwrap_or(OBJECT_INVALID)
     };
     let template = if !tag.is_empty() && template.is_empty() {
         // 0x0071F296: no template given, so the found item's (0x0071F2C0); none, nothing (0x0071F2D7).
-        match f.world.get(item).map(|i| i.resref.clone()) {
+        match f.game.world.get(item).map(|i| i.resref.clone()) {
             Some(resref) if !resref.is_empty() => resref,
             _ => return,
         }
@@ -434,13 +440,13 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
         template.to_owned()
     };
     // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
-    let data = f.data;
+    let data = f.game.tables;
     let int = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
     let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
     if passive {
         return;
     }
-    let bar = f.world.interface.quickbars.entry(o).or_default();
+    let bar = f.game.world.interface.quickbars.entry(o).or_default();
     let current = bar.current;
     let slot = if slot == -1 {
         // Nothing if the bar holds the ability (for that item's tag) already, else the first free slot.
@@ -467,7 +473,7 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     if !tag.is_empty() {
         f.send_training_event(TRAINING_QUICKSLOT, None);
     }
-    let Some(bar) = f.world.interface.quickbars.get_mut(&o) else {
+    let Some(bar) = f.game.world.interface.quickbars.get_mut(&o) else {
         return;
     };
     // The slot's record (`MapFindValue` 0x005D0AB0): one there is reused, its ability and tag kept for the end (0x0071F3EE)
@@ -521,7 +527,8 @@ pub fn game_mode_explore_handle_message_set_quickslot_message(
     tag: &str,
     template: &str,
 ) -> bool {
-    if f.world
+    if f.game
+        .world
         .get(o)
         .is_some_and(|c| c.kind == crate::world::state::object::ObjectType::Creature)
     {
@@ -539,10 +546,10 @@ pub fn game_mode_explore_handle_message_set_quickslot_message(
 /// at 0x006AB3B8).
 pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
     if matches!(
-        crate::game::commands::current_command_type(f.world, o),
+        crate::game::commands::current_command_type(f.game.world, o),
         crate::game::commands::ATTACK | crate::game::commands::USE_ABILITY
     ) {
-        f.world.clear_all_commands_hard(o);
+        f.game.world.clear_all_commands_hard(o);
     }
     crate::game::items::switch_weapon_set(f, o, -1);
     update_quickbar_usable(f, o);
@@ -553,12 +560,12 @@ pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
 /// (0x0071EF00): the creature's type-4 vector keeps the ability and only its instance for the tag is let go of
 /// ([`crate::game::abilities::giving`]).
 fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
-    let data = f.data;
+    let data = f.game.tables;
     if data
         .and_then(|d| d.m2da_int(1, "AbilityType", ability, ""))
         .unwrap_or(0)
         != crate::game::combat::ability::ITEM_TYPE
-        || crate::game::party::item_abilities::has_ability_source(f.world, o, ability, tag, None)
+        || crate::game::party::item_abilities::has_ability_source(f.game.world, o, ability, tag, None)
     {
         return;
     }
@@ -600,10 +607,10 @@ const TRAINING_QUICKSLOT: i32 = 0x428;
 impl Functions<'_> {
     /// A creature's quickbars, where it has them (`has_party_data`).
     pub(crate) fn quickbar(&mut self, o: u32) -> Option<&mut Quickbar> {
-        if !has_party_data(self.world, o) {
+        if !has_party_data(self.game.world, o) {
             return None;
         }
-        Some(self.world.interface.quickbars.entry(o).or_default())
+        Some(self.game.world.interface.quickbars.entry(o).or_default())
     }
 }
 
@@ -741,7 +748,6 @@ mod tests {
     use crate::gui::quickbar::QuickSlot;
     use crate::gui::quickbar::Quickbar;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::SET_QUICKSLOT;
     use crate::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
     use crate::scripting::events::Scripts;
@@ -1054,25 +1060,25 @@ mod tests {
 
         /// SetQuickslot on the hero's current bar.
         fn set(&mut self, slot: i32, ability: i32, tag: &str, template: &str) {
-            let mut f = Functions::new(&mut self.w);
-            f.data = Some(&ROWS);
-            f.scripts = Some(&mut self.scripts);
+            let mut f = crate::scripting::delivery::functions(&mut self.w);
+            f.game.tables = Some(&ROWS);
+            f.game.scripts = Some(&mut self.scripts);
             crate::gui::quickbar::set_quickslot(&mut f, self.hero, slot, ability, tag, template);
         }
 
         /// The SetQuickslotMessage's handler for creature `o`.
         fn handle(&mut self, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
-            let mut f = Functions::new(&mut self.w);
-            f.data = Some(&ROWS);
-            f.scripts = Some(&mut self.scripts);
+            let mut f = crate::scripting::delivery::functions(&mut self.w);
+            f.game.tables = Some(&ROWS);
+            f.game.scripts = Some(&mut self.scripts);
             crate::gui::quickbar::handle_message_set_quickslot_message(&mut f, o, slot, ability, tag, template);
         }
 
         /// The explore mode's SetQuickslotMessage for id `o`, with its answer (handled).
         fn explore(&mut self, o: u32, slot: i32, ability: i32, tag: &str, template: &str) -> bool {
-            let mut f = Functions::new(&mut self.w);
-            f.data = Some(&ROWS);
-            f.scripts = Some(&mut self.scripts);
+            let mut f = crate::scripting::delivery::functions(&mut self.w);
+            f.game.tables = Some(&ROWS);
+            f.game.scripts = Some(&mut self.scripts);
             crate::gui::quickbar::game_mode_explore_handle_message_set_quickslot_message(
                 &mut f, o, slot, ability, tag, template,
             )
@@ -1080,9 +1086,9 @@ mod tests {
 
         /// The hero's SwitchWeaponSetMessage, to its handler.
         fn switch(&mut self) {
-            let mut f = Functions::new(&mut self.w);
-            f.data = Some(&ROWS);
-            f.scripts = Some(&mut self.scripts);
+            let mut f = crate::scripting::delivery::functions(&mut self.w);
+            f.game.tables = Some(&ROWS);
+            f.game.scripts = Some(&mut self.scripts);
             crate::gui::quickbar::handle_message_switch_weapon_set_message(&mut f, self.hero);
         }
 
@@ -1418,8 +1424,8 @@ mod tests {
         let area = r.w.get(r.hero).unwrap().area;
         let c = r.w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         {
-            let mut f = Functions::new(&mut r.w);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(&mut r.w);
+            f.game.tables = Some(&ROWS);
             crate::gui::quickbar::set_quickslot(&mut f, c, 3, SPELL, "", "");
             crate::gui::quickbar::set_quickslot(&mut f, c, 3, 0, "", "");
         }
@@ -1914,8 +1920,8 @@ mod tests {
 
     /// One step of the usable marks (`UpdateQuickbarUsable` 0x0071D4A0), which refreshes the cursor's record.
     fn refresh_step(w: &mut World, o: u32) {
-        let mut f = Functions::new(w);
-        f.data = Some(&REFRESH_ROWS);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&REFRESH_ROWS);
         update_quickbar_usable(&mut f, o);
     }
 
@@ -2072,8 +2078,8 @@ mod tests {
             w.get_mut(hero).unwrap().equipped.insert(slot, i);
         }
         {
-            let mut f = Functions::new(&mut w);
-            f.data = Some(&REFRESH_ROWS);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&REFRESH_ROWS);
             assert_eq!(
                 quickslot_usable(&mut f, hero, 0),
                 Ok(()),
@@ -2171,8 +2177,8 @@ mod tests {
 
     /// `SetSelectedChar` (0x0060C830) with `o`, the abilities' rows at hand.
     fn select(w: &mut World, o: u32) {
-        let mut f = Functions::new(w);
-        f.data = Some(&REFRESH_ROWS);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&REFRESH_ROWS);
         set_selected_char(&mut f, o);
     }
 
@@ -2308,12 +2314,12 @@ mod tests {
         w.interface.selected_char = None;
         assert!(w.interface.quickbars[&hero].dirty, "fixture: a new bar is dirty");
         w.slice.set_client_pass([(hero, Some(0.1)), (member, Some(0.1))]);
-        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&1));
         assert!(!w.interface.quickbars[&hero].dirty, "the rebuild ran");
         assert!(!w.interface.quickbar_cursor.contains_key(&member));
         assert!(!w.interface.quickbars.contains_key(&member));
-        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2), "one step each update");
     }
 
@@ -2325,12 +2331,12 @@ mod tests {
         w.interface.quickbars.insert(hero, Quickbar::default());
         for _ in 0..3 {
             w.slice.set_client_pass([(hero, None)]);
-            update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+            update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         }
         assert!(!w.interface.quickbar_cursor.contains_key(&hero));
         assert!(w.interface.quickbars[&hero].dirty);
         w.slice.set_client_pass([(hero, Some(0.4))]);
-        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&1));
         assert!(!w.interface.quickbars[&hero].dirty);
     }
@@ -2343,7 +2349,7 @@ mod tests {
         w.interface.quickbars.insert(hero, Quickbar::default());
         w.get_mut(hero).unwrap().state.insert("combatant", 1);
         w.slice.set_client_pass([(hero, Some(0.1))]);
-        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         assert!(!w.interface.quickbar_cursor.contains_key(&hero));
         assert!(w.interface.quickbars[&hero].dirty);
     }
@@ -2356,8 +2362,8 @@ mod tests {
         let (mut w, hero, _, _) = gui_party();
         w.interface.quickbars.insert(hero, Quickbar::default());
         w.slice.set_client_pass([(hero, Some(0.1))]);
-        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2));
     }
 
@@ -2369,7 +2375,7 @@ mod tests {
         for o in [hero, member, benched] {
             w.get_mut(o).unwrap().creature.timers.effects_dirty = true;
         }
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(
             !dirty(&w, hero) && !dirty(&w, member),
             "the active party's members are walked"
@@ -2380,7 +2386,7 @@ mod tests {
         );
         let area = w.get(hero).unwrap().area;
         w.get_mut(area).unwrap().locals.ints.insert("AREA_PARTY_CAMP".into(), 1);
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(!dirty(&w, benched), "in camp the pool is walked");
     }
 
@@ -2395,7 +2401,7 @@ mod tests {
         crate::game::party::membership::set_follower_state(&mut w, late, crate::game::party::membership::ACTIVE);
         w.destroy(gone);
         w.set_money(hero, 3);
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(w.get(gone).is_none());
         assert!(!w.interface.quickbar_cursor.contains_key(&gone));
         assert!(
@@ -2415,14 +2421,14 @@ mod tests {
         w.interface.quickbars.insert(member, Quickbar::default());
         w.interface.selected_char = None;
         assert!(!w.interface.quickbar_cursor.contains_key(&hero));
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert_eq!(
             w.interface.quickbar_cursor.get(&hero),
             Some(&1),
             "an empty bar's cursor counts on"
         );
         assert!(!w.interface.quickbar_cursor.contains_key(&member));
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2));
     }
 
@@ -2437,7 +2443,7 @@ mod tests {
         w.get_mut(member).unwrap().state.remove("can_change_equipment");
         crate::game::creature_update::refresh_pool_member_state_in_update(&mut w, None, member);
         assert!(dirty(&w, member), "the creature's own update does not get to it");
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(!dirty(&w, member));
         assert_eq!(w.get(member).unwrap().state.get("can_change_equipment"), Some(&1));
     }
@@ -2449,7 +2455,7 @@ mod tests {
         let (mut w, _, member, _) = gui_party();
         let module = w.module();
         w.set_money(member, 7);
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert_eq!(money_events(&mut w), [(module, module, vec![7])]);
     }
 
@@ -2459,9 +2465,9 @@ mod tests {
     fn update_member_gui_stats_0x0062fd60_raises_no_money_event_without_a_write() {
         let (mut w, _, member, _) = gui_party();
         w.set_money(member, 7);
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         money_events(&mut w);
-        update_quickbars(&mut Functions::new(&mut w));
+        update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(money_events(&mut w).is_empty());
         assert_eq!(w.money(member), 7);
     }
@@ -2483,9 +2489,9 @@ mod tests {
             ops.push(Op::Retn);
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            let mut f = Functions::new(&mut self.w);
-            f.data = Some(&ROWS);
-            f.scripts = Some(&mut self.scripts);
+            let mut f = crate::scripting::delivery::functions(&mut self.w);
+            f.game.tables = Some(&ROWS);
+            f.game.scripts = Some(&mut self.scripts);
             let ran = machine.run(&script, &mut f).is_ok();
             (ran, machine.stack().to_vec())
         }
@@ -2619,8 +2625,8 @@ mod tests {
     impl Rig {
         /// `RebuildMovieQuickSlots` on the hero, the abilities' rows at hand.
         fn rebuild(&mut self) {
-            let mut f = Functions::new(&mut self.w);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(&mut self.w);
+            f.game.tables = Some(&ROWS);
             rebuild_movie_quick_slots(&mut f, self.hero);
         }
 
@@ -3073,7 +3079,9 @@ mod saved_tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -3090,7 +3098,9 @@ mod saved_tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
     }
 
     /// The hero's bar: its current bar and whether it is to be rebuilt.

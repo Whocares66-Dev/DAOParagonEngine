@@ -261,8 +261,8 @@ impl HeroStatsXml {
 /// - the abilities' labels (`CRules::GetString` 0x00A2CC40 at 0x007B98EC) and each item's name (0x007BA36C), read and
 ///   used for nothing.
 pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> Option<HeroStatsXml> {
-    let world = &*f.world;
-    let data = f.data;
+    let world = &*f.game.world;
+    let data = f.game.tables;
     let hero = world.hero();
     let h = world.get(hero).filter(|h| h.kind == ObjectType::Creature)?;
     // `LocString::GetText` (0x004D1EB0): the talk table's text of a name's string reference.
@@ -457,8 +457,8 @@ mod tests {
 
     /// What the function answers for the world's hero, the characters' folder `players`.
     fn written(w: &mut World, data: &Fixture, folder: &str) -> Option<HeroStatsXml> {
-        let mut f = Functions::new(w);
-        f.data = Some(data);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(data);
         write_hero_stats_xml(&f, Path::new("players"), folder)
     }
 

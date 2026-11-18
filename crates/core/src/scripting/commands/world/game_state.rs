@@ -17,7 +17,7 @@ impl Functions<'_> {
         let s = match v {
             Value::Int(i) => i.to_string(),
             Value::Float(f) => format!("{f:.6}").chars().take(30).collect(),
-            Value::Object(o) => match self.world.get(o) {
+            Value::Object(o) => match self.game.world.get(o) {
                 None => String::new(),
                 Some(x) if x.kind.is_object() => x.tag.clone(),
                 Some(_) => "OBJECT_INVALID".to_string(),
@@ -37,7 +37,7 @@ impl Functions<'_> {
         m.pop_int()?; // CALL 0x00A2F3C0 at 0x006688FA
         let entry = m.pop_string()?; // CALL 0x00A2F4C0 at 0x00668921
         m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066894C
-        self.log.push(format!("[{SCRIPT_LOG_CHANNEL}] {entry}")); // CALL 0x004BFA20 at 0x006689C7
+        self.game.print(format!("[{SCRIPT_LOG_CHANNEL}] {entry}")); // CALL 0x004BFA20 at 0x006689C7
         Ok(())
     }
 
@@ -47,14 +47,14 @@ impl Functions<'_> {
         let text = m.pop_string()?;
         m.pop_int()?;
         m.pop_float()?;
-        self.log.push(format!("screen: {text}"));
+        self.game.print(format!("screen: {text}"));
         Ok(())
     }
 
     // Warning 0x0064E450 (shared with SendToRunDatabase 174): pops the string, shows nothing.
     pub(crate) fn warning(&mut self, m: &mut Machine) -> Result<(), String> {
         let s = m.pop_string()?;
-        self.log.push(format!("warning: {s}"));
+        self.game.print(format!("warning: {s}"));
         Ok(())
     }
 
@@ -79,7 +79,7 @@ impl Functions<'_> {
     // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
     // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
     pub(crate) fn get_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mode = self.world.game_mode_controller.script_mode();
+        let mode = self.game.world.game_mode_controller.script_mode();
         m.push(Value::Int(mode as i32));
         Ok(())
     }
@@ -87,14 +87,14 @@ impl Functions<'_> {
     // GetGameDifficulty (0x00654CB0, DAOLib dev/script_commands/actionsys.md): the client options' difficulty,
     // which the host puts here (gui_options.rs); GAME_DIFFICULTY_NORMAL, 1, without one.
     pub(crate) fn get_game_difficulty(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.world.interface.game_difficulty));
+        m.push(Value::Int(self.game.world.interface.game_difficulty));
         Ok(())
     }
 
     // GetLowResTimer: the game's clock in milliseconds.
     // GetLowResTimer 0x0064E960 pushes GetTickCount() (ms since Windows started); the world clock stands in.
     pub(crate) fn get_low_res_timer(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int((self.world.now * 1000.0) as i32));
+        m.push(Value::Int((self.game.world.now * 1000.0) as i32));
         Ok(())
     }
 }

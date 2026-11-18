@@ -67,8 +67,8 @@ fn run(
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    let mut f = Functions::new(w);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = data;
     machine.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
     Ok(machine.stack().to_vec())
 }

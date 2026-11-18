@@ -141,8 +141,8 @@ impl Functions<'_> {
     /// The records the stacking rules read, over this world and its tables.
     pub(crate) fn records(&self) -> ItemRecords<'_> {
         ItemRecords {
-            world: self.world,
-            data: self.data,
+            world: self.game.world,
+            data: self.game.tables,
         }
     }
 
@@ -184,7 +184,7 @@ impl Functions<'_> {
     /// (`Add`'s walk skips the item's own index, 0x00762240's loop). Answers the stack that took the last of it, none where
     /// something is left for the caller to place.
     pub(super) fn merge_onto(&mut self, to: u32, item: u32) -> Option<u32> {
-        if self.world.inventory_flags & NO_MERGE != 0 {
+        if self.game.world.inventory_flags & NO_MERGE != 0 {
             return None;
         }
         let entries = super::inventory::ListItemLocation::of(self.records(), to, item).entries();
@@ -211,7 +211,7 @@ impl Functions<'_> {
         if !infinite && let Some(i) = self.item_mut(item) {
             i.stack -= n;
         }
-        if self.world.get(holder).is_some() {
+        if self.game.world.get(holder).is_some() {
             self.put_in(holder, id);
         }
         Some(id)

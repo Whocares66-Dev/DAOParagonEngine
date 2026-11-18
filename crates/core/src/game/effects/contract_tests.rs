@@ -324,11 +324,11 @@ fn run_with(
     let script = Arc::new(Script::assemble("contract", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    let mut f = Functions::new(w);
-    f.scripts = Some(scripts);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.scripts = Some(scripts);
+    f.game.tables = data;
     machine.run(&script, &mut f).unwrap();
-    (machine.stack().to_vec(), std::mem::take(&mut f.log))
+    (machine.stack().to_vec(), f.game.take_printed())
 }
 
 /// One script command, its arguments pushed last to first so that it pops them in order.
@@ -491,11 +491,11 @@ fn rule_with<R>(
     scripts: &mut dyn Scripts,
     step: impl FnOnce(&mut Functions<'_>) -> R,
 ) -> (R, Vec<String>) {
-    let mut f = Functions::new(w);
-    f.scripts = Some(scripts);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.scripts = Some(scripts);
+    f.game.tables = data;
     let answer = step(&mut f);
-    (answer, std::mem::take(&mut f.log))
+    (answer, f.game.take_printed())
 }
 
 /// What the host runs of the holders' requests (the suspensions and resumes of a holder made inactive or active, hidden

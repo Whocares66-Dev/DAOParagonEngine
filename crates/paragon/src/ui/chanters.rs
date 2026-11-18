@@ -45,7 +45,7 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// played).
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.0.lock().unwrap().close_panel(Screen::Chanters);
-    paragon_core::scripting::commands::Functions::new(&mut cx.world.0).clear_chanter_board();
+    paragon_core::scripting::delivery::functions(&mut cx.world.0).clear_chanter_board();
     info!("gui: chanter's board closed");
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn message(
             tree.0.lock().unwrap().chanters.clone_from(&world.0.chanter_board);
         }
         "Journal.ClearChanterBoard" | "ClearChanterBoardMessage" => {
-            paragon_core::scripting::commands::Functions::new(&mut world.0).clear_chanter_board();
+            paragon_core::scripting::delivery::functions(&mut world.0).clear_chanter_board();
             tree.0.lock().unwrap().chanters = None;
         }
         _ => return false,

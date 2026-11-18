@@ -774,7 +774,7 @@ fn for_two_seconds_after_a_cutscene_escape_opens_no_menu() {
     w.switch_input_mode(GameMode::Cutscene, GameMode::Explore);
     assert!(!w.input.modes.allows_text(menu));
     let second =
-        |w: &mut World| super::explore::update_explore_input(&mut crate::scripting::commands::Functions::new(w), 1.0);
+        |w: &mut World| super::explore::update_explore_input(&mut crate::scripting::delivery::functions(w), 1.0);
     second(&mut w);
     assert!(!w.input.modes.allows_text(menu));
     second(&mut w);

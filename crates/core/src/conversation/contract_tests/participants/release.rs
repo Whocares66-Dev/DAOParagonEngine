@@ -9,7 +9,6 @@ use crate::animation::character::CUT_WORN;
 use crate::conversation::participants::{let_go, release_effects};
 use crate::conversation::scene_objects::{AMBIENT_CONTINUE, AMBIENT_ENABLED, send_ambient_continue};
 use crate::frame::{Owed, take_owed};
-use crate::scripting::commands::Functions;
 use crate::world::placement::{Placed, SafeProbe};
 
 /// Fixture: one frame of the world's clock, in milliseconds.
@@ -165,7 +164,9 @@ fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
             .locals
             .ints
             .insert(AMBIENT_SYSTEM_STATE.into(), state);
-        let shown = Functions::new(&mut w).release_look_at(o, None).unwrap();
+        let shown = crate::scripting::delivery::functions(&mut w)
+            .release_look_at(o, None)
+            .unwrap();
         assert_eq!(
             shown,
             ReleaseShown {
@@ -240,12 +241,12 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
 
     let mut w = World::default();
     let before = w.queue_len();
-    send_ambient_continue(&mut Functions::new(&mut w), OBJECT_INVALID);
+    send_ambient_continue(&mut crate::scripting::delivery::functions(&mut w), OBJECT_INVALID);
     assert_eq!(w.queue_len(), before, "no creature: no event");
     assert!(take_owed(&mut w).is_empty(), "no creature: no update");
 
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-    send_ambient_continue(&mut Functions::new(&mut w), c);
+    send_ambient_continue(&mut crate::scripting::delivery::functions(&mut w), c);
     let (to, q) = w.next_given_to().expect("the event, delivered at once");
     assert_eq!(
         (to, q.event.kind, q.event.creator, q.event.target),
@@ -257,11 +258,20 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
     let area = w.get(w.hero()).unwrap().area;
     let c = w.add(ObjectType::Creature, "d", "", area, Vec3::ZERO);
     w.get_mut(c).unwrap().script = "npc_events".into();
-    let mut f = Functions::new(&mut w);
-    f.scripts = Some(&mut scripts);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.scripts = Some(&mut scripts);
     send_ambient_continue(&mut f, c);
-    assert_eq!(f.log.len(), 1, "the handler printed inside the call: {:?}", f.log);
-    assert!(!f.log[0].starts_with("event"), "it ran without failing: {:?}", f.log);
+    assert_eq!(
+        f.game.printed().len(),
+        1,
+        "the handler printed inside the call: {:?}",
+        f.game.take_printed()
+    );
+    assert!(
+        !f.game.printed()[0].starts_with("event"),
+        "it ran without failing: {:?}",
+        f.game.take_printed()
+    );
     assert!(!w.has_queued(AMBIENT_CONTINUE), "nothing waits for the dispatcher");
 }
 
@@ -333,12 +343,12 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
     for (case, setup, owed) in cases {
         let (mut w, c) = held_creature();
         setup(&mut w, c);
-        send_ambient_continue(&mut Functions::new(&mut w), c);
+        send_ambient_continue(&mut crate::scripting::delivery::functions(&mut w), c);
         let want: Vec<Owed> = owed.into_iter().map(|o| Owed { id: c, ms: held, ..o }).collect();
         assert_eq!(take_owed(&mut w), want, "{case}");
     }
     let (mut w, c) = held_creature();
-    send_ambient_continue(&mut Functions::new(&mut w), c);
+    send_ambient_continue(&mut crate::scripting::delivery::functions(&mut w), c);
     take_owed(&mut w);
     run_pass(&mut w, FRAME_MS, false, &mut |_, _| {});
     assert_eq!(
@@ -367,7 +377,10 @@ fn a_spawn_dead_creature_is_replayed_and_lets_go_of_its_pair() {
             ints.insert(crate::game::effects::death::SPAWN_DEAD.into(), -1);
         }
         assert_eq!(
-            Functions::new(&mut w).release_look_at(npc, None).unwrap().replay,
+            crate::scripting::delivery::functions(&mut w)
+                .release_look_at(npc, None)
+                .unwrap()
+                .replay,
             replay,
             "{case}"
         );
@@ -508,8 +521,8 @@ fn a_released_creature_is_placed_again() {
             safe,
             radius: std::cell::Cell::new(None),
         };
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&ground);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&ground);
         f.release_look_at(o, None).unwrap();
         assert_eq!(w.get(o).unwrap().position, after, "{case}");
         assert_eq!(ground.radius.get(), radius, "{case}: the safe search");
@@ -524,7 +537,10 @@ fn a_release_gives_back_the_kept_levels_first() {
     let o = w.get_mut(door).unwrap();
     o.unavailable_levels = 0b1110;
     o.saved_unavailable_levels = 0b0100;
-    assert_eq!(Functions::new(&mut w).release_look_at(door, None), None);
+    assert_eq!(
+        crate::scripting::delivery::functions(&mut w).release_look_at(door, None),
+        None
+    );
     assert_eq!(w.get(door).unwrap().unavailable_levels, 0b0100);
     assert!(w.release_shown.is_empty());
 }
@@ -553,7 +569,7 @@ fn a_release_restarts_the_objects_timer() {
         pass(&mut w);
     }
     w.frozen.clear();
-    Functions::new(&mut w).release_look_at(released, None);
+    crate::scripting::delivery::functions(&mut w).release_look_at(released, None);
     pass(&mut w);
     assert_eq!(
         w.update_ms(released, FRAME_MS),
@@ -583,7 +599,10 @@ fn a_release_restarts_the_objects_timer() {
     for _ in 0..3 {
         pass(&mut w);
     }
-    assert_eq!(Functions::new(&mut w).release_look_at(released, None), None);
+    assert_eq!(
+        crate::scripting::delivery::functions(&mut w).release_look_at(released, None),
+        None
+    );
     pass(&mut w);
     assert_eq!(
         w.slice.object_timer_update(released),

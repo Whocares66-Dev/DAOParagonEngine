@@ -8,7 +8,6 @@ pub(crate) mod trace;
 use crate::math::Vec3;
 use std::sync::Arc;
 
-use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::Op;
 use crate::scripting::machine::Script;
@@ -54,13 +53,15 @@ pub(crate) fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Va
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    machine.run(&script, &mut Functions::new(w)).unwrap();
+    machine
+        .run(&script, &mut crate::scripting::delivery::functions(w))
+        .unwrap();
     machine.stack().to_vec()
 }
 
 /// A location cell as a script holds one: an empty location (no area, the origin) kept in `w`.
 pub(crate) fn location_cell(w: &mut World) -> Value {
-    Functions::new(w).keep_location(crate::game::commands::Location::empty())
+    crate::scripting::delivery::functions(w).keep_location(crate::game::commands::Location::empty())
 }
 
 /// An effect cell as a script holds one: a type-0 effect, what `Effect()` makes, kept in `w`.

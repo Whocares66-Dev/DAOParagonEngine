@@ -253,7 +253,7 @@ pub fn handle_message_perform_ability_message(
     force_self: bool,
     selected: Option<u32>,
 ) -> PerformAbility {
-    let data = f.data;
+    let data = f.game.tables;
     let row = |column: &str| {
         data.and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, column, ability, ""))
             .unwrap_or(0)
@@ -263,16 +263,17 @@ pub fn handle_message_perform_ability_message(
         return PerformAbility::NoTargetType;
     }
     let is_creature = f
+        .game
         .world
         .get(caster)
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     if is_creature {
-        let tag = f.world.get(item).map(|o| o.tag.clone()).unwrap_or_default();
+        let tag = f.game.world.get(item).map(|o| o.tag.clone()).unwrap_or_default();
         if let Err(refusal) = crate::game::abilities::gate::can_use_ability(f, caster, ability, &tag) {
             return PerformAbility::Refused(refusal);
         }
     }
-    let w = &*f.world;
+    let w = &*f.game.world;
     let mode_on =
         row("UseType") == USE_TYPE_MODE && crate::game::combat::modal::order_sees_mode_on(w, data, caster, ability);
     let order = if on_caster(target_type, force_self, mode_on) {
@@ -305,7 +306,7 @@ pub fn handle_message_perform_ability_message_gui(
     if !in_targeting_mode {
         return false;
     }
-    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(f.world));
+    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(f.game.world));
     crate::game::party::selection::select(f, selected, false);
     true
 }
@@ -460,8 +461,8 @@ pub fn check_targeting<A>(
     if ability == 0 {
         return None;
     }
-    let keeps = crate::game::party::selection::controlled(&*f.world) == caster
-        && f.world.get(caster).is_some()
+    let keeps = crate::game::party::selection::controlled(&*f.game.world) == caster
+        && f.game.world.get(caster).is_some()
         && crate::game::combat::ability::usable(f, caster, ability).is_ok();
     (!keeps).then(|| end_targeting(aim))
 }
@@ -2253,8 +2254,8 @@ mod tests {
         selected: Option<u32>,
     ) -> PerformAbility {
         let data = order_row(row.0, row.1, row.2, TALENT);
-        let mut f = crate::scripting::commands::Functions::new(w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&data);
         handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, OBJECT_INVALID, force_self, selected)
     }
 
@@ -2496,8 +2497,8 @@ mod tests {
             .running(ORDER_ABILITY, "potion", 5.0, 4.0);
         let mut from = |item: u32| {
             let data = order_row(TARGET_SELF, 0, 0, ITEM_ABILITY);
-            let mut f = crate::scripting::commands::Functions::new(&mut w);
-            f.data = Some(&data);
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.tables = Some(&data);
             handle_message_perform_ability_message(&mut f, ORDER_ABILITY, caster, item, false, None)
         };
         assert!(matches!(from(item), PerformAbility::Refused(_)));
@@ -2522,7 +2523,7 @@ mod tests {
     /// `CheckTargeting` on `aim` in `w`: the cursor an end set, and the aim left.
     fn check(w: &mut World, aim: Option<Kept>) -> (Option<&'static str>, Option<Kept>) {
         let mut aim = aim;
-        let mut f = crate::scripting::commands::Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         let ended = check_targeting(&mut f, &mut aim, |a: &Kept| *a);
         (ended, aim)
     }
@@ -2651,7 +2652,7 @@ mod tests {
 
     fn gui_order(w: &mut World, in_targeting_mode: bool, selected_char: Option<u32>) -> bool {
         handle_message_perform_ability_message_gui(
-            &mut crate::scripting::commands::Functions::new(w),
+            &mut crate::scripting::delivery::functions(w),
             in_targeting_mode,
             selected_char,
         )

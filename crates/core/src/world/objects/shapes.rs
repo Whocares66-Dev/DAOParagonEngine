@@ -211,15 +211,15 @@ impl Functions<'_> {
         b: f32,
         exclude_dead: bool,
     ) -> Vec<Value> {
-        let mut ids = among.unwrap_or_else(|| match self.world.get(l.area) {
-            Some(area) if area.kind == ObjectType::Area => self.world.objects_by_x(l.area),
+        let mut ids = among.unwrap_or_else(|| match self.game.world.get(l.area) {
+            Some(area) if area.kind == ObjectType::Area => self.game.world.objects_by_x(l.area),
             _ => Vec::new(),
         });
         ids.retain(|&id| {
-            self.world.get(id).is_some_and(|o| {
+            self.game.world.get(id).is_some_and(|o| {
                 o.is_active()
                     && o.kind.bit() & kind != 0
-                    && !(exclude_dead && self.world.is_dead(id))
+                    && !(exclude_dead && self.game.world.is_dead(id))
                     && in_shape(
                         o.position,
                         crate::game::combat::attack::reach::space_of_target(self, id),
@@ -254,10 +254,10 @@ impl Functions<'_> {
             area: OBJECT_INVALID,
             ..Location::default()
         };
-        let Some(me) = self.world.get(creator).filter(|o| o.kind == ObjectType::Creature) else {
+        let Some(me) = self.game.world.get(creator).filter(|o| o.kind == ObjectType::Creature) else {
             return none;
         };
-        if self.world.get(me.area).is_none() {
+        if self.game.world.get(me.area).is_none() {
             return none;
         }
         let (area, at) = (me.area, me.position);
@@ -265,25 +265,26 @@ impl Functions<'_> {
             r if r > 0.0 => r,
             _ => crate::game::combat::perception::DEFAULT_RANGE,
         };
-        let radius = ability_radius(self.data, ability);
+        let radius = ability_radius(self.game.tables, ability);
         // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
         // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).
         // One killed since the rebuild is in the list, and held out of the clusters below as the exe holds it (slot 0x1D0).
         // The query is made with the mask of the creator's room (`GetRoomById` of its +0x150, +0x278, 0x00671BD2).
         let query = self
-            .data
-            .and_then(|d| d.rooms_seen(self.world, creator))
+            .game
+            .tables
+            .and_then(|d| d.rooms_seen(self.game.world, creator))
             .unwrap_or(crate::world::rooms::RoomMask::ALL);
         let found: Vec<(u32, Vec3, bool, bool)> =
-            crate::world::area::creature_tree::creatures_near(self.world, area, query, at, range)
+            crate::world::area::creature_tree::creatures_near(self.game.world, area, query, at, range)
                 .into_iter()
-                .filter_map(|id| self.world.get(id).map(|o| (id, o)))
+                .filter_map(|id| self.game.world.get(id).map(|o| (id, o)))
                 .filter(|&(_, o)| {
                     o.state.get("stealth").copied().unwrap_or(0) == 0 || at.distance(o.position) <= STEALTH_RADIUS
                 })
                 .map(|(id, o)| {
-                    let hostile = crate::game::combat::hostile_to(self.world, creator, id);
-                    (id, o.position, hostile, self.world.creature_dead(id))
+                    let hostile = crate::game::combat::hostile_to(self.game.world, creator, id);
+                    (id, o.position, hostile, self.game.world.creature_dead(id))
                 })
                 .collect();
         let n = found.len();

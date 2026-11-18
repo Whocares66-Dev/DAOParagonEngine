@@ -131,22 +131,27 @@ pub fn message(f: &mut Functions<'_>, creature: u32, text: &str, display: &mut I
     ) {
         return false;
     }
-    if PartyTactics::of(f.world, creature).is_none() {
+    if PartyTactics::of(f.game.world, creature).is_none() {
         return true;
     }
     match (name, n.as_slice()) {
         ("DirtyPreset", _) => {
-            if let Some(t) = PartyTactics::of_mut(f.world, creature) {
+            if let Some(t) = PartyTactics::of_mut(f.game.world, creature) {
                 t.mark_edited();
             }
         }
         // The message's flag is `flag != 0` (0x007AD174).
         ("RefreshTacticsData", n) => {
-            PartyTactics::refresh_items(f.world, creature, n.first().is_some_and(|&flag| flag != 0), display);
+            PartyTactics::refresh_items(
+                f.game.world,
+                creature,
+                n.first().is_some_and(|&flag| flag != 0),
+                display,
+            );
         }
         ("ValidateAction", [row, ..]) => validate_action(f, creature, *row),
         ("SavePreset", [slot, ..]) => {
-            if let Some(t) = PartyTactics::of_mut(f.world, creature) {
+            if let Some(t) = PartyTactics::of_mut(f.game.world, creature) {
                 t.save_custom(*slot);
             }
         }
@@ -159,14 +164,14 @@ pub fn message(f: &mut Functions<'_>, creature: u32, text: &str, display: &mut I
 
 /// `HandleMessage_ValidateActionMessage` (0x007B0170): the row's command checked by the rules the script command uses.
 fn validate_action(f: &mut Functions<'_>, creature: u32, row: i32) {
-    let (Some(data), Ok(row)) = (f.data, usize::try_from(row)) else {
+    let (Some(data), Ok(row)) = (f.game.tables, usize::try_from(row)) else {
         return;
     };
-    let Some(mut t) = PartyTactics::of(f.world, creature).cloned() else {
+    let Some(mut t) = PartyTactics::of(f.game.world, creature).cloned() else {
         return;
     };
-    t.validate_row(&Offers::new(f.world, data), row);
-    if let Some(own) = PartyTactics::of_mut(f.world, creature) {
+    t.validate_row(&Offers::new(f.game.world, data), row);
+    if let Some(own) = PartyTactics::of_mut(f.game.world, creature) {
         *own = t;
     }
 }
@@ -176,23 +181,23 @@ fn validate_action(f: &mut Functions<'_>, creature: u32, row: i32) {
 /// the tutorial event.
 fn load_preset(f: &mut Functions<'_>, creature: u32, place: i32, kind: i32) {
     let loaded = match kind {
-        LOAD_PREDEFINED => match PartyTactics::of_mut(f.world, creature).and_then(|t| t.predefined_at(place)) {
+        LOAD_PREDEFINED => match PartyTactics::of_mut(f.game.world, creature).and_then(|t| t.predefined_at(place)) {
             Some(id) => {
                 PartyTactics::load_predefined(f, creature, id);
                 true
             }
             None => false,
         },
-        LOAD_CUSTOM => PartyTactics::of_mut(f.world, creature).is_some_and(|t| t.load_custom(place)),
+        LOAD_CUSTOM => PartyTactics::of_mut(f.game.world, creature).is_some_and(|t| t.load_custom(place)),
         _ => {
-            if let Some(t) = PartyTactics::of_mut(f.world, creature) {
+            if let Some(t) = PartyTactics::of_mut(f.game.world, creature) {
                 t.switch_off();
             }
             false
         }
     };
     if loaded {
-        crate::gui::tutorials::queue_training_event(f.world, PRESET_LOADED_TUTORIAL);
+        crate::gui::tutorials::queue_training_event(f.game.world, PRESET_LOADED_TUTORIAL);
     }
 }
 
@@ -278,7 +283,6 @@ mod tests {
     use super::super::party_tactics::PartyTactics;
     use super::{attribute, member_count, object_name_by_id, question, set_attribute};
     use crate::gui::panels::crafting::ItemDisplay;
-    use crate::scripting::commands::Functions;
 
     /// The questions' arguments as the exe reads them: `ListTacticActions` and `ListTacticAbilities` read the creature, the
     /// target and the base in turn, a read that finds no number ending the reading (0x00714E20, 0x00714FD0);
@@ -374,7 +378,12 @@ mod tests {
         };
         let text = format!("{}.RefreshTacticsData", super::TOKEN);
         for (flag, name) in [("0", ""), ("1", "name of gen_im_potion")] {
-            super::message(&mut Functions::new(&mut w), a, &format!("{text} {flag}"), &mut shown);
+            super::message(
+                &mut crate::scripting::delivery::functions(&mut w),
+                a,
+                &format!("{text} {flag}"),
+                &mut shown,
+            );
             let t = PartyTactics::of(&w, a).unwrap();
             assert_eq!(
                 attribute(t, &["TacticsList", "0", "ItemName"]).as_deref(),
@@ -392,7 +401,7 @@ mod tests {
         assert_eq!(crate::world::properties::property_total(&w, a, 18), 2.0);
         let mut none = |_: &str, _: &mut ItemDisplay| {};
         assert!(!super::message(
-            &mut Functions::new(&mut w),
+            &mut crate::scripting::delivery::functions(&mut w),
             a,
             "GUI.SelectedChar.EquipItem 3",
             &mut none

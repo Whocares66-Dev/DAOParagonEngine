@@ -24,9 +24,9 @@ impl Functions<'_> {
         };
         let type_byte = crate::world::state::object::type_byte_of_bit(kind.max(0));
         // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without one.
-        let area = crate::game::party::selection::current_area(self.world); // CurrentArea called at 0x0066E631
+        let area = crate::game::party::selection::current_area(self.game.world); // CurrentArea called at 0x0066E631
         let members: Vec<Value> = area
-            .and_then(|a| self.world.area_lists(a))
+            .and_then(|a| self.game.world.area_lists(a))
             .map_or(&[][..], |a| a.team(type_byte, team))
             .iter()
             .map(|&id| Value::Object(id))
@@ -41,9 +41,9 @@ impl Functions<'_> {
         // overridden (SetReactionOverride): the same answer perception takes.
         let a = m.pop_object()?;
         let b = m.pop_object()?;
-        let hostile = self.world.get(a).is_some()
-            && self.world.get(b).is_some()
-            && crate::game::combat::hostile_to(self.world, a, b);
+        let hostile = self.game.world.get(a).is_some()
+            && self.game.world.get(b).is_some()
+            && crate::game::combat::hostile_to(self.game.world, a, b);
         m.push(Value::Int(hostile.into()));
         Ok(())
     }
@@ -54,13 +54,13 @@ impl Functions<'_> {
         let name = m.pop_string()?;
         // `GetObjectById` (0x005D5BE0, called at 0x0066BAA2): an area, the module or the party answers null as no
         // object does, and nothing is named (the `JZ` at 0x0066BAAB): `World::object_mut`.
-        if let Some(o) = self.world.object_mut(o) {
+        if let Some(o) = self.game.world.object_mut(o) {
             // `0066babf`: the object whose tag is exactly gen00fl_dog (a case-sensitive wstring compare) also gives
             // the party its dog's name (+0x48C, `PartyNames::dog`); the party always exists here (0x0066BACE).
             let is_dog = o.tag == DOG_TAG;
             o.strings.insert("name", name.to_string());
             if is_dog {
-                self.world.party_state.names.dog = name.to_string();
+                self.game.world.party_state.names.dog = name.to_string();
             }
         }
         Ok(())
@@ -76,18 +76,18 @@ impl Functions<'_> {
         // same.
         let o = m.pop_object()?;
         let tag = m.pop_string()?;
-        let Some(x) = self.world.object(o) else {
+        let Some(x) = self.game.world.object(o) else {
             return Ok(());
         };
         if tag.is_empty() {
             return Ok(());
         }
-        let tag = if &*tag == "player" && !self.world.is_hero(o) {
+        let tag = if &*tag == "player" && !self.game.world.is_hero(o) {
             x.tag.clone()
         } else {
             tag.to_string()
         };
-        self.world.retag(o, &tag);
+        self.game.world.retag(o, &tag);
         Ok(())
     }
 
@@ -97,11 +97,12 @@ impl Functions<'_> {
         // placeable's maximum (+0x670, as SetMaxHealth keeps it); every other object, a
         // waypoint too, and no object, -1.
         let o = m.pop_object()?;
-        let v = match self.world.get(o).map(|o| o.kind) {
+        let v = match self.game.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => self
                 .property(o, crate::game::combat::HEALTH, crate::world::properties::TOTAL)
                 .map_or(0, |v| v as i32),
             Some(ObjectType::Placeable) => self
+                .game
                 .world
                 .get(o)
                 .map_or(0, |o| o.state.get(MAX_HEALTH).copied().unwrap_or(0)),
@@ -117,7 +118,6 @@ impl Functions<'_> {
 #[cfg(test)]
 mod is_object_hostile_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{IS_OBJECT_HOSTILE, SET_REACTION_OVERRIDE};
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -220,7 +220,7 @@ mod is_object_hostile_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         ran.ok().map(|()| machine.stack().to_vec())
     }
 

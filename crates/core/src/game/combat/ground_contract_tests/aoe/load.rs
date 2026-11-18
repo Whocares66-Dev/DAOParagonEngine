@@ -13,8 +13,8 @@ use crate::game::effects::DURATION_TEMPORARY;
 fn loaded(saved: AoeData) -> (World, u32) {
     let (mut w, area) = scan_world();
     let id = w.add(ObjectType::AreaOfEffect, "SET_BY_SCRIPT", "", area, Vec3::ZERO);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&PERSISTENT);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&PERSISTENT);
     read_fields(&mut f, id, saved);
     (w, id)
 }
@@ -130,8 +130,8 @@ fn a_loaded_area_effect_is_tagged_with_its_rows_label() {
         area,
         Vec3::ZERO,
     );
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&PERSISTENT);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&PERSISTENT);
     read_fields(
         &mut f,
         id,
@@ -155,7 +155,7 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
         let (mut w, area) = scan_world();
         let c = creature_at(&mut w, area, 0.0);
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "", area, Vec3::ZERO);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         read_fields(
             &mut f,
             aoe,
@@ -176,7 +176,7 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
             });
         }
         assert_eq!(record(&w, aoe).owner, OBJECT_INVALID);
-        update_area_of_effect(&mut Functions::new(&mut w), aoe, 0.0);
+        update_area_of_effect(&mut crate::scripting::delivery::functions(&mut w), aoe, 0.0);
         let a = record(&w, aoe);
         let owner = if named { c } else { OBJECT_INVALID };
         assert_eq!((a.owner, a.linked), (owner, false), "named {named}");

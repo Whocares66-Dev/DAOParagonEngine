@@ -11,7 +11,6 @@ use crate::game::combat::ability::{
 };
 use crate::game::combat::projectile::Flying;
 use crate::game::commands::{CommandData, Location, USE_ABILITY};
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{GET_CURRENT_EVENT, SET_ABILITY_RESULT, SET_LOCAL_EVENT};
 use crate::scripting::events::{EventData, Queued, Scripts};
 use crate::scripting::machine::{Op, Script};
@@ -290,8 +289,8 @@ fn a_cast_impacts_object_1_is_the_item_only_for_an_item_ability() {
             "{case}: an arrival's"
         );
         w.get_mut(caster).unwrap().creature.cast = filled(target);
-        let mut f = Functions::new(&mut w);
-        f.data = data;
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = data;
         cast_impact(&mut f, caster);
         assert_eq!(
             w.next_due_to().unwrap().1.event.objects[1],
@@ -510,8 +509,8 @@ fn the_fire_runs_projectile_launched_from_the_loaded_record() {
         ability: ARCANE_BOLT + 1,
         ..filled(target)
     };
-    let mut f = Functions::new(&mut w);
-    f.scripts = Some(&mut scripts);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.scripts = Some(&mut scripts);
     projectile_launched(&mut f, caster, Some(&record));
     assert_eq!(w.queue_len(), queued, "run, not queued");
     let e = kept(&mut w, caster).expect("ability_core ran");
@@ -546,8 +545,8 @@ fn the_fire_pops_the_oldest_loaded_projectile() {
         }
         o.creature.loaded.load_look_at();
         let queued = w.queue_len();
-        let mut f = Functions::new(&mut w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut scripts);
         let popped = projectile_launched(&mut f, caster, record.as_ref());
         assert_eq!(popped, Some(70), "{case}");
         let loaded = &w.get(caster).unwrap().creature.loaded;
@@ -643,7 +642,7 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
         point: Vec3::new(10.0, 0.0, 0.0),
         ..CastRecord::RESET
     };
-    cast_impact(&mut Functions::new(&mut w), caster);
+    cast_impact(&mut crate::scripting::delivery::functions(&mut w), caster);
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(
         (to, q.at, q.event.kind, q.script.as_deref()),
@@ -657,7 +656,7 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
     );
     assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
     assert_eq!(q.event.locations[0].position, Vec3::new(10.0, 0.0, 0.0));
-    cast_impact(&mut Functions::new(&mut w), caster);
+    cast_impact(&mut crate::scripting::delivery::functions(&mut w), caster);
     let done = crate::scripting::events::dispatch(&mut w, &mut scripts, None);
     assert_eq!(
         done.ran.iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(),

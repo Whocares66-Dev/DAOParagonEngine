@@ -61,8 +61,8 @@ impl Functions<'_> {
     /// A property of an object as `GetCreatureProperty` answers it ([`World::property`]); none for no object.
     pub(crate) fn property(&mut self, o: u32, p: i32, value: PropertyValue) -> Option<f32> {
         self.read_property_tables();
-        self.world.get(o)?;
-        Some(self.world.property(o, p, value))
+        self.game.world.get(o)?;
+        Some(self.game.world.property(o, p, value))
     }
 
     /// A write as `SetCreatureProperty` (0x00669890) makes it, with the writer's flag set (`PUSH 1` before `SetBase` at
@@ -71,11 +71,11 @@ impl Functions<'_> {
     pub(crate) fn set_property(&mut self, o: u32, p: i32, value: PropertyValue, to: f32) {
         self.read_property_tables();
         if List::of(p).is_some_and(|(list, _)| list == List::Party) {
-            self.world.set_property_value(o, p, value, to);
+            self.game.world.set_property_value(o, p, value, to);
             return;
         }
         let old = self.property(o, p, CURRENT).unwrap_or(0.0);
-        self.world.set_property_value(o, p, value, to);
+        self.game.world.set_property_value(o, p, value, to);
         self.notify_property_changed(o, p, old, true);
     }
 
@@ -95,7 +95,7 @@ impl Functions<'_> {
         }
         self.read_property_tables();
         let old = self.property(o, p, CURRENT).unwrap_or(0.0);
-        if let Some(x) = self.world.get_mut(o) {
+        if let Some(x) = self.game.world.get_mut(o) {
             x.properties.add(p, value, delta);
         }
         self.notify_property_changed(o, p, old, flag);
@@ -126,7 +126,7 @@ impl Functions<'_> {
         if !self.is_creature(o) {
             return;
         }
-        match Crossing::of(was_dead, self.world.creature_dead(o)) {
+        match Crossing::of(was_dead, self.game.world.creature_dead(o)) {
             Crossing::Died => self.die(o, flag),
             Crossing::Revived => self.revive(o, flag),
             Crossing::Unchanged => {}
@@ -139,15 +139,15 @@ impl Functions<'_> {
     /// 0x00631F30 at 0x006BC533); the glow off (`SetGlow(0)` at 0x006BC544, the host's, drawn from state); and, unless a
     /// SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80), `SEffectsHolder_OnDeath` (0x006B3620 at 0x006BC561).
     fn die(&mut self, o: u32, flag: bool) {
-        if flag && crate::world::creature::immortal::is_immortal(self.world, o) == 0 {
+        if flag && crate::world::creature::immortal::is_immortal(self.game.world, o) == 0 {
             self.apply_death_effect(o);
         }
         self.clear_perception_list(o);
-        if crate::game::party::membership::in_party(self.world, o) {
+        if crate::game::party::membership::in_party(self.game.world, o) {
             self.refresh_survival();
         }
         if !self.simulates_death(o) {
-            crate::game::effects::death::on_death(self.world, o);
+            crate::game::effects::death::on_death(self.game.world, o);
         }
     }
 
@@ -158,32 +158,33 @@ impl Functions<'_> {
     /// (0x006BC60B, 0x006BC631); the interactive marker taken off (`RemoveInnateType2Effects` 0x0069B830 at 0x006BC638); and,
     /// unless a SimulateDeath effect is held, `SEffectsHolder_OnRevive` (0x006B3690 at 0x006BC655).
     fn revive(&mut self, o: u32, flag: bool) {
-        self.world.clear_all_commands_hard(o);
+        self.game.world.clear_all_commands_hard(o);
         if flag {
             self.remove_death_effects(o);
         }
-        if let Some(x) = self.world.get_mut(o) {
+        if let Some(x) = self.game.world.get_mut(o) {
             x.creature.decay.dead_ms = 0.0;
         }
-        if crate::game::party::membership::in_party(self.world, o) {
+        if crate::game::party::membership::in_party(self.game.world, o) {
             self.refresh_survival();
         }
-        crate::game::combat::aoe::refresh_trigger_membership(self.world, o);
-        if let Some(x) = self.world.get_mut(o)
+        crate::game::combat::aoe::refresh_trigger_membership(self.game.world, o);
+        if let Some(x) = self.game.world.get_mut(o)
             && x.locals.ints.get(crate::game::effects::death::SPAWN_DEAD) == Some(&1)
         {
             x.locals.set_int(crate::game::effects::death::SPAWN_DEAD, 0);
         }
         self.remove_markers(o);
         if !self.simulates_death(o) {
-            crate::game::effects::death::on_revive(self.world, o);
+            crate::game::effects::death::on_revive(self.game.world, o);
         }
     }
 
     /// Whether a SimulateDeath effect is held (`EffectsHolder::HasSimulateDeath(0)` 0x0079FD80): the death and revive hooks
     /// wait for it to end.
     fn simulates_death(&self, o: u32) -> bool {
-        self.world
+        self.game
+            .world
             .get(o)
             .is_some_and(crate::game::effects::death::has_simulate_death)
     }
@@ -200,17 +201,18 @@ impl Functions<'_> {
             return;
         };
         if matches!(now.partial_cmp(&0.0), Some(Greater) | None)
-            || crate::scripting::events::gated(&*self.world, o, MANA_STAM_DEPLETED)
+            || crate::scripting::events::gated(&*self.game.world, o, MANA_STAM_DEPLETED)
         {
             return;
         }
-        crate::game::creature_update::raise(self.world, o, MANA_STAM_DEPLETED, Vec::new());
+        crate::game::creature_update::raise(self.game.world, o, MANA_STAM_DEPLETED, Vec::new());
     }
 
     /// The effects holder's `RemoveDeathEffects` (0x007A0D30, through `RemoveMatchingEffects` with the protection off): every
     /// effect of duration type DEATH removed, each with its REMOVE_EFFECT.
     pub(crate) fn remove_death_effects(&mut self, o: u32) {
         let ids: Vec<i32> = self
+            .game
             .world
             .get(o)
             .map(|x| {
@@ -242,11 +244,11 @@ pub(crate) fn set_health(world: &mut World, o: u32, value: i32) {
 /// dies as any notified write kills: its perception forgotten and the death hook run, a second death effect refused as
 /// its holder has one. An immortal creature's health is held at 1 and it lives.
 pub fn die_if_saved_dead(f: &mut Functions<'_>, o: u32) {
-    let dead_on_top = f
-        .world
-        .get(o)
-        .is_some_and(|x| x.kind == ObjectType::Creature && crate::game::effects::death::has_top_death_effect(x, false));
-    if dead_on_top && crate::world::properties::health_of(f.world, o) > 0 {
+    let dead_on_top =
+        f.game.world.get(o).is_some_and(|x| {
+            x.kind == ObjectType::Creature && crate::game::effects::death::has_top_death_effect(x, false)
+        });
+    if dead_on_top && crate::world::properties::health_of(f.game.world, o) > 0 {
         f.set_property(o, HEALTH, CURRENT, 0.0);
     }
 }

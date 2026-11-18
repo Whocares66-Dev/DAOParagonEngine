@@ -494,19 +494,25 @@ fn rings_of_mut(world: &mut World, creature: u32) -> Option<&mut MeleeRings> {
 /// meleering rows ([`ring_datas`]), each read once here; then the centres made (CALL 0x006AC4F9). Its own claims on others'
 /// rings stay. Nothing for an object that is not a creature.
 pub fn create_melee_rings(f: &mut Functions<'_>, creature: u32) {
-    if !f.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+    if !f
+        .game
+        .world
+        .get(creature)
+        .is_some_and(|o| o.kind == ObjectType::Creature)
+    {
         return;
     }
     let rings = ring_datas(f, creature).into_iter().map(Ring::new).collect();
-    if let Some(r) = rings_of_mut(f.world, creature) {
+    if let Some(r) = rings_of_mut(f.game.world, creature) {
         *r = MeleeRings { rings };
     }
-    update_melee_ring_centre(f.world, creature);
+    update_melee_ring_centre(f.game.world, creature);
 }
 
 /// The build for a creature never given its model (a fixture's), at an ask that can write its rings: see the module's head.
 fn build_if_never_built(f: &mut Functions<'_>, creature: u32) {
     let never = f
+        .game
         .world
         .get(creature)
         .is_some_and(|o| o.kind == ObjectType::Creature && !o.creature.melee_rings.built());
@@ -567,9 +573,10 @@ fn place_faces_away(centre: Vec3, radius: f32, place: usize, point: Vec3) -> boo
 
 /// Ring 0's row (`CreateMeleeRings` 0x006AC2A0): the creature's personal space and its appearance row's ring columns.
 fn ring_data(f: &Functions<'_>, object: u32) -> RingData {
-    let appearance = f.world.get(object).map_or(0, |o| o.appearance);
+    let appearance = f.game.world.get(object).map_or(0, |o| o.appearance);
     let float = |column: &str| {
-        f.data
+        f.game
+            .tables
             .and_then(|d| d.m2da_float(TABLE_APPEARANCE, column, appearance, ""))
     };
     // `CreateMeleeRings` (0x006AC2A0) reads ring 0's columns into zeroed locals (0x006AC2D8..0x006AC2F4), so a missing one is
@@ -599,8 +606,8 @@ fn ring_data(f: &Functions<'_>, object: u32) -> RingData {
 fn ring_datas(f: &Functions<'_>, object: u32) -> Vec<RingData> {
     let first = ring_data(f, object);
     let mut out = vec![first];
-    let appearance = f.world.get(object).map_or(0, |o| o.appearance);
-    let Some(data) = f.data else {
+    let appearance = f.game.world.get(object).map_or(0, |o| o.appearance);
+    let Some(data) = f.game.tables else {
         return out;
     };
     let mut last = RingData { offset: 0.0, ..first };
@@ -663,7 +670,7 @@ pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
 /// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::game::combat::attack::line_of_sight::placeable_strike_point`]); every other object
 /// keeps the base `CCObject::GetStrikePoint` (0x0069A090): its position (+0x120..+0x128), whatever `from` is.
 pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
-    let Some(t) = f.world.get(target) else {
+    let Some(t) = f.game.world.get(target) else {
         return from;
     };
     match t.kind {
@@ -677,7 +684,7 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
 /// `target`'s rings in the order of `|from - centre| - radius` (the sort `0x007CBCA0`, as the claim's) whose disabled arc is
 /// under a whole turn (`MeleeRing::ArcLength` `0x007CAD50`, 0x007CC259..0x007CC269); none where no ring is usable.
 pub fn nearest_usable_ring(f: &Functions<'_>, target: u32, from: Vec3) -> Option<(Vec3, f32)> {
-    let rings = rings_of(f.world, target)?;
+    let rings = rings_of(f.game.world, target)?;
     rings
         .nearest_first(from)
         .into_iter()
@@ -898,6 +905,7 @@ pub fn melee_ring_place(
     fits: RingFit<'_>,
 ) -> Option<Vec3> {
     let at = f
+        .game
         .world
         .get(attacker)
         .filter(|a| a.kind == ObjectType::Creature)?
@@ -908,21 +916,21 @@ pub fn melee_ring_place(
         id: attacker,
         at,
         space: per_space(f, attacker),
-        offset: rings_of(f.world, attacker)
+        offset: rings_of(f.game.world, attacker)
             .and_then(|r| r.rings.first())
             .map_or(0.0, |r| r.row.offset),
     };
-    if claim && let Some(rings) = rings_of_mut(f.world, target) {
+    if claim && let Some(rings) = rings_of_mut(f.game.world, target) {
         rings.release(attacker);
     }
-    let world = &*f.world;
+    let world = &*f.game.world;
     let rings = rings_of(world, target)?;
     let fit = |p: Vec2| fits.fits(world, attacker, p, me.space);
     let (ring, found) = rings
         .nearest_first(at)
         .into_iter()
         .find_map(|i| rings.rings[i].find_place(&me, &fit).map(|found| (i, found)))?;
-    if claim && let Some(rings) = rings_of_mut(f.world, target) {
+    if claim && let Some(rings) = rings_of_mut(f.game.world, target) {
         rings.rings[ring].take(&found, attacker);
     }
     Some(found.point)
@@ -1174,24 +1182,24 @@ fn mark_near(ring: &mut Ring, walls: &RingWalls<'_>) {
 ///    creatures its owner perceives, every id of its set that is a creature, in ascending id up to the owner's own.
 pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: Walls<'_>) {
     build_if_never_built(f, owner);
-    if f.world.get(owner).is_some_and(|o| !o.scene.shown()) {
-        update_melee_ring_centre(f.world, owner); // CALL 0x006AC54C
+    if f.game.world.get(owner).is_some_and(|o| !o.scene.shown()) {
+        update_melee_ring_centre(f.game.world, owner); // CALL 0x006AC54C
     }
-    let Some(mut rings) = rings_of_mut(f.world, owner).map(std::mem::take) else {
+    let Some(mut rings) = rings_of_mut(f.game.world, owner).map(std::mem::take) else {
         return;
     };
     let in_use = |r: &Ring| !r.unclaimed() || r.row.always;
     if !rings.rings.iter().any(in_use) {
         rings.rings.iter_mut().for_each(Ring::clear);
-        if let Some(r) = rings_of_mut(f.world, owner) {
+        if let Some(r) = rings_of_mut(f.game.world, owner) {
             *r = rings;
         }
         return;
     }
-    let face = f.world.get(owner).map_or(0.0, ring_facing);
+    let face = f.game.world.get(owner).map_or(0.0, ring_facing);
     let bodies = perceived_bodies(f, owner);
-    let area = f.world.get(owner).map(|o| o.area);
-    let world = &*f.world;
+    let area = f.game.world.get(owner).map(|o| o.area);
+    let world = &*f.game.world;
     // The owner's area's grid (`AreaGridMap::Find` 0x00A486A0 in 0x00A46FC0, 0x00A471E0 and 0x00A473A0), as it stands now.
     let grid = area.and_then(|a| world.walk_grids.get(a));
     let ring_clear = |c: Vec2, r: f32| grid.is_some_and(|g| g.is_free_with(c, r, false, false));
@@ -1217,7 +1225,7 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: Walls<'_>) {
             ring.mark_perceived_body(who, at, space);
         }
     }
-    if let Some(r) = rings_of_mut(f.world, owner) {
+    if let Some(r) = rings_of_mut(f.game.world, owner) {
         *r = rings;
     }
 }
@@ -1229,6 +1237,7 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: Walls<'_>) {
 /// guard mark the later one would have made.
 fn perceived_bodies(f: &Functions<'_>, owner: u32) -> Vec<(u32, Vec3, f32)> {
     let mut perceived = f
+        .game
         .world
         .get(owner)
         .map_or_else(Vec::new, |o| o.creature.perception.perceived().collect::<Vec<_>>());
@@ -1237,7 +1246,7 @@ fn perceived_bodies(f: &Functions<'_>, owner: u32) -> Vec<(u32, Vec3, f32)> {
         .into_iter()
         .take_while(|&who| who != owner)
         .filter_map(|who| {
-            let o = f.world.get(who).filter(|o| o.kind == ObjectType::Creature)?;
+            let o = f.game.world.get(who).filter(|o| o.kind == ObjectType::Creature)?;
             Some((who, o.position, per_space(f, who)))
         })
         .collect()
@@ -1268,14 +1277,14 @@ pub fn with_own_stamp_lifted<T>(
     attacker: u32,
     claim: impl FnOnce(&mut Functions<'_>) -> T,
 ) -> T {
-    let lifted = f.world.walk_grid_of_mut(attacker).and_then(|g| {
+    let lifted = f.game.world.walk_grid_of_mut(attacker).and_then(|g| {
         let stamp = g.creature_stamp(attacker).copied()?;
         g.lift_creature(attacker);
         Some(stamp)
     });
     let out = claim(f);
     if let Some(stamp) = lifted
-        && let Some(g) = f.world.walk_grid_of_mut(attacker)
+        && let Some(g) = f.game.world.walk_grid_of_mut(attacker)
     {
         g.place_creature(attacker, stamp);
     }
@@ -1296,14 +1305,15 @@ pub fn melee_place(f: &mut Functions<'_>, attacker: u32, target: u32) -> Option<
 #[cfg(test)]
 pub(crate) fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
     let mut owners: Vec<u32> = f
+        .game
         .world
         .ids()
         .into_iter()
-        .filter(|&id| rings_of(f.world, id).is_some())
+        .filter(|&id| rings_of(f.game.world, id).is_some())
         .collect();
     owners.sort_unstable();
     for owner in owners {
-        if crate::frame::turn_of(f.world, owner).is_some_and(|t| t.statue_block) {
+        if crate::frame::turn_of(f.game.world, owner).is_some_and(|t| t.statue_block) {
             refresh_melee_ring(f, owner, Walls::Given(walls));
         }
     }
@@ -1371,7 +1381,7 @@ impl Stall {
 /// `InMeleeReach` (slot 33, `0x006A3D00`): the centres at most both personal spaces and 1.2 m
 /// apart, and the attacker `WithinBand` (1.2 m, least 0) of the place in x and y alone.
 pub fn in_melee_reach(f: &Functions<'_>, attacker: u32, target: u32, place: Vec2) -> bool {
-    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+    let (Some(a), Some(t)) = (f.game.world.get(attacker), f.game.world.get(target)) else {
         return false;
     };
     let (a, t) = (a.position, t.position);
@@ -1386,7 +1396,7 @@ pub fn in_melee_reach(f: &Functions<'_>, attacker: u32, target: u32, place: Vec2
 /// (0, 0, 0).
 pub fn ring_centre(f: &mut Functions<'_>, creature: u32, ring: i32) -> Option<Vec3> {
     build_if_never_built(f, creature);
-    rings_of(f.world, creature)?
+    rings_of(f.game.world, creature)?
         .rings
         .get(ring as u32 as usize)
         .map(|r| r.centre)

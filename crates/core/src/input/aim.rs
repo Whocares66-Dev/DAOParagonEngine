@@ -213,9 +213,9 @@ fn sized(shape: AimShape, size: f32, length: f32, scale: f32) -> Aim {
 /// [`crate::gui::explore_targeting::check_targeting`], `CanUseAbility` asked with the install's tables `f` carries); a
 /// script's request is left alone.
 pub fn check_targeting(f: &mut crate::scripting::commands::Functions<'_>) {
-    let mut aim = f.world.input.aim.take();
+    let mut aim = f.game.world.input.aim.take();
     let ended = crate::gui::explore_targeting::check_targeting(f, &mut aim, |aim: &Aim| (aim.caster, aim.ability));
-    f.world.input.aim.put_back(aim, ended);
+    f.game.world.input.aim.put_back(aim, ended);
 }
 
 impl crate::world::World {
@@ -239,10 +239,10 @@ pub fn use_ability(
     target: u32,
     point: Option<crate::math::Vec3>,
 ) -> crate::gui::explore_actions::AbilityOrder {
-    let mut aim = f.world.input.aim.take();
+    let mut aim = f.game.world.input.aim.take();
     let (order, cursor) =
         crate::gui::explore_actions::game_mode_explore_use_ability(f, &mut aim, ability, caster, item, target, point);
-    f.world.input.aim.put_back(aim, Some(cursor));
+    f.game.world.input.aim.put_back(aim, Some(cursor));
     order
 }
 

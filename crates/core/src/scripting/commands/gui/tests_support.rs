@@ -22,10 +22,7 @@ pub(crate) mod tests {
         ops: Vec<crate::scripting::machine::Op>,
     ) -> (bool, Vec<Value>, Vec<String>) {
         use crate::scripting::commands::names::SHOW_PARTY_PICKER_GUI;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops = ops;
         ops.push(Op::Action {
             command: SHOW_PARTY_PICKER_GUI,
@@ -34,9 +31,9 @@ pub(crate) mod tests {
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(w);
+        let mut functions = crate::scripting::delivery::functions(w);
         let ran = machine.run(&script, &mut functions).is_ok();
-        let log = std::mem::take(&mut functions.log);
+        let log = functions.game.take_printed();
         (ran, machine.stack().to_vec(), log)
     }
 
@@ -55,17 +52,16 @@ pub(crate) mod tests {
         command: u16,
         cells: &[Value],
     ) -> (Result<(), String>, Vec<Value>) {
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action { command, args: 1 });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+        let result = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
     }
 }

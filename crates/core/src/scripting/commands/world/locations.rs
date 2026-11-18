@@ -59,9 +59,9 @@ impl Functions<'_> {
         // (0x0073DE70) with creatureCheck 0: the walk grid's IsFree and one ray clear of the level and every creature's
         // controller (none excepted), the radius the literal 0.5. No test of creatures' positions.
         let l = self.pop_location(m)?;
-        let safe = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) && {
+        let safe = self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) && {
             let probe = self.safe_probe_at(l.area, LOCATION_SAFE_RADIUS, None);
-            match self.data.and_then(|d| d.location_safe(l.position, &probe)) {
+            match self.game.tables.and_then(|d| d.location_safe(l.position, &probe)) {
                 Some(safe) => safe,
                 None => probe.controllers_clear_of_ray(l.position),
             }
@@ -80,10 +80,11 @@ impl Functions<'_> {
         // with its z snapped; nothing found (answer 0, out the handler's zeroed vector) comes back (0, 0, 0). No area
         // leaves the location as it came. Where the host has no walk grid to search, nothing is searched either.
         let mut l = self.pop_location(m)?;
-        if self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) {
+        if self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) {
             let probe = self.safe_probe_at(l.area, LOCATION_SAFE_RADIUS, None);
             match self
-                .data
+                .game
+                .tables
                 .and_then(|d| d.safe_search(l.position, GET_SAFE_LOCATION_RADIUS, &probe))
             {
                 Some(crate::world::placement::SafeSearch::Stopped(out)) => l.position = out,
@@ -107,7 +108,6 @@ mod tests {
     // at 0x0065B1FD), so a script sees the opposite of what it asks. The grid itself is the host's: the rule that
     // `ISLOCATIONSAFE`'s first test, `Grid::CircleClear` 0x00A46FC0, reads a far off-grid point as clear is pinned over a real
     // grid in the host (`walkgrid.rs`, `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{
         GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION, GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION,
         IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
@@ -178,8 +178,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
-        f.data = Some(host);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(host);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -247,7 +247,11 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .is_err()
+        );
     }
 
     /// GetPositionFromLocation(GetSafeLocation(Location(area, at, 0))) as a script runs it, the host answering `host`.
@@ -270,8 +274,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
-        f.data = Some(host);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(host);
         machine.run(&script, &mut f).unwrap();
         match machine.stack() {
             [Value::Float(x), Value::Float(y), Value::Float(z)] => Vec3::new(*x, *y, *z),
@@ -343,7 +347,9 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .unwrap();
             assert_eq!(machine.stack(), [Value::Int(1)], "{at:?}");
         }
     }
@@ -412,8 +418,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let mut f = Functions::new(w);
-        f.data = host;
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = host;
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -510,7 +516,11 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .is_err()
+        );
     }
 }
 
@@ -519,7 +529,6 @@ mod tests {
 #[cfg(test)]
 mod set_location_area_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{
         GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION, GET_ORIENTATION_FROM_LOCATION, GET_POSITION_FROM_LOCATION,
         LOCATION, SET_LOCATION_AREA,
@@ -559,7 +568,9 @@ mod set_location_area_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        machine.run(&script, &mut Functions::new(w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -625,7 +636,11 @@ mod set_location_area_tests {
         ));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                .is_err()
+        );
     }
 }
 
@@ -635,7 +650,6 @@ mod set_location_area_tests {
 mod set_location_position_tests {
     use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::SET_LOCATION_POSITION;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -722,7 +736,7 @@ mod set_location_position_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         ran.ok().map(|()| machine.stack().to_vec())
     }
 
@@ -795,7 +809,6 @@ mod set_location_position_tests {
 mod set_location_facing_tests {
     use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_FACING};
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::Engine;
@@ -901,7 +914,7 @@ mod set_location_facing_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         ran.ok().map(|()| machine.stack().to_vec())
     }
 
@@ -927,7 +940,6 @@ mod set_location_facing_tests {
 mod get_orientation_from_location_tests {
     use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_ORIENTATION_FROM_LOCATION;
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::Engine;
@@ -999,7 +1011,7 @@ mod get_orientation_from_location_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         ran.ok().map(|()| machine.stack().to_vec())
     }
 
@@ -1030,7 +1042,6 @@ mod get_orientation_from_location_tests {
 mod set_location_orientation_tests {
     use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_ORIENTATION};
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::Engine;
@@ -1137,7 +1148,7 @@ mod set_location_orientation_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = w.hero();
-        let ran = machine.run(&script, &mut Functions::new(w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
         ran.ok().map(|()| machine.stack().to_vec())
     }
 

@@ -66,7 +66,7 @@ pub enum BodyChange {
 /// that is a creature, `value` the script's int. The `InCombat` attribute's notification at the end (its slot +0x54) has no
 /// reader in Paragon.
 pub fn set_combat_state(f: &mut Functions<'_>, o: u32, value: i32) {
-    let Some(x) = f.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+    let Some(x) = f.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
         return;
     };
     let state = CombatState::from_script(value);
@@ -79,7 +79,7 @@ pub fn set_combat_state(f: &mut Functions<'_>, o: u32, value: i32) {
     } else {
         leave(f, o);
     }
-    crate::ai::ai_level::update_ai_level(f.world, o);
+    crate::ai::ai_level::update_ai_level(f.game.world, o);
 }
 
 /// The creature as the enter and the leave read it.
@@ -98,8 +98,8 @@ struct Readiness {
 
 impl Readiness {
     fn of(f: &Functions<'_>, o: u32) -> Self {
-        let x = f.world.get(o);
-        let humanoid = if f.data.is_some() {
+        let x = f.game.world.get(o);
+        let humanoid = if f.game.tables.is_some() {
             crate::game::combat::attack::deathblow_start::combat_humanoid(f, o)
         } else {
             x.is_some_and(|x| x.state.get("humanoid").copied().unwrap_or(0) != 0)
@@ -108,7 +108,7 @@ impl Readiness {
             humanoid,
             weapons_drawn: x.is_some_and(|o| o.creature.combat.weapons_drawn()),
             keeps_weapons_drawn: x.is_some_and(|x| x.creature.combat.keeps_weapons_drawn()),
-            busy: crate::game::commands::current_command_type(f.world, o) != 0,
+            busy: crate::game::commands::current_command_type(f.game.world, o) != 0,
             moving: x.is_some_and(|x| x.creature.movement_state != 0),
         }
     }
@@ -124,8 +124,8 @@ fn enter(f: &mut Functions<'_>, o: u32) {
         }
     } else if !me.weapons_drawn {
         if !me.busy {
-            let draw = weapon_command(true, || f.world.random.crt_rand()); // `rand()` at 0x006ABAB2
-            f.world.add_command(o, draw); // 0x006ABB0F
+            let draw = weapon_command(true, || f.game.world.random.crt_rand()); // `rand()` at 0x006ABAB2
+            f.game.world.add_command(o, draw); // 0x006ABB0F
         } else if me.moving {
             ask(
                 f,
@@ -142,7 +142,7 @@ fn enter(f: &mut Functions<'_>, o: u32) {
 
 /// `CCCreature::LeaveCombat` (0x006ABBF0).
 fn leave(f: &mut Functions<'_>, o: u32) {
-    if let Some(x) = f.world.get_mut(o) {
+    if let Some(x) = f.game.world.get_mut(o) {
         x.creature.combat.set_attack_target(None);
     }
     let me = Readiness::of(f, o);
@@ -164,8 +164,8 @@ fn leave(f: &mut Functions<'_>, o: u32) {
                 },
             ); // 0x006ABC85
         } else {
-            let sheathe = weapon_command(false, || f.world.random.crt_rand()); // `rand()` at 0x006ABCB1
-            f.world.add_command(o, sheathe); // 0x006ABD15
+            let sheathe = weapon_command(false, || f.game.world.random.crt_rand()); // `rand()` at 0x006ABCB1
+            f.game.world.add_command(o, sheathe); // 0x006ABD15
         }
         return;
     }
@@ -173,7 +173,7 @@ fn leave(f: &mut Functions<'_>, o: u32) {
 }
 
 fn ask(f: &mut Functions<'_>, o: u32, change: BodyChange) {
-    f.world.combat_body.push((o, change));
+    f.game.world.combat_body.push((o, change));
 }
 
 /// A row of anim_combat played as a command put in front of the queue (`QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)` with

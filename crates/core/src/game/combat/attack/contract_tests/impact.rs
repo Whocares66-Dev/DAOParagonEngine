@@ -9,7 +9,6 @@ use crate::game::combat::attack::swing::{
     LEFT_SWING, impact_hand, on_anim_event_attack_impact, on_attack_impact_reaction_event, swing_is_main_hand,
 };
 use crate::game::combat::attack::tests_support::{fight as scripted, impact_effect, pending};
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -34,7 +33,7 @@ fn both_hands() -> (World, u32, u32) {
 /// The attacker's clip reaches an attack-impact event of `text`: the ATTACK_IMPACT events raised, each as its target,
 /// result and damage effect.
 fn impact_event(world: &mut World, attacker: u32, text: &str) -> Vec<(u32, i32, i32)> {
-    let mut f = Functions::new(world);
+    let mut f = crate::scripting::delivery::functions(world);
     on_anim_event_attack_impact(&mut f, attacker, text);
     std::iter::from_fn(|| world.next_given_to())
         .map(|(_, q)| q.event)
@@ -103,8 +102,8 @@ fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
     let (mut w, mut scripts, a, t) = scripted(HIT, RESULT_MISS);
     let done = w.get_mut(a).unwrap().current.take().unwrap();
     w.end_shared_creature(a, &done, SUCCESSFUL);
-    let mut f = Functions::new(&mut w);
-    f.scripts = Some(&mut scripts);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.scripts = Some(&mut scripts);
     let mut e = EventData::new(COMMAND_PENDING);
     e.objects = vec![a, t];
     let _ = f.run_on_object(a, e);

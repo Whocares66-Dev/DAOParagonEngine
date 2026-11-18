@@ -177,7 +177,7 @@ pub fn order_sees_mode_on(
 impl Functions<'_> {
     /// `0x006B9970`: the creature's scripts asked to switch a modal ability off (the module's head).
     pub(crate) fn switch_modal_off(&mut self, creature: u32, ability: i32) {
-        if self.world.get(creature).is_none() {
+        if self.game.world.get(creature).is_none() {
             return;
         }
         let mut e = EventData::new(crate::game::combat::attack::COMMAND_PENDING);
@@ -185,16 +185,16 @@ impl Functions<'_> {
         e.ints = vec![crate::game::commands::USE_ABILITY, ability];
         e.objects = vec![creature, creature];
         if let Err(error) = self.run_on_object(creature, e) {
-            self.log
-                .push(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
+            self.game
+                .print(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
         }
         // After the event: the blend tree off, queued when the creature has no command under way (0x0073C600 answering 0,
         // 0x006B9A75: a command queued and not begun is not counted), else applied at once.
-        let queued = crate::game::commands::current_command_type(self.world, creature) == 0;
+        let queued = crate::game::commands::current_command_type(self.game.world, creature) == 0;
         if let Some(tree) = self.blend_tree(ability) {
             if queued {
                 queue_blend_tree(self, creature, tree, false, false);
-            } else if let Some(o) = self.world.get_mut(creature) {
+            } else if let Some(o) = self.game.world.get_mut(creature) {
                 o.creature.blend_tree_changes.push(BlendTreeChange { tree });
             }
         }
@@ -202,7 +202,8 @@ impl Functions<'_> {
 
     /// An ability's abi_base `BlendTree`, none where empty.
     fn blend_tree(&self, ability: i32) -> Option<String> {
-        self.data
+        self.game
+            .tables
             .and_then(|d| d.m2da_string(TABLE_ABILITIES, BLEND_TREE, ability, ""))
             .filter(|t| !t.is_empty())
     }
@@ -216,15 +217,17 @@ impl Functions<'_> {
     /// [`CreatureData::ability_gui`](crate::game::combat::CreatureData). `SwitchModalAbilityOff` ([`Self::switch_modal_off`]) is
     /// another path with no hand test.
     pub fn set_modal_ability(&mut self, creature: u32, ability: i32, on: bool, quiet: bool) {
-        if self.world.get(creature).is_none() {
+        if self.game.world.get(creature).is_none() {
             return;
         }
         let tree = self.blend_tree(ability);
         let hands_allow = self.held_items_allow_tree(creature);
         // SetAbilityGuiAttribute's gates (0x00719A48, 0x00719A58): the stats' CreatureAbilities and the ability's instance.
-        let has_party_data = crate::gui::quickbar::has_party_data(self.world, creature);
-        let found = crate::game::combat::ability::find_instance(self.world, self.data, creature, ability);
-        let Some(o) = self.world.get_mut(creature) else { return };
+        let has_party_data = crate::gui::quickbar::has_party_data(self.game.world, creature);
+        let found = crate::game::combat::ability::find_instance(self.game.world, self.game.tables, creature, ability);
+        let Some(o) = self.game.world.get_mut(creature) else {
+            return;
+        };
         let listed = o.creature.modal.contains(&ability);
         let changed = on != listed;
         if on && changed {
@@ -244,7 +247,9 @@ impl Functions<'_> {
         if let Some(tree) = tree.filter(|_| hands_allow) {
             queue_blend_tree(self, creature, tree, on, quiet);
         }
-        let Some(o) = self.world.get_mut(creature) else { return };
+        let Some(o) = self.game.world.get_mut(creature) else {
+            return;
+        };
         o.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
     }
 
@@ -252,13 +257,16 @@ impl Functions<'_> {
     /// held item's base item (+0x464) gives its bitm_base column 0x074DC804 where the row has one; the tree plays when
     /// either hand reads 1. Only two items whose values are both other than 1 forbid it.
     fn held_items_allow_tree(&self, creature: u32) -> bool {
-        let Some(o) = self.world.get(creature) else { return true };
+        let Some(o) = self.game.world.get(creature) else {
+            return true;
+        };
         let hand = |slot: &i32| {
             o.equipped
                 .get(slot)
-                .and_then(|&i| self.world.get(i).and_then(|i| i.item.as_ref()))
+                .and_then(|&i| self.game.world.get(i).and_then(|i| i.item.as_ref()))
                 .and_then(|i| {
-                    self.data
+                    self.game
+                        .tables
                         .and_then(|d| d.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, i.base_item))
                 })
                 .unwrap_or(1)
@@ -275,7 +283,7 @@ impl Functions<'_> {
 
     /// The ability of the shapechange effect `0x0071DEE0` finds on the creature: 0 for none.
     fn shapechange_ability(&self, creature: u32) -> i32 {
-        self.world.get(creature).map_or(0, |o| {
+        self.game.world.get(creature).map_or(0, |o| {
             o.effects
                 .valid()
                 .filter(|e| {
@@ -295,7 +303,10 @@ impl Functions<'_> {
 
     /// The creature's `i`th mode switched on now, in the order the check walks them.
     fn nth_mode(&self, creature: u32, i: usize) -> Option<i32> {
-        self.world.get(creature).and_then(|o| o.creature.modal.get(i).copied())
+        self.game
+            .world
+            .get(creature)
+            .and_then(|o| o.creature.modal.get(i).copied())
     }
 
     /// `0x0071DEE0`: the creature's modal abilities switched off by the rules of the module's head.
@@ -303,10 +314,15 @@ impl Functions<'_> {
     /// The modal abilities are walked in the order they were switched on, the list read again at each step (a switch-off
     /// during the walk moves the later ones up and the next is passed over, as the exe's index walk does).
     pub(crate) fn check_modal_abilities(&mut self, creature: u32, auto_cancel: bool, ability: i32, shapechange: bool) {
-        if !self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+        if !self
+            .game
+            .world
+            .get(creature)
+            .is_some_and(|o| o.kind == ObjectType::Creature)
+        {
             return;
         }
-        let data = self.data;
+        let data = self.game.tables;
         let int = |column: &str, id: i32| data.and_then(|d| d.m2da_int(TABLE_ABILITIES, column, id, ""));
         let group = if ability != 0 {
             int("Condition_Group", ability).unwrap_or(0)
@@ -347,10 +363,11 @@ impl Functions<'_> {
     /// on the list; the function asks neither the pause nor the stopped clocks. With no tables and no scripts in this
     /// call's hands, the world's installed machine makes it ([`crate::world::World::with_script_host`]).
     pub(crate) fn queued_ability_check(&mut self, creature: u32, ability: i32) {
-        if self.scripts.is_some() || self.data.is_some() {
+        if self.game.scripts.is_some() || self.game.tables.is_some() {
             self.check_modal_abilities(creature, false, ability, false);
         } else {
-            self.world
+            self.game
+                .world
                 .with_script_host(|f| f.check_modal_abilities(creature, false, ability, false));
         }
     }
@@ -366,11 +383,11 @@ pub fn queue_player_command_now(
     object: u32,
     command: crate::game::commands::CommandData,
 ) -> (bool, Vec<String>) {
-    let mut f = Functions::new(world);
-    f.scripts = Some(scripts);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.scripts = Some(scripts);
+    f.game.tables = data;
     let queued = crate::game::commands::queue::queue_player_command(&mut f, object, command, false);
-    (queued, f.log)
+    (queued, f.game.take_printed())
 }
 
 /// `Orders::UseAbility` (0x007F6690)'s branch for an ability the creature has switched on as a mode (stats +0x7C4's
@@ -386,11 +403,11 @@ pub fn order_modal_off(
     if !world.get(creature).is_some_and(|o| o.creature.modal.contains(&ability)) {
         return (false, Vec::new());
     }
-    let mut f = Functions::new(world);
-    f.scripts = Some(scripts);
-    f.data = data;
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.scripts = Some(scripts);
+    f.game.tables = data;
     f.switch_modal_off(creature, ability);
-    (true, f.log)
+    (true, f.game.take_printed())
 }
 
 #[cfg(test)]
@@ -592,8 +609,8 @@ mod tests {
         ));
         let mut machine = Machine::default();
         machine.caller = c;
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         machine.run(&script, &mut f).unwrap();
         assert_eq!(modes(&world, c), [BEAR]);
         let queued: Vec<_> = world.get(c).unwrap().commands.iter().cloned().collect();
@@ -673,9 +690,9 @@ mod tests {
             ))
         };
         let run = |world: &mut World, scripts: &mut Table, row: i32| {
-            let mut f = Functions::new(world);
-            f.scripts = Some(scripts);
-            f.data = Some(&Rows);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.scripts = Some(scripts);
+            f.game.tables = Some(&Rows);
             crate::scripting::events::run_event(&mut f, &set(row), c, EventData::new(0)).unwrap();
         };
         // The same row changes nothing, so no check.
@@ -719,9 +736,9 @@ mod tests {
             ))
         };
         let run = |world: &mut World, scripts: &mut Table, gender: i32| {
-            let mut f = Functions::new(world);
-            f.scripts = Some(scripts);
-            f.data = Some(&Rows);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.scripts = Some(scripts);
+            f.game.tables = Some(&Rows);
             crate::scripting::events::run_event(&mut f, &set(gender), c, EventData::new(0)).unwrap();
         };
         run(&mut world, &mut scripts, 1);
@@ -735,13 +752,13 @@ mod tests {
         // 0x0071DEE0 walks the stats' vector by index: a mode switched off moves the later ones up and the next is
         // passed over. SPIDER (first on) goes, BEAR (same group) is then at index 0 and the walk is at 1: it stays.
         let (mut world, mut scripts, c) = scene(&[SPIDER, BEAR]);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&Rows);
         f.check_modal_abilities(c, false, BEAR, false);
         assert_eq!(world.get(c).unwrap().creature.modal, [BEAR]);
         // Switched on again later, the mode takes the end of the order, not its id's place.
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         f.set_modal_ability(c, OTHER, true, false);
         f.set_modal_ability(c, PLAIN, true, false);
         f.set_modal_ability(c, OTHER, true, false);
@@ -794,9 +811,9 @@ mod tests {
         ability: i32,
         shapechange: bool,
     ) -> Vec<i32> {
-        let mut f = Functions::new(world);
-        f.scripts = Some(scripts);
-        f.data = Some(data);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.scripts = Some(scripts);
+        f.game.tables = Some(data);
         f.check_modal_abilities(c, auto_cancel, ability, shapechange);
         std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes)
             .into_iter()
@@ -903,15 +920,15 @@ mod tests {
         // The call is SwitchModalAbilityOff (0x0071E0A1): the creature's script deactivates the mode, or it stays on.
         let (mut world, mut scripts, c) = scene(&[PLAIN]);
         script_of(&mut scripts, Vec::new());
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&Rows);
         f.check_modal_abilities(c, true, 0, false);
         assert_eq!(modes(&world, c), [PLAIN]);
         let (mut world, mut scripts, c) = scene(&[PLAIN]);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&Rows);
         f.check_modal_abilities(c, true, 0, false);
         assert!(modes(&world, c).is_empty());
         assert_eq!(world.get(c).unwrap().locals.ints.get("i1"), Some(&PLAIN));
@@ -923,9 +940,9 @@ mod tests {
         static ROWS: Columns = Columns(&[("AutoCancel", 1, 1), ("AutoCancel", 2, 1), ("AutoCancel", 3, 0)]);
         let (mut world, mut scripts, c) = scene(&[1, 2, 3]);
         let run = |world: &mut World, scripts: &mut Table| {
-            let mut f = Functions::new(world);
-            f.scripts = Some(scripts);
-            f.data = Some(&ROWS);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.scripts = Some(scripts);
+            f.game.tables = Some(&ROWS);
             f.check_modal_abilities(c, true, 0, false);
         };
         run(&mut world, &mut scripts);
@@ -976,9 +993,9 @@ mod tests {
         let o = world.get_mut(p).unwrap();
         o.script = "form_core".into();
         o.creature.modal.push(1);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&ROWS);
         f.check_modal_abilities(p, true, 0, false);
         let o = world.get(p).unwrap();
         assert_eq!(o.creature.modal, [1]);
@@ -999,9 +1016,9 @@ mod tests {
     fn setting_off_to_move_cancels_the_modes_that_ask_for_it() {
         // The movement sub-actions' (1, 0, 0) check: only a mode whose AutoCancel has bit 0 goes (0x007A8E06).
         let (mut world, mut scripts, c) = scene(&[PLAIN, OTHER]);
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&Rows);
         f.cancel_auto_modals(c);
         assert_eq!(modes(&world, c), [OTHER]);
     }
@@ -1011,8 +1028,8 @@ mod tests {
         // 0x0071DA90 queues the tree on (0x88) and off (0x89) as a PlayAnimation command; the switch-off by the engine (0x006B9970)
         // queues one for a creature with no command under way and applies the tree at once for one with a command under way.
         let (mut world, mut scripts, c) = scene(&[]);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, BEAR, true, false);
         f.set_modal_ability(c, OTHER, true, false);
         let tree = |kind| (kind, "bear_tree".to_owned());
@@ -1205,8 +1222,8 @@ mod tests {
         // 0x0071DC47: a save load's SetModalAbilityGUI(id, 1, quiet 1) queues the 0x88 animation all the same; quiet is only the
         // sub-action's value (quiet == 0), 0 here, 1 for a script's call.
         let (mut world, _, c) = scene(&[]);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, BEAR, true, true);
         // The kind is 0 (the tree last in the list) for a quiet call, not the script's 1.
         assert_eq!(asked_trees(&mut world, c), [(0, "bear_tree".to_owned())]);
@@ -1217,10 +1234,10 @@ mod tests {
     #[test]
     fn set_modal_ability_gui_0x0071da90_off_takes_out_only_a_listed_mode() {
         let (mut world, _, c) = scene(&[SPIDER, OTHER, PLAIN]);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, OTHER, false, false);
-        assert_eq!(f.world.get(c).unwrap().creature.modal, [SPIDER, PLAIN]);
+        assert_eq!(f.game.world.get(c).unwrap().creature.modal, [SPIDER, PLAIN]);
         f.set_modal_ability(c, BEAR, false, false);
         assert_eq!(world.get(c).unwrap().creature.modal, [SPIDER, PLAIN]);
     }
@@ -1236,12 +1253,12 @@ mod tests {
             .unwrap()
             .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, BEAR);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, BEAR, true, false);
-        assert!(f.world.get(c).unwrap().commands.is_empty());
+        assert!(f.game.world.get(c).unwrap().commands.is_empty());
         assert_eq!(
-            f.world.get(c).unwrap().creature.ability_gui,
+            f.game.world.get(c).unwrap().creature.ability_gui,
             [AbilityGuiAttribute {
                 ability: BEAR,
                 value: i32::MIN
@@ -1260,8 +1277,8 @@ mod tests {
     fn set_modal_ability_gui_0x0071da90_on_queues_0x88_at_the_front() {
         let (mut world, _, c) = scene(&[]);
         world.add_command(c, waiting());
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, BEAR, true, false);
         let o = world.get(c).unwrap();
         assert_eq!(o.commands.len(), 2);
@@ -1280,8 +1297,8 @@ mod tests {
         for quiet in [false, true] {
             let (mut world, _, c) = scene(&[BEAR]);
             world.add_command(c, waiting());
-            let mut f = Functions::new(&mut world);
-            f.data = Some(&Rows);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            f.game.tables = Some(&Rows);
             f.set_modal_ability(c, BEAR, false, quiet);
             let o = world.get(c).unwrap();
             assert_eq!(o.commands.len(), 2, "{quiet}");
@@ -1299,8 +1316,8 @@ mod tests {
     fn set_modal_ability_gui_0x0071da90_does_nothing_without_a_creature() {
         let (mut world, _, c) = scene(&[]);
         let missing = c + 1000;
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(missing, BEAR, true, false);
         assert!(world.get(missing).is_none());
         let o = world.get(c).unwrap();
@@ -1314,8 +1331,8 @@ mod tests {
         use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
         let (mut world, _, c) = scene(&[]);
         let toggle = |world: &mut World, ability, on| {
-            let mut f = Functions::new(world);
-            f.data = Some(&Rows);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.tables = Some(&Rows);
             f.set_modal_ability(c, ability, on, false);
             asked_trees(world, c).len()
         };
@@ -1363,18 +1380,18 @@ mod tests {
             .unwrap()
             .abilities
             .give(crate::game::abilities::held::AbilityType::Talent, OTHER);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(gui(&world), told(i32::MIN));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, OTHER, true, false);
-        assert_eq!(f.world.get(c).unwrap().creature.ability_gui, told(1));
+        assert_eq!(f.game.world.get(c).unwrap().creature.ability_gui, told(1));
         f.set_modal_ability(c, OTHER, true, false);
         assert_eq!(gui(&world), told(i32::MIN));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(gui(&world), told(0));
     }
@@ -1384,16 +1401,16 @@ mod tests {
     #[test]
     fn set_ability_gui_attribute_0x00719a40_tells_nothing_without_the_abilities_or_the_instance() {
         let (mut world, _, c) = scene(&[]);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, OTHER, true, false);
         assert!(
             world.get(c).unwrap().creature.ability_gui.is_empty(),
             "no CreatureAbilities"
         );
         world.interface.quickbars.insert(c, Default::default());
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, OTHER, false, false);
         assert!(
             world.get(c).unwrap().creature.ability_gui.is_empty(),
@@ -1427,8 +1444,8 @@ mod tests {
 
     /// A mode switched on for `c` through `Engine_SetModalAbilityGUI`, whose last call is SetAbilityGuiAttribute(ability, 1).
     fn switch_on(world: &mut World, c: u32, ability: i32) {
-        let mut f = Functions::new(world);
-        f.data = Some(&KINDED_ROWS);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(&KINDED_ROWS);
         f.set_modal_ability(c, ability, true, false);
     }
 
@@ -1545,12 +1562,12 @@ mod tests {
     fn a_modes_status_is_what_the_interface_was_last_told_else_its_listing() {
         let (mut world, _, c) = scene(&[]);
         assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 0);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, OTHER, true, false);
         assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 1);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Rows);
         f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 0);
         // A mode listed by a save's load, never told: the model load's 1 (0x006C0560).
@@ -1594,8 +1611,8 @@ mod tests {
         let (mut world, _, c) = scene(&[]);
         assert_eq!(world.get(c).unwrap().appearance, HUMANOID);
         let set = |world: &mut World, row| {
-            let mut f = Functions::new(world);
-            f.data = Some(&Kinds);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.tables = Some(&Kinds);
             let script = Arc::new(Script::assemble(
                 "set",
                 vec![
@@ -1626,8 +1643,8 @@ mod tests {
         // (AnimBase::Create 0x00A61770), so SETAPPEARANCETYPE (0x00674C80) tests nothing and the script's row is taken.
         let (mut world, _, c) = scene(&[]);
         world.get_mut(c).unwrap().appearance = 0;
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&Kinds);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&Kinds);
         let script = Arc::new(Script::assemble(
             "set",
             vec![
@@ -1654,8 +1671,8 @@ mod tests {
             world.get_mut(c).unwrap().appearance = appearance;
             world.get_mut(c).unwrap().creature.first_appearance = None;
             world.get_mut(c).unwrap().creature.weapon_trail = false;
-            let mut f = Functions::new(world);
-            f.data = Some(&Kinds);
+            let mut f = crate::scripting::delivery::functions(world);
+            f.game.tables = Some(&Kinds);
             let script = Arc::new(Script::assemble(
                 "trail",
                 vec![
@@ -1692,9 +1709,9 @@ mod tests {
                 Op::Retn,
             ],
         ));
-        let mut f = Functions::new(&mut world);
-        f.scripts = Some(&mut scripts);
-        f.data = Some(&Rows);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.scripts = Some(&mut scripts);
+        f.game.tables = Some(&Rows);
         crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
         assert_eq!(world.get(c).unwrap().appearance, 3);
     }
@@ -1763,8 +1780,8 @@ mod tests {
         switch_on(&mut world, c, OTHER);
         assert_eq!(is_mode_on(&world, KINDED, c, OTHER), MODE_ON);
         assert!(order_sees_mode_on(&world, KINDED, c, OTHER));
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&KINDED_ROWS);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&KINDED_ROWS);
         f.set_modal_ability(c, OTHER, false, false);
         assert_eq!(is_mode_on(&world, KINDED, c, OTHER), 0);
         assert!(!order_sees_mode_on(&world, KINDED, c, OTHER));

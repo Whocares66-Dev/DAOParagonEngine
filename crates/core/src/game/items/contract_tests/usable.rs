@@ -328,9 +328,9 @@ fn can_use_command(
     ]);
     let script = Arc::new(Script::assemble("contract", ops));
     let mut machine = Machine::default();
-    let mut f = Functions::new(&mut g.w);
-    f.data = Some(sheets);
-    f.scripts = Some(conditions);
+    let mut f = crate::scripting::delivery::functions(&mut g.w);
+    f.game.tables = Some(sheets);
+    f.game.scripts = Some(conditions);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }

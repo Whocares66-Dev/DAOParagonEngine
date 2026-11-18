@@ -643,8 +643,9 @@ pub fn play_miss_evade_reaction(
     if !has_evade {
         return None;
     }
-    let from = f.world.get(attacker)?.position;
+    let from = f.game.world.get(attacker)?.position;
     let o = f
+        .game
         .world
         .get(target)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
@@ -654,7 +655,7 @@ pub fn play_miss_evade_reaction(
             && !crate::game::combat::attack::reach::has_ranged_weapon(f, target) // CALL 0x006A2AD0 at 0x006AAF07
             && swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
     });
-    if !evade_allowed(current, waiting_commands(f.world, attacker), swinging) {
+    if !evade_allowed(current, waiting_commands(f.game.world, attacker), swinging) {
         return None;
     }
     let reach = crate::game::combat::attack::reach::in_striking_reach(f, attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
@@ -1444,8 +1445,8 @@ mod tests {
 
     /// `PlayMissEvadeReaction` (0x006AAE20) over [`EVADE_TABLES`], the target having Evade v1's clip.
     fn evades(w: &mut World, attacker: u32, target: u32, random: impl FnOnce() -> u32) -> Option<i32> {
-        let mut f = crate::scripting::commands::Functions::new(w);
-        f.data = Some(&EVADE_TABLES);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&EVADE_TABLES);
         play_miss_evade_reaction(&mut f, attacker, target, true, random)
     }
 
@@ -1553,8 +1554,8 @@ mod tests {
     #[test]
     fn play_miss_evade_reaction_needs_the_evade_clip() {
         let (mut w, attacker, target) = evade_pair();
-        let mut f = crate::scripting::commands::Functions::new(&mut w);
-        f.data = Some(&EVADE_TABLES);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&EVADE_TABLES);
         assert_eq!(play_miss_evade_reaction(&mut f, attacker, target, false, || ODD), None);
         assert!(w.get(target).unwrap().commands.is_empty());
         assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));

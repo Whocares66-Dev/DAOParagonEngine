@@ -107,6 +107,7 @@ pub fn run_event(
     // `DeliverEventScript` (0x006985F0) keeps the event on the object for its script (`MOV [EBP+0x2A8], ECX`, 0x00698669) and puts
     // back the one it had after (0x00698828); `GetCurrentEvent` reads the running object's own (0x0065825F).
     let held = functions
+        .game
         .world
         .get_mut(target)
         .map(|o| o.current_event.replace(event.clone()));
@@ -115,7 +116,7 @@ pub fn run_event(
     machine.caller = target;
     let result = machine.run(script, functions);
     functions.event = previous;
-    if let (Some(held), Some(o)) = (held, functions.world.get_mut(target)) {
+    if let (Some(held), Some(o)) = (held, functions.game.world.get_mut(target)) {
         o.current_event = held;
     }
     result
@@ -278,11 +279,11 @@ fn dispatch_within(
             None => break,
             Some(crate::world::state::ai_master::Due::Handled) => continue,
             Some(crate::world::state::ai_master::Due::AreaOfEffectDestroy(aoe)) => {
-                let mut functions = Functions::new(world);
-                functions.scripts = Some(&mut *scripts);
-                functions.data = data;
+                let mut functions = crate::scripting::delivery::functions(world);
+                functions.game.scripts = Some(&mut *scripts);
+                functions.game.tables = data;
                 functions.area_of_effect_destroy_event(aoe); // CCAreaOfEffectObject::EventHandler, 0x007E4A50
-                done.log.append(&mut functions.log);
+                done.log.append(&mut functions.game.take_printed());
                 continue;
             }
             Some(crate::world::state::ai_master::Due::Script(target, queued)) => (target, *queued),
@@ -306,10 +307,10 @@ fn dispatch_within(
             let area = world
                 .object(crate::game::party::selection::controlled(world))
                 .map_or(crate::scripting::value::OBJECT_INVALID, |c| c.area);
-            let mut functions = Functions::new(world);
-            functions.data = data;
+            let mut functions = crate::scripting::delivery::functions(world);
+            functions.game.tables = data;
             functions.create_pool_creatures(area);
-            done.log.append(&mut functions.log);
+            done.log.append(&mut functions.game.take_printed());
         }
         if matches!(kind, 38 | 42)
             && world
@@ -593,11 +594,11 @@ fn run_logged(
         done.log.push(format!("no script {name} for event {kind} of {runner}"));
         return;
     };
-    let mut functions = Functions::new(world);
-    functions.scripts = Some(scripts);
-    functions.data = data;
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.scripts = Some(scripts);
+    functions.game.tables = data;
     let result = run_event(&mut functions, &script, runner, event);
-    done.log.append(&mut functions.log);
+    done.log.append(&mut functions.game.take_printed());
     done.ran.push((name.to_owned(), runner, kind, result));
 }
 
@@ -881,7 +882,7 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, a);
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
+        crate::scripting::delivery::functions(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert_eq!(world.get(other).unwrap().area, b);
         assert!(!world.has_queued(EXIT));
     }
@@ -1001,7 +1002,7 @@ mod tests {
         let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
         world.put_in_area(hero, crate::scripting::value::OBJECT_INVALID);
         crate::game::commands::script_commands::set_location(
-            &mut crate::scripting::commands::Functions::new(&mut world),
+            &mut crate::scripting::delivery::functions(&mut world),
             hero,
             area,
             Vec3::ZERO,
@@ -1027,7 +1028,7 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, a);
         let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
-        crate::scripting::commands::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
+        crate::scripting::delivery::functions(&mut world).set_location(other, b, Vec3::ZERO, None);
         assert_eq!(world.get(other).unwrap().area, b);
         assert!(world.objects_by_x(b).contains(&other));
         assert!(!world.objects_by_x(a).contains(&other));
@@ -1869,7 +1870,6 @@ mod events_tests {
         SIGNAL_EVENT,
     };
 
-    use crate::scripting::commands::Functions;
     use crate::scripting::events::EventData;
     use crate::scripting::events::Scripts;
     use crate::scripting::events::dispatch;
@@ -1960,8 +1960,8 @@ mod events_tests {
         let script = Arc::new(Script::assemble("caller", ops));
         let mut machine = Machine::default();
         machine.caller = caller;
-        let mut f = Functions::new(w);
-        f.scripts = Some(scripts);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.scripts = Some(scripts);
         machine.run(&script, &mut f).unwrap();
     }
 
@@ -1984,7 +1984,9 @@ mod events_tests {
             let mut current = EventData::new(1001);
             current.creator = maker;
             w.get_mut(me).unwrap().current_event = Some(current);
-            machine.run(&script, &mut Functions::new(w)).unwrap();
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(w))
+                .unwrap();
         };
         let current_event = Op::Action {
             command: GET_CURRENT_EVENT,

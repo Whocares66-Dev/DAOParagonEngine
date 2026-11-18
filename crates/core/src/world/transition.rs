@@ -519,9 +519,9 @@ pub fn game_mode_loading_worker_hero_place(
     if save_kind != SAVE_KIND_POST_CAMPAIGN {
         return None;
     }
-    let data = f.data?;
-    let hero = f.world.hero();
-    let (place, turn) = f.world.get(hero).map(|h| (h.position, h.orientation))?;
+    let data = f.game.tables?;
+    let hero = f.game.world.hero();
+    let (place, turn) = f.game.world.get(hero).map(|h| (h.position, h.orientation))?;
     let cells = |hashes: [u32; 3]| {
         let [x, y, z] = hashes.map(|hash| {
             data.m2da_float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW)
@@ -532,16 +532,17 @@ pub fn game_mode_loading_worker_hero_place(
     let table_place = cells(POST_CAMPAIGN_POSITION_HASHES);
     let table_turn = cells(POST_CAMPAIGN_ORIENTATION_HASHES);
     f.set_position(hero, table_place, false); // CALL 0x00695540 at 0x006C67D7
-    if let Some(h) = f.world.get_mut(hero) {
+    if let Some(h) = f.game.world.get_mut(hero) {
         h.orientation = table_turn; // CALL 0x00694CE0 at 0x006C6830
     }
     // `CCPlayer::WriteToSave` (CALL at 0x006C6841): the record's place and quaternion, read while the hero stands there.
     let written = f
+        .game
         .world
         .get(hero)
         .map(|h| (h.position.to_array(), h.saved_rotation().to_array()));
     f.set_position(hero, place, false); // CALL 0x00695540 at 0x006C684F
-    if let Some(h) = f.world.get_mut(hero) {
+    if let Some(h) = f.game.world.get_mut(hero) {
         h.orientation = turn; // CALL 0x00694CE0 at 0x006C685E
     }
     written
@@ -1241,8 +1242,8 @@ mod tests {
         kind: i32,
         cells: Option<&crate::test_support::TableRows>,
     ) -> Option<([f32; 3], [f32; 4])> {
-        let mut f = crate::scripting::commands::Functions::new(w);
-        f.data = cells.map(|c| c as &dyn crate::world::game::Data);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = cells.map(|c| c as &dyn crate::world::game::Data);
         game_mode_loading_worker_hero_place(&mut f, kind)
     }
 
@@ -1416,7 +1417,6 @@ mod area_list_step_tests {
     use crate::frame::update_step;
     use crate::game::effects::EffectData;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
@@ -1456,12 +1456,15 @@ mod area_list_step_tests {
         let (mut w, a, b) = two_areas();
         due_effect(&mut w, a);
         due_effect(&mut w, b);
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert!(w.get(a).unwrap().effects.is_empty(), "the first area's effect ended");
         assert_eq!(w.get(b).unwrap().effects.len(), 1, "the second waits for its step");
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert!(w.get(b).unwrap().effects.is_empty());
-        assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
+        assert!(
+            !update_step(&mut crate::scripting::delivery::functions(&mut w)),
+            "the pass is over"
+        );
         assert_eq!(w.area_cursor, 0);
     }
 
@@ -1476,7 +1479,7 @@ mod area_list_step_tests {
         w.enter(arrived);
         due_effect(&mut w, arrived);
         due_effect(&mut w, first);
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert!(
             w.get(first).unwrap().effects.is_empty(),
             "the entry read first is stepped first"
@@ -1486,7 +1489,7 @@ mod area_list_step_tests {
             1,
             "the area made first waits for its entry"
         );
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert!(w.get(arrived).unwrap().effects.is_empty());
     }
 
@@ -1500,14 +1503,17 @@ mod area_list_step_tests {
         w.enter(a);
         due_effect(&mut w, a);
         assert!(
-            update_step(&mut Functions::new(&mut w)),
+            update_step(&mut crate::scripting::delivery::functions(&mut w)),
             "the missing area's entry is a step"
         );
         assert_eq!(w.area_cursor, 1);
         assert_eq!(w.get(a).unwrap().effects.len(), 1);
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert!(w.get(a).unwrap().effects.is_empty());
-        assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
+        assert!(
+            !update_step(&mut crate::scripting::delivery::functions(&mut w)),
+            "the pass is over"
+        );
     }
 
     /// `CCModule::UpdateAreaList` (0x005FE200): with no current list (module +0x2CC null, JZ at 0x005FE20B) nothing is
@@ -1522,7 +1528,7 @@ mod area_list_step_tests {
         due_effect(&mut w, b);
         assert_eq!(w.current_list(), None);
         for _ in 0..3 {
-            assert!(!update_step(&mut Functions::new(&mut w)));
+            assert!(!update_step(&mut crate::scripting::delivery::functions(&mut w)));
             assert_eq!(w.area_cursor, 0);
         }
         assert_eq!(w.get(a).unwrap().effects.len(), 1, "no area is updated");
@@ -1535,11 +1541,14 @@ mod area_list_step_tests {
     #[test]
     fn ccmodule_update_area_list_0x005fe200_after_the_pass_starts_again_at_the_first_entry() {
         let (mut w, a, b) = two_areas();
-        assert!(update_step(&mut Functions::new(&mut w)));
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         due_effect(&mut w, a);
         due_effect(&mut w, b);
-        assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
+        assert!(
+            !update_step(&mut crate::scripting::delivery::functions(&mut w)),
+            "the pass is over"
+        );
         assert_eq!(
             w.get(a).unwrap().effects.len(),
             1,
@@ -1550,7 +1559,7 @@ mod area_list_step_tests {
             1,
             "the call past the last updates no area"
         );
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert!(w.get(a).unwrap().effects.is_empty(), "the first entry again");
         assert_eq!(w.get(b).unwrap().effects.len(), 1);
         assert_eq!(w.area_cursor, 1);
@@ -1564,7 +1573,7 @@ mod area_list_step_tests {
         list_of(&mut w, &["a"]);
         w.current_list = Some("empty".into());
         for _ in 0..2 {
-            assert!(!update_step(&mut Functions::new(&mut w)));
+            assert!(!update_step(&mut crate::scripting::delivery::functions(&mut w)));
             assert_eq!(w.area_cursor, 0);
         }
     }
@@ -1593,11 +1602,11 @@ mod area_list_step_tests {
     fn csarealist_update_step_a_new_list_starts_at_its_first_entry() {
         let (mut w, [a, _, c, d]) = two_lists();
         w.enter(a);
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert_eq!(w.area_cursor, 1);
         w.enter(d);
         assert_eq!(w.area_cursor, 0, "the new list's cursor");
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert!(
             w.get(c).unwrap().effects.is_empty(),
             "the new list's first entry is stepped first"
@@ -1610,12 +1619,15 @@ mod area_list_step_tests {
     fn csarealist_update_step_a_door_within_the_list_keeps_the_cursor() {
         let (mut w, [a, b, ..]) = two_lists();
         w.enter(a);
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         w.enter(b);
         assert_eq!(w.area_cursor, 1);
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert!(w.get(b).unwrap().effects.is_empty());
-        assert!(!update_step(&mut Functions::new(&mut w)), "the pass is over");
+        assert!(
+            !update_step(&mut crate::scripting::delivery::functions(&mut w)),
+            "the pass is over"
+        );
     }
 
     /// A campaign of two lists, "l" holding a, b and c in the tree's order and "m" holding d, the party in a, which alone is built.
@@ -1980,7 +1992,7 @@ mod area_list_step_tests {
     fn read_areas_0x006fbff0_the_step_starts_at_the_first_entry() {
         let (mut w, [a, _, _, d]) = two_lists();
         w.enter(a);
-        assert!(update_step(&mut Functions::new(&mut w)));
+        assert!(update_step(&mut crate::scripting::delivery::functions(&mut w)));
         assert_eq!(w.area_cursor, 1);
         w.enter(d);
         assert_eq!(w.area_cursor, 0);

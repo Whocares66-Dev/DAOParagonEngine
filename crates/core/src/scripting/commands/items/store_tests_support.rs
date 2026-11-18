@@ -60,8 +60,8 @@ pub(crate) mod tests {
 
     impl Scene {
         pub(crate) fn with<T>(&mut self, call: impl FnOnce(&mut Functions<'_>) -> T) -> T {
-            let mut f = Functions::new(&mut self.world);
-            f.data = Some(&Tables);
+            let mut f = crate::scripting::delivery::functions(&mut self.world);
+            f.game.tables = Some(&Tables);
             call(&mut f)
         }
 

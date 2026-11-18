@@ -33,14 +33,14 @@ impl Functions<'_> {
         let immediate = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
         // An id GetGameObjectById does not answer (`JZ` at 0x00657EB1), the party among them (the object array
         // does not hold it, as IsObjectValid finds), has the event freed (0x00657F18): nothing run or queued.
-        if self.world.get(object).is_none_or(|o| o.kind == ObjectType::Party) {
+        if self.game.world.get(object).is_none_or(|o| o.kind == ObjectType::Party) {
             return Ok(());
         }
         if immediate {
             self.run_event_script(object, e);
         } else {
             // The entry's caller is the running script's object (`MOV EDX, [ESI+8]` at 0x00657ED3).
-            self.world.add_event_delta_time_by(m.caller, object, 0, 0, e, None); // CALL 0x00657EDE
+            self.game.world.add_event_delta_time_by(m.caller, object, 0, 0, e, None); // CALL 0x00657EDE
         }
         Ok(())
     }
@@ -70,6 +70,7 @@ impl Functions<'_> {
         // null is the pointer itself (EDI zeroed at 0x0065821C, pushed as it is at 0x00658287), not a default
         // event: GetEventInteger answers -1 for it, as for GetLocalEvent's.
         let e = self
+            .game
             .world
             .get(m.caller)
             .filter(|o| o.kind.has_script_state())
@@ -241,7 +242,11 @@ impl Functions<'_> {
         let caller = m.caller;
         let stem = name.split_once('.').map_or(&*name, |(stem, _)| stem);
         let name = if stem.is_empty() {
-            self.world.get(caller).map(|o| o.script.clone()).unwrap_or_default()
+            self.game
+                .world
+                .get(caller)
+                .map(|o| o.script.clone())
+                .unwrap_or_default()
         } else {
             stem.to_owned()
         };
@@ -250,7 +255,7 @@ impl Functions<'_> {
         // each dropping `CVirtualMachine::RunScript`'s EAX (0x0067BFDF, 0x005FE86F, 0x006986A0), and HANDLEEVENT
         // answers 0 (`XOR EAX,EAX` at 0x006588BF). A handed script that fails ends alone; this one goes on.
         if let Err(error) = self.hand_on(caller, e, &name) {
-            self.log.push(format!("HandleEvent {name}: {error}"));
+            self.game.print(format!("HandleEvent {name}: {error}"));
         }
         Ok(())
     }
@@ -287,9 +292,10 @@ impl Functions<'_> {
         // An object id that is not a live game object queues nothing and the event is freed (0x00657FFA:
         // GetGameObjectById answers null, 0x00658076); the script name is not assigned either. The party is
         // among them: the object array does not hold it (as IsObjectValid finds).
-        if self.world.get(object).is_some_and(|o| o.kind != ObjectType::Party) {
+        if self.game.world.get(object).is_some_and(|o| o.kind != ObjectType::Party) {
             // The entry's caller is the running script's object (`MOV ECX, [EBP+8]` at 0x00658064).
-            self.world
+            self.game
+                .world
                 .add_event_delta_time_by(m.caller, object, days, ms, e, script); // CALL 0x0065806F
         }
         Ok(())
@@ -300,6 +306,7 @@ impl Functions<'_> {
 mod tests {
 
     use crate::math::Vec3;
+    use crate::scripting::commands::EVENT;
     use crate::scripting::commands::machine::tests_support::tests::{
         Table, get_event_float, handle_then_print, r, s, set_event_float, set_event_string, table, with_objects,
         with_strings,
@@ -310,7 +317,6 @@ mod tests {
         SIGNAL_EVENT,
     };
     use crate::scripting::commands::names::{GET_EVENT_STRING, SET_EVENT_FLOAT, SET_EVENT_OBJECT, SET_EVENT_STRING};
-    use crate::scripting::commands::{EVENT, Functions};
     use crate::scripting::events::dispatch;
     use crate::scripting::events::{EventData, Queued};
     use crate::scripting::machine::Machine;
@@ -335,7 +341,7 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -401,7 +407,9 @@ mod tests {
                 ],
             ));
             let mut machine = Machine::default();
-            machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .unwrap();
             machine.stack().to_vec()
         }
         assert_eq!(read_after_set(2), [Value::String(Arc::from("v"))]);
@@ -441,7 +449,7 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -654,8 +662,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = world.module();
-        let mut f = Functions::new(world);
-        f.scripts = Some(scripts);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.scripts = Some(scripts);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -786,7 +794,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = c;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert_eq!(world.waiting(), 0);
         }
     }
@@ -817,7 +829,9 @@ mod tests {
         ));
         let mut machine = Machine::default();
         machine.caller = c;
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         assert_eq!(machine.stack(), [F(1.5)]);
     }
 
@@ -883,8 +897,8 @@ mod tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = world.module();
-        let mut f = Functions::new(world);
-        f.scripts = Some(scripts);
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.scripts = Some(scripts);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     }
@@ -993,7 +1007,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = c;
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert_eq!(world.waiting(), 0);
         }
     }
@@ -1169,10 +1187,10 @@ mod tests {
                 );
                 let mut machine = Machine::default();
                 machine.caller = caller;
-                let mut functions = Functions::new(&mut world);
-                functions.scripts = Some(&mut scripts);
+                let mut functions = crate::scripting::delivery::functions(&mut world);
+                functions.game.scripts = Some(&mut scripts);
                 let result = machine.run(&Arc::new(script), &mut functions);
-                let log = functions.log;
+                let log = functions.game.take_printed();
                 assert!(
                     result.is_ok(),
                     "command {command} on {caller}: the caller is not stopped: {result:?}"
@@ -1263,10 +1281,10 @@ mod tests {
             );
             let mut machine = Machine::default();
             machine.caller = area;
-            let mut functions = Functions::new(world);
-            functions.scripts = Some(scripts);
+            let mut functions = crate::scripting::delivery::functions(world);
+            functions.game.scripts = Some(scripts);
             machine.run(&Arc::new(script), &mut functions).unwrap();
-            functions.log
+            functions.game.take_printed()
         };
         assert_eq!(
             run(&mut world, &mut scripts, "a_core.ncs"),
@@ -1423,14 +1441,18 @@ mod tests {
             let mut scripts = table(&["a_core"]);
             let mut machine = Machine::default();
             machine.caller = area;
-            let mut functions = Functions::new(&mut world);
-            functions.scripts = Some(&mut scripts);
+            let mut functions = crate::scripting::delivery::functions(&mut world);
+            functions.game.scripts = Some(&mut scripts);
             assert!(
                 machine
                     .run(&Arc::new(Script::assemble("caller", ops)), &mut functions)
                     .is_err()
             );
-            assert!(functions.log.is_empty(), "nothing ran: {:?}", functions.log);
+            assert!(
+                functions.game.printed().is_empty(),
+                "nothing ran: {:?}",
+                functions.game.take_printed()
+            );
         }
     }
 
@@ -1461,10 +1483,10 @@ mod tests {
         );
         let mut machine = Machine::default();
         machine.caller = caller;
-        let mut functions = Functions::new(world);
-        functions.scripts = Some(scripts);
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.scripts = Some(scripts);
         machine.run(&Arc::new(script), &mut functions).unwrap();
-        functions.log
+        functions.game.take_printed()
     }
 
     /// HANDLEEVENT_STRING (0x006588E0): an empty string (the size tests at 0x006589AF, 0x006589ED, 0x00658A25) runs
@@ -1630,14 +1652,18 @@ mod tests {
             let mut scripts = table(&["a_core"]);
             let mut machine = Machine::default();
             machine.caller = area;
-            let mut functions = Functions::new(&mut world);
-            functions.scripts = Some(&mut scripts);
+            let mut functions = crate::scripting::delivery::functions(&mut world);
+            functions.game.scripts = Some(&mut scripts);
             assert!(
                 machine
                     .run(&Arc::new(Script::assemble("caller", ops)), &mut functions)
                     .is_err()
             );
-            assert!(functions.log.is_empty(), "nothing ran: {:?}", functions.log);
+            assert!(
+                functions.game.printed().is_empty(),
+                "nothing ran: {:?}",
+                functions.game.take_printed()
+            );
         }
     }
 
@@ -1662,7 +1688,7 @@ mod tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -1671,7 +1697,7 @@ mod tests {
     #[test]
     fn set_event_float_0x006508f0_pops_the_event_the_index_then_the_float() {
         let mut world = World::default();
-        let ev = Functions::new(&mut world).event_value(EventData::new(5));
+        let ev = crate::scripting::delivery::functions(&mut world).event_value(EventData::new(5));
         let (_, floats) = set_event_float(&mut world, ev.clone(), 1, 2.5);
         assert_eq!(floats, [0.0, 2.5]);
         assert!(run_set_event_float(&mut world, I(1), ev.clone(), F(2.5)).is_err());
@@ -1691,7 +1717,7 @@ mod tests {
         start.floats = vec![0.5, 1.5];
         start.objects = vec![4];
         start.strings = vec!["a".into()];
-        let ev = Functions::new(&mut world).event_value(start.clone());
+        let ev = crate::scripting::delivery::functions(&mut world).event_value(start.clone());
         let (out, _) = set_event_float(&mut world, ev, 0, -3.0);
         let Value::Engine(Engine { id, .. }) = out else {
             panic!("{out:?}")
@@ -1710,7 +1736,7 @@ mod tests {
         let mut world = World::default();
         let mut e = EventData::new(5);
         e.floats = vec![1.0, 2.0];
-        let ev = Functions::new(&mut world).event_value(e);
+        let ev = crate::scripting::delivery::functions(&mut world).event_value(e);
         let (out, floats) = set_event_float(&mut world, ev.clone(), 1, 8.0);
         assert_eq!(floats, [1.0, 8.0]);
         assert_eq!(get_event_float(&mut world, &ev, 1), Value::Float(2.0));
@@ -1722,7 +1748,6 @@ mod tests {
         use crate::game::commands::WAIT;
         use crate::game::commands::queue::queue_player_command;
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::{
             ADD_NON_PARTY_FOLLOWER, DELAY_EVENT, EFFECT as EFFECT_COMMAND, EVENT as EVENT_COMMAND, GET_AI_LEVEL,
             GET_ARRAY_SIZE, GET_COMMAND_BY_INDEX, GET_COMMAND_IS_PLAYER_ISSUED, GET_EFFECT_CREATOR, GET_EVENT_LOCATION,
@@ -1777,8 +1802,8 @@ mod tests {
             ops.push(Op::Retn);
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            let mut f = Functions::new(w);
-            f.data = Some(&Unnamed);
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(&Unnamed);
             machine.run(&script, &mut f).unwrap();
             machine.stack().to_vec()
         }
@@ -1971,7 +1996,11 @@ mod tests {
             ));
             let mut machine = Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err()
+            );
         }
 
         /// `SetCreatureGender` (0x0065A470, command 264): the stored gender is 1 where the number is not 1 to 3 (0x0065A554).
@@ -2009,7 +2038,12 @@ mod tests {
                 kind: WAIT,
                 ..CommandData::default()
             };
-            assert!(queue_player_command(&mut Functions::new(&mut w), c, order, false));
+            assert!(queue_player_command(
+                &mut crate::scripting::delivery::functions(&mut w),
+                c,
+                order,
+                false
+            ));
             let current = call(&mut w, hero, GET_COMMAND_BY_INDEX, &[O(c), I(0)])[0].clone();
             assert_eq!(call(&mut w, hero, GET_COMMAND_IS_PLAYER_ISSUED, &[current]), [I(1)]);
         }
@@ -2059,11 +2093,8 @@ mod tests {
     #[test]
     fn get_event_object_0x00650990_past_the_list_gives_minus_one() {
         use crate::scripting::commands::names::{EVENT as EVENT_COMMAND, GET_EVENT_OBJECT};
+        use crate::scripting::machine::{Machine, Op, Script};
         use crate::scripting::value::Value::{Int as I, Object as O};
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
         use crate::test_support::{creature, world};
         let (mut w, area) = world();
         let me = creature(&mut w, area, 0, Vec3::ZERO);
@@ -2083,7 +2114,9 @@ mod tests {
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = me;
-        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+            .unwrap();
         assert_eq!(machine.stack(), [O(crate::scripting::value::OBJECT_INVALID)]);
     }
 
@@ -2099,7 +2132,6 @@ mod tests {
         use crate::world::state::engine_structures::EngineData;
         use crate::{
             scripting::{
-                commands::Functions,
                 machine::{Machine, Op, Script},
                 value::OBJECT_INVALID,
             },
@@ -2127,7 +2159,7 @@ mod tests {
             let mut machine = Machine::default();
             machine.caller = caller;
             machine
-                .run(&script, &mut Functions::new(w))
+                .run(&script, &mut crate::scripting::delivery::functions(w))
                 .map_err(|e| format!("{e:?}"))?;
             Ok(machine.stack().to_vec())
         }
@@ -2238,10 +2270,7 @@ mod tests {
         use crate::test_support::{call, creature, world};
         use crate::world::state::engine_structures::EngineData;
         use crate::{
-            scripting::{
-                commands::Functions,
-                machine::{Machine, Op, Script},
-            },
+            scripting::machine::{Machine, Op, Script},
             world::World,
         };
         use std::sync::Arc;
@@ -2270,7 +2299,7 @@ mod tests {
             let mut machine = Machine::default();
             machine.caller = caller;
             machine
-                .run(&script, &mut Functions::new(w))
+                .run(&script, &mut crate::scripting::delivery::functions(w))
                 .map_err(|e| format!("{e:?}"))?;
             Ok(machine.stack().to_vec())
         }
@@ -2363,7 +2392,6 @@ mod tests {
 #[cfg(test)]
 mod script_command_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::world::World;
@@ -2532,7 +2560,7 @@ mod script_command_tests {
             ],
         ));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -2672,7 +2700,11 @@ mod script_command_tests {
             ));
             let mut machine = Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Engine(_))));
         }
 
@@ -2750,7 +2782,11 @@ mod script_command_tests {
             ));
             let mut machine = Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err()
+            );
             assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
         }
 
@@ -2938,7 +2974,11 @@ mod script_command_tests {
             ));
             let mut machine = Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err()
+            );
             assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
         }
     }
@@ -3005,7 +3045,11 @@ mod script_command_tests {
             ));
             let mut machine = Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err()
+            );
             assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
         }
 
@@ -3107,10 +3151,10 @@ mod script_command_tests {
             let mut scripts = One("t_core", Arc::new(reader));
             let mut machine = Machine::default();
             machine.caller = creature;
-            let mut functions = Functions::new(&mut w);
-            functions.scripts = Some(&mut scripts);
+            let mut functions = crate::scripting::delivery::functions(&mut w);
+            functions.game.scripts = Some(&mut scripts);
             machine.run(&Arc::new(caller), &mut functions).unwrap();
-            assert_eq!(functions.log, [format!("{creature:x}")]);
+            assert_eq!(functions.game.printed(), [format!("{creature:x}")]);
         }
 
         /// A value that is not an event fails the pop, -639 (0x00659046): the script fails, no answer pushed.
@@ -3131,7 +3175,11 @@ mod script_command_tests {
             ));
             let mut machine = Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err()
+            );
             assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
         }
 
@@ -3250,7 +3298,11 @@ mod script_command_tests {
                 ));
                 let mut machine = Machine::default();
                 machine.caller = hero;
-                assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+                assert!(
+                    machine
+                        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                        .is_err()
+                );
                 assert!(machine.stack().len() <= 2, "no event pushed over the arguments");
             }
         }
@@ -3359,7 +3411,11 @@ mod script_command_tests {
                 ));
                 let mut machine = Machine::default();
                 machine.caller = hero;
-                assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+                assert!(
+                    machine
+                        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                        .is_err()
+                );
                 assert!(machine.stack().len() <= 2, "no event pushed over the arguments");
             }
         }

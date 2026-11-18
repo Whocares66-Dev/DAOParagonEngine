@@ -767,7 +767,7 @@ fn make_area_contents(
                 crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
                     paragon_core::game::items::give_template_items(f, object, &placed.template);
                     // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
-                    paragon_core::world::creature::restore_state::restore_state(f.world, object);
+                    paragon_core::world::creature::restore_state::restore_state(f.game.world, object);
                 });
             }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.

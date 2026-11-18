@@ -15,12 +15,12 @@ impl Functions<'_> {
         // (DAOLib dev/LOAD_EVENTS.md:207, lib-agent-2). The bhm200 stair's "none" ends here.
         // The wrapper asks the module first (`CCModule::GetModule` null at 0x0065F6F9: the call skipped, the
         // answer 0); a world always has one, so only a module object gone answers so.
-        let known = self.world.get(self.world.module()).is_some() && self.world.module_has_area(&area); // ForScript_DoAreaTransition called at 0x0065F70D
+        let known = self.game.world.get(self.game.world.module()).is_some() && self.game.world.module_has_area(&area); // ForScript_DoAreaTransition called at 0x0065F70D
         // The tag is looked up as given, an empty one too (0x00600AA3): no test of it before.
         let ok = known;
         if ok {
             // `SetGameMode(9, 1, data)` at 0x00600B9F; ArrivalPoint+0x7C from the command's +0x8 (0x0065F6E2).
-            self.world.ask_area_transition(&area, &waypoint, m.caller);
+            self.game.world.ask_area_transition(&area, &waypoint, m.caller);
         }
         m.push(Value::Int(ok.into()));
         Ok(())
@@ -31,7 +31,6 @@ impl Functions<'_> {
 #[cfg(test)]
 mod do_area_transition_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::DO_AREA_TRANSITION;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
@@ -127,7 +126,12 @@ mod do_area_transition_tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = hero;
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{args:?}");
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err(),
+                "{args:?}"
+            );
             assert!(w.transition_asked().is_none(), "{args:?}");
         }
     }

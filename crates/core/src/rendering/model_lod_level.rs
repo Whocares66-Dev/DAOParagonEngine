@@ -356,7 +356,7 @@ mod lod_state_tests {
         let level = w.get_model_lod_level(c);
         w.get_mut(c).unwrap().save_lod_state(level);
         crate::rendering::lod_band::set_band(&mut w, c, Some(3));
-        crate::scripting::commands::Functions::new(&mut w).release_look_at(c, None);
+        crate::scripting::delivery::functions(&mut w).release_look_at(c, None);
         assert_eq!(crate::rendering::lod_band::band(&w, c), Some(2));
     }
 

@@ -4,7 +4,6 @@
 
 use crate::gui::GameMode;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     DESTROY_OBJECT, GET_LOCAL_FLOAT, GET_LOCAL_INT, IS_OBJECT_VALID, SET_DESTROYABLE, SET_LOCAL_INT, SET_OBJECT_ACTIVE,
 };
@@ -667,8 +666,8 @@ fn call_declared(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = w.module();
-    let mut functions = Functions::new(w);
-    functions.data = Some(&Declared);
+    let mut functions = crate::scripting::delivery::functions(w);
+    functions.game.tables = Some(&Declared);
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
 }

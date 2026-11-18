@@ -185,7 +185,7 @@ fn floor_at_zero(v: f32) -> f32 {
 /// test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
 pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     f.read_property_tables();
-    let world = &mut *f.world;
+    let world = &mut *f.game.world;
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get(id) else { return };
     if o.kind != ObjectType::Creature || o.creature.combat.threat().is_empty() || o.creature.combat.state().is_out() {
@@ -232,8 +232,8 @@ fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
 /// whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn decay_threat(f: &mut Functions<'_>, ms: f32) {
-    for id in f.world.update_order() {
-        if crate::frame::turn_of(f.world, id).is_some_and(|t| t.statue_block) {
+    for id in f.game.world.update_order() {
+        if crate::frame::turn_of(f.game.world, id).is_some_and(|t| t.statue_block) {
             threat_update(f, id, ms);
         }
     }

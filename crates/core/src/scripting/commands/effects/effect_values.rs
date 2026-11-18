@@ -22,7 +22,7 @@ impl Functions<'_> {
         let kind = m.pop_int()?;
         // The creator is the caller's id only where it is a game object, an area of effect's replaced by its own
         // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510, the caller's lookup at 0x0065C519); else it stays -1.
-        let creator = match self.world.get(m.caller) {
+        let creator = match self.game.world.get(m.caller) {
             None => OBJECT_INVALID,
             Some(o) => o.aoe.as_ref().map_or(m.caller, |a| a.creator),
         };
@@ -98,7 +98,7 @@ impl Functions<'_> {
         // name (0x00657777) and the frees (0x006577CA, 0x004C0DB0), which the map and ownership do.
         let object = m.pop_object()?;
         let name = m.pop_string()?;
-        let Some(o) = self.world.get(object).filter(|o| o.kind.has_script_state()) else {
+        let Some(o) = self.game.world.get(object).filter(|o| o.kind.has_script_state()) else {
             m.push(null_effect());
             return Ok(());
         };
@@ -129,8 +129,8 @@ impl Functions<'_> {
         // ForScript_SetLocalEffect (0x007040C0): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
         // create 0, `PUSH 0x0` at 0x0065792D), as the other setters; the effect stored as a copy
         // (`CGameEffect_copy` 0x00A65130 into a new one, `operator=` 0x007023D0 over one already there).
-        let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
-        if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
+        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
             crate::scripting::commands::store(&mut o.locals.effects, name, e, declared_first);
         }
         Ok(())
@@ -161,10 +161,11 @@ impl Functions<'_> {
         // is done; here that is the raise's own flag (`Running::valid`), set too while a raise is running.
         let valid = m.pop_int()? != 0;
         if self.current_effect(m.caller).is_some() {
-            if let Some(v) = self.world.effect_events.valid.as_mut() {
+            if let Some(v) = self.game.world.effect_events.valid.as_mut() {
                 *v = valid;
             }
             if let Some(e) = self
+                .game
                 .world
                 .get_mut(m.caller)
                 .and_then(|o| o.current_event.as_mut())
@@ -264,7 +265,12 @@ impl Functions<'_> {
         // an area and the module too but not the party, which the object array does not hold: `CGameEffect::SetCreator`
         // (0x00A65250 at 0x006627C1) stores it as given, so an area of effect calling stays the creator, not its own
         // creator as `SetCreatorFromObjectId` would make it. Else the constructor's -1.
-        let creator = if self.world.get(m.caller).is_some_and(|o| o.kind != ObjectType::Party) {
+        let creator = if self
+            .game
+            .world
+            .get(m.caller)
+            .is_some_and(|o| o.kind != ObjectType::Party)
+        {
             m.caller
         } else {
             OBJECT_INVALID
@@ -417,7 +423,6 @@ mod tests {
     mod effect_damage {
         use crate::game::effects::{EffectData, TYPE_DAMAGE};
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::EFFECT_DAMAGE;
         use crate::scripting::machine::{Machine, Op, Script};
         use crate::scripting::value::OBJECT_INVALID;
@@ -526,7 +531,11 @@ mod tests {
                 let script = Arc::new(Script::assemble("test", ops));
                 let mut machine = Machine::default();
                 machine.caller = hero;
-                assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+                assert!(
+                    machine
+                        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                        .is_err()
+                );
                 assert!(!machine.stack().iter().any(|v| matches!(v, Value::Engine(_))));
             }
         }
@@ -944,7 +953,6 @@ mod tests {
     mod effect_area_of_effect {
         use crate::game::effects::{EffectData, TYPE_AOE};
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::EFFECT_AREA_OF_EFFECT;
         use crate::scripting::machine::{Machine, Op, Script};
         use crate::scripting::value::OBJECT_INVALID;
@@ -1083,7 +1091,11 @@ mod tests {
                 let script = Arc::new(Script::assemble("test", ops));
                 let mut machine = Machine::default();
                 machine.caller = hero;
-                assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+                assert!(
+                    machine
+                        .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                        .is_err()
+                );
                 assert!(!machine.stack().iter().any(|v| matches!(v, Value::Engine(_))));
             }
         }
@@ -1095,7 +1107,6 @@ mod tests {
         use crate::game::effects::EffectData;
         use crate::game::effects::script_commands::null_effect;
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::{
             SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_ENGINE_OBJECT, SET_EFFECT_ENGINE_VECTOR,
         };
@@ -1133,7 +1144,7 @@ mod tests {
             let mut machine = Machine::default();
             machine.caller = w.module();
             machine
-                .run(&script, &mut Functions::new(w))
+                .run(&script, &mut crate::scripting::delivery::functions(w))
                 .map(|_| machine.stack().to_vec())
                 .map_err(|_| ())
         }
@@ -2618,7 +2629,6 @@ mod tests {
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::{GET_LOCAL_EFFECT, SET_EFFECT_INTEGER, SET_LOCAL_EFFECT};
         use crate::scripting::machine::{Machine, Op, Script};
         use crate::scripting::value::Engine;
@@ -2698,8 +2708,8 @@ mod tests {
             let script = std::sync::Arc::new(Script::assemble("test", ops));
             let mut m = Machine::default();
             m.caller = w.hero();
-            let mut f = Functions::new(w);
-            f.data = data;
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = data;
             m.run(&script, &mut f).unwrap();
             m.stack().to_vec()
         }

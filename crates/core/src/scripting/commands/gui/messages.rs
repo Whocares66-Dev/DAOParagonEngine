@@ -15,7 +15,7 @@ impl Functions<'_> {
         // notification whose text is the Classes (3) row's NameStrRef and whose icon its Icon; a row the table lacks
         // leaves both empty (the getter's failure skips the copy; no table, none).
         let class = m.pop_int()?;
-        let data = self.data;
+        let data = self.game.tables;
         let text = data
             .and_then(|d| d.m2da_int(CLASSES, "NameStrRef", class, ""))
             .and_then(|r| data?.string(r))
@@ -24,7 +24,8 @@ impl Functions<'_> {
             .and_then(|d| d.m2da_string(CLASSES, "Icon", class, ""))
             .unwrap_or_default();
         let kind = crate::gui::panels::approval::ALERT_SPEC_UNLOCKED;
-        self.world
+        self.game
+            .world
             .interface
             .alert_requests
             .push(crate::gui::AlertRequest::UberNotification { kind, text, icon });
@@ -41,7 +42,8 @@ impl Functions<'_> {
         // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
         let icon = (if args > 1 { m.pop_string()? } else { Arc::from("") }).to_string(); // StackPopString at 0x00663C67
         let kind = crate::gui::panels::approval::ALERT_AREA_UNLOCKED;
-        self.world
+        self.game
+            .world
             .interface
             .alert_requests
             .push(crate::gui::AlertRequest::UberNotification { kind, text, icon });
@@ -53,8 +55,13 @@ impl Functions<'_> {
         // replaced by the layer (`ShowFloatyIcon` 0x0063FCF0).
         let creature = m.pop_object()?;
         let icon = m.pop_string()?;
-        if self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
-            self.world.interface.floaties.push(FloatyRequest::Icon {
+        if self
+            .game
+            .world
+            .get(creature)
+            .is_some_and(|o| o.kind == ObjectType::Creature)
+        {
+            self.game.world.interface.floaties.push(FloatyRequest::Icon {
                 creature,
                 icon: icon.to_string(),
             });
@@ -65,13 +72,12 @@ impl Functions<'_> {
     // GetStringByStringId 0x00650680: handler (DAOLib dev/script_commands)
     pub(crate) fn get_string_by_string_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
-        let s = self.data.and_then(|d| d.string(id)).unwrap_or_default();
+        let s = self.game.tables.and_then(|d| d.string(id)).unwrap_or_default();
         m.push(Value::String(Arc::from(s)));
         Ok(())
     }
 
     pub(crate) fn display_floaty_message(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        let ui = &mut self.world.interface;
         // DisplayFloatyMessage (oCreature, sMessage, nStyle, nColour, nDuration), 0x00662180: popped in that
         // order, the duration only with five arguments (0.0 else, 0x006621C8: `Functions::call` puts it under a shorter
         // call; the compiler always pushes five). A failed pop fails the command (-639, 0x006621FF). The object resolved
@@ -84,7 +90,8 @@ impl Functions<'_> {
         // DisplayFloatyMessage 744 (`ScriptCommand::DISPLAYFLOATYMESSAGE` 0x00662180): the duration is popped for more
         // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at 0x006621C8).
         let duration = if args > 4 { m.pop_float()? } else { 0.0 };
-        self.log.push(format!("floaty: {text}"));
+        self.game.print(format!("floaty: {text}"));
+        let ui = &mut self.game.world.interface;
         ui.floaties.push(FloatyRequest::Message {
             object,
             text: text.to_string(),
@@ -97,7 +104,6 @@ impl Functions<'_> {
 
     // DisplayPortraitMessage 0x00661F40: handler (DAOLib dev/script_commands)
     pub(crate) fn display_portrait_message(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
         // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour), 0x00661F40: the message "<object id> <colour>
         // <text>" (the id and the colour in decimal) sent as an InvokeCallbackMessage for the movie "Portraits" and
         // `SharedLibrary.Portrait.DisplayPortraitMessage` (0x00662050) to the GUI system (`[ClientExoApp+0x158]`), whose
@@ -106,7 +112,8 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         let text = m.pop_string()?;
         let colour = m.pop_int()?; // StackPopInteger, called at 0x00662008
-        self.log.push(format!("portrait: {text}"));
+        self.game.print(format!("portrait: {text}"));
+        let ui = &mut self.game.world.interface;
         ui.movie_calls.push(Invoke {
             argument: Some(format!("{object} {colour} {text}")),
             ..Invoke::new("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")
@@ -115,17 +122,16 @@ impl Functions<'_> {
     }
 
     pub(crate) fn display_status_message(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.world.interface;
         // DisplayStatusMessage (sMessage, nColour), 0x006623E0: the floaty layer's status line (0x0063C260).
         let text = m.pop_string()?;
         let colour = m.pop_int()? as u32;
-        self.log.push(format!("status: {text}"));
+        self.game.print(format!("status: {text}"));
+        let ui = &mut self.game.world.interface;
         ui.display_status_message(&text, colour); // slot 0x5C of the GUI system, called at 0x00662482
         Ok(())
     }
 
     pub(crate) fn show_popup(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        let ui = &mut self.world.interface;
         // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,
         // DAOLib dev/script_commands/inventory.md): type 0 shows nothing; any other is queued for the host's popup
         // layer, which answers it with EVENT_TYPE_POPUP_RESULT on the module (`Popup`). The box's buttons are
@@ -140,10 +146,12 @@ impl Functions<'_> {
         let input = (if args > 3 { m.pop_int()? } else { 0 }) != 0;
         let default_input = if args > 4 { m.pop_int()? } else { 0 };
         let text = self
-            .data
+            .game
+            .tables
             .and_then(|d| d.string(message))
             .unwrap_or_else(|| message.to_string());
-        self.log.push(format!("popup: {text}"));
+        self.game.print(format!("popup: {text}"));
+        let ui = &mut self.game.world.interface;
         if kind != 0 {
             ui.popups.push(Popup {
                 message,
@@ -193,10 +201,7 @@ mod tests {
     fn show_spec_unlocked(classes: &[i32]) -> Vec<crate::gui::AlertRequest> {
         use crate::scripting::commands::names::SHOW_SPEC_UNLOCKED_NOTIFICATION;
         use crate::{
-            scripting::{
-                commands::Functions,
-                machine::{Machine, Op, Script},
-            },
+            scripting::machine::{Machine, Op, Script},
             world::World,
         };
         use std::sync::Arc;
@@ -212,8 +217,8 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut w);
-        functions.data = Some(&Classes);
+        let mut functions = crate::scripting::delivery::functions(&mut w);
+        functions.game.tables = Some(&Classes);
         machine.run(&script, &mut functions).unwrap();
         w.interface.alert_requests.clone()
     }
@@ -261,10 +266,7 @@ mod tests {
     fn show_area_unlocked(mode: crate::gui::GameMode, name: &str, image: &str) -> Vec<crate::gui::AlertRequest> {
         use crate::scripting::commands::names::SHOW_AREA_UNLOCKED_NOTIFICATION;
         use crate::{
-            scripting::{
-                commands::Functions,
-                machine::{Machine, Op, Script},
-            },
+            scripting::machine::{Machine, Op, Script},
             world::World,
         };
         use std::sync::Arc;
@@ -281,7 +283,7 @@ mod tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let mut functions = Functions::new(&mut w);
+        let mut functions = crate::scripting::delivery::functions(&mut w);
         machine.run(&script, &mut functions).unwrap();
         w.interface.alert_requests.clone()
     }

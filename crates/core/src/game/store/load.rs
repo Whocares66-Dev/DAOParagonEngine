@@ -46,13 +46,13 @@ pub fn load(f: &mut Functions<'_>, store: u32, template: Option<&StoreTemplate>,
     let Some(template) = template else {
         return false;
     };
-    if get(f.world, store).is_none() {
+    if get(f.game.world, store).is_none() {
         return false;
     }
     match source {
         Source::Area(fields) => {
             read_template(f, store, template, true);
-            if let Some(s) = get_mut(f.world, store) {
+            if let Some(s) = get_mut(f.game.world, store) {
                 s.read_fields(fields);
             }
         }
@@ -62,14 +62,14 @@ pub fn load(f: &mut Functions<'_>, store: u32, template: Option<&StoreTemplate>,
             read_save(f, store, saved);
         }),
     }
-    f.world.set_max_slots(store, NO_ITEM_LIMIT);
+    f.game.world.set_max_slots(store, NO_ITEM_LIMIT);
     true
 }
 
 /// The template's fields read over the store, and its stock made where `with_stock` (`ReadFields`' flags 9 leave it out,
 /// the test at 0x007EBFFC).
 fn read_template(f: &mut Functions<'_>, store: u32, template: &StoreTemplate, with_stock: bool) {
-    if let Some(s) = get_mut(f.world, store) {
+    if let Some(s) = get_mut(f.game.world, store) {
         s.read_fields(&template.fields);
     }
     if with_stock {
@@ -84,7 +84,7 @@ fn read_template(f: &mut Functions<'_>, store: u32, template: &StoreTemplate, wi
 /// entry has no Droppable or Stealable, so a stocked item is neither (the template's own, which no `.uti` sets).
 fn stock(f: &mut Functions<'_>, store: u32, entry: &StoreStock) {
     let Some(item) = f.make_item(&entry.resref) else {
-        f.log.push(format!("store: no item {}", entry.resref));
+        f.game.print(format!("store: no item {}", entry.resref));
         return;
     };
     let fields = TemplateItem {
@@ -100,16 +100,16 @@ fn stock(f: &mut Functions<'_>, store: u32, entry: &StoreStock) {
 /// The save's state read over the template's (`Store::LoadFromStruct` 0x007EC0B0): the event script, the fields, then the
 /// stock with its MaxItems.
 fn read_save(f: &mut Functions<'_>, store: u32, saved: &SavedStore<'_>) {
-    if let Some(o) = f.world.get_mut(store)
+    if let Some(o) = f.game.world.get_mut(store)
         && !saved.event_script.is_empty()
     {
         o.script = saved.event_script.to_owned();
     }
-    if let Some(s) = get_mut(f.world, store) {
+    if let Some(s) = get_mut(f.game.world, store) {
         s.read_fields(&saved.fields);
     }
     if let Some(slots) = saved.max_items {
-        f.world.set_max_slots(store, slots);
+        f.game.world.set_max_slots(store, slots);
     }
     for item in saved.items {
         restore_item(f, store, item, Holding::Pack);

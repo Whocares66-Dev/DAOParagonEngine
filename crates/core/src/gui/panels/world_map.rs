@@ -117,14 +117,14 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
         // The movie has begun to animate the route: the leg's transition, the load waiting on the movie.
         "WorldMap.WorldMapPreTransition" => {
             f.world_map_pre_transition();
-            f.world.set_world_map_movie_travelling(true);
+            f.game.world.set_world_map_movie_travelling(true);
             t.map_leg = Leg::Sent;
             t.map_motion = None;
             t.map_notified = false;
         }
         // The toggle button (enabled while `WorldMap.SecondaryMap` is set): the movie then draws the other map.
         "WorldMap.WorldMapSwapMaps" => {
-            if f.world.world_map_swap_maps() {
+            if f.game.world.world_map_swap_maps() {
                 log.push("world map: the primary and secondary maps swapped".to_owned());
             }
         }
@@ -135,14 +135,14 @@ pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mu
 
 /// [`travel_with`] for a caller with no scripts in hand: the events go through the world's own script machine.
 pub fn travel(t: &mut Tree, world: &mut World, poll: &mut TravelPoll, log: &mut Vec<String>) {
-    travel_with(t, &mut Functions::new(world), poll, log);
+    travel_with(t, &mut crate::scripting::delivery::functions(world), poll, log);
 }
 
 /// The journey's leg, each frame: with the movie, its answers carried to the load's hold; without it, the leg run by
 /// the poll itself.
 pub fn travel_with(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll, log: &mut Vec<String>) {
     if t.map_movie {
-        poll_movie(t, f.world, &mut poll.area, log);
+        poll_movie(t, f.game.world, &mut poll.area, log);
     } else {
         run_leg_without_movie(t, f, poll);
     }
@@ -196,7 +196,7 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
 /// refused encounter's transition, completing it at once, sends the next), the screen taken down, and the close told when
 /// the leg's load is over.
 fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll) {
-    let loading = f.world.game_mode_controller.mode() == GameMode::Loading;
+    let loading = f.game.world.game_mode_controller.mode() == GameMode::Loading;
     match poll.leg {
         Leg::Sent if loading => poll.leg = Leg::Loading,
         Leg::Loading if !loading => {
@@ -205,12 +205,12 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
         }
         _ => {}
     }
-    let state = f.world.world_map.travel_state();
+    let state = f.game.world.world_map.travel_state();
     if state == TravelState::Idle {
         poll.sent_in = None;
         return;
     }
-    if poll.sent_in == Some(state) || !f.world.world_map.screen_asked() {
+    if poll.sent_in == Some(state) || !f.game.world.world_map.screen_asked() {
         return;
     }
     poll.sent_in = Some(state);

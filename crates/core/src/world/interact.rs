@@ -314,6 +314,7 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
         return;
     }
     if !f
+        .game
         .world
         .get(user)
         .is_some_and(|u| u.kind == crate::world::state::object::ObjectType::Creature)
@@ -1497,8 +1498,8 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&crate::game::commands::queue::CommandsGda);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
         use_order(&mut f, door, user, 3);
         let commands = &world.get(user).unwrap().commands;
         assert_eq!(commands.len(), 1);
@@ -1516,8 +1517,13 @@ mod tests {
         let mut world = World::default();
         let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
         let door = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::new(1.0, 0.0, 0.0));
-        use_order(&mut Functions::new(&mut world), u32::MAX, user, 3);
-        use_order(&mut Functions::new(&mut world), door, door, 3);
+        use_order(
+            &mut crate::scripting::delivery::functions(&mut world),
+            u32::MAX,
+            user,
+            3,
+        );
+        use_order(&mut crate::scripting::delivery::functions(&mut world), door, door, 3);
         assert!(world.get(user).unwrap().commands.is_empty());
         assert!(world.get(door).unwrap().commands.is_empty());
     }
@@ -1528,10 +1534,10 @@ mod tests {
     fn use_order_0x007f6550_skips_only_minus_one() {
         let mut world = World::default();
         let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&crate::game::commands::queue::CommandsGda);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
         use_order(&mut f, crate::scripting::value::OBJECT_INVALID, user, 0);
-        assert!(f.world.get(user).unwrap().commands.is_empty());
+        assert!(f.game.world.get(user).unwrap().commands.is_empty());
         /// Fixture: an object id other than -1 (any is ordered, a high one as much as another).
         const ANY_OTHER: u32 = 0x7F00_0000;
         use_order(&mut f, ANY_OTHER, user, 0);

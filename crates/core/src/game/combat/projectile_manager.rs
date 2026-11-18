@@ -16,10 +16,11 @@ pub fn update_projectiles(
     host: &mut dyn crate::game::effects::projectiles::ProjectileHost,
 ) {
     let mut ids: Vec<u32> = f
+        .game
         .world
         .ids()
         .into_iter()
-        .filter(|&id| f.world.get(id).is_some_and(|o| o.projectile.is_some()))
+        .filter(|&id| f.game.world.get(id).is_some_and(|o| o.projectile.is_some()))
         .collect();
     ids.sort_unstable();
     for id in ids {

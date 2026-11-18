@@ -20,7 +20,6 @@ use crate::game::items::{
     BITM_BASE, ITEM_PROPERTIES, ItemData, ItemTemplate, MATERIAL_RULES, MATERIAL_TYPES, TemplateItem,
 };
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{CREATE_ITEM_ON_OBJECT, GET_ITEM_VALUE};
 use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -200,8 +199,8 @@ fn loaded_from_list(entries: &[TemplateItem]) -> Vec<ItemData> {
     let data = stock_of(entries);
     let mut w = World::default();
     let chest = w.add(ObjectType::Placeable, "box", "box", OBJECT_INVALID, Vec3::ZERO);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&data);
     crate::game::items::give_placeable_items(&mut f, chest, "box");
     w.get(chest)
         .unwrap()

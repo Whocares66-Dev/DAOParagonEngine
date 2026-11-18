@@ -86,7 +86,8 @@ pub fn level_up(
             .map(|a| {
                 (
                     a,
-                    f.world
+                    f.game
+                        .world
                         .property(creature, a, paragon_core::world::properties::PropertyValue::Total),
                 )
             })

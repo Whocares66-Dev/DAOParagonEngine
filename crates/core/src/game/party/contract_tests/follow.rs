@@ -95,8 +95,8 @@ fn non_party(w: &mut World, tag: &str, at: Vec3) -> u32 {
 
 /// The script functions with the install's commands.gda add behaviours.
 fn commands(w: &mut World) -> Functions<'_> {
-    let mut f = Functions::new(w);
-    f.data = Some(&crate::game::commands::queue::CommandsGda);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
     f
 }
 
@@ -106,15 +106,15 @@ fn follow(w: &mut World, seconds: f32) {
     if !crate::frame::turn_of(w, leader).is_some_and(|t| t.party_update()) {
         return;
     }
-    let mut f = Functions::new(w);
-    f.data = Some(&crate::game::commands::queue::CommandsGda);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&crate::game::commands::queue::CommandsGda);
     party_follow(&mut f, seconds, None);
 }
 
 /// [`follow`] over a walk grid of the test's own.
 fn follow_with(w: &mut World, grid: &dyn crate::world::game::Data) {
-    let mut f = Functions::new(w);
-    f.data = Some(grid);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(grid);
     party_follow(&mut f, 0.6, None);
 }
 
@@ -132,7 +132,7 @@ fn near(a: Vec3, b: Vec3) -> bool {
 
 /// `get_follower_would_be_location` with a host-less `Functions` over `w`.
 fn would_be_of(w: &mut World, o: u32, leader: u32, ground: Option<Ground>) -> Option<Vec3> {
-    get_follower_would_be_location(&Functions::new(w), o, leader, ground)
+    get_follower_would_be_location(&crate::scripting::delivery::functions(w), o, leader, ground)
 }
 
 /// `would_be_location` over `w` with `grid` as the host, the hero leading.
@@ -144,8 +144,8 @@ fn would_be_with(
     arrival: bool,
 ) -> Option<Vec3> {
     let leader = w.hero();
-    let mut f = Functions::new(w);
-    f.data = Some(grid);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(grid);
     would_be_location(&f, follower, leader, slot, arrival, None)
 }
 
@@ -250,8 +250,8 @@ impl crate::scripting::events::Scripts for NoScripts {
 /// `CCParty::Update` (0x00630F60) run by `seconds`.
 fn party_update(w: &mut World, seconds: f32) {
     let mut scripts = NoScripts;
-    let mut f = Functions::new(w);
-    f.scripts = Some(&mut scripts);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.scripts = Some(&mut scripts);
     party_follow(&mut f, seconds, None);
 }
 
@@ -272,8 +272,8 @@ fn moves_with_half_metre_spaces(w: &mut World, follower: u32, leader: u32, slot:
         crate::test_support::ANY,
         0.5,
     );
-    let mut f = Functions::new(w);
-    f.data = Some(&data);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&data);
     should_move(&f, follower, leader, slot)
 }
 
@@ -465,7 +465,7 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
     )));
     {
         let mut functions = commands(w);
-        functions.scripts = Some(&mut scripts);
+        functions.game.scripts = Some(&mut scripts);
         move_click(&mut functions, point, None);
     }
     w.get(hero).unwrap().locals.ints.get("moved") == Some(&1)
@@ -1113,8 +1113,8 @@ fn a_slot_past_the_formation_is_a_safe_place_about_the_leader() {
     let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
     assert_eq!(would_be_of(&mut w, stranger, hero, None), Some(leader_at));
     let grid = SlotGrid::new(None, true, SafeSearch::Found(safe));
-    let mut fns = Functions::new(&mut w);
-    fns.data = Some(&grid);
+    let mut fns = crate::scripting::delivery::functions(&mut w);
+    fns.game.tables = Some(&grid);
     assert_eq!(get_follower_would_be_location(&fns, stranger, hero, None), Some(safe));
     assert_eq!(grid.asked.get(), Some((leader_at, 0.0, PAST_SLOTS_SAFE_REACH)));
 }
@@ -1192,7 +1192,7 @@ fn an_arrival_spot_is_the_arrival_slot_about_the_controlled_creature() {
         let hero = w.hero();
         let o = setup(&mut w, &f);
         party_byte(&mut w, o);
-        let got = place_in_party_formation(&Functions::new(&mut w), o, hero);
+        let got = place_in_party_formation(&crate::scripting::delivery::functions(&mut w), o, hero);
         assert!(got.is_some_and(|g| near(g, want)), "{case}: {got:?}");
     }
 }
@@ -1207,7 +1207,7 @@ fn no_arrival_spot_without_the_party_byte_or_for_the_controlled_creature() {
     // (case, the creature)
     for (case, o) in [("the party byte clear", f[0]), ("the controlled creature", hero)] {
         assert_eq!(
-            place_in_party_formation(&Functions::new(&mut w), o, hero),
+            place_in_party_formation(&crate::scripting::delivery::functions(&mut w), o, hero),
             None,
             "{case}"
         );
@@ -1231,7 +1231,7 @@ fn a_spot_on_the_controlled_creature_is_replaced_by_the_arrival_slot() {
         ("its party byte clear", f[1], on, on),
         ("the controlled creature", hero, on, on),
     ];
-    let fns = Functions::new(&mut w);
+    let fns = crate::scripting::delivery::functions(&mut w);
     for (case, o, at, want) in cases {
         assert!(near(place_near_controlled_in_formation(&fns, o, at), want), "{case}");
     }
@@ -1321,8 +1321,8 @@ fn an_arrival_spot_is_moved_to_free_ground_and_a_straight_walk() {
             w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
         }
         let grid = SlotGrid::new(free, straight, search);
-        let mut fns = Functions::new(&mut w);
-        fns.data = Some(&grid);
+        let mut fns = crate::scripting::delivery::functions(&mut w);
+        fns.game.tables = Some(&grid);
         let got = place_in_party_formation(&fns, f[0], hero).unwrap();
         assert!(near(got, want), "{case}: {got:?}");
         assert_eq!(grid.walked.get(), walked_from.map(|from| (from, leader_at)), "{case}");
@@ -1351,7 +1351,7 @@ fn a_members_jump_to_the_controlled_creature_lands_on_its_arrival_slot() {
         ("slot 1", f[1], Vec3::new(1.0, -0.5, 0.0)),
     ] {
         party_byte(&mut w, o);
-        let (spot, facing) = jump_spot(&mut Functions::new(&mut w), o, hero).unwrap();
+        let (spot, facing) = jump_spot(&mut crate::scripting::delivery::functions(&mut w), o, hero).unwrap();
         assert!(near(spot, want), "{case}: {spot:?}");
         assert_eq!(facing, None, "{case}: its own orientation kept");
     }
@@ -1375,7 +1375,7 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
         let (mut w, f) = party(1, BEHIND);
         let (mover, target) = setup(&mut w, &f);
         let to = w.get(target).unwrap().position;
-        let mut fns = Functions::new(&mut w);
+        let mut fns = crate::scripting::delivery::functions(&mut w);
         let want = per_space(&fns, target) + per_space(&fns, mover);
         let (spot, _) = jump_spot(&mut fns, mover, target).unwrap();
         let away = (spot.x - to.x).hypot(spot.y - to.y);
@@ -1389,7 +1389,7 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     let target = w.add(ObjectType::Creature, "t", "", area, at);
     let mut stream = w.random;
     let degrees = stream.symmetric(360);
-    let mut fns = Functions::new(&mut w);
+    let mut fns = crate::scripting::delivery::functions(&mut w);
     let away = per_space(&fns, target) + per_space(&fns, f[0]);
     let (spot, facing) = jump_spot(&mut fns, f[0], target).unwrap();
     let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
@@ -1397,7 +1397,7 @@ fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
     assert!(near(spot, way * away + at), "{spot:?}");
     assert_eq!(spot.z, at.z, "the way has no height");
     assert!(near(facing.unwrap(), (at - spot).normalized()));
-    assert_eq!(fns.world.random, stream, "one draw of the symmetric stream");
+    assert_eq!(fns.game.world.random, stream, "one draw of the symmetric stream");
 }
 
 /// When a creature is given a jump to an object that is no creature, the commands shall immediately land it by the
@@ -1430,7 +1430,7 @@ fn a_jump_to_an_object_lands_by_its_type() {
             |w, area, mover| {
                 let item = w.add(ObjectType::Item, "i", "", area, Vec3::new(1.0, 1.0, 0.0));
                 w.get_mut(item).unwrap().orientation = Vec3::Y;
-                let space = per_space(&Functions::new(w), mover);
+                let space = per_space(&crate::scripting::delivery::functions(w), mover);
                 (item, Vec3::new(1.0, 1.0 + space, 0.0), Vec3::new(0.0, -1.0, 0.0))
             },
             false,
@@ -1441,12 +1441,12 @@ fn a_jump_to_an_object_lands_by_its_type() {
         let area = w.get(f[0]).unwrap().area;
         let (target, want, facing) = setup(&mut w, area, f[0]);
         let stream = w.random;
-        let mut fns = Functions::new(&mut w);
+        let mut fns = crate::scripting::delivery::functions(&mut w);
         let (spot, faces) = jump_spot(&mut fns, f[0], target).unwrap();
         assert!(near(spot, want), "{case}: {spot:?}");
         assert!(faces.is_some_and(|v| near(v, facing)), "{case}: {faces:?}");
         if draws_nothing {
-            assert_eq!(fns.world.random, stream, "{case}: nothing drawn");
+            assert_eq!(fns.game.world.random, stream, "{case}: nothing drawn");
         }
     }
 }
@@ -1571,7 +1571,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
         kind: MOVE_TO_LOCATION,
         ..CommandData::default()
     });
-    follow_update(&mut Functions::new(&mut w), None);
+    follow_update(&mut crate::scripting::delivery::functions(&mut w), None);
     let catch_up = w.party_state.catch_up.get(&member).copied();
     assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
     assert_eq!(
@@ -1590,7 +1590,7 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
     let cases: [(&str, fn(&mut World, &[u32])); 2] = [
         ("a plan, in a conversation", |w, _| {
             w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
-            follow_update(&mut Functions::new(w), None);
+            follow_update(&mut crate::scripting::delivery::functions(w), None);
         }),
         ("SetSelection", |w, f| {
             set_selection(w, f[0], false);
@@ -2441,7 +2441,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     w.get_mut(hero).unwrap().creature.perception.insert(member);
     w.get_mut(member).unwrap().current = Some(command(MOVE_TO_LOCATION));
     w.get_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
-    follow_update(&mut Functions::new(&mut w), None);
+    follow_update(&mut crate::scripting::delivery::functions(&mut w), None);
     let first = current(&w, member).location;
     assert!(first.is_some() && current(&w, member).flag(FLAG_REGOAL));
     w.get_mut(member)
@@ -2450,7 +2450,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
         .as_mut()
         .unwrap()
         .set_flag(FLAG_REGOAL, false);
-    follow_update(&mut Functions::new(&mut w), None);
+    follow_update(&mut crate::scripting::delivery::functions(&mut w), None);
     assert_eq!(current(&w, member).location, first);
     assert!(current(&w, member).flag(FLAG_REGOAL));
 }
@@ -2955,7 +2955,14 @@ fn a_players_move_retargets_a_move_under_way() {
         facing: 0.0,
         orientation: None,
     };
-    issue_move(&mut Functions::new(&mut w), o, spot, true, true, 900);
+    issue_move(
+        &mut crate::scripting::delivery::functions(&mut w),
+        o,
+        spot,
+        true,
+        true,
+        900,
+    );
     let c = current(&w, o);
     assert_eq!(
         (c.ints[MOVE_DELAY], c.location.map(|l| l.position)),

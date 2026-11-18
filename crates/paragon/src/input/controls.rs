@@ -1092,7 +1092,7 @@ mod tests {
         );
         w.get_mut(other).unwrap().active = true;
         assert!(
-            paragon_core::scripting::commands::Functions::new(&mut w)
+            paragon_core::scripting::delivery::functions(&mut w)
                 .safe_probe(hero, false)
                 .discs
                 .is_empty()

@@ -749,7 +749,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
             .collect::<Vec<_>>()
     };
     assert_eq!(by_x(&w), [plate, near]);
-    Functions::new(&mut w).set_position(plate, xyz(20.0, 0.0, 0.0), false);
+    crate::scripting::delivery::functions(&mut w).set_position(plate, xyz(20.0, 0.0, 0.0), false);
     assert_eq!(
         (w.get(plate).unwrap().position, w.get(aoe).unwrap().position),
         (xyz(20.0, 0.0, 0.0), Vec3::ZERO)
@@ -957,7 +957,7 @@ fn a_creature_put_in_another_area_ends_its_barks_and_path() {
     let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     crate::test_support::set_health(&mut w, c, 10.0);
     let elsewhere = w.add(ObjectType::Area, "b", "b", OBJECT_INVALID, Vec3::ZERO);
-    Functions::new(&mut w).set_location(c, elsewhere, Vec3::ZERO, None);
+    crate::scripting::delivery::functions(&mut w).set_location(c, elsewhere, Vec3::ZERO, None);
     assert!(w.bark_clears.contains(&BarkClear::of(c, true)));
     assert_eq!(w.path_clears, [c]);
     assert_eq!(

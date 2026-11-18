@@ -14,7 +14,7 @@ impl Functions<'_> {
         // second call's in the first's place; nothing for anything not a projectile.
         let o = m.pop_object()?;
         let e = self.pop_event(m)?;
-        if let Some(p) = self.world.get_mut(o).and_then(|o| o.projectile.as_mut()) {
+        if let Some(p) = self.game.world.get_mut(o).and_then(|o| o.projectile.as_mut()) {
             p.impact = Some(e);
         }
         Ok(())
@@ -49,10 +49,10 @@ impl Functions<'_> {
         let delay = if args > 4 { m.pop_int()? } else { 0 };
         let me = m.caller;
         let delay = delay.wrapping_add(self.random(150));
-        let (_, time_of_day) = self.world.world_timer();
+        let (_, time_of_day) = self.game.world.world_timer();
         // The day's bound is AddEventDeltaTime's own ([`World::add_event_delta_time`]); a negative delay is due that
         // far in the past and, being non-zero, goes before the events due with it (0x0064AD56).
-        if self.world.get(me).is_some() && i64::from(time_of_day) + i64::from(delay) >= 0 {
+        if self.game.world.get(me).is_some() && i64::from(time_of_day) + i64::from(delay) >= 0 {
             let mut e = EventData::new(1066);
             (e.creator, e.target) = (me, me);
             e.ints = vec![ability];
@@ -61,7 +61,7 @@ impl Functions<'_> {
             e.strings = vec![m.script.clone()];
             e.plain = Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT);
             let script = Some(m.script.clone());
-            self.world.add_event_delta_time(me, 0, delay, e, script);
+            self.game.world.add_event_delta_time(me, 0, delay, e, script);
         }
         Ok(())
     }
@@ -100,7 +100,6 @@ mod tests {
     /// `ScriptCommand::SETPROJECTILEIMPACTEVENT` (0x00661E50): SetProjectileImpactEvent.
     mod set_projectile_impact_event {
         use crate::math::Vec3;
-        use crate::scripting::commands::Functions;
         use crate::scripting::commands::names::SET_PROJECTILE_IMPACT_EVENT;
         use crate::scripting::events::EventData;
         use crate::scripting::machine::{Machine, Op, Script};
@@ -113,11 +112,11 @@ mod tests {
         use std::sync::Arc;
 
         fn projectile(w: &mut World, area: u32) -> u32 {
-            Functions::new(w).add_projectile(1, area, Vec3::ZERO, |_| {})
+            crate::scripting::delivery::functions(w).add_projectile(1, area, Vec3::ZERO, |_| {})
         }
 
         fn event(w: &mut World, e: EventData) -> Value {
-            Functions::new(w).event_value(e)
+            crate::scripting::delivery::functions(w).event_value(e)
         }
 
         fn sample(kind: i32) -> EventData {
@@ -230,7 +229,11 @@ mod tests {
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
             machine.caller = w.hero();
-            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut w))
+                    .is_err()
+            );
             assert_eq!(impact(&w, p), None);
         }
     }

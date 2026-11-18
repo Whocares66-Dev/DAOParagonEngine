@@ -3,7 +3,6 @@
 pub(crate) mod tests {
     use crate::gui::sound::SoundRequest;
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::STOP_SOUND;
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::{Op, Script};
@@ -17,7 +16,7 @@ pub(crate) mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let result = machine.run(&script, &mut Functions::new(world));
+        let result = machine.run(&script, &mut crate::scripting::delivery::functions(world));
         result.map(|_| machine.stack().to_vec()).map_err(|e| e.to_string())
     }
 

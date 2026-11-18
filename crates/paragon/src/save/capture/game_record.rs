@@ -1192,7 +1192,7 @@ mod tests {
                 will_only_buy: Vec::new(),
             },
         ));
-        let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
+        let mut f = paragon_core::scripting::delivery::functions(&mut world);
         for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
             let item = paragon_core::game::items::saved::SavedItem {
                 resref: resref.into(),
@@ -1256,7 +1256,7 @@ mod tests {
             items: Vec::new(),
         };
         savegame::saved_objects::apply_store(
-            &mut paragon_core::scripting::commands::Functions::new(&mut again),
+            &mut paragon_core::scripting::delivery::functions(&mut again),
             store2,
             Some(&template),
             &saved,
@@ -1465,7 +1465,7 @@ mod tests {
         );
         paragon_core::game::party::membership::adopt_party(&mut again, area2);
         let id = savegame::area_overlay::restore_aoe(
-            &mut paragon_core::scripting::commands::Functions::new(&mut again),
+            &mut paragon_core::scripting::delivery::functions(&mut again),
             area2,
             &saved,
         );
@@ -1532,7 +1532,7 @@ mod tests {
             Vec3::new(4.0, 5.0, 0.0).core(),
         );
         world.get_mut(store).unwrap().store = Some(paragon_core::game::store::Store::default());
-        let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
+        let mut f = paragon_core::scripting::delivery::functions(&mut world);
         let boots = paragon_core::game::items::saved::SavedItem {
             resref: "gen_im_arm_boo".into(),
             stack: 1,
@@ -1592,7 +1592,7 @@ mod tests {
             paragon_core::math::Vec3::from_array(saved.position),
         );
         savegame::saved_objects::apply_store(
-            &mut paragon_core::scripting::commands::Functions::new(&mut again),
+            &mut paragon_core::scripting::delivery::functions(&mut again),
             store2,
             Some(&paragon_core::game::store::StoreTemplate::default()),
             &saved,
@@ -1614,7 +1614,7 @@ mod tests {
             effects: vec![visual],
             ..boots
         };
-        let mut f = paragon_core::scripting::commands::Functions::new(&mut again);
+        let mut f = paragon_core::scripting::delivery::functions(&mut again);
         let w = paragon_core::game::items::saved::restore_item(
             &mut f,
             hero,
@@ -1646,7 +1646,7 @@ mod tests {
         };
         let pack = |world: &mut World| {
             let party = world.party();
-            let mut f = paragon_core::scripting::commands::Functions::new(world);
+            let mut f = paragon_core::scripting::delivery::functions(world);
             let new = paragon_core::game::items::saved::restore_item(
                 &mut f,
                 party,
@@ -1708,7 +1708,7 @@ mod tests {
         paragon_core::game::party::membership::adopt_party(&mut again, area);
         let party = again.party();
         {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut again);
+            let mut f = paragon_core::scripting::delivery::functions(&mut again);
             for (id, resref) in [(new, "gen_im_new"), (old, "gen_im_old")] {
                 paragon_core::game::items::saved::restore_item(
                     &mut f,
@@ -1822,7 +1822,7 @@ mod tests {
             ..Default::default()
         };
         let [plot, pack, old] = {
-            let mut f = paragon_core::scripting::commands::Functions::new(&mut world);
+            let mut f = paragon_core::scripting::delivery::functions(&mut world);
             ["gen_im_plot", "gen_im_new", "gen_im_old"].map(|r| {
                 paragon_core::game::items::saved::restore_item(
                     &mut f,

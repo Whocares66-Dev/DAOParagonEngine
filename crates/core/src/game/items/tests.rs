@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::*;
-use crate::scripting::commands::{Functions, NO_PERM_DEATH_CLEAR};
+use crate::scripting::commands::NO_PERM_DEATH_CLEAR;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::Value;
@@ -252,8 +252,8 @@ fn call_over(
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
-    let mut f = Functions::new(world);
-    f.data = Some(data);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(data);
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
 }
@@ -312,9 +312,9 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::game::party::selection::select(&mut crate::scripting::commands::Functions::new(&mut w), hero, false);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&data);
+    crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w), hero, false);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&data);
     let l = crate::game::commands::Location {
         area,
         position: Vec3::ZERO,

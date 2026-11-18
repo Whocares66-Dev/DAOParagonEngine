@@ -132,7 +132,7 @@ impl World {
 /// carries), then the filter's time run down by the mode's `dt` seconds, the game's pause not stopping it.
 pub fn update_explore_input(f: &mut crate::scripting::commands::Functions<'_>, dt: f32) {
     super::aim::check_targeting(f);
-    f.world.input.run_down_filter(dt);
+    f.game.world.input.run_down_filter(dt);
 }
 
 impl super::InputState {

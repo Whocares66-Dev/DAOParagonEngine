@@ -78,14 +78,14 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(10, 3), (12, 1)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.apply_property_vfx(item, item, 0, 10, 3);
         assert!(!f.remove_item_property(item, 11));
         assert_eq!(f.item_properties(item), [(10, 3), (12, 1)]);
         assert_eq!(f.item(item).unwrap().props.property_effects, [100, 101]);
-        assert_eq!(on_hero(f.world, hero), [100, 101]);
-        assert_eq!(shown(f.world, item), [10]);
+        assert_eq!(on_hero(f.game.world, hero), [100, 101]);
+        assert_eq!(shown(f.game.world, item), [10]);
         assert!(f.is_current_vfx_property(item, 10));
     }
 
@@ -96,10 +96,10 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(13, 1), (12, 2)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         assert!(f.remove_item_property(item, 12));
-        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(on_hero(f.game.world, hero), [100]);
         assert_eq!(f.item(item).unwrap().props.property_effects, [100]);
     }
 
@@ -109,14 +109,14 @@ mod tests {
         let mut w = World::default();
         let (_, item) = worn(&mut w, &[(12, 1), (10, 3)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.apply_passive_property_vfx(item, item, 0, 12);
         f.apply_property_vfx(item, item, 1, 10, 3);
-        assert_eq!(shown(f.world, item), [12, 10]);
+        assert_eq!(shown(f.game.world, item), [12, 10]);
         let kept = f.property_vfx_id(item, 1);
         assert!(f.remove_item_property(item, 12));
-        assert_eq!(shown(f.world, item), [10]);
+        assert_eq!(shown(f.game.world, item), [10]);
         assert_eq!(
             f.property_vfx_id(item, 0),
             kept,
@@ -132,12 +132,12 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(13, 1), (12, 2), (13, 3)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         assert!(f.remove_item_property(item, 13));
         assert_eq!(f.item_properties(item), [(12, 2), (13, 3)]);
         assert_eq!(f.item(item).unwrap().props.property_effects, [101, 102]);
-        assert_eq!(on_hero(f.world, hero), [101, 102]);
+        assert_eq!(on_hero(f.game.world, hero), [101, 102]);
     }
 
     /// The property was the one shown (IsCurrentVfxProperty, asked before the removal at 0x006B35C1): its visual goes and
@@ -147,12 +147,12 @@ mod tests {
         let mut w = World::default();
         let (_, item) = worn(&mut w, &[(10, 3), (11, 2)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.apply_property_vfx(item, item, 0, 10, 3);
-        assert_eq!(shown(f.world, item), [10]);
+        assert_eq!(shown(f.game.world, item), [10]);
         assert!(f.remove_item_property(item, 10));
-        assert_eq!(shown(f.world, item), [11]);
+        assert_eq!(shown(f.game.world, item), [11]);
         assert!(f.is_current_vfx_property(item, 11));
         assert!(f.property_vfx_id(item, 0) > 0);
     }
@@ -163,12 +163,12 @@ mod tests {
         let mut w = World::default();
         let (_, item) = worn(&mut w, &[(11, 2), (10, 3), (13, 1)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.apply_property_vfx(item, item, 1, 10, 3);
         let kept = f.property_vfx_id(item, 1);
         assert!(f.remove_item_property(item, 13));
-        assert_eq!(shown(f.world, item), [10]);
+        assert_eq!(shown(f.game.world, item), [10]);
         assert!(f.is_current_vfx_property(item, 10));
         assert_eq!(f.property_vfx_id(item, 1), kept);
         assert_eq!(f.property_vfx_id(item, 0), -1, "property 11 is given no visual");
@@ -191,8 +191,8 @@ mod tests {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(12, 1)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         add(&mut f, item, 14, 5);
         assert_eq!(f.item_properties(item), [(12, 1), (14, 5)]);
         assert_eq!(f.item_property_power(item, 14, false), 5);
@@ -205,10 +205,10 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = unworn(&mut w, &[]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         add(&mut f, item, 14, 5);
-        assert!(f.world.get(hero).unwrap().effects.is_empty());
+        assert!(f.game.world.get(hero).unwrap().effects.is_empty());
         assert_eq!(f.item(item).unwrap().props.property_effects, [-1]);
     }
 
@@ -219,15 +219,16 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(12, 1), (13, 2)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         add(&mut f, item, 14, 5);
         assert_eq!(f.item_properties(item), [(12, 1), (13, 2), (14, 5)]);
-        let made = made_by(f.world, hero, item);
+        let made = made_by(f.game.world, hero, item);
         assert_eq!(made.len(), 3, "{made:?}");
         assert_eq!(made[..2], [100, 101]);
         assert_eq!(f.item(item).unwrap().props.property_effects, [100, 101, made[2]]);
         let e = f
+            .game
             .world
             .get(hero)
             .unwrap()
@@ -245,12 +246,12 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(12, 1)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         add(&mut f, item, 0, 5);
         add(&mut f, item, -14, 5);
         assert_eq!(f.item_properties(item), [(12, 1)]);
-        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(on_hero(f.game.world, hero), [100]);
     }
 
     /// A power not above 0 adds nothing (the JLE at 0x00665314), on a worn item or not.
@@ -259,12 +260,12 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(12, 1)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         add(&mut f, item, 14, 0);
         add(&mut f, item, 14, -1);
         assert_eq!(f.item_properties(item), [(12, 1)]);
-        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(on_hero(f.game.world, hero), [100]);
     }
 
     /// An id the item has: AddProperty's Contains on +0x680 refuses it, so the old power stays, and on a worn item
@@ -274,11 +275,11 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(14, 2)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         add(&mut f, item, 14, 9);
         assert_eq!(f.item_properties(item), [(14, 2)]);
-        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(on_hero(f.game.world, hero), [100]);
         assert_eq!(f.item(item).unwrap().props.property_effects, [100]);
     }
 
@@ -289,11 +290,11 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(12, 1)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         add(&mut f, hero, 14, 5);
         assert!(f.item(hero).is_none());
-        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(on_hero(f.game.world, hero), [100]);
         assert_eq!(f.item_properties(item), [(12, 1)]);
     }
 
@@ -313,8 +314,8 @@ mod tests {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(13, 1), (12, 2), (13, 3), (14, 4)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         remove(&mut f, item, 13);
         assert_eq!(f.item_properties(item), [(12, 2), (13, 3), (14, 4)]);
         remove(&mut f, item, 12);
@@ -329,18 +330,18 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(12, 1), (10, 3), (11, 2)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.apply_passive_property_vfx(item, item, 0, 12);
         f.apply_property_vfx(item, item, 1, 10, 3);
-        assert_eq!(shown(f.world, item), [12, 10]);
-        f.world.get_mut(hero).unwrap().equipped.clear();
+        assert_eq!(shown(f.game.world, item), [12, 10]);
+        f.game.world.get_mut(hero).unwrap().equipped.clear();
         remove(&mut f, item, 12);
         remove(&mut f, item, 10);
         assert_eq!(f.item_properties(item), [(11, 2)]);
-        assert_eq!(shown(f.world, item), [12, 10]);
+        assert_eq!(shown(f.game.world, item), [12, 10]);
         assert_eq!(
-            on_hero(f.world, hero),
+            on_hero(f.game.world, hero),
             [100, 101, 102],
             "no wearer, no effect taken off"
         );
@@ -353,14 +354,14 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(13, 1), (12, 2), (14, 3)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         f.apply_passive_property_vfx(item, item, 1, 12);
-        assert_eq!(shown(f.world, item), [12]);
+        assert_eq!(shown(f.game.world, item), [12]);
         remove(&mut f, item, 12);
         assert_eq!(f.item_properties(item), [(13, 1), (14, 3)]);
-        assert_eq!(on_hero(f.world, hero), [100, 102]);
-        assert!(shown(f.world, item).is_empty());
+        assert_eq!(on_hero(f.game.world, hero), [100, 102]);
+        assert!(shown(f.game.world, item).is_empty());
     }
 
     /// An object that is not an item (`GetItemById` null, the JZ at 0x006653CA) changes nothing: the hero given in its
@@ -370,10 +371,10 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[(12, 1)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         remove(&mut f, hero, 12);
-        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(on_hero(f.game.world, hero), [100]);
         assert_eq!(f.item_properties(item), [(12, 1)]);
     }
 
@@ -384,8 +385,8 @@ mod tests {
         let mut w = World::default();
         let (_, item) = worn(&mut w, &[(14, 2)]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         assert!(f.add_item_property(item, 13, 4));
         assert_eq!(f.item_properties(item), [(14, 2), (13, 4)]);
         assert_eq!(f.item(item).unwrap().props.property_effects, [100, -1]);
@@ -400,11 +401,11 @@ mod tests {
         let (hero, item) = worn(&mut w, &[(14, 2)]);
         w.get_mut(hero).unwrap().effects.clear();
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         assert!(f.add_item_property(item, 12, 1));
-        assert!(f.world.get(hero).unwrap().effects.is_empty());
-        assert_eq!(shown(f.world, item), [12]);
+        assert!(f.game.world.get(hero).unwrap().effects.is_empty());
+        assert_eq!(shown(f.game.world, item), [12]);
         assert!(f.property_vfx_id(item, 1) > 0);
         assert_eq!(f.item(item).unwrap().props.property_effects, [100, -1]);
     }
@@ -416,10 +417,10 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = worn(&mut w, &[]);
         let data = Tables;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&data);
         assert!(f.add_item_property(item, 14, 3));
-        let effects = &f.world.get(hero).unwrap().effects;
+        let effects = &f.game.world.get(hero).unwrap().effects;
         assert_eq!(effects.len(), 1);
         assert_eq!(effects[0].creator, item);
         assert_eq!(effects[0].duration_type, DURATION_EQUIPPED);
@@ -433,7 +434,7 @@ mod tests {
     fn for_script_get_item_property_power_0x007556d0_sums_every_entry_with_the_id() {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(13, 2), (12, 7), (13, 5)]);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(f.item_property_power(item, 13, false), 7);
         assert_eq!(f.item_property_power(item, 12, false), 7);
     }
@@ -443,7 +444,7 @@ mod tests {
     fn for_script_get_item_property_power_0x007556d0_of_an_id_the_item_lacks_is_zero() {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(13, 2)]);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(f.item_property_power(item, 14, false), 0);
     }
 
@@ -453,7 +454,7 @@ mod tests {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(13, 2)]);
         rune(&mut w, item, &[(13, 4)]);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(f.item_property_power(item, 13, false), 2);
     }
 
@@ -465,7 +466,7 @@ mod tests {
         let first = rune(&mut w, item, &[(13, 4), (12, 100)]);
         rune(&mut w, first, &[(13, 8)]);
         rune(&mut w, item, &[(13, 16)]);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(f.item_property_power(item, 13, true), 30);
         assert_eq!(f.item_property_power(first, 13, true), 12);
     }
@@ -477,7 +478,7 @@ mod tests {
         let (hero, item) = unworn(&mut w, &[(13, 2)]);
         w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(hero);
         rune(&mut w, item, &[(13, 4)]);
-        let f = Functions::new(&mut w);
+        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(f.item_property_power(item, 13, true), 6);
     }
 
@@ -488,7 +489,7 @@ mod tests {
         let mut w = World::default();
         let (hero, item) = unworn(&mut w, &[(13, 2)]);
         rune(&mut w, item, &[(13, 4)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(power_of(&mut f, item, 13, 0), 2);
         assert_eq!(power_of(&mut f, item, 13, 1), 6);
         assert_eq!(power_of(&mut f, item, 13, 3), 6);
@@ -502,7 +503,7 @@ mod tests {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(13, 2), (1, 50)]);
         rune(&mut w, item, &[(13, 4)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         let mut m = Machine::default();
         m.push(Value::Int(0));
         m.push(Value::Int(13));
@@ -532,7 +533,7 @@ mod tests {
     fn get_item_properties_0x00674260_lists_the_ids_in_order() {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(14, 7), (10, 3), (12, 9)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(properties_of(&mut f, item, 0), [14, 10, 12]);
     }
 
@@ -541,7 +542,7 @@ mod tests {
     fn get_item_properties_0x00674260_lists_a_repeated_id_once() {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(13, 1), (12, 2), (13, 3)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(properties_of(&mut f, item, 0), [13, 12]);
     }
 
@@ -551,7 +552,7 @@ mod tests {
         let mut w = World::default();
         let (_, item) = unworn(&mut w, &[(10, 1)]);
         rune(&mut w, item, &[(11, 1)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(properties_of(&mut f, item, 0), [10]);
     }
 
@@ -564,7 +565,7 @@ mod tests {
         let first = rune(&mut w, item, &[(11, 1)]);
         rune(&mut w, first, &[(13, 1)]);
         rune(&mut w, item, &[(12, 1)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(properties_of(&mut f, item, 1), [10, 11, 13, 12]);
         assert_eq!(properties_of(&mut f, item, 2), [10, 11, 13, 12]);
     }
@@ -577,7 +578,7 @@ mod tests {
         let (_, item) = unworn(&mut w, &[(10, 1), (11, 1)]);
         rune(&mut w, item, &[(11, 5), (12, 1)]);
         rune(&mut w, item, &[(12, 2), (10, 3), (13, 1)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(properties_of(&mut f, item, 1), [10, 11, 12, 13]);
     }
 
@@ -586,7 +587,7 @@ mod tests {
     fn get_item_properties_0x00674260_of_an_object_that_is_not_an_item_is_empty() {
         let mut w = World::default();
         let (hero, _) = worn(&mut w, &[(12, 1)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert!(properties_of(&mut f, hero, 1).is_empty());
     }
 
@@ -598,7 +599,7 @@ mod tests {
         let (hero, item) = unworn(&mut w, &[(10, 1)]);
         w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(hero);
         rune(&mut w, item, &[(12, 1)]);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(properties_of(&mut f, item, 1), [10, 12]);
     }
 }

@@ -445,7 +445,7 @@ fn an_items_piercing_type_is_its_base_items_cell() {
 fn an_items_piercing_type_with_no_rules_is_0() {
     let mut g = Game::new();
     let sword = g.loose("sword");
-    let f = Functions::new(&mut g.w);
-    assert!(f.data.is_none());
+    let f = crate::scripting::delivery::functions(&mut g.w);
+    assert!(f.game.tables.is_none());
     assert_eq!(f.get_piercing_type(sword), 0);
 }

@@ -26,7 +26,7 @@ impl Functions<'_> {
             qualified,
             dead,
         };
-        self.world.interface.general_scoreboard.push(entry);
+        self.game.world.interface.general_scoreboard.push(entry);
         Ok(())
     }
 
@@ -46,7 +46,7 @@ impl Functions<'_> {
         let id = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         let name = m.pop_string()?.to_string();
         let (flag, is_player) = (m.pop_int()? != 0, m.pop_int()? != 0);
-        let ui = &mut self.world.interface;
+        let ui = &mut self.game.world.interface;
         let slots = if command == SET_CHAMPIONSHIP_SCOREBOARD_ENTRY {
             &mut ui.championship_scoreboard
         } else {
@@ -71,10 +71,7 @@ mod tests {
     /// whether the command succeeded and the stack left.
     fn set_tournament(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
         use crate::scripting::commands::names::SET_TOURNAMENT_SCOREBOARD_ENTRY;
-        use crate::scripting::{
-            commands::Functions,
-            machine::{Machine, Op, Script},
-        };
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_TOURNAMENT_SCOREBOARD_ENTRY,
@@ -83,7 +80,9 @@ mod tests {
         ops.push(Op::Retn);
         let script = std::sync::Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let ran = machine.run(&script, &mut Functions::new(w)).is_ok();
+        let ran = machine
+            .run(&script, &mut crate::scripting::delivery::functions(w))
+            .is_ok();
         (ran, machine.stack().to_vec())
     }
 

@@ -14,7 +14,7 @@ impl Functions<'_> {
     // The handler pops the one string whatever the call's count (StackPopString at 0x006657F9; no argc is read).
     pub(in crate::scripting::commands) fn is_package_loaded(&mut self, m: &mut Machine) -> Result<(), String> {
         let name = m.pop_string()?;
-        m.push(Value::Int(self.world.is_package_loaded(&name).into()));
+        m.push(Value::Int(self.game.world.is_package_loaded(&name).into()));
         Ok(())
     }
 
@@ -36,8 +36,9 @@ impl Functions<'_> {
             String::new()
         };
         let caller = m.caller;
-        let mode = self.world.game_mode_controller.mode();
-        self.world
+        let mode = self.game.world.game_mode_controller.mode();
+        self.game
+            .world
             .interface
             .request_target(mode, caller, target_type, radius, event, receiver, text);
         Ok(())
@@ -57,34 +58,29 @@ impl Functions<'_> {
         if name.is_empty() {
             return Ok(());
         }
-        let target = if self.world.get(target).is_some() {
+        let target = if self.game.world.get(target).is_some() {
             target
         } else {
             OBJECT_INVALID
         };
         let scripts = self
+            .game
             .scripts
             .as_deref_mut()
             .ok_or("Deprecated_ExecuteScript with no scripts to run")?;
         let Some(script) = scripts.load(&name) else {
             return Ok(());
         };
-        let mut inner = Functions {
-            world: &mut *self.world,
-            log: Vec::new(),
-            event: None,
-            scripts: Some(scripts),
-            data: self.data,
-        };
-        let mut machine = Machine::default();
-        machine.caller = target;
-        let result = machine.run(&script, &mut inner);
-        self.log.append(&mut inner.log);
+        let result = crate::scripting::delivery::nested(&mut self.game, None, |inner| {
+            let mut machine = Machine::default();
+            machine.caller = target;
+            machine.run(&script, inner)
+        });
         // EXECUTESCRIPT drops RunScript's answer (the CALL at 0x00653EA8, EAX unread before `XOR EAX,EAX` at
         // 0x00653ECC): a script that aborts ends alone, and the caller goes on. Its error is logged, as an
         // event script's is (`run_event_script`).
         if let Err(e) = result {
-            self.log.push(format!("Deprecated_ExecuteScript {name}: {e}"));
+            self.game.print(format!("Deprecated_ExecuteScript {name}: {e}"));
         }
         Ok(())
     }
@@ -102,7 +98,6 @@ impl Functions<'_> {
 mod tests {
 
     use crate::math::Vec3;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::machine::tests_support::tests::{Table, execute_then_print, s, table};
     use crate::scripting::commands::names::IS_PACKAGE_LOADED;
     use crate::scripting::commands::names::{DEPRECATED_EXECUTE_SCRIPT, PRINT_STRING};
@@ -128,7 +123,7 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(&mut world))?;
+        machine.run(&script, &mut crate::scripting::delivery::functions(&mut world))?;
         Ok(machine.stack().to_vec())
     }
 
@@ -184,8 +179,8 @@ mod tests {
     #[test]
     fn random_numbers_go_on_from_run_to_run() {
         let mut world = World::default();
-        let first = Functions::new(&mut world).random_unit();
-        let second = Functions::new(&mut world).random_unit();
+        let first = crate::scripting::delivery::functions(&mut world).random_unit();
+        let second = crate::scripting::delivery::functions(&mut world).random_unit();
         assert_ne!(first, second);
     }
 
@@ -210,15 +205,15 @@ mod tests {
                 ],
             ))
         };
-        let mut functions = Functions::new(&mut world);
-        functions.scripts = Some(&mut scripts);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut scripts);
         Machine::default().run(&script("bark"), &mut functions).unwrap();
-        assert_eq!(functions.log, ["0bark", "ffffffff"]);
-        functions.log.clear();
+        assert_eq!(functions.game.printed(), ["0bark", "ffffffff"]);
+        functions.game.take_printed();
         Machine::default().run(&script("nothing"), &mut functions).unwrap();
-        assert!(functions.log.is_empty());
+        assert!(functions.game.printed().is_empty());
         Machine::default().run(&script("bark.ncs"), &mut functions).unwrap();
-        assert!(functions.log.is_empty());
+        assert!(functions.game.printed().is_empty());
     }
 
     /// The command pushes nothing, and what the nested script leaves on its stack does not reach the caller's (RunScript
@@ -232,8 +227,8 @@ mod tests {
             vec![Op::Const(Value::Int(99)), Op::Const(Value::Int(98)), Op::Retn],
         );
         let mut scripts = Table([("litter".to_owned(), Arc::new(litter))].into_iter().collect());
-        let mut functions = Functions::new(&mut world);
-        functions.scripts = Some(&mut scripts);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut scripts);
         let script = Arc::new(Script::assemble(
             "test",
             vec![
@@ -279,17 +274,17 @@ mod tests {
             ],
         );
         let mut scripts = Table([("again".to_owned(), Arc::new(again))].into_iter().collect());
-        let mut functions = Functions::new(&mut world);
-        functions.scripts = Some(&mut scripts);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut scripts);
         let script = execute_then_print(Value::Object(dog), Value::String(Arc::from("again")));
         Machine::default().run(&script, &mut functions).unwrap();
         assert_eq!(
-            functions.log.iter().filter(|l| *l == "back").count(),
+            functions.game.printed().iter().filter(|l| *l == "back").count(),
             9,
             "{:?}",
-            functions.log
+            functions.game.take_printed()
         );
-        assert_eq!(functions.log.last().map(String::as_str), Some("after"));
+        assert_eq!(functions.game.printed().last().map(String::as_str), Some("after"));
     }
 
     /// LoadScript (0x00A2DC10) lowers the count it raised whenever a load is refused (0x00A2DCE4) and as each run ends: after
@@ -318,17 +313,17 @@ mod tests {
             ],
         );
         let mut scripts = Table([("again".to_owned(), Arc::new(again))].into_iter().collect());
-        let mut functions = Functions::new(&mut world);
-        functions.scripts = Some(&mut scripts);
+        let mut functions = crate::scripting::delivery::functions(&mut world);
+        functions.game.scripts = Some(&mut scripts);
         let script = execute_then_print(Value::Object(dog), Value::String(Arc::from("again")));
         for _ in 0..2 {
-            functions.log.clear();
+            functions.game.take_printed();
             Machine::default().run(&script, &mut functions).unwrap();
             assert_eq!(
-                functions.log.iter().filter(|l| *l == "back").count(),
+                functions.game.printed().iter().filter(|l| *l == "back").count(),
                 9,
                 "{:?}",
-                functions.log
+                functions.game.take_printed()
             );
         }
     }
@@ -338,7 +333,6 @@ mod tests {
 /// and the maths and string commands.
 #[cfg(test)]
 mod script_command_tests {
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::machine::tests_support::script_command_tests::{run_action, run_command, text};
     use crate::scripting::commands::names::RANDOM;
     use crate::scripting::machine::{Machine, Op, Script};
@@ -394,7 +388,9 @@ mod script_command_tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         let expected = ((word % (-10i32 as u32)) as i32).wrapping_neg();
         assert_eq!(machine.stack(), [Value::Int(expected)]);
         assert_eq!(world.random.next_word(), twin.next_word(), "exactly one word was drawn");
@@ -414,7 +410,9 @@ mod script_command_tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(world))
+            .unwrap();
         machine.stack().to_vec()
     }
 

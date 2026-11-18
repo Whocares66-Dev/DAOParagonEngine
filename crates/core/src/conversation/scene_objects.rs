@@ -41,7 +41,7 @@ pub fn send_ambient_continue(f: &mut crate::scripting::commands::Functions<'_>, 
     e.creator = creature;
     e.objects = vec![creature];
     f.run_event_script(creature, e);
-    crate::frame::update_out_of_turn(f.world, creature); // CALL EDX at 0x007F27B3
+    crate::frame::update_out_of_turn(f.game.world, creature); // CALL EDX at 0x007F27B3
 }
 
 /// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at 0x004E85F2, registers it
@@ -117,14 +117,15 @@ impl crate::scripting::commands::Functions<'_> {
     /// current).
     pub fn release_look_at(&mut self, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
         // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
-        self.world.restore_lod_state(creature);
-        if self.world.get(creature)?.kind == crate::world::state::object::ObjectType::Placeable {
-            self.world.slice.object_timer_update(creature); // 0x007F2B50
-            self.world.update_object_timer(creature); // the same call, for the timer its effects count by
+        self.game.world.restore_lod_state(creature);
+        if self.game.world.get(creature)?.kind == crate::world::state::object::ObjectType::Placeable {
+            self.game.world.slice.object_timer_update(creature); // 0x007F2B50
+            self.game.world.update_object_timer(creature); // the same call, for the timer its effects count by
             self.snap_to_current_state(creature); // 0x007F2B57
             return None;
         }
         let o = self
+            .game
             .world
             .get(creature)
             .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
@@ -133,11 +134,12 @@ impl crate::scripting::commands::Functions<'_> {
             o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
         );
         let crate::math::Vec3 { x, y, z } = place;
-        let pooled = crate::game::party::membership::in_pool(self.world, creature);
-        let area = crate::game::party::player::controlled_area(self.world);
-        if self.world.get(area).is_some() {
+        let pooled = crate::game::party::membership::in_pool(self.game.world, creature);
+        let area = crate::game::party::player::controlled_area(self.game.world);
+        if self.game.world.get(area).is_some() {
             let to = if pooled {
-                self.data
+                self.game
+                    .tables
                     .and_then(|d| {
                         d.safe_location(
                             place,
@@ -146,11 +148,11 @@ impl crate::scripting::commands::Functions<'_> {
                         )
                     })
                     .flatten()
-            } else if self.world.area(creature).is_some() {
+            } else if self.game.world.area(creature).is_some() {
                 Some(crate::math::Vec3::new(
                     x,
                     y,
-                    self.data.and_then(|d| d.ground_height(place)).unwrap_or(z),
+                    self.game.tables.and_then(|d| d.ground_height(place)).unwrap_or(z),
                 ))
             } else {
                 // SnapToGround leaves the place as it is for a creature in no area of its own (its slot 0xA0 `GetArea`
@@ -167,11 +169,11 @@ impl crate::scripting::commands::Functions<'_> {
         }
         // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above: its
         // snap still found the controller off (`MovementController::IsMoving` 0x00A630E0).
-        self.world.movement_off.remove(&creature);
+        self.game.world.movement_off.remove(&creature);
         // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
         // counts from the release, not from before it was held.
-        self.world.slice.object_timer_update(creature);
-        self.world.update_object_timer(creature); // the same call, for the timer its effects count by
+        self.game.world.slice.object_timer_update(creature);
+        self.game.world.update_object_timer(creature); // the same call, for the timer its effects count by
         let play_pause = self.spawn_dead(creature);
         let shown = ReleaseShown {
             pause: !ambient,
@@ -180,9 +182,9 @@ impl crate::scripting::commands::Functions<'_> {
         // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and 0x00696566), which
         // lets go of the pair; the clip is the host's.
         if let Some(row) = shown.replay {
-            crate::animation::sync_align::after_play(self.world, creature, row, true);
+            crate::animation::sync_align::after_play(self.game.world, creature, row, true);
         }
-        self.world.release_shown.push((creature, shown, current));
+        self.game.world.release_shown.push((creature, shown, current));
         Some(shown)
     }
 }

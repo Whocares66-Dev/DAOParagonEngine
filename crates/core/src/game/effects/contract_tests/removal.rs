@@ -579,7 +579,7 @@ fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = item;
-        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert_eq!(ran.is_err(), fails, "{case}");
         assert_eq!(listed_ids(&w, item), left, "{case}");
         if fails {

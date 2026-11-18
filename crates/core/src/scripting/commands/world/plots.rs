@@ -18,6 +18,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let giver = m.pop_int()? != 0;
         if let Some(o) = self
+            .game
             .world
             .get_mut(o)
             .filter(|o| matches!(o.kind, ObjectType::Creature | ObjectType::Placeable))
@@ -33,7 +34,7 @@ impl Functions<'_> {
         let id = m.pop_int()?;
         let state = m.pop_int()?;
         self.plot_action_table();
-        self.world.plot_actions.set_state(id, state);
+        self.game.world.plot_actions.set_state(id, state);
         Ok(())
     }
 
@@ -41,7 +42,7 @@ impl Functions<'_> {
     pub(crate) fn get_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         self.plot_action_table();
-        m.push(Value::Int(self.world.plot_actions.get_plot_action_state(id)));
+        m.push(Value::Int(self.game.world.plot_actions.get_plot_action_state(id)));
         Ok(())
     }
 
@@ -50,7 +51,7 @@ impl Functions<'_> {
         let id = m.pop_int()?;
         let count = m.pop_int()?;
         self.plot_action_table();
-        self.world.plot_actions.set_plot_action_count(id, count);
+        self.game.world.plot_actions.set_plot_action_count(id, count);
         Ok(())
     }
 
@@ -58,7 +59,7 @@ impl Functions<'_> {
     pub(crate) fn get_plot_action_count(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         self.plot_action_table();
-        m.push(Value::Int(self.world.plot_actions.get_plot_action_count(id)));
+        m.push(Value::Int(self.game.world.plot_actions.get_plot_action_count(id)));
         Ok(())
     }
 
@@ -66,13 +67,13 @@ impl Functions<'_> {
     pub(crate) fn set_plot_action_set(&mut self, m: &mut Machine) -> Result<(), String> {
         let set = m.pop_int()?;
         self.plot_action_table();
-        self.world.plot_actions.set_set(set);
+        self.game.world.plot_actions.set_set(set);
         Ok(())
     }
 
     // SetPlotActionsEnabled 0x00665930 (ForScript_SetPlotActionsEnabled 0x006FC450: the byte stored, the attribute notified)
     pub(crate) fn set_plot_actions_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
-        self.world.plot_actions.enabled = m.pop_int()? != 0;
+        self.game.world.plot_actions.enabled = m.pop_int()? != 0;
         Ok(())
     }
 
@@ -93,7 +94,8 @@ impl Functions<'_> {
         };
         self.plot_action_table();
         let caller = m.caller;
-        self.world
+        self.game
+            .world
             .plot_actions
             .set_plot_action_cooldown(id, seconds, event, caller, target, &script);
         Ok(())
@@ -108,7 +110,7 @@ impl Functions<'_> {
         let journal = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.journal));
         let text = journal
             .filter(|&j| j != u32::MAX)
-            .and_then(|j| self.data.and_then(|d| d.string(j as i32)))
+            .and_then(|j| self.game.tables.and_then(|d| d.string(j as i32)))
             .unwrap_or_default();
         m.push(Value::String(Arc::from(get_plot_summary(&text)))); // 0x006640B0: the handler, which inlines the cut (the substr at 0x00664256)
         Ok(())
@@ -125,8 +127,8 @@ impl Functions<'_> {
         // Left: the party's plot manager null (+0x210, the `JZ` at 0x0065FEF3): the world's plot manager is never
         // missing. Left too: the error codes, -639 for a failed pop (0x0065FEC4), which is `pop_string`'s `Err` here,
         // and -638 for a failed push (0x0065FF6C), which `Machine::push` cannot give.
-        let guid = crate::game::party::membership::get_party(self.world)
-            .and_then(|_| self.world.plots.guid_by_resref(&plot))
+        let guid = crate::game::party::membership::get_party(self.game.world)
+            .and_then(|_| self.game.world.plots.guid_by_resref(&plot))
             .unwrap_or_default()
             .to_owned();
         m.push(Value::String(Arc::from(guid)));
@@ -146,7 +148,6 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod get_plot_guid_tests {
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::GET_PLOT_GUID;
     use crate::scripting::machine::{Machine, Op, Script};
     use crate::scripting::value::Value;
@@ -185,7 +186,7 @@ mod get_plot_guid_tests {
             ],
         ));
         let mut machine = Machine::default();
-        let mut f = Functions::new(w);
+        let mut f = crate::scripting::delivery::functions(w);
         let run = machine.run(&script, &mut f).is_ok();
         (run, machine.stack().to_vec())
     }

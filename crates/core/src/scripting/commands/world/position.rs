@@ -27,12 +27,12 @@ impl Functions<'_> {
         let safe = m.pop_int()? != 0;
         // An area, the module or the party is found by `GetGameObjectById` (0x0065551F) but its slot 0x18 (AsCCObject,
         // 0x00655535) answers null (0x00655539): nothing, as for no object (`World::object`).
-        let Some(kind) = self.world.object(o).map(|x| x.kind) else {
+        let Some(kind) = self.game.world.object(o).map(|x| x.kind) else {
             return Ok(());
         };
         if kind == ObjectType::Creature {
             // The safe form of a creature in no area does nothing (`CCObject::Area` null, 0x0065558E).
-            if safe && self.world.area(o).is_none() {
+            if safe && self.game.world.area(o).is_none() {
                 return Ok(());
             }
             if safe {
@@ -40,7 +40,8 @@ impl Functions<'_> {
             }
             let found = safe
                 .then(|| {
-                    self.data
+                    self.game
+                        .tables
                         .and_then(|d| d.safe_location(p, SAFE_POSITION_REACH, &self.safe_probe(o, true)))
                 })
                 .flatten();
@@ -51,11 +52,11 @@ impl Functions<'_> {
                     self.remove_sync_effects(o);
                     // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and `StopPartnerRate`
                     // at 0x0065565D, before `RootMotion::Reset`.
-                    crate::animation::sync_align::set_rate(self.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
-                    crate::animation::sync_align::stop_partner_rate(self.world, o); // CALL 0x007C1EA0 at 0x0065565D
+                    crate::animation::sync_align::set_rate(self.game.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
+                    crate::animation::sync_align::stop_partner_rate(self.game.world, o); // CALL 0x007C1EA0 at 0x0065565D
                     // The safe branch resets the root motion (0x00655671): a clip held is let go; the unsafe branch and
                     // every other SetPosition do not.
-                    if let Some(c) = self.world.get_mut(o) {
+                    if let Some(c) = self.game.world.get_mut(o) {
                         c.creature.root_motion.reset();
                     }
                 }
@@ -77,7 +78,7 @@ impl Functions<'_> {
         // Its +0x130 as it is (not normalized, z kept, 0x00655307); (0, 0, 0) for no object, and for an area, the
         // module or the party, which `GetGameObjectById` (0x005D5840) finds but whose slot 0x18 (AsCCObject, called at
         // 0x006552E5) answers null (0x006552E9): `World::object`.
-        let v = self.world.object(o).map_or(Vec3::ZERO, |o| o.orientation);
+        let v = self.game.world.object(o).map_or(Vec3::ZERO, |o| o.orientation);
         m.push_vector(v);
         Ok(())
     }
@@ -90,9 +91,9 @@ impl Functions<'_> {
         let v = (m.pop_vector()?).normalized();
         // An id that is no object does nothing (0x006553A0), nor does an area, the module or the party, whose slot 0x18
         // (AsCCObject, called at 0x006553A9) answers null (0x006553AD): `World::object_mut`.
-        if let Some(x) = self.world.object_mut(o) {
+        if let Some(x) = self.game.world.object_mut(o) {
             x.orientation = v;
-            self.world.place(o);
+            self.game.world.place(o);
         }
         Ok(())
     }
@@ -106,7 +107,7 @@ impl Functions<'_> {
         // (the `JZ`s at 0x00655978 and 0x00655980), `World::object`.
         let a = m.pop_object()?;
         let b = m.pop_object()?;
-        let angle = match (self.world.object(a), self.world.object(b)) {
+        let angle = match (self.game.world.object(a), self.game.world.object(b)) {
             (Some(a), Some(b)) => {
                 let d = (a.position - b.position).normalized();
                 // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80), A's
@@ -127,10 +128,10 @@ impl Functions<'_> {
         // object is east; then the facing apply. An area, the module or the party is found by `GetGameObjectById`
         // (0x00655713) but its slot 0x18 (AsCCObject, 0x00655725) answers null (0x00655729): nothing, as for no object
         // (`World::object`).
-        if let Some(at) = self.world.object(o).map(|o| o.position) {
+        if let Some(at) = self.game.world.object(o).map(|o| o.position) {
             let d = (p - at).normalized();
-            apply_facing(self.world, self.data, o, d); // SETFACINGPOSITION's call, 0x00655778
-            self.world.place(o);
+            apply_facing(self.game.world, self.game.tables, o, d); // SETFACINGPOSITION's call, 0x00655778
+            self.game.world.place(o);
         }
         Ok(())
     }
@@ -147,14 +148,14 @@ impl Functions<'_> {
         // normalized 3D direction negated, 0x006558C9). Both ids must be objects: an area, the module or the party is
         // found by `GetGameObjectById` (0x0065580B, 0x0065581D) but its slot 0x18 (AsCCObject, 0x00655833 and
         // 0x0065584C) answers null, and nothing is done (`World::object`), the facer's place not reported either.
-        let at = self.world.object(target).map(|t| t.position);
-        if let (Some(at), Some(from)) = (at, self.world.object(o).map(|o| o.position)) {
+        let at = self.game.world.object(target).map(|t| t.position);
+        if let (Some(at), Some(from)) = (at, self.game.world.object(o).map(|o| o.position)) {
             let mut d = (at - from).normalized();
             if !toward {
                 d = -d;
             }
-            apply_facing(self.world, self.data, o, d); // SETFACINGOBJECT's call, 0x006558F7
-            self.world.place(o);
+            apply_facing(self.game.world, self.game.tables, o, d); // SETFACINGOBJECT's call, 0x006558F7
+            self.game.world.place(o);
         }
         Ok(())
     }
@@ -186,7 +187,7 @@ impl Functions<'_> {
         // AsCCObject, null at 0x006647AB: `World::object`): the default location (`CScriptLocation`
         // 0x007ABD00: area none, both vectors zero).
         let e = match m.pop()? {
-            Value::Engine(Engine { kind: EFFECT, id }) => match self.world.engine(id) {
+            Value::Engine(Engine { kind: EFFECT, id }) => match self.game.world.engine(id) {
                 Some(EngineData::Effect(e)) => e.clone(),
                 _ => crate::game::effects::EffectData::default(),
             },
@@ -194,7 +195,7 @@ impl Functions<'_> {
         };
         let none = Location::empty();
         let holder = e.script.objects.first().copied().unwrap_or(OBJECT_INVALID);
-        let l = match self.world.get(holder) {
+        let l = match self.game.world.get(holder) {
             _ if e.kind != crate::game::effects::TYPE_VISUAL_EFFECT => none, // CMP [ECX + 0x24], 4 at 0x00664745
             Some(a) if a.kind == ObjectType::Area => Location {
                 area: holder,
@@ -202,7 +203,7 @@ impl Functions<'_> {
                 ..Location::default()
             }
             .with_vector(e.script.vectors.get(1).copied().unwrap_or_default()),
-            _ => match self.world.object(holder) {
+            _ => match self.game.world.object(holder) {
                 Some(o) if o.area != 0 => Location::of(o), // TEST ESI, ESI at 0x006647C1
                 _ => none,
             },

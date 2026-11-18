@@ -8,7 +8,6 @@ use crate::game::combat::melee_ring::{RingFit, striking_point};
 use crate::game::effects::EffectData;
 use crate::game::swing::NO_SPACE;
 use crate::math::{Quat, Vec2};
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::human_spaces;
 use crate::world::state::object::ObjectType;
@@ -220,8 +219,8 @@ fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
             Turned::Facing(degrees) => o.set_facing(degrees),
             Turned::Orientation(v) => o.orientation = v,
         }
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&TURN_ATTACKS);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&TURN_ATTACKS);
         assert_eq!(turn_attack_wanted(&f, a, t), side, "{case}");
     }
 }

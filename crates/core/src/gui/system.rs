@@ -40,16 +40,16 @@ pub(super) fn gui_opened_int(scene: i32, container: bool) -> i32 {
 /// module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event through the tutorial control
 /// ([`Functions::send_training_event`]). Scene 8 (the inventory) as a container view sends int 0 = 2, not 8 ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
 pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
-    if scene < 0 || !f.world.interface.gui_shown.insert(scene) {
+    if scene < 0 || !f.game.world.interface.gui_shown.insert(scene) {
         return false;
     }
-    let module = f.world.module();
+    let module = f.game.world.module();
     let mut e = EventData::new(GUI_OPENED);
     e.creator = module;
     e.target = module;
     e.ints = vec![gui_opened_int(scene, container)];
     if let Err(error) = f.run_on_object(module, e) {
-        f.log.push(format!("GUI_OPENED {scene}: {error}"));
+        f.game.print(format!("GUI_OPENED {scene}: {error}"));
     }
     // The scene's training event goes through the tutorial control (`TutorialControl::SendEvent(kind, 0)` at 0x0060AEB0's
     // tail), so only a training step waiting for it hears it, on the controlled creature.
@@ -993,10 +993,10 @@ mod tests {
     /// `ShowScene(scene)` with the inventory a container's view or not: the lines the scripts printed.
     fn show_scene(w: &mut crate::world::World, scene: i32, container: bool) -> Vec<String> {
         let mut scripts = Recorder;
-        let mut f = Functions::new(w);
-        f.scripts = Some(&mut scripts);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.scripts = Some(&mut scripts);
         gui_opened(&mut f, scene, container);
-        f.log
+        f.game.take_printed()
     }
 
     /// GUI_OPENED's lines as the recorder prints them: its type, its int 0, the module as creator and target.

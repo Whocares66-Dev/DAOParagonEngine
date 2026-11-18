@@ -251,7 +251,6 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::math::angle::RADIANS_PER_DEGREE;
-    use crate::scripting::commands::Functions;
     use crate::scripting::commands::names::ABS;
     use crate::scripting::commands::names::ACOS;
     use crate::scripting::commands::names::ASIN;
@@ -289,7 +288,9 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -341,7 +342,11 @@ mod tests {
             };
             let script = Arc::new(Script::assemble("test", vec![Op::Const(cell), act, Op::Retn]));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::String(_))));
         }
     }
@@ -530,7 +535,11 @@ mod tests {
             ];
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let stack = machine.stack();
             assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
         }
@@ -577,7 +586,11 @@ mod tests {
             };
             let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(machine.stack().len() <= 1, "{:?}", machine.stack());
             assert!(!machine.stack().contains(&Value::Float(0.0)), "{:?}", machine.stack());
         }
@@ -640,7 +653,11 @@ mod tests {
             };
             let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let stack = machine.stack();
             assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
         }
@@ -704,7 +721,11 @@ mod tests {
             };
             let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let stack = machine.stack();
             assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
         }
@@ -764,7 +785,11 @@ mod tests {
             };
             let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(machine.stack().len() <= 1, "{:?}", machine.stack());
         }
     }
@@ -830,7 +855,11 @@ mod tests {
             };
             let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let stack = machine.stack();
             assert!(!stack.iter().any(|v| matches!(v, Value::Float(_))), "{stack:?}");
         }
@@ -936,7 +965,11 @@ mod tests {
             };
             let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let stack = machine.stack();
             assert!(!stack.iter().any(|v| matches!(v, Value::Array(..))), "{stack:?}");
         }
@@ -1017,7 +1050,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         machine.stack().to_vec()
     }
 
@@ -1152,7 +1189,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         machine.stack().to_vec()
     }
 
@@ -1289,7 +1330,9 @@ mod tests {
         ];
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine
+            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+            .unwrap();
         machine.stack().to_vec()
     }
 
@@ -1373,7 +1416,11 @@ mod tests {
             ops.push(Op::Retn);
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(
                 !machine.stack().iter().any(|v| matches!(v, Value::Float(_))),
                 "{:?}",
@@ -1435,7 +1482,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let strings_out = machine.stack().iter().filter(|v| matches!(v, Value::String(_))).count();
             assert!(strings_out <= strings_in, "{:?}", machine.stack());
         }
@@ -1492,7 +1543,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let ints_out = machine.stack().iter().filter(|v| matches!(v, Value::Int(_))).count();
             assert!(ints_out <= ints_in, "{:?}", machine.stack());
             assert!(!machine.stack().contains(&Value::Int(1)), "{:?}", machine.stack());
@@ -1580,7 +1635,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             // The result of any of these would be a string the arguments do not hold: "a", "ab" or "abc" is never left
             // as a new cell, and no string is on top.
             assert!(
@@ -1671,7 +1730,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let stack = machine.stack();
             assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
         }
@@ -1757,7 +1820,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             let stack = machine.stack();
             assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
         }
@@ -2087,7 +2154,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         assert!(!machine.stack().contains(&Value::Int(3)));
         assert!(!machine.stack().contains(&Value::Float(3.0)));
     }
@@ -2142,7 +2213,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
     }
@@ -2202,7 +2277,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 
@@ -2261,7 +2340,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 
@@ -2324,7 +2407,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 
@@ -2398,7 +2485,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 
@@ -2465,7 +2556,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
     }
@@ -2548,7 +2643,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
     }
@@ -2637,7 +2736,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
     }
@@ -2729,7 +2832,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Int(_))));
         }
     }
@@ -2835,7 +2942,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
     }
@@ -2948,7 +3059,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
     }
@@ -3047,7 +3162,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
     }
@@ -3172,7 +3291,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
         }
     }
@@ -3225,7 +3348,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         assert!(!machine.stack().contains(&Value::Float(3.0)));
         assert!(!machine.stack().contains(&Value::Int(3)));
     }
@@ -3245,7 +3372,11 @@ mod tests {
             let mut world = World::default();
             let script = Arc::new(Script::assemble("test", ops));
             let mut machine = Machine::default();
-            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                machine
+                    .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                    .is_err()
+            );
             // 2^3 and 3^2: neither power was pushed.
             assert!(!machine.stack().contains(&Value::Float(8.0)));
             assert!(!machine.stack().contains(&Value::Float(9.0)));
@@ -3387,7 +3518,11 @@ mod tests {
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(
+            machine
+                .run(&script, &mut crate::scripting::delivery::functions(&mut world))
+                .is_err()
+        );
         assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 

@@ -145,8 +145,8 @@ pub fn request_path(
         .walk_grid_of(object)
         .is_some_and(|grid| grid.ends_need_rays(search, from, to, mover));
     let probe = repairs.then(|| {
-        let mut functions = crate::scripting::commands::Functions::new(world);
-        functions.data = ctx.data;
+        let mut functions = crate::scripting::delivery::functions(world);
+        functions.game.tables = ctx.data;
         functions.safe_probe(object, false)
     });
     let (Some(grid), random) = world.walk_grid_and_random(object) else {
@@ -495,8 +495,8 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: boo
     // Game_CbtSpeed (GetSpeed 0x00A63120), and it faces its target and strafes. The attack's own approach is such a move.
     if cx.strafes {
         let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
-        let mut f = crate::scripting::commands::Functions::new(cx.world);
-        f.data = cx.ctx.data;
+        let mut f = crate::scripting::delivery::functions(cx.world);
+        f.game.tables = cx.ctx.data;
         let target =
             crate::ai::strafe::within_approach_range(&f, cx.object, end, false, cx.walker.move_target.is_some());
         cx.walker.take_move_target(target);
@@ -508,8 +508,8 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: boo
     if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
         let at = cx.here.extend(cx.z);
         let fight = is_in_combat(cx.world, cx.object);
-        let mut f = crate::scripting::commands::Functions::new(cx.world);
-        f.data = cx.ctx.data;
+        let mut f = crate::scripting::delivery::functions(cx.world);
+        f.game.tables = cx.ctx.data;
         let verdict = crate::ai::in_way::step(
             &mut f,
             cx.object,

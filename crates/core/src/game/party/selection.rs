@@ -295,7 +295,7 @@ pub const ON_SELECT: i32 = 89;
 /// (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are selected, control kept. Only this
 /// select raises ON_SELECT.
 pub fn select(f: &mut crate::scripting::commands::Functions<'_>, o: u32, add: bool) -> bool {
-    let world = &mut *f.world;
+    let world = &mut *f.game.world;
     // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7),
     // where more than one is selected (+0x184's size, 0x00639EBB-0x00639ED4).
     let selected = selection(world);
@@ -346,7 +346,7 @@ pub fn handle_message_select_party_member_index_message(
     index: u16,
     add: bool,
 ) -> bool {
-    if let Some(&member) = party_bar(&*f.world).members.get(usize::from(index)) {
+    if let Some(&member) = party_bar(&*f.game.world).members.get(usize::from(index)) {
         select(f, member, add);
     }
     true

@@ -263,13 +263,13 @@ pub trait ClipEventBody {
 /// stopped nothing is handed out and nothing dropped (the paused branch returns first, 0x0064A30B); else each object
 /// on the shown list hears its events, and what is left is dropped (0x0064A4A1).
 pub fn hand_out_clip_events(f: &mut Functions<'_>, body: &mut dyn ClipEventBody) {
-    if f.world.client_update_held() {
+    if f.game.world.client_update_held() {
         return;
     }
-    for object in f.world.visible_order().to_vec() {
+    for object in f.game.world.visible_order().to_vec() {
         hand_out_to(f, body, object);
     }
-    f.world.clip_events.drop_untaken();
+    f.game.world.clip_events.drop_untaken();
 }
 
 /// One object's events handed to it in the order raised, each once (`CCObject::DispatchAnimationEvents` 0x0069A600).
@@ -277,8 +277,8 @@ pub fn hand_out_clip_events(f: &mut Functions<'_>, body: &mut dyn ClipEventBody)
 /// (`CCPlaceable::OnAnimationEvent` 0x0074C360: a door's moving byte at its clip's end) is not ported here: the body
 /// raises no event of a placeable's clip, and a door's end is told to `world/objects/placeables.rs` by its opener.
 pub fn hand_out_to(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, object: u32) {
-    let is_creature = f.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
-    for event in f.world.clip_events.take_for(object) {
+    let is_creature = f.game.world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
+    for event in f.game.world.clip_events.take_for(object) {
         if is_creature {
             creature_hears(f, body, &event);
         } else {
@@ -293,7 +293,7 @@ pub fn hand_out_to(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, object: 
 /// creature's reader took it (0x006C0D2E).
 fn creature_hears(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) {
     let taken = creature_reader(f, body, event);
-    if crate::ai::movement::on_anim_event(f.world, event.owner) {
+    if crate::ai::movement::on_anim_event(f.game.world, event.owner) {
         body.movement_animation_hears(event);
     }
     if !taken {
@@ -308,18 +308,18 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
     match event.kind {
         ClipEventKind::AttackImpact => {
             if let Some((target, result)) = on_anim_event_attack_impact(f, creature, text) {
-                let now = f.world.now;
+                let now = f.game.world.now;
                 body.say(format!("{now:.2} s: object {creature} strikes {target}: {result}"));
             }
         }
         ClipEventKind::AttackImpactReaction => {
-            if let Some(target) = on_attack_impact_reaction_event(f.world, creature, text) {
+            if let Some(target) = on_attack_impact_reaction_event(f.game.world, creature, text) {
                 body.evade(creature, target);
             }
         }
         ClipEventKind::Decapitate => {
             // `CCCreature::OnDecapitateEvent` 0x006AAC20.
-            crate::animation::character::on_decapitate_event(f.world, creature, |node, hidden| {
+            crate::animation::character::on_decapitate_event(f.game.world, creature, |node, hidden| {
                 body.set_head_node(creature, node, hidden)
             });
         }
@@ -331,10 +331,10 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
         ClipEventKind::VictimAttach | ClipEventKind::AttackerAttach => {
             // `CCCreature::OnAttachPointEvent` 0x0069E5B0.
             let kind = event.kind.id() as i32;
-            crate::animation::sync_align::on_attach_point_event(f.world, creature, kind, text);
+            crate::animation::sync_align::on_attach_point_event(f.game.world, creature, kind, text);
         }
         // `EnableControllerCollision` 0x006A0E10.
-        ClipEventKind::ControllerOn => crate::ai::movement::enable_controller_collision(f.world, creature),
+        ClipEventKind::ControllerOn => crate::ai::movement::enable_controller_collision(f.game.world, creature),
         ClipEventKind::HideNode => body.show_node(creature, text.trim(), false),
         ClipEventKind::ShowNode => body.show_node(creature, text.trim(), true),
         _ => return false,
@@ -348,7 +348,7 @@ fn object_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &Cl
     match event.kind {
         ClipEventKind::BlendStart => body.blend_start(object, &event.clip),
         // `CCObject::OnAnimEventGameSpeed` 0x00696D20.
-        ClipEventKind::GameSpeed => f.world.interface.time_scale.animation_event(text, object),
+        ClipEventKind::GameSpeed => f.game.world.interface.time_scale.animation_event(text, object),
         // `CCObject::OnAnimEventVFXInstant` 0x00696DE0.
         ClipEventKind::VfxInstant => f.anim_event_vfx_instant(object, text),
         _ => return false,

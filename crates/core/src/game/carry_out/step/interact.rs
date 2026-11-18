@@ -102,15 +102,15 @@ pub(in crate::game::carry_out) fn interact_start(
 /// as COMMAND_LOOPING leaves the pose playing; any other end goes back to the pause.
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st: &mut Interacting) -> Answer {
     let (object, now) = (cx.object, cx.now);
-    let Some(command) = cx.f.world.get(object).and_then(|o| o.current.clone()) else {
+    let Some(command) = cx.f.game.world.get(object).and_then(|o| o.current.clone()) else {
         return Answer::GoingOn;
     };
-    let partner_is_creature = match interact::interact_with_object_partner(cx.f.world, st.partner) {
+    let partner_is_creature = match interact::interact_with_object_partner(cx.f.game.world, st.partner) {
         Ok(creature) => creature,
         Err(status) => return Answer::Failed(status),
     };
     if !std::mem::replace(&mut st.playing, true) {
-        interact::controller_off(cx.f.world, object);
+        interact::controller_off(cx.f.game.world, object);
     }
     let (id, pose, loops, play_exit) = interact::asks(&command);
     match st.sequence.step(id, pose, loops, play_exit, now >= st.ends) {
@@ -156,7 +156,7 @@ fn play_phase<N>(
     phase: u8,
 ) -> Result<(), i32> {
     let (object, now) = (cx.object, cx.now);
-    let data = cx.f.data.ok_or(INVALID_DATA)?;
+    let data = cx.f.game.tables.ok_or(INVALID_DATA)?;
     let (id, pose, loops, _) = interact::asks(command);
     let table = interact::table_of(partner_is_creature);
     let initiator = command.flag(interact::FLAG_INITIATOR);
@@ -175,13 +175,13 @@ fn play_phase<N>(
     let step_length = if looping {
         length.unwrap_or(0.0)
     } else {
-        host.step_seconds(cx.f.world, object, row)
+        host.step_seconds(cx.f.game.world, object, row)
     };
     st.ends = now + interact::phase_seconds(looping, length.unwrap_or(0.0), step_length, loops);
     if let (Some(length), Some(own)) = (length, clips.own) {
         let placement = own
             .placed
-            .then(|| clip_placement(cx.f.world, data, object, st.partner, own.initiator, table, id))
+            .then(|| clip_placement(cx.f.game.world, data, object, st.partner, own.initiator, table, id))
             .flatten();
         host.play_row(row, placed_blend(placement.as_ref()), looping);
         if let Some(placement) = placement {
@@ -191,7 +191,7 @@ fn play_phase<N>(
     if let Some(other) = clips.partner {
         let placement = other
             .placed
-            .then(|| clip_placement(cx.f.world, data, st.partner, object, other.initiator, table, id))
+            .then(|| clip_placement(cx.f.game.world, data, st.partner, object, other.initiator, table, id))
             .flatten();
         host.play_on_partner(
             st.partner,

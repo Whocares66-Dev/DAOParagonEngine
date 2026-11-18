@@ -146,8 +146,8 @@ fn run(w: &mut World, command: u16, args: Vec<crate::scripting::value::Value>) -
     });
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
-    let mut f = Functions::new(w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&Passives);
     let mut machine = Machine::default();
     machine.run(&script, &mut f).unwrap();
     machine.stack().to_vec()
@@ -250,27 +250,27 @@ fn on_item_unequipped_0x006c19f0_reapplies_the_passives_lootable_corpse_or_not()
             .slot_looks
             .get_slot_base_item(slot_of_inventory_slot(1))
     };
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Passives);
     assert!(f.equip(c, sword, 0, -1));
     assert!(f.equip(c, second, 1, -1));
-    assert_eq!(modifier(f.world, 9), 5.0);
+    assert_eq!(modifier(f.game.world, 9), 5.0);
     assert!(f.unequip(c, second));
-    assert_eq!(f.world.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
-    assert_eq!(modifier(f.world, 9), 0.0);
-    assert_eq!(look(f.world), NO_BASE_ITEM);
+    assert_eq!(f.game.world.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
+    assert_eq!(modifier(f.game.world, 9), 0.0);
+    assert_eq!(look(f.game.world), NO_BASE_ITEM);
     // Dead, with an item in its bag.
     assert!(f.equip(c, second, 1, -1));
-    assert_eq!(modifier(f.world, 9), 5.0);
-    let worn = look(f.world);
+    assert_eq!(modifier(f.game.world, 9), 5.0);
+    let worn = look(f.game.world);
     assert_ne!(worn, NO_BASE_ITEM);
-    f.world.set_dead_for_test(c, true);
-    f.world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    f.game.world.set_dead_for_test(c, true);
+    f.game.world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
     f.put_in(bag, loot);
     assert!(f.unequip(c, second));
-    assert_eq!(look(f.world), worn, "the skipped block");
-    assert_eq!(f.world.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
-    assert_eq!(modifier(f.world, 9), 0.0);
+    assert_eq!(look(f.game.world), worn, "the skipped block");
+    assert_eq!(f.game.world.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
+    assert_eq!(modifier(f.game.world, 9), 0.0);
 }
 
 /// A save's modifiers hold the unconditional passives and not the conditional ones (the save `0x0071BA40`); the
@@ -289,12 +289,12 @@ fn a_restored_creature_takes_its_conditional_passives_from_its_restored_weapons(
     for (p, m) in [(9, 6.0), (10, -10.0), (11, 10.0), (33, 50.0)] {
         restore_property(&mut w, c, p, 0.0, m, None);
     }
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Passives);
     for a in [7000, 90103] {
         f.add_ability(c, a, None, crate::game::abilities::giving::Acquisition::FromSave);
     }
-    crate::game::abilities::passives::properties_loaded(f.world, c);
+    crate::game::abilities::passives::properties_loaded(f.game.world, c);
     for slot in [0, 1] {
         let sword = SavedItem {
             resref: "sword".into(),
@@ -373,8 +373,8 @@ fn an_items_ability_keeps_its_passive_and_clearing_keeps_the_modifiers() {
     run(&mut w, ADD_ABILITY, vec![O(c), I(90104), I(0)]);
     assert!(!w.get(c).unwrap().abilities.holds(90104));
     {
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Passives);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Passives);
         f.add_ability(
             c,
             90104,
@@ -441,8 +441,8 @@ fn an_abilitys_passive_goes_on_the_modifiers_and_off_again() {
     let c = creature(&mut w);
     // A template's ability (as a placed creature has it before its spawn), synced once:
     // Valor's armour 13 from his items, defense +4 from his shield, as in play.
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Passives);
     f.update_property(c, 11, MODIFIER, 13.0);
     f.update_property(c, 10, MODIFIER, 4.0);
     f.add_ability(c, 90103, None, crate::game::abilities::giving::Acquisition::Live);
@@ -460,8 +460,8 @@ fn an_abilitys_passive_goes_on_the_modifiers_and_off_again() {
         });
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
-        let mut f = Functions::new(w);
-        f.data = Some(&Passives);
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = Some(&Passives);
         Machine::default().run(&script, &mut f).unwrap();
     };
     run(
@@ -504,16 +504,16 @@ fn passive_synced(w: &mut World, ability: i32, condition: i32, setup: impl FnOnc
     };
     o.abilities.stand_at(style);
     setup(o);
-    let mut f = Functions::new(w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&Passives);
     f.add_ability(c, ability, None, crate::game::abilities::giving::Acquisition::Live);
     c
 }
 
 /// Takes `ability` off a creature (`ApplyPassive(ability, condition, 0)`, as `RemoveAbility` 0x0071EF00 does).
 fn passive_removed(w: &mut World, c: u32, ability: i32) {
-    let mut f = Functions::new(w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&Passives);
     let kind = crate::game::abilities::held::AbilityType::of_ability(Some(&Passives), ability).unwrap();
     f.remove_ability(c, ability, kind, "", crate::game::abilities::giving::Removal::Whole);
 }
@@ -655,8 +655,8 @@ fn hold_swords(w: &mut World, c: u32, dual: bool) {
 
 /// `ReapplyPassivesForCondition` (0x0071B970), as the on-equip and on-unequip call it.
 fn reapply(w: &mut World, c: u32) {
-    let mut f = Functions::new(w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.tables = Some(&Passives);
     f.reapply_passives_for_weapons(c);
 }
 
@@ -744,8 +744,8 @@ fn reapply_passives_for_condition_0x0071b970_keeps_a_full_health_full() {
         o.properties.set(HEALTH, BASE, 100.0);
         o.properties.set(HEALTH, CURRENT, 100.0);
     });
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Passives);
     f.add_ability(c, 7300, None, crate::game::abilities::giving::Acquisition::Live);
     assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0);
     hold_swords(&mut w, c, true);
@@ -764,8 +764,8 @@ fn a_fragile_template_creature_lives_to_be_scaled() {
     let mut w = World::default();
     let c = creature(&mut w);
     let health = |w: &World, kind| w.get(c).unwrap().properties.value(7, kind);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Passives);
     f.add_ability(c, 150001, None, crate::game::abilities::giving::Acquisition::Live);
     assert_eq!(
         (health(&w, MODIFIER), health(&w, TOTAL), health(&w, CURRENT)),
@@ -784,8 +784,8 @@ fn a_fragile_template_creature_lives_to_be_scaled() {
     let o = w.get_mut(d).unwrap();
     o.properties.set(7, BASE, 100.0);
     o.properties.set(7, CURRENT, 100.0);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&Passives);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&Passives);
     f.add_ability(d, 150001, None, crate::game::abilities::giving::Acquisition::Live);
     let o = w.get(d).unwrap();
     assert_eq!(
@@ -815,8 +815,8 @@ fn get_max_health_0x006ab530_follows_a_passives_modifier_within_min() {
         (w.get_mut(c).unwrap())
             .properties
             .set(crate::game::combat::HEALTH, BASE, base);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&Passives);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&Passives);
         f.add_ability(c, 150001, None, crate::game::abilities::giving::Acquisition::Live);
         assert_eq!(max_health(&mut w, c), [Value::Int(expected)], "base {base}");
     }
@@ -1105,8 +1105,8 @@ fn condition_of(main: i32, off: i32) -> i32 {
             w.get_mut(c).unwrap().equipped.insert(slot, i);
         }
     }
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&HANDS);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&HANDS);
     f.weapon_style_of_hands(c).bit().unwrap_or(0xFF)
 }
 
@@ -1167,8 +1167,8 @@ fn get_weapon_style_condition_0x0071a0c0_reads_the_active_sets_hands() {
     let o = w.get_mut(c).unwrap();
     o.equipped.insert(crate::game::items::SLOT_MAIN, sword);
     o.weapon_sets.insert((1, crate::game::items::SLOT_MAIN), bow);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&HANDS);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&HANDS);
     assert_eq!(f.weapon_style_of_hands(c).bit().unwrap_or(0xFF), 1);
 }
 
@@ -1183,8 +1183,8 @@ fn get_weapon_style_condition_0x0071a0c0_without_a_creature_is_0xff() {
         .unwrap()
         .equipped
         .insert(crate::game::items::SLOT_MAIN, bow);
-    let mut f = Functions::new(&mut w);
-    f.data = Some(&HANDS);
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&HANDS);
     assert_eq!(f.weapon_style_of_hands(p).bit().unwrap_or(0xFF), 0xFF);
     assert_eq!(
         f.weapon_style_of_hands(crate::scripting::value::OBJECT_INVALID)
@@ -1199,7 +1199,6 @@ mod passives_tests {
     use crate::math::Vec3;
     use crate::scripting::commands::names::ADD_ABILITY;
     use crate::scripting::{
-        commands::Functions,
         machine::{Machine, Op, Script},
         value::Value,
     };
@@ -1239,8 +1238,8 @@ mod passives_tests {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = c;
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&PASSIVE);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.tables = Some(&PASSIVE);
         machine.run(&script, &mut f).unwrap();
         let modifier = |p| w.property(c, p, crate::world::properties::MODIFIER);
         assert_eq!(modifier(11), 10.0);

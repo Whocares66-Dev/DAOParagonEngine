@@ -145,6 +145,7 @@ fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
 /// are destroyed first, for each weapon set (0x006A5CD0, `destroy_made_ammo`). Nothing for anything else.
 pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     let Some(creature) = f
+        .game
         .world
         .get(bag)
         .and_then(|b| b.state.get("body_bag_of"))
@@ -152,28 +153,32 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     else {
         return;
     };
-    if f.world.get(creature).is_none_or(|c| c.kind != ObjectType::Creature) {
+    if f.game
+        .world
+        .get(creature)
+        .is_none_or(|c| c.kind != ObjectType::Creature)
+    {
         return;
     }
     // Each weapon set below `Equipment::GetSetCount` (0x007977B0), 0x006B9665..0x006B9680.
     for set in 0..super::SETS {
         f.destroy_made_ammo(creature, set);
     }
-    let Some(c) = f.world.get(creature) else { return };
+    let Some(c) = f.game.world.get(creature) else { return };
     let droppable = |f: &Functions<'_>, i: &u32| f.item(*i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530) is a
     // copy of the Backpack's items then the PlotItems' (0x00740566, 0x00740582), so the moves do not disturb it. A copper item
     // a creature outside the party holds is a Backpack item (`Inventory::Add` 0x00740950 sends copper to the Money only for
     // the party), so it is walked and moved as any other.
-    let carried = f.backpack_then_plot(f.world.backpack(creature).to_vec());
+    let carried = f.backpack_then_plot(f.game.world.backpack(creature).to_vec());
     let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
     for item in carried.into_iter().chain(worn) {
         if droppable(f, &item) {
             f.move_into(item, bag);
         }
     }
-    let money = f.world.money(creature);
+    let money = f.game.world.money(creature);
     if money > 0 {
         // `CreateItemsFromTemplate` (CALL 0x006B986F) with the empty tag: the items are the template's own, their droppable
         // flag included. `ForScript_MoveItemList` (CALL 0x006B988B; `MoveItemList` 0x00762D60) moves each as any item is moved.
@@ -182,7 +187,7 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
             for copper in coppers {
                 f.move_into(copper, bag);
             }
-            f.world.purse_add(creature, -money);
+            f.game.world.purse_add(creature, -money);
         }
     }
 }
@@ -223,11 +228,11 @@ impl Functions<'_> {
     fn handle_emptied_body_bag(&mut self, creature: u32, coin_bag: bool) {
         self.remove_markers(creature);
         self.set_object_interactive(creature, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
-        if coin_bag && let Some(c) = self.world.get_mut(creature) {
+        if coin_bag && let Some(c) = self.game.world.get_mut(creature) {
             c.state.remove("body_bag");
         }
         if crate::game::combat::decay::decayable(self, creature) {
-            crate::game::combat::decay::set_decay_delay(self.world, creature, 0.0);
+            crate::game::combat::decay::set_decay_delay(self.game.world, creature, 0.0);
         }
     }
 
@@ -236,7 +241,12 @@ impl Functions<'_> {
     /// interactive; a body bag's creature is handled (`handle_emptied_body_bag`, 0x006A93F0, CALL 0x0074E7C9); a coin
     /// bag (by its model's name) and a placeable with +0x614 are destroyed. An ordinary body bag stays.
     pub(crate) fn emptied(&mut self, container: u32) {
-        let Some(o) = self.world.get(container).filter(|o| o.kind == ObjectType::Placeable) else {
+        let Some(o) = self
+            .game
+            .world
+            .get(container)
+            .filter(|o| o.kind == ObjectType::Placeable)
+        else {
             return;
         };
         if !o.inventory.is_empty() {
@@ -253,20 +263,23 @@ impl Functions<'_> {
         // bag here.
         let creature = o.state.get("body_bag_of").map(|&c| c as u32);
         let coin_bag = creature.is_some_and(|c| {
-            let model = crate::world::doors::get_body_bag_model_name(self.world, self.data, container, Some(c));
+            let model =
+                crate::world::doors::get_body_bag_model_name(self.game.world, self.game.tables, container, Some(c));
             model.eq_ignore_ascii_case(COIN_BAG_MODEL)
         });
-        let Some(o) = self.world.get(container) else { return };
+        let Some(o) = self.game.world.get(container) else {
+            return;
+        };
         let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
         self.set_object_interactive(container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
-        if let Some(creature) = creature.filter(|&c| self.world.get(c).is_some()) {
+        if let Some(creature) = creature.filter(|&c| self.game.world.get(c).is_some()) {
             self.handle_emptied_body_bag(creature, coin_bag);
         }
         // The final empty check (0x0074E81E) runs after the destroy call on a container the exe still holds; the world's destroy
         // removes it at once, so the effects are removed first.
         self.remove_markers(container);
         if destroy {
-            self.world.destroy(container);
+            self.game.world.destroy(container);
         }
     }
 }

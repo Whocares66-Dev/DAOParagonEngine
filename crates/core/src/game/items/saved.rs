@@ -72,7 +72,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     // (gen_im_arm_cht_mas_wms: the massive chest piece in the material wms): no .uti of that name, the
     // base's is the template, the saved material the rest.
     let template = loop {
-        if let Some(t) = f.data.and_then(|d| d.item_template(&resref)) {
+        if let Some(t) = f.game.tables.and_then(|d| d.item_template(&resref)) {
             break Some(t);
         }
         match resref.rfind('_') {
@@ -84,7 +84,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     // object, its slot or place in the backpack, its stack and flags; only what the template adds is missing.
     let no_template = template.is_none();
     let t = template.unwrap_or_else(|| {
-        f.log.push(format!("restore: no template for item {}", saved.resref));
+        f.game.print(format!("restore: no template for item {}", saved.resref));
         resref = saved.resref.to_ascii_lowercase();
         ItemTemplate {
             stack: saved.stack,
@@ -99,7 +99,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     } else {
         t.tag.clone()
     };
-    let id = f.world.add_as(
+    let id = f.game.world.add_as(
         (saved.id != 0).then_some(saved.id),
         ObjectType::Item,
         &tag,
@@ -190,7 +190,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         locals.objects.insert(k.clone(), *v);
     }
     let (base, material) = (data.base_item, data.material);
-    let o = f.world.get_mut(id)?;
+    let o = f.game.world.get_mut(id)?;
     o.item = Some(data);
     o.script = t.script;
     o.locals = locals;
@@ -202,8 +202,8 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     match holding {
         Holding::Pack => f.put_in(owner, id),
         Holding::Slot { slot, set } => {
-            let active = active_set(f.world, owner);
-            let Some(c) = f.world.get_mut(owner) else {
+            let active = active_set(f.game.world, owner);
+            let Some(c) = f.game.world.get_mut(owner) else {
                 return Some(id);
             };
             if set == active || !WEAPON_SLOTS.contains(&slot) {
@@ -213,10 +213,10 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
             }
             let (area, position) = (c.area, c.position);
             let applied = (set == active || !WEAPON_SLOTS.contains(&slot))
-                .then(|| f.data.map(|d| stats_of(d, base, material)))
+                .then(|| f.game.tables.map(|d| stats_of(d, base, material)))
                 .flatten()
                 .unwrap_or_default();
-            if let Some(o) = f.world.get_mut(id) {
+            if let Some(o) = f.game.world.get_mut(id) {
                 o.area = area;
                 o.position = position;
                 if let Some(i) = &mut o.item {
@@ -282,20 +282,20 @@ pub struct SavedInventory<'a> {
 /// the list's address (0x00740821) and each id's attribute wrapper (0x00740859, 0x0074088F), the exe's own plumbing.
 pub fn inventory_load(f: &mut Functions<'_>, party: u32, saved: &SavedInventory<'_>) {
     if let Some(slots) = saved.max_items {
-        f.world.set_max_slots(party, slots);
+        f.game.world.set_max_slots(party, slots);
     }
     for item in saved.backpack.iter().chain(saved.plot_items) {
         restore_item(f, party, item, Holding::Pack);
     }
-    if let Some(p) = f.world.get_mut(party) {
+    if let Some(p) = f.game.world.get_mut(party) {
         p.state.insert(crate::game::items::money::MONEY, saved.money);
     }
     if let Some(recipes) = saved.recipes {
-        if let Some(p) = f.world.get_mut(party) {
+        if let Some(p) = f.game.world.get_mut(party) {
             p.recipes.clear();
         }
         for &recipe in recipes {
-            crate::game::crafting::learn_recipe(f.world, party, recipe);
+            crate::game::crafting::learn_recipe(f.game.world, party, recipe);
         }
     }
 }

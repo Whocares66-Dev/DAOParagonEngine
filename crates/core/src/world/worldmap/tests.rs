@@ -6,7 +6,6 @@ use crate::gui::GameMode;
 use crate::gui::full_screen::Screen;
 use crate::gui::panels::world_map::{Leg, TravelPoll, WorldMapView, message_with, travel};
 use crate::gui::tree::Tree;
-use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     CLOSE_PRIMARY_WORLD_MAP, OPEN_PRIMARY_WORLD_MAP, SET_WORLD_MAP_GUI_STATUS, SET_WORLD_MAP_LOCATION_LOC_NAME,
     SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY, SET_WORLD_MAP_SECONDARY,
@@ -517,7 +516,7 @@ fn the_movies_messages_are_taken() {
     let (mut w, _) = campaign();
     let mut t = Tree::default();
     let mut log = Vec::new();
-    let mut f = Functions::new(&mut w);
+    let mut f = crate::scripting::delivery::functions(&mut w);
     for message in [
         "GameModeController.AreaTransition camp 9",
         "WorldMap.WorldMapSwapMaps",

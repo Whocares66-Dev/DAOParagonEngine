@@ -233,9 +233,9 @@ pub fn gui_crafting_on_show(
     mut display: impl FnMut(&str) -> ItemDisplay,
 ) -> Option<Vec<RecipeView>> {
     use {ItemDisplay, RecipeView};
-    f.world.get(f.world.party())?;
-    let mut recipes: Vec<RecipeView> = match f.data {
-        Some(data) => listed(data, f.world)
+    f.game.world.get(f.game.world.party())?;
+    let mut recipes: Vec<RecipeView> = match f.game.tables {
+        Some(data) => listed(data, f.game.world)
             .into_iter()
             .map(|row| {
                 let resref = product_resref(&row.product);
@@ -720,8 +720,8 @@ mod screen_tests {
         let data = rows();
         let mut world = World::default();
         *world.party_recipes_mut() = known;
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&data);
         gui_crafting_on_show(&f, named)
     }
 
@@ -753,8 +753,8 @@ mod screen_tests {
         let party = world.party();
         world.destroy(party);
         let data = rows();
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&data);
         assert_eq!(gui_crafting_on_show(&f, named), None);
     }
 
@@ -836,8 +836,8 @@ mod screen_tests {
         carry(&mut world, "flask");
         carry(&mut world, "Flask");
         let data = rows();
-        let mut f = Functions::new(&mut world);
-        f.data = Some(&data);
+        let mut f = crate::scripting::delivery::functions(&mut world);
+        f.game.tables = Some(&data);
         let r = &gui_crafting_on_show(&f, named).unwrap()[0];
         let have: Vec<i32> = r.ingredients.iter().map(|i| i.have).collect();
         assert_eq!(have, [2, 1]);
@@ -870,7 +870,7 @@ mod screen_tests {
         carry(&mut world, "elfroot");
         carry(&mut world, "elfroot");
         carry(&mut world, "flask");
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         let mut r = recipes(&[&[("elfroot", 1), ("flask", 1)], &[("trigger", 1), ("elfroot", 5)]]);
         handle_message_count_ingredients_message(&f, &mut r);
         assert_eq!(haves(&r), vec![vec![2, 1], vec![0, 2]]);
@@ -882,7 +882,7 @@ mod screen_tests {
         let mut world = World::default();
         carry(&mut world, "elfroot");
         carry(&mut world, "elfroot");
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         let mut r = recipes(&[&[("elfroot", 2)], &[("elfroot", 3)], &[("elfroot", 1), ("flask", 1)]]);
         handle_message_count_ingredients_message(&f, &mut r);
         let all: Vec<bool> = r.iter().map(|r| r.have_all()).collect();
@@ -893,7 +893,7 @@ mod screen_tests {
     #[test]
     fn count_ingredients_message_a_recipe_without_ingredients_has_all() {
         let mut world = World::default();
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         let mut r = recipes(&[&[]]);
         handle_message_count_ingredients_message(&f, &mut r);
         assert!(r[0].have_all());
@@ -906,16 +906,16 @@ mod screen_tests {
         let mut world = World::default();
         carry(&mut world, "elfroot");
         let mut r = recipes(&[&[("elfroot", 1)]]);
-        handle_message_count_ingredients_message(&Functions::new(&mut world), &mut r);
+        handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
         assert!(r[0].have_all());
         let party = world.party();
         world.get_mut(party).unwrap().inventory.clear();
-        handle_message_count_ingredients_message(&Functions::new(&mut world), &mut r);
+        handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
         assert_eq!(haves(&r), vec![vec![0]]);
         assert!(!r[0].have_all());
         carry(&mut world, "elfroot");
         carry(&mut world, "elfroot");
-        handle_message_count_ingredients_message(&Functions::new(&mut world), &mut r);
+        handle_message_count_ingredients_message(&crate::scripting::delivery::functions(&mut world), &mut r);
         assert_eq!(haves(&r), vec![vec![2]]);
         assert!(r[0].have_all());
     }
@@ -927,7 +927,7 @@ mod screen_tests {
         let mut world = World::default();
         carry(&mut world, "elfroot");
         carry(&mut world, "flask");
-        let f = Functions::new(&mut world);
+        let f = crate::scripting::delivery::functions(&mut world);
         let mut r = recipes(&[&[("elfroot", 3), ("flask", 1)], &[], &[("flask", 2)]]);
         r[0].id = 7;
         r[2].name = "Salve".to_owned();

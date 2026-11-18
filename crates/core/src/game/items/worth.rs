@@ -37,7 +37,7 @@ const LEAST_AMMUNITION_COST: i32 = 1;
 impl Functions<'_> {
     /// An item's cost counted again from its base cost, material, properties and runes; nothing where there are no tables.
     pub(crate) fn recalculate_cost(&mut self, item: u32) {
-        let (Some(data), Some(i)) = (self.data, self.item(item)) else {
+        let (Some(data), Some(i)) = (self.game.tables, self.item(item)) else {
             return;
         };
         let rule = data

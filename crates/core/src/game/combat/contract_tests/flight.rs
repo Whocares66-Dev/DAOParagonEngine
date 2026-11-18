@@ -11,7 +11,6 @@ use crate::game::combat::projectile::{
 };
 use crate::math::Quat;
 use crate::random::Randoms;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 
 /// prj_base's Arrow row: 60 m/s, swept against the level.
@@ -470,8 +469,8 @@ fn caster_world(appearance: i32) -> (World, u32, u32) {
 
 /// The caster's skip over the attack's appearance table.
 fn skip_of(world: &mut World, caster: u32) -> f32 {
-    let mut f = Functions::new(world);
-    f.data = Some(&crate::game::combat::attack::tests_support::Appearances);
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(&crate::game::combat::attack::tests_support::Appearances);
     arrow_sweep_skip(&f, caster)
 }
 

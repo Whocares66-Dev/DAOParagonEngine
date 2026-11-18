@@ -121,15 +121,15 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     if wait || *turning {
         *turning = true;
         let (drawn, ms) = (
-            crate::world::objects::scene::controller_drawn(f.world, object),
-            f.world.update_ms(object, host.ms()),
+            crate::world::objects::scene::controller_drawn(f.game.world, object),
+            f.game.world.update_ms(object, host.ms()),
         );
         host.turn_toward(way, drawn, ms);
         if !wait {
             host.turn_done();
         }
     }
-    if let Some(o) = f.world.get_mut(object) {
+    if let Some(o) = f.game.world.get_mut(object) {
         o.orientation = host.orientation();
     }
     run
@@ -272,7 +272,7 @@ mod tests {
         let mut world = World::default();
         let c = creature(&mut world);
         let mut host = Recorded::default();
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut turning = true;
         let none = Vec3::new(0.0005, 0.0005, 0.0005);
         assert_eq!(turn_to_face(&mut f, &mut host, c, none, &mut turning), TurnRun::Done);
@@ -293,7 +293,7 @@ mod tests {
     fn turn_toward_0x007a51f0_steps_the_controller_until_a_run_finds_it_within_a_degree() {
         let mut world = World::default();
         let c = creature(&mut world);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
         assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Y, &mut turning), TurnRun::Done);
@@ -305,7 +305,7 @@ mod tests {
         );
         assert!(turning);
         assert_eq!(host.asked, ["turn_toward"]);
-        assert_eq!(f.world.get(c).unwrap().orientation, Vec3::X);
+        assert_eq!(f.game.world.get(c).unwrap().orientation, Vec3::X);
         // The recorded body turned the whole way in its step: the next run is within a degree.
         assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning), TurnRun::Done);
         assert_eq!(host.asked, ["turn_toward", "turn_toward", "turn_done"]);
@@ -329,7 +329,7 @@ mod tests {
     fn turn_toward_0x007a51f0_measures_the_angle_on_the_ground() {
         let mut world = World::default();
         let c = creature(&mut world);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
         assert_eq!(
@@ -353,7 +353,7 @@ mod tests {
     fn turn_toward_0x007a51f0_first_run_is_done_within_a_degree_and_turns_over_it() {
         let mut world = World::default();
         let c = creature(&mut world);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
         assert_eq!(
@@ -375,7 +375,7 @@ mod tests {
         let mut world = World::default();
         let c = creature(&mut world);
         disabled(&mut world, c);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         for mut turning in [false, true] {
             assert_eq!(
@@ -392,7 +392,7 @@ mod tests {
     fn turn_toward_0x007a51f0_steps_the_controller_on_each_turning_run() {
         let mut world = World::default();
         let c = creature(&mut world);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = true;
         assert_eq!(
@@ -401,7 +401,7 @@ mod tests {
         );
         assert_eq!(host.asked, ["turn_toward"]);
         // `CCObject::SetOrientation` at 0x007A53E2: the creature faces as the step left its body.
-        assert_eq!(f.world.get(c).unwrap().orientation, -Vec3::Y);
+        assert_eq!(f.game.world.get(c).unwrap().orientation, -Vec3::Y);
     }
 
     /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and answers 1.
@@ -409,7 +409,7 @@ mod tests {
     fn turn_toward_0x007a51f0_later_run_within_a_degree_steps_then_lets_go() {
         let mut world = World::default();
         let c = creature(&mut world);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = true;
         assert_eq!(
@@ -426,7 +426,7 @@ mod tests {
         let mut world = World::default();
         let c = creature(&mut world);
         disabled(&mut world, c);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = true;
         assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Y, &mut turning), TurnRun::Done);
@@ -445,7 +445,7 @@ mod tests {
         let mut world = World::default();
         let c = creature(&mut world);
         disabled(&mut world, c);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
         assert_eq!(
@@ -464,7 +464,7 @@ mod tests {
         let mut world = World::default();
         let c = creature(&mut world);
         disabled(&mut world, c);
-        let mut f = Functions::new(&mut world);
+        let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded {
             orientation: Some(Vec3::new(f32::NAN, f32::NAN, 0.0)),
             ..Recorded::default()

@@ -260,7 +260,7 @@ fn the_model_load_draws_a_drawn_templates_weapons() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         arm(&mut w, c, row.record, row.before.0, row.before.1, row.template);
-        let mut f = Functions::new(&mut w);
+        let mut f = crate::scripting::delivery::functions(&mut w);
         if row.at_load_end {
             on_created(&mut f, c);
         } else {
