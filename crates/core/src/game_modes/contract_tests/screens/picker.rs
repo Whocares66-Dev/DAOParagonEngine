@@ -3,7 +3,6 @@
 //! (the entry's +8) and its four slots (+0x124); a free slot is [`PICKER_FREE`].
 
 use super::*;
-use crate::game::creature_update::IS_SUMMONED_CREATURE;
 use crate::game_modes::screens::{
     PARTYMEMBER_ADDED, PARTYMEMBER_DROPPED, PARTYPICKER_CLOSED, PICKER_CLICK, PP_GUI_STATUS_USE,
     handle_message_select_party_member_under_cursor_message, handle_message_unselect_party_member_message,
@@ -81,7 +80,7 @@ fn opened(case: &Open) -> (World, Vec<u32>) {
         crate::game::party::membership::for_script_set_party_leader(&mut w, all[l]);
     }
     if let Some(s) = case.summoned {
-        w.get_mut(all[s]).unwrap().insert_state(IS_SUMMONED_CREATURE, 1);
+        w.get_mut(all[s]).unwrap().creature.summon_link.is_summoned = true;
     }
     (w, all)
 }

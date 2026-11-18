@@ -99,14 +99,9 @@ pub fn picker_state(world: &World, chosen: &[u32], locked: &[u32], who: u32) -> 
 /// The creatures the picker's stage makes entries for (`GameModePartyPicker::BuildEntries` 0x0076C170): the party's pool
 /// (+0x244) in its order, but a summoned creature (its `IsSummonedCreature` byte, +0x604+0xC, tested at 0x0076C2A9).
 pub fn picker_pool(world: &World) -> Vec<u32> {
-    use crate::game::creature_update::IS_SUMMONED_CREATURE;
     crate::game::party::membership::pool(world)
         .into_iter()
-        .filter(|&o| {
-            !world
-                .get(o)
-                .is_some_and(|c| c.state.get(IS_SUMMONED_CREATURE).is_some_and(|&s| s != 0))
-        })
+        .filter(|&o| !world.get(o).is_some_and(|c| c.creature.summon_link.is_summoned))
         .collect()
 }
 

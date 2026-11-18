@@ -572,9 +572,7 @@ fn a_slot_key_selects_the_bars_member() {
     assert!(on_selects(&w).is_empty());
 
     let (mut w, hero, a, b) = three();
-    w.get_mut(a)
-        .unwrap()
-        .insert_state(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
+    w.get_mut(a).unwrap().creature.summon_link.is_summoned = true;
     slot(&mut w, 2, false);
     assert_eq!(selection(&w), [hero], "the bar one shorter with a summoned member");
     slot(&mut w, 1, false);
@@ -834,9 +832,7 @@ fn deselecting_one_of_several_takes_it_out() {
 fn deselecting_the_only_one_selected_passes_control_along_the_bar() {
     let (mut w, hero) = hero_alone();
     let summoned = follower(&mut w, "summoned", ACTIVE);
-    w.get_mut(summoned)
-        .unwrap()
-        .insert_state(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
+    w.get_mut(summoned).unwrap().creature.summon_link.is_summoned = true;
     let a = follower(&mut w, "a", ACTIVE);
     let b = follower(&mut w, "b", ACTIVE);
     w.get_mut(b).unwrap().creature.control.controllable = false;
@@ -1271,8 +1267,8 @@ fn the_bar_holds_the_first_four_members_and_their_summons() {
 
     let (mut w, m) = party_of(4, Vec3::new(0.0, -3.0, 0.0));
     let hero = w.hero();
-    let summoned_key = crate::game::creature_update::IS_SUMMONED_CREATURE;
-    w.get_mut(m[0]).unwrap().insert_state(summoned_key, 1);
+    let summoned_key = "creature.summon_link.is_summoned";
+    w.get_mut(m[0]).unwrap().set_word(summoned_key, 1);
     assert_eq!(party_bar(&w).members, [hero, m[1], m[2], m[3]], "a summoned member");
     w.get_mut(m[0]).unwrap().insert_state(summoned_key, 0);
     assert_eq!(
@@ -1285,9 +1281,9 @@ fn the_bar_holds_the_first_four_members_and_their_summons() {
     let hero = w.hero();
     let area = w.get(hero).unwrap().area;
     let pet = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-    let key = crate::game::creature_update::SUMMONED_CREATURE_ID;
-    w.get_mut(m[0]).unwrap().insert_state(key, pet as i32);
-    w.get_mut(m[1]).unwrap().insert_state(key, -1);
+    let key = "creature.summon_link.summoned_creature";
+    w.get_mut(m[0]).unwrap().set_word(key, pet as i32);
+    w.get_mut(m[1]).unwrap().set_word(key, -1);
     let bar = party_bar(&w);
     assert_eq!(bar.summons, [OBJECT_INVALID, pet, OBJECT_INVALID]);
     assert_eq!(
@@ -1324,9 +1320,7 @@ fn the_bar_counts_its_living_and_selected_members() {
     assert_eq!(counts(&w).0, 2, "a stealthed member is pickable");
 
     let (mut w, m) = party_of(4, Vec3::new(0.0, -3.0, 0.0));
-    w.get_mut(m[0])
-        .unwrap()
-        .insert_state(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
+    w.get_mut(m[0]).unwrap().creature.summon_link.is_summoned = true;
     assert!(set_selection_list(&mut w, &[m[0]], true));
     assert_eq!(counts(&w), (5, 0), "a summoned member counted selectable, no slot's");
 
@@ -1336,8 +1330,8 @@ fn the_bar_counts_its_living_and_selected_members() {
     let pet = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     assert!(set_selection_list(&mut w, &[pet], true));
     assert_eq!(counts(&w).1, 0, "a summon no slot carries");
-    let key = crate::game::creature_update::SUMMONED_CREATURE_ID;
-    w.get_mut(m[0]).unwrap().insert_state(key, pet as i32);
+    let key = "creature.summon_link.summoned_creature";
+    w.get_mut(m[0]).unwrap().set_word(key, pet as i32);
     assert_eq!(counts(&w).1, 1, "a slot's summon");
     assert!(set_selection_list(&mut w, &[m[0], pet], true));
     assert_eq!(counts(&w).1, 2, "a slot and its summon");

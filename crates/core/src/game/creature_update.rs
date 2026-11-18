@@ -80,9 +80,6 @@ const CAN_CHANGE_EQUIPMENT: &str = "can_change_equipment";
 const FLAG_QUICKBAR_LOCK_SHIFT: u32 = 8;
 /// The effects' flag bit it reads for the equipment lock (`SHR EAX, 0x9` at 0x006BBD84).
 const FLAG_EQUIPMENT_LOCK_SHIFT: u32 = 9;
-/// The state keys of the summon-link pair: `IsSummonedCreature` (+0x604) and `SummonedCreatureID` (+0x614).
-pub const IS_SUMMONED_CREATURE: &str = "is_summoned_creature";
-pub const SUMMONED_CREATURE_ID: &str = "summoned_creature_id";
 
 /// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), as the client update runs it (`RefreshIsInParty` 0x006BD4D0, CALL at
 /// 0x006BD6DC, in the Combatant block): [`refresh_pool_member_state`] for a creature that gets into that block
@@ -131,8 +128,8 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
     // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no validity asked.
     let summoned = crate::game::effects::holder::is_summoned_creature(o.effects.with_invalid(), id);
     let summoned_id = crate::game::effects::holder::summoned_creature_id(o.effects.with_invalid(), id);
-    o.insert_state(IS_SUMMONED_CREATURE, i32::from(summoned));
-    o.insert_state(SUMMONED_CREATURE_ID, summoned_id.map_or(-1, |id| id as i32));
+    o.creature.summon_link.is_summoned = summoned;
+    o.creature.summon_link.summoned_creature = Some(summoned_id.map_or(-1, |id| id as i32) as u32);
 }
 
 /// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
@@ -711,7 +708,7 @@ mod tests {
         refresh_pool_member_state(&mut w, None, hero);
         assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), Some(0));
         assert!(w.interface.quickbars[&hero].locked);
-        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
         assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
     }
 
@@ -723,9 +720,9 @@ mod tests {
         mark_effects_dirty(&mut w, other);
         refresh_pool_member_state(&mut w, None, other);
         assert!(!w.get(other).unwrap().creature.timers.effects_dirty);
-        assert_eq!(attribute(&w, other, CAN_CHANGE_EQUIPMENT), None);
-        assert_eq!(attribute(&w, other, IS_SUMMONED_CREATURE), None);
-        assert_eq!(attribute(&w, other, SUMMONED_CREATURE_ID), None);
+        assert_eq!(attribute(&w, other, "creature.gear.can_change_equipment"), Some(1));
+        assert_eq!(attribute(&w, other, "creature.summon_link.is_summoned"), Some(0));
+        assert_eq!(attribute(&w, other, "creature.summon_link.summoned_creature"), None);
     }
 
     /// 0x006BBD00 and 0x006BBD1A: no party, or a creature not in its pool, sets nothing beyond the clear.
@@ -736,8 +733,8 @@ mod tests {
         w.destroy(party);
         refresh_pool_member_state(&mut w, None, hero);
         assert!(!w.get(hero).unwrap().creature.timers.effects_dirty);
-        assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), None);
-        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), None);
+        assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(1));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
         assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
     }
 
@@ -804,8 +801,8 @@ mod tests {
         let (mut w, hero, other) = pool_world();
         w.get_mut(hero).unwrap().effects.push(link(1, vec![other, hero]));
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(1));
-        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(-1));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(1));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
     }
 
     /// 0x006BBE7E-0x006BBED3: one link whose first object is the creature itself: not summoned, the link's second object.
@@ -814,8 +811,11 @@ mod tests {
         let (mut w, hero, other) = pool_world();
         w.get_mut(hero).unwrap().effects.push(link(1, vec![hero, other]));
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
-        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(other as i32));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
+        assert_eq!(
+            attribute(&w, hero, "creature.summon_link.summoned_creature"),
+            Some(other as i32)
+        );
     }
 
     /// 0x006BBE47 and 0x006BBE55: no link, or two, give 0 and -1.
@@ -823,14 +823,14 @@ mod tests {
     fn refresh_pool_member_state_0x006bbcb0_no_link_or_several_is_neither() {
         let (mut w, hero, other) = pool_world();
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
-        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(-1));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
         w.get_mut(hero).unwrap().effects.push(link(1, vec![hero, other]));
         w.get_mut(hero).unwrap().effects.push(link(2, vec![hero, other]));
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
-        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(-1));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.summoned_creature"), Some(-1));
     }
 
     /// 0x006BBDF0-0x006BBE05: only type 0x3F1 is matched; other effects beside one link leave it the lone link.
@@ -848,8 +848,11 @@ mod tests {
             .effects
             .push(effect_of(3, kind, 0, vec![hero, hero]));
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
-        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(other as i32));
+        assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
+        assert_eq!(
+            attribute(&w, hero, "creature.summon_link.summoned_creature"),
+            Some(other as i32)
+        );
     }
 
     /// `CCCreature::MarkEffectsDirty` (0x0069EB30, `MOV byte ptr [ECX+0xBCD], 1` on the holder at +0x70): the creature's

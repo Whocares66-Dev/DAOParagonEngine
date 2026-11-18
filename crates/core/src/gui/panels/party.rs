@@ -2281,9 +2281,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let summoned = member(&mut w, "summon", crate::game::party::membership::LOCKED_ACTIVE);
-        w.get_mut(summoned)
-            .unwrap()
-            .insert_state(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
+        w.get_mut(summoned).unwrap().creature.summon_link.is_summoned = true;
         let b = built(&w, &Vec::new());
         assert_eq!(b.entries.iter().map(|e| e.creature).collect::<Vec<_>>(), [hero]);
         assert!(!b.chosen.contains(&summoned));

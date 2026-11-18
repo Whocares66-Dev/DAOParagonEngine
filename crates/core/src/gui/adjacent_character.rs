@@ -229,9 +229,7 @@ mod tests {
             Some(b),
             "no summon yet: b is the next"
         );
-        w.get_mut(a)
-            .unwrap()
-            .insert_state(crate::game::creature_update::SUMMONED_CREATURE_ID, b as i32);
+        w.get_mut(a).unwrap().creature.summon_link.summoned_creature = Some(b);
         assert_eq!(select_adjacent_character(&w, false, a, true), Some(hero));
         assert_eq!(
             select_adjacent_character(&w, false, hero, false),

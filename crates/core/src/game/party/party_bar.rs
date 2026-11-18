@@ -41,7 +41,6 @@ pub struct PartyBar {
 /// bar as its summoner's slot's summon. Not kept: the stored bar the member's selected flag reads (0x00635DDC, see
 /// [`PartyBar::selected`]) and the per-slot flag arrays (+0xE4, +0x11C), which the GUI has from the selection itself.
 pub fn party_bar(world: &World) -> PartyBar {
-    use crate::game::creature_update::{IS_SUMMONED_CREATURE, SUMMONED_CREATURE_ID};
     let selection = selection(world);
     let mut bar = PartyBar::default();
     for id in members(world) {
@@ -54,14 +53,15 @@ pub fn party_bar(world: &World) -> PartyBar {
         if is_pickable(world, id) && !world.creature_dead(id) {
             bar.selectable += 1;
         }
-        if creature.state.get(IS_SUMMONED_CREATURE).is_some_and(|&s| s != 0) {
+        if creature.creature.summon_link.is_summoned {
             continue;
         }
         // The attribute is -1 until `RefreshPoolMemberState` finds a link (`PUSH -1` at 0x006BBED1).
         let summon = creature
-            .state
-            .get(SUMMONED_CREATURE_ID)
-            .map_or(OBJECT_INVALID, |&s| s as u32);
+            .creature
+            .summon_link
+            .summoned_creature
+            .unwrap_or(OBJECT_INVALID);
         bar.selected += usize::from(selection.contains(&id)) + usize::from(selection.contains(&summon));
         bar.members.push(id);
         bar.summons.push(summon);
