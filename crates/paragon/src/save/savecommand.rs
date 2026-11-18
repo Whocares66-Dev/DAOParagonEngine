@@ -19,11 +19,7 @@ fn record(c: &SavedCommand) -> paragon_core::game::commands::saved::SavedCommand
         kind: c.kind,
         is_static: c.is_static,
         player_issued: c.player_issued,
-        data: {
-            let mut lists = paragon_data::saved_effects::core_arrays(d).to_lists();
-            lists.quaternions.clear();
-            lists.into()
-        },
+        data: paragon_data::saved_effects::core_arrays(d),
     }
 }
 
@@ -182,6 +178,22 @@ mod tests {
     use super::*;
 
     /// The shim's record and core's are the same arrays under two names: one made the other and back is itself, its
+    /// When a save's command is loaded and saved again, the save shall immediately hold its block's quaternion list as the
+    /// record held it: `Command::Read` (0x00744DF0) reads the block whole and `Command::Write` (0x007439C0) writes it whole
+    /// (`CDataArrays::WriteToSave` 0x00A5AA60 at 0x007439C0's call, its list 0x4107).
+    #[test]
+    fn a_commands_quaternions_go_through_a_load_and_a_save_as_held() {
+        let original = SavedCommand {
+            kind: 20,
+            data: DataArrays {
+                quaternions: vec![[0.0, 0.0, 0.5, 0.5]],
+                ..DataArrays::default()
+            },
+            ..SavedCommand::default()
+        };
+        assert_eq!(saved(record(&original)).data.quaternions, original.data.quaternions);
+    }
+
     /// When a save's sub-action is loaded and saved again, the save shall immediately hold its flags as the record held
     /// them, each the flag's word: `CDataArrays::ReadFromSave` (0x00A5BAD0) reads each byte of the list 0x4103 into a word
     /// and `CDataArrays::WriteToSave` (0x00A5AA60) writes each word's low byte back (`SubAction::Write` 0x00743C70).
