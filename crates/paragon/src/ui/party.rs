@@ -185,7 +185,7 @@ pub(crate) fn pointer(
     let offered = paragon_core::game_modes::screens::picker_offered(w, &picker.order);
     for &o in offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
-        let name = obj.strings.get("name").cloned().unwrap_or_else(|| {
+        let name = obj.name.text.clone().unwrap_or_else(|| {
             install
                 .0
                 .read(&format!("{}.utc", obj.resref))

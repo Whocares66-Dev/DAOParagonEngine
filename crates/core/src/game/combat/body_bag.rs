@@ -60,8 +60,8 @@ fn bag_name(world: &World, tables: &dyn Data, creature: u32) -> (Option<String>,
     let Some(c) = world.get(creature) else {
         return (None, None);
     };
-    let text = c.strings.get("name").cloned();
-    let strref = c.state.get("name_strref").copied();
+    let text = c.name.text.clone();
+    let strref = c.name.strref;
     if text.is_none() && strref.is_none() {
         return (tables.creature_name(&c.resref), None);
     }

@@ -212,10 +212,7 @@ fn char_gen_save_info(
     }
     let players = daolib_sys::save::own_characters_dir();
     let w = &world.0;
-    let hero_name = w
-        .get(w.hero())
-        .and_then(|h| h.strings.get("name").cloned())
-        .unwrap_or_default();
+    let hero_name = w.get(w.hero()).and_then(|h| h.name.text.clone()).unwrap_or_default();
     let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message(
         w,
         w.game_mode_controller.mode() == paragon_core::gui::GameMode::CharGen,
@@ -282,10 +279,7 @@ fn update_character_portrait(
             .map(Picture::png)
     });
     let w = &world.0;
-    let hero_name = w
-        .get(w.hero())
-        .and_then(|h| h.strings.get("name").cloned())
-        .unwrap_or_default();
+    let hero_name = w.get(w.hero()).and_then(|h| h.name.text.clone()).unwrap_or_default();
     let written = paragon_core::gui::paperdoll::update_character_portrait(
         &mut folder.0,
         &players,

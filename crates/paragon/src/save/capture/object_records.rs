@@ -193,7 +193,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         follower_state: paragon_core::game::party::membership::follower_state(world, id),
         event_script: o.script.clone(),
         name_strref: None,
-        name: o.strings.get("name").cloned(),
+        name: o.name.text.clone(),
         immortal: o.protection.immortal != 0,
         plot: o.protection.plot,
         // A group not given is the constructor's -1 (0x00699670, +0x3C0), as the core reads it.

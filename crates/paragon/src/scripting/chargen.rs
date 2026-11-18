@@ -380,7 +380,7 @@ mod chargen_tests {
                 )
             }),
             start: w.area_transition_asked().map(|a| (a.area.clone(), a.waypoint.clone())),
-            name: o.strings.get("name").cloned().unwrap_or_default(),
+            name: o.name.text.clone().unwrap_or_default(),
             tag: o.tag.clone(),
             party: paragon_core::game::party::membership::members(w),
             appearance: o.appearance,

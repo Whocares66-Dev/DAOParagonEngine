@@ -1666,7 +1666,7 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
     let o = w.get_mut(c).unwrap();
     o.position = Vec3::new(1.0, 2.0, 3.0);
     o.orientation = Vec3::new(0.0, 2.0, 0.0);
-    o.strings.insert("name", "Genlock".into());
+    o.name.text = Some("Genlock".into());
     w.set_dead_for_test(c, true);
     let bag = spawn(&mut w, c, 0).unwrap();
     let area = w.get(c).unwrap().area;
@@ -1685,7 +1685,7 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
     assert!(b.interaction.interactive);
     assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&1));
     assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));
-    assert_eq!(b.strings.get("name").map(String::as_str), Some("Genlock"));
+    assert_eq!(b.name.text.as_deref(), Some("Genlock"));
 }
 
 /// A bag recorded is taken again (`GetPlaceableById` 0x005D5B40), none made, whatever the loot: moved to the creature and made
@@ -1856,17 +1856,14 @@ fn has_lootable_items_0x006a90d0_a_pool_members_purse_and_backpack_are_the_party
 fn the_body_bag_carries_the_dead_creatures_name() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().strings.insert("name", "Bandit Leader".into());
+    w.get_mut(c).unwrap().name.text = Some("Bandit Leader".into());
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
         panic!()
     };
-    assert_eq!(
-        w.get(bag).unwrap().strings.get("name").map(String::as_str),
-        Some("Bandit Leader")
-    );
+    assert_eq!(w.get(bag).unwrap().name.text.as_deref(), Some("Bandit Leader"));
 }
 
 /// A creature SetLocName named (a strref, no text): slot 0x130 (0x0074CFC0) gives the bag that strref, the creature's LocString
@@ -1875,12 +1872,12 @@ fn the_body_bag_carries_the_dead_creatures_name() {
 fn the_body_bag_takes_the_strref_set_loc_name_gave_its_creature() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().state.insert("name_strref", 1234);
+    w.get_mut(c).unwrap().name.strref = Some(1234);
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
     let bag = spawn(&mut w, c, 0).unwrap();
     let b = w.get(bag).unwrap();
-    assert_eq!((b.state.get("name_strref"), b.strings.get("name")), (Some(&1234), None));
+    assert_eq!((b.name.strref.as_ref(), b.name.text.as_ref()), (Some(&1234), None));
 }
 
 /// A creature with both a text (SetName's) and a strref (SetLocName's, which SetName leaves): slot 0x130 (0x0074CFC0) copies
@@ -1890,14 +1887,14 @@ fn the_body_bag_takes_both_the_text_and_the_strref_of_its_creatures_name() {
     let mut w = World::default();
     let c = creature(&mut w);
     let o = w.get_mut(c).unwrap();
-    o.strings.insert("name", "Hurlock".into());
-    o.state.insert("name_strref", 55);
+    o.name.text = Some("Hurlock".into());
+    o.name.strref = Some(55);
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
     let bag = spawn(&mut w, c, 0).unwrap();
     let b = w.get(bag).unwrap();
     assert_eq!(
-        (b.state.get("name_strref"), b.strings.get("name").map(String::as_str)),
+        (b.name.strref.as_ref(), b.name.text.as_deref()),
         (Some(&55), Some("Hurlock"))
     );
 }
@@ -1907,16 +1904,16 @@ fn the_body_bag_takes_both_the_text_and_the_strref_of_its_creatures_name() {
 fn a_recorded_bag_takes_the_creatures_current_name() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().strings.insert("name", "Genlock".into());
+    w.get_mut(c).unwrap().name.text = Some("Genlock".into());
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
     let bag = spawn(&mut w, c, 0).unwrap();
     let o = w.get_mut(c).unwrap();
-    o.strings.remove("name");
-    o.state.insert("name_strref", 77);
+    o.name.text = None;
+    o.name.strref = Some(77);
     assert_eq!(spawn(&mut w, c, 0), Some(bag));
     let b = w.get(bag).unwrap();
-    assert_eq!((b.state.get("name_strref"), b.strings.get("name")), (Some(&77), None));
+    assert_eq!((b.name.strref.as_ref(), b.name.text.as_ref()), (Some(&77), None));
 }
 
 /// SpawnBodyBag gives the bag its creature's orientation vector as it stands (`SetOrientation` 0x00694CE0 copies the four

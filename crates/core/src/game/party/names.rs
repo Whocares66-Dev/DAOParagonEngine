@@ -43,7 +43,7 @@ pub fn background_defaults_index(world: &World, o: u32) -> i32 {
 /// the exe also sets is [`World::hero`] here. No creature: nothing.
 pub fn set_hero(world: &mut World, tables: &dyn Data, hero: u32) {
     let Some(h) = world.get(hero) else { return };
-    let first = h.strings.get("name").cloned().unwrap_or_default();
+    let first = h.name.text.clone().unwrap_or_default();
     let row = if h.properties.is_empty() {
         0
     } else {

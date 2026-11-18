@@ -278,7 +278,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             o.creature.original_appearance = Some(original);
         }
         if let Some(name) = &c.name {
-            o.strings.insert("name", name.clone());
+            o.name.text = Some(name.clone());
         }
         set_vars(&mut o.locals, &c.vars);
         // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0 is

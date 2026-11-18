@@ -263,7 +263,7 @@ fn a_creature_joining_the_pool_names_the_hero_or_the_dog() {
     for (case, tag, r, name, first, dog) in cases {
         let (mut w, _) = hero_alone();
         let c = stranger(&mut w, tag);
-        w.get_mut(c).unwrap().strings.insert("name", name.to_string());
+        w.get_mut(c).unwrap().name.text = Some(name.to_string());
         rank(&mut w, c, r);
         set_state(&mut w, c, AVAILABLE);
         assert_eq!(
@@ -274,7 +274,7 @@ fn a_creature_joining_the_pool_names_the_hero_or_the_dog() {
     }
     let (mut w, _) = hero_alone();
     let dog = stranger(&mut w, "gen00fl_dog");
-    w.get_mut(dog).unwrap().strings.insert("name", "Rex".to_string());
+    w.get_mut(dog).unwrap().name.text = Some("Rex".to_string());
     rank(&mut w, dog, 1);
     set_state(&mut w, dog, AVAILABLE);
     assert_eq!(

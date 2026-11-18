@@ -92,7 +92,7 @@ pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
     // Whether a conversation is set on it (the template's, which the host says; ForScript_HasConversation 0x00A29F60 reads the byte +0x21).
     (HAS_CONVERSATION, 0, "has_conversation", 0),
     // Its name's string id; -1 where the host gives none.
-    (GET_NAME_STRREF, 0, "name_strref", -1),
+    (GET_NAME_STRREF, 0, "name.strref", -1),
 ];
 
 /// The fields a placeable alone has: the getters answer 0 and the setter does nothing for

@@ -128,7 +128,7 @@ pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
     let character = {
         let w = &world.resource::<crate::scripting::ScriptWorld>().0;
         w.get(w.hero())
-            .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+            .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
             .unwrap_or_default()
     };
     if world.get_resource::<crate::save::saving::Saving>().is_some() {
@@ -173,7 +173,7 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
     let character = {
         let w = &world.resource::<crate::scripting::ScriptWorld>().0;
         w.get(w.hero())
-            .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+            .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
             .unwrap_or_default()
     };
     // The slot's file by its stem, in the format saves are written in now (saving.rs).

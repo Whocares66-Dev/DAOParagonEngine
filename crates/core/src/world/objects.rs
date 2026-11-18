@@ -11,7 +11,7 @@
 //! dev/script_commands/posorient.md).
 //!
 //! `CCObject`, the base of every object, is held as [`crate::world::state::object::Object`] and these modules; its functions by address:
-//! - `GetNameText` 0x00640310: Object.strings["name"] (SetName/GetName).
+//! - `GetNameText` 0x00640310: Object.name.text.clone().unwrap() (SetName/GetName).
 //! - `SetOrientation` 0x00694CE0: Object.facing in degrees, vector (-sin, cos) (objects.rs head, commands/interact.rs).
 //! - `CreateAnimBase` 0x00694DB0: host model/animation set; cited scripting/commands/combat/creature_state.rs.
 //! - `OnAnimationEvent` 0x00694EE0: the clip-event ids dispatch (9, 10, 11, 13, 16, 33, 38): the host raises them, core consumes by id (swing.rs, cast.rs, end_shared.rs, anim_event_vfx_instant).
@@ -31,7 +31,7 @@
 //! - `SetSceneControlled` 0x00698E50: party.rs scene_controlled_list: the list derived, an active creature or placeable with its model loaded.
 //! - `CCObject (ctor)` 0x00699670: Object defaults (facing 0, active, interactive 1, destroyable, team -1, interaction radius 0); the group id default -1 is not kept (see report).
 //! - `SetFacingAngle` 0x00699EB0: Object.facing in degrees; the vector (sin(-a), cos(-a), 0).
-//! - `ForScript_SetLocName` 0x00699F80: Object.strings["name"].
+//! - `ForScript_SetLocName` 0x00699F80: Object.name.text.clone().unwrap().
 //! - `SetAILevel` 0x00699FC0: `AiLevel::level` (ai_level::ccobject_set_ai_level).
 //! - `ForScript_SetPlot` 0x00699FD0: `Protection::plot`.
 //! - `ForScript_Engine_SetImmortal` 0x00699FE0: `Protection::immortal`.

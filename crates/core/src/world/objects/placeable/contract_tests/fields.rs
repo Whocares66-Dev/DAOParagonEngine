@@ -205,12 +205,7 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
 #[test]
 fn a_name_set_by_a_script_replaces_the_name_whole() {
     let (mut w, p) = made();
-    let name = |w: &World| {
-        (
-            seen(w, p).strings.get("name").cloned(),
-            seen(w, p).state.get("name_strref").copied(),
-        )
-    };
+    let name = |w: &World| (seen(w, p).name.text.clone(), seen(w, p).name.strref);
     for_script_set_loc_name(&mut w, p, Some("Corpse".into()), None);
     assert_eq!(name(&w), (Some("Corpse".into()), None));
     for_script_set_loc_name(&mut w, p, Some("Old".into()), Some(7));

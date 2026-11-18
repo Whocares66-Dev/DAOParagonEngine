@@ -267,7 +267,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     let h = world.get(hero).filter(|h| h.kind == ObjectType::Creature)?;
     // `LocString::GetText` (0x004D1EB0): the talk table's text of a name's string reference.
     let text = |o: &Object| {
-        let strref = o.state.get("name_strref").copied().filter(|&id| id >= 0);
+        let strref = o.name.strref.filter(|&id| id >= 0);
         strref.and_then(|id| data?.string(id))
     };
     let value = |id: i32, kind: crate::world::properties::PropertyValue| world.property(hero, id, kind) as i32;
@@ -292,7 +292,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     }
 
     let mut root = Element::new("PlayerCharacter");
-    let name = h.strings.get("name").cloned().or_else(|| text(h)).unwrap_or_default();
+    let name = h.name.text.clone().or_else(|| text(h)).unwrap_or_default();
     root.set_attribute("Name", name);
     root.set_attribute("Folder", folder);
     root.set_attribute("Portrait", format!("{folder}{PORTRAIT_SUFFIX}"));
@@ -603,7 +603,7 @@ mod tests {
     fn write_hero_stats_xml_0x007b8ed0_names_the_hero_the_folder_and_its_pictures() {
         let mut w = World::default();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().strings.insert("name", "Ana Maria".to_owned());
+        w.get_mut(hero).unwrap().name.text = Some("Ana Maria".to_owned());
         let root = player(&mut w, &Fixture::default());
         assert_eq!(root.attribute("Name"), Some("Ana Maria"));
         assert_eq!(root.attribute("Folder"), Some("Ana"));
@@ -644,7 +644,7 @@ mod tests {
         let mut w = World::default();
         let module = w.module();
         let area = w.add(ObjectType::Area, "ost100ar", "ost100ar", module, Vec3::ZERO);
-        w.get_mut(area).unwrap().state.insert("name_strref", 55);
+        w.get_mut(area).unwrap().name.strref = Some(55);
         w.stage_area = Some(area);
         assert_eq!(player(&mut w, &data).attribute("Area"), Some("Ostagar"));
 
@@ -982,7 +982,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let name = "A&B <\"x\"> 'y'\t";
-        w.get_mut(hero).unwrap().strings.insert("name", name.to_owned());
+        w.get_mut(hero).unwrap().name.text = Some(name.to_owned());
         let made = written(&mut w, &Fixture::default(), "It's").unwrap();
         assert_eq!(made.player_character.attribute("Name"), Some(name));
         let text = made.text();

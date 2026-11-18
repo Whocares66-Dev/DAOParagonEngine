@@ -447,7 +447,7 @@ pub struct TemplateLocals {
 ///
 /// `name_strref` is the `.are`'s `Name` LocString, which the `.are` loader reads into the area's LocString member at +0x158
 /// (DAOLib dev/GUI.md, "What it is filled from"); GetName of an area is that member's text (`GETNAME` 0x0066BBA0, at
-/// 0x0066BC58), kept here as `state["name_strref"]`.
+/// 0x0066BC58), kept here as the object's `name.strref`.
 pub fn add_area_object(
     world: &mut World,
     saved_id: Option<u32>,
@@ -462,7 +462,7 @@ pub fn add_area_object(
         a.script = script.to_owned();
         a.locals = declared.clone();
         if let Some(s) = name_strref {
-            a.state.insert("name_strref", s);
+            a.name.strref = Some(s);
         }
     }
     world.declared_vars.insert(id, declared);

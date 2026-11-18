@@ -821,7 +821,7 @@ mod get_m2da_rows_tests {
 
     /// The object's name as SetName left it (`LocString::SetText` 0x004D1BB0, its plain text).
     fn name_of(w: &World, o: u32) -> Option<&str> {
-        w.get(o).and_then(|o| o.strings.get("name")).map(String::as_str)
+        w.get(o).and_then(|o| o.name.text.as_ref()).map(String::as_str)
     }
 
     /// 0x0066BA53 then 0x0066BA7A: the object first, the name second; the name becomes the object's plain text

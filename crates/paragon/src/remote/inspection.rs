@@ -139,6 +139,7 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
         V::Int(i) => json!(i),
         V::Object(o) => json!(o),
         V::MaybeInt(i) => json!(i),
+        V::Tlk(t) => json!({ "strref": t.strref, "text": t.text }),
         V::Record(fields) => Value::Object(fields.iter().map(|(n, v)| ((*n).to_owned(), record_json(v))).collect()),
     }
 }
@@ -359,7 +360,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "id": o.id,
                 "tag": o.tag,
                 "template": o.resref,
-                "name": o.strings.get("name"),
+                "name": o.name.text.as_ref(),
                 "position": { "x": o.position.x, "y": o.position.y, "z": o.position.z },
                 // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
                 // that Object::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).

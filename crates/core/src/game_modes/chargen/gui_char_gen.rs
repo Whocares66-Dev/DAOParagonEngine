@@ -300,7 +300,7 @@ pub fn handle_message_char_gen_save_info_message(
     let hero_name = world
         .get(world.hero())
         .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)
-        .map(|c| c.strings.get("name").map_or("", String::as_str));
+        .map(|c| c.name.text.as_ref().map_or("", String::as_str));
     let path = chr_path(players, folder.as_deref().unwrap_or_default(), hero_name);
     steps.push(SaveInfoStep::WriteCharFile(path));
     steps.push(SaveInfoStep::CloseScene(SAVE_INFO_SCENE));

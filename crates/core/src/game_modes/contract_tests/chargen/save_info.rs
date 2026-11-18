@@ -13,7 +13,7 @@ const PLAYERS: &str = "players";
 /// A new game whose hero is a creature of that name.
 fn hero_named(name: &str) -> World {
     let (mut w, hero) = hero_at_row(1);
-    w.get_mut(hero).unwrap().strings.insert("name", name.into());
+    w.get_mut(hero).unwrap().name.text = Some(name.into());
     w
 }
 

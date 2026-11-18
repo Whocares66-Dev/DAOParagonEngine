@@ -32,7 +32,7 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL StackPopObject at 0x0066BBF2
         // The talk table's text of the name's strref, where it has one with text.
         let text = |x: &crate::world::state::object::Object| {
-            let strref = x.state.get("name_strref").copied().filter(|&id| id >= 0);
+            let strref = x.name.strref.filter(|&id| id >= 0);
             strref.and_then(|id| self.game.tables.and_then(|d| d.string(id)))
         };
         // The id is tried as an object (`GetObjectById` 0x005D5BE0 at 0x0066BC1D), then as an area
@@ -41,11 +41,12 @@ impl Functions<'_> {
         // (0x0066BBDA).
         let name = match self.game.world.get(o) {
             // `LocString::GetText` of the name attribute (+0xD4): the text SetName gave, else the talk table's text
-            // of the strref SetLocName gave (`state["name_strref"]`); the tag stands in for a name with neither: the
+            // of the strref SetLocName gave (`name.strref`); the tag stands in for a name with neither: the
             // object's template name is kept apart from the object (#169).
             Some(x) if x.kind.is_object() => x
-                .strings
-                .get("name")
+                .name
+                .text
+                .as_ref()
                 .cloned()
                 .unwrap_or_else(|| text(x).unwrap_or_else(|| x.tag.clone())),
             // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.

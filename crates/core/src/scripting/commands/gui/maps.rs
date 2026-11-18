@@ -41,8 +41,8 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let id = m.pop_int()?;
         if let Some(x) = self.game.world.get_mut(o) {
-            x.strings.remove("name");
-            x.state.insert("name_strref", id);
+            x.name.text = None;
+            x.name.strref = Some(id);
             self.game.world.interface.names.insert(o, id);
         }
         Ok(())
@@ -451,10 +451,10 @@ mod tests {
         let hero = w.hero();
         let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
         crate::test_support::call(&mut w, hero, SET_NAME, &[Value::Object(c), Value::String("Rex".into())]);
-        assert_eq!(w.get(c).unwrap().strings.get("name").map(String::as_str), Some("Rex"));
+        assert_eq!(w.get(c).unwrap().name.text.as_deref(), Some("Rex"));
         let (ok, _) = set_loc_name_run(&mut w, &[Value::Object(c), I(1234)]);
         assert!(ok);
-        assert_eq!(w.get(c).unwrap().strings.get("name"), None);
+        assert_eq!(w.get(c).unwrap().name.text.as_ref(), None);
         let name = crate::test_support::call(&mut w, hero, GET_NAME, &[Value::Object(c)]);
         assert_ne!(name, [Value::String("Rex".into())]);
     }

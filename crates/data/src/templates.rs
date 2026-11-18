@@ -157,7 +157,7 @@ fn creature_script(file: &Creature) -> TemplateScript {
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
-    .chain(file.name_strref().map(|s| ("name_strref", s as i32)))
+    .chain(file.name_strref().map(|s| ("name.strref", s as i32)))
     .collect();
     TemplateScript {
         script: file.text(CreatureText::EventScript).unwrap_or_default(),
@@ -197,7 +197,7 @@ fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScri
     }))
     .chain(
         file.strref(daolib_sys::PlaceableLoc::LocName)
-            .map(|s| ("name_strref", s as i32)),
+            .map(|s| ("name.strref", s as i32)),
     )
     // LocPopupText (+0x5B8): the string reference, which GetPlaceablePopupText (0x0065F2E0) resolves through the talk table
     // when it is asked (core's scripting/commands/world/placeable_fields.rs).

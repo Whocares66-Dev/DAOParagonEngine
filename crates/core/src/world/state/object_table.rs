@@ -104,6 +104,7 @@ impl World {
                 map_marker: Default::default(),
                 ai_level: Default::default(),
                 placement: Default::default(),
+                name: Default::default(),
             },
         );
         if kind.is_object() {

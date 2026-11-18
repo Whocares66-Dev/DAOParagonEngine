@@ -2745,7 +2745,7 @@ fn plot_givers_names_stores_and_the_party_picker() {
     let area = world.get(hero).unwrap().area;
     let wp = world.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
     let store = world.add(ObjectType::Store, "st", "st", area, Vec3::ZERO);
-    world.get_mut(hero).unwrap().strings.insert("name", "Named".into());
+    world.get_mut(hero).unwrap().name.text = Some("Named".into());
     let (log, _) = run(
         &mut world,
         vec![
@@ -2792,8 +2792,8 @@ fn plot_givers_names_stores_and_the_party_picker() {
     );
     let h = world.get(hero).unwrap();
     assert!(h.map_marker.plot_giver);
-    assert_eq!(h.strings.get("name"), None);
-    assert_eq!(h.state.get("name_strref"), Some(&1234));
+    assert_eq!(h.name.text.as_ref(), None);
+    assert_eq!(h.name.strref.as_ref(), Some(&1234));
     assert!(!world.get(wp).unwrap().map_marker.plot_giver);
     assert_eq!(log, ["gui: store"]);
     let ui = &world.interface;

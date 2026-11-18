@@ -698,6 +698,6 @@ pub(super) fn is_creature(world: &World, id: u32) -> bool {
 pub fn speaker_name_strref(world: &World, speaker: u32) -> u32 {
     world
         .get(speaker)
-        .and_then(|o| o.state.get("name_strref"))
+        .and_then(|o| o.name.strref.as_ref())
         .map_or(u32::MAX, |&s| s as u32)
 }

@@ -58,7 +58,7 @@ impl Functions<'_> {
             // `0066babf`: the object whose tag is exactly gen00fl_dog (a case-sensitive wstring compare) also gives
             // the party its dog's name (+0x48C, `PartyNames::dog`); the party always exists here (0x0066BACE).
             let is_dog = o.tag == DOG_TAG;
-            o.strings.insert("name", name.to_string());
+            o.name.text = Some(name.to_string());
             if is_dog {
                 self.game.world.party_state.names.dog = name.to_string();
             }

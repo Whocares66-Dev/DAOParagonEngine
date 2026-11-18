@@ -376,8 +376,8 @@ fn meta_of(world: &World, save: &Save) -> Meta {
     let character = w
         .get(h)
         .map(|o| {
-            o.strings.get("name").cloned().unwrap_or_else(|| {
-                let id = o.state.get("name_strref").copied().filter(|id| *id > 0);
+            o.name.text.clone().unwrap_or_else(|| {
+                let id = o.name.strref.filter(|id| *id > 0);
                 id.zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
                     .and_then(|(id, talks)| talks.string(id as u32))
                     .unwrap_or_default()

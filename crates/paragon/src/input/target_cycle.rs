@@ -89,7 +89,7 @@ fn pending_can_glow(
 /// The name `SelectTarget`'s console line gives an object (`GetName` of its +0xB8, 0x0070D0D6): what a script named it, else its tag
 /// (the template's name is the interface's to read).
 fn object_name(o: &paragon_core::world::state::object::Object) -> String {
-    o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone())
+    o.name.text.clone().unwrap_or_else(|| o.tag.clone())
 }
 
 /// The rule and the step a message text asks for.

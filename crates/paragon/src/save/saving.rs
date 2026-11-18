@@ -299,7 +299,7 @@ fn quicksave_file(world: &World) -> String {
     let w = &world.resource::<ScriptWorld>().0;
     let character = w
         .get(w.hero())
-        .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+        .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
         .unwrap_or_default();
     paragon_core::gui::panels::saves::quicksave_name(&character)
 }

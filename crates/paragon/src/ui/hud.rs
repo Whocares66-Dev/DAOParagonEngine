@@ -338,7 +338,7 @@ fn update(
     // The health and the mana or stamina properties (the bars of the party movie's `Attributes.<id>`, 0x0071E300).
     let (health, health_fill) = bar_value(w, hero_id, paragon_core::game::combat::HEALTH);
     let (mana, mana_fill) = bar_value(w, hero_id, paragon_core::game::combat::MANA_STAMINA);
-    let name = hero.strings.get("name").cloned().unwrap_or_else(|| "Hero".into());
+    let name = hero.name.text.clone().unwrap_or_else(|| "Hero".into());
     let target = selected.0.and_then(|t| w.get(t).map(|o| (t, o)));
     // The target's health, property 7 as above (0x0071E300).
     let target_fill = target.map(|(t, _)| bar_value(w, t, paragon_core::game::combat::HEALTH));

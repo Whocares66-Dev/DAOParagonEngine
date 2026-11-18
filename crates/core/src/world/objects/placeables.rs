@@ -666,20 +666,13 @@ pub fn set_is_body_bag(world: &mut World, o: u32, flag: i32) {
 }
 
 /// `CCPlaceable::ForScript_SetLocName` (0x0074CFC0, the placeable's vtable slot 0x130): the placeable's name takes the
-/// LocString given whole, its text (`strings["name"]`, the wstring at +8, `std::wstring::operator=` 0x004C2AB0) and its
-/// strref (`state["name_strref"]`, the dword at +4), each replaced or cleared as the given one has it or not. The exe writes
+/// LocString given whole, its text (the wstring at +8, `std::wstring::operator=` 0x004C2AB0) and its strref (the dword at
+/// +4), each replaced or cleared as the given one has it or not. The exe writes
 /// it twice, to the name attribute (+0xD4, its slot +0x54 at 0x0074CFD9) and to the placeable's own copy (+0x454's +0xC,
 /// 0x0074CFEA..0x0074D011), whose notify (slot +0x24, `Stub::ReturnThis` 0x0079AF30) does nothing: one name here.
 pub fn for_script_set_loc_name(world: &mut World, o: u32, text: Option<String>, strref: Option<i32>) {
     let Some(p) = world.get_mut(o) else { return };
-    match text {
-        Some(text) => p.strings.insert("name", text),
-        None => p.strings.remove("name"),
-    };
-    match strref {
-        Some(strref) => p.state.insert("name_strref", strref),
-        None => p.state.remove("name_strref"),
-    };
+    p.name = crate::world::state::object::TlkString { strref, text };
 }
 
 /// `CCPlaceable::GetModelTopHeight` (0x0074CC80, stored at +0x6C8 as the model loads): how far above its place a placeable's model

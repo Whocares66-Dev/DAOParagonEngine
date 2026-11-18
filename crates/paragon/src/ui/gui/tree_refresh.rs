@@ -21,8 +21,9 @@ fn creature_name(
     talks: &Talks,
     names: &mut std::collections::HashMap<String, Option<String>>,
 ) -> String {
-    o.strings
-        .get("name")
+    o.name
+        .text
+        .as_ref()
         .cloned()
         .or_else(|| {
             names
@@ -208,8 +209,8 @@ pub(super) fn refresh_tree(
             // LocName, as the game shows it).
             name: o
                 .and_then(|o| {
-                    let named = o.strings.get("name").cloned().or_else(|| {
-                        let strref = o.state.get("name_strref").copied().filter(|&id| id >= 0)?;
+                    let named = o.name.text.clone().or_else(|| {
+                        let strref = o.name.strref.filter(|&id| id >= 0)?;
                         talks.string(strref as u32)
                     });
                     named.or_else(|| {
@@ -296,7 +297,7 @@ pub(super) fn refresh_tree(
         let o = w.get(s);
         let name = o
             .and_then(|o| {
-                o.strings.get("name").cloned().or_else(|| {
+                o.name.text.clone().or_else(|| {
                     Some(item_names.placed_name(
                         &o.resref,
                         "utm",

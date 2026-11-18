@@ -478,7 +478,7 @@ fn add_to_pool(game: &mut Game<'_>, o: u32, state: FollowerState) {
         .world
         .get(o)
         .filter(|c| c.tag.eq_ignore_ascii_case("gen00fl_dog"))
-        .and_then(|c| c.strings.get("name").filter(|n| !n.is_empty()).cloned())
+        .and_then(|c| c.name.text.as_ref().filter(|n| !n.is_empty()).cloned())
     {
         game.world.party_state.names.dog = name; // 0x0063A172
     }

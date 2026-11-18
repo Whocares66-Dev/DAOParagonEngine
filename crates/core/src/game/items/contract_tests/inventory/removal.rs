@@ -186,7 +186,7 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
     let o = g.w.get_mut(source).unwrap();
     o.resref = "res".into();
     o.script = "itm_ev".into();
-    o.strings.insert("name", "Blade".into());
+    o.name.text = Some("Blade".into());
     let d = o.item.as_mut().unwrap();
     d.plot = true;
     d.droppable = true;

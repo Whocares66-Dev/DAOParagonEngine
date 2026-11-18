@@ -67,7 +67,7 @@ pub(super) fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         let character = {
             let w = &world.resource::<ScriptWorld>().0;
             w.get(w.hero())
-                .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+                .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
                 .unwrap_or_default()
         };
         // The manual save's message carries its slot; the autosave's is the proxy's (+0x7C), given here.

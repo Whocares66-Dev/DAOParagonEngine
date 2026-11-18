@@ -257,6 +257,38 @@ pub struct Object {
     pub ai_level: AiLevel,
     /// How it is set down.
     pub placement: Placement,
+    /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
+    pub name: TlkString,
+}
+
+/// A talk-table string as the exe's `LocString` holds it: the talk table's strref (the dword at +4, -1 none) and a text
+/// given in place of it (the wstring at +8), each set or cleared on its own (`ForScript_SetLocName` 0x00699F80 sets both,
+/// SetName 0x0066BA00 the text, SetLocName 0x00664440 the strref). A reader takes the text where there is one, else the
+/// strref's string. Made with neither.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TlkString {
+    /// The strref, none for -1 or never given.
+    pub strref: Option<i32>,
+    /// The text given in place of the strref's string.
+    pub text: Option<String>,
+}
+
+impl TlkString {
+    /// A part by its name (`strref`, `text`) stored, as [`record::set`] stores a field: a list's int for the strref.
+    /// False for another part or a value that does not fit it.
+    pub fn set(&mut self, part: &str, value: record::Value) -> bool {
+        match (part, value) {
+            ("strref", record::Value::Int(v) | record::Value::MaybeInt(Some(v))) => self.strref = Some(v),
+            ("strref", record::Value::MaybeInt(None)) => self.strref = None,
+            _ => return false,
+        }
+        true
+    }
+
+    /// A part by its name, as [`Self::set`] names it: the strref as an int that may be unset; the text has no int word.
+    pub fn get(&self, part: &str) -> Option<record::Value> {
+        (part == "strref").then_some(record::Value::MaybeInt(self.strref))
+    }
 }
 
 // `CCObject`'s records, each a concern of the fields `CCObject::CCObject` (0x00699670) makes: EBX is 0 from 0x006996B4 and
@@ -411,6 +443,7 @@ impl Object {
             ("ai_level", R(view(&self.ai_level))),
             ("placement", R(view(&self.placement))),
             ("scene", R(view(&self.scene))),
+            ("name", record::Value::Tlk(self.name.clone())),
         ]
     }
 
@@ -430,6 +463,7 @@ impl Object {
             "ai_level" => record::set(&mut self.ai_level, rest, value),
             "placement" => record::set(&mut self.placement, rest, value),
             "scene" => record::set(&mut self.scene, rest, value),
+            "name" => self.name.set(rest, value),
             _ => false,
         }
     }
@@ -447,6 +481,7 @@ impl Object {
             "ai_level" => record::get(&self.ai_level, rest),
             "placement" => record::get(&self.placement, rest),
             "scene" => record::get(&self.scene, rest),
+            "name" => self.name.get(rest),
             _ => None,
         }
     }

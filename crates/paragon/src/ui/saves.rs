@@ -384,7 +384,7 @@ fn party_hero(world: &ScriptWorld) -> paragon_core::gui::views::PartyHero {
 fn hero_raw_name(world: &ScriptWorld) -> String {
     let w = &world.0;
     w.get(w.hero())
-        .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+        .map(|h| h.name.text.clone().unwrap_or_else(|| h.tag.clone()))
         .unwrap_or_default()
 }
 

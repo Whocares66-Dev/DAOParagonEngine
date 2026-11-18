@@ -613,7 +613,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
         }
         {
             let h = w.get_mut(hero).unwrap();
-            h.strings.insert("name", "Aldric".to_string());
+            h.name.text = Some("Aldric".to_string());
             h.state.insert("race", race);
             for &(property, kind, value) in stored {
                 h.properties.store(property, kind, value);

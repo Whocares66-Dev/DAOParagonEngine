@@ -424,7 +424,7 @@ pub(crate) fn object_name(
     talks: &Talks,
     names: &mut HashMap<String, String>,
 ) -> String {
-    if let Some(n) = o.strings.get("name") {
+    if let Some(n) = o.name.text.as_ref() {
         return n.clone();
     }
     if let Some(n) = w.interface.names.get(&o.id).and_then(|s| talks.string(*s as u32)) {

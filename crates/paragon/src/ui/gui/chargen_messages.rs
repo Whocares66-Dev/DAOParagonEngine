@@ -237,7 +237,7 @@ fn import_hero_from_save(
                 || {
                     let name = world
                         .get(world.hero())
-                        .and_then(|h| h.strings.get("name").cloned())
+                        .and_then(|h| h.name.text.clone())
                         .unwrap_or_default();
                     // The save's folder name emptied (0x006D1A00), `CreateCharacterFolder` (0x00645FC0, the call at
                     // 0x006D1A11) names an unused one (`MakeNewHeroFolderName` 0x00645A60, 0x00645FFC): the one the save

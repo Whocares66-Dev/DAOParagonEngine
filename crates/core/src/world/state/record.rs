@@ -13,7 +13,8 @@
 //!
 //! The kinds are the fields' Rust types as the exe types them: [`Value::Flag`] a byte flag (`bool`), [`Value::Int`] an
 //! int (`i32`), [`Value::Object`] an object reference (`Option<u32>`, none for OBJECT_INVALID), [`Value::MaybeInt`] an int
-//! with the flag that says it is set (`Option<i32>`), [`Value::Record`] a record held inside this one.
+//! with the flag that says it is set (`Option<i32>`), [`Value::Tlk`] a talk-table string (the exe's `LocString`),
+//! [`Value::Record`] a record held inside this one.
 
 use crate::scripting::value::object_from_script;
 
@@ -24,6 +25,8 @@ pub enum Value {
     Int(i32),
     Object(Option<u32>),
     MaybeInt(Option<i32>),
+    /// A talk-table string: its strref and its text.
+    Tlk(crate::world::state::object::TlkString),
     /// A held record's fields, each by its name.
     Record(Vec<(&'static str, Value)>),
 }
@@ -38,7 +41,7 @@ impl Value {
             Value::Int(v) => Some(v),
             Value::Object(o) => o.map(|id| id as i32),
             Value::MaybeInt(v) => v,
-            Value::Record(_) => None,
+            Value::Tlk(_) | Value::Record(_) => None,
         }
     }
 }
@@ -49,6 +52,11 @@ pub enum Kind<R: 'static> {
     Int(fn(&R) -> i32, fn(&mut R, i32)),
     Object(fn(&R) -> Option<u32>, fn(&mut R, Option<u32>)),
     MaybeInt(fn(&R) -> Option<i32>, fn(&mut R, Option<i32>)),
+    /// A talk-table string: its value, and a store of one part by its name.
+    Tlk(
+        fn(&R) -> crate::world::state::object::TlkString,
+        fn(&mut R, &str, Value) -> bool,
+    ),
     /// A held record: its view, and a store by the path within it.
     Record(fn(&R) -> Vec<(&'static str, Value)>, fn(&mut R, &str, Value) -> bool),
 }
@@ -75,6 +83,7 @@ pub fn view<R: Record>(r: &R) -> Vec<(&'static str, Value)> {
                 Kind::Int(get, _) => Value::Int(get(r)),
                 Kind::Object(get, _) => Value::Object(get(r)),
                 Kind::MaybeInt(get, _) => Value::MaybeInt(get(r)),
+                Kind::Tlk(get, _) => Value::Tlk(get(r)),
                 Kind::Record(get, _) => Value::Record(get(r)),
             };
             (f.name, v)
@@ -95,8 +104,8 @@ pub fn set<R: Record>(r: &mut R, path: &str, value: Value) -> bool {
         return false;
     };
     match (&f.kind, rest, value) {
-        (Kind::Record(_, store), Some(rest), value) => store(r, rest, value),
-        (_, Some(_), _) | (Kind::Record(..), None, _) => false,
+        (Kind::Record(_, store), Some(rest), value) | (Kind::Tlk(_, store), Some(rest), value) => store(r, rest, value),
+        (_, Some(_), _) | (Kind::Record(..) | Kind::Tlk(..), None, _) => false,
         (Kind::Flag(_, store), None, Value::Flag(b)) => {
             store(r, b);
             true
@@ -139,6 +148,7 @@ pub fn get<R: Record>(r: &R, path: &str) -> Option<Value> {
     match (rest, value) {
         (None, value) => Some(value),
         (Some(rest), Value::Record(fields)) => get_in(&fields, rest),
+        (Some(part), Value::Tlk(t)) => t.get(part),
         (Some(_), _) => None,
     }
 }
@@ -153,12 +163,13 @@ fn get_in(fields: &[(&'static str, Value)], path: &str) -> Option<Value> {
     match (rest, value) {
         (None, value) => Some(value.clone()),
         (Some(rest), Value::Record(inner)) => get_in(inner, rest),
+        (Some(part), Value::Tlk(t)) => t.get(part),
         (Some(_), _) => None,
     }
 }
 
 /// A record's declaration: `record! { Name { field: Kind; ... } }`, a line a field, its kind one of `Flag`, `Int`,
-/// `Object`, `MaybeInt` or `Record` (a held record that has its own block). It makes the record's [`Record::FIELDS`].
+/// `Object`, `MaybeInt`, `Tlk` (a talk-table string) or `Record` (a held record that has its own block). It makes the record's [`Record::FIELDS`].
 #[macro_export]
 macro_rules! record {
     ($name:ident { $($field:ident : $kind:ident;)* }) => {
@@ -182,6 +193,12 @@ macro_rules! record {
     };
     (@kind $name:ident, $field:ident, MaybeInt) => {
         $crate::world::state::record::Kind::MaybeInt(|r: &$name| r.$field, |r: &mut $name, v| r.$field = v)
+    };
+    (@kind $name:ident, $field:ident, Tlk) => {
+        $crate::world::state::record::Kind::Tlk(
+            |r: &$name| r.$field.clone(),
+            |r: &mut $name, part, v| r.$field.set(part, v),
+        )
     };
     (@kind $name:ident, $field:ident, Record) => {
         $crate::world::state::record::Kind::Record(
@@ -213,6 +230,7 @@ mod tests {
         object: Option<u32>,
         maybe: Option<i32>,
         inner: Inner,
+        name: crate::world::state::object::TlkString,
     }
     crate::record! { Outer {
         flag: Flag;
@@ -220,6 +238,7 @@ mod tests {
         object: Object;
         maybe: MaybeInt;
         inner: Record;
+        name: Tlk;
     } }
 
     /// When a record is viewed, the walker shall give every declared field by its name with its value, in the
@@ -232,6 +251,7 @@ mod tests {
             object: Some(3),
             maybe: None,
             inner: Inner { name_set: true },
+            name: Default::default(),
         };
         assert_eq!(
             view(&r),
@@ -241,6 +261,7 @@ mod tests {
                 ("object", Value::Object(Some(3))),
                 ("maybe", Value::MaybeInt(None)),
                 ("inner", Value::Record(vec![("name_set", Value::Flag(true))])),
+                ("name", Value::Tlk(Default::default())),
             ]
         );
     }
@@ -365,6 +386,20 @@ mod tests {
         assert_eq!(get(&r, "inner.name_set"), Some(Value::Flag(true)));
         assert_eq!(get(&r, "inner.other"), None);
         assert_eq!(get(&r, "int.x"), None);
+    }
+
+    /// When a talk-table string's strref is set by its path, the walker shall store it as the string's strref, leaving its
+    /// text, and answer it by the same path; its text has no word a list holds.
+    #[test]
+    fn a_talk_table_strings_strref_is_set_and_got_by_its_part() {
+        let mut r = Outer::default();
+        r.name.text = Some("Given".into());
+        assert!(set(&mut r, "name.strref", Value::Int(1234)));
+        assert_eq!(r.name.strref, Some(1234));
+        assert_eq!(r.name.text.as_deref(), Some("Given"));
+        assert_eq!(get(&r, "name.strref"), Some(Value::MaybeInt(Some(1234))));
+        assert!(!set(&mut r, "name.text", Value::Int(1)));
+        assert_eq!(get(&r, "name.text"), None);
     }
 
     /// A value's word is what a list by name holds: a flag 1 or 0, an object's script id, an int not set none.

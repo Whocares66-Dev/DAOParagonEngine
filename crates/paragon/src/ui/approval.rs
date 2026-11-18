@@ -59,8 +59,9 @@ pub fn refresh(
     // reference), else its tag. Read once a notice comes.
     let name = |id: u32| {
         let Some(o) = w.get(id) else { return String::new() };
-        o.strings
-            .get("name")
+        o.name
+            .text
+            .as_ref()
             .cloned()
             .or_else(|| {
                 let g = install

@@ -3041,10 +3041,10 @@ mod tests {
         use crate::world::state::script_variables::Locals;
         let mut w = World::default();
         let a = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(42));
-        w.get_mut(a).unwrap().strings.insert("name", "Other".into());
+        w.get_mut(a).unwrap().name.text = Some("Other".into());
         assert_eq!(get_name(&mut w, a), [text("Ostagar")]);
         let b = area_rules::add_area_object(&mut w, None, "lot100ar", "", Locals::default(), None);
-        w.get_mut(b).unwrap().strings.insert("name", "Other".into());
+        w.get_mut(b).unwrap().name.text = Some("Other".into());
         assert_eq!(get_name(&mut w, b), [text("")]);
     }
 
@@ -3066,8 +3066,8 @@ mod tests {
     fn get_name_0x0066bba0_the_party_answers_empty() {
         let mut w = World::default();
         let party = w.party();
-        w.get_mut(party).unwrap().strings.insert("name", "Wardens".into());
-        w.get_mut(party).unwrap().state.insert("name_strref", 42);
+        w.get_mut(party).unwrap().name.text = Some("Wardens".into());
+        w.get_mut(party).unwrap().name.strref = Some(42);
         assert_eq!(get_name(&mut w, party), [text("")]);
     }
 
@@ -3086,11 +3086,11 @@ mod tests {
     fn get_name_0x0066bba0_pops_one_pushes_one_and_changes_nothing() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().strings.insert("name", "Rex".into());
+        w.get_mut(c).unwrap().name.text = Some("Rex".into());
         let stack = get_name(&mut w, c);
         assert_eq!(stack, [text("Rex")]);
         assert_eq!(get_name(&mut w, c), stack);
-        assert_eq!(w.get(c).unwrap().strings.get("name").map(String::as_str), Some("Rex"));
+        assert_eq!(w.get(c).unwrap().name.text.as_deref(), Some("Rex"));
     }
 
     fn to_string(w: &mut World, v: Value) -> Vec<Value> {
@@ -3122,7 +3122,7 @@ mod tests {
     fn to_string_0x00668f30_answers_an_objects_tag() {
         let (mut w, area) = world();
         let c = w.add(ObjectType::Creature, "guard_01", "guard", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().strings.insert("name", "Rex".into());
+        w.get_mut(c).unwrap().name.text = Some("Rex".into());
         let p = w.add(ObjectType::Placeable, "chest_02", "chest", area, Vec3::ZERO);
         assert_eq!(to_string(&mut w, Value::Object(c)), [text("guard_01")]);
         assert_eq!(to_string(&mut w, Value::Object(p)), [text("chest_02")]);
