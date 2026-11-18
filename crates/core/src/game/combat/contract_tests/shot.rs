@@ -144,7 +144,7 @@ fn a_shots_attack_impact_comes_from_its_arrow_when_it_arrives() {
         impact.locations[0]
     );
     let way = (aim - Vec3::Z * crate::game::swing::ARROW_LAUNCH_HEIGHT).normalized();
-    let heading = impact.locations[1].orientation.expect("its heading");
+    let heading = impact.locations[1].position;
     assert!(heading.distance(way) < 1e-4, "{heading:?}");
     assert!(matches!(level.ended[..], [Some(_)]));
 }

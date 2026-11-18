@@ -667,8 +667,9 @@ fn raise_impact(f: &mut Functions<'_>, id: u32, p: &mut Projectile, hits: Option
 /// `CProjectile::RaiseAttackImpact` (0x007E87C0): `EVENT_TYPE_ATTACK_IMPACT` (29) to `receiver`, creator the projectile;
 /// object 0 the event target, objects 1 and up the ids struck, or with no hit list (an arrival) the attack record's target
 /// (0x007E88AA); ints 0 and 1 the record's result and damage effect (born 0 and -1, 0x00697254) and int 2 the projectile's
-/// base item (+0x4B0, 0x007E8861); location 0 where it is (+0x120) and location 1 its model's Y axis, the flight's direction
-/// (`GetModelRotation` 0x007E6D80, `GetYAxis` 0x004CBD30). Then, for a result other than 0, 3 and 5, the ammunition's on-hit
+/// base item (+0x4B0, 0x007E8861); vector 0 where it is (+0x120) and vector 1 its model's Y axis, the flight's direction
+/// (`GetModelRotation` 0x007E6D80, `GetYAxis` 0x004CBD30, `SetVector(1, ..)`), each a location's position here, the one part
+/// of an event's location `GetEventLocation` (0x00658470) reads. Then, for a result other than 0, 3 and 5, the ammunition's on-hit
 /// events, which its load gathered from the owner's ranged slot (0x007E8942..0x007E895B,
 /// [`crate::game::items::item_props::landed_blow`]).
 fn raise_attack_impact(f: &mut Functions<'_>, id: u32, p: &Projectile, receiver: u32, hits: Option<&[u32]>) {
@@ -694,8 +695,9 @@ fn raise_attack_impact(f: &mut Functions<'_>, id: u32, p: &Projectile, receiver:
         },
         crate::game::commands::Location {
             area,
-            orientation: Some(p.flying.heading()),
-            ..Default::default()
+            position: p.flying.heading(),
+            facing: 0.0,
+            orientation: None,
         },
     ];
     queue_now(f.world, receiver, e);

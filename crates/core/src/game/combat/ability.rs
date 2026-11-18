@@ -907,8 +907,9 @@ pub fn cast_impact(f: &mut Functions<'_>, caster: u32) {
 ///   slot +0x10, 0x007E7253), the record's item (+0x3C) for an item ability and -1 for any other
 ///   (`Abilities::SetItemObjectForAbility` 0x006A0DA0: abi_base `AbilityType` 4);
 /// - int 0 the record's ability (+0), int 1 its result (+8), and no more (0x007E726A-0x007E727E);
-/// - location 0 the projectile's own position (+0x120, 0x007E7283), location 1 its model's Y axis, the flight's direction
-///   (`GetModelRotation` 0x007E6D80, `Quaternion::GetYAxis` 0x004CBD30);
+/// - vector 0 the projectile's own position (+0x120, 0x007E7283), vector 1 its model's Y axis, the flight's direction
+///   (`GetModelRotation` 0x007E6D80, `Quaternion::GetYAxis` 0x004CBD30, `SetVector(1, ..)`), each a
+///   location's position here, the one part of an event's location `GetEventLocation` (0x00658470) reads;
 /// - with no hit list (`hits` none, as `Arrive` 0x007E90B0 raises it) object 2 the record's target (+4, 0x007E72BC); with
 ///   one (a sweep's, 0x007E8C10) objects 2 and up its ids in order, and none at all for an empty list (0x007E72CB-0x007E7311).
 ///
@@ -952,8 +953,9 @@ pub fn queue_ability_cast_impact(
         },
         Location {
             area,
-            orientation: Some(flying.heading()),
-            ..Default::default()
+            position: flying.heading(),
+            facing: 0.0,
+            orientation: None,
         },
     ];
     queue_impact(world, receiver, e);

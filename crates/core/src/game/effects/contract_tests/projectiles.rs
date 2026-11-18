@@ -8,19 +8,22 @@ use super::*;
 use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
 use crate::game::combat::attack::ATTACK_IMPACT;
 use crate::game::combat::projectile::{ARROW_MASK, Flying, LONGEST_FLIGHT, Struck};
+use crate::game::commands::LOCATION;
 use crate::game::effects::projectiles::{
     Arrived, DYNAMIC_MASK, NoLevel, Phase, Projectile, ProjectileArrival, StickHooks, arrival_on, arrive,
     attach_to_hold_node, drawn_projectile, fly_projectiles, stick_in_target,
 };
 use crate::math::Quat;
 use crate::scripting::commands::names::{
-    EVENT as EVENT_COMMAND, FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE, GET_OBJECT_TYPE, SET_INDIVIDUAL_IMPACT_AOE_EVENT,
-    SET_PROJECTILE_IMPACT_EVENT,
+    EVENT as EVENT_COMMAND, FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE, GET_EVENT_LOCATION, GET_OBJECT_TYPE,
+    SET_INDIVIDUAL_IMPACT_AOE_EVENT, SET_PROJECTILE_IMPACT_EVENT,
 };
 use crate::scripting::events::EventData;
+use crate::scripting::value::Engine;
 use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::test_support::trace::Trace;
 use crate::world::state::ai_master::NAMED_SCRIPT_EVENT;
+use crate::world::state::engine_structures::EngineData;
 use std::f32::consts::FRAC_PI_2;
 
 /// GetObjectType's answer for a projectile (OBJECT_TYPE_PROJECTILE).
@@ -61,6 +64,22 @@ fn due(w: &mut World) -> Vec<(u32, f64, EventData)> {
         found.push((to, q.at, q.event));
     }
     found
+}
+
+/// The position of an event's location `index` as a script reads it: GetEventLocation (0x00658470) of the event, which
+/// answers the event's vector at the index.
+fn script_location(e: EventData, index: i32) -> Vec3 {
+    let mut w = World::default();
+    let caller = w.module();
+    let event = Functions::new(&mut w).event_value(e);
+    let (answer, _) = cmd(&mut w, None, caller, GET_EVENT_LOCATION, &[event, I(index)]);
+    match &answer[..] {
+        [Value::Engine(Engine { kind: LOCATION, id })] => match w.engine(*id) {
+            Some(EngineData::Location(l)) => l.position,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
 }
 
 /// The attack impacts due, by (receiver, objects), the queue emptied.
@@ -1036,18 +1055,19 @@ fn the_impacts_place_is_where_the_projectile_is() {
     );
 }
 
-/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its location 1 its model's Y
-/// axis, the heading its step began with. [RaiseAttackImpact 0x007E87C0: GetModelRotation 0x007E6D80, GetYAxis
-/// 0x004CBD30 at 0x007E889E; 0x007E95E0 after]
+/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately make its vector 1 its model's Y axis, the
+/// heading its step began with, which a script's GetEventLocation of location 1 answers. [RaiseAttackImpact 0x007E87C0:
+/// GetModelRotation 0x007E6D80, GetYAxis 0x004CBD30 at 0x007E889E, SetVector(1); 0x007E95E0 after; GetEventLocation
+/// 0x00658470: GetVector 0x00A59F10 at 0x00658503]
 #[test]
 fn the_impacts_direction_is_the_flights_heading() {
-    let along_x = swept(&[40]).3.remove(0).2.locations[1].orientation.unwrap();
-    let turning = turning_strike().2.locations[1].orientation.unwrap();
+    let along_x = script_location(swept(&[40]).3.remove(0).2, 1);
+    let turning = script_location(turning_strike().2, 1);
     let (mut w, _, _) = fired_by_placeable(|f, me| {
         f.fire_projectile(3, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID, 0, false, me)
     });
     frames_to(&mut w, 5.0);
-    let landing = due(&mut w).remove(0).2.locations[1].orientation.unwrap();
+    let landing = script_location(due(&mut w).remove(0).2, 1);
     struct Case {
         case: &'static str,
         heading: Vec3,

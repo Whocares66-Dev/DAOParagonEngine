@@ -601,7 +601,7 @@ fn an_ability_projectiles_arrival_queues_cast_impact_to_its_receiver() {
         assert_eq!(q.event.ints, [ARCANE_BOLT, 2], "{case}");
         assert_eq!(q.event.locations.len(), 2, "{case}");
         assert_eq!(q.event.locations[0].position, Vec3::new(4.0, 5.0, 6.0), "{case}");
-        assert_eq!(q.event.locations[1].orientation, Some(flying.heading()), "{case}");
+        assert_eq!(q.event.locations[1].position, flying.heading(), "{case}");
     }
 }
 
