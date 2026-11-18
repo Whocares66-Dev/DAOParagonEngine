@@ -47,56 +47,29 @@ enum Scene {
     NoSight,
 }
 
-/// If a swing's first run fails, then the attack shall immediately answer before the scripts, in this order: no living
-/// attacker -1, bit 4 -8, no living target -7, out of reach, over 60 degrees or unseen -1. [Swing 0x007A87C0:
+/// If a swing's first run fails, then the attack command shall immediately answer before the scripts, in this order: no
+/// living attacker -1, bit 4 -8, no living target -7, out of reach, over 60 degrees or unseen -1. [Swing 0x007A87C0:
 /// 0x007A880B, 0x007A8820, 0x007A8830, 0x007A888A, 0x007A8892, 0x007A88A9, 0x007A88FE, 0x007A8913]
 #[test]
 fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
     let height = |degrees: f32| TWO_AHEAD.x * degrees.to_radians().tan();
     // (case, the scene, the answer: Ok for a swing that goes on, the scripts asked)
+    #[rustfmt::skip]
     let cases = [
         ("it goes on", Scene::Plain, Ok(())),
         ("a dead attacker", Scene::AttackerDead, Err(FAILED)),
         ("an attacker that is a placeable", Scene::AttackerPlaceable, Err(FAILED)),
         ("an attacker that is no object", Scene::AttackerGone, Err(FAILED)),
         ("a disabled attacker", Scene::AttackerDisabled, Err(DISABLED)),
-        (
-            "disabled, the target gone: disabled first",
-            Scene::AttackerDisabledTargetGone,
-            Err(DISABLED),
-        ),
+        ("disabled, the target gone: disabled first", Scene::AttackerDisabledTargetGone, Err(DISABLED)),
         ("a target gone", Scene::TargetGone, Err(TARGET_DESTROYED)),
         ("a dead target", Scene::TargetDead, Err(TARGET_DESTROYED)),
-        (
-            "a placeable with no health",
-            Scene::TargetPlaceableNoHealth,
-            Err(TARGET_DESTROYED),
-        ),
-        (
-            "out of striking reach",
-            Scene::TargetAt(Vec3::new(30.0, 0.0, 0.0)),
-            Err(FAILED),
-        ),
-        (
-            "59 degrees up",
-            Scene::TargetAt(Vec3::new(2.0, 0.0, height(59.0))),
-            Ok(()),
-        ),
-        (
-            "61 degrees up",
-            Scene::TargetAt(Vec3::new(2.0, 0.0, height(61.0))),
-            Err(FAILED),
-        ),
-        (
-            "61 degrees down",
-            Scene::TargetAt(Vec3::new(2.0, 0.0, -height(61.0))),
-            Err(FAILED),
-        ),
-        (
-            "59 degrees down",
-            Scene::TargetAt(Vec3::new(2.0, 0.0, -height(59.0))),
-            Ok(()),
-        ),
+        ("a placeable with no health", Scene::TargetPlaceableNoHealth, Err(TARGET_DESTROYED)),
+        ("out of striking reach", Scene::TargetAt(Vec3::new(30.0, 0.0, 0.0)), Err(FAILED)),
+        ("59 degrees up", Scene::TargetAt(Vec3::new(2.0, 0.0, height(59.0))), Ok(())),
+        ("61 degrees up", Scene::TargetAt(Vec3::new(2.0, 0.0, height(61.0))), Err(FAILED)),
+        ("61 degrees down", Scene::TargetAt(Vec3::new(2.0, 0.0, -height(61.0))), Err(FAILED)),
+        ("59 degrees down", Scene::TargetAt(Vec3::new(2.0, 0.0, -height(59.0))), Ok(())),
         ("unseen", Scene::NoSight, Err(FAILED)),
     ];
     for (case, scene, expected) in cases {
@@ -162,8 +135,8 @@ fn swing(
     attack_pending(&mut f, attacker, target, false)
 }
 
-/// While a swing's clip plays, the attack shall at each run test only its attacker, no living creature -1 and its
-/// effects' bit 4 -8, a dying target leaving it to end with success. [Swing 0x007A87C0: 0x007A880B, 0x007A8820,
+/// While a swing's clip plays, the attack command shall at each run test only its attacker, no living creature -1 and
+/// its effects' bit 4 -8, a dying target leaving it to end with success. [Swing 0x007A87C0: 0x007A880B, 0x007A8820,
 /// 0x007A8830, 0x007A8867]
 #[test]
 fn a_swing_under_way_tests_only_its_attacker() {
@@ -212,38 +185,23 @@ fn a_swing_under_way_tests_only_its_attacker() {
     assert_eq!(s.completes(a), [(ATTACK, DISABLED)]);
 }
 
-/// If a shot's run fails, then the attack shall immediately answer, before COMMAND_PENDING, the first in this order: no
-/// living shooter -3, its effects' bit 4 -8, the target gone or dead -7. [ShotPending 0x007A6490: 0x007A64ED,
+/// If a shot's run fails, then the attack command shall immediately answer, before COMMAND_PENDING, the first in this
+/// order: no living shooter -3, its effects' bit 4 -8, the target gone or dead -7. [ShotPending 0x007A6490: 0x007A64ED,
 /// 0x007A6502, 0x007A6510, 0x007A6530, 0x007A6538]
 #[test]
 fn a_shots_run_fails_in_its_order_before_the_scripts() {
     // (case, the scene, the answer)
+    #[rustfmt::skip]
     let cases = [
         ("it goes on", Scene::Plain, Ok(())),
-        (
-            "a shooter that is a placeable",
-            Scene::AttackerPlaceable,
-            Err(NO_SHOOTER),
-        ),
+        ("a shooter that is a placeable", Scene::AttackerPlaceable, Err(NO_SHOOTER)),
         ("a shooter that is no object", Scene::AttackerGone, Err(NO_SHOOTER)),
-        (
-            "a dead shooter, disabled, the target gone",
-            Scene::AttackerDead,
-            Err(NO_SHOOTER),
-        ),
-        (
-            "disabled, the target gone: disabled first",
-            Scene::AttackerDisabledTargetGone,
-            Err(DISABLED),
-        ),
+        ("a dead shooter, disabled, the target gone", Scene::AttackerDead, Err(NO_SHOOTER)),
+        ("disabled, the target gone: disabled first", Scene::AttackerDisabledTargetGone, Err(DISABLED)),
         ("a disabled shooter", Scene::AttackerDisabled, Err(DISABLED)),
         ("a target that is no object", Scene::TargetGone, Err(TARGET_DESTROYED)),
         ("a dead target", Scene::TargetDead, Err(TARGET_DESTROYED)),
-        (
-            "a placeable with no health",
-            Scene::TargetPlaceableNoHealth,
-            Err(TARGET_DESTROYED),
-        ),
+        ("a placeable with no health", Scene::TargetPlaceableNoHealth, Err(TARGET_DESTROYED)),
     ];
     for (case, scene, expected) in cases {
         let (mut w, mut scripts, mut a, mut t) = turn_scene(TWO_AHEAD, result_is(1));
@@ -296,8 +254,8 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
     assert_eq!(shot(&mut w, &mut scripts, a, t).map(|_| ()), Err(FAILED));
 }
 
-/// If an attack's turn fails, then the attack shall immediately answer, before COMMAND_PENDING, the first in this
-/// order: the owner no creature -3, its effects' bit 4 or 2 -8, the target gone -7. [AttackPendingTurn 0x007A3460:
+/// If an attack's turn fails, then the attack command shall immediately answer, before COMMAND_PENDING, the first in
+/// this order: the owner no creature -3, its effects' bit 4 or 2 -8, the target gone -7. [AttackPendingTurn 0x007A3460:
 /// 0x007A347B, 0x007A34A1, 0x007A34C6, 0x007A34E9]
 #[test]
 fn an_attacks_turn_fails_in_its_order_before_the_scripts() {
@@ -311,21 +269,14 @@ fn an_attacks_turn_fails_in_its_order_before_the_scripts() {
         TargetGone,
     }
     // (case, the scene, the answer)
+    #[rustfmt::skip]
     let cases = [
         ("an owner that is a placeable", Case::OwnerPlaceable, -3),
         ("an owner that is no object", Case::OwnerGone, -3),
         ("may not swing", Case::Flags(FLAG_SWING_DISABLED), DISABLED),
         ("may not turn", Case::Flags(FLAG_TURN_DISABLED), DISABLED),
-        (
-            "may not swing, the target gone",
-            Case::FlagsTargetGone(FLAG_SWING_DISABLED),
-            DISABLED,
-        ),
-        (
-            "may not turn, the target gone",
-            Case::FlagsTargetGone(FLAG_TURN_DISABLED),
-            DISABLED,
-        ),
+        ("may not swing, the target gone", Case::FlagsTargetGone(FLAG_SWING_DISABLED), DISABLED),
+        ("may not turn, the target gone", Case::FlagsTargetGone(FLAG_TURN_DISABLED), DISABLED),
         ("a target gone", Case::TargetGone, TARGET_DESTROYED),
     ];
     for (case, scene, expected) in cases {

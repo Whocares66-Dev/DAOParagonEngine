@@ -106,9 +106,9 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
     }
 }
 
-/// When an attack's sight at a creature is asked, the attack shall immediately cast a ray under mask 0x24 from the
-/// attacker's head, shifted right by its offset, to the target's head. [LineOfSight 0x0067C750: 0x0067C77D, 0x0067C7B1,
-/// 0x0067C7D7..0x0067C827, 0x0067C88C, 0x0067C896, 0x0067C89A, 0x0067C8AC]
+/// When an attack's sight at a creature is asked, the attack command shall immediately cast a ray under mask 0x24 from
+/// the attacker's head, shifted right by its offset, to the target's head. [LineOfSight 0x0067C750: 0x0067C77D,
+/// 0x0067C7B1, 0x0067C7D7..0x0067C827, 0x0067C88C, 0x0067C896, 0x0067C89A, 0x0067C8AC]
 #[test]
 fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     let (mut w, area) = world();
@@ -133,25 +133,11 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     assert_eq!(head_height(w.get(ogre).unwrap()), 3.0);
     // The shift: along normalize(normalize(dir) x up), each Normalized giving +x for a way too short (0x00451A30).
     // (case, the target's place, the shift, the start)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "facing +y: the right is +x",
-            Vec3::new(0.0, 4.0, 0.0),
-            BOW_OFFSET,
-            Vec3::new(BOW_OFFSET, 0.0, DEFAULT_HEAD),
-        ),
-        (
-            "straight above: +x",
-            Vec3::new(0.0, 0.0, 5.0),
-            STAFF_OFFSET,
-            Vec3::new(STAFF_OFFSET, 0.0, DEFAULT_HEAD),
-        ),
-        (
-            "on the same place: -y",
-            Vec3::ZERO,
-            STAFF_OFFSET,
-            Vec3::new(0.0, -STAFF_OFFSET, DEFAULT_HEAD),
-        ),
+        ("facing +y: the right is +x", Vec3::new(0.0, 4.0, 0.0), BOW_OFFSET, Vec3::new(BOW_OFFSET, 0.0, DEFAULT_HEAD)),
+        ("straight above: +x", Vec3::new(0.0, 0.0, 5.0), STAFF_OFFSET, Vec3::new(STAFF_OFFSET, 0.0, DEFAULT_HEAD)),
+        ("on the same place: -y", Vec3::ZERO, STAFF_OFFSET, Vec3::new(0.0, -STAFF_OFFSET, DEFAULT_HEAD)),
     ];
     for (case, at, shift, start) in cases {
         let t = creature(&mut w, area, 1, at);
@@ -212,9 +198,9 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     assert!(attack_sight_ray(&Functions::new(&mut w), me, foe).is_none());
 }
 
-/// When an attack's sight at a placeable is asked, the attack shall immediately cast a ray from the attacker's head to
-/// its strike point unraised, under mask 4, 0x24 at a transition door. [LineOfSight 0x0067C8D0, 0x0067C8E1, 0x0067C8EC,
-/// 0x0067C90D, 0x0067C928; HasLosMask 0x0074D250]
+/// When an attack's sight at a placeable is asked, the attack command shall immediately cast a ray from the attacker's
+/// head to its strike point unraised, under mask 4, 0x24 at a transition door. [LineOfSight 0x0067C8D0, 0x0067C8E1,
+/// 0x0067C8EC, 0x0067C90D, 0x0067C928; HasLosMask 0x0074D250]
 #[test]
 fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     let (mut w, area) = world();
@@ -226,14 +212,10 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     assert!(close(ray.to, Vec3::new(3.0, 0.0, 0.0)) && ray.end == ray.to, "{ray:?}");
     assert_eq!(ray.mask, PLACEABLE_SIGHT_MASK);
     // The mask by the door's PLC_AT_DEST_AREA_TAG: (case, its base type, its tag, an area transition)
+    #[rustfmt::skip]
     let cases: [(&str, i32, Option<&str>, bool); 9] = [
         ("a door naming an area", SIGHT_BLOCKING_DOOR, Some("lak100ar"), true),
-        (
-            "a door naming one that starts with none",
-            SIGHT_BLOCKING_DOOR,
-            Some("nonesuch"),
-            true,
-        ),
+        ("a door naming one that starts with none", SIGHT_BLOCKING_DOOR, Some("nonesuch"), true),
         ("a door's tag none", SIGHT_BLOCKING_DOOR, Some("none"), false),
         ("a door's tag NONE", SIGHT_BLOCKING_DOOR, Some("NONE"), false),
         ("a door's tag NoNe", SIGHT_BLOCKING_DOOR, Some("NoNe"), false),
@@ -266,33 +248,15 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
 fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
     const AT: Vec3 = Vec3::new(3.0, -2.0, 0.5);
     // (case, the crust nodes, the strike point)
+    /// A node of hook 1's place.
+    const NODE: Vec3 = Vec3::new(4.0, 1.0, 2.0);
+    #[rustfmt::skip]
     let cases: [(&str, Vec<(i32, Vec3)>, Vec3); 5] = [
         ("no model's nodes", vec![], AT),
-        (
-            "no node of hook 1",
-            vec![(0, Vec3::new(9.0, 9.0, 9.0)), (2, Vec3::new(7.0, 7.0, 7.0))],
-            AT,
-        ),
-        (
-            "the hook 1 node, not added",
-            vec![(1, Vec3::new(4.0, 1.0, 2.0))],
-            Vec3::new(4.0, 1.0, 2.0),
-        ),
-        (
-            "the first of hook 1, others passed",
-            vec![
-                (4, Vec3::new(9.0, 9.0, 9.0)),
-                (1, Vec3::new(4.0, 1.0, 2.0)),
-                (1, Vec3::new(5.0, 5.0, 5.0)),
-                (0, Vec3::new(6.0, 6.0, 6.0)),
-            ],
-            Vec3::new(4.0, 1.0, 2.0),
-        ),
-        (
-            "two of hook 1: the first",
-            vec![(1, Vec3::new(1.0, 2.0, 3.0)), (1, Vec3::new(9.0, 9.0, 9.0))],
-            Vec3::new(1.0, 2.0, 3.0),
-        ),
+        ("no node of hook 1", vec![(0, Vec3::X * 9.0), (2, Vec3::X * 7.0)], AT),
+        ("the hook 1 node, not added", vec![(1, NODE)], NODE),
+        ("the first of hook 1", vec![(4, Vec3::Y), (1, NODE), (1, Vec3::X * 5.0), (0, Vec3::Y)], NODE),
+        ("two of hook 1: the first", vec![(1, NODE), (1, Vec3::X * 9.0)], NODE),
     ];
     for (case, nodes, point) in cases {
         let (mut w, area) = world();
@@ -317,8 +281,8 @@ fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
     }
 }
 
-/// When a point's sight is asked, the attack shall immediately cast a ray under mask 0x24 from the creature to the
-/// point, both raised 1.8 in z, the point its end; none from no area. [LineOfSightToPoint 0x0067C700: 0x0067C713,
+/// When a point's sight is asked, the attack command shall immediately cast a ray under mask 0x24 from the creature to
+/// the point, both raised 1.8 in z, the point its end; none from no area. [LineOfSightToPoint 0x0067C700: 0x0067C713,
 /// 0x0067C723, 0x0067C73A; LineOfSightRaised 0x0067C610: 0x0067C64E, 0x0067C67D]
 #[test]
 fn a_points_sight_runs_raised_1_8_at_both_ends() {
@@ -345,47 +309,18 @@ fn a_hit_blocks_the_sight_unless_a_see_through_or_ignored_placeable() {
     /// Fixture: the hit placeable's id.
     const HIT_ID: u32 = 7;
     // (case, a placeable's shape (group bit 4), its placeable (id, blocks sight), the id ignored, passes)
+    #[rustfmt::skip]
     const CASES: [(&str, bool, Option<(u32, bool)>, u32, bool); 11] = [
         ("the level's shape", false, None, OBJECT_INVALID, false),
-        (
-            "no bit 4, a see-through owner",
-            false,
-            Some((HIT_ID, false)),
-            OBJECT_INVALID,
-            false,
-        ),
-        (
-            "no bit 4, the owner ignored",
-            false,
-            Some((HIT_ID, false)),
-            HIT_ID,
-            false,
-        ),
+        ("no bit 4, a see-through owner", false, Some((HIT_ID, false)), OBJECT_INVALID, false),
+        ("no bit 4, the owner ignored", false, Some((HIT_ID, false)), HIT_ID, false),
         ("no bit 4, a door ignored", false, Some((HIT_ID, true)), HIT_ID, false),
         ("a placeable's shape, its owner gone", true, None, OBJECT_INVALID, false),
-        (
-            "a placeable's shape, its owner gone, another ignored",
-            true,
-            None,
-            HIT_ID,
-            false,
-        ),
-        (
-            "a see-through placeable",
-            true,
-            Some((HIT_ID, false)),
-            OBJECT_INVALID,
-            true,
-        ),
+        ("a placeable's shape, its owner gone, another ignored", true, None, HIT_ID, false),
+        ("a see-through placeable", true, Some((HIT_ID, false)), OBJECT_INVALID, true),
         ("a door", true, Some((HIT_ID, true)), OBJECT_INVALID, false),
         ("the door ignored", true, Some((HIT_ID, true)), HIT_ID, true),
-        (
-            "a see-through placeable ignored",
-            true,
-            Some((HIT_ID, false)),
-            HIT_ID,
-            true,
-        ),
+        ("a see-through placeable ignored", true, Some((HIT_ID, false)), HIT_ID, true),
         ("a door, another ignored", true, Some((HIT_ID, true)), HIT_ID + 1, false),
     ];
     for (case, shape, owner, ignore, passes) in CASES {
@@ -424,63 +359,22 @@ fn a_block_just_short_of_the_end_lets_the_sight_through() {
     let short = f32::from_bits(reach.to_bits() - 1);
     let end = Vec3::new(1.0, 2.0, 3.0);
     // (case, the line of sight passes, the hit, the end, seen)
+    #[rustfmt::skip]
     let cases = [
         ("a pass, the hit at the end", true, end, end, true),
         ("a pass, the hit far", true, Vec3::new(50.0, -20.0, 7.0), end, true),
-        (
-            "a pass, a NaN hit",
-            true,
-            Vec3::new(f32::NAN, 0.0, 0.0),
-            Vec3::ZERO,
-            true,
-        ),
+        ("a pass, a NaN hit", true, Vec3::new(f32::NAN, 0.0, 0.0), Vec3::ZERO, true),
         ("a block at the end", false, end, end, true),
         ("a block 0.05 off in x", false, Vec3::new(1.05, 2.0, 3.0), end, true),
         ("a block 0.09 below", false, Vec3::new(1.0, 2.0, 2.91), end, true),
-        (
-            "a block 0.087 off on the diagonal",
-            false,
-            Vec3::new(1.05, 2.05, 3.05),
-            end,
-            true,
-        ),
-        (
-            "a block the float below the reach",
-            false,
-            Vec3::new(short, 0.0, 0.0),
-            Vec3::ZERO,
-            true,
-        ),
-        (
-            "a block at the reach",
-            false,
-            Vec3::new(reach, 0.0, 0.0),
-            Vec3::ZERO,
-            false,
-        ),
+        ("a block 0.087 off on the diagonal", false, Vec3::new(1.05, 2.05, 3.05), end, true),
+        ("a block the float below the reach", false, Vec3::new(short, 0.0, 0.0), Vec3::ZERO, true),
+        ("a block at the reach", false, Vec3::new(reach, 0.0, 0.0), Vec3::ZERO, false),
         ("a block 0.2 off", false, Vec3::new(0.0, 0.2, 0.0), Vec3::ZERO, false),
-        (
-            "a block 0.104 off on the diagonal",
-            false,
-            Vec3::new(0.06, 0.06, 0.06),
-            Vec3::ZERO,
-            false,
-        ),
-        (
-            "a block 0.15 off in z",
-            false,
-            end + Vec3::new(0.0, 0.0, 0.15),
-            end,
-            false,
-        ),
+        ("a block 0.104 off on the diagonal", false, Vec3::new(0.06, 0.06, 0.06), Vec3::ZERO, false),
+        ("a block 0.15 off in z", false, end + Vec3::new(0.0, 0.0, 0.15), end, false),
         ("a block 10 m off", false, Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, false),
-        (
-            "a block at a NaN distance",
-            false,
-            Vec3::new(f32::NAN, 0.0, 0.0),
-            Vec3::ZERO,
-            false,
-        ),
+        ("a block at a NaN distance", false, Vec3::new(f32::NAN, 0.0, 0.0), Vec3::ZERO, false),
     ];
     for (case, passes, hit, end, seen) in cases {
         assert_eq!(line_of_sight_raised(passes, hit, end), seen, "{case}");
@@ -506,7 +400,7 @@ fn a_block_just_short_of_the_end_lets_the_sight_through() {
     ));
 }
 
-/// When an attack's line of sight is asked, the attack shall immediately cast the ray with its target ignored.
+/// When an attack's line of sight is asked, the attack command shall immediately cast the ray with its target ignored.
 /// [LineOfSight 0x0067C750; QueueAimFireIfSeen 0x007A4DD0, 0x007A4DF3]
 #[test]
 fn an_attacks_sight_ignores_its_target() {
@@ -546,8 +440,8 @@ fn an_attacks_sight_ignores_its_target() {
     ));
 }
 
-/// If an aim with no object finds its point unseen, then the attack shall immediately fail the aim with -1, the point
-/// the origin when none is kept and a shooter in no area unseeing. [AimWait 0x007A2410: 0x007A252D, 0x007A2537;
+/// If an aim with no object finds its point unseen, then the attack command shall immediately fail the aim with -1, the
+/// point the origin when none is kept and a shooter in no area unseeing. [AimWait 0x007A2410: 0x007A252D, 0x007A2537;
 /// LineOfSightToPoint 0x0067C700, 0x0067C713]
 #[test]
 fn an_aim_at_an_unseen_point_fails_with_minus_one() {

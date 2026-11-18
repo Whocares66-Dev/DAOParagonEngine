@@ -154,15 +154,12 @@ fn a_shots_attack_impact_comes_from_its_arrow_when_it_arrives() {
 #[test]
 fn an_arrow_flown_past_1000_m_ends_with_no_impact() {
     // (case, the distance flown before the frame, ended at that frame)
+    #[rustfmt::skip]
     let cases = [
         ("over 1000 m: ended", LONGEST_FLIGHT + 1.0, true),
         ("exactly 1000 m: flown on", LONGEST_FLIGHT, false),
         ("a distance not a number: flown on", f32::NAN, false),
-        (
-            "the step that takes it past 1000 m is flown",
-            LONGEST_FLIGHT - 1.0,
-            false,
-        ),
+        ("the step that takes it past 1000 m is flown", LONGEST_FLIGHT - 1.0, false),
     ];
     for (case, flown, ended) in cases {
         let (mut w, shooter, target) = stage(5.0, 1);
@@ -185,25 +182,11 @@ fn an_arrow_flown_past_1000_m_ends_with_no_impact() {
 #[test]
 fn a_stopped_arrow_is_blocked_unless_it_missed() {
     // (case, the result, what stops it, the result in the impact)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a hit stopped by a wall",
-            1,
-            Struck::Wall { surface: None },
-            RESULT_BLOCKED,
-        ),
-        (
-            "a hit stopped by an object in the way",
-            1,
-            Struck::Object(0),
-            RESULT_BLOCKED,
-        ),
-        (
-            "a miss stopped by a wall",
-            RESULT_MISS,
-            Struck::Wall { surface: None },
-            RESULT_MISS,
-        ),
+        ("a hit stopped by a wall", 1, Struck::Wall { surface: None }, RESULT_BLOCKED),
+        ("a hit stopped by an object in the way", 1, Struck::Object(0), RESULT_BLOCKED),
+        ("a miss stopped by a wall", RESULT_MISS, Struck::Wall { surface: None }, RESULT_MISS),
     ];
     for (case, result, struck, wanted) in cases {
         let (mut w, shooter, target) = stage(30.0, result);

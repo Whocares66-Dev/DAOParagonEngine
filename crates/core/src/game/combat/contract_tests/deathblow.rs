@@ -1,21 +1,29 @@
 //! The combat page's requirements: a deathblow (`Commands::DeathblowStart` 0x00745E10, `DeathblowEnd` 0x00747360): the
 //! row and the victim it chooses, the death it gives, the pair it binds, and what the attacker holds until the command
-//! ends and gives back at its end.
+//! ends and gives back at its end; and the row's own rules: table 102 filed and its key matched
+//! (`CombatAnimTable::Load` 0x00A3B240, `PickRandomAnimation` 0x00A3A510, `PickRandomRow` 0x00A3A4A0), a large
+//! creature's sync place (`FindDeathblowSyncPlacement` 0x006A3780) and IsHumanoid (`ForScript_IsHumanoid` 0x006A25A0).
+//! The rule is the commands' (`Commands::DeathblowStart`); it is lodged here, the page's property 12, until the
+//! commands' rollout.
 
 use super::*;
+use crate::TABLE_APPEARANCE;
 use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+use crate::game::combat::attack::combat_anim_table::{SyncDeathKey, pick_random_animation};
 use crate::game::combat::attack::deathblow_start::{
-    DEATHBLOW_REFUSED, DeathblowChoice, TABLE_SYNC_DEATH, deathblow_choice, script_placement,
+    DEATHBLOW_REFUSED, DeathblowChoice, TABLE_SYNC_DEATH, combat_humanoid, deathblow_choice, script_placement,
 };
+use crate::game::combat::attack::deathblow_sync_position::{SyncRow, deathblow_position};
 use crate::game::combat::deathblow::{
     COLUMN_DWARF_OFFSET, DWARF_APPEARANCE, DeathblowHost, DeathblowStarted, END_SAFE_REACH, FLAG_FOLLOWED,
     deathblow_bind, deathblow_start,
 };
 use crate::game::commands::{ATTACK, CLEARED, CommandData, DEATHBLOW, EXECUTE_EFFECT, SUCCESSFUL};
-use crate::math::Vec2;
+use crate::math::{Quat, Vec2};
 use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::test_support::Tables;
+use crate::test_support::{Tables, creature, world};
+use crate::world::game::Data;
 use crate::world::properties::TreeOrder;
 
 /// A creature under a deathblow command, in no area.
@@ -34,9 +42,9 @@ fn end(w: &mut World, a: u32, status: i32) {
     w.command_ended(a, &done, status, false);
 }
 
-/// After a deathblow's cast is added, the attacker shall hold the game's time scale until its command ends, however it
-/// ends, a game speed event of its cast slowing the world while it holds. [DeathblowStart 0x0074641C, AcquireTimeScale
-/// 0x00745DF0; DeathblowEnd 0x007473DE, ReleaseTimeScale 0x005D8240]
+/// After a deathblow's cast is added, the deathblow command shall hold the game's time scale until its command ends,
+/// however it ends, a game speed event of its cast slowing the world while it holds. [DeathblowStart 0x0074641C,
+/// AcquireTimeScale 0x00745DF0; DeathblowEnd 0x007473DE, ReleaseTimeScale 0x005D8240]
 #[test]
 fn a_deathblow_holds_the_time_scale_until_its_command_ends() {
     for (case, status) in [("a success", SUCCESSFUL), ("a clear", CLEARED)] {
@@ -57,9 +65,9 @@ fn a_deathblow_holds_the_time_scale_until_its_command_ends() {
     }
 }
 
-/// When a deathblow at a large creature's spot begins, the attacker shall immediately be on the camera's follow list,
-/// its command's flag 1 set; one with no spot shall never be. [DeathblowStart 0x00746421..0x0074644D:
-/// SetObjectFollowed 0x00746440, SetFlag 0x0074644D]
+/// When a deathblow at a large creature's spot begins, the deathblow command shall immediately put the attacker on the
+/// camera's follow list, its command's flag 1 set; one with no spot shall never be. [DeathblowStart
+/// 0x00746421..0x0074644D: SetObjectFollowed 0x00746440, SetFlag 0x0074644D]
 #[test]
 fn a_placed_deathblow_has_the_camera_follow_its_attacker() {
     let mut w = World::default();
@@ -76,9 +84,9 @@ fn a_placed_deathblow_has_the_camera_follow_its_attacker() {
     assert!(flag(&w, placed) && !flag(&w, plain));
 }
 
-/// When a creature's deathblow command ends with its flag 1, the camera follow list shall immediately lose every entry
-/// of the attacker, another's kept; without the flag it shall be left. [DeathblowEnd 0x007473A8, JZ 0x007473CF,
-/// SetObjectFollowed(id, 0) 0x007473CA]
+/// When a creature's deathblow command ends with its flag 1, the deathblow command shall immediately take every entry
+/// of the attacker off the camera follow list, another's kept; without the flag it shall be left. [DeathblowEnd
+/// 0x007473A8, JZ 0x007473CF, SetObjectFollowed(id, 0) 0x007473CA]
 #[test]
 fn a_deathblows_end_takes_its_attacker_off_the_follow_list_by_its_flag() {
     // (case, the blow's placement, the list after)
@@ -123,9 +131,9 @@ impl crate::world::game::Data for Unsafe {
     }
 }
 
-/// When a deathblow ends, however it ends, the attacker shall be put at the nearest safe place within 5 m, and one
-/// standing safely shall not be moved. [DeathblowEnd 0x00747403..0x00747459: GetSafeLocation 0x0073E370, SetPosition
-/// 0x00695540, 0x0069555E]
+/// When a deathblow ends, however it ends, the deathblow command shall immediately put the attacker at the nearest safe
+/// place within 5 m, and one standing safely shall not be moved. [DeathblowEnd 0x00747403..0x00747459: GetSafeLocation
+/// 0x0073E370, SetPosition 0x00695540, 0x0069555E]
 #[test]
 fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
     let mut w = World::default();
@@ -182,8 +190,9 @@ fn a_deathblows_end_gives_the_manual_placement_back() {
     }
 }
 
-/// When a creature's deathblow ends, its sync-align rate shall immediately be reversed if it is still running and kept
-/// if it already reverses. [DeathblowEnd: SyncAlign::ReverseIfPositive 0x007C1A30 at 0x007473FE]
+/// When a creature's deathblow ends, the deathblow command shall immediately reverse the creature's sync-align rate if
+/// it is still running and kept if it already reverses. [DeathblowEnd: SyncAlign::ReverseIfPositive 0x007C1A30 at
+/// 0x007473FE]
 #[test]
 fn a_deathblows_end_reverses_a_running_sync_rate() {
     use crate::animation::sync_align::REVERSE_RATE;
@@ -201,8 +210,9 @@ fn a_deathblows_end_reverses_a_running_sync_rate() {
     }
 }
 
-/// When a deathblow command ends, the shared end shall follow, the command kept as the previous one; for an object that
-/// is no creature it shall be all that runs. [DeathblowEnd 0x00747360: JZ 0x0074739E; Commands::EndShared 0x00746900]
+/// When a deathblow command ends, the deathblow command shall immediately run the shared end after it, the command kept
+/// as the previous one; for an object that is no creature it shall be all that runs. [DeathblowEnd 0x00747360: JZ
+/// 0x0074739E; Commands::EndShared 0x00746900]
 #[test]
 fn a_deathblows_end_chains_to_the_shared_end() {
     let mut w = World::default();
@@ -324,62 +334,27 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
     deathblow_choice(&f, a, target, kind, true, Some((1, 1)), None, playing, &mut || 0)
 }
 
-/// When an automatic deathblow chooses its row, the attacker shall immediately take row 0 for a target busy with a
-/// static command but ExecuteEffect or playing a state-1 animation, else the looked-up row. [DeathblowStart 0x00745F00,
-/// 0x00745F54..0x00745F92; GetCurrentCommand 0x0073C5F0]
+/// When an automatic deathblow chooses its row, the deathblow command shall immediately take row 0 for a target busy
+/// with a static command but ExecuteEffect or playing a state-1 animation, else the looked-up row. [DeathblowStart
+/// 0x00745F00, 0x00745F54..0x00745F92; GetCurrentCommand 0x0073C5F0]
 #[test]
 fn an_automatic_blow_gives_a_busy_or_fallen_target_the_plain_death() {
     /// Fixture: a script's deathblow type.
     const SCRIPT_ROW: i32 = 5;
     // (case, the target's command, the script's type, the animation playing, the row)
+    #[rustfmt::skip]
     let cases = [
         ("idle: the looked-up row", Busy::Idle, 0, None, 1),
-        (
-            "a static attack under way: the plain death",
-            Busy::Begun(ATTACK, true),
-            0,
-            None,
-            0,
-        ),
-        (
-            "a static attack begun, its sub-actions done: still the plain death",
-            Busy::Finished(ATTACK, true),
-            0,
-            None,
-            0,
-        ),
-        (
-            "a static attack only queued is not under way",
-            Busy::Queued(ATTACK, true),
-            0,
-            None,
-            1,
-        ),
-        (
-            "ExecuteEffect, static, under way",
-            Busy::Begun(EXECUTE_EFFECT, true),
-            0,
-            None,
-            1,
-        ),
+        ("a static attack under way: the plain death", Busy::Begun(ATTACK, true), 0, None, 0),
+        ("a static attack begun, its sub-actions done: plain", Busy::Finished(ATTACK, true), 0, None, 0),
+        ("a static attack only queued is not under way", Busy::Queued(ATTACK, true), 0, None, 1),
+        ("ExecuteEffect, static, under way", Busy::Begun(EXECUTE_EFFECT, true), 0, None, 1),
         ("a command that is not static", Busy::Begun(ATTACK, false), 0, None, 1),
         ("an animation of state 1 playing", Busy::Idle, 0, Some(99), 0),
         ("an animation of state 2", Busy::Idle, 0, Some(98), 1),
         ("an animation with no state", Busy::Idle, 0, Some(97), 1),
-        (
-            "a script's row skips the busy test",
-            Busy::Begun(ATTACK, true),
-            SCRIPT_ROW,
-            None,
-            SCRIPT_ROW,
-        ),
-        (
-            "a script's row skips the animation test",
-            Busy::Idle,
-            SCRIPT_ROW,
-            Some(99),
-            SCRIPT_ROW,
-        ),
+        ("a script's row skips the busy test", Busy::Begun(ATTACK, true), SCRIPT_ROW, None, SCRIPT_ROW),
+        ("a script's row skips the animation test", Busy::Idle, SCRIPT_ROW, Some(99), SCRIPT_ROW),
     ];
     for (case, busy, kind, playing, row) in cases {
         let choice = choose(busy, kind, playing, false, false);
@@ -387,9 +362,9 @@ fn an_automatic_blow_gives_a_busy_or_fallen_target_the_plain_death() {
     }
 }
 
-/// If an automatic deathblow's attacker holds a main-hand item of PiercingType 0, then the attacker shall have the blow
-/// refused, whatever weapon the host reports for an empty hand. [DeathblowStart 0x00745F11..0x00745F3D, 0x00746456;
-/// GetPiercingType 0x007532A0]
+/// If an automatic deathblow's attacker holds a main-hand item of PiercingType 0, then the deathblow command shall
+/// immediately refuse the blow, whatever weapon the host reports for an empty hand. [DeathblowStart
+/// 0x00745F11..0x00745F3D, 0x00746456; GetPiercingType 0x007532A0]
 #[test]
 fn a_main_hand_of_piercing_type_zero_refuses_the_blow() {
     let refused = choose(Busy::Idle, 0, None, false, true);
@@ -401,8 +376,8 @@ fn a_main_hand_of_piercing_type_zero_refuses_the_blow() {
     );
 }
 
-/// When a deathblow has no target creature, the attacker shall have its row looked up with the target's columns 0 and
-/// played, killing nobody. [DeathblowStart 0x00745EDB, 0x00745F4E]
+/// When a deathblow has no target creature, the deathblow command shall immediately look its row up with the target's
+/// columns 0 and played, killing nobody. [DeathblowStart 0x00745EDB, 0x00745F4E]
 #[test]
 fn a_blow_with_no_target_still_has_its_row_and_kills_nobody() {
     let c = choose(Busy::Idle, 0, None, true, false);
@@ -509,9 +484,9 @@ fn bound(w: &World, a: u32) -> bool {
     w.sync_align(a).is_some_and(|s| s.bound.is_some())
 }
 
-/// If a deathblow's attacker is no creature or no combat humanoid, then the start shall begin nothing: its temporary
-/// trees stay, no tree is asked, nobody dies or is bound. [DeathblowStart: JZ 0x00745EA7, ForScript_IsHumanoid
-/// 0x006A25A0 at 0x00745EB6]
+/// If a deathblow's attacker is no creature or no combat humanoid, then the deathblow command shall immediately begin
+/// nothing: its temporary trees stay, no tree is asked, nobody dies or is bound. [DeathblowStart: JZ 0x00745EA7,
+/// ForScript_IsHumanoid 0x006A25A0 at 0x00745EB6]
 #[test]
 fn a_deathblow_of_an_attacker_that_is_no_humanoid_begins_nothing() {
     for (case, kind) in [
@@ -535,9 +510,9 @@ fn a_deathblow_of_an_attacker_that_is_no_humanoid_begins_nothing() {
     }
 }
 
-/// When a humanoid's deathblow starts, the attacker shall immediately have its temporary trees removed in their order,
-/// before the weapon's test, a refused blow's too. [DeathblowStart: RemoveTemporaryAnimationTrees 0x006B5D00 at
-/// 0x00745EF9]
+/// When a humanoid's deathblow starts, the deathblow command shall immediately remove the attacker's temporary trees in
+/// their order, before the weapon's test, a refused blow's too. [DeathblowStart: RemoveTemporaryAnimationTrees
+/// 0x006B5D00 at 0x00745EF9]
 #[test]
 fn a_deathblows_start_takes_off_the_temporary_trees_first() {
     let mut w = World::default();
@@ -574,8 +549,9 @@ fn only_a_flagged_add_is_kept_as_a_temporary_tree() {
     assert_eq!(o.creature.tree_orders.len(), 4, "an empty name asks nothing");
 }
 
-/// When a script's deathblow starts, the attacker shall take its type as the row with no weapon test, types 19 to 23
-/// giving the placement type - 18 and any other 0. [DeathblowStart: JNZ 0x00745F00, 0x00746180..0x0074618B]
+/// When a script's deathblow starts, the deathblow command shall immediately take its type as the row with no weapon
+/// test, types 19 to 23 giving the placement type - 18 and any other 0. [DeathblowStart: JNZ 0x00745F00,
+/// 0x00746180..0x0074618B]
 #[test]
 fn a_scripts_type_is_the_row_and_19_to_23_its_placement() {
     for (kind, placement) in [(SCRIPT_ROW, 0), (18, 0), (19, 1), (23, 5), (24, 0)] {
@@ -591,8 +567,8 @@ fn a_scripts_type_is_the_row_and_19_to_23_its_placement() {
     }
 }
 
-/// If a deathblow's target is the attacker itself, or already under a death effect, then the start shall kill, lend and
-/// bind nothing and still play the cast. [DeathblowStart: CMP ESI, EAX at 0x00745EDB]
+/// If a deathblow's target is the attacker itself, or already under a death effect, then the deathblow command shall
+/// immediately kill, lend and bind nothing and still play the cast. [DeathblowStart: CMP ESI, EAX at 0x00745EDB]
 #[test]
 fn a_deathblow_with_no_victim_kills_lends_and_binds_nothing() {
     let mut w = World::default();
@@ -612,8 +588,8 @@ fn a_deathblow_with_no_victim_kills_lends_and_binds_nothing() {
     assert!(w.get(a).unwrap().creature.tree_orders.is_empty());
 }
 
-/// If an automatic deathblow's main hand is of a PiercingType neither 1 nor 2, then the start shall refuse it, with no
-/// death, no tree lent and no binding. [DeathblowStart 0x00745F3D, 0x00746456]
+/// If an automatic deathblow's main hand is of a PiercingType neither 1 nor 2, then the deathblow command shall
+/// immediately refuse it, with no death, no tree lent and no binding. [DeathblowStart 0x00745F3D, 0x00746456]
 #[test]
 fn a_deathblow_of_a_main_hand_of_no_class_is_refused() {
     let mut w = World::default();
@@ -624,7 +600,7 @@ fn a_deathblow_of_a_main_hand_of_no_class_is_refused() {
     assert!(w.get(a).unwrap().creature.tree_orders.is_empty());
 }
 
-/// When a deathblow's target is a victim, the command's start shall immediately give it one death effect of duration
+/// When a deathblow's target is a victim, the deathblow command shall immediately give it one death effect of duration
 /// type 6, the attacker its creator, its ints the row and 1, or 1 and 0 with no row. [DeathblowStart 0x00745E10:
 /// 0x007461A6..0x00746234]
 #[test]
@@ -693,8 +669,9 @@ fn a_deathblow_kills_its_victim_with_the_row_or_the_plain_death() {
     );
 }
 
-/// When a deathblow at a large creature's spot kills, the death effect shall carry engine int 3 = 1 and its death show
-/// no sync; a blow with no spot leaves it unset. [DeathblowStart 0x0074621D, 0x0074622B]
+/// When a deathblow at a large creature's spot kills, the deathblow command shall immediately give the death effect
+/// engine int 3 = 1 and its death show no sync; a blow with no spot leaves it unset. [DeathblowStart 0x0074621D,
+/// 0x0074622B]
 #[test]
 fn a_placed_kill_is_marked_unsync() {
     for (case, kind, placed) in [("at a spot", SPOT_ROW, true), ("with no spot", SCRIPT_ROW, false)] {
@@ -711,9 +688,9 @@ fn a_placed_kill_is_marked_unsync() {
     }
 }
 
-/// When a deathblow's victim's apr_base row names a sync tree, the attacker shall immediately be lent it, applied first
-/// and temporary, its name the command's string 0, until the next blow's start. [DeathblowStart: GetSyncTreeName
-/// 0x006A51C0 at 0x0074625D, sub-action 5 at 0x007462C7, 0x007462DA]
+/// When a deathblow's victim's apr_base row names a sync tree, the deathblow command shall immediately lend it to the
+/// attacker, applied first and temporary, its name the command's string 0, until the next blow's start.
+/// [DeathblowStart: GetSyncTreeName 0x006A51C0 at 0x0074625D, sub-action 5 at 0x007462C7, 0x007462DA]
 #[test]
 fn a_deathblow_lends_the_victims_sync_tree_until_the_next_blow() {
     let tree = |kind, name: &str| TreeOrder::Apply {
@@ -743,8 +720,8 @@ fn a_deathblow_lends_the_victims_sync_tree_until_the_next_blow() {
     assert!(o.creature.temporary_trees.is_empty());
 }
 
-/// When a deathblow starts, the cast shall be animation 107 for row 0 and the row's CastAnim otherwise.
-/// [DeathblowStart 0x00746300, GetDeathAnimation 0x005CA740 at 0x0074630F]
+/// When a deathblow starts, the deathblow command shall immediately play as its cast animation 107 for row 0 and the
+/// row's CastAnim otherwise. [DeathblowStart 0x00746300, GetDeathAnimation 0x005CA740 at 0x0074630F]
 #[test]
 fn a_deathblows_cast_is_107_or_its_rows_cast_anim() {
     for (case, kind, want) in [
@@ -758,8 +735,8 @@ fn a_deathblows_cast_is_107_or_its_rows_cast_anim() {
     }
 }
 
-/// When a deathblow has a victim, the attacker shall immediately be bound to it with its manual placement set.
-/// [DeathblowStart 0x0074635F, 0x007463D9]
+/// When a deathblow has a victim, the deathblow command shall immediately bind the attacker to it with its manual
+/// placement set. [DeathblowStart 0x0074635F, 0x007463D9]
 #[test]
 fn a_deathblow_binds_its_attacker_to_its_victim() {
     let mut w = World::default();
@@ -769,47 +746,20 @@ fn a_deathblow_binds_its_attacker_to_its_victim() {
     assert_eq!(w.get(a).unwrap().state[MANUAL_PLACEMENT], 1);
 }
 
-/// When a deathblow is not refused, the attacker's dwarf offset shall be 1.0, then, with a victim and a dwarf attacker
-/// (row 3), the victim's row's `DwarfOffset` of the spot's table or of table 0x76. [DeathblowStart 0x0074618F,
-/// 0x007463AB; SetDwarfOffsetFromTable 0x007C1600 at 0x007463D4]
+/// When a deathblow is not refused, the deathblow command shall immediately set the attacker's dwarf offset to 1.0,
+/// then for a dwarf with a victim to the victim's row's DwarfOffset (rows: the tables).
+/// [DeathblowStart 0x0074618F, 0x007463AB; SetDwarfOffsetFromTable 0x007C1600 at 0x007463D4]
 #[test]
 fn a_dwarfs_offset_is_the_victims_rows() {
     // (case, the attacker's row, the target's row or none for no target, the type, the main hand, the offset after)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a dwarf at a row of the default table",
-            DWARF_APPEARANCE,
-            Some(OGRE),
-            SCRIPT_ROW,
-            BLADE,
-            DEFAULT_OFFSET,
-        ),
-        (
-            "a dwarf at the second spot: its table",
-            DWARF_APPEARANCE,
-            Some(OGRE),
-            SECOND_SPOT_ROW,
-            BLADE,
-            SPOT_OFFSET,
-        ),
-        (
-            "a dwarf at a row with no offset: 1.0",
-            DWARF_APPEARANCE,
-            Some(PLAIN),
-            SCRIPT_ROW,
-            BLADE,
-            1.0,
-        ),
+        ("a dwarf at a row of the default table", DWARF_APPEARANCE, Some(OGRE), SCRIPT_ROW, BLADE, DEFAULT_OFFSET),
+        ("a dwarf at the second spot: its table", DWARF_APPEARANCE, Some(OGRE), SECOND_SPOT_ROW, BLADE, SPOT_OFFSET),
+        ("a dwarf at a row with no offset: 1.0", DWARF_APPEARANCE, Some(PLAIN), SCRIPT_ROW, BLADE, 1.0),
         ("no dwarf: 1.0", HUMAN, Some(OGRE), SCRIPT_ROW, BLADE, 1.0),
         ("no victim: 1.0 all the same", HUMAN, None, SCRIPT_ROW, BLADE, 1.0),
-        (
-            "a refused blow leaves the offset",
-            HUMAN,
-            Some(PLAIN),
-            0,
-            NO_CLASS,
-            HELD,
-        ),
+        ("a refused blow leaves the offset", HUMAN, Some(PLAIN), 0, NO_CLASS, HELD),
     ];
     for (case, row, target_row, kind, hand, offset) in cases {
         let mut w = World::default();
@@ -855,9 +805,9 @@ fn a_dwarfs_offset_is_the_victims_rows() {
     }
 }
 
-/// When a deathblow fills its request, the request shall immediately stand off by both spaces and 1.2 at share 0.15
-/// with no spot, and name the spot's table at the target's row with one. [DeathblowStart 0x00746325..0x0074639D,
-/// DeathblowParams]
+/// When a deathblow fills its request, the deathblow command shall immediately have its request stand off by both
+/// spaces and 1.2 at share 0.15 with no spot, and name the spot's table at the target's row with one. [DeathblowStart
+/// 0x00746325..0x0074639D, DeathblowParams]
 #[test]
 fn a_deathblows_request_stands_off_or_names_the_spots_table() {
     use crate::game::sync::{
@@ -878,9 +828,9 @@ fn a_deathblows_request_stands_off_or_names_the_spots_table() {
     assert_eq!((none.table, none.float2), (0, 0.0));
 }
 
-/// When a deathblow with a victim and no spot places its cast, the attacker shall be turned to the victim it is bound
-/// to and stood off from it on the line between, by the request's slide share. [AddPlayAnimationSubAction 0x007A5FC0,
-/// ComputeClipPlacement 0x007A5A30 at 0x007A6061; SetObject(0) 0x007A60BD]
+/// When a deathblow with a victim and no spot places its cast, the deathblow command shall immediately turn the
+/// attacker to its bound victim and stand it off on the line between by the request's slide share.
+/// [AddPlayAnimationSubAction 0x007A5FC0, ComputeClipPlacement 0x007A5A30 at 0x007A6061; SetObject(0) 0x007A60BD]
 #[test]
 fn a_deathblows_cast_is_placed_against_its_bound_victim() {
     // (case, where the victim stands)
@@ -911,5 +861,379 @@ fn a_deathblows_cast_is_placed_against_its_bound_victim() {
             "{case}: on the line, {stood:?}"
         );
         assert!(stood.dot(along) < at.length(), "{case}: short of the victim");
+    }
+}
+
+// The row of table 102 and a large creature's sync place.
+
+/// The first of the five sync tables, 118 to 122 (`GetSyncPlacement(i + 0x75)` at 0x006A37D3).
+const FIRST_SYNC_TABLE: i32 = 118;
+/// How near the attacker a sync spot must be (`s_deathblowSyncMaxDistance`, 0x00C02208).
+const SYNC_REACH: f32 = 1.5;
+
+/// When a script asks whether a creature is a humanoid, the creature shall immediately answer true only where its
+/// appearance's CombatModelTree, as it stands now, contains "combat_humanoid", case matched. [ForScript_IsHumanoid
+/// 0x006A25A0, 0x006A25AC; IsCombatHumanoid 0x0069F030: 0x0069F07D, 0x0069F097, 0x0069F0B7]
+#[test]
+fn a_humanoid_is_a_creature_whose_combat_tree_names_combat_humanoid() {
+    /// apr_base's CombatModelTree by row: 1 a humanoid, 2 the same name with capitals, 3 a dragon, 4 an empty cell; 5
+    /// has no cell.
+    const COMBAT_TREES: Tables = Tables {
+        strings: &[
+            (TABLE_APPEARANCE, "CombatModelTree", 1, "combat_humanoid.anb"),
+            (TABLE_APPEARANCE, "CombatModelTree", 2, "Combat_Humanoid.anb"),
+            (TABLE_APPEARANCE, "CombatModelTree", 3, "c_dragona_cbt.anb"),
+            (TABLE_APPEARANCE, "CombatModelTree", 4, ""),
+        ],
+        ..Tables::NONE
+    };
+    // (case, tables, appearance, a humanoid)
+    let cases: [(&str, Option<&dyn Data>, i32, bool); 6] = [
+        ("combat_humanoid", Some(&COMBAT_TREES), 1, true),
+        ("Combat_Humanoid", Some(&COMBAT_TREES), 2, false),
+        ("a dragon's tree", Some(&COMBAT_TREES), 3, false),
+        ("an empty cell", Some(&COMBAT_TREES), 4, false),
+        ("no cell", Some(&COMBAT_TREES), 5, false),
+        ("no tables", None, 1, false),
+    ];
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    for (case, data, appearance, humanoid) in cases {
+        w.get_mut(c).unwrap().appearance = appearance;
+        let mut f = Functions::new(&mut w);
+        f.data = data;
+        assert_eq!(combat_humanoid(&f, c), humanoid, "{case}");
+    }
+}
+
+/// Table 102 as plain cells: its row count, and each row's ID with its PiercingType, Position, Appearance, WeaponWield
+/// and Partsbased, `None` a cell the getter does not answer.
+struct Table102 {
+    count: i32,
+    rows: Vec<(i32, [Option<i32>; 5])>,
+}
+
+impl Data for Table102 {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == TABLE_SYNC_DEATH).then_some(())?;
+        let column = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"]
+            .iter()
+            .position(|c| *c == column)?;
+        self.rows.iter().find(|(id, _)| *id == row)?.1[column]
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        (table == TABLE_SYNC_DEATH).then_some(self.count)
+    }
+}
+
+/// A row of table 102 of a blade (PiercingType 1) in one weapon (WeaponWield 1), every other column 0.
+fn blade_row(id: i32) -> (i32, [Option<i32>; 5]) {
+    (id, [Some(1), Some(0), Some(0), Some(1), Some(0)])
+}
+
+/// A row of table 102 of `piercing` and `wield`, every other column 0.
+fn weapon_row(id: i32, piercing: i32, wield: i32) -> (i32, [Option<i32>; 5]) {
+    (id, [Some(piercing), Some(0), Some(0), Some(wield), Some(0)])
+}
+
+/// The row a deathblow with no target, of the attacker's (PiercingType, WeaponWield) `weapon`, picks from `table` with
+/// each rand() answering `roll`, and how many were drawn.
+fn picked_from(table: &dyn Data, weapon: (i32, i32), roll: u32) -> (i32, u32) {
+    let mut w = World::default();
+    let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(table);
+    let mut drawn = 0;
+    let choice = deathblow_choice(&f, a, OBJECT_INVALID, 0, false, Some(weapon), None, None, &mut || {
+        drawn += 1;
+        roll
+    });
+    (choice.row, drawn)
+}
+
+/// When a deathblow's row is looked up the first time, the deathblow command shall immediately file table 102's rows
+/// from ID 1 to below its count by their IDs, a row missing any of the five cells left out. [Load 0x00A3B240:
+/// 0x00A3B321, 0x00A3B3A6, 0x00A3B3B5, 0x00A3B3B7, 0x00A3B493, 0x00A3B4D4]
+#[test]
+fn table_102_is_filed_from_row_1_below_its_count_by_id() {
+    const BLADE: (i32, i32) = (1, 1);
+    let first_four = vec![blade_row(0), blade_row(1), blade_row(2), blade_row(3)];
+    let mut gappy = vec![blade_row(1)];
+    for missing in 0..5 {
+        let (id, mut cells) = blade_row(2 + missing as i32);
+        cells[missing] = None;
+        gappy.push((id, cells));
+    }
+    gappy.push(blade_row(7));
+    // (case, the table, the roll, (the row, the draws))
+    #[rustfmt::skip]
+    let cases = [
+        ("rows 1 and 2 of a count of 3: the first", Table102 { count: 3, rows: first_four.clone() }, 0, (1, 1)),
+        ("rows 1 and 2 of a count of 3: the second", Table102 { count: 3, rows: first_four.clone() }, 1, (2, 1)),
+        ("two rows filed: rand() % 2", Table102 { count: 3, rows: first_four.clone() }, 2, (1, 1)),
+        ("a count of 1 files nothing", Table102 { count: 1, rows: first_four.clone() }, 0, (0, 0)),
+        ("a count of 0 files nothing", Table102 { count: 0, rows: first_four }, 0, (0, 0)),
+        ("a missing cell: rows 1 and 7 alone", Table102 { count: 8, rows: gappy.clone() }, 1, (7, 1)),
+        ("a missing cell, rolled 3", Table102 { count: 8, rows: gappy }, 3, (7, 1)),
+        ("the IDs, not their places: 4", Table102 { count: 10, rows: vec![blade_row(4), blade_row(9)] }, 0, (4, 1)),
+        ("the IDs, not their places: 9", Table102 { count: 10, rows: vec![blade_row(4), blade_row(9)] }, 1, (9, 1)),
+    ];
+    for (case, table, roll, expected) in cases {
+        assert_eq!(picked_from(&table, BLADE, roll), expected, "{case}");
+    }
+}
+
+/// When a deathblow's row is picked from its key's rows, the deathblow command shall immediately answer 0 for none and
+/// one alone without a draw, else the row at rand() % n, drawing once. [PickRandomRow 0x00A3A4A0:
+/// 0x00A3A4B0..0x00A3A4C4, 0x00A3A4CC, 0x00A3A4CE, 0x00A3A4D5, 0x00A3A505]
+#[test]
+fn a_deathblows_row_is_rand_mod_n_of_its_keys_rows() {
+    const BLADE: (i32, i32) = (1, 1);
+    let table = |ids: &[i32]| Table102 {
+        count: 24,
+        rows: ids.iter().map(|&id| blade_row(id)).collect(),
+    };
+    // (case, the key's rows, the roll, (the row, the draws))
+    let cases: [(&str, Vec<i32>, u32, (i32, u32)); 5] = [
+        ("no rows: 0, no draw", vec![], 5, (0, 0)),
+        ("one row: no draw", vec![7], 5, (7, 0)),
+        ("three rows, rolled 4", vec![3, 9, 15], 4, (9, 1)),
+        ("three rows, rolled 5", vec![3, 9, 15], 5, (15, 1)),
+        ("three rows, rolled 6", vec![3, 9, 15], 6, (3, 1)),
+    ];
+    for (case, ids, roll, expected) in cases {
+        assert_eq!(picked_from(&table(&ids), BLADE, roll), expected, "{case}");
+    }
+}
+
+/// When a deathblow's key is matched, the deathblow command shall immediately take the rows whose PiercingType is
+/// within the key's bits, Position, Appearance and WeaponWield equal, Partsbased sharing a bit or 0. [Load 0x00A3B5F4,
+/// 0x00A3B5FB, 0x00A3B6AA..0x00A3B726; PickRandomAnimation 0x00A3A510, 0x00A3A52C]
+#[test]
+fn a_deathblows_key_matches_its_rows_column_by_column() {
+    let key = |piercing, position, look, wield, partsbased| SyncDeathKey {
+        piercing,
+        position,
+        look,
+        wield,
+        partsbased,
+    };
+    let pick = |rows: &[(i32, SyncDeathKey)], k: SyncDeathKey, roll: u32| {
+        let mut drawn = 0;
+        let (row, n) = pick_random_animation(rows, k, &mut || {
+            drawn += 1;
+            roll
+        });
+        (row, n, drawn)
+    };
+    let blade = key(1, 0, 0, 1, 0);
+    let mixed = [(5, blade), (6, blade), (7, blade), (8, key(1, 1, 1, 0, 0))];
+    let piercing = [(1, key(0, 0, 0, 1, 0)), (2, key(1, 0, 0, 1, 0))];
+    let second = [
+        (1, key(1, 0, 0, 1, 0)),
+        (2, key(1, 0, 0, 2, 0)),
+        (3, key(1, 1, 1, 0, 0)),
+    ];
+    let gore = [
+        (1, key(1, 0, 0, 1, 0)),
+        (2, key(1, 0, 0, 1, 1)),
+        (3, key(1, 0, 0, 1, 2)),
+    ];
+    let spill = [(5, key(0, 0, 1, 0, 0)), (6, key(1, 0, 0, 1, 1))];
+    // (case, the rows, the key, the roll, (the row, the key's row count, the draws))
+    #[rustfmt::skip]
+    let cases: [(&str, &[(i32, SyncDeathKey)], SyncDeathKey, u32, (i32, usize, u32)); 15] = [
+        ("one row of its key", &mixed, key(1, 1, 1, 0, 0), 4, (8, 1, 0)),
+        ("three rows of its key", &mixed, blade, 4, (6, 3, 1)),
+        ("no row of its key", &mixed, key(1, 1, 0, 0, 0), 4, (0, 0, 0)),
+        ("a blade finds the blunt rows too", &piercing, key(1, 0, 0, 1, 0), 0, (1, 2, 1)),
+        ("a blade finds its own", &piercing, key(1, 0, 0, 1, 0), 1, (2, 2, 1)),
+        ("a blunt key only its own", &piercing, key(0, 0, 0, 1, 0), 1, (1, 1, 0)),
+        ("a wield of 1", &second, key(1, 0, 0, 1, 0), 1, (1, 1, 0)),
+        ("a wield of 3 finds neither 1 nor 2", &second, key(1, 0, 0, 3, 0), 1, (0, 0, 0)),
+        ("another Position finds nothing", &second, key(1, 1, 0, 0, 0), 1, (0, 0, 0)),
+        ("Position and Appearance equal", &second, key(1, 1, 1, 0, 0), 1, (3, 1, 0)),
+        ("gore finds the rows of 0 and 1", &gore, key(1, 0, 0, 1, 1), 1, (2, 2, 1)),
+        ("no gore finds the rows of 0", &gore, key(1, 0, 0, 1, 0), 1, (1, 1, 0)),
+        ("a key of 2 finds 0 and 2, not 1", &gore, key(1, 0, 0, 1, 2), 1, (3, 2, 1)),
+        ("a wield too wide spills into Appearance", &spill, key(0, 0, 0, 2, 0), 1, (5, 1, 0)),
+        ("a PiercingType past the key's width finds nothing", &spill, key(2, 0, 0, 1, 1), 1, (0, 0, 0)),
+    ];
+    for (case, rows, k, roll, expected) in cases {
+        assert_eq!(pick(rows, k, roll), expected, "{case}");
+    }
+    // A key's rows in the order of their own packed keys, the table's order within one.
+    let ordered = [
+        (1, key(1, 0, 0, 1, 1)),
+        (2, key(0, 0, 0, 1, 0)),
+        (3, key(1, 0, 0, 1, 0)),
+        (4, key(0, 0, 0, 1, 0)),
+    ];
+    let picks: Vec<i32> = (0..4).map(|roll| pick(&ordered, key(1, 0, 0, 1, 1), roll).0).collect();
+    assert_eq!(picks, [2, 4, 3, 1]);
+}
+
+/// When a deathblow has no target, the deathblow command shall immediately look its row up by the attacker's
+/// PiercingType and weapon style alone, a blade finding the blunt rows before its own. [DeathblowStart
+/// 0x007460DB..0x0074613F]
+#[test]
+fn a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
+    // Rows 2 blunt (PiercingType 0) in one weapon, 4 a blade in one weapon, 6 a blade in WeaponWield 2.
+    let table = Table102 {
+        count: 8,
+        rows: vec![weapon_row(2, 0, 1), weapon_row(4, 1, 1), weapon_row(6, 1, 2)],
+    };
+    // (case, the item's piercing and wield, the roll, (the row, the draws))
+    const CASES: [(&str, (i32, i32), u32, (i32, u32)); 4] = [
+        ("a blade in one weapon, rolled 0: the blunt row", (1, 1), 0, (2, 1)),
+        ("a blade in one weapon, rolled 1: its own", (1, 1), 1, (4, 1)),
+        ("a blunt weapon (the item's 2): the blunt row alone", (2, 1), 1, (2, 0)),
+        ("a blade in WeaponWield 2: that row alone", (1, 2), 1, (6, 0)),
+    ];
+    for (case, weapon, roll, expected) in CASES {
+        assert_eq!(picked_from(&table, weapon, roll), expected, "{case}");
+    }
+}
+
+/// A sync row of Percentage 1 whose spot is `distance` along the target's orientation turned by `angle_targ`.
+fn spot(distance: f32, angle_targ: f32) -> Option<SyncRow> {
+    Some(SyncRow {
+        percentage: 1.0,
+        distance,
+        angle_targ,
+    })
+}
+
+/// When a deathblow seeks a large creature's sync place, the deathblow command shall immediately answer the table of
+/// the nearest spot under 1.5 m, the earlier on a tie, one inside the attacker's space at once.
+/// [FindDeathblowSyncPlacement 0x006A3780: 0x006A379B, 0x006A37A5, 0x006A37D3, 0x006A37E1, 0x006A3865..0x006A38F4,
+/// 0x006A3909]
+#[test]
+fn a_large_creatures_sync_place_is_its_nearest_spot_within_reach() {
+    let none = Some(SyncRow {
+        percentage: 0.0,
+        distance: 2.0,
+        angle_targ: 0.0,
+    });
+    let negative = Some(SyncRow {
+        percentage: -1.0,
+        distance: 2.0,
+        angle_targ: 0.0,
+    });
+    let far = spot(-2.0, 0.0);
+    // A spot on the line of the attacker 2 m up.
+    let up = spot(2.0, 0.0);
+    let two_up = Vec3::new(0.0, 2.0, 0.0);
+    // The target at the origin looking along +y. (case, the attacker's place, its space, the five rows, the answer)
+    #[rustfmt::skip]
+    let cases: [(&str, Vec3, f32, [Option<SyncRow>; 5], u8); 22] = [
+        ("the nearest of three", two_up, 0.1, [spot(1.0, 0.0), spot(1.8, 0.0), spot(2.2, 0.0), None, None], 2),
+        ("within its own space: at once", two_up, 0.3, [spot(1.0, 0.0), spot(1.99, 0.0), up, None, None], 2),
+        ("every spot too far", two_up, 0.3, [spot(0.1, 0.0), spot(0.2, 0.0), None, None, None], 0),
+        ("a missing row ends the search", two_up, 0.3, [spot(0.1, 0.0), None, up, up, up], 0),
+        ("a Percentage of 0 ends it, the best kept", two_up, 0.3, [spot(1.0, 0.0), none, up, up, up], 1),
+        ("a missing row after the first", two_up, 0.1, [spot(1.5, 0.0), None, spot(2.0, 0.0), None, None], 1),
+        ("a Percentage of 0 after the first", two_up, 0.1, [spot(1.5, 0.0), none, spot(2.0, 0.0), None, None], 1),
+        ("a Percentage below 0 after the first", two_up, 0.1, [spot(1.5, 0.0), negative, up, None, None], 1),
+        ("a missing first row", two_up, 0.1, [None, spot(2.0, 0.0), None, None, None], 0),
+        ("a first Percentage of 0", two_up, 0.1, [none, spot(2.0, 0.0), None, None, None], 0),
+        ("the third table", two_up, 0.1, [far, far, spot(2.0, 0.0), None, None], 3),
+        ("the fifth table", two_up, 0.1, [far, far, far, far, spot(2.0, 0.0)], 5),
+        ("the first table", two_up, 0.1, [spot(2.0, 0.0), far, far, far, far], 1),
+        ("AngleTarg -90: along -x", -Vec3::X, 0.1, [spot(1.0, -90.0), None, None, None, None], 1),
+        ("AngleTarg -90, the attacker at +x", Vec3::X, 0.1, [spot(1.0, -90.0), None, None, None, None], 0),
+        ("AngleTarg 90: along +x", Vec3::X, 0.5, [spot(1.0, 90.0), None, None, None, None], 1),
+        ("AngleTarg 90, the attacker at -x", -Vec3::X, 0.5, [spot(1.0, 90.0), None, None, None, None], 0),
+        ("exactly 1.5 m off: out", Vec3::Y * SYNC_REACH, 0.1, [spot(0.0, 0.0), None, None, None, None], 0),
+        ("1.4 m up: height counts", Vec3::Z * (SYNC_REACH - 0.1), 0.1, [spot(0.0, 0.0), None, None, None, None], 1),
+        ("a tie keeps the earlier", two_up, 0.1, [spot(1.5, 0.0), spot(2.5, 0.0), None, None, None], 1),
+        ("the later and nearer", two_up, 0.1, [spot(1.5, 0.0), spot(1.75, 0.0), None, None, None], 2),
+        ("on a 0.5 space's edge: the exact one", two_up, 0.5, [spot(1.5, 0.0), spot(2.0, 0.0), None, None, None], 2),
+    ];
+    for (case, at, radius, rows, expected) in cases {
+        assert_eq!(
+            deathblow_position(at, radius, Vec3::ZERO, Vec3::Y, rows),
+            expected,
+            "{case}"
+        );
+    }
+    // The spot is from the target's own place, along FromYawPitchRoll(-AngleTarg, 0, 0) of its orientation.
+    let target = Vec3::new(10.0, 20.0, 0.0);
+    let straight = [spot(1.0, 0.0), None, None, None, None];
+    assert_eq!(
+        deathblow_position(Vec3::new(10.0, 21.0, 0.0), 0.1, target, Vec3::Y, straight),
+        1
+    );
+    assert_eq!(
+        deathblow_position(Vec3::new(0.0, 1.0, 0.0), 0.1, target, Vec3::Y, straight),
+        0
+    );
+    let turned = Quat::from_yaw_pitch_roll(-90.0, 0.0, 0.0).rotate(Vec3::Y);
+    assert!((turned.x - 1.0).abs() < 1e-5 && turned.y.abs() < 1e-5, "{turned:?}");
+}
+
+/// When a deathblow starts at a creature of ValidDeathBlows 2, the deathblow command shall immediately seek its sync
+/// place by the target's row of tables 118 to 122 and the attacker's space, 1 for none. [DeathblowStart 0x00745E10;
+/// FindDeathblowSyncPlacement 0x006A3780; PersonalSpace 0x006A21A0]
+#[test]
+fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
+    /// Fixture: the target's apr_base row, the one the sync tables hold; another large creature's with no sync rows;
+    /// the attacker's.
+    const LARGE: i32 = 7;
+    const OTHER: i32 = 8;
+    const ATTACKER_ROW: i32 = 2;
+    /// The attacker's and the target's `PerSpace` 0.6, any other row 0.35; the sync tables' rows of the target: table
+    /// 118's spot 1.5 m out, 119's 2.0 and so on by 0.5: the attacker 2 m out is 0.5 m from the first.
+    const LARGE_TABLES: Tables = Tables {
+        ints: &[
+            (TABLE_APPEARANCE, "ValidDeathBlows", LARGE, 2),
+            (TABLE_APPEARANCE, "ValidDeathBlows", OTHER, 2),
+        ],
+        floats: &[
+            (TABLE_APPEARANCE, "PerSpace", ATTACKER_ROW, 0.6),
+            (TABLE_APPEARANCE, "PerSpace", LARGE, 0.6),
+            (TABLE_APPEARANCE, "PerSpace", ANY, 0.35),
+            (FIRST_SYNC_TABLE, "Percentage", LARGE, 1.0),
+            (FIRST_SYNC_TABLE, "AngleTarg", LARGE, 0.0),
+            (FIRST_SYNC_TABLE, "Distance", LARGE, 1.5),
+            (FIRST_SYNC_TABLE + 1, "Percentage", LARGE, 1.0),
+            (FIRST_SYNC_TABLE + 1, "AngleTarg", LARGE, 0.0),
+            (FIRST_SYNC_TABLE + 1, "Distance", LARGE, 2.0),
+            (FIRST_SYNC_TABLE + 2, "Percentage", LARGE, 1.0),
+            (FIRST_SYNC_TABLE + 2, "AngleTarg", LARGE, 0.0),
+            (FIRST_SYNC_TABLE + 2, "Distance", LARGE, 2.5),
+            (FIRST_SYNC_TABLE + 3, "Percentage", LARGE, 1.0),
+            (FIRST_SYNC_TABLE + 3, "AngleTarg", LARGE, 0.0),
+            (FIRST_SYNC_TABLE + 3, "Distance", LARGE, 3.0),
+            (FIRST_SYNC_TABLE + 4, "Percentage", LARGE, 1.0),
+            (FIRST_SYNC_TABLE + 4, "AngleTarg", LARGE, 0.0),
+            (FIRST_SYNC_TABLE + 4, "Distance", LARGE, 3.5),
+        ],
+        ..Tables::NONE
+    };
+    // (case, the target's row, the attacker's row, the placement)
+    #[rustfmt::skip]
+    const CASES: [(&str, i32, i32, i32); 3] = [
+        ("within the attacker's 0.6: the first at once", LARGE, ATTACKER_ROW, 1),
+        ("an attacker of 0.35: on to the exact second", LARGE, ATTACKER_ROW + 1, 2),
+        ("a target row with no sync rows: none, made the first", OTHER, ATTACKER_ROW, 1),
+    ];
+    for (case, target_row, attacker_row, placement) in CASES {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::new(0.0, 2.0, 0.0));
+        w.get_mut(a).unwrap().appearance = attacker_row;
+        let t = w.add(ObjectType::Creature, "t", "t", 0, Vec3::ZERO);
+        w.get_mut(t).unwrap().appearance = target_row;
+        w.get_mut(t).unwrap().set_facing(0.0);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&LARGE_TABLES);
+        let choice = deathblow_choice(&f, a, t, 0, false, Some((1, 1)), None, None, &mut || 0);
+        assert_eq!(choice.placement, placement, "{case}");
     }
 }

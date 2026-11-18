@@ -37,9 +37,9 @@ fn lunge_over(w: &mut World, a: u32, t: u32, height: f32) -> Result<Option<Vec3>
     swing_lunge(&mut human_spaces(w), a, t, RingFit::By(&fits))
 }
 
-/// When a swing's clip begins at a creature not lunging back, the attack shall immediately lunge to the ring place if
-/// the attacker is over 0.25 m off it, facing within 30 degrees, not rooted. [Swing 0x007A8AA7, 0x007A8AB4, 0x007A8AC7,
-/// 0x007A8AD2, 0x007A8B31, 0x007A8B41, 0x007A8B8E, 0x007A8B9C; StartRootMotionLunge 0x006A3C50, 0x006A3C64]
+/// When a swing's clip begins at a creature not lunging back, the attack command shall immediately lunge to the ring
+/// place if the attacker is over 0.25 m off it, facing within 30 degrees, not rooted. [Swing 0x007A8AA7, 0x007A8AB4,
+/// 0x007A8AC7, 0x007A8AD2, 0x007A8B31, 0x007A8B41, 0x007A8B8E, 0x007A8B9C; StartRootMotionLunge 0x006A3C50, 0x006A3C64]
 #[test]
 fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
     /// What a case changes from the lunger's scene.
@@ -59,6 +59,7 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
     /// Fixture: a target high enough that the way from the ring place to its striking point is steeper than the cone.
     const HIGH: f32 = 3.0;
     // (case, what changes, lunges)
+    #[rustfmt::skip]
     let cases = [
         ("off its place, facing the target", Case::AsIs, true),
         ("the target lunging back at it", Case::TargetLungingBack, false),
@@ -70,11 +71,7 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
         ("31 degrees off", Case::Off(31.0), false),
         ("31 degrees off the other way", Case::Off(-31.0), false),
         ("rooted", Case::Flags(FLAG_MOVEMENT_DISABLED), false),
-        (
-            "rooted among other flags",
-            Case::Flags(FLAG_MOVEMENT_DISABLED | OTHER_FLAG),
-            false,
-        ),
+        ("rooted among other flags", Case::Flags(FLAG_MOVEMENT_DISABLED | OTHER_FLAG), false),
         ("another flag alone", Case::Flags(OTHER_FLAG), true),
         ("a target high above: the cone on the ground", Case::HighTarget, true),
     ];
@@ -127,8 +124,8 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
     }
 }
 
-/// When a swing's clip begins with the attacker within 0.25 m of its ring place in all three axes, the attack shall
-/// never lunge; one under its place by a metre is off it. [Swing 0x007A8B31, 0x007A8B41]
+/// When a swing's clip begins with the attacker within 0.25 m of its ring place in all three axes, the attack command
+/// shall never lunge; one under its place by a metre is off it. [Swing 0x007A8B31, 0x007A8B41]
 #[test]
 fn a_swing_never_lunges_from_its_ring_place() {
     /// Fixture: the ground's height where every ring place stands.
@@ -153,8 +150,8 @@ fn a_swing_never_lunges_from_its_ring_place() {
     );
 }
 
-/// If the target's rings give the lunging attacker no place, then the attack shall immediately fail the swing with -5.
-/// [Swing 0x007A8B0C]
+/// If the target's rings give the lunging attacker no place, then the attack command shall immediately fail the swing
+/// with -5. [Swing 0x007A8B0C]
 #[test]
 fn a_swing_with_no_ring_place_fails_with_minus_five() {
     let (mut w, a, t) = lunger();
@@ -165,8 +162,8 @@ fn a_swing_with_no_ring_place_fails_with_minus_five() {
     );
 }
 
-/// After a swing's lunge starts, the attack shall keep the attacker lunging until its command ends. [Swing 0x007A8B9C;
-/// Commands::EndShared 0x00746900 clearing +0xEA]
+/// After a swing's lunge starts, the attack command shall keep the attacker lunging until its command ends. [Swing
+/// 0x007A8B9C; Commands::EndShared 0x00746900 clearing +0xEA]
 #[test]
 fn a_lunge_lasts_until_its_command_ends() {
     let (mut w, a, t) = lunger();
@@ -177,9 +174,9 @@ fn a_lunge_lasts_until_its_command_ends() {
     assert!(!w.get(a).unwrap().creature.root_motion.is_lunging());
 }
 
-/// When an attack prepares its swing, the attack shall immediately strike to the side, not turn, only for a creature
-/// with turn attacks whose target is 45 to 135 degrees off its orientation. [AttackPrepare 0x007A6150: 0x007A62C4,
-/// 0x007A62CB, 0x007A630F, 0x007A6342]
+/// When an attack prepares its swing, the attack command shall immediately strike to the side, not turn, only for a
+/// creature with turn attacks whose target is 45 to 135 degrees off its orientation. [AttackPrepare 0x007A6150:
+/// 0x007A62C4, 0x007A62CB, 0x007A630F, 0x007A6342]
 #[test]
 fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
     /// Fixture: the ogre's appearance row, the one with turn attacks.
@@ -204,18 +201,14 @@ fn only_a_creature_with_turn_attacks_strikes_to_the_side() {
         Facing(f32),
         Orientation(Vec3),
     }
+    #[rustfmt::skip]
     let cases = [
         ("90 degrees off", OGRE, Turned::Facing(0.0), true),
         ("ahead: a turn", OGRE, Turned::Facing(-90.0), false),
         ("behind: a turn", OGRE, Turned::Facing(90.0), false),
         ("45.5 degrees off", OGRE, Turned::Facing(-44.5), true),
         ("43 degrees off: a turn", OGRE, Turned::Facing(-47.0), false),
-        (
-            "pitched 60 degrees up at a target dead ahead",
-            OGRE,
-            Turned::Orientation(pitched),
-            true,
-        ),
+        ("pitched 60 degrees up at a target dead ahead", OGRE, Turned::Orientation(pitched), true),
         ("dead ahead, level", OGRE, Turned::Orientation(Vec3::X), false),
         ("no turn attacks", 1, Turned::Facing(0.0), false),
     ];

@@ -149,47 +149,28 @@ fn set_ability_result_fills_the_cast_record_from_the_use_under_way() {
         hits: 5,
         ..CastRecord::RESET
     };
+    // What each row leaves: three arguments, no item, two arguments (no projectile target popped).
+    let three = CastRecord {
+        resistance: 4,
+        projectile_target: 2,
+        item,
+        ..after
+    };
+    let no_item = CastRecord {
+        resistance: 1,
+        item: OBJECT_INVALID,
+        ..after
+    };
+    let two = CastRecord {
+        resistance: 4,
+        item: OBJECT_INVALID,
+        ..after
+    };
+    #[rustfmt::skip]
     let cases: [Case; 3] = [
-        (
-            "three arguments",
-            Some(item),
-            before,
-            vec![O(caster), I(4), I(2)],
-            3,
-            CastRecord {
-                resistance: 4,
-                projectile_target: 2,
-                item,
-                ..after
-            },
-            vec![],
-        ),
-        (
-            "no object 1 writes no item",
-            None,
-            before,
-            vec![O(caster), I(1), I(0)],
-            3,
-            CastRecord {
-                resistance: 1,
-                item: OBJECT_INVALID,
-                ..after
-            },
-            vec![],
-        ),
-        (
-            "two arguments pop no projectile target and write 0",
-            None,
-            before,
-            vec![O(caster), I(4), I(99)],
-            2,
-            CastRecord {
-                resistance: 4,
-                item: OBJECT_INVALID,
-                ..after
-            },
-            vec![I(99)],
-        ),
+        ("three arguments", Some(item), before, vec![O(caster), I(4), I(2)], 3, three, vec![]),
+        ("no object 1 writes no item", None, before, vec![O(caster), I(1), I(0)], 3, no_item, vec![]),
+        ("two arguments write projectile target 0", None, before, vec![O(caster), I(4), I(99)], 2, two, vec![I(99)]),
     ];
     for (case, use_item, record, cells, args, want, left) in cases {
         let o = w.get_mut(caster).unwrap();
@@ -204,9 +185,9 @@ fn set_ability_result_fills_the_cast_record_from_the_use_under_way() {
     }
 }
 
-/// If the object a script sets the ability result of is no creature or has no use under way, then the script shall go
-/// on and no cast record shall change. [SetAbilityResult 0x0065E050: GetCreatureById 0x005D58C0 at 0x0065E0D3,
-/// GetCurrentCommand 0x0073C5F0 at 0x0065E0EE]
+/// If the object a script sets the ability result of is no creature or has no use under way, then the cast record shall
+/// immediately stay as it was, the script going on. [SetAbilityResult 0x0065E050: GetCreatureById 0x005D58C0 at
+/// 0x0065E0D3, GetCurrentCommand 0x0073C5F0 at 0x0065E0EE]
 #[test]
 fn set_ability_result_writes_nothing_without_a_creatures_use_under_way() {
     let (mut w, caster, _) = using();
@@ -254,9 +235,9 @@ fn an_ability_impact_event_queues_cast_impact_from_the_cast_record() {
     );
 }
 
-/// When an ability-impact event carries a string, ABILITY_CAST_IMPACT's int 3 shall be 0 if the string begins with
-/// "Left" and 1 otherwise; with none it shall have no int 3. [RaiseAbilityImpact 0x006AF539..0x006AF55D, wstring::find
-/// 0x004C0FB0]
+/// When an ability-impact event carries a string, the creature shall immediately give ABILITY_CAST_IMPACT int 3 = 0 if
+/// the string begins with "Left" and 1 otherwise; with none it shall have no int 3. [RaiseAbilityImpact
+/// 0x006AF539..0x006AF55D, wstring::find 0x004C0FB0]
 #[test]
 fn an_impacts_int_3_says_whether_its_string_does_not_begin_with_left() {
     let (mut w, caster, target) = using();
@@ -274,9 +255,9 @@ fn an_impacts_int_3_says_whether_its_string_does_not_begin_with_left() {
     }
 }
 
-/// When an ability-impact event, an arrival or a use with no clip raises ABILITY_CAST_IMPACT, its object 1 shall be the
-/// record's item for an ability of type 4 and -1 for any other or no row. [SetItemObjectForAbility 0x006A0DA0 at
-/// 0x006AF4F5, 0x007E7253, 0x007A7712]
+/// When an ability-impact event, an arrival or a use with no clip raises ABILITY_CAST_IMPACT, the cast record shall
+/// immediately give as its object 1 the item for an ability of type 4 and -1 for any other or no row.
+/// [SetItemObjectForAbility 0x006A0DA0 at 0x006AF4F5, 0x007E7253, 0x007A7712]
 #[test]
 fn a_cast_impacts_object_1_is_the_item_only_for_an_item_ability() {
     let (mut w, caster, target) = using();
@@ -345,8 +326,8 @@ fn each_ability_impact_counts_on_from_the_record() {
     assert_eq!(counted, [1, 2, 3], "from a reset record");
 }
 
-/// If the cast record has no ability, then an ability-impact event shall raise nothing and leave the counter.
-/// [RaiseAbilityImpact 0x006AF488]
+/// If the cast record has no ability, then at an ability-impact event the creature shall immediately raise nothing and
+/// leave the counter. [RaiseAbilityImpact 0x006AF488]
 #[test]
 fn an_ability_impact_of_a_record_with_no_ability_raises_nothing() {
     let (mut w, caster, target) = using();
@@ -367,8 +348,8 @@ fn an_ability_impact_of_a_record_with_no_ability_raises_nothing() {
     }
 }
 
-/// While the world is held, the ABILITY_CAST_IMPACT of a creature's ability impact shall wait on the queue until the
-/// hold ends. [RaiseAbilityImpact 0x006AF430: AIMaster::AddEventDeltaTime 0x0064ACE0 at 0x006AF5C6]
+/// While the world is held, the creature shall keep the ABILITY_CAST_IMPACT of an ability impact queued until the hold
+/// ends. [RaiseAbilityImpact 0x006AF430: AIMaster::AddEventDeltaTime 0x0064ACE0 at 0x006AF5C6]
 #[test]
 fn an_ability_impact_is_queued_not_run() {
     let (mut w, caster, target) = using();
@@ -393,29 +374,20 @@ fn an_effect_shown_fills_the_cast_records_ability_and_target() {
     const OVERWHELM: i32 = 90129;
     let (mut w, caster, target) = using();
     // (case, the record before, the effect's ability, its partner, the record after)
+    let filled_shown = CastRecord {
+        ability: OVERWHELM,
+        target: caster,
+        ..filled(target)
+    };
+    let reset_shown = CastRecord {
+        ability: OVERWHELM,
+        target,
+        ..CastRecord::RESET
+    };
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a filled record takes the ability and target alone",
-            filled(target),
-            OVERWHELM,
-            caster,
-            CastRecord {
-                ability: OVERWHELM,
-                target: caster,
-                ..filled(target)
-            },
-        ),
-        (
-            "the reset takes them",
-            CastRecord::RESET,
-            OVERWHELM,
-            target,
-            CastRecord {
-                ability: OVERWHELM,
-                target,
-                ..CastRecord::RESET
-            },
-        ),
+        ("a filled record takes the ability and target alone", filled(target), OVERWHELM, caster, filled_shown),
+        ("the reset takes them", CastRecord::RESET, OVERWHELM, target, reset_shown),
         ("no ability writes nothing", filled(target), 0, caster, filled(target)),
     ];
     for (case, before, ability, partner, after) in cases {
@@ -483,9 +455,9 @@ fn an_effect_clip_raises_numbered_impacts() {
     );
 }
 
-/// After SetAbilityResult during a use, the cast clip's impact shall immediately queue ABILITY_CAST_IMPACT with the
-/// use's target, its vector as location 0, the result given and the count from 1. [SetAbilityResult 0x0065E050,
-/// RaiseAbilityImpact 0x006AF430]
+/// After SetAbilityResult during a use, at the cast clip's impact the creature shall immediately queue
+/// ABILITY_CAST_IMPACT with the use's target, its vector as location 0, the result given and the count from 1.
+/// [SetAbilityResult 0x0065E050, RaiseAbilityImpact 0x006AF430]
 #[test]
 fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
     let (mut w, caster, target) = using();
@@ -558,17 +530,11 @@ fn the_fire_runs_projectile_launched_from_the_loaded_record() {
 fn the_fire_pops_the_oldest_loaded_projectile() {
     // (case, the loaded record, PROJECTILE_LAUNCHED raised)
     let target = 9;
+    #[rustfmt::skip]
     let cases = [
         ("a record with an ability", Some(filled(target)), true),
         ("no projectile behind the launch", None, false),
-        (
-            "a record of no ability",
-            Some(CastRecord {
-                ability: 0,
-                ..filled(target)
-            }),
-            false,
-        ),
+        ("a record of no ability", Some(CastRecord { ability: 0, ..filled(target) }), false),
         ("the reset", Some(CastRecord::RESET), false),
     ];
     for (case, record, raised) in cases {
@@ -639,9 +605,9 @@ fn an_ability_projectiles_arrival_queues_cast_impact_to_its_receiver() {
     }
 }
 
-/// When an ability's projectile arrives, ABILITY_CAST_IMPACT's objects from 2 shall immediately be the record's target
-/// with no hit list, and the list's ids in order with one. [QueueAbilityCastImpact 0x007E71C0: 0x007E726A,
-/// 0x007E72BC..0x007E7313]
+/// When an ability's projectile arrives, the projectile shall immediately give as ABILITY_CAST_IMPACT's objects from 2
+/// the record's target with no hit list, and the list's ids in order with one. [QueueAbilityCastImpact 0x007E71C0:
+/// 0x007E726A, 0x007E72BC..0x007E7313]
 #[test]
 fn an_arrivals_objects_name_the_hits_or_the_records_target() {
     let (mut w, caster, target) = using();
@@ -650,31 +616,12 @@ fn an_arrivals_objects_name_the_hits_or_the_records_target() {
     let item = of_type(ITEM_TYPE);
     let flying = launched_toward(Vec3::new(14.0, 5.0, 6.0));
     // (case, the receiver, the hit list, the objects)
+    #[rustfmt::skip]
     let cases: [(&str, u32, Option<&[u32]>, Vec<u32>); 4] = [
-        (
-            "no hit list: the record's target",
-            caster,
-            None,
-            vec![caster, filled(target).item, target],
-        ),
-        (
-            "a hit list: its ids in order",
-            caster,
-            Some(&[30, 20][..]),
-            vec![caster, filled(target).item, 30, 20],
-        ),
-        (
-            "an empty hit list: no object 2",
-            caster,
-            Some(&[][..]),
-            vec![caster, filled(target).item],
-        ),
-        (
-            "a receiver that is no creature: no item",
-            chest,
-            None,
-            vec![chest, OBJECT_INVALID, target],
-        ),
+        ("no hit list: the record's target", caster, None, vec![caster, filled(target).item, target]),
+        ("a hit list: its ids in order", caster, Some(&[30, 20][..]), vec![caster, filled(target).item, 30, 20]),
+        ("an empty hit list: no object 2", caster, Some(&[][..]), vec![caster, filled(target).item]),
+        ("a receiver that is no creature: no item", chest, None, vec![chest, OBJECT_INVALID, target]),
     ];
     for (case, receiver, hits, objects) in cases {
         queue_ability_cast_impact(&mut w, Some(&item), caster, receiver, &filled(target), &flying, hits);

@@ -117,50 +117,15 @@ enum Held {
 fn a_launch_takes_the_initial_speed_along_its_turn_and_moves_nothing() {
     let at = Vec3::new(1.0, 2.0, 3.0);
     // (case, held, the row, the aim from `at`, the way it leaves)
+    #[rustfmt::skip]
     let cases = [
         ("toward the aim", Held::Loose, ARROW, Vec3::new(10.0, 0.0, 0.0), Vec3::X),
-        (
-            "climbing with the way (its elevation)",
-            Held::Loose,
-            ARROW,
-            Vec3::new(3.0, 0.0, 4.0),
-            Vec3::new(0.6, 0.0, 0.8),
-        ),
-        (
-            "toward an aim above and ahead",
-            Held::Loose,
-            ARROW,
-            Vec3::new(0.0, 3.0, 4.0),
-            Vec3::new(0.0, 0.6, 0.8),
-        ),
-        (
-            "straight above: up",
-            Held::Loose,
-            ARROW,
-            Vec3::new(0.0, 0.0, 5.0),
-            Vec3::Z,
-        ),
-        (
-            "on itself: Normalized's (1, 0, 0)",
-            Held::Loose,
-            ARROW,
-            Vec3::ZERO,
-            Vec3::X,
-        ),
-        (
-            "held: along the model's turn, away from the aim",
-            Held::Held,
-            ARROW,
-            Vec3::new(10.0, 0.0, 0.0),
-            Vec3::Z,
-        ),
-        (
-            "held and ballistic, out of the arc's reach: along its turn",
-            Held::Held,
-            TRAP,
-            Vec3::new(80.0, 0.0, 0.0),
-            Vec3::Z,
-        ),
+        ("climbing with the way", Held::Loose, ARROW, Vec3::new(3.0, 0.0, 4.0), Vec3::new(0.6, 0.0, 0.8)),
+        ("toward an aim above and ahead", Held::Loose, ARROW, Vec3::new(0.0, 3.0, 4.0), Vec3::new(0.0, 0.6, 0.8)),
+        ("straight above: up", Held::Loose, ARROW, Vec3::new(0.0, 0.0, 5.0), Vec3::Z),
+        ("on itself: Normalized's (1, 0, 0)", Held::Loose, ARROW, Vec3::ZERO, Vec3::X),
+        ("held: along the model's turn, away from the aim", Held::Held, ARROW, Vec3::new(10.0, 0.0, 0.0), Vec3::Z),
+        ("held, ballistic, past the arc's reach: its turn", Held::Held, TRAP, Vec3::X * 80.0, Vec3::Z),
     ];
     for (case, held, flight, aim, way) in cases {
         let mut p = match held {
@@ -184,31 +149,11 @@ fn a_launch_takes_the_initial_speed_along_its_turn_and_moves_nothing() {
 #[test]
 fn a_ballistic_launch_pitches_by_its_arcs_angle() {
     // (case, from, the aim's offset, wide, the horizontal distance and the height the angle is asked of)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a level aim, the low arc",
-            Vec3::ZERO,
-            Vec3::new(30.0, 0.0, 0.0),
-            false,
-            30.0,
-            0.0,
-        ),
-        (
-            "a level aim, the high arc",
-            Vec3::ZERO,
-            Vec3::new(30.0, 0.0, 0.0),
-            true,
-            30.0,
-            0.0,
-        ),
-        (
-            "the height apart from the distance",
-            Vec3::new(1.0, 1.0, 2.0),
-            Vec3::new(12.0, 16.0, 3.0),
-            false,
-            20.0,
-            3.0,
-        ),
+        ("a level aim, the low arc", Vec3::ZERO, Vec3::new(30.0, 0.0, 0.0), false, 30.0, 0.0),
+        ("a level aim, the high arc", Vec3::ZERO, Vec3::new(30.0, 0.0, 0.0), true, 30.0, 0.0),
+        ("the height apart from the distance", Vec3::new(1.0, 1.0, 2.0), Vec3::new(12.0, 16.0, 3.0), false, 20.0, 3.0),
     ];
     for (case, from, offset, wide, x, y) in cases {
         let mut p = Flying::new(from).with_wide_angle(wide);
@@ -275,8 +220,8 @@ fn the_models_turn_follows_the_flight_with_no_roll() {
     assert_near(p.rotation().unwrap().y_axis(), Vec3::Y, 2.0);
 }
 
-/// After a held projectile's launch, its model shall keep the held turn, roll and all, until an update that flies on.
-/// [Launch 0x007E80E0: SetModelRotation 0x007E81D9; UpdateFlying 0x007E95E0..0x007E95FA]
+/// After a held projectile's launch, the projectile shall keep its model's held turn, roll and all, until an update
+/// that flies on. [Launch 0x007E80E0: SetModelRotation 0x007E81D9; UpdateFlying 0x007E95E0..0x007E95FA]
 #[test]
 fn a_held_launch_keeps_the_models_own_turn_until_it_flies_on() {
     let aim = Vec3::new(10.0, 0.0, 0.0);
@@ -410,17 +355,10 @@ fn a_ballistic_projectile_falls_by_its_mass_and_is_not_re_aimed() {
 fn a_step_ends_on_an_aim_nearer_than_it() {
     let weightless = Flight { mass: 0.0, ..TRAP };
     // (case, the aim, where the step ends)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "an aim half the step away",
-            Vec3::new(0.0, 0.5, 0.0),
-            Vec3::new(0.0, 0.5, 0.0),
-        ),
-        (
-            "an aim at the step's length: a tie",
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-        ),
+        ("an aim half the step away", Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 0.5, 0.0)),
+        ("an aim at the step's length: a tie", Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
     ];
     for (case, aim, end) in cases {
         let mut p = launched(Vec3::ZERO, &TRAP, Vec3::new(20.0, 0.0, 0.0));
@@ -652,18 +590,13 @@ fn a_sweeps_stop_sticks_the_projectile_along_its_heading() {
     let hit = Vec3::new(3.0, 0.0, 0.0);
     let wall = Struck::Wall { surface: Some(5) };
     // (case, what is met, the target, stopped, the object struck)
+    #[rustfmt::skip]
     let cases = [
         ("a wall", wall, TARGET, true, None),
         ("another object", Struck::Object(9), TARGET, true, Some(9)),
         ("the shooter", Struck::Object(SHOOTER), TARGET, false, None),
         ("the target", Struck::Object(TARGET), TARGET, false, None),
-        (
-            "a miss's former target, its target cleared",
-            Struck::Object(TARGET),
-            OBJECT_INVALID,
-            true,
-            Some(TARGET),
-        ),
+        ("a miss's former target, its target cleared", Struck::Object(TARGET), OBJECT_INVALID, true, Some(TARGET)),
     ];
     for (case, struck, target, stopped, object) in cases {
         let (stop, p, _) = stopped_by(2.0, aim, hit, struck, target, 0);
@@ -722,9 +655,9 @@ fn a_falling_projectile_sticks_along_the_heading_it_had_going_into_the_step() {
     assert_eq!(stop.unwrap().stuck, hit + before * 1.5);
 }
 
-/// When a projectile sticks, its depth shall be its model's length times (0.75 - 0.25 x (rand() % 100) / 100), one roll
-/// drawn, the part held back rounded to a float once and then the difference. [ComputeStuckPosition 0x007E6A80:
-/// 0x007E6A90..0x007E6A9B, FSTP 0x007E6AD5, 0x007E6AE3]
+/// When a projectile sticks, the projectile shall immediately sit in by its model's length times (0.75 - 0.25 x (rand()
+/// % 100) / 100), one roll drawn, the part held back rounded to a float once and then the difference.
+/// [ComputeStuckPosition 0x007E6A80: 0x007E6A90..0x007E6A9B, FSTP 0x007E6AD5, 0x007E6AE3]
 #[test]
 fn a_stuck_projectile_sits_half_to_three_quarters_of_its_length_in() {
     // (case, the model's length, the roll, the depth)
@@ -786,25 +719,11 @@ fn the_arrows_ray_stops_only_on_its_kinds() {
     const PLACEABLES: u32 = 0x4;
     const STATIC_GEOMETRY: u32 = 0x20;
     // (case, the shape's groups, its owner, what stops the arrow)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a placeable with an owner",
-            PLACEABLES,
-            Some(7),
-            Some(Struck::Object(7)),
-        ),
-        (
-            "static geometry: a wall of its surface",
-            STATIC_GEOMETRY,
-            None,
-            Some(Struck::Wall { surface: Some(3) }),
-        ),
-        (
-            "static geometry with 0x1000: no surface",
-            STATIC_GEOMETRY | SILENT_SURFACE,
-            None,
-            Some(Struck::Wall { surface: None }),
-        ),
+        ("a placeable with an owner", PLACEABLES, Some(7), Some(Struck::Object(7))),
+        ("static geometry: a wall of its surface", STATIC_GEOMETRY, None, Some(Struck::Wall { surface: Some(3) })),
+        ("0x1000: no surface", STATIC_GEOMETRY | SILENT_SURFACE, None, Some(Struck::Wall { surface: None })),
         ("a placeable with no owner", PLACEABLES, None, None),
         ("both groups, no owner", PLACEABLES | STATIC_GEOMETRY, None, None),
         ("0x1000 alone", SILENT_SURFACE, None, None),
@@ -829,8 +748,8 @@ fn the_arrows_ray_stops_only_on_its_kinds() {
     );
 }
 
-/// When a miss's scatter has turned a projectile, its launch shall immediately take the velocity along the way to the
-/// miss's aim at the initial speed, a ballistic row's and a held arrow's too. [ScatterMissAim 0x007E76D0:
+/// When a miss's scatter has turned a projectile, the projectile shall immediately launch with the velocity along the
+/// way to the miss's aim at the initial speed, a ballistic row's and a held arrow's too. [ScatterMissAim 0x007E76D0:
 /// SetModelRotation 0x007E79BC; Launch 0x007E822A]
 #[test]
 fn a_misss_launch_leaves_along_the_scatters_way() {
@@ -865,14 +784,10 @@ fn a_misss_launch_leaves_along_the_scatters_way() {
 #[test]
 fn a_misss_arc_is_tested_toward_the_usual_aim() {
     // (case, held, the usual aim, lost)
+    #[rustfmt::skip]
     let cases = [
         ("loose, out of reach", Held::Loose, Vec3::new(80.0, 0.0, 0.0), true),
-        (
-            "loose, in reach although its aim is 1000 m out",
-            Held::Loose,
-            Vec3::new(20.0, 0.0, 0.0),
-            false,
-        ),
+        ("loose, in reach although its aim is 1000 m out", Held::Loose, Vec3::new(20.0, 0.0, 0.0), false),
         ("held, out of reach", Held::Held, Vec3::new(80.0, 0.0, 0.0), false),
     ];
     for (case, held, a, lost) in cases {
@@ -906,9 +821,9 @@ enum Angle {
     Nan,
 }
 
-/// When a ballistic launch solves its arc, the launch angle shall immediately be the low root's degrees, the high
-/// root's when wide, 0 within 1e-6 m across, none for a discriminant not above 0. [ComputeLaunchAngle 0x007E7CF0:
-/// 0x007E7D9A, 0x007E7E0C, 0x007E7E9F, JNP 0x007E7EC1, FMUL 0x007E7EAB]
+/// When a ballistic launch solves its arc, the projectile shall immediately take as its launch angle the low root's
+/// degrees, the high root's when wide, 0 within 1e-6 m across, none for a discriminant not above 0. [ComputeLaunchAngle
+/// 0x007E7CF0: 0x007E7D9A, 0x007E7E0C, 0x007E7E9F, JNP 0x007E7EC1, FMUL 0x007E7EAB]
 #[test]
 fn the_launch_angle_is_the_arcs_root_in_degrees() {
     /// `ComputeLaunchAngle`'s gravity, its degrees factor (0x00B23A80, 0x00AF0E50) and its least distance (0x00B23A64).
@@ -918,88 +833,25 @@ fn the_launch_angle_is_the_arcs_root_in_degrees() {
     let low = 0.5 * (2.0 * G * 30.0 / 900.0).asin();
     let high = std::f64::consts::FRAC_PI_2 - low;
     // (case, speed, mass, across, height, wide, the angle)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "the low arc, in the exe's degrees",
-            30.0,
-            2.0,
-            30.0,
-            0.0,
-            false,
-            Angle::Near(low * DEGREES),
-        ),
-        (
-            "the high arc when wide",
-            30.0,
-            2.0,
-            30.0,
-            0.0,
-            true,
-            Angle::Near(high * DEGREES),
-        ),
+        ("the low arc, in the exe's degrees", 30.0, 2.0, 30.0, 0.0, false, Angle::Near(low * DEGREES)),
+        ("the high arc when wide", 30.0, 2.0, 30.0, 0.0, true, Angle::Near(high * DEGREES)),
         ("at 1e-6 m across: 0", 30.0, 2.0, LEAST, 500.0, false, Angle::Zero),
         ("at none across, wide: 0", 30.0, 2.0, 0.0, 500.0, true, Angle::Zero),
-        (
-            "a distance not a number: 0",
-            30.0,
-            2.0,
-            f32::NAN,
-            5.0,
-            true,
-            Angle::Zero,
-        ),
+        ("a distance not a number: 0", 30.0, 2.0, f32::NAN, 5.0, true, Angle::Zero),
         ("50 m: no arc", 30.0, 2.0, 50.0, 0.0, false, Angle::NoArc),
         ("50 m wide: no arc", 30.0, 2.0, 50.0, 0.0, true, Angle::NoArc),
         ("an aim too high: no arc", 30.0, 2.0, 10.0, 60.0, false, Angle::NoArc),
-        (
-            "an infinite speed: no number, no arc",
-            f32::INFINITY,
-            2.0,
-            10.0,
-            5.0,
-            false,
-            Angle::NoArc,
-        ),
+        ("an infinite speed: no number, no arc", f32::INFINITY, 2.0, 10.0, 5.0, false, Angle::NoArc),
         ("no mass: the minus root's 0/0", 30.0, 0.0, 10.0, 0.0, false, Angle::Nan),
-        (
-            "no mass, wide: the minus root's 0/0 all the same",
-            30.0,
-            0.0,
-            10.0,
-            0.0,
-            true,
-            Angle::Nan,
-        ),
+        ("no mass, wide: the minus root's 0/0 all the same", 30.0, 0.0, 10.0, 0.0, true, Angle::Nan),
         ("no mass, an aim above", 30.0, 0.0, 10.0, 5.0, false, Angle::Nan),
         ("no mass, an aim below", 30.0, 0.0, 10.0, -5.0, false, Angle::Nan),
-        (
-            "a square past a float's range kept wide",
-            1e20,
-            2.0,
-            10.0,
-            0.0,
-            false,
-            Angle::Near(90.0),
-        ),
+        ("a square past a float's range kept wide", 1e20, 2.0, 10.0, 0.0, false, Angle::Near(90.0)),
         ("the same, wide", 1e20, 2.0, 10.0, 0.0, true, Angle::Near(90.0)),
-        (
-            "g x under a float's range kept wide: the flat arc",
-            30.0,
-            1e-41,
-            2e-6,
-            0.0,
-            false,
-            Angle::Zero,
-        ),
-        (
-            "the same, wide: the quarter turn",
-            30.0,
-            1e-41,
-            2e-6,
-            0.0,
-            true,
-            Angle::Near(90.0),
-        ),
+        ("g x under a float's range kept wide: the flat arc", 30.0, 1e-41, 2e-6, 0.0, false, Angle::Zero),
+        ("the same, wide: the quarter turn", 30.0, 1e-41, 2e-6, 0.0, true, Angle::Near(90.0)),
     ];
     for (case, speed, mass, x, y, wide, want) in cases {
         let got = launch_angle(speed, mass, x, y, wide);

@@ -13,8 +13,8 @@ use crate::scripting::value::{Engine, Value};
 use crate::test_support::set_health;
 use crate::world::state::engine_structures::EngineData;
 
-/// When a creature is made, its combat record shall answer state 0, no attack target, both hands sheathed, the none
-/// weapon set (-1, style 0), no times and no threat. [InitMembers 0x006B4070, CCCombatData 0x007C37A0]
+/// When a creature is made, the combat record shall immediately answer state 0, no attack target, both hands sheathed,
+/// the none weapon set (-1, style 0), no times and no threat. [InitMembers 0x006B4070, CCCombatData 0x007C37A0]
 #[test]
 fn a_creature_is_made_out_of_combat_unarmed_and_with_no_times() {
     let mut w = World::default();
@@ -73,42 +73,13 @@ fn the_weapon_style_follows_the_weapon_set() {
 #[test]
 fn the_scripts_swing_times_are_whole_milliseconds_on_a_creature() {
     // (case, the command, the seconds, a creature, the attack and aim-loop milliseconds after)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "an attack duration truncated",
-            SET_ATTACK_DURATION,
-            1.2345,
-            true,
-            (1234, 0),
-        ),
-        (
-            "an aim loop under a millisecond is none",
-            SET_AIM_LOOP_DURATION,
-            0.0004,
-            true,
-            (0, 0),
-        ),
-        (
-            "an aim loop of half a millisecond is none",
-            SET_AIM_LOOP_DURATION,
-            0.0005,
-            true,
-            (0, 0),
-        ),
-        (
-            "a negative time truncated toward 0",
-            SET_AIM_LOOP_DURATION,
-            -0.5,
-            true,
-            (0, -500),
-        ),
-        (
-            "an attack duration under a millisecond is none",
-            SET_ATTACK_DURATION,
-            0.0009,
-            true,
-            (0, 0),
-        ),
+        ("an attack duration truncated", SET_ATTACK_DURATION, 1.2345, true, (1234, 0)),
+        ("an aim loop under a millisecond is none", SET_AIM_LOOP_DURATION, 0.0004, true, (0, 0)),
+        ("an aim loop of half a millisecond is none", SET_AIM_LOOP_DURATION, 0.0005, true, (0, 0)),
+        ("a negative time truncated toward 0", SET_AIM_LOOP_DURATION, -0.5, true, (0, -500)),
+        ("an attack duration under a millisecond is none", SET_ATTACK_DURATION, 0.0009, true, (0, 0)),
         ("a placeable keeps no time", SET_ATTACK_DURATION, 2.0, false, (0, 0)),
     ];
     for (case, command, seconds, creature, times) in cases {
@@ -123,8 +94,8 @@ fn the_scripts_swing_times_are_whole_milliseconds_on_a_creature() {
     }
 }
 
-/// If the scripts' attack duration is under a millisecond, then the aim shall last its own clip's length.
-/// [QueueAimFireIfSeen 0x007A4DD0: the stored int tested above 0]
+/// If the scripts' attack duration is under a millisecond, then the attack command shall make the aim last its own
+/// clip's length. [QueueAimFireIfSeen 0x007A4DD0: the stored int tested above 0]
 #[test]
 fn under_a_millisecond_the_aim_keeps_its_own_length() {
     let mut w = World::default();
@@ -220,32 +191,13 @@ fn keeping(kept: &[i32]) -> (World, u32) {
 fn the_combat_record_keeps_the_five_latest_damage_effects() {
     // (case, kept before, the effects SetAttackResult stores (main, off), kept after)
     type Case = (&'static str, Vec<i32>, Vec<(i32, Option<i32>)>, Vec<i32>);
+    #[rustfmt::skip]
     let cases: [Case; 5] = [
         ("one more, last", vec![1, 2], vec![(3, None)], vec![1, 2, 3]),
-        (
-            "five kept",
-            vec![],
-            (1..=5).map(|i| (i, None)).collect(),
-            vec![1, 2, 3, 4, 5],
-        ),
-        (
-            "a sixth deletes the oldest",
-            vec![],
-            (1..=6).map(|i| (i, None)).collect(),
-            vec![2, 3, 4, 5, 6],
-        ),
-        (
-            "eight keep the latest five",
-            vec![],
-            (1..=8).map(|i| (i, None)).collect(),
-            vec![4, 5, 6, 7, 8],
-        ),
-        (
-            "both hands, the main first",
-            vec![1, 2, 3, 4],
-            vec![(5, Some(6))],
-            vec![2, 3, 4, 5, 6],
-        ),
+        ("five kept", vec![], (1..=5).map(|i| (i, None)).collect(), vec![1, 2, 3, 4, 5]),
+        ("a sixth deletes the oldest", vec![], (1..=6).map(|i| (i, None)).collect(), vec![2, 3, 4, 5, 6]),
+        ("eight keep the latest five", vec![], (1..=8).map(|i| (i, None)).collect(), vec![4, 5, 6, 7, 8]),
+        ("both hands, the main first", vec![1, 2, 3, 4], vec![(5, Some(6))], vec![2, 3, 4, 5, 6]),
     ];
     for (case, before, stored, after) in cases {
         let (mut w, a) = keeping(&before);
@@ -281,37 +233,14 @@ fn the_combat_record_keeps_the_five_latest_damage_effects() {
 fn a_kept_damage_effect_is_handed_over_once_by_its_id() {
     // (case, kept, the asks in order, the marks handed over (none for an empty effect), kept after)
     type Case = (&'static str, Vec<(i32, f32)>, Vec<i32>, Vec<Option<f32>>, Vec<i32>);
+    #[rustfmt::skip]
     let cases: [Case; 6] = [
         ("the effect of the id", vec![(7, 5.0)], vec![7], vec![Some(5.0)], vec![]),
-        (
-            "an id not kept: none, the kept stays",
-            vec![(7, 5.0)],
-            vec![8],
-            vec![None],
-            vec![7],
-        ),
+        ("an id not kept: none, the kept stays", vec![(7, 5.0)], vec![8], vec![None], vec![7]),
         ("nothing kept", vec![], vec![7], vec![None], vec![]),
-        (
-            "two of one id: the earlier first",
-            vec![(7, 1.0), (7, 2.0)],
-            vec![7, 7, 7],
-            vec![Some(1.0), Some(2.0), None],
-            vec![],
-        ),
-        (
-            "the others stay",
-            vec![(3, 1.0), (7, 2.0), (9, 3.0)],
-            vec![7],
-            vec![Some(2.0)],
-            vec![3, 9],
-        ),
-        (
-            "the later of an id left for the next ask",
-            vec![(4, 1.0), (7, 2.0), (4, 3.0)],
-            vec![4],
-            vec![Some(1.0)],
-            vec![7, 4],
-        ),
+        ("two of one id", vec![(7, 1.0), (7, 2.0)], vec![7; 3], vec![Some(1.0), Some(2.0), None], vec![]),
+        ("the others stay", vec![(3, 1.0), (7, 2.0), (9, 3.0)], vec![7], vec![Some(2.0)], vec![3, 9]),
+        ("the later of an id waits", vec![(4, 1.0), (7, 2.0), (4, 3.0)], vec![4], vec![Some(1.0)], vec![7, 4]),
     ];
     for (case, kept, asks, handed, after) in cases {
         let (mut w, a) = keeping(&[]);
@@ -352,6 +281,7 @@ enum Target {
 #[test]
 fn the_attack_target_is_put_back_to_none_when_gone_or_dead() {
     // (case, the target, kept)
+    #[rustfmt::skip]
     let cases = [
         ("a target destroyed since (0x007C34A4)", Target::Destroyed, false),
         ("a dead target at 0 (0x007C34AD)", Target::Creature(0.0), false),
@@ -360,11 +290,7 @@ fn the_attack_target_is_put_back_to_none_when_gone_or_dead() {
         ("a living target at 1 is kept", Target::Creature(1.0), true),
         ("a living target at 1.5 is kept", Target::Creature(1.5), true),
         ("a living target at 50 is kept", Target::Creature(50.0), true),
-        (
-            "a placeable of health 0 is dead (its slot 0x120)",
-            Target::Placeable(0),
-            false,
-        ),
+        ("a placeable of health 0 is dead (its slot 0x120)", Target::Placeable(0), false),
         ("a placeable of health 10 is kept", Target::Placeable(10), true),
         ("no target stays none", Target::Nobody, false),
     ];
@@ -402,7 +328,7 @@ fn the_attack_target_is_put_back_to_none_when_gone_or_dead() {
     }
 }
 
-/// When a creature's update checks its attack target, the combat record of another creature shall never change.
+/// When a creature's update checks its attack target, the combat record shall never change another creature's.
 /// [ClearTargetIfGone 0x007C3490, called for the updated creature alone]
 #[test]
 fn the_target_check_changes_only_its_own_creatures_record() {

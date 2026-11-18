@@ -109,119 +109,32 @@ fn a_change_of_combat_state_readies_the_body_inside_the_call() {
     let busy_beast = Before { busy: true, ..BEAST };
     let busy_human = Before { busy: true, ..HUMAN };
     let walking_human = Before { moving: true, ..HUMAN };
+    let moving_human = Before {
+        moving: true,
+        ..busy_human
+    };
+    let moving_armed = Before { moving: true, ..ARMED };
+    let busy_armed = Before { busy: true, ..ARMED };
     let kept = Before {
         keeps_drawn: true,
         ..ARMED
     };
+    #[rustfmt::skip]
     let cases = [
-        Change(
-            "an idle beast plays its enter, nothing more (0x006ABBC9)",
-            BEAST,
-            0,
-            1,
-            ENTER_ROW,
-            &[],
-        ),
-        Change(
-            "a busy beast gets the combat trees (0x006ABB73)",
-            busy_beast,
-            0,
-            1,
-            NONE,
-            &[COMBAT_TREES],
-        ),
-        Change(
-            "an idle sheathed humanoid queues the draw, then the trees (0x006ABB0F)",
-            HUMAN,
-            0,
-            1,
-            DRAW,
-            &[COMBAT_TREES],
-        ),
-        Change(
-            "a busy sheathed humanoid on the move draws over its walk (0x006ABB30)",
-            Before {
-                moving: true,
-                ..busy_human
-            },
-            0,
-            1,
-            NONE,
-            &[DRAW_OVER_WALK, COMBAT_TREES],
-        ),
-        Change(
-            "a busy sheathed humanoid standing gets the trees alone",
-            busy_human,
-            0,
-            1,
-            NONE,
-            &[COMBAT_TREES],
-        ),
-        Change(
-            "an armed humanoid gets the trees alone (0x006ABA80)",
-            Before { moving: true, ..ARMED },
-            0,
-            1,
-            NONE,
-            &[COMBAT_TREES],
-        ),
-        Change(
-            "an idle beast plays its exit, nothing more (0x006ABD8C)",
-            BEAST,
-            1,
-            0,
-            EXIT_ROW,
-            &[],
-        ),
-        Change(
-            "a busy beast gets the explore trees (0x006ABD36)",
-            busy_beast,
-            1,
-            0,
-            NONE,
-            &[EXPLORE_TREES],
-        ),
-        Change(
-            "a template that keeps its weapons drawn does nothing more (0x006ABC3B)",
-            kept,
-            1,
-            0,
-            NONE,
-            &[],
-        ),
-        Change(
-            "an armed humanoid standing queues the sheathe, no trees (0x006ABD15)",
-            Before { busy: true, ..ARMED },
-            1,
-            0,
-            SHEATHE,
-            &[],
-        ),
+        Change("an idle beast plays its enter, nothing more (0x006ABBC9)", BEAST, 0, 1, ENTER_ROW, &[]),
+        Change("a busy beast gets the combat trees (0x006ABB73)", busy_beast, 0, 1, NONE, &[COMBAT_TREES]),
+        Change("an idle sheathed humanoid draws, then the trees", HUMAN, 0, 1, DRAW, &[COMBAT_TREES]),
+        Change("a moving sheathed one draws over its walk", moving_human, 0, 1, NONE, &[DRAW_OVER_WALK, COMBAT_TREES]),
+        Change("a busy sheathed humanoid standing gets the trees alone", busy_human, 0, 1, NONE, &[COMBAT_TREES]),
+        Change("an armed humanoid gets the trees alone", moving_armed, 0, 1, NONE, &[COMBAT_TREES]),
+        Change("an idle beast plays its exit, nothing more (0x006ABD8C)", BEAST, 1, 0, EXIT_ROW, &[]),
+        Change("a busy beast gets the explore trees (0x006ABD36)", busy_beast, 1, 0, NONE, &[EXPLORE_TREES]),
+        Change("a template that keeps its weapons drawn does nothing more (0x006ABC3B)", kept, 1, 0, NONE, &[]),
+        Change("an armed humanoid standing sheathes, no trees", busy_armed, 1, 0, SHEATHE, &[]),
         Change("an armed idle humanoid queues the sheathe", ARMED, 1, 2, SHEATHE, &[]),
-        Change(
-            "an armed humanoid on the move sheathes over its walk, no trees (0x006ABC85)",
-            Before { moving: true, ..ARMED },
-            1,
-            0,
-            NONE,
-            &[SHEATHE_OVER_WALK],
-        ),
-        Change(
-            "a sheathed humanoid gets the explore trees (0x006ABDA4)",
-            walking_human,
-            1,
-            2,
-            NONE,
-            &[EXPLORE_TREES],
-        ),
-        Change(
-            "a change between two values neither 1 runs the leave",
-            busy_human,
-            2,
-            0,
-            NONE,
-            &[EXPLORE_TREES],
-        ),
+        Change("an armed humanoid on the move sheathes over its walk", moving_armed, 1, 0, NONE, &[SHEATHE_OVER_WALK]),
+        Change("a sheathed humanoid gets the explore trees (0x006ABDA4)", walking_human, 1, 2, NONE, &[EXPLORE_TREES]),
+        Change("a change between two values neither 1 runs the leave", busy_human, 2, 0, NONE, &[EXPLORE_TREES]),
         Change("the value held does nothing (0x006AE0B0)", ARMED, 2, 2, NONE, &[]),
         Change("1 again does nothing", HUMAN, 1, 1, NONE, &[]),
     ];
@@ -253,8 +166,8 @@ fn the_leave_makes_the_attack_target_none() {
     }
 }
 
-/// When a script sets a creature's combat state, GetCombatState shall immediately answer the int as set, stored raw.
-/// [SetCombatState 0x006AE0A0, GetCombatState]
+/// When a script sets a creature's combat state, the combat record shall immediately answer GetCombatState the int as
+/// set, stored raw. [SetCombatState 0x006AE0A0, GetCombatState]
 #[test]
 fn a_script_reads_back_the_combat_state_as_it_set_it() {
     for value in [0, 1, 2, -7] {
@@ -303,21 +216,12 @@ fn each_change_runs_the_enter_or_the_leave_in_the_order_set() {
 #[test]
 fn the_enter_plays_in_front_and_the_draw_waits_its_turn() {
     // (case, humanoid, a script's Wait queued first, the queue's kinds after)
+    #[rustfmt::skip]
     let cases = [
         ("a beast with nothing queued", false, false, &[PLAY_ANIMATION][..]),
-        (
-            "a beast with a command queued",
-            false,
-            true,
-            &[PLAY_ANIMATION, WAIT][..],
-        ),
+        ("a beast with a command queued", false, true, &[PLAY_ANIMATION, WAIT][..]),
         ("a humanoid with nothing queued", true, false, &[SHEATHING][..]),
-        (
-            "a humanoid with a command queued and not begun",
-            true,
-            true,
-            &[WAIT, SHEATHING][..],
-        ),
+        ("a humanoid with a command queued and not begun", true, true, &[WAIT, SHEATHING][..]),
     ];
     for (case, humanoid, waiting, kinds) in cases {
         let mut w = World::default();
@@ -372,8 +276,8 @@ fn a_humanoid_busy_or_armed_queues_no_draw() {
     assert!(w.get(d).unwrap().commands.is_empty(), "armed");
 }
 
-/// After a change of combat state, the script's hard clear of the creature's commands shall immediately leave none of
-/// the draw or the sheathe the change queued, so a command queued after it is alone. [ForScript_ClearAllCommands
+/// After a change of combat state, the creature's commands shall immediately keep through the script's hard clear none
+/// of the draw or the sheathe the change queued, so a command queued after it is alone. [ForScript_ClearAllCommands
 /// 0x0073C930, 0x0073C985; #521]
 #[test]
 fn a_hard_clear_after_the_change_frees_the_draw_or_the_sheathe() {
@@ -391,9 +295,9 @@ fn a_hard_clear_after_the_change_frees_the_draw_or_the_sheathe() {
     }
 }
 
-/// When the creature queues a draw or a sheathe, the command shall immediately carry a delay of least + rand() %
-/// (bound - least) ms, one draw, 0 to 100 ms or 1000 to 3000 ms, and no COMMAND_COMPLETE. [EnterCombat 0x006ABA95..0x006ABABA,
-/// LeaveCombat 0x006ABCA1..0x006ABCC6]
+/// When the creature queues a draw or a sheathe, the creature shall immediately give the command a delay of least +
+/// rand() % (bound - least) ms, one draw, 0 to 100 ms or 1000 to 3000 ms, and no COMMAND_COMPLETE. [EnterCombat
+/// 0x006ABA95..0x006ABABA, LeaveCombat 0x006ABCA1..0x006ABCC6]
 #[test]
 fn a_draw_waits_up_to_a_tenth_of_a_second_and_a_sheathe_one_to_three_seconds() {
     // (case, a draw, rand()'s answer, the delay)
@@ -430,29 +334,12 @@ fn a_draw_waits_up_to_a_tenth_of_a_second_and_a_sheathe_one_to_three_seconds() {
 #[test]
 fn a_creature_is_loaded_with_the_combat_trees_while_in_combat_or_kept_armed() {
     // (case, its combat state, keeps its weapons drawn, drawn, the combat trees)
+    #[rustfmt::skip]
     let cases = [
         ("in combat", CombatState::InCombat, false, false, true),
-        (
-            "a state of 2 with drawn weapons",
-            CombatState::from_script(2),
-            false,
-            true,
-            false,
-        ),
-        (
-            "out of combat, kept armed and armed",
-            CombatState::Out,
-            true,
-            true,
-            true,
-        ),
-        (
-            "out of combat, kept armed and sheathed",
-            CombatState::Out,
-            true,
-            false,
-            false,
-        ),
+        ("a state of 2 with drawn weapons", CombatState::from_script(2), false, true, false),
+        ("out of combat, kept armed and armed", CombatState::Out, true, true, true),
+        ("out of combat, kept armed and sheathed", CombatState::Out, true, false, false),
     ];
     for (case, state, keeps, drawn, combat) in cases {
         assert_eq!(combat_trees_at_load(state, keeps, drawn), combat, "{case}");

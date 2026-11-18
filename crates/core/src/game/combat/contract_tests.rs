@@ -1,11 +1,12 @@
 //! The combat page's requirements (combat's first page: what a creature holds of a fight and how a blow or a cast
 //! reaches the scripts, as the exe has it, GOG 1.05), each the description of the one test that checks it, a file a
 //! mechanism under `contract_tests/`: the combat state, the combat record, the threat table, a shot's arrow, a
-//! projectile's flight, the cast record and its events, and a deathblow's start and end. A test changes the creature as
+//! projectile's flight, the cast record and its events, and a deathblow (its row of table 102 and its sync place, its
+//! start and its end, the page's property 12). A test changes the creature as
 //! a script does (the script commands), as the creature's update does (its threat and target steps), as a clip's events
 //! do (the load, the fire, an ability's impact), as the projectile manager's update does, or as a command's start and
 //! end do, and reads what a script, the host or the world is given. The attack's requirements (the page's properties 1
-//! to 5 and 12) are `attack/contract_tests.rs`'s; the ground's (the melee rings, the area-of-effect object) are
+//! to 5) are `attack/contract_tests.rs`'s; the ground's (the melee rings, the area-of-effect object) are
 //! `ground_contract_tests.rs`'s.
 //!
 //! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
@@ -13,6 +14,25 @@
 //! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
 //! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
 //! case table.
+//!
+//! # Components
+//!
+//! A sentence's subject is one of these, the module that holds the rule as the exe names it:
+//!
+//! - the combat record: `CCCombatData` (0x78 bytes at `CCCreature` +0xC60): the combat state, the attack target, the
+//!   swing's two times, the kept damage effects;
+//! - the threat table: `ThreatTable`, the vector at `CCCombatData` +0xC;
+//! - the cast record: `AttackRecordList`'s `CastRecord` (0x00696690);
+//! - the projectile: `CProjectile` (0x007E8410), its flight, stick and impact;
+//! - the projectile manager: `CProjectileManager` (0x00679C80), its update of every live projectile;
+//! - the creature: `CCCreature`'s combat methods (`SetCombatState` 0x006AE0A0, `EnterCombat` 0x006ABA40,
+//!   `LeaveCombat` 0x006ABBF0, `RaiseAbilityImpact` 0x006AF430, `OnAnimEventProjectileLoad` 0x006B6F60), and its
+//!   commands as those methods leave them;
+//! - the script command: a threat or record command's own pops and pushes (`ScriptCommand`);
+//! - the attack command: the aim's wait (`QueueAimFireIfSeen` 0x007A4DD0), the one rule of the attack's here;
+//! - the deathblow command: `Commands::DeathblowStart` 0x00745E10 and `DeathblowEnd` 0x00747360 with the row they
+//!   pick (`CombatAnimTable` over table 102, `FindDeathblowSyncPlacement` 0x006A3780); the commands' rule, lodged
+//!   here (the page's property 12) until the commands' rollout.
 //!
 //! # Open list
 //!
@@ -35,37 +55,10 @@
 //! 6. The page's part 7 says a new creature's hand record is {result 0, target -1, effect 0} where the exe's is {0, -1,
 //!    -1} (0x00697220, `Hand::default`); the attack's records are the attack's requirements'
 //!    (`attack/contract_tests.rs`).
+//! 7. The Partsbased column of a deathblow's key is 1 with the gore option, whose byte (0x00838210) the reading names
+//!    no option for; the key's matching is a requirement with the gore given, the option behind it is not.
 
-use crate::game::combat::tests::call;
-use crate::math::Vec3;
-use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
-use crate::world::World;
-use crate::world::state::object::ObjectType;
-
-/// A creature at `at` in an area of its own, the hero's, so the world's pass updates it.
-pub(super) fn in_area(w: &mut World, at: Vec3) -> u32 {
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    let hero = w.hero();
-    w.get_mut(hero).unwrap().area = area;
-    let c = w.add(ObjectType::Creature, "c", "c", area, at);
-    w.get_mut(c).unwrap().state.insert("group", 0);
-    c
-}
-
-/// Another creature in `c`'s area, at `at`.
-pub(super) fn beside(w: &mut World, c: u32, at: Vec3) -> u32 {
-    let area = w.get(c).unwrap().area;
-    w.add(ObjectType::Creature, "e", "e", area, at)
-}
-
-/// The commands queued on `c`, as (kind, int 0).
-pub(super) fn queued(w: &World, c: u32) -> Vec<(i32, i32)> {
-    let commands = &w.get(c).unwrap().commands;
-    commands
-        .iter()
-        .map(|q| (q.kind, q.ints.first().copied().unwrap_or(0)))
-        .collect()
-}
+use crate::game::combat::contract_support::*;
 
 mod cast;
 mod deathblow;

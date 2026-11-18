@@ -43,8 +43,8 @@ fn impact_event(world: &mut World, attacker: u32, text: &str) -> Vec<(u32, i32, 
         .collect()
 }
 
-/// Before any script writes them, the attack shall hold each hand's record as {result 0, target OBJECT_INVALID, effect
-/// -1}, the two hands apart. [AttackRecordList::Get 0x00697220: 0x0069725B..0x00697261; GetMainHandAttackRecord
+/// Before any script writes them, the attack command shall hold each hand's record as {result 0, target OBJECT_INVALID,
+/// effect -1}, the two hands apart. [AttackRecordList::Get 0x00697220: 0x0069725B..0x00697261; GetMainHandAttackRecord
 /// 0x006A0160, GetOffHandAttackRecord 0x006A0170]
 #[test]
 fn an_unwritten_hand_holds_no_attack_and_no_effect() {
@@ -69,8 +69,8 @@ fn an_unwritten_hand_holds_no_attack_and_no_effect() {
     );
 }
 
-/// When COMMAND_PENDING's script sets the results and duration, the attack shall immediately write each hand at the
-/// command's target, keep a non-miss's effect by its id, the duration in whole ms. [SetAttackResult 0x0065DE40:
+/// When COMMAND_PENDING's script sets the results and duration, the attack command shall immediately write each hand at
+/// the command's target, keep a non-miss's effect by its id, the duration in whole ms. [SetAttackResult 0x0065DE40:
 /// 0x0065DF25, 0x0065DF3B, 0x0065DFA0, 0x0065DFBA; SetAttackDuration 0x00659D30]
 #[test]
 fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
@@ -111,8 +111,8 @@ fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
     assert_eq!(w.get(a).unwrap().creature.attack.hands, [Hand::RESET; 2]);
 }
 
-/// When a swing's clip raises its impact event, the attack shall immediately queue ATTACK_IMPACT (29) to the attacker
-/// from the main hand's record: object 0 the attacker, target and ints the record's. [OnAnimEventAttackImpact
+/// When a swing's clip raises its impact event, the attack command shall immediately queue ATTACK_IMPACT (29) to the
+/// attacker from the main hand's record: object 0 the attacker, target and ints the record's. [OnAnimEventAttackImpact
 /// 0x006A6230; RaiseAttackImpact 0x006A6080, 0x006A615F]
 #[test]
 fn the_clips_impact_event_queues_attack_impact_from_the_main_hands_record() {
@@ -134,9 +134,9 @@ fn the_clips_impact_event_queues_attack_impact_from_the_main_hands_record() {
     assert_eq!(s.ran(a, ATTACK_IMPACT), 0, "queued, not run");
 }
 
-/// When a clip's attack-impact event is named with "Left" anywhere, case matched, the attack shall immediately raise
-/// the off hand's record alone, and for any other name the main hand's alone. [OnAnimEventAttackImpact 0x006A6230,
-/// 0x006A6292]
+/// When a clip's attack-impact event is named with "Left" anywhere, case matched, the attack command shall immediately
+/// raise the off hand's record alone, and for any other name the main hand's alone. [OnAnimEventAttackImpact
+/// 0x006A6230, 0x006A6292]
 #[test]
 fn an_impact_event_named_left_raises_the_off_hands_record() {
     // (case, the event's text, the off hand's)
@@ -171,9 +171,9 @@ fn an_impact_event_named_left_raises_the_off_hands_record() {
     assert_eq!(plain, [RESULT_MISS], "the main hand's at the plain event");
 }
 
-/// When an impact's on-hit events are chosen, the attack shall immediately take the off hand's weapon for an event
-/// whose text holds "|Left", case matched, and the main hand's for any other. [SwingIsMainHand 0x0069E690, 0x0069E6E3,
-/// 0x0069E6EF; RaiseAttackImpact 0x006A61A1]
+/// When an impact's on-hit events are chosen, the attack command shall immediately take the off hand's weapon for an
+/// event whose text holds "|Left", case matched, and the main hand's for any other. [SwingIsMainHand 0x0069E690,
+/// 0x0069E6E3, 0x0069E6EF; RaiseAttackImpact 0x006A61A1]
 #[test]
 fn an_impacts_on_hit_weapon_is_the_off_hands_for_bar_left() {
     // (case, the event's text, the main hand's weapon)
@@ -196,9 +196,9 @@ fn an_impacts_on_hit_weapon_is_the_off_hands_for_bar_left() {
     }
 }
 
-/// When an impact event comes, the attack shall immediately raise the hand's record as it stands then, and nothing for
-/// a record whose result is 0. [OnAnimEventAttackImpact 0x006A6230; RaiseAttackImpact 0x006A6080, 0x006A60AC; Swing
-/// 0x007A87C0 writes no record for a forced result]
+/// When an impact event comes, the attack command shall immediately raise the hand's record as it stands then, and
+/// nothing for a record whose result is 0. [OnAnimEventAttackImpact 0x006A6230; RaiseAttackImpact 0x006A6080,
+/// 0x006A60AC; Swing 0x007A87C0 writes no record for a forced result]
 #[test]
 fn an_impact_carries_the_record_as_it_stands_at_the_event() {
     let (mut w, a, t) = both_hands();
@@ -243,9 +243,9 @@ fn an_impact_carries_the_record_as_it_stands_at_the_event() {
     assert_eq!(s.current(a), ATTACK, "the swing is still under way");
 }
 
-/// When a swing's clip has no impact event, or its attacker is not shown, the attack shall never raise ATTACK_IMPACT,
-/// and its command shall end with success at its time. [OnAnimationEvent 0x006C0BF0, case 1; ClientAIMaster::Update
-/// 0x0064A2D0, 0x0064A4A1]
+/// When a swing's clip has no impact event, or its attacker is not shown, the attack command shall never raise
+/// ATTACK_IMPACT, and its command shall end with success at its time. [OnAnimationEvent 0x006C0BF0, case 1;
+/// ClientAIMaster::Update 0x0064A2D0, 0x0064A4A1]
 #[test]
 fn a_swing_strikes_only_through_its_clips_impact_event() {
     for case in ["no impact event", "not shown"] {
@@ -265,8 +265,8 @@ fn a_swing_strikes_only_through_its_clips_impact_event() {
     }
 }
 
-/// When a clip's reaction event comes, the attack shall immediately ask the evade of the target of the named hand's
-/// record if that record is a miss, once, and none for a hit or a reset record. [OnAttackImpactReactionEvent
+/// When a clip's reaction event comes, the attack command shall immediately ask the evade of the target of the named
+/// hand's record if that record is a miss, once, and none for a hit or a reset record. [OnAttackImpactReactionEvent
 /// 0x006AB040; PlayMissEvadeReaction 0x006AAE20]
 #[test]
 fn the_clips_reaction_event_asks_the_evade_of_a_miss_target() {
@@ -304,8 +304,8 @@ fn the_clips_reaction_event_asks_the_evade_of_a_miss_target() {
     }
 }
 
-/// When any command of a creature ends, the attack shall immediately reset both hands' records and the attack and aim
-/// times to 0, so an impact event after it raises nothing. [Commands::EndShared 0x00746900]
+/// When any command of a creature ends, the attack command shall immediately reset both hands' records and the attack
+/// and aim times to 0, so an impact event after it raises nothing. [Commands::EndShared 0x00746900]
 #[test]
 fn a_commands_end_resets_the_records_and_the_times() {
     let (mut s, a, t) = fight(CLOSE);
@@ -326,9 +326,9 @@ fn a_commands_end_resets_the_records_and_the_times() {
     assert!(impacts(&mut s).is_empty());
 }
 
-/// When an attack fails in a step, its target gone, the attack shall immediately reset both hands' records, the results
-/// a script set meanwhile with them, before the step returns. [Commands::EndShared 0x00746900, every end handler's last
-/// call]
+/// When an attack fails in a step, its target gone, the attack command shall immediately reset both hands' records, the
+/// results a script set meanwhile with them, before the step returns. [Commands::EndShared 0x00746900, every end
+/// handler's last call]
 #[test]
 fn a_failures_end_resets_the_records_inside_the_step() {
     let (mut s, a, t) = fight(FAR);

@@ -109,8 +109,8 @@ fn two_objects_spaces_are_their_creatures_personal_spaces_summed() {
     assert_eq!(before, after, "asking changes nothing");
 }
 
-/// When a melee reach is asked, the attack shall immediately answer both objects' spaces plus 1.2 m, 0.6 a creature's
-/// space with no tables. [InMeleeReach 0x006A3D00; PersonalSpaces 0x00695320]
+/// When a melee reach is asked, the attack command shall immediately answer both objects' spaces plus 1.2 m, 0.6 a
+/// creature's space with no tables. [InMeleeReach 0x006A3D00; PersonalSpaces 0x00695320]
 #[test]
 fn a_melee_reach_is_both_spaces_and_1_2_m() {
     let (mut w, _, a, t) = scripted(HIT, 0);
@@ -144,9 +144,9 @@ fn a_melee_reach_is_both_spaces_and_1_2_m() {
     );
 }
 
-/// When a swing asks its striking reach, the attack shall immediately answer true for a target no creature, or one at
-/// most the melee reach plus 1 m away on the ground, a NaN distance in reach. [InStrikingReach 0x006A3DC0: 0x006A3DCE,
-/// 0x006A3DE4, 0x006A3E26..0x006A3E5C]
+/// When a swing asks its striking reach, the attack command shall immediately answer true for a target no creature, or
+/// one at most the melee reach plus 1 m away on the ground, a NaN distance in reach. [InStrikingReach 0x006A3DC0:
+/// 0x006A3DCE, 0x006A3DE4, 0x006A3E26..0x006A3E5C]
 #[test]
 fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
     let within = 0.35 + 0.35 + MELEE_REACH + STRIKING_EXTRA;
@@ -209,9 +209,9 @@ fn a_swings_striking_reach_is_the_melee_reach_and_a_metre_on_the_ground() {
     assert!(!in_melee_reach(&f, a, t, Vec2::new(2.0, 0.0)));
 }
 
-/// When a swing asks its striking reach of a creature with melee rings, the attack shall immediately measure to the
-/// centre of its nearest usable ring, a ring closed all round passed over. [InStrikingReach 0x006A3DC0; GetStrikePoint
-/// 0x006A4EA0; CreateMeleeRings 0x006AC39E]
+/// When a swing asks its striking reach of a creature with melee rings, the attack command shall immediately measure to
+/// the centre of its nearest usable ring, a ring closed all round passed over. [InStrikingReach 0x006A3DC0;
+/// GetStrikePoint 0x006A4EA0; CreateMeleeRings 0x006AC39E]
 #[test]
 fn a_swings_striking_reach_is_measured_to_the_rings_centre() {
     /// The wolf 3.2 m along +x; its ring 0's centre 0.24 m along its facing (0.6 of its MeleeRingOffset 0.4); the reach
@@ -240,9 +240,9 @@ fn a_swings_striking_reach_is_measured_to_the_rings_centre() {
     }
 }
 
-/// When a ranged attack asks its reach, the attack shall immediately answer true for a target whose ground distance is
-/// at least both spaces and at most the weapon's range. [the ranged approach's arrival 0x007AA200; PersonalSpaces
-/// 0x00695320]
+/// When a ranged attack asks its reach, the attack command shall immediately answer true for a target whose ground
+/// distance is at least both spaces and at most the weapon's range. [the ranged approach's arrival 0x007AA200;
+/// PersonalSpaces 0x00695320]
 #[test]
 fn a_ranged_reach_is_a_band_on_the_ground() {
     /// Fixture: the weapon's range.
@@ -272,31 +272,20 @@ fn a_ranged_reach_is_a_band_on_the_ground() {
     assert!(in_ranged_reach(&f, lever, t, 10.0) && in_ranged_reach(&f, t, lever, 10.0));
 }
 
-/// While a ranged attacker's approach is in its band, the attack shall at each update stop when it sees the target,
-/// else shorten its range by a metre, until that would reach both spaces. [sub-action 15 0x007AA200; WithinBand
+/// While a ranged attacker's approach is in its band, the attack command shall at each update stop when it sees the
+/// target, else shorten its range by a metre, until that would reach both spaces. [sub-action 15 0x007AA200; WithinBand
 /// 0x007A3090; the move update 0x007A9130]
 #[test]
 fn a_ranged_approach_shortens_its_range_until_it_sees() {
     /// Fixture: both spaces.
     const SPACES: f32 = 0.75;
     // (case, in the band, sees, range before, (stops, range after, gives up))
+    #[rustfmt::skip]
     const CASES: [(&str, bool, bool, f32, (bool, f32, bool)); 4] = [
         ("out of the band: nothing", false, false, 31.0, (false, 31.0, false)),
-        (
-            "in the band, unseen: a metre shorter",
-            true,
-            false,
-            31.0,
-            (false, 30.0, false),
-        ),
+        ("in the band, unseen: a metre shorter", true, false, 31.0, (false, 30.0, false)),
         ("in the band, seen: it stops", true, true, 30.0, (true, 30.0, false)),
-        (
-            "a metre would reach the spaces: it gives up",
-            true,
-            false,
-            1.6,
-            (false, 1.6, true),
-        ),
+        ("a metre would reach the spaces: it gives up", true, false, 1.6, (false, 1.6, true)),
     ];
     for (case, within, sight, range, expected) in CASES {
         assert_eq!(ranged_run(within, sight, range, SPACES), expected, "{case}");

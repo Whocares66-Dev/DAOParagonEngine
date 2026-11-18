@@ -24,8 +24,8 @@ const DUAL: i32 = 2;
 /// The mask of every hand.
 const EVERY_HAND: u8 = 3;
 
-/// If a swing's COMMAND_PENDING leaves no result on either hand, or a deathblow on one, then the attack shall fail the
-/// command with -1 and play nothing. [GetSwingResults 0x006A40D0: 0x006A40F1, 0x006A40FD, 0x006A4106; Swing
+/// If a swing's COMMAND_PENDING leaves no result on either hand, or a deathblow on one, then the attack command shall
+/// fail the command with -1 and play nothing. [GetSwingResults 0x006A40D0: 0x006A40F1, 0x006A40FD, 0x006A4106; Swing
 /// 0x007A8963]
 #[test]
 fn a_swing_with_no_result_or_a_deathblow_fails_with_minus_one() {
@@ -75,8 +75,8 @@ fn a_swing_with_no_result_or_a_deathblow_fails_with_minus_one() {
     }
 }
 
-/// When a swing's two hands have results, the attack shall immediately merge them into the one result its clip is
-/// picked by, a critical counted as a hit. [MergeAttackResults 0x0069F530; GetSwingResults 0x006A410B, 0x006A4115,
+/// When a swing's two hands have results, the attack command shall immediately merge them into the one result its clip
+/// is picked by, a critical counted as a hit. [MergeAttackResults 0x0069F530; GetSwingResults 0x006A410B, 0x006A4115,
 /// 0x006A4177]
 #[test]
 fn the_hands_results_merge_into_the_one_the_clip_is_picked_by() {
@@ -116,7 +116,7 @@ fn the_hands_results_merge_into_the_one_the_clip_is_picked_by() {
     }
 }
 
-/// When a swing's results are taken, the attack shall immediately give its key the mask of every hand, or for a
+/// When a swing's results are taken, the attack command shall immediately give its key the mask of every hand, or for a
 /// creature whose weapon style is now two weapons the hands that struck, a critical counted. [GetSwingResults
 /// 0x006A4125, 0x006A412B, 0x006A4133; GetWeaponStyle 0x006A3C30]
 #[test]
@@ -166,9 +166,9 @@ fn a_swings_mask_is_every_hand_but_a_dual_wielders_hands_that_struck() {
     assert_eq!(keys, [(HIT, EVERY_HAND), (HIT, 1), (HIT, EVERY_HAND)]);
 }
 
-/// When a swing's clip is picked, the attack shall immediately play a row of table 104 for its result and hands, never
-/// the one this attacker last played for that key, each attacker its own. [PickNonRepeating 0x00A3AFE0, 0x00A3B01C;
-/// Swing 0x007A8A2D]
+/// When a swing's clip is picked, the attack command shall immediately play a row of table 104 for its result and
+/// hands, never the one this attacker last played for that key, each attacker its own. [PickNonRepeating 0x00A3AFE0,
+/// 0x00A3B01C; Swing 0x007A8A2D]
 #[test]
 fn a_swing_plays_a_row_for_its_result_never_the_same_twice_running() {
     /// The table's WeaponWield of a main hand's row and of an off hand's.
@@ -237,8 +237,8 @@ fn a_swing_plays_a_row_for_its_result_never_the_same_twice_running() {
     assert_eq!(swung(&mut s, RESULT_MISS), MISS_ROW);
 }
 
-/// After the first swing reads table 104, the attack shall pick every later swing's row from the rows first read, until
-/// the game ends. [CombatAnimTable::Load 0x00A3B240, from Initialize 0x007AB8D0]
+/// After the first swing reads table 104, the attack command shall pick every later swing's row from the rows first
+/// read, until the game ends. [CombatAnimTable::Load 0x00A3B240, from Initialize 0x007AB8D0]
 #[test]
 fn the_swing_table_is_read_at_the_first_swing_and_kept() {
     /// A main hand's hit and the mask of a creature that holds one weapon.
@@ -265,69 +265,28 @@ fn the_swing_table_is_read_at_the_first_swing_and_kept() {
     assert!(HIT_ROWS.contains(&later), "{later}");
 }
 
-/// When a swing's clip begins, the attack shall immediately give it the scripts' duration when above 0, else the clip's
-/// length less a fifth truncated to whole ms, to within two steps. [PlayAttackAnimationRow 0x006A41A0, 0x006A41FE,
-/// 0x006A423E; BlendLength 0x00694FE0; Swing 0x007A87C0]
+/// When a swing's clip begins, the attack command shall immediately give it the scripts' duration when above 0, else
+/// the clip's length less a fifth truncated to whole ms, to within two steps. [PlayAttackAnimationRow 0x006A41A0,
+/// 0x006A41FE, 0x006A423E; BlendLength 0x00694FE0; Swing 0x007A87C0]
 #[test]
 fn a_swing_lasts_the_scripts_duration_or_the_clip_less_its_blend() {
     /// Fixture: the float tolerance of a time in seconds.
     const TOLERANCE: f32 = 1e-6;
     // (case, the scripts' duration ms, the clip's length s, the swing's seconds, its fade s, its clip speed)
+    #[rustfmt::skip]
     const CASES: [(&str, i32, Option<f32>, f32, Option<f32>, f32); 12] = [
         ("the clip less a fifth", 0, Some(2.0), 1.6, Some(0.4), 1.0),
-        (
-            "a duration fits the clip to it",
-            1500,
-            Some(2.5),
-            1.5,
-            Some(0.3),
-            (2.5 - 0.3) / 1.5,
-        ),
-        (
-            "a duration of 1000 fades a fifth of it",
-            1000,
-            Some(2.0),
-            1.0,
-            Some(0.2),
-            (2.0 - 0.2) / 1.0,
-        ),
+        ("a duration fits the clip to it", 1500, Some(2.5), 1.5, Some(0.3), (2.5 - 0.3) / 1.5),
+        ("a duration of 1000 fades a fifth of it", 1000, Some(2.0), 1.0, Some(0.2), (2.0 - 0.2) / 1.0),
         ("a duration below 0 is none", -1000, Some(2.0), 1.6, Some(0.4), 1.0),
-        (
-            "one millisecond is a duration",
-            1,
-            Some(2.0),
-            0.001,
-            Some(0.0),
-            2.0 / 0.001,
-        ),
+        ("one millisecond is a duration", 1, Some(2.0), 0.001, Some(0.0), 2.0 / 0.001),
         ("a 1999 ms clip fades 399 ms", 0, Some(1.9995), 1.6, Some(0.399), 1.0),
         ("a 4 ms clip fades at once", 0, Some(0.004), 0.004, Some(0.0), 1.0),
         ("a 2.5 s clip less its fifth", 0, Some(2.5), 2.0, Some(0.5), 1.0),
-        (
-            "a clip shorter than the duration slowed to it",
-            1500,
-            Some(0.5),
-            1.5,
-            Some(0.3),
-            0.2 / 1.5,
-        ),
-        (
-            "a clip longer than the duration sped to it",
-            1500,
-            Some(4.0),
-            1.5,
-            Some(0.3),
-            3.7 / 1.5,
-        ),
+        ("a clip shorter than the duration slowed to it", 1500, Some(0.5), 1.5, Some(0.3), 0.2 / 1.5),
+        ("a clip longer than the duration sped to it", 1500, Some(4.0), 1.5, Some(0.3), 3.7 / 1.5),
         ("no clip: the duration", 1000, None, 1.0, None, 1.0),
-        (
-            "no clip, no duration: the swing's own",
-            0,
-            None,
-            SWING_SECONDS,
-            None,
-            1.0,
-        ),
+        ("no clip, no duration: the swing's own", 0, None, SWING_SECONDS, None, 1.0),
     ];
     for (case, duration, length, seconds, fade, speed) in CASES {
         let t = swing_timing(duration, length, SWING_SECONDS);
@@ -366,8 +325,8 @@ fn a_swing_lasts_the_scripts_duration_or_the_clip_less_its_blend() {
     assert_eq!(result_heard(&mut s, a), SUCCESSFUL);
 }
 
-/// When an attack command ends, the attack shall immediately play the ranged pause only for an attacker with a ranged
-/// weapon whose command did not succeed. [AttackEnd 0x00746B30]
+/// When an attack command ends, the attack command shall immediately play the ranged pause only for an attacker with a
+/// ranged weapon whose command did not succeed. [AttackEnd 0x00746B30]
 #[test]
 fn an_attacks_end_pauses_a_ranged_attacker_unless_it_succeeded() {
     // (case, the command's status, ranged, pauses)

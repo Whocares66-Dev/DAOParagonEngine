@@ -27,8 +27,8 @@ fn recorded(w: &World, o: u32) -> (Option<i32>, Option<i32>, Option<i32>, [Optio
     )
 }
 
-/// When a swing with no forced result first runs, the attack shall do in this order: run COMMAND_PENDING (35) on the
-/// attacker's script, once, then begin the swing's clip, within one step. [Swing 0x007A87C0, 0x007A8949;
+/// When a swing with no forced result first runs, the attack command shall do in this order: run COMMAND_PENDING (35)
+/// on the attacker's script, once, then begin the swing's clip, within one step. [Swing 0x007A87C0, 0x007A8949;
 /// SignalAttackPending 0x006A4000]
 #[test]
 fn a_swings_command_pending_runs_before_its_clip_begins() {
@@ -47,29 +47,21 @@ fn a_swings_command_pending_runs_before_its_clip_begins() {
     assert_eq!(s.ran(a, COMMAND_PENDING), 1);
 }
 
-/// When a swing or a shot signals its pending, the attack shall immediately run COMMAND_PENDING on the attacker's
-/// script: ints 1 and 1, creator, target and object 0 the attacker, object 1 its target. [SignalAttackPending
-/// 0x006A4000: 0x006A405A, 0x006A4063, 0x006A4078, 0x006A4085, 0x006A4091, 0x006A40A1, 0x006A40AD; ShotPending
-/// 0x007A6591..0x007A65EB]
+/// When a swing or a shot signals its pending, the attack command shall immediately run COMMAND_PENDING on the
+/// attacker's script: ints 1 and 1, creator, target and object 0 the attacker, object 1 its target.
+/// [SignalAttackPending 0x006A4000: 0x006A405A, 0x006A4063, 0x006A4078, 0x006A4085, 0x006A4091, 0x006A40A1, 0x006A40AD;
+/// ShotPending 0x007A6591..0x007A65EB]
 #[test]
 fn command_pending_runs_at_once_on_the_attackers_script_with_its_fields() {
     // The event's target, which DeliverEventScript (0x006985F0) makes the object it runs on for an event left with
     // OBJECT_INVALID (0x0069BB06): GetEventTarget(GetCurrentEvent()) kept as the local object "target".
+    #[rustfmt::skip]
     let record_target = vec![
-        Op::Action {
-            command: crate::scripting::commands::names::GET_CURRENT_EVENT,
-            args: 0,
-        },
-        Op::Action {
-            command: crate::scripting::commands::names::GET_EVENT_TARGET,
-            args: 1,
-        },
+        Op::Action { command: crate::scripting::commands::names::GET_CURRENT_EVENT, args: 0 },
+        Op::Action { command: crate::scripting::commands::names::GET_EVENT_TARGET, args: 1 },
         Op::Const(Value::String("target".into())),
         Op::SelfObject,
-        Op::Action {
-            command: crate::scripting::commands::names::SET_LOCAL_OBJECT,
-            args: 3,
-        },
+        Op::Action { command: crate::scripting::commands::names::SET_LOCAL_OBJECT, args: 3 },
     ];
     for ranged in [false, true] {
         let mut tail = record_target.clone();
@@ -108,7 +100,7 @@ fn command_pending_runs_at_once_on_the_attackers_script_with_its_fields() {
     );
 }
 
-/// When a shot's COMMAND_PENDING returns, the attack shall immediately go on only if the command result is 1,
+/// When a shot's COMMAND_PENDING returns, the attack command shall immediately go on only if the command result is 1,
 /// whatever the hands' results, and fail with -1 otherwise. [ShotPending 0x007A65F0, 0x007A65FC, 0x007A6645]
 #[test]
 fn a_shot_goes_on_only_with_the_command_result_1() {
@@ -172,8 +164,8 @@ fn shooter(forced: i32, answer: Option<i32>) -> (Stage, u32) {
     (s, a)
 }
 
-/// When an attack has a forced result, the attack shall never run COMMAND_PENDING: a swing plays the result, its
-/// records untouched; a shot writes it to the main hand's record and goes on. [Swing 0x007A893E, 0x007A8984;
+/// When an attack has a forced result, the attack command shall never run COMMAND_PENDING: a swing plays the result,
+/// its records untouched; a shot writes it to the main hand's record and goes on. [Swing 0x007A893E, 0x007A8984;
 /// ShotPending 0x007A6554, 0x007A6641, 0x007A6643]
 #[test]
 fn a_forced_result_runs_no_command_pending() {
@@ -220,9 +212,9 @@ fn a_forced_result_runs_no_command_pending() {
     assert_eq!(hands(&s, a)[0].result, HIT, "the forced result is the main hand's");
 }
 
-/// When an attack's turn signals its pending, the attack shall immediately run COMMAND_PENDING on the owner's script:
-/// ints the attack's type and 1, creator and object 0 the owner, object 1 its target. [AttackPendingTurn 0x007A3460:
-/// 0x007A353D..0x007A3590]
+/// When an attack's turn signals its pending, the attack command shall immediately run COMMAND_PENDING on the owner's
+/// script: ints the attack's type and 1, creator and object 0 the owner, object 1 its target. [AttackPendingTurn
+/// 0x007A3460: 0x007A353D..0x007A3590]
 #[test]
 fn an_attacks_turn_runs_command_pending_with_its_fields() {
     let (mut w, mut scripts, owner, target) = turn_scene(TWO_AHEAD, result_is(1));
@@ -238,8 +230,8 @@ fn an_attacks_turn_runs_command_pending_with_its_fields() {
     );
 }
 
-/// When an attack's turn's COMMAND_PENDING returns, the attack shall immediately fail with -1 unless the command result
-/// is 1, a 1 left from before passing, and never reset it. [AttackPendingTurn 0x007A3595]
+/// When an attack's turn's COMMAND_PENDING returns, the attack command shall immediately fail with -1 unless the
+/// command result is 1, a 1 left from before passing, and never reset it. [AttackPendingTurn 0x007A3595]
 #[test]
 fn an_attacks_turn_goes_on_only_with_the_command_result_1() {
     // (case, what the script sets, the result left before, goes on)
@@ -264,18 +256,16 @@ fn an_attacks_turn_goes_on_only_with_the_command_result_1() {
     }
 }
 
-/// If COMMAND_PENDING's script clears its own command, then the attack shall end it once, with the clear's -2, and
-/// never swing. [ReleaseSubActions 0x00745B10; RunCurrentCommand 0x0073CB60]
+/// If COMMAND_PENDING's script clears its own command, then the attack command shall end it once, with the clear's -2,
+/// and never swing. [ReleaseSubActions 0x00745B10; RunCurrentCommand 0x0073CB60]
 #[test]
 fn command_pending_that_clears_its_own_command_ends_it_once_as_cleared() {
     let (mut s, a, t) = fight(CLOSE);
+    #[rustfmt::skip]
     let clear = vec![
         Op::Const(I(1)),
         Op::SelfObject,
-        Op::Action {
-            command: CLEAR_ALL_COMMANDS,
-            args: 2,
-        },
+        Op::Action { command: CLEAR_ALL_COMMANDS, args: 2 },
         Op::MovSp(-4),
     ];
     s.listen(a, on(COMMAND_PENDING, clear));

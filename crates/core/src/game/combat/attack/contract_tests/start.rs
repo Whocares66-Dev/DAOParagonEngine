@@ -23,8 +23,8 @@ const UNTYPED: i32 = 99;
 /// [`PLAIN`]'s appearance row of a beast (its CombatModelTree combat_beast).
 const BEAST: i32 = 2;
 
-/// When an attack command starts, the attack shall immediately write its target as the attacker's attack target,
-/// living or dead; a target naming no object shall write none. [AttackStart 0x00742FD0, 0x00743038]
+/// When an attack command starts, the attack command shall immediately write its target as the attacker's attack
+/// target, living or dead; a target naming no object shall write none. [AttackStart 0x00742FD0, 0x00743038]
 #[test]
 fn an_attacks_start_writes_its_target_as_the_attack_target() {
     // (case, the target is the foe (else an id of no object), the foe dead, the attack target after)
@@ -55,8 +55,8 @@ fn an_attacks_start_writes_its_target_as_the_attack_target() {
     }
 }
 
-/// When an attack command starts, the attack shall immediately add its approach to the target, not yet begun; an
-/// attacker that is no creature, or a target naming no object, shall start nothing. [AttackStart 0x00742FD0:
+/// When an attack command starts, the attack command shall immediately add its approach to the target, not yet begun;
+/// an attacker that is no creature, or a target naming no object, shall start nothing. [AttackStart 0x00742FD0:
 /// 0x00743006, 0x0074302C, 0x0074326E]
 #[test]
 fn an_attacks_start_adds_its_approach_to_the_target() {
@@ -149,8 +149,8 @@ fn a_ranged_weapon_is_a_humanoids_main_hand_bow_or_staff() {
     }
 }
 
-/// When a ranged attack starts, the attack shall immediately take the approach's range from the main-hand item's
-/// Range, 65505 with none, capped at 60. [AttackStart 0x0074309D, 0x0074305D; ClampReach60 0x0069F330]
+/// When a ranged attack starts, the attack command shall immediately take the approach's range from the main-hand
+/// item's Range, 65505 with none, capped at 60. [AttackStart 0x0074309D, 0x0074305D; ClampReach60 0x0069F330]
 #[test]
 fn a_ranged_attacks_range_is_the_weapons_capped_at_60() {
     // (case, the kit's Range, base item, the approach's range)
@@ -171,9 +171,9 @@ fn a_ranged_attacks_range_is_the_weapons_capped_at_60() {
     }
 }
 
-/// When an attack starts, the attack shall immediately take its approach's spaces for the command: a melee approach the
-/// attacker's, a ranged one both creatures', 0 for a target no creature. [AttackStart 0x007431AB, 0x007430B7;
-/// PersonalSpaces 0x00695320]
+/// When an attack starts, the attack command shall immediately take its approach's spaces for the command: a melee
+/// approach the attacker's, a ranged one both creatures', 0 for a target no creature. [AttackStart 0x007431AB,
+/// 0x007430B7; PersonalSpaces 0x00695320]
 #[test]
 fn an_attacks_approach_takes_its_spaces_at_the_start() {
     /// Fixture: the float tolerance of a sum of two spaces.
@@ -205,8 +205,8 @@ fn an_attacks_approach_takes_its_spaces_at_the_start() {
     }
 }
 
-/// When an attack starts, the attack shall immediately give either approach the command's float 5 as its timeout, and
-/// none for a command without it. [AttackStart 0x00743137, 0x007431DC]
+/// When an attack starts, the attack command shall immediately give either approach the command's float 5 as its
+/// timeout, and none for a command without it. [AttackStart 0x00743137, 0x007431DC]
 #[test]
 fn an_attacks_approach_times_out_at_the_commands_float_5() {
     /// Fixture: the command's float 5.
@@ -226,8 +226,8 @@ fn an_attacks_approach_times_out_at_the_commands_float_5() {
     }
 }
 
-/// When an attack is queued at a target out of reach, the attack shall do in this order: walk, turn to the target,
-/// begin the swing's clip. [AttackStart 0x00742FD0; AttackPrepare 0x007A6150]
+/// When an attack is queued at a target out of reach, the attack command shall do in this order: walk, turn to the
+/// target, begin the swing's clip. [AttackStart 0x00742FD0; AttackPrepare 0x007A6150]
 #[test]
 fn an_attack_approaches_then_turns_then_swings() {
     let (mut s, a, t) = fight(FAR);
