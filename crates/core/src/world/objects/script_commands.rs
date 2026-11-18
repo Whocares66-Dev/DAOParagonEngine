@@ -999,57 +999,6 @@ mod tests {
         assert!(deactivation_animated(Vec::new()));
     }
 
-    /// A placeable's maximum health as Deprecated_GetMaxHealth (0x0065A2C0) reads it through slot +0x128,
-    /// `CCPlaceable::GetMaxHealth` (0x00750F60).
-    fn placeable_max_health(w: &mut World, caller: u32, p: u32) -> Vec<Value> {
-        crate::test_support::call(
-            w,
-            caller,
-            crate::scripting::commands::names::DEPRECATED_GET_MAX_HEALTH,
-            &[Value::Object(p)],
-        )
-    }
-
-    /// `CCPlaceable::GetMaxHealth` (0x00750F60): the int at +0x670 as it was kept, with no clamping.
-    #[test]
-    fn get_max_health_0x00750f60_answers_the_placeable_maximum_as_set() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        for max in [70, 1, 0, -1, 40000] {
-            w.get_mut(p)
-                .unwrap()
-                .state
-                .insert(crate::world::objects::MAX_HEALTH, max);
-            assert_eq!(placeable_max_health(&mut w, c, p), [Value::Int(max)]);
-        }
-    }
-
-    /// `CCPlaceable::GetMaxHealth` (0x00750F60) of a placeable with no maximum set: `InitFields` zeroes +0x670 (0x0074EEC4).
-    #[test]
-    fn get_max_health_0x00750f60_of_a_placeable_with_none_set_is_0() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        assert_eq!(placeable_max_health(&mut w, c, p), [Value::Int(0)]);
-    }
-
-    /// `CCPlaceable::GetMaxHealth` (0x00750F60) reads +0x670 only: the health (+0x66C) neither replaces nor raises it, even
-    /// above the maximum.
-    #[test]
-    fn get_max_health_0x00750f60_is_apart_from_the_health() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert("health", 90);
-        assert_eq!(placeable_max_health(&mut w, c, p), [Value::Int(0)]);
-        w.get_mut(p)
-            .unwrap()
-            .state
-            .insert(crate::world::objects::MAX_HEALTH, 30);
-        assert_eq!(placeable_max_health(&mut w, c, p), [Value::Int(30)]);
-        assert_eq!(w.health_of(p), 90);
-    }
 }
 
 #[cfg(test)]
@@ -2051,36 +2000,6 @@ mod set_health_tests {
             .count()
     }
 
-    fn interactive(w: &World, o: u32) -> bool {
-        w.get(o).unwrap().state.get("interactive").is_none_or(|&v| v != 0)
-    }
-
-    /// 0x0074E92F: a placeable's +0x66C is the value, with no clamp to its maximum.
-    #[test]
-    fn set_health_stores_a_placeables_health_unclamped() {
-        let (mut w, area) = world();
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert("max_health", 10);
-        assert_eq!(set_health(&mut w, p, 25), []);
-        assert_eq!(get_health(&mut w, p), [Value::Int(25)]);
-        assert!(interactive(&w, p));
-    }
-
-    /// 0x0074E8EA..0x0074E905: at 0 or less, an empty placeable is made not interactive; one holding an item stays so.
-    #[test]
-    fn set_health_to_0_makes_an_empty_placeable_not_interactive() {
-        let (mut w, area) = world();
-        let empty = w.add(ObjectType::Placeable, "e", "e", area, Vec3::ZERO);
-        let full = w.add(ObjectType::Placeable, "f", "f", area, Vec3::ZERO);
-        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        w.get_mut(full).unwrap().inventory.push(item);
-        set_health(&mut w, empty, 0);
-        set_health(&mut w, full, -3);
-        assert!(!interactive(&w, empty));
-        assert!(interactive(&w, full));
-        assert_eq!(get_health(&mut w, full), [Value::Int(-3)]);
-    }
-
     /// `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's current, which GetHealth reads; alive above 0.
     #[test]
     fn set_health_sets_a_creatures_current_health() {
@@ -2229,17 +2148,6 @@ mod get_max_health_tests {
         f.set_property(c, HEALTH, MODIFIER, 10.0);
         f.set_property(c, HEALTH, CURRENT, 12.0);
         assert_eq!(get_max_health(&mut w, c), [Value::Int(50)]);
-    }
-
-    /// `CCPlaceable::GetMaxHealth` (0x00750F60): its +0x670, not its current health (+0x66C).
-    #[test]
-    fn get_max_health_is_a_placeables_maximum() {
-        let (mut w, area) = world();
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let x = w.get_mut(p).unwrap();
-        x.state.insert(MAX_HEALTH, 30);
-        x.state.insert("health", 7);
-        assert_eq!(get_max_health(&mut w, p), [Value::Int(30)]);
     }
 
     /// Slot 0x128 of any other object, a waypoint or an item: -1.

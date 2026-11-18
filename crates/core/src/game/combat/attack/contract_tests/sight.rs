@@ -6,9 +6,8 @@
 use super::*;
 use crate::game::combat::attack::line_of_sight::{
     CREATURE_SIGHT_MASK, DEFAULT_HEAD, NO_IGNORE, PLACEABLE_SIGHT_MASK, PLC_AT_DEST_AREA_TAG, RAISED_END_REACH,
-    SIGHT_BLOCKING_BASE_TYPE, SIGHT_BLOCKING_DOOR, attack_sight_ray, head_height, line_of_sight_passes,
-    line_of_sight_raised, placeable_blocks_sight, placeable_strike_point, point_sight_ray, ranged_sight_offset,
-    sight_ray,
+    SIGHT_BLOCKING_DOOR, attack_sight_ray, head_height, line_of_sight_passes, line_of_sight_raised, point_sight_ray,
+    ranged_sight_offset, sight_ray,
 };
 use crate::game::combat::attack::tests_support::PLAIN;
 use crate::game::combat::combat_data::DrawnHand;
@@ -19,7 +18,6 @@ use crate::scripting::commands::names::CHECK_LINE_OF_SIGHT_OBJECT;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::{call, creature, world};
 use crate::world::World;
-use crate::world::doors;
 use crate::world::state::object::ObjectType;
 
 /// [`PLAIN`]'s base items: a bow, a staff and a sword; and the humanoid's appearance row.
@@ -242,46 +240,6 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     }
 }
 
-/// When a placeable's strike point is asked, the placeable shall immediately answer its first crust hook 1 node,
-/// divided by its w unless 0, in place of its position, else its position. [GetStrikePoint 0x0074D580: 0x0074D5C2,
-/// 0x0074D5C6, 0x0074D5F1; FindCrustHookNode 0x00547D20; NormalizeW 0x004D4650]
-#[test]
-fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
-    const AT: Vec3 = Vec3::new(3.0, -2.0, 0.5);
-    // (case, the crust nodes, the strike point)
-    /// A node of hook 1's place.
-    const NODE: Vec3 = Vec3::new(4.0, 1.0, 2.0);
-    #[rustfmt::skip]
-    let cases: [(&str, Vec<(i32, Vec3)>, Vec3); 5] = [
-        ("no model's nodes", vec![], AT),
-        ("no node of hook 1", vec![(0, Vec3::X * 9.0), (2, Vec3::X * 7.0)], AT),
-        ("the hook 1 node, not added", vec![(1, NODE)], NODE),
-        ("the first of hook 1", vec![(4, Vec3::Y), (1, NODE), (1, Vec3::X * 5.0), (0, Vec3::Y)], NODE),
-        ("two of hook 1: the first", vec![(1, NODE), (1, Vec3::X * 9.0)], NODE),
-    ];
-    for (case, nodes, point) in cases {
-        let (mut w, area) = world();
-        let lever = w.add(ObjectType::Placeable, "lever", "lever", area, AT);
-        w.get_mut(lever).unwrap().creature.crust_nodes = nodes;
-        assert_eq!(placeable_strike_point(w.get(lever).unwrap()), point, "{case}");
-        let me = creature(&mut w, area, 0, Vec3::ZERO);
-        let ray = attack_sight_ray(&crate::scripting::delivery::functions(&mut w), me, lever).unwrap();
-        assert!(close(ray.to, point), "{case}: the sight runs to it");
-    }
-    // The node's world place divided through by its w; a w of 0 taken as 1.
-    let at = Vec3::new(1.0, 1.0, 1.0);
-    // (case, the node, the point)
-    let cases: [(&str, Option<[f32; 4]>, Vec3); 4] = [
-        ("w 2", Some([2.0, 4.0, 6.0, 2.0]), Vec3::new(1.0, 2.0, 3.0)),
-        ("w 1", Some([2.0, 4.0, 6.0, 1.0]), Vec3::new(2.0, 4.0, 6.0)),
-        ("w 0", Some([2.0, 4.0, 6.0, 0.0]), Vec3::new(2.0, 4.0, 6.0)),
-        ("no node", None, at),
-    ];
-    for (case, node, point) in cases {
-        assert_eq!(doors::aim_point(at, node), point, "{case}");
-    }
-}
-
 /// When a point's sight is asked, the attack command shall immediately cast a ray under mask 0x24 from the creature to
 /// the point, both raised 1.8 in z, the point its end; none from no area. [LineOfSightToPoint 0x0067C700: 0x0067C713,
 /// 0x0067C723, 0x0067C73A; LineOfSightRaised 0x0067C610: 0x0067C64E, 0x0067C67D]
@@ -332,23 +290,6 @@ fn a_hit_blocks_the_sight_unless_a_see_through_or_ignored_placeable() {
     let a = creature(&mut w, area, 0, Vec3::ZERO);
     let b = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
     assert_eq!(call(&mut w, a, CHECK_LINE_OF_SIGHT_OBJECT, &[O(a), O(b)]), [I(1)]);
-}
-
-/// When a placeable is hit by a sight ray, the placeable shall immediately block the sight only for its BaseType 1, a
-/// door, or 8. [BlocksSight 0x0067A670: 0x0067A676, 0x0067A67A, 0x0067A67E]
-#[test]
-fn only_a_door_or_base_type_8_blocks_sight() {
-    for t in [SIGHT_BLOCKING_DOOR, SIGHT_BLOCKING_BASE_TYPE] {
-        assert!(placeable_blocks_sight(Some(t)), "{t}");
-        assert!(
-            !line_of_sight_passes(true, Some((7, placeable_blocks_sight(Some(t)))), OBJECT_INVALID),
-            "{t}"
-        );
-    }
-    for t in [0, 2, 3, 4, 5, 6, 7, 9, 10, 255] {
-        assert!(!placeable_blocks_sight(Some(t)), "base type {t}");
-    }
-    assert!(!placeable_blocks_sight(None), "no row");
 }
 
 /// If a sight ray is blocked by a hit strictly within 0.1 m of its unraised end, in three axes, then the area shall

@@ -1,14 +1,11 @@
 //! Tests of items: their script functions, equipping, the inventory, the weapon style and ammunition.
 
 use crate::math::Vec3;
-use crate::scripting::commands::names::{CREATE_ITEM_ON_OBJECT, STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::*;
 use crate::scripting::commands::NO_PERM_DEATH_CLEAR;
-use crate::scripting::machine::Machine;
-use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::Value;
 use crate::world::World;
 use crate::world::game::Data;
@@ -227,39 +224,6 @@ impl Data for Tables {
     }
 }
 
-/// Calls a script function with arguments, with the tables, and answers what it left.
-pub(super) fn call(world: &mut World, data: &Tables, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    call_over(world, data, caller, command, None, args)
-}
-
-/// As [`call`], with `below` pushed first, under the arguments and not one of them: what the function leaves of the
-/// stack it did not take.
-fn call_over(
-    world: &mut World,
-    data: &Tables,
-    caller: u32,
-    command: u16,
-    below: Option<Value>,
-    args: &[Value],
-) -> Vec<Value> {
-    let mut ops: Vec<Op> = below.into_iter().map(Op::Const).collect();
-    ops.extend(args.iter().rev().cloned().map(Op::Const));
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(data);
-    machine.run(&script, &mut f).unwrap();
-    machine.stack().to_vec()
-}
-
-use Value::{Int as I, Object as O};
-
 /// A resource cell: what the exe's `StackPopResource` (0x00A2F5F0) takes where a command wants a resource.
 pub(super) fn r(text: &str) -> Value {
     Value::Resource(Arc::from(text))
@@ -271,34 +235,6 @@ pub(super) fn s(text: &str) -> Value {
 
 pub(super) fn armour(w: &World, c: u32) -> f32 {
     crate::game::combat::property(w.get(c).unwrap(), 11, crate::world::properties::TOTAL)
-}
-
-fn creature(w: &mut World) -> u32 {
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
-}
-
-/// A world with the item tables, the hero and a chest (a placeable).
-fn store_party_fixture() -> (World, Tables, u32, u32) {
-    let data = Tables::new();
-    let mut w = World::default();
-    let hero = w.hero();
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
-    (w, data, hero, chest)
-}
-
-/// One item of the template `what` made on `to` (CreateItemOnObject), its id.
-fn give(w: &mut World, data: &Tables, to: u32, what: &str) -> u32 {
-    let caller = w.hero();
-    let v = call(
-        w,
-        data,
-        caller,
-        CREATE_ITEM_ON_OBJECT,
-        &[r(what), O(to), I(1), s(""), I(0), I(1)],
-    );
-    let [O(i)] = v[..] else { panic!() };
-    i
 }
 
 /// A creature made from its template (CreateObject, the remote's spawn) has its appearance, and the
@@ -342,91 +278,3 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
 
 // `CCCreature::LoadEquipItemList` (0x006BCC30): a template's Equip_ItemList equipped, each entry the slot refuses put in the
 // backpack, then with bReplaceInventory its ItemList loaded into the backpack.
-
-/// The object's valid innate effects of type 2, the interactive marker (`AddInteractiveEffect` 0x0069B900 adds one,
-/// `RemoveInnateType2Effects` 0x0069B830 ends them).
-fn interactive_markers(w: &World, o: u32) -> usize {
-    let innate = crate::game::effects::DURATION_INNATE;
-    let marker = crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER;
-    let listed = &w.get(o).unwrap().effects;
-    listed
-        .iter()
-        .filter(|e| e.kind == marker && e.duration_type == innate && !e.invalid)
-        .count()
-}
-
-/// A stale interactive marker: an innate effect of type 2 listed with no visual made.
-fn stale_marker() -> crate::game::effects::EffectData {
-    crate::game::effects::EffectData {
-        id: 9001,
-        kind: crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER,
-        duration_type: crate::game::effects::DURATION_INNATE,
-        ..Default::default()
-    }
-}
-
-/// Whether the chest's slot 0x94 answers that it shows the marker (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940).
-fn chest_shows(w: &World, data: &Tables, chest: u32) -> bool {
-    crate::world::objects::placeables::placeable_should_show_interactive_effect(w, Some(data), chest)
-}
-
-/// The store's last call is `CCObject::SetObjectInteractive(1)` (0x0069BA70, CALL at 0x00638E85), the whole function: after
-/// the byte the chest's slot 0x94 is asked, and the marker is added where it answers yes (`AddInteractiveEffect` 0x0069B900)
-/// and its innate type 2 effects ended where it answers no (`RemoveInnateType2Effects` 0x0069B830). So after the store
-/// the chest carries the marker exactly where its slot says so, whether it carried one before or not.
-#[test]
-fn store_party_inventory_0x00638d10_leaves_the_chests_marker_as_its_slot_0x94_answers() {
-    for stale in [false, true] {
-        let (mut w, data, hero, chest) = store_party_fixture();
-        give(&mut w, &data, hero, "sword");
-        if stale {
-            w.get_mut(chest).unwrap().effects = vec![stale_marker()].into();
-        }
-        call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
-        let shows = chest_shows(&w, &data, chest);
-        assert_eq!(
-            interactive_markers(&w, chest),
-            usize::from(shows),
-            "a marker before: {stale}"
-        );
-    }
-}
-
-/// StoreFollowerInventory ends the same way (`SetObjectInteractive(1)` 0x0069BA70 on the chest).
-#[test]
-fn store_follower_inventory_leaves_the_chests_marker_as_its_slot_0x94_answers() {
-    for stale in [false, true] {
-        let (mut w, data, hero, chest) = store_party_fixture();
-        let follower = creature(&mut w);
-        give(&mut w, &data, follower, "sword");
-        if stale {
-            w.get_mut(chest).unwrap().effects = vec![stale_marker()].into();
-        }
-        call(&mut w, &data, hero, STORE_FOLLOWER_INVENTORY, &[O(follower), O(chest)]);
-        let shows = chest_shows(&w, &data, chest);
-        assert_eq!(
-            interactive_markers(&w, chest),
-            usize::from(shows),
-            "a marker before: {stale}"
-        );
-    }
-}
-
-/// CreateItemOnObject onto a placeable ends in `SetObjectInteractive(1)` (0x0069BA70, CALL at 0x00673896): the chest
-/// given items carries the marker exactly where its slot 0x94 says so.
-#[test]
-fn create_item_on_object_leaves_a_placeables_marker_as_its_slot_0x94_answers() {
-    for stale in [false, true] {
-        let (mut w, data, _, chest) = store_party_fixture();
-        if stale {
-            w.get_mut(chest).unwrap().effects = vec![stale_marker()].into();
-        }
-        give(&mut w, &data, chest, "sword");
-        let shows = chest_shows(&w, &data, chest);
-        assert_eq!(
-            interactive_markers(&w, chest),
-            usize::from(shows),
-            "a marker before: {stale}"
-        );
-    }
-}

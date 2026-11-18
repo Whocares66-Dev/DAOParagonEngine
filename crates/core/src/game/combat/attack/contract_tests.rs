@@ -23,7 +23,7 @@
 //!   0x006A41A0, `RaiseAttackImpact` 0x006A6080);
 //! - the creature: `CCCreature`'s own answers (personal space 0x006A21A0, the strike point, reach);
 //! - the area: `CCArea::LineOfSight` 0x0067C700 and the sight ray's hits (the world's; lodged here until its rollout);
-//! - the placeable: `CCPlaceable`'s strike point and sight block (the placeables'; lodged here until their rollout).
+//! - the placeable: `CCPlaceable`'s strike point and sight block, moved to world/objects/placeable/contract_tests/points.rs.
 //!
 //! The stage's attacker has the body of the carriers' own tests ([`Recorded`]): it stands on open ground, has a swing
 //! clip of [`CLIP`] seconds with its impact event at [`IMPACT`] and a "Left" one at [`LEFT_IMPACT`], and takes a turn
