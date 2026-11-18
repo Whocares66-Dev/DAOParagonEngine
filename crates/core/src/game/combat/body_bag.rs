@@ -15,12 +15,18 @@ use crate::world::state::object::ObjectType;
 pub(super) const BODY_BAG: &str = "gen_ip_bodybag";
 const BODY_BAG_SCRIPT: &str = "placeable_core";
 
+/// The body bag a creature records (+0x790) as it stands: what SpawnBodyBag or a save wrote, else the constructor's
+/// OBJECT_INVALID (`OR EDI, -1` at 0x006BA1DB, stored at 0x006BA3B4 by `CCCreature::CCCreature` 0x006B9ED0). Every reader
+/// of the link reads it here.
+pub(crate) fn recorded_body_bag(o: &crate::world::state::object::Object) -> u32 {
+    o.state.get("body_bag").map_or(OBJECT_INVALID, |&b| b as u32)
+}
+
 /// A creature's body bag, where SpawnBodyBag left one that is still there.
 pub(crate) fn body_bag(world: &World, creature: u32) -> u32 {
     world
         .get(creature)
-        .and_then(|o| o.state.get("body_bag"))
-        .map(|&b| b as u32)
+        .map(recorded_body_bag)
         .filter(|&b| world.get(b).is_some())
         .unwrap_or(OBJECT_INVALID)
 }
@@ -32,8 +38,7 @@ pub(crate) fn get_creature_body_bag(world: &World, creature: u32) -> u32 {
     world
         .get(creature)
         .filter(|o| o.kind == ObjectType::Creature)
-        .and_then(|o| o.state.get("body_bag"))
-        .map_or(OBJECT_INVALID, |&b| b as u32)
+        .map_or(OBJECT_INVALID, recorded_body_bag)
 }
 
 /// Whether a creature has anything to loot (`CCCreature::HasLootableItems` `0x006A90D0`, DAOLib dev/COMBAT.md, "Loot"): money first (the count at
@@ -91,7 +96,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
         return;
     }
     // +0x790 as it stands (0x006A9255, 0x006A92B9): a bag destroyed since is still recorded.
-    let recorded = o.state.get("body_bag").map_or(OBJECT_INVALID, |&b| b as u32);
+    let recorded = recorded_body_bag(o);
     if !force
         && !(world.creature_dead(creature)
             && (has_loot(world, o) || recorded != OBJECT_INVALID)

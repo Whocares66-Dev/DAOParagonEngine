@@ -162,8 +162,9 @@ pub(crate) fn decayable(world: &World, tables: &dyn Data, creature: u32) -> bool
 /// both), so the loot moved (`fill_body_bag`, by the bag's link) is this creature's.
 fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     let Some(o) = game.world.get(creature) else { return };
-    let bag = o.state.get("body_bag").map(|&b| b as u32);
-    if o.creature.decay.stepped || (bag.is_none() && o.creature.decay.dead_ms < NO_BAG_WAIT_MS) {
+    // +0x790 against OBJECT_INVALID (`CMP EDI, -0x1` at 0x006B98F3): a recorded -1, as a save may hold, is no bag.
+    let bag = super::body_bag::recorded_body_bag(o);
+    if o.creature.decay.stepped || (bag == crate::scripting::value::OBJECT_INVALID && o.creature.decay.dead_ms < NO_BAG_WAIT_MS) {
         return;
     }
     if !decayable(game.world, game.tables(), creature) || game.world.get(creature).is_some_and(pooled) {
@@ -177,8 +178,7 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     destroy::queue(game.world, creature, at);
     // The recorded bag as `GetPlaceableById` (0x005D5B40, CALL 0x006B993E) answers it: none when it is gone or no placeable
     // (0x006B9947 `JZ`), and then nothing more.
-    let bag = bag.filter(|&b| game.world.get(b).is_some_and(|b| b.kind == ObjectType::Placeable));
-    if let Some(bag) = bag {
+    if game.world.get(bag).is_some_and(|b| b.kind == ObjectType::Placeable) {
         loot::fill_body_bag(game, bag);
         init_body_bag_from_creature(game, bag, creature);
         shimmer::add_marker(game, bag); // CALL 0x006B995B
@@ -849,6 +849,19 @@ mod tests {
         bagged(&mut w, b);
         decay_corpse(&mut w, b, false);
         assert!(stepped(&w, b), "a bag recorded: no wait");
+    }
+
+    /// When a corpse's recorded body bag is OBJECT_INVALID, as a save may write it, the corpse shall wait 15000 ms dead
+    /// before its decay step, as one that never recorded a bag does. [CCCreature::DecayCorpse 0x006B98E0: `CMP EDI, -0x1`
+    /// at 0x006B98F3, the `JL` at 0x006B9902; CCCreature::CCCreature 0x006B9ED0: -1 stored at 0x006BA3B4]
+    #[test]
+    fn a_bag_recorded_as_invalid_is_no_bag_to_the_decay_step() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().state.insert("body_bag", -1);
+        w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS - 1.0;
+        decay_corpse(&mut w, c, false);
+        assert!(!stepped(&w, c));
     }
 
     /// 0x006B9904..0x006B990B: a corpse `CanCorpseDecay` refuses (a non-combatant) is not stepped.

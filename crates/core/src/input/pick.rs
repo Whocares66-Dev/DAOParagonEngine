@@ -296,9 +296,7 @@ fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
     if o.kind != crate::world::state::object::ObjectType::Creature {
         return;
     }
-    let Some(bag) = o.state.get("body_bag").map(|&b| b as u32) else {
-        return;
-    };
+    let bag = crate::game::combat::body_bag::recorded_body_bag(o);
     if let Some(b) = world.get_mut(bag).filter(|b| {
         b.kind == crate::world::state::object::ObjectType::Placeable
             && b.state

@@ -356,16 +356,16 @@ impl World {
         // A creature's destructor (0x006BAFE0) destroys its body bag (+0x790) with it only while the bag is still a body bag
         // (+0x600 != 0, 0x006BB17F; JZ 0x006BB185 skips it): the decay's `InitBodyBagFromCreature` (0x007526F0) clears that
         // flag, so a decayed corpse's bag stays, its link (+0x664) left as it was.
+        let bag = crate::game::combat::body_bag::recorded_body_bag(&o);
         if o.kind == ObjectType::Creature
-            && let Some(&bag) = o.state.get("body_bag")
-            && self.get(bag as u32).is_some_and(|b| {
+            && self.get(bag).is_some_and(|b| {
                 b.kind == ObjectType::Placeable
                     && b.state
                         .get(crate::world::objects::placeables::IS_BODY_BAG)
                         .is_some_and(|&f| f != 0)
             })
         {
-            self.destroy(bag as u32);
+            self.destroy(bag);
         }
         Some(o)
     }
