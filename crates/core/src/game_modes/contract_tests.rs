@@ -34,12 +34,11 @@
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled. Items 1 to 6 are the game modes page's part 7.
 //!
-//! 1. The app's bridge `World::switch_mode_now` makes a switch in the caller's stack for the host's sites (the save's
-//!    begin and end, the GUI mode's enter and leave, character creation's enter, a saved game's and a transition's
-//!    load), where the exe files a request or reports a fact and the next update switches (0x00641F9A). The
-//!    requirements here state the exe's rule through core's requests and facts; the app's sites are not core's.
-//! 2. A conversation's `Playing::close` and `finish` make the update's switch inside their own call (through the
-//!    bridge), because the app drops the conversation on its next line; the exe's switch is the next update's.
+//! 1. Settled (faa33ac8, 88094ee7): the app's bridge that switched in the caller's stack is gone; every switch is
+//!    the controller's update's (0x00641F9A), and the host's sites file a request or report a fact. The number is
+//!    kept so the later items keep theirs.
+//! 2. Settled: a conversation's `Playing::close` marks the mode finished (`GameModeDialog::MarkFinished` 0x0068D810)
+//!    and the next update's switch leaves it; nothing switches inside the call.
 //! 3. The world's gate (slot +0x48, asked once at 0x00641FA8) is asked in several places (`runs_world` in the AI
 //!    slice, the world's update, the app's rooms); the requirements ask it through the objects' and the client pass's
 //!    holds.
