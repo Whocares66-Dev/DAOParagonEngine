@@ -1,9 +1,10 @@
 //! The party's requirements: following, the party's tick, the click's move and the group move (`CCParty::Update`,
 //! `PartyFollow`, `CCParty::MoveGroupTo`, `PlayerSteering::MoveToPoint`, the explore mode's move click). A
-//! requirement's cases are its test's named blocks.
+//! requirement's cases are the named rows of its test's table.
 
 use super::*;
 use crate::game::combat::attack::reach::per_space;
+use crate::game::combat::combat_data::CombatState;
 use crate::game::combat::perception::distance_2d;
 use crate::game::commands::JUMP_TO_LOCATION;
 use crate::game::commands::MOVE_TO_LOCATION;
@@ -22,7 +23,6 @@ use crate::game::party::membership::set_follower_state;
 use crate::game::party::selection::select_all;
 use crate::game::party::selection::selection;
 use crate::game::party::selection::set_selection;
-use crate::game::party::tests_support::party_of;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -31,18 +31,15 @@ use crate::scripting::commands::names::SET_LOCAL_INT;
 use crate::test_support::creature;
 use crate::test_support::trace::{Seen, Trace, seen};
 use crate::test_support::world;
+use crate::world::placement::SafeSearch;
 
 /// A follower farther than this from the leader catches up (0x00AE1998), a metre more adding 1 / 2.5 m/s (0x0076050B).
 const CATCH_UP_FROM: f32 = 2.0;
 const CATCH_UP_PER: f32 = 2.5;
 /// The sides flip at most this often, seconds (0x00C1CED0).
 const FLIP_EVERY: f32 = 0.26;
-/// What the start distance adds to a slot's length, and again for a standing leader (0x00C0D230, 0x00AE7108).
-const MARGIN: f32 = 2.0;
 /// A spot this near on the ground is not issued (0x00ADDC94).
 const NEAR: f32 = 1.0;
-/// A movement direction shorter than this gives way to the facing (0x00B1CE68).
-const UNIT: f32 = 0.99;
 /// A slot past the walking formation is this long (0x00AE7308).
 const SLOT_LENGTH_PAST: f32 = 5.0;
 /// GetSafeLocation's reach for a slot past the formation (0x00ADEF1C) and for an arrival slot (0x00AE7308).
@@ -62,6 +59,12 @@ const SAME_DESTINATION: f32 = 0.1;
 const STAGGER_MS: i32 = 300;
 /// The training step a move click answers (0x0070CAAB).
 const TRAINING_MOVE: i32 = 0x431;
+/// script.ldf's `EFFECT_FLAG_DISABLE_MOVEMENT`.
+const DISABLE_MOVEMENT: i32 = 1;
+/// Fixture: far enough behind the leader that a follower sets off, within its perception.
+const BEHIND: Vec3 = Vec3::new(0.0, -20.0, 0.0);
+/// Fixture: far enough behind the leader to be out of any perception range.
+const FAR_BEHIND: Vec3 = Vec3::new(0.0, -80.0, 0.0);
 
 /// A world with the hero at the origin facing +y (facing 0), exploring, and `n` followers in its
 /// party, each perceived by it, at `at`.
@@ -73,11 +76,21 @@ fn party(n: usize, at: Vec3) -> (World, Vec<u32>) {
     let mut followers = Vec::new();
     for i in 0..n {
         let f = w.add(ObjectType::Creature, &format!("f{i}"), "", area, at);
-        crate::game::party::membership::set_follower_state(&mut w, f, ACTIVE);
+        set_follower_state(&mut w, f, ACTIVE);
         w.get_mut(hero).unwrap().creature.perception.insert(f);
         followers.push(f);
     }
     (w, followers)
+}
+
+/// A creature in the hero's area at `at`, perceived by it, made a non-party follower (`AddNonPartyFollower`).
+fn non_party(w: &mut World, tag: &str, at: Vec3) -> u32 {
+    let hero = w.hero();
+    let area = w.get(hero).unwrap().area;
+    let o = w.add(ObjectType::Creature, tag, "", area, at);
+    w.get_mut(hero).unwrap().creature.perception.insert(o);
+    crate::game::party::membership::add_non_party_follower(w, o);
+    o
 }
 
 /// The script functions with the install's commands.gda add behaviours.
@@ -105,12 +118,14 @@ fn follow_with(w: &mut World, grid: &dyn crate::world::game::Data) {
     party_follow(&mut f, 0.6, None);
 }
 
+/// What a creature is doing or is to do first: its kind, its place, whether it runs.
 fn goal(w: &World, o: u32) -> Option<(i32, Vec3, bool)> {
     let o = w.get(o)?;
     let c = o.current.as_ref().or(o.commands.front())?;
     Some((c.kind, c.location?.position, c.ints.first() == Some(&1)))
 }
 
+/// Within 1e-4 m on each axis.
 fn near(a: Vec3, b: Vec3) -> bool {
     (a - b).to_array().iter().all(|d| d.abs() < 1e-4)
 }
@@ -120,24 +135,45 @@ fn would_be_of(w: &mut World, o: u32, leader: u32, ground: Option<Ground>) -> Op
     get_follower_would_be_location(&Functions::new(w), o, leader, ground)
 }
 
-/// `would_be_location` over `w` with `grid` as the host.
+/// `would_be_location` over `w` with `grid` as the host, the hero leading.
 fn would_be_with(
     w: &mut World,
     grid: &dyn crate::world::game::Data,
     follower: u32,
     slot: i32,
     arrival: bool,
-    ground: Option<Ground>,
 ) -> Option<Vec3> {
     let leader = w.hero();
     let mut f = Functions::new(w);
     f.data = Some(grid);
-    would_be_location(&f, follower, leader, slot, arrival, ground)
+    would_be_location(&f, follower, leader, slot, arrival, None)
 }
 
 /// The creature's party byte (+0xC95, `InPartyByte` 0x0069F140) set, as its update sets it for a party member.
 fn party_byte(w: &mut World, o: u32) {
     w.get_mut(o).unwrap().creature.timers.party_byte = true;
+}
+
+/// The creature put at `at`.
+fn put(w: &mut World, o: u32, at: Vec3) {
+    w.get_mut(o).unwrap().position = at;
+}
+
+/// The host's word that `o` walks a path ending at `destination` along `direction`.
+fn walk_to(w: &mut World, o: u32, destination: Vec3, direction: Vec2) {
+    w.party_state.motion.insert(o, Motion { destination, direction });
+}
+
+fn set_combat(w: &mut World, o: u32, state: CombatState) {
+    w.get_mut(o).unwrap().creature.combat.set_state(state);
+}
+
+/// Gives `o` an effect with these flags (`GetEffectsFlags` 0x00A64740 ORs them in).
+fn disable(w: &mut World, o: u32, flags: i32) {
+    w.get_mut(o).unwrap().effects.push(EffectData {
+        flags,
+        ..EffectData::default()
+    });
 }
 
 /// A walk grid as `SlotLocation` asks it: the free spot `free_formation_spot` gives, whether the straight walk passes,
@@ -146,13 +182,13 @@ fn party_byte(w: &mut World, o: u32) {
 struct SlotGrid {
     free: Option<Vec3>,
     straight: bool,
-    safe: crate::world::placement::SafeSearch,
+    safe: SafeSearch,
     asked: std::cell::Cell<Option<(Vec3, f32, f32)>>,
     walked: std::cell::Cell<Option<(Vec3, Vec3)>>,
 }
 
 impl SlotGrid {
-    fn new(free: Option<Vec3>, straight: bool, safe: crate::world::placement::SafeSearch) -> Self {
+    fn new(free: Option<Vec3>, straight: bool, safe: SafeSearch) -> Self {
         Self {
             free,
             straight,
@@ -187,7 +223,7 @@ impl crate::world::game::Data for SlotGrid {
         min: f32,
         max: f32,
         _: &crate::world::placement::SafeProbe,
-    ) -> Option<crate::world::placement::SafeSearch> {
+    ) -> Option<SafeSearch> {
         self.asked.set(Some((at, min, max)));
         Some(self.safe)
     }
@@ -211,43 +247,37 @@ impl crate::scripting::events::Scripts for NoScripts {
     }
 }
 
-/// `CCParty::Update` (0x00630F60) run by `seconds`, the events it delivered as its log says.
-fn party_update(w: &mut World, seconds: f32) -> Vec<String> {
+/// `CCParty::Update` (0x00630F60) run by `seconds`.
+fn party_update(w: &mut World, seconds: f32) {
     let mut scripts = NoScripts;
     let mut f = Functions::new(w);
     f.scripts = Some(&mut scripts);
     party_follow(&mut f, seconds, None);
-    f.log
 }
 
 /// A lone hero, controlled, its catch-up set, so a run of the follow update (its `ResetCatchUp`) shows.
-fn lone_hero() -> World {
+fn lone_hero() -> (World, u32) {
     let (mut w, _) = party(0, Vec3::ZERO);
     let hero = w.hero();
     set_selection(&mut w, hero, false);
     w.party_state.catch_up.insert(hero, 2.0);
-    w
-}
-
-/// Tables whose every appearance has this personal space (apr_base's `PerSpace`).
-fn spaces(space: f32) -> crate::test_support::TableRows {
-    crate::test_support::TableRows::default().float(
-        crate::TABLE_APPEARANCE,
-        "PerSpace",
-        crate::test_support::ANY,
-        space,
-    )
+    (w, hero)
 }
 
 /// `should_move` with every personal space 0.5 m.
 fn moves_with_half_metre_spaces(w: &mut World, follower: u32, leader: u32, slot: usize) -> bool {
-    let data = spaces(0.5);
+    let data = crate::test_support::TableRows::default().float(
+        crate::TABLE_APPEARANCE,
+        "PerSpace",
+        crate::test_support::ANY,
+        0.5,
+    );
     let mut f = Functions::new(w);
     f.data = Some(&data);
     should_move(&f, follower, leader, slot)
 }
 
-/// `should_move` with a humanoid's personal space (0.35 m).
+/// `should_move` with a humanoid's personal space (0.35 m), slot 0, the hero leading.
 fn moves(w: &mut World, follower: u32) -> bool {
     let leader = w.hero();
     should_move(&crate::world::game::human_spaces(w), follower, leader, 0)
@@ -263,9 +293,27 @@ fn script_move() -> CommandData {
     }
 }
 
+/// A move numbered `id`, the player's or not.
+fn walk(id: u64, player: bool) -> CommandData {
+    let mut c = CommandData {
+        id,
+        kind: MOVE_TO_LOCATION,
+        ..CommandData::default()
+    };
+    c.set_flag(FLAG_PLAYER, player);
+    c
+}
+
+fn command(kind: i32) -> CommandData {
+    CommandData {
+        kind,
+        ..CommandData::default()
+    }
+}
+
 /// A follower far behind a perceiving leader whose current move's walk is done, waiting for its step's end.
 fn with_a_finished_move() -> (World, u32, u64) {
-    let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+    let (mut w, f) = party(1, BEHIND);
     w.add_command(f[0], script_move());
     w.start_next(f[0], None);
     w.complete(f[0], crate::game::commands::SUCCESSFUL);
@@ -277,7 +325,7 @@ fn with_a_finished_move() -> (World, u32, u64) {
 /// A follower far behind a perceiving leader, playing an animation, with a static wait numbered `number` queued behind
 /// it; the kinds of its queue after one plan.
 fn queue_after_a_plan_with_a_static_wait_numbered(number: u64) -> Vec<i32> {
-    let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+    let (mut w, f) = party(1, BEHIND);
     let o = w.get_mut(f[0]).unwrap();
     o.current = Some(CommandData {
         id: 7,
@@ -302,20 +350,13 @@ fn group(n: usize, at: Vec3) -> (World, Vec<u32>) {
     let hero = w.hero();
     w.get_mut(hero).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
     w.party_state.follow.since_flip = 1.0;
-    crate::game::party::selection::select_all(&mut w);
+    select_all(&mut w);
     (w, f)
 }
 
+/// The start delay a creature's first queued command keeps, if any (`MoveToLocation`'s int 0).
 fn delay_of(w: &World, o: u32) -> Option<i32> {
     w.get(o).unwrap().commands.front().map(|c| c.ints[MOVE_DELAY])
-}
-
-/// An effect whose flags disable the creature's input: `GetSelectionFiltered(0x81)` leaves it out.
-fn disable_input(w: &mut World, o: u32) {
-    w.get_mut(o).unwrap().effects.push(crate::game::effects::EffectData {
-        flags: crate::game::effects::FLAG_DISABLE_INPUT,
-        ..crate::game::effects::EffectData::default()
-    });
 }
 
 /// `QueueMoveToLocation`'s arguments with nothing set: walked, no distance, no delay, at the back, override 0 (no
@@ -347,6 +388,14 @@ fn east(w: &World, o: u32) -> Location {
 
 fn queued(w: &World, o: u32) -> Vec<CommandData> {
     w.get(o).unwrap().commands.iter().cloned().collect()
+}
+
+/// The events given to `o` since the last take, by kind.
+fn raised_on(w: &mut World, o: u32) -> Vec<i32> {
+    std::iter::from_fn(|| w.next_given())
+        .filter(|q| q.event.target == o)
+        .map(|q| q.event.kind)
+        .collect()
 }
 
 /// A follower whose current command is the follow's move to (1, 1): walked, distance 1e-6, start delay 300, not the
@@ -394,6 +443,7 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
         }
     }
     let hero = w.hero();
+    w.get_mut(hero).unwrap().locals.ints.remove("moved");
     w.interface.training_mode = 2;
     w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
         step: 1,
@@ -432,51 +482,12 @@ fn click_events(w: &mut World, point: Vec3) -> Vec<(i32, u32, u32)> {
         .collect()
 }
 
-/// A click in a world of one follower, all selected, the hero standing at the origin: its order, if any.
+/// A click in a world of one follower, all selected: the controlled creature's order, if any.
 fn clicked(w: &mut World, point: Vec3) -> Option<(i32, Vec3, bool)> {
     let hero = w.hero();
     w.get_mut(hero).unwrap().commands.clear();
     move_click(&mut commands(w), point, None);
     goal(w, hero)
-}
-
-/// script.ldf's `EFFECT_FLAG_DISABLE_MOVEMENT`.
-const DISABLE_MOVEMENT: i32 = 1;
-
-/// Gives `o` an effect with these flags (`GetEffectsFlags` 0x00A64740 ORs them in).
-fn disable(w: &mut crate::world::World, o: u32, flags: i32) {
-    w.get_mut(o).unwrap().effects.push(EffectData {
-        flags,
-        ..EffectData::default()
-    });
-}
-
-/// The start delay a creature's first queued command keeps, if any (`MoveToLocation`'s int 0).
-fn ordered_delay(w: &crate::world::World, o: u32) -> Option<i32> {
-    w.get(o).unwrap().commands.front().map(|c| c.ints[MOVE_DELAY])
-}
-
-/// A world whose hero leads one follower `distance` behind it, perceived.
-fn leading(distance: f32) -> (World, u32) {
-    let (mut w, hero) = hero_alone();
-    let f = follower(&mut w, "f", ACTIVE);
-    w.get_mut(f).unwrap().position = Vec3::new(0.0, -distance, 0.0);
-    w.get_mut(hero).unwrap().creature.perception.insert(f);
-    (w, f)
-}
-
-/// The follow's half-second plan, with the install's add behaviours.
-fn plan(w: &mut World) {
-    let mut f = Functions::new(w);
-    f.data = Some(&crate::game::commands::queue::CommandsGda);
-    party_follow(&mut f, 0.6, None);
-}
-
-/// The kind of what a creature is doing or is to do first, and whether the player gave it.
-fn doing(w: &World, o: u32) -> Option<(i32, bool)> {
-    let c = w.get(o)?;
-    let d = c.current.as_ref().or(c.commands.front())?;
-    Some((d.kind, d.player_issued))
 }
 
 /// What a step of the party's tick shows: an event raised, or a follower holding an order (a command under way or
@@ -499,14 +510,33 @@ fn tick_seen(w: &mut World, followers: &[u32]) -> Vec<Tick> {
     out
 }
 
+// The party's tick.
+
 /// When the controlled creature's own update runs, the party shall plan the followers at the update that brings the
-/// time gathered since the last plan past 0.5 s, and at no update that leaves it at 0.5 s or under: with updates of
-/// 0.25 s, within 3 updates and not before the third; and if an item add filled the backpack since, the party shall
-/// deliver INVENTORY_FULL (85) to the module, from the module, at that same update, once. [CCParty::Update 0x00630F60:
-/// 0x00630FBA, 0x00631005, 0x00631084; the period 0x00B05774]
+/// time gathered since the last plan past 0.5 s. [CCParty::Update 0x00630F60: 0x00630FBA; the period 0x00B05774]
 #[test]
 fn the_party_plans_each_time_half_a_second_has_gathered() {
-    let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+    // (case, each update's seconds, the update the plan comes at)
+    let cases = [
+        ("updates of 0.25 s", 0.25, 3),
+        ("updates of 0.3 s", 0.3, 2),
+        ("updates of 0.5 s: 0.5 s is not past it", 0.5, 2),
+        ("updates of 0.6 s", 0.6, 1),
+    ];
+    for (case, seconds, at) in cases {
+        eprintln!("case: {case}");
+        let (mut w, f) = party(1, BEHIND);
+        let trace = Trace::run(&mut w, |w| tick_seen(w, &f), |_| {}, 4, |w| follow(w, seconds));
+        trace.within_updates(at, at, &Tick::Ordered(f[0]));
+    }
+}
+
+/// When an item add has filled the backpack, the party shall deliver INVENTORY_FULL (85) to the module, from the
+/// module, at the next plan's update, once. [CCParty::Update 0x00630F60: 0x00631005, 0x00631084; OnItemAdded
+/// 0x006313DA]
+#[test]
+fn a_full_backpack_is_told_at_the_plans_update() {
+    let (mut w, f) = party(1, BEHIND);
     let module = w.module();
     let full = Tick::Event(Seen::Delivered {
         to: module,
@@ -521,3131 +551,2876 @@ fn the_party_plans_each_time_half_a_second_has_gathered() {
         6,
         |w| follow(w, 0.25),
     );
-    trace.within_updates(3, 3, &Tick::Ordered(f[0]));
     trace.within_updates(3, 3, &full);
+    trace.within_updates(3, 3, &Tick::Ordered(f[0]));
     assert_eq!(trace.count(&full), 1, "once");
 }
 
-/// When the party's sides are flipped (a group move to a point behind the controlled creature) more than 0.26 s after
-/// the last flip, the party shall immediately give each follower its neighbour's walking slot (0 and 1, 3 and 4, 5 and
-/// 6, ...; 2 its own) and put the next plan off until more than 1.0 s of updates has gathered (with updates of 0.25 s,
-/// the fifth, not before); a second flip shall swap them back; at 0.26 s or under since the last flip it shall change
-/// neither the sides nor the plan's time. [0x0062EB50: 0x0062EB63, 0x0062EB72, 0x0062EB7D; 0x00C1CED0]
+/// When the sides flip more than 0.26 s after the last flip, the party shall immediately give each follower its
+/// neighbour's slot (0 and 1, 3 and 4, ...; 2 its own); a second flip gives them back. [0x0062EB50: 0x0062EB63,
+/// 0x0062EB72, 0x0062EB7D; 0x00C1CED0; SlotLocation 0x00760614]
 #[test]
-fn a_flip_swaps_the_sides_and_puts_the_next_plan_off() {
-    // (case, seconds since the last flip, whether the sides swap, the update the plan comes at)
+fn a_flip_gives_each_follower_its_neighbours_slot() {
+    // (case, seconds since the last flip, whether the sides swap)
     let cases = [
-        ("past 0.26 s", FLIP_EVERY + 0.01, true, 5),
-        ("at 0.26 s", FLIP_EVERY, false, 3),
-        ("under 0.26 s", 0.1, false, 3),
+        ("past 0.26 s", FLIP_EVERY + 0.01, true),
+        ("at 0.26 s", FLIP_EVERY, false),
+        ("under 0.26 s", 0.1, false),
     ];
-    for (case, since, swaps, plan_at) in cases {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+    for (case, since, swaps) in cases {
+        let (mut w, f) = party(1, BEHIND);
         let hero = w.hero();
         let [own, neighbours] = [0, 1].map(|slot| would_be(&w, hero, slot, false, None).unwrap());
         w.party_state.follow.since_flip = since;
-        let trace = Trace::run(&mut w, |w| tick_seen(w, &f), flip_sides, 6, |w| follow(w, 0.25));
-        trace.within_updates(plan_at, plan_at, &Tick::Ordered(f[0]));
-        let spot = |w: &mut World| get_follower_would_be_location(&Functions::new(w), f[0], hero, None).unwrap();
+        flip_sides(&mut w);
+        let spot = |w: &mut World| would_be_of(w, f[0], hero, None).unwrap();
         assert!(near(spot(&mut w), if swaps { neighbours } else { own }), "{case}");
         if swaps {
+            w.party_state.follow.since_flip = since;
             flip_sides(&mut w);
             assert!(near(spot(&mut w), own), "{case}: a second flip swaps them back");
         }
     }
+    // The neighbour of each slot, in both formations.
+    let neighbour = [1, 0, 2, 4, 3, 6, 5, 8, 7, 10, 9];
+    for (arrival, table) in [(false, WALKING), (true, ARRIVAL)] {
+        for (slot, &other) in neighbour.iter().enumerate() {
+            assert_eq!(
+                slot_offset(slot, arrival, true),
+                table[other],
+                "slot {slot}, arrival {arrival}"
+            );
+            assert_eq!(
+                slot_offset(slot, arrival, false),
+                table[slot],
+                "slot {slot}, arrival {arrival}"
+            );
+        }
+    }
+}
+
+/// When the party's sides flip, the party shall plan the followers at the update that brings more than 1.0 s since the
+/// flip, not before. [0x0062EB50: 0x0062EB7D]
+#[test]
+fn a_flip_puts_the_next_plan_off() {
+    // (case, seconds since the last flip, the update of 0.25 s the plan comes at)
+    let cases = [
+        ("past 0.26 s: put off", FLIP_EVERY + 0.01, 5),
+        ("at 0.26 s: no flip", FLIP_EVERY, 3),
+        ("under 0.26 s: no flip", 0.1, 3),
+    ];
+    for (case, since, at) in cases {
+        eprintln!("case: {case}");
+        let (mut w, f) = party(1, BEHIND);
+        w.party_state.follow.since_flip = since;
+        let trace = Trace::run(&mut w, |w| tick_seen(w, &f), flip_sides, 6, |w| follow(w, 0.25));
+        trace.within_updates(at, at, &Tick::Ordered(f[0]));
+    }
 }
 
 /// When a command's drive forces a replan, the party shall plan the followers at the next update, however little time
-/// it brings, a flip's put-off included, and keep the sides as they were. [ForceReplan 0x0062EB90; the drive
-/// 0x007A8E1F, 0x007A8F6D]
+/// it brings, and keep the sides. [ForceReplan 0x0062EB90; the drive 0x007A8E1F, 0x007A8F6D]
 #[test]
 fn a_replan_plans_at_the_next_update() {
     // (case, whether the sides were just flipped)
     for (case, flipped) in [("after a plan", false), ("after a flip", true)] {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let (mut w, f) = party(1, BEHIND);
         let hero = w.hero();
         if flipped {
             w.party_state.follow.since_flip = FLIP_EVERY + 0.01;
             flip_sides(&mut w);
         }
-        let spot = |w: &mut World| get_follower_would_be_location(&Functions::new(w), f[0], hero, None);
-        let before = spot(&mut w);
+        let before = would_be_of(&mut w, f[0], hero, None);
         let trace = Trace::run(&mut w, |w| tick_seen(w, &f), replan, 1, |w| follow(w, 0.01));
         trace.at_next_update(&Tick::Ordered(f[0]));
-        assert_eq!(spot(&mut w), before, "{case}: the sides kept");
+        assert_eq!(would_be_of(&mut w, f[0], hero, None), before, "{case}: the sides kept");
     }
 }
 
-/// When the party plans, places or is asked about a follower, the party shall immediately count its slot behind the
-/// controlled creature as its index in the active party less one, the head member taking the controlled creature's
-/// index less one, a non-party follower after the active party (the party's size - 1 + its index in the non-party list,
-/// every id in it counted), and none (-1) for any other creature, a pool member out of the active party included.
-/// [GetFollowerSlot 0x00631D90: 0x00631DAF, 0x00631DBA, 0x00631DE4]
+/// When the controlled creature's own update does not run, the party shall never plan the followers.
+/// [CCCreature::Update 0x006BE85A, 0x006BE876]
+#[test]
+fn the_tick_plans_only_in_the_controlled_creatures_update() {
+    // (case, the statue flag that keeps its update from running the tick, whether the follower is sent)
+    for (case, statue, sent) in [("a statue", 1, false), ("not a statue", 0, true)] {
+        let (mut w, f) = party(1, BEHIND);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("statue", statue);
+        follow(&mut w, 0.6);
+        assert_eq!(goal(&w, f[0]).is_some(), sent, "{case}");
+    }
+}
+
+/// At a plan's update, the party shall immediately run the follow (its catch-up reset showing it) only with more than
+/// one active member or any id in the non-party list. [CCParty::Update 0x00630F60: 0x00630FCD, 0x00630FD2-0x00630FEA]
+#[test]
+fn the_follow_runs_only_with_someone_to_follow() {
+    // (case, the world and the creature whose catch-up shows, whether the follow ran)
+    let cases: [(&str, fn() -> (World, u32), bool); 3] = [
+        ("the hero alone", lone_hero, false),
+        (
+            "a destroyed id in the non-party list",
+            || {
+                let (mut w, hero) = lone_hero();
+                let gone = non_party(&mut w, "gone", Vec3::new(3.0, 0.0, 0.0));
+                w.destroy(gone);
+                (w, hero)
+            },
+            true,
+        ),
+        (
+            "a second member, the party holding",
+            || {
+                let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
+                let hero = w.hero();
+                set_selection(&mut w, hero, false);
+                w.party_state.hold = true;
+                w.party_state.catch_up.insert(f[0], 2.0);
+                (w, f[0])
+            },
+            true,
+        ),
+    ];
+    for (case, make, ran) in cases {
+        let (mut w, o) = make();
+        party_update(&mut w, 1.0);
+        assert_eq!(!w.party_state.catch_up.contains_key(&o), ran, "{case}");
+    }
+}
+
+// Slots and spots.
+
+/// When asked a follower's slot, the party shall immediately answer its active-party index less one (the head: the
+/// leader's index less one), a non-party follower's after the party's, none for others. [GetFollowerSlot 0x00631D90:
+/// 0x00631DAF, 0x00631DB3, 0x00631DBA, 0x00631DE4]
 #[test]
 fn a_followers_slot_is_its_place_in_the_lists() {
-    // Case: slots go by party order skipping the controlled.
-    {
-        let (mut w, f) = party(3, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let mouse = w.add(ObjectType::Creature, "mouse", "", w.module(), Vec3::ZERO);
-        crate::game::party::membership::add_non_party_follower(&mut w, mouse);
-        assert_eq!(slot_of(&w, f[0], hero), Some(0));
-        assert_eq!(slot_of(&w, f[2], hero), Some(2));
-        assert_eq!(slot_of(&w, mouse, hero), Some(3));
-        // Another in control: the hero at the head takes its place.
-        set_selection(&mut w, f[1], false);
-        assert_eq!(slot_of(&w, hero, f[1]), Some(1));
-        assert_eq!(slot_of(&w, f[0], f[1]), Some(0));
-        assert_eq!(slot_of(&w, f[2], f[1]), Some(2));
-        assert!((slot_length(0) - 1.803).abs() < 1e-3 && (slot_length(3) - 4.272).abs() < 1e-3);
-    }
-    // Case: a camp member in the pool takes no slot.
-    {
-        // A save's camp companions are AVAILABLE (2), in the pool but not in the party: those before the active
-        // followers by id (the pool is by id) leave them their slots 0 and 1.
-        let mut w = World::default();
-        let hero = w.hero();
-        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
-        w.put_in_area(hero, area);
-        let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
-        crate::game::party::membership::set_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
-        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::new(0.0, -20.0, 0.0));
-        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::new(0.0, -20.0, 0.0));
-        for f in [a, b] {
-            crate::game::party::membership::set_follower_state(&mut w, f, ACTIVE);
-        }
-        assert_eq!(slot_of(&w, a, hero), Some(0));
-        assert_eq!(slot_of(&w, b, hero), Some(1));
-        assert_eq!(slot_of(&w, camp, hero), None);
-    }
-    // Case: get follower slot gives a later member its index less one.
-    {
-        // The party [hero, f0, f1]: f0 and f1 at index 1 and 2, whoever leads.
-        let (w, f) = party(2, Vec3::ZERO);
-        let hero = w.hero();
-        for leader in [hero, f[0], f[1]] {
-            assert_eq!(slot_raw(&w, f[0], leader), 0);
-            assert_eq!(slot_raw(&w, f[1], leader), 1);
-        }
-    }
-    // Case: get follower slot gives the head the leaders index less one.
-    {
-        let (w, f) = party(2, Vec3::ZERO);
-        let hero = w.hero();
-        assert_eq!(slot_raw(&w, hero, f[0]), 0);
-        assert_eq!(slot_raw(&w, hero, f[1]), 1);
-        assert_eq!(slot_raw(&w, hero, hero), -1);
-    }
-    // Case: get follower slot gives the head minus two for a leader outside the party.
-    {
-        // IndexOfActiveMember (0x00631850) of a leader not in +0x234 is -1; 0x00631DB3 takes one off it.
-        let (mut w, _) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
-        assert_eq!(slot_raw(&w, hero, stranger), -2);
-        assert_eq!(slot_of(&w, hero, stranger), None);
-    }
-    // Case: get follower slot counts every id before a non party follower.
-    {
-        // The party [hero, f0] (size 2); the list at +0x260 [gone, dog]: the dog at index 1 has 2 - 1 + 1.
-        let (mut w, _) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        let gone = w.add(ObjectType::Creature, "gone", "", area, Vec3::ZERO);
-        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
-        for o in [gone, dog] {
-            crate::game::party::membership::add_non_party_follower(&mut w, o);
-        }
-        w.destroy(gone);
-        assert_eq!(slot_raw(&w, dog, hero), 2);
-        assert_eq!(slot_of(&w, dog, hero), Some(2));
-        // The id that names no creature has its own index's slot all the same: the exe asks nothing of the id.
-        assert_eq!(slot_of(&w, gone, hero), Some(1));
-    }
-    // Case: get follower slot gives minus one in neither list.
-    {
-        let (mut w, _) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
-        assert_eq!(slot_raw(&w, stranger, hero), -1);
-        assert_eq!(slot_of(&w, stranger, hero), None);
-    }
-    // Case: get follower slot gives a stranger no slot.
-    {
-        let (mut w, area) = world();
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().active = true;
-        set_follower_state(&mut w, hero, 1);
-        let member = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-        set_follower_state(&mut w, member, 1);
-        let stranger = creature(&mut w, area, 0, Vec3::new(5.0, 5.0, 0.0));
-        let leader_at = w.get(hero).unwrap().position;
-        assert_eq!(slot_of(&w, stranger, hero), None);
-        assert_eq!(
-            get_follower_would_be_location(&Functions::new(&mut w), stranger, hero, None),
-            Some(leader_at)
-        );
-        assert_eq!(
-            slot_of(&w, member, hero),
-            Some(0),
-            "the member behind the leader takes the first slot"
-        );
+    // (case, the world, the follower and the leader asked about, the slot: -1 and below none)
+    let cases: [(&str, fn() -> (World, u32, u32), i32); 14] = [
+        (
+            "the first member",
+            || {
+                let (w, f) = party(3, BEHIND);
+                let h = w.hero();
+                (w, f[0], h)
+            },
+            0,
+        ),
+        (
+            "the third member",
+            || {
+                let (w, f) = party(3, BEHIND);
+                let h = w.hero();
+                (w, f[2], h)
+            },
+            2,
+        ),
+        (
+            "the head, the third leading",
+            || {
+                let (w, f) = party(2, BEHIND);
+                let h = w.hero();
+                (w, h, f[1])
+            },
+            1,
+        ),
+        (
+            "the head, the second leading",
+            || {
+                let (w, f) = party(2, BEHIND);
+                let h = w.hero();
+                (w, h, f[0])
+            },
+            0,
+        ),
+        (
+            "a member, another leading",
+            || {
+                let (w, f) = party(3, BEHIND);
+                (w, f[0], f[1])
+            },
+            0,
+        ),
+        (
+            "a later member, another leading",
+            || {
+                let (w, f) = party(3, BEHIND);
+                (w, f[2], f[1])
+            },
+            2,
+        ),
+        (
+            "the head about itself",
+            || {
+                let (w, _) = party(1, BEHIND);
+                let h = w.hero();
+                (w, h, h)
+            },
+            -1,
+        ),
+        (
+            "the head about a leader outside the party",
+            || {
+                let (mut w, _) = party(1, BEHIND);
+                let h = w.hero();
+                let area = w.get(h).unwrap().area;
+                let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
+                (w, h, stranger)
+            },
+            -2,
+        ),
+        (
+            "a non-party follower after three members",
+            || {
+                let (mut w, _) = party(3, BEHIND);
+                let mouse = non_party(&mut w, "mouse", Vec3::ZERO);
+                let h = w.hero();
+                (w, mouse, h)
+            },
+            3,
+        ),
+        (
+            "a non-party follower after a destroyed one",
+            || {
+                let (mut w, _) = party(1, BEHIND);
+                let gone = non_party(&mut w, "gone", Vec3::ZERO);
+                let dog = non_party(&mut w, "dog", Vec3::ZERO);
+                w.destroy(gone);
+                let h = w.hero();
+                (w, dog, h)
+            },
+            2,
+        ),
+        (
+            "a destroyed id in the non-party list",
+            || {
+                let (mut w, _) = party(1, BEHIND);
+                let gone = non_party(&mut w, "gone", Vec3::ZERO);
+                non_party(&mut w, "dog", Vec3::ZERO);
+                w.destroy(gone);
+                let h = w.hero();
+                (w, gone, h)
+            },
+            1,
+        ),
+        (
+            "a pool member out of the active party",
+            || {
+                let (mut w, f) = party(0, BEHIND);
+                let h = w.hero();
+                let area = w.get(h).unwrap().area;
+                let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
+                set_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
+                assert!(f.is_empty());
+                (w, camp, h)
+            },
+            -1,
+        ),
+        (
+            "an active member joined after a pool member",
+            || {
+                let (mut w, _) = party(0, BEHIND);
+                let h = w.hero();
+                let area = w.get(h).unwrap().area;
+                let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
+                set_follower_state(&mut w, camp, crate::game::party::membership::AVAILABLE);
+                let a = w.add(ObjectType::Creature, "a", "", area, BEHIND);
+                set_follower_state(&mut w, a, ACTIVE);
+                (w, a, h)
+            },
+            0,
+        ),
+        (
+            "a stranger",
+            || {
+                let (mut w, _) = party(1, BEHIND);
+                let h = w.hero();
+                let area = w.get(h).unwrap().area;
+                let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
+                (w, stranger, h)
+            },
+            -1,
+        ),
+    ];
+    for (case, make, slot) in cases {
+        let (w, follower, leader) = make();
+        assert_eq!(slot_raw(&w, follower, leader), slot, "{case}");
+        assert_eq!(slot_of(&w, follower, leader), usize::try_from(slot).ok(), "{case}");
     }
 }
 
-/// When a script asks a follower's would-be location, or the follow plans it, the party shall immediately answer, to
-/// within 1e-4 m, the leader's place plus the follower's slot offset of the walking formation (0x00C0D240, x to the
-/// right and y ahead), turned by the bearing alone of the leader's movement direction where that is 0.99 long or more,
-/// else of its facing, each slot taking its neighbour's offset (0 and 1, 3 and 4, 5 and 6, ...; 2 its own) while the
-/// sides are swapped, at the leader's height, and moved to the free ground the walk grid gives for a follower in an
-/// area; and none for the leader asked about itself. [GetFollowerWouldBeLocation 0x00632640, WouldBeLocation
-/// 0x00760810: 0x007608A1, 0x007608D6; SlotLocation 0x007605B0: 0x007605E2, 0x00760614; SlotOffsetLocation 0x00A38A40]
+/// When asked a follower's would-be location, the party shall immediately answer, to within 1e-4 m, the leader's place
+/// plus its walking slot offset turned by the leader's bearing, at the leader's height. [GetFollowerWouldBeLocation
+/// 0x00632640, WouldBeLocation 0x00760810: 0x007608A1, 0x007608D6; SlotLocation 0x007605B0: 0x007605E2]
 #[test]
 fn a_followers_walking_spot_is_its_slot_about_the_leader() {
-    // Case: get follower would be location the leader itself answers none.
-    {
-        let (mut w, _) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
-        assert_eq!(would_be_of(&mut w, hero, hero, None), None);
-    }
-    // Case: would be location turns the slot by the leaders movement direction.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(10.0, 20.0, 1.0);
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::new(30.0, 20.0, 0.0),
-                direction: Vec2::new(1.0, 0.0),
+    // (case, followers, the setup giving the creature asked about and its leader, the answer)
+    let cases: [(&str, usize, fn(&mut World, &[u32]) -> (u32, u32), Option<Vec3>); 10] = [
+        (
+            "slot 0, the leader standing facing +y",
+            1,
+            |w, f| (f[0], w.hero()),
+            Some(Vec3::new(-1.5, -1.0, 0.0)),
+        ),
+        ("slot 1", 2, |w, f| (f[1], w.hero()), Some(Vec3::new(1.5, -1.0, 0.0))),
+        (
+            "slot 2, the leader facing 90 (ahead -x)",
+            3,
+            |w, f| {
+                let h = w.hero();
+                w.get_mut(h).unwrap().set_facing(90.0);
+                (f[2], h)
             },
-        );
-        let at = would_be_with(&mut w, &crate::game::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
-        // Walking along +x: right is -y.
-        let want = slot_offset_location(WALKING[0], Vec3::new(10.0, 20.0, 1.0), Vec3::new(1.0, 0.0, 0.0));
-        assert!(near(at, want), "{at:?} {want:?}");
-        let (x, y) = WALKING[0];
-        assert!(near(at, Vec3::new(10.0 + y, 20.0 - x, 1.0)), "{at:?}");
-    }
-    // Case: would be location a short direction turns the slot by the orientation.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::new(0.0, 30.0, 0.0),
-                direction: Vec2::new(0.0, UNIT - 0.01),
+            Some(Vec3::new(2.5, 0.0, 0.0)),
+        ),
+        (
+            "the leader walking along +x: its place and height",
+            1,
+            |w, f| {
+                let h = w.hero();
+                put(w, h, Vec3::new(10.0, 20.0, 1.0));
+                walk_to(w, h, Vec3::new(30.0, 20.0, 0.0), Vec2::new(1.0, 0.0));
+                (f[0], h)
             },
-        );
-        let at = would_be_with(&mut w, &crate::game::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
-        let (x, y) = WALKING[0];
-        assert!(near(at, Vec3::new(y, -x, 0.0)), "{at:?}");
-        // A direction of length 0.99 turns it.
-        w.party_state.motion.get_mut(&hero).unwrap().direction = Vec2::new(0.0, UNIT);
-        let at = would_be_with(&mut w, &crate::game::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
-        let want = slot_offset_location(WALKING[0], Vec3::ZERO, Vec3::new(0.0, UNIT, 0.0));
-        assert!(near(at, want), "{at:?}");
-    }
-    // Case: would be turns the slot by a short directions bearing alone.
-    {
-        let (mut w, _) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::new(0.0, 20.0, 0.0),
-                direction: Vec2::new(0.0, 0.995),
+            Some(Vec3::new(9.0, 21.5, 1.0)),
+        ),
+        (
+            "a way of 0.99 turns it, not the orientation",
+            1,
+            |w, f| {
+                let h = w.hero();
+                w.get_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+                walk_to(w, h, Vec3::new(0.0, 30.0, 0.0), Vec2::new(0.0, 0.99));
+                (f[0], h)
             },
-        );
-        let spot = would_be(&w, hero, 0, false, None).unwrap();
-        assert!(near(spot, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{spot:?}");
-    }
-    // Case: would be location the free ground is for a follower in an area.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let free = Vec3::new(7.0, -2.0, 0.0);
-        let ground = |_: Vec3, _: Vec3| Some(free);
-        let grid = crate::game::commands::queue::CommandsGda;
-        assert_eq!(would_be_with(&mut w, &grid, f[0], 0, false, Some(&ground)), Some(free));
-        w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
-        let at = would_be_with(&mut w, &grid, f[0], 0, false, Some(&ground)).unwrap();
-        assert!(near(at, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{at:?}");
-    }
-    // Case: get follower would be location takes the follower slot about the leader.
-    {
-        let (mut w, f) = party(2, Vec3::ZERO);
-        let hero = w.hero();
-        // The hero heads the party: f[0] slot 0, f[1] slot 1.
-        assert_eq!(
-            would_be_of(&mut w, f[0], hero, None),
-            would_be(&w, hero, 0, false, None)
-        );
-        assert_eq!(
-            would_be_of(&mut w, f[1], hero, None),
-            would_be(&w, hero, 1, false, None)
-        );
-        let spot = would_be_of(&mut w, f[0], hero, None).unwrap();
-        assert!(near(spot, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{spot:?}");
-        // The head member (the hero) about f[1], index 2 in the party: it takes f[1]'s slot, 2 - 1.
-        assert_eq!(
-            would_be_of(&mut w, hero, f[1], None),
-            would_be(&w, f[1], 1, false, None)
-        );
-    }
-    // Case: get follower would be location uses the walking formation.
-    {
-        let slot = (0..SLOTS)
-            .find(|&s| WALKING[s] != ARRIVAL[s])
-            .expect("the two tables differ");
-        let (mut w, f) = party(slot + 1, Vec3::ZERO);
-        let hero = w.hero();
-        let spot = would_be_of(&mut w, f[slot], hero, None).unwrap();
-        assert!(near(spot, would_be(&w, hero, slot, false, None).unwrap()), "{spot:?}");
-        assert!(!near(spot, would_be(&w, hero, slot, true, None).unwrap()), "{spot:?}");
-    }
-    // Case: get follower would be location a non party follower follows the party.
-    {
-        let (mut w, _) = party(2, Vec3::ZERO);
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
-        assert!(crate::game::party::membership::add_non_party_follower(&mut w, dog));
-        // The party is the hero and two: the dog's slot is 3 - 1 + 0.
-        assert_eq!(would_be_of(&mut w, dog, hero, None), would_be(&w, hero, 2, false, None));
-    }
-    // Case: get follower would be location answers the free ground spot.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        let free = Vec3::new(7.0, -2.0, 0.0);
-        let ground = |_: Vec3, _: Vec3| Some(free);
-        assert_eq!(would_be_of(&mut w, f[0], hero, Some(&ground)), Some(free));
-    }
-    // Case: the formation turns with the leader and swaps sides.
-    {
-        let (mut w, _) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        // Standing, facing +y (0): slot 0 behind and to the left.
-        let at = would_be(&w, hero, 0, false, None).unwrap();
-        assert!(near(at, Vec3::new(-1.5, -1.0, 0.0)), "{at:?}");
-        // Facing 90 (toward -x): ahead is -x, its right +y.
-        w.get_mut(hero).unwrap().set_facing(90.0);
-        let at = would_be(&w, hero, 2, false, None).unwrap();
-        assert!(near(at, Vec3::new(2.5, 0.0, 0.0)), "{at:?}");
-        // Moving along +x, whatever its facing: the way turns it.
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::new(10.0, 0.0, 0.0),
-                direction: Vec2::new(1.0, 0.0),
+            Some(Vec3::new(-1.5, -1.0, 0.0)),
+        ),
+        (
+            "a way of 0.98 gives way to the orientation +x",
+            1,
+            |w, f| {
+                let h = w.hero();
+                w.get_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+                walk_to(w, h, Vec3::new(0.0, 30.0, 0.0), Vec2::new(0.0, 0.98));
+                (f[0], h)
             },
-        );
-        let at = would_be(&w, hero, 0, false, None).unwrap();
-        assert!(near(at, Vec3::new(-1.0, 1.5, 0.0)), "{at:?}");
-        // The sides swapped: slot 0 takes slot 1's offset; the arrival table its own.
-        w.party_state.follow.since_flip = 1.0;
-        flip_sides(&mut w);
-        assert!(w.party_state.follow.swapped);
-        let at = would_be(&w, hero, 0, false, None).unwrap();
-        assert!(near(at, Vec3::new(-1.0, -1.5, 0.0)), "{at:?}");
-        let at = would_be(&w, hero, 3, true, None).unwrap();
-        assert!(near(at, Vec3::new(-1.0, -2.0, 0.0)), "{at:?}");
-        // At most once in 0.26 s.
-        flip_sides(&mut w);
-        assert!(w.party_state.follow.swapped);
-    }
-    // Case: slot location swaps each slot with its neighbour while the sides are swapped.
-    {
-        let swapped = [1, 0, 2, 4, 3, 6, 5, 8, 7, 10, 9];
-        for arrival in [false, true] {
-            let table = if arrival { ARRIVAL } else { WALKING };
-            for (slot, &other) in swapped.iter().enumerate() {
-                assert_eq!(slot_offset(slot, arrival, true), table[other], "slot {slot}");
-                assert_eq!(slot_offset(slot, arrival, false), table[slot], "slot {slot}");
-            }
+            Some(Vec3::new(-1.0, 1.5, 0.0)),
+        ),
+        (
+            "the sides swapped: slot 0 takes slot 1's",
+            1,
+            |w, f| {
+                w.party_state.follow.since_flip = 1.0;
+                flip_sides(w);
+                (f[0], w.hero())
+            },
+            Some(Vec3::new(1.5, -1.0, 0.0)),
+        ),
+        (
+            "a non-party follower after two members: slot 2",
+            2,
+            |w, _| {
+                let dog = non_party(w, "dog", Vec3::ZERO);
+                (dog, w.hero())
+            },
+            Some(Vec3::new(0.0, -2.5, 0.0)),
+        ),
+        ("the leader about itself", 1, |w, _| (w.hero(), w.hero()), None),
+        (
+            "a member in no area: the slot itself",
+            1,
+            |w, f| {
+                w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
+                (f[0], w.hero())
+            },
+            Some(Vec3::new(-1.5, -1.0, 0.0)),
+        ),
+    ];
+    for (case, n, setup, want) in cases {
+        let (mut w, f) = party(n, Vec3::ZERO);
+        let (o, leader) = setup(&mut w, &f);
+        let ground = |_: Vec3, _: Vec3| Some(Vec3::new(7.0, -2.0, 0.0));
+        let in_area = w.get(o).unwrap().area != crate::scripting::value::OBJECT_INVALID;
+        let got = would_be_of(&mut w, o, leader, None);
+        match (got, want) {
+            (Some(got), Some(want)) => assert!(near(got, want), "{case}: {got:?}"),
+            (got, want) => assert_eq!(got, want, "{case}"),
+        }
+        // The walk grid's free ground, for a follower in an area.
+        let free = would_be_of(&mut w, o, leader, Some(&ground));
+        if want.is_some() && in_area {
+            assert_eq!(free, Some(Vec3::new(7.0, -2.0, 0.0)), "{case}: the free ground");
+        } else {
+            assert_eq!(free, got, "{case}: no free ground asked");
         }
     }
-    // Case: slot location reads the walking table for a walk and the arrival table for an arrival.
-    {
-        for slot in 0..SLOTS {
-            assert_eq!(slot_offset(slot, false, false), WALKING[slot], "slot {slot}");
-            assert_eq!(slot_offset(slot, true, false), ARRIVAL[slot], "slot {slot}");
-        }
-    }
-    // Case: slot location turns by the bearing alone and keeps the leaders z.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        party_byte(&mut w, f[0]);
-        w.get_mut(hero).unwrap().position = Vec3::new(2.0, 3.0, 4.0);
-        // Ahead +x, tilted up and longer than a unit: its right is -y.
-        w.get_mut(hero).unwrap().orientation = Vec3::new(3.0, 0.0, 2.0);
-        let fns = Functions::new(&mut w);
-        let (x, y) = ARRIVAL[0];
-        let spot = place_in_party_formation(&fns, f[0], hero).unwrap();
-        assert!(near(spot, Vec3::new(2.0 + y, 3.0 - x, 4.0)), "{spot:?}");
-    }
-    // Case: slot location a walking slot asks no walk test nor safe place.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let grid = SlotGrid::new(
-            None,
-            false,
-            crate::world::placement::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
-        );
-        follow_with(&mut w, &grid);
-        let (kind, at, _) = goal(&w, f[0]).expect("a move to its slot");
-        assert_eq!(kind, MOVE_TO_LOCATION);
-        assert!(near(at, would_be(&w, hero, 0, false, None).unwrap()), "{at:?}");
-        assert_eq!(grid.asked.get(), None);
-    }
-    // Case: slot offset location along y adds the offset as it stands.
-    {
-        let at = Vec3::new(10.0, 20.0, 3.0);
-        let spot = slot_offset_location((1.5, -1.0), at, Vec3::new(0.0, 1.0, 0.0));
-        assert!(near(spot, Vec3::new(11.5, 19.0, 3.0)), "{spot:?}");
-    }
-    // Case: slot offset location turns the offset by the bearing.
-    {
-        let at = Vec3::new(10.0, 20.0, 0.0);
-        let (x, y) = (1.5, -1.0);
-        let east = slot_offset_location((x, y), at, Vec3::new(1.0, 0.0, 0.0));
-        assert!(near(east, Vec3::new(10.0 + y, 20.0 - x, 0.0)), "{east:?}");
-        let south = slot_offset_location((x, y), at, Vec3::new(0.0, -1.0, 0.0));
-        assert!(near(south, Vec3::new(10.0 - x, 20.0 - y, 0.0)), "{south:?}");
-    }
-    // Case: slot offset location takes the bearing alone.
-    {
-        let at = Vec3::new(10.0, 20.0, 0.0);
-        let unit = slot_offset_location((1.5, -1.0), at, Vec3::new(1.0, 0.0, 0.0));
-        for dir in [
+    // The head member about the third: the third's slot 1 (2 - 1) about it.
+    let (mut w, f) = party(2, Vec3::ZERO);
+    let hero = w.hero();
+    assert_eq!(
+        would_be_of(&mut w, hero, f[1], None),
+        would_be(&w, f[1], 1, false, None)
+    );
+    // A walking slot asks no straight walk and no safe place.
+    let (mut w, f) = party(1, BEHIND);
+    let hero = w.hero();
+    let grid = SlotGrid::new(None, false, SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)));
+    follow_with(&mut w, &grid);
+    let (kind, at, _) = goal(&w, f[0]).expect("a move to its slot");
+    assert_eq!(kind, MOVE_TO_LOCATION);
+    assert!(near(at, would_be(&w, hero, 0, false, None).unwrap()), "{at:?}");
+    assert_eq!((grid.asked.get(), grid.walked.get()), (None, None));
+}
+
+/// When the party turns a slot offset by a way, it shall immediately turn it by the way's bearing alone (x to the
+/// right, y ahead), keeping its ground length and the place's height, to within 1e-4 m. [SlotOffsetLocation 0x00A38A40]
+#[test]
+fn a_slot_offset_turns_by_the_ways_bearing_alone() {
+    let at = Vec3::new(10.0, 20.0, 3.0);
+    // (case, the offset, the way, the spot)
+    let cases = [
+        (
+            "along +y: as it stands",
+            (1.5, -1.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(11.5, 19.0, 3.0),
+        ),
+        (
+            "along +x: its right is -y",
+            (1.5, -1.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(9.0, 18.5, 3.0),
+        ),
+        (
+            "along -y",
+            (1.5, -1.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(8.5, 21.0, 3.0),
+        ),
+        (
+            "a way 5 long",
+            (1.5, -1.0),
             Vec3::new(5.0, 0.0, 0.0),
+            Vec3::new(9.0, 18.5, 3.0),
+        ),
+        (
+            "a way 0.2 long",
+            (1.5, -1.0),
             Vec3::new(0.2, 0.0, 0.0),
+            Vec3::new(9.0, 18.5, 3.0),
+        ),
+        (
+            "a way tilted up",
+            (1.5, -1.0),
             Vec3::new(1.0, 0.0, 3.0),
-        ] {
-            let spot = slot_offset_location((1.5, -1.0), at, dir);
-            assert!(near(spot, unit), "{dir:?}: {spot:?}");
-        }
+            Vec3::new(9.0, 18.5, 3.0),
+        ),
+        (
+            "tilted up along +y: the height kept",
+            (1.5, -1.0),
+            Vec3::new(0.0, 1.0, 5.0),
+            Vec3::new(11.5, 19.0, 3.0),
+        ),
+    ];
+    for (case, offset, way, want) in cases {
+        let spot = slot_offset_location(offset, at, way);
+        assert!(near(spot, want), "{case}: {spot:?}");
     }
-    // Case: slot offset location keeps the offsets length.
-    {
-        let at = Vec3::new(10.0, 20.0, 0.0);
-        let (x, y) = (3.0, -4.0);
-        for dir in [
-            Vec3::new(1.0, 1.0, 0.0),
-            Vec3::new(-2.0, 0.5, 0.0),
-            Vec3::new(0.3, -0.7, 0.0),
-        ] {
-            let spot = slot_offset_location((x, y), at, dir);
-            let d = (spot.x - at.x).hypot(spot.y - at.y);
-            assert!((d - 5.0).abs() < 1e-4, "{dir:?}: {d}");
-        }
-    }
-    // Case: slot offset location keeps the points z.
-    {
-        let at = Vec3::new(10.0, 20.0, 7.0);
-        let spot = slot_offset_location((1.5, -1.0), at, Vec3::new(0.0, 1.0, 5.0));
-        assert_eq!(spot.z, 7.0);
+    for way in [
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(-2.0, 0.5, 0.0),
+        Vec3::new(0.3, -0.7, 0.0),
+    ] {
+        let spot = slot_offset_location((3.0, -4.0), at, way);
+        let length = (spot.x - at.x).hypot(spot.y - at.y);
+        assert!(
+            (length - 5.0).abs() < 1e-4,
+            "the offset's length along {way:?}: {length}"
+        );
     }
 }
 
-/// If a follower's slot is past the formation (past 10, or none), then the party shall immediately answer for its spot
-/// the place GetSafeLocation finds about the leader's place from radius 0 out to 4 m, found or stopped, and the
-/// leader's own place where it finds none. [WouldBeLocation 0x00760810: 0x00760819, 0x00760826, 0x0076092B; 0x00ADEF1C]
+/// If a follower's slot is past the formation (past 10, or none), then the party shall immediately answer a safe place
+/// within 4 m of the leader, or the leader's place where none is found. [WouldBeLocation 0x00760810: 0x00760819,
+/// 0x00760826, 0x0076092B; 0x00ADEF1C]
 #[test]
 fn a_slot_past_the_formation_is_a_safe_place_about_the_leader() {
-    // Case: would be location a slot past the table is a safe place within 4 m of the leader.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 0.0);
-        let safe = Vec3::new(3.0, 6.0, 0.0);
-        for slot in [SLOTS as i32, -1] {
-            let grid = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Found(safe));
-            assert_eq!(would_be_with(&mut w, &grid, f[0], slot, false, None), Some(safe));
-            assert_eq!(
-                grid.asked.get(),
-                Some((Vec3::new(2.0, 5.0, 0.0), 0.0, PAST_SLOTS_SAFE_REACH))
-            );
+    let (mut w, f) = party(1, Vec3::ZERO);
+    let hero = w.hero();
+    let leader_at = Vec3::new(2.0, 5.0, 1.0);
+    put(&mut w, hero, leader_at);
+    let safe = Vec3::new(3.0, 6.0, 0.0);
+    let past = SLOTS as i32;
+    // (case, what the search writes, the slot, arrival, the spot or (none) not the safe place, whether it was asked)
+    let cases: [(&str, SafeSearch, i32, bool, Option<Vec3>, Option<bool>); 5] = [
+        (
+            "slot 11, a place found",
+            SafeSearch::Found(safe),
+            past,
+            false,
+            Some(safe),
+            Some(true),
+        ),
+        (
+            "no slot, a place found",
+            SafeSearch::Found(safe),
+            -1,
+            false,
+            Some(safe),
+            Some(true),
+        ),
+        (
+            "slot 11 arriving, the search stopped",
+            SafeSearch::Stopped(safe),
+            past,
+            true,
+            Some(safe),
+            None,
+        ),
+        (
+            "slot 11, nothing written",
+            SafeSearch::Nothing,
+            past,
+            false,
+            Some(leader_at),
+            Some(true),
+        ),
+        (
+            "slot 10 is the formation's",
+            SafeSearch::Found(safe),
+            past - 1,
+            false,
+            None,
+            Some(false),
+        ),
+    ];
+    for (case, search, slot, arrival, want, asked) in cases {
+        let grid = SlotGrid::new(None, true, search);
+        let at = would_be_with(&mut w, &grid, f[0], slot, arrival).unwrap();
+        match want {
+            Some(want) => assert_eq!(at, want, "{case}"),
+            None => assert_ne!(at, safe, "{case}"),
         }
-        let stopped = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Stopped(safe));
-        assert_eq!(
-            would_be_with(&mut w, &stopped, f[0], SLOTS as i32, true, None),
-            Some(safe)
-        );
-        // Slot 10 is still the table's.
-        let grid = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Found(safe));
-        let at = would_be_with(&mut w, &grid, f[0], SLOTS as i32 - 1, false, None).unwrap();
-        assert_ne!(at, safe);
-        assert_eq!(grid.asked.get(), None);
+        if let Some(asked) = asked {
+            let expected = asked.then_some((leader_at, 0.0, PAST_SLOTS_SAFE_REACH));
+            assert_eq!(grid.asked.get(), expected, "{case}");
+        }
     }
-    // Case: would be location a search that writes nothing leaves the leaders place.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 1.0);
-        let nothing = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Nothing);
-        assert_eq!(
-            would_be_with(&mut w, &nothing, f[0], SLOTS as i32, false, None),
-            Some(Vec3::new(2.0, 5.0, 1.0))
-        );
-        assert_eq!(
-            would_be_with(
-                &mut w,
-                &crate::game::commands::queue::CommandsGda,
-                f[0],
-                -1,
-                false,
-                None
-            ),
-            Some(Vec3::new(2.0, 5.0, 1.0))
-        );
-    }
-    // Case: get follower would be location a stranger is placed safely about the leader.
-    {
-        let (mut w, _) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 0.0);
-        let area = w.get(hero).unwrap().area;
-        let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
-        assert_eq!(
-            would_be_of(&mut w, stranger, hero, None),
-            Some(Vec3::new(2.0, 5.0, 0.0))
-        );
-        let safe = Vec3::new(4.0, 6.0, 0.0);
-        let grid = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Found(safe));
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&grid);
-        assert_eq!(get_follower_would_be_location(&f, stranger, hero, None), Some(safe));
-        assert_eq!(
-            grid.asked.get(),
-            Some((Vec3::new(2.0, 5.0, 0.0), 0.0, PAST_SLOTS_SAFE_REACH))
-        );
-    }
+    let no_grid = would_be_with(&mut w, &crate::game::commands::queue::CommandsGda, f[0], -1, false);
+    assert_eq!(no_grid, Some(leader_at), "no walk grid: the leader's place");
+    // A stranger has no slot: the same rule, asked as a script asks it.
+    let area = w.get(hero).unwrap().area;
+    let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
+    assert_eq!(would_be_of(&mut w, stranger, hero, None), Some(leader_at));
+    let grid = SlotGrid::new(None, true, SafeSearch::Found(safe));
+    let mut fns = Functions::new(&mut w);
+    fns.data = Some(&grid);
+    assert_eq!(get_follower_would_be_location(&fns, stranger, hero, None), Some(safe));
+    assert_eq!(grid.asked.get(), Some((leader_at, 0.0, PAST_SLOTS_SAFE_REACH)));
 }
 
-/// When the party places a member on its arrival slot (a jump to the controlled creature, a script's SetPosition or
-/// JumpToLocation onto it, the far-behind jump), the party shall immediately give, to within 1e-4 m, the controlled
-/// creature's place plus the member's slot offset of the arrival formation (0x00C0D2F0), turned by the bearing of the
-/// controlled creature's orientation vector (the far-behind jump: of its movement direction or facing), on the party's
-/// sides, at its height; for a member in an area moved to the free ground back toward it and, with no straight walk
-/// from there to its place, to the place GetSafeLocation finds about it from both personal spaces out to 5 m (found or
-/// stopped; kept where it finds none); none for a creature whose party byte is clear or the controlled creature; and a
-/// spot asked by SetPosition or JumpToLocation 0.1 m or more (0.01 squared) from the controlled creature on the ground
-/// is kept as asked. [PlaceInPartyFormation 0x006AA440, SlotLocation 0x007605B0: 0x00760699, 0x007606BC, 0x00760703,
-/// 0x00760766, 0x007607CD; SETPOSITION 0x006555F9, JumpToLocation 0x007A426A]
+/// When the party places a member on its arrival slot, it shall immediately give, to within 1e-4 m, the controlled
+/// creature's place plus the arrival offset turned by its orientation's bearing, at its height. [PlaceInPartyFormation
+/// 0x006AA440, SlotLocation 0x007605B0: 0x00760699; the arrival formation 0x00C0D2F0]
 #[test]
 fn an_arrival_spot_is_the_arrival_slot_about_the_controlled_creature() {
-    // Case: would be location an arrival slot takes the arrival formation and its reach.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let straight = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Nothing);
-        let at = would_be_with(&mut w, &straight, f[0], 0, true, None).unwrap();
-        assert!(near(at, Vec3::new(ARRIVAL[0].0, ARRIVAL[0].1, 0.0)), "{at:?}");
-        // The arrival slot is tested for a straight walk to the leader's place; the walking slot is not.
-        assert_eq!(straight.walked.get().map(|(_, to)| to), Some(Vec3::ZERO));
-        straight.walked.set(None);
-        let _ = would_be_with(&mut w, &straight, f[0], 0, false, None);
-        assert_eq!(straight.walked.get(), None);
-        let safe = Vec3::new(0.0, 3.0, 0.0);
-        let blocked = SlotGrid::new(None, false, crate::world::placement::SafeSearch::Found(safe));
-        assert_eq!(would_be_with(&mut w, &blocked, f[0], 0, true, None), Some(safe));
-        // A follower in no area: neither the walk test nor the safe place.
-        w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
-        let at = would_be_with(&mut w, &blocked, f[0], 0, true, None).unwrap();
-        assert!(near(at, Vec3::new(ARRIVAL[0].0, ARRIVAL[0].1, 0.0)), "{at:?}");
-    }
-    // Case: place in party formation answers none for a creature whose party byte is clear.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let fns = Functions::new(&mut w);
-        assert_eq!(place_in_party_formation(&fns, f[0], hero), None);
-    }
-    // Case: place in party formation answers none for the controlled creature.
-    {
-        let (mut w, _) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        party_byte(&mut w, hero);
-        let fns = Functions::new(&mut w);
-        assert_eq!(place_in_party_formation(&fns, hero, hero), None);
-    }
-    // Case: place in party formation puts each member on its arrival slot about the controlled creature.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(10.0, 20.0, 0.0);
-        party_byte(&mut w, f[0]);
-        party_byte(&mut w, f[1]);
-        let fns = Functions::new(&mut w);
-        let (x0, y0) = ARRIVAL[0];
-        let (x1, y1) = ARRIVAL[1];
-        assert!(near(
-            place_in_party_formation(&fns, f[0], hero).unwrap(),
-            Vec3::new(10.0 + x0, 20.0 + y0, 0.0)
-        ));
-        assert!(near(
-            place_in_party_formation(&fns, f[1], hero).unwrap(),
-            Vec3::new(10.0 + x1, 20.0 + y1, 0.0)
-        ));
-    }
-    // Case: place in party formation turns the slot by the orientation vector not the walk.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        party_byte(&mut w, f[0]);
-        // Facing +x: right is -y, so slot 0 (x -1 to the right, y -0.5 ahead) is at (-0.5, 1).
-        w.get_mut(hero).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::new(0.0, 30.0, 0.0),
-                direction: Vec2::new(0.0, 1.0),
+    // (case, the setup giving the member placed, its spot)
+    let cases: [(&str, fn(&mut World, &[u32]) -> u32, Vec3); 7] = [
+        (
+            "slot 0 about (10, 20)",
+            |w, f| {
+                let h = w.hero();
+                put(w, h, Vec3::new(10.0, 20.0, 0.0));
+                f[0]
             },
+            Vec3::new(9.0, 19.5, 0.0),
+        ),
+        (
+            "slot 1 about (10, 20)",
+            |w, f| {
+                let h = w.hero();
+                put(w, h, Vec3::new(10.0, 20.0, 0.0));
+                f[1]
+            },
+            Vec3::new(11.0, 19.5, 0.0),
+        ),
+        (
+            "turned by the orientation +x, not the walk along +y",
+            |w, f| {
+                let h = w.hero();
+                w.get_mut(h).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+                walk_to(w, h, Vec3::new(0.0, 30.0, 0.0), Vec2::new(0.0, 1.0));
+                f[0]
+            },
+            Vec3::new(-0.5, 1.0, 0.0),
+        ),
+        (
+            "by the bearing alone of a vector tilted and long",
+            |w, f| {
+                let h = w.hero();
+                put(w, h, Vec3::new(2.0, 3.0, 4.0));
+                w.get_mut(h).unwrap().orientation = Vec3::new(3.0, 0.0, 2.0);
+                f[0]
+            },
+            Vec3::new(1.5, 4.0, 4.0),
+        ),
+        (
+            "the sides swapped: slot 1's offset",
+            |w, f| {
+                w.party_state.follow.swapped = true;
+                f[0]
+            },
+            Vec3::new(1.0, -0.5, 0.0),
+        ),
+        (
+            "the height kept",
+            |w, f| {
+                let h = w.hero();
+                put(w, h, Vec3::new(0.0, 0.0, 3.0));
+                f[0]
+            },
+            Vec3::new(-1.0, -0.5, 3.0),
+        ),
+        (
+            "a non-party follower after two members: slot 2",
+            |w, _| non_party(w, "dog", Vec3::new(5.0, 5.0, 0.0)),
+            Vec3::new(0.0, -1.0, 0.0),
+        ),
+    ];
+    for (case, setup, want) in cases {
+        let (mut w, f) = party(2, BEHIND);
+        let hero = w.hero();
+        let o = setup(&mut w, &f);
+        party_byte(&mut w, o);
+        let got = place_in_party_formation(&Functions::new(&mut w), o, hero);
+        assert!(got.is_some_and(|g| near(g, want)), "{case}: {got:?}");
+    }
+}
+
+/// If a creature's party byte is clear, or it is the controlled creature, then the party shall immediately give it no
+/// arrival spot. [PlaceInPartyFormation 0x006AA440]
+#[test]
+fn no_arrival_spot_without_the_party_byte_or_for_the_controlled_creature() {
+    let (mut w, f) = party(1, BEHIND);
+    let hero = w.hero();
+    party_byte(&mut w, hero);
+    // (case, the creature)
+    for (case, o) in [("the party byte clear", f[0]), ("the controlled creature", hero)] {
+        assert_eq!(
+            place_in_party_formation(&Functions::new(&mut w), o, hero),
+            None,
+            "{case}"
         );
-        let fns = Functions::new(&mut w);
-        let (x, y) = ARRIVAL[0];
-        assert!(near(
-            place_in_party_formation(&fns, f[0], hero).unwrap(),
-            Vec3::new(y, -x, 0.0)
-        ));
     }
-    // Case: place in party formation takes the neighbours side while the sides are swapped.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        party_byte(&mut w, f[0]);
-        w.party_state.follow.swapped = true;
-        let fns = Functions::new(&mut w);
-        let (x, y) = ARRIVAL[1];
-        assert!(near(
-            place_in_party_formation(&fns, f[0], hero).unwrap(),
-            Vec3::new(x, y, 0.0)
-        ));
+}
+
+/// When a script's SetPosition or JumpToLocation sends a member under 0.1 m on the ground from the controlled creature,
+/// the party shall immediately put it on its arrival slot instead. [SETPOSITION 0x006555F9, JumpToLocation 0x007A426A]
+#[test]
+fn a_spot_on_the_controlled_creature_is_replaced_by_the_arrival_slot() {
+    let (mut w, f) = party(2, BEHIND);
+    let hero = w.hero();
+    party_byte(&mut w, f[0]);
+    party_byte(&mut w, hero);
+    let on = Vec3::new(0.05, 0.0, 7.0);
+    let off = Vec3::new(0.1, 0.0, 0.0);
+    // (case, the creature, the spot asked, the spot kept)
+    let cases = [
+        ("a member on it", f[0], on, Vec3::new(-1.0, -0.5, 0.0)),
+        ("a member 0.1 m off", f[0], off, off),
+        ("its party byte clear", f[1], on, on),
+        ("the controlled creature", hero, on, on),
+    ];
+    let fns = Functions::new(&mut w);
+    for (case, o, at, want) in cases {
+        assert!(near(place_near_controlled_in_formation(&fns, o, at), want), "{case}");
     }
-    // Case: place in party formation keeps the controlled creatures z.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(0.0, 0.0, 3.0);
-        party_byte(&mut w, f[0]);
-        let fns = Functions::new(&mut w);
-        assert_eq!(place_in_party_formation(&fns, f[0], hero).unwrap().z, 3.0);
-    }
-    // Case: place in party formation puts a non party follower after the party.
-    {
-        let (mut w, _) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::new(5.0, 5.0, 0.0));
-        crate::game::party::membership::add_non_party_follower(&mut w, dog);
-        party_byte(&mut w, dog);
-        let fns = Functions::new(&mut w);
-        let (x, y) = ARRIVAL[2];
-        assert!(near(
-            place_in_party_formation(&fns, dog, hero).unwrap(),
-            Vec3::new(x, y, 0.0)
-        ));
-    }
-    // Case: place in party formation moves a blocked place to free ground.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        party_byte(&mut w, f[0]);
-        let grid = SlotGrid::new(
-            Some(Vec3::new(-0.5, -0.25, 0.0)),
+}
+
+/// When the party places a member in an area on its arrival slot, it shall immediately move it to free ground toward
+/// the controlled creature and, with no straight walk back, to a safe place within 5 m. [SlotLocation 0x007605B0:
+/// 0x007606BC, 0x00760703, 0x00760766, 0x007607CD; 0x00AE7308]
+#[test]
+fn an_arrival_spot_is_moved_to_free_ground_and_a_straight_walk() {
+    let leader_at = Vec3::new(4.0, 4.0, 0.0);
+    let slot = Vec3::new(3.0, 3.5, 0.0);
+    let free = Vec3::new(3.5, 3.75, 0.0);
+    let found = Vec3::new(6.0, 4.0, 0.0);
+    let elsewhere = Vec3::new(9.0, 9.0, 0.0);
+    let spaces = 2.0 * crate::game::combat::attack::reach::APPEARANCE_RADIUS;
+    // (case, the free ground, a straight walk, what the search writes, in an area, the spot, the search asked, the walk
+    // tested from)
+    let cases: [(&str, Option<Vec3>, bool, SafeSearch, bool, Vec3, bool, Option<Vec3>); 6] = [
+        (
+            "free ground, a straight walk",
+            Some(free),
             true,
-            crate::world::placement::SafeSearch::Nothing,
-        );
-        let mut fns = Functions::new(&mut w);
-        fns.data = Some(&grid);
-        assert_eq!(
-            place_in_party_formation(&fns, f[0], hero),
-            Some(Vec3::new(-0.5, -0.25, 0.0))
-        );
-        assert_eq!(grid.asked.get(), None);
-    }
-    // Case: place in party formation takes a safe place about the leader with no straight walk.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
-        party_byte(&mut w, f[0]);
-        let spaces = 2.0 * crate::game::combat::attack::reach::APPEARANCE_RADIUS;
-        let found = Vec3::new(6.0, 4.0, 0.0);
-        for (safe, want) in [
-            (crate::world::placement::SafeSearch::Found(found), found),
-            (crate::world::placement::SafeSearch::Stopped(found), found),
-            (
-                crate::world::placement::SafeSearch::Nothing,
-                Vec3::new(4.0 + ARRIVAL[0].0, 4.0 + ARRIVAL[0].1, 0.0),
-            ),
-        ] {
-            let grid = SlotGrid::new(None, false, safe);
-            let mut fns = Functions::new(&mut w);
-            fns.data = Some(&grid);
-            assert!(
-                near(place_in_party_formation(&fns, f[0], hero).unwrap(), want),
-                "{safe:?}"
-            );
-            let (at, min, max) = grid.asked.get().unwrap();
-            assert_eq!(at, Vec3::new(4.0, 4.0, 0.0));
-            assert!((min - spaces).abs() < 1e-6, "{min}");
-            assert_eq!(max, ARRIVAL_SAFE_REACH);
-        }
-    }
-    // Case: place in party formation asks no grid for a creature in no area.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        party_byte(&mut w, f[0]);
-        w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
-        let elsewhere = crate::world::placement::SafeSearch::Found(Vec3::new(7.0, 7.0, 0.0));
-        let grid = SlotGrid::new(Some(Vec3::new(9.0, 9.0, 0.0)), false, elsewhere);
-        let mut fns = Functions::new(&mut w);
-        fns.data = Some(&grid);
-        let (x, y) = ARRIVAL[0];
-        assert!(near(
-            place_in_party_formation(&fns, f[0], hero).unwrap(),
-            Vec3::new(x, y, 0.0)
-        ));
-        assert_eq!(grid.asked.get(), None);
-    }
-    // Case: place near controlled in formation replaces only a spot on the controlled creature.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        party_byte(&mut w, f[0]);
-        party_byte(&mut w, hero);
-        let fns = Functions::new(&mut w);
-        let on = Vec3::new(0.05, 0.0, 7.0);
-        let (x, y) = ARRIVAL[0];
-        assert!(near(
-            place_near_controlled_in_formation(&fns, f[0], on),
-            Vec3::new(x, y, 0.0)
-        ));
-        let off = Vec3::new(0.1, 0.0, 0.0);
-        assert_eq!(place_near_controlled_in_formation(&fns, f[0], off), off);
-        assert_eq!(
-            place_near_controlled_in_formation(&fns, f[1], on),
-            on,
-            "party byte clear"
-        );
-        assert_eq!(
-            place_near_controlled_in_formation(&fns, hero, on),
-            on,
-            "the controlled creature"
-        );
-    }
-    // Case: slot location an arrival slot with a straight walk keeps its spot.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
-        party_byte(&mut w, f[0]);
-        let grid = SlotGrid::new(
+            SafeSearch::Nothing,
+            true,
+            free,
+            false,
+            Some(free),
+        ),
+        (
+            "its slot, a straight walk",
             None,
             true,
-            crate::world::placement::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
-        );
-        let mut fns = Functions::new(&mut w);
-        fns.data = Some(&grid);
-        let (x, y) = ARRIVAL[0];
-        let spot = place_in_party_formation(&fns, f[0], hero).unwrap();
-        assert!(near(spot, Vec3::new(4.0 + x, 4.0 + y, 0.0)), "{spot:?}");
-        assert_eq!(grid.asked.get(), None);
-    }
-    // Case: slot location the far behind jump takes a safe place about the leader with no straight walk.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        let safe = Vec3::new(6.0, 4.0, 0.0);
-        let grid = SlotGrid::new(None, false, crate::world::placement::SafeSearch::Found(safe));
-        follow_with(&mut w, &grid);
-        let c = w.get(f[0]).unwrap().commands.front().expect("a jump");
-        assert_eq!(c.kind, JUMP_TO_LOCATION);
-        assert!(near(c.location.unwrap().position, safe));
-        let (at, min, max) = grid.asked.get().unwrap();
-        assert_eq!(at, Vec3::new(4.0, 4.0, 0.0));
-        assert!(
-            (min - 2.0 * crate::game::combat::attack::reach::APPEARANCE_RADIUS).abs() < 1e-6,
-            "{min}"
-        );
-        assert_eq!(max, ARRIVAL_SAFE_REACH);
-    }
-    // Case: slot location the far behind jump keeps its slot with a straight walk.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        let grid = SlotGrid::new(
-            None,
+            SafeSearch::Found(elsewhere),
             true,
-            crate::world::placement::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
-        );
-        follow_with(&mut w, &grid);
-        let c = w.get(f[0]).unwrap().commands.front().expect("a jump");
-        assert_eq!(c.kind, JUMP_TO_LOCATION);
-        assert!(near(
-            c.location.unwrap().position,
-            would_be(&w, hero, 0, true, None).unwrap()
-        ));
-        assert_eq!(grid.asked.get(), None);
-    }
-    // Case: slot location the walk test runs from the freed spot to the leaders place.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
-        party_byte(&mut w, f[0]);
-        let free = Vec3::new(3.5, 3.75, 0.0);
-        let grid = SlotGrid::new(Some(free), true, crate::world::placement::SafeSearch::Nothing);
-        let mut fns = Functions::new(&mut w);
-        fns.data = Some(&grid);
-        assert_eq!(place_in_party_formation(&fns, f[0], hero), Some(free));
-        assert_eq!(grid.walked.get(), Some((free, Vec3::new(4.0, 4.0, 0.0))));
-    }
-    // Case: slot location the far behind jump of a follower in no area asks no grid.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
-        let grid = SlotGrid::new(
+            slot,
+            false,
+            Some(slot),
+        ),
+        (
+            "no straight walk: a place found",
             None,
             false,
-            crate::world::placement::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
-        );
-        follow_with(&mut w, &grid);
-        let c = w.get(f[0]).unwrap().commands.front().expect("a jump");
-        assert_eq!(c.kind, JUMP_TO_LOCATION);
-        let (x, y) = ARRIVAL[0];
-        assert!(near(c.location.unwrap().position, Vec3::new(x, y, 0.0)));
-        assert_eq!(grid.walked.get(), None);
-        assert_eq!(grid.asked.get(), None);
+            SafeSearch::Found(found),
+            true,
+            found,
+            true,
+            Some(slot),
+        ),
+        (
+            "no straight walk: the search stopped",
+            None,
+            false,
+            SafeSearch::Stopped(found),
+            true,
+            found,
+            true,
+            Some(slot),
+        ),
+        (
+            "no straight walk: nothing written",
+            None,
+            false,
+            SafeSearch::Nothing,
+            true,
+            slot,
+            true,
+            Some(slot),
+        ),
+        (
+            "in no area: no grid asked",
+            Some(elsewhere),
+            false,
+            SafeSearch::Found(found),
+            false,
+            slot,
+            false,
+            None,
+        ),
+    ];
+    for (case, free, straight, search, in_area, want, asked, walked_from) in cases {
+        let (mut w, f) = party(1, BEHIND);
+        let hero = w.hero();
+        put(&mut w, hero, leader_at);
+        party_byte(&mut w, f[0]);
+        if !in_area {
+            w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
+        }
+        let grid = SlotGrid::new(free, straight, search);
+        let mut fns = Functions::new(&mut w);
+        fns.data = Some(&grid);
+        let got = place_in_party_formation(&fns, f[0], hero).unwrap();
+        assert!(near(got, want), "{case}: {got:?}");
+        assert_eq!(grid.walked.get(), walked_from.map(|from| (from, leader_at)), "{case}");
+        match grid.asked.get() {
+            Some((at, min, max)) => {
+                assert!(asked, "{case}: asked");
+                assert_eq!((at, max), (leader_at, ARRIVAL_SAFE_REACH), "{case}");
+                assert!((min - spaces).abs() < 1e-6, "{case}: {min}");
+            }
+            None => assert!(!asked, "{case}: not asked"),
+        }
     }
 }
 
-/// When a creature is given a jump to an object, the commands shall immediately land it, to within 1e-3 m, by the
-/// target's type: a party member (party byte set) sent to the controlled creature on its arrival slot, keeping its own
-/// orientation; any other mover sent to a creature a random way (one draw of RandomSymmetric(360) degrees, +x turned
-/// about z) at both personal spaces from it, facing it; on a placeable at its use point nearest it, facing it; on a
-/// waypoint at its place with its orientation, nothing drawn; on any other object its personal space along the object's
-/// orientation, facing it. [JumpToObject 0x007A3C80: 0x007A3D57, 0x007A3D8E, 0x007A3DA6, 0x007A3E00, 0x007A3E2D]
+// Jumps.
+
+/// When a party member is given a jump to the controlled creature, the commands shall immediately land it on its
+/// arrival slot about it, keeping its own orientation, to within 1e-4 m. [JumpToObject 0x007A3C80: 0x007A3D57]
 #[test]
-fn a_jump_to_an_object_lands_by_the_objects_type() {
-    // Case: a jump to the leader without the party byte lands at both personal spaces.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let mut fns = Functions::new(&mut w);
-        let (spot, _) = jump_spot(&mut fns, f[0], hero).unwrap();
-        let want = per_space(&fns, hero) + per_space(&fns, f[0]);
-        assert!((spot.x.hypot(spot.y) - want).abs() < 1e-3, "{spot:?}");
+fn a_members_jump_to_the_controlled_creature_lands_on_its_arrival_slot() {
+    let (mut w, f) = party(2, BEHIND);
+    let hero = w.hero();
+    // (case, the member, its spot)
+    for (case, o, want) in [
+        ("slot 0", f[0], Vec3::new(-1.0, -0.5, 0.0)),
+        ("slot 1", f[1], Vec3::new(1.0, -0.5, 0.0)),
+    ] {
+        party_byte(&mut w, o);
+        let (spot, facing) = jump_spot(&mut Functions::new(&mut w), o, hero).unwrap();
+        assert!(near(spot, want), "{case}: {spot:?}");
+        assert_eq!(facing, None, "{case}: its own orientation kept");
     }
-    // Case: a jump to the leader lands on the followers arrival slot.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        party_byte(&mut w, f[0]);
-        party_byte(&mut w, f[1]);
+}
+
+/// When a creature is given a jump to another creature, the commands shall immediately land it at both their personal
+/// spaces from it, to within 1e-3 m. [JumpToObject 0x007A3C80: 0x007A3D8E]
+#[test]
+fn a_jump_to_a_creature_lands_at_both_personal_spaces() {
+    // (case, the setup giving the mover and the target)
+    let cases: [(&str, fn(&mut World, &[u32]) -> (u32, u32)); 2] = [
+        ("a member without the party byte to the controlled creature", |w, f| {
+            (f[0], w.hero())
+        }),
+        ("the controlled creature to a member", |w, f| {
+            party_byte(w, f[0]);
+            (w.hero(), f[0])
+        }),
+    ];
+    for (case, setup) in cases {
+        let (mut w, f) = party(1, BEHIND);
+        let (mover, target) = setup(&mut w, &f);
+        let to = w.get(target).unwrap().position;
         let mut fns = Functions::new(&mut w);
-        // Facing 0, standing: slot 0 is behind and to the left, slot 1 to the right (the arrival table).
-        let (spot, facing) = jump_spot(&mut fns, f[0], hero).unwrap();
-        assert!(near(spot, Vec3::new(-1.0, -0.5, 0.0)));
-        assert_eq!(facing, None, "the mover keeps its own orientation");
-        let (spot, facing) = jump_spot(&mut fns, f[1], hero).unwrap();
-        assert!(near(spot, Vec3::new(1.0, -0.5, 0.0)));
-        assert_eq!(facing, None);
-        // The controlled creature sent to a member is no formation jump: both personal spaces from the member.
-        let (spot, _) = jump_spot(&mut fns, hero, f[0]).unwrap();
-        let away = (spot.x - 0.0).hypot(spot.y + 20.0);
-        let want = per_space(&fns, hero) + per_space(&fns, f[0]);
-        assert!((away - want).abs() < 1e-3, "{away} vs {want}");
+        let want = per_space(&fns, target) + per_space(&fns, mover);
+        let (spot, _) = jump_spot(&mut fns, mover, target).unwrap();
+        let away = (spot.x - to.x).hypot(spot.y - to.y);
+        assert!((away - want).abs() < 1e-3, "{case}: {away} against {want}");
     }
-    // Case: a jump to a creature lands a random way at both personal spaces facing it.
-    {
+    // A creature not the controlled one: one draw of RandomSymmetric(360) degrees turns +x about z; it faces the
+    // target.
+    let (mut w, f) = party(1, Vec3::ZERO);
+    let area = w.get(f[0]).unwrap().area;
+    let at = Vec3::new(3.0, 4.0, 1.0);
+    let target = w.add(ObjectType::Creature, "t", "", area, at);
+    let mut stream = w.random;
+    let degrees = stream.symmetric(360);
+    let mut fns = Functions::new(&mut w);
+    let away = per_space(&fns, target) + per_space(&fns, f[0]);
+    let (spot, facing) = jump_spot(&mut fns, f[0], target).unwrap();
+    let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+    let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
+    assert!(near(spot, way * away + at), "{spot:?}");
+    assert_eq!(spot.z, at.z, "the way has no height");
+    assert!(near(facing.unwrap(), (at - spot).normalized()));
+    assert_eq!(fns.world.random, stream, "one draw of the symmetric stream");
+}
+
+/// When a creature is given a jump to an object that is no creature, the commands shall immediately land it by the
+/// object's type, facing it, to within 1e-4 m. [JumpToObject 0x007A3C80: 0x007A3DA6, 0x007A3E00, 0x007A3E2D]
+#[test]
+fn a_jump_to_an_object_lands_by_its_type() {
+    // (case, the setup giving the target, the spot, the facing, given the area and the mover; whether nothing is drawn)
+    let cases: [(&str, fn(&mut World, u32, u32) -> (u32, Vec3, Vec3), bool); 3] = [
+        (
+            "a placeable: its nearest use point",
+            |w, area, _| {
+                let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(2.0, 0.0, 0.0));
+                w.get_mut(p).unwrap().creature.use_points = vec![Vec3::new(2.0, 2.0, 0.0), Vec3::new(9.0, 0.0, 0.0)];
+                (p, Vec3::new(2.0, 2.0, 0.0), Vec3::new(0.0, -1.0, 0.0))
+            },
+            false,
+        ),
+        (
+            "a waypoint: its place, its orientation",
+            |w, area, _| {
+                let at = Vec3::new(-4.0, 6.0, 0.5);
+                let wp = w.add(ObjectType::Waypoint, "wp", "", area, at);
+                w.get_mut(wp).unwrap().orientation = Vec3::new(0.6, -0.8, 0.0);
+                (wp, at, Vec3::new(0.6, -0.8, 0.0))
+            },
+            true,
+        ),
+        (
+            "an item: its personal space along its orientation",
+            |w, area, mover| {
+                let item = w.add(ObjectType::Item, "i", "", area, Vec3::new(1.0, 1.0, 0.0));
+                w.get_mut(item).unwrap().orientation = Vec3::Y;
+                let space = per_space(&Functions::new(w), mover);
+                (item, Vec3::new(1.0, 1.0 + space, 0.0), Vec3::new(0.0, -1.0, 0.0))
+            },
+            false,
+        ),
+    ];
+    for (case, setup, draws_nothing) in cases {
         let (mut w, f) = party(1, Vec3::ZERO);
         let area = w.get(f[0]).unwrap().area;
-        let at = Vec3::new(3.0, 4.0, 1.0);
-        let target = w.add(ObjectType::Creature, "t", "", area, at);
-        let mut stream = w.random;
-        let degrees = stream.symmetric(360);
-        let mut fns = Functions::new(&mut w);
-        let away = per_space(&fns, target) + per_space(&fns, f[0]);
-        let (spot, facing) = jump_spot(&mut fns, f[0], target).unwrap();
-        let radians = (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
-        let way = Vec3::X.rotate_about_axis(Vec3::Z, radians);
-        assert!(near(spot, way * away + at), "{spot:?}");
-        assert_eq!(spot.z, at.z, "the way has no height");
-        assert!(near(facing.unwrap(), (at - spot).normalized()));
-        assert_eq!(fns.world.random, stream, "one draw of the symmetric stream");
-        // The turn's start is unit x: with the angle 0 the way is +x.
-        assert_eq!(Vec3::X.rotate_about_axis(Vec3::Z, 0.0), Vec3::X);
-    }
-    // Case: a jump to a placeable lands on its use point facing it.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let area = w.get(f[0]).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(2.0, 0.0, 0.0));
-        w.get_mut(p).unwrap().creature.use_points = vec![Vec3::new(2.0, 2.0, 0.0), Vec3::new(9.0, 0.0, 0.0)];
-        let mut fns = Functions::new(&mut w);
-        assert_eq!(
-            jump_spot(&mut fns, f[0], p),
-            Some((Vec3::new(2.0, 2.0, 0.0), Some(Vec3::new(0.0, -1.0, 0.0))))
-        );
-    }
-    // Case: a jump to a waypoint lands on it with its orientation.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let area = w.get(f[0]).unwrap().area;
-        let at = Vec3::new(-4.0, 6.0, 0.5);
-        let wp = w.add(ObjectType::Waypoint, "wp", "", area, at);
-        let turned = Vec3::new(0.6, -0.8, 0.0);
-        w.get_mut(wp).unwrap().orientation = turned;
+        let (target, want, facing) = setup(&mut w, area, f[0]);
         let stream = w.random;
         let mut fns = Functions::new(&mut w);
-        assert_eq!(jump_spot(&mut fns, f[0], wp), Some((at, Some(turned))));
-        assert_eq!(fns.world.random, stream);
-    }
-    // Case: a jump to another object lands a personal space along its orientation facing it.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let area = w.get(f[0]).unwrap().area;
-        let at = Vec3::new(1.0, 1.0, 0.0);
-        let item = w.add(ObjectType::Item, "i", "", area, at);
-        w.get_mut(item).unwrap().orientation = Vec3::Y;
-        let mut fns = Functions::new(&mut w);
-        let space = per_space(&fns, f[0]);
-        let (spot, facing) = jump_spot(&mut fns, f[0], item).unwrap();
-        assert!(near(spot, Vec3::new(1.0, 1.0 + space, 0.0)), "{spot:?}");
-        assert!(near(facing.unwrap(), Vec3::new(0.0, -1.0, 0.0)));
+        let (spot, faces) = jump_spot(&mut fns, f[0], target).unwrap();
+        assert!(near(spot, want), "{case}: {spot:?}");
+        assert!(faces.is_some_and(|v| near(v, facing)), "{case}: {faces:?}");
+        if draws_nothing {
+            assert_eq!(fns.world.random, stream, "{case}: nothing drawn");
+        }
     }
 }
 
-/// When the plan sends a follower the leader perceives, the party shall immediately give it a catch-up, the speed the
-/// host adds to its run, of (d - 2) / 2.5 m/s to within 1e-5, d its distance from the leader in 3-D, where it is out of
-/// combat (no combat data counting as out), more than 2 m away and off the screen, its catch-up before kept otherwise
-/// and the leader's untouched, a follower whose move is done included; and at the start of each plan of a living
-/// controlled creature, whatever the mode, and at each SetSelection, it shall zero the catch-up of every creature in
-/// the active party and the non-party list, and never another creature's. [SetCatchUp 0x00760460, ResetCatchUp
-/// 0x00760C60, PartyFollow::Update 0x00760E2E, 0x00761031; SetSelection 0x00636B91]
+// The catch-up.
+
+/// When the plan sends a follower the leader perceives, the party shall immediately set its catch-up to (d - 2) / 2.5
+/// m/s to within 1e-5, d its 3-D distance, if over 2 m, off the screen and out of combat. [SetCatchUp 0x00760460,
+/// PartyFollow::Update 0x00761031]
 #[test]
 fn a_follower_sent_off_the_screen_catches_up() {
-    // Case: set catch up gives a far follower off the screen distance less 2 over 2 5.
-    {
-        let (mut w, f) = party(1, Vec3::new(5.0, -7.0, 0.0));
+    let noop: fn(&mut World, u32, u32) = |_, _, _| {};
+    // (case, the follower's place, the setup given the leader and the follower, its catch-up, none keeping the 7.0 it
+    // had)
+    let cases: [(&str, Vec3, fn(&mut World, u32, u32), Option<f32>); 18] = [
+        ("12 m behind", Vec3::new(0.0, -12.0, 0.0), noop, Some(4.0)),
+        (
+            "no combat data: out of combat",
+            Vec3::new(0.0, -7.0, 0.0),
+            noop,
+            Some(2.0),
+        ),
+        (
+            "5 m in 3-D",
+            Vec3::new(3.0, 0.0, 4.0),
+            noop,
+            Some((5.0 - CATCH_UP_FROM) / CATCH_UP_PER),
+        ),
+        (
+            "3 m above",
+            Vec3::new(0.0, 0.0, 3.0),
+            noop,
+            Some((3.0 - CATCH_UP_FROM) / CATCH_UP_PER),
+        ),
+        (
+            "2.5 m behind",
+            Vec3::new(0.0, -2.5, 0.0),
+            noop,
+            Some(0.5 / CATCH_UP_PER),
+        ),
+        ("exactly 2 m behind", Vec3::new(0.0, -CATCH_UP_FROM, 0.0), noop, None),
+        ("exactly 2 m above", Vec3::new(0.0, 0.0, CATCH_UP_FROM), noop, None),
+        ("1.9 m behind", Vec3::new(0.0, -1.9, 0.0), noop, None),
+        ("on the leader", Vec3::ZERO, noop, None),
+        ("a place that is no number", Vec3::new(f32::NAN, 0.0, 0.0), noop, None),
+        (
+            "combat state 1",
+            Vec3::new(0.0, -12.0, 0.0),
+            |w, _, f| set_combat(w, f, CombatState::from_script(1)),
+            None,
+        ),
+        (
+            "combat state 2",
+            Vec3::new(0.0, -12.0, 0.0),
+            |w, _, f| set_combat(w, f, CombatState::from_script(2)),
+            None,
+        ),
+        (
+            "combat state -1",
+            Vec3::new(0.0, -12.0, 0.0),
+            |w, _, f| set_combat(w, f, CombatState::from_script(-1)),
+            None,
+        ),
+        (
+            "in combat",
+            Vec3::new(0.0, -12.0, 0.0),
+            |w, _, f| set_combat(w, f, CombatState::InCombat),
+            None,
+        ),
+        (
+            "on the screen",
+            Vec3::new(0.0, -12.0, 0.0),
+            |w, _, f| {
+                w.party_state.on_screen.insert(f);
+            },
+            None,
+        ),
+        (
+            "only the leader on the screen",
+            Vec3::new(0.0, -12.0, 0.0),
+            |w, l, _| {
+                w.party_state.on_screen.insert(l);
+            },
+            Some(4.0),
+        ),
+        (
+            "the leader in combat",
+            Vec3::new(0.0, -12.0, 0.0),
+            |w, l, _| set_combat(w, l, CombatState::InCombat),
+            Some(4.0),
+        ),
+        ("1 m behind", Vec3::new(0.0, -1.0, 0.0), noop, None),
+    ];
+    for (case, at, setup, want) in cases {
+        let (mut w, f) = party(1, at);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(5.0, 5.0, 0.0);
-        w.party_state.catch_up.insert(f[0], 9.0);
-        set_catch_up(&mut w, hero, f[0]);
-        let want = (12.0 - CATCH_UP_FROM) / CATCH_UP_PER;
-        assert_eq!(w.party_state.catch_up.get(&f[0]), Some(&want));
-        assert_eq!(want, 4.0);
-    }
-    // Case: set catch up takes a follower without combat data as out of combat.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -7.0, 0.0));
-        let hero = w.hero();
-        assert!(w.get(f[0]).unwrap().creature.combat.state().is_out());
-        set_catch_up(&mut w, hero, f[0]);
-        assert_eq!(w.party_state.catch_up.get(&f[0]), Some(&2.0));
-    }
-    // Case: set catch up measures the distance in 3d.
-    {
-        let (mut w, f) = party(1, Vec3::new(3.0, 0.0, 4.0));
-        let hero = w.hero();
-        set_catch_up(&mut w, hero, f[0]);
-        assert!((w.party_state.catch_up[&f[0]] - (5.0 - 2.0) / 2.5).abs() < 1e-5);
-        // Only the height apart: 3 m up is still more than 2 m.
-        let (mut w, f) = party(1, Vec3::new(0.0, 0.0, 3.0));
-        let hero = w.hero();
-        set_catch_up(&mut w, hero, f[0]);
-        assert!((w.party_state.catch_up[&f[0]] - (3.0 - 2.0) / 2.5).abs() < 1e-5);
-    }
-    // Case: set catch up gives a follower in combat none.
-    {
-        for state in [1, 2, -1] {
-            let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-            let hero = w.hero();
-            w.get_mut(f[0])
-                .unwrap()
-                .creature
-                .combat
-                .set_state(crate::game::combat::combat_data::CombatState::from_script(state));
-            set_catch_up(&mut w, hero, f[0]);
-            assert!(w.party_state.catch_up.is_empty(), "combat state {state}");
-        }
-    }
-    // Case: set catch up gives a follower within 2 m none.
-    {
-        for at in [
-            Vec3::new(0.0, -CATCH_UP_FROM, 0.0),
-            Vec3::new(0.0, 0.0, CATCH_UP_FROM),
-            Vec3::new(0.0, -1.9, 0.0),
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(f32::NAN, 0.0, 0.0),
-        ] {
-            let (mut w, f) = party(1, at);
-            let hero = w.hero();
-            set_catch_up(&mut w, hero, f[0]);
-            assert!(w.party_state.catch_up.is_empty(), "{at:?}");
-        }
-        let (mut w, f) = party(1, Vec3::new(0.0, -2.5, 0.0));
-        let hero = w.hero();
-        set_catch_up(&mut w, hero, f[0]);
-        assert!((w.party_state.catch_up[&f[0]] - 0.5 / 2.5).abs() < 1e-5);
-    }
-    // Case: set catch up asks whether the follower is on the screen.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        w.party_state.on_screen.insert(f[0]);
-        set_catch_up(&mut w, hero, f[0]);
-        assert!(w.party_state.catch_up.is_empty(), "the follower on the screen");
-        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        w.party_state.on_screen.insert(hero);
-        set_catch_up(&mut w, hero, f[0]);
-        assert!(
-            (w.party_state.catch_up[&f[0]] - 4.0).abs() < 1e-5,
-            "only the leader on the screen"
-        );
-    }
-    // Case: set catch up leaves an earlier catch up where it gives none.
-    {
-        let (mut w, f) = party(3, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        w.party_state.on_screen.insert(f[0]);
-        w.get_mut(f[1]).unwrap().position = Vec3::new(0.0, -1.0, 0.0);
-        w.get_mut(f[2])
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        for &o in &f {
-            w.party_state.catch_up.insert(o, 7.0);
-            set_catch_up(&mut w, hero, o);
-            assert_eq!(w.party_state.catch_up[&o], 7.0);
-        }
-    }
-    // Case: set catch up writes only the followers catch up.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero)
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+        w.party_state.catch_up.insert(f[0], 7.0);
         w.party_state.catch_up.insert(hero, 3.0);
+        setup(&mut w, hero, f[0]);
         set_catch_up(&mut w, hero, f[0]);
-        assert_eq!(w.party_state.catch_up[&hero], 3.0);
-        assert!((w.party_state.catch_up[&f[0]] - 4.0).abs() < 1e-5);
-        assert_eq!(w.party_state.catch_up.len(), 2);
+        let got = w.party_state.catch_up[&f[0]];
+        assert!((got - want.unwrap_or(7.0)).abs() < 1e-5, "{case}: {got}");
+        assert_eq!(w.party_state.catch_up[&hero], 3.0, "{case}: the leader's untouched");
+        assert_eq!(w.party_state.catch_up.len(), 2, "{case}: no other written");
     }
-    // Case: reset catch up zeroes the active partys.
-    {
+    // Through the plan, a follower whose move is done included.
+    let (mut w, follower, _) = with_a_finished_move();
+    follow_update(&mut commands(&mut w), None);
+    assert_eq!(
+        w.party_state.catch_up.get(&follower),
+        Some(&((20.0 - CATCH_UP_FROM) / CATCH_UP_PER))
+    );
+    let (mut w, area) = world();
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().active = true;
+    set_follower_state(&mut w, hero, ACTIVE);
+    let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
+    set_follower_state(&mut w, member, ACTIVE);
+    w.get_mut(hero).unwrap().creature.perception.insert(member);
+    w.get_mut(member).unwrap().current = Some(CommandData {
+        id: 7,
+        kind: MOVE_TO_LOCATION,
+        ..CommandData::default()
+    });
+    follow_update(&mut Functions::new(&mut w), None);
+    let catch_up = w.party_state.catch_up.get(&member).copied();
+    assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
+    assert_eq!(
+        w.get(member).unwrap().current.as_ref().map(|c| c.id),
+        Some(7),
+        "the done move left alone"
+    );
+}
+
+/// At the start of each plan of a living controlled creature, and at each SetSelection, the party shall immediately
+/// zero the catch-up of the active party and the non-party followers, and no other's. [ResetCatchUp 0x00760C60,
+/// PartyFollow::Update 0x00760E2E; SetSelection 0x00636B91]
+#[test]
+fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
+    // (case, what is done)
+    let cases: [(&str, fn(&mut World, &[u32])); 2] = [
+        ("a plan, in a conversation", |w, _| {
+            w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+            follow_update(&mut Functions::new(w), None);
+        }),
+        ("SetSelection", |w, f| {
+            set_selection(w, f[0], false);
+        }),
+    ];
+    for (case, act) in cases {
         let (mut w, f) = party(2, Vec3::new(0.0, -12.0, 0.0));
-        let members = members(&w);
-        assert!(f.iter().all(|o| members.contains(o)));
-        for &o in &members {
-            w.party_state.catch_up.insert(o, 3.0);
-        }
-        reset_catch_up(&mut w);
-        for o in members {
-            assert!(!w.party_state.catch_up.contains_key(&o), "{o}");
-        }
-    }
-    // Case: reset catch up zeroes the non party followers.
-    {
-        let (mut w, _) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let area = w.get(w.hero()).unwrap().area;
-        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::new(3.0, 0.0, 0.0));
-        crate::game::party::membership::add_non_party_follower(&mut w, dog);
-        assert!(!members(&w).contains(&dog));
-        w.party_state.catch_up.insert(dog, 2.0);
-        reset_catch_up(&mut w);
-        assert!(!w.party_state.catch_up.contains_key(&dog));
-    }
-    // Case: reset catch up leaves a creature in neither list.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let area = w.get(w.hero()).unwrap().area;
-        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(3.0, 0.0, 0.0));
-        assert!(!members(&w).contains(&stranger) && !w.party_state.membership.non_party().contains(&stranger));
-        w.party_state.catch_up.insert(stranger, 2.0);
-        w.party_state.catch_up.insert(f[0], 2.0);
-        reset_catch_up(&mut w);
-        assert_eq!(w.party_state.catch_up.get(&stranger), Some(&2.0));
-        assert!(!w.party_state.catch_up.contains_key(&f[0]));
-    }
-    // Case: reset catch up passes over an id that is no creature.
-    {
-        let (mut w, _) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let area = w.get(w.hero()).unwrap().area;
-        let gone = w.add(ObjectType::Creature, "gone", "", area, Vec3::new(3.0, 0.0, 0.0));
-        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::new(4.0, 0.0, 0.0));
-        for o in [gone, dog] {
-            crate::game::party::membership::add_non_party_follower(&mut w, o);
-        }
+        let hero = w.hero();
+        let dog = non_party(&mut w, "dog", Vec3::new(3.0, 0.0, 0.0));
+        let gone = non_party(&mut w, "gone", Vec3::new(4.0, 0.0, 0.0));
         w.destroy(gone);
-        for o in [gone, dog] {
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(5.0, 0.0, 0.0));
+        for o in [hero, f[0], f[1], dog, gone, stranger] {
             w.party_state.catch_up.insert(o, 2.0);
         }
-        reset_catch_up(&mut w);
-        assert_eq!(w.party_state.catch_up.get(&gone), Some(&2.0));
-        assert!(!w.party_state.catch_up.contains_key(&dog));
-    }
-    // Case: follow update resets the catch up before the modes test.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        set_selection(&mut w, hero, false);
-        let area = w.get(hero).unwrap().area;
-        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(3.0, 0.0, 0.0));
-        w.party_state.catch_up.insert(f[0], 2.0);
-        w.party_state.catch_up.insert(stranger, 2.0);
-        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
-        follow_update(&mut Functions::new(&mut w), None);
-        assert!(!w.party_state.catch_up.contains_key(&f[0]));
-        assert_eq!(w.party_state.catch_up.get(&stranger), Some(&2.0));
-    }
-    // Case: set selection resets only the listed catch up.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let area = w.get(w.hero()).unwrap().area;
-        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(3.0, 0.0, 0.0));
-        w.party_state.catch_up.insert(f[0], 2.0);
-        w.party_state.catch_up.insert(stranger, 2.0);
-        set_selection(&mut w, f[0], false);
-        assert!(!w.party_state.catch_up.contains_key(&f[0]));
-        assert_eq!(w.party_state.catch_up.get(&stranger), Some(&2.0));
-    }
-    // Case: follow update sets the catch up before the commands tests.
-    {
-        let (mut w, follower, _) = with_a_finished_move();
-        follow_update(&mut commands(&mut w), None);
-        assert_eq!(
-            w.party_state.catch_up.get(&follower),
-            Some(&((20.0 - CATCH_UP_FROM) / CATCH_UP_PER))
-        );
-    }
-    // Case: party follow update gives a finished move its catch up.
-    {
-        let (mut w, area) = world();
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().active = true;
-        set_follower_state(&mut w, hero, 1);
-        let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
-        set_follower_state(&mut w, member, 1);
-        w.get_mut(hero).unwrap().creature.perception.insert(member);
-        let o = w.get_mut(member).unwrap();
-        o.current = Some(CommandData {
-            id: 7,
-            kind: MOVE_TO_LOCATION,
-            ..CommandData::default()
-        });
-        follow_update(&mut Functions::new(&mut w), None);
-        let catch_up = w.party_state.catch_up.get(&member).copied();
-        assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
-        assert_eq!(
-            w.get(member).unwrap().current.as_ref().map(|c| c.id),
-            Some(7),
-            "the finished move is left alone"
-        );
+        act(&mut w, &f);
+        for o in [hero, f[0], f[1], dog] {
+            assert!(!w.party_state.catch_up.contains_key(&o), "{case}: {o} zeroed");
+        }
+        for o in [gone, stranger] {
+            assert_eq!(w.party_state.catch_up.get(&o), Some(&2.0), "{case}: {o} kept");
+        }
     }
 }
 
-/// When the controlled creature's own update does not run, the party shall never plan the followers; and at a plan's
-/// update the party shall run the follow (its catch-up reset showing it) only with more than one active member or any
-/// id in the non-party list, one naming a destroyed creature included. [CCCreature::Update 0x006BE85A, CCParty::Update
-/// 0x00630F60: 0x00630FCD, 0x00630FD2-0x00630FEA]
-#[test]
-fn the_tick_plans_only_in_the_controlled_creatures_update_with_someone_to_follow() {
-    // Case: the follow runs in the controlled creatures update.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().state.insert("statue", 1);
-        follow(&mut w, 0.6);
-        assert_eq!(w.party_state.follow.timer, 0.0);
-        assert!(goal(&w, f[0]).is_none());
-        w.get_mut(hero).unwrap().state.insert("statue", 0);
-        follow(&mut w, 0.6);
-        assert!(
-            goal(&w, f[0]).is_some(),
-            "its update runs: the follower is told to follow"
-        );
-    }
-    // Case: party update does not run the follow for one member and an empty list.
-    {
-        // 0x00630FDA, 0x00630FEA: the follow update is not run, its ResetCatchUp neither; the timer still goes back to
-        // 0.
-        let mut w = lone_hero();
-        let hero = w.hero();
-        party_update(&mut w, 1.0);
-        assert_eq!(w.party_state.catch_up.get(&hero), Some(&2.0));
-        assert_eq!(w.party_state.follow.timer, 0.0);
-    }
-    // Case: party update runs the follow for any id in the non party list.
-    {
-        // Any id in the list at +0x260 counts, whatever it names (0x00630FD2-0x00630FEA): a non-party follower since
-        // destroyed (its destructor leaves the list) still plans the follow. The list holds nothing but creatures
-        // besides (`AddNonPartyFollower` 0x006342E0 refuses any other object and a pool member).
-        let mut w = lone_hero();
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        let gone = w.add(ObjectType::Creature, "gone", "", area, Vec3::new(3.0, 0.0, 0.0));
-        crate::game::party::membership::add_non_party_follower(&mut w, gone);
-        w.destroy(gone);
-        party_update(&mut w, 1.0);
-        assert!(!w.party_state.catch_up.contains_key(&hero));
-    }
-    // Case: party update runs the follow for a second member.
-    {
-        // GETPARTYSIZE (0x0062F9D0) above 1 (0x00630FCD), the non-party list empty. The party holds its positions, so
-        // the follow update stops after its ResetCatchUp (0x00760E2E) and its SetCatchUp (0x00761031) gives no new one.
-        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        set_selection(&mut w, hero, false);
-        w.party_state.hold = true;
-        w.party_state.catch_up.insert(f[0], 2.0);
-        party_update(&mut w, 1.0);
-        assert!(!w.party_state.catch_up.contains_key(&f[0]));
-    }
-}
+// After a conversation.
 
-/// When a conversation ends, the party shall immediately put each active member but the controlled creature that no
-/// longer perceives it (out of the member's own perception range, 30 m with none, or with every ray between their eyes
-/// blocked) on its walking slot about it, a slot past the formation on the controlled creature's own place where the
-/// host gives no walk grid, its position alone set; and never while the party holds its positions. [CatchUpMembers
-/// 0x006326C0: 0x006326E7, 0x0063279B, 0x006327DA; IsStillPerceived 0x006A8D60; WouldBeLocation 0x00760826]
+/// When a conversation ends, the party shall immediately put each active member that no longer perceives the controlled
+/// creature on its walking slot about it, its position alone set. [CatchUpMembers 0x006326C0: 0x006326E7, 0x0063279B,
+/// 0x006327DA; IsStillPerceived 0x006A8D60]
 #[test]
 fn a_conversations_end_places_the_members_out_of_sight() {
-    // Case: catch up members moves nobody while the party holds.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -100.0, 0.0));
-        w.party_state.hold = true;
-        party_after_conversation(&mut w, None, &clear, &blocked);
-        assert_eq!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -100.0, 0.0));
-        assert!(!w.placed.contains(&f[0]));
-    }
-    // Case: catch up members leaves the controlled creature where it is.
-    {
-        // f0 controlled, every ray blocked: the hero, a member, is put on its slot about f0; f0 itself is skipped
-        // (0x00632747).
-        let (mut w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
-        let hero = w.hero();
-        set_selection(&mut w, f[0], false);
-        let want = would_be_of(&mut w, hero, f[0], None).unwrap();
-        party_after_conversation(&mut w, None, &clear, &blocked);
-        assert_eq!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -5.0, 0.0));
-        assert!(!w.placed.contains(&f[0]));
-        assert!(near(w.get(hero).unwrap().position, want));
-    }
-    // Case: catch up members leaves a member that still perceives the leader.
-    {
-        // In its own range (30 m for a creature with none), in the same area, the ray clear: not moved.
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        party_after_conversation(&mut w, None, &clear, &clear);
-        assert_eq!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -20.0, 0.0));
-        assert!(!w.placed.contains(&f[0]));
-        // Past its own range though within the fixed 60 m: moved.
-        let (mut w, f) = party(1, Vec3::new(0.0, -40.0, 0.0));
-        party_after_conversation(&mut w, None, &clear, &clear);
-        assert_ne!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -40.0, 0.0));
-    }
-    // Case: catch up members puts a member out of sight on its walking slot.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -5.0, 0.0));
-        let hero = w.hero();
-        let area = w.get(f[0]).unwrap().area;
-        let want: Vec<Vec3> = f.iter().map(|&o| would_be_of(&mut w, o, hero, None).unwrap()).collect();
-        party_after_conversation(&mut w, None, &clear, &blocked);
-        for (o, want) in f.iter().zip(want) {
-            let o = w.get(*o).unwrap();
-            assert!(near(o.position, want), "{:?} {want:?}", o.position);
-            assert_eq!(o.area, area);
+    // (case, the world and the member asked about, whether a ray reaches it, whether it is placed)
+    let cases: [(&str, fn() -> (World, u32), bool, bool); 8] = [
+        (
+            "holding: nobody is placed",
+            || {
+                let (mut w, f) = party(1, Vec3::new(0.0, -100.0, 0.0));
+                w.party_state.hold = true;
+                (w, f[0])
+            },
+            false,
+            false,
+        ),
+        (
+            "within its 30 m range, a ray clear",
+            || {
+                let (w, f) = party(1, BEHIND);
+                (w, f[0])
+            },
+            true,
+            false,
+        ),
+        (
+            "past its 30 m range, a ray clear",
+            || {
+                let (w, f) = party(1, Vec3::new(0.0, -40.0, 0.0));
+                (w, f[0])
+            },
+            true,
+            true,
+        ),
+        (
+            "every ray blocked",
+            || {
+                let (w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
+                (w, f[0])
+            },
+            false,
+            true,
+        ),
+        (
+            "the second of two, every ray blocked",
+            || {
+                let (w, f) = party(2, Vec3::new(0.0, -5.0, 0.0));
+                (w, f[1])
+            },
+            false,
+            true,
+        ),
+        (
+            "past the formation: the controlled creature's place",
+            || {
+                let (w, f) = party(SLOTS + 1, Vec3::new(0.0, -5.0, 0.0));
+                (w, f[SLOTS])
+            },
+            false,
+            true,
+        ),
+        (
+            "the controlled creature stays",
+            || {
+                let (mut w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
+                set_selection(&mut w, f[0], false);
+                (w, f[0])
+            },
+            false,
+            false,
+        ),
+        (
+            "the hero, about the member controlled",
+            || {
+                let (mut w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
+                set_selection(&mut w, f[0], false);
+                let h = w.hero();
+                (w, h)
+            },
+            false,
+            true,
+        ),
+    ];
+    for (case, make, ray, placed) in cases {
+        let (mut w, o) = make();
+        let leader = controlled(&w);
+        let (before, area) = {
+            let c = w.get(o).unwrap();
+            (c.position, c.area)
+        };
+        let want = would_be_of(&mut w, o, leader, None);
+        let reaches: fn(&World, u32, u32) -> bool = if ray { clear } else { blocked };
+        party_after_conversation(&mut w, None, &clear, &reaches);
+        let after = w.get(o).unwrap();
+        if placed {
+            assert!(near(after.position, want.unwrap()), "{case}: {:?}", after.position);
+            assert_eq!(after.area, area, "{case}");
+            assert!(w.placed.contains(&o), "{case}");
+        } else {
+            assert_eq!(after.position, before, "{case}");
+            assert!(!w.placed.contains(&o), "{case}");
         }
-        assert!(f.iter().all(|o| w.placed.contains(o)));
-        assert_eq!(w.get(hero).unwrap().position, Vec3::ZERO);
-    }
-    // Case: catch up members visits a member past the table too.
-    {
-        // No slot limit on the loop (0x006326E7): the member at slot SLOTS is put on the leader's own place, as
-        // GetFollowerWouldBeLocation answers past the table.
-        let (mut w, f) = party(SLOTS + 1, Vec3::new(0.0, -5.0, 0.0));
-        let last = f[SLOTS];
-        assert_eq!(slot_of(&w, last, w.hero()), Some(SLOTS));
-        party_after_conversation(&mut w, None, &clear, &blocked);
-        assert_eq!(w.get(last).unwrap().position, Vec3::ZERO);
-        assert!(w.placed.contains(&last));
-    }
-    // Case: catch up members asks the members own range and the ray.
-    {
-        let clear = |_: &crate::world::World, _: u32, _: u32| true;
-        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(members[1]).unwrap().position = Vec3::new(0.0, -40.0, 0.0);
-        let area = w.get(members[1]).unwrap().area;
-        crate::game::party::follow::party_after_conversation(&mut w, None, &clear, &clear);
-        assert_eq!(
-            w.get(members[0]).unwrap().position,
-            Vec3::new(0.0, -20.0, 0.0),
-            "in its range, in sight"
-        );
-        let moved = w.get(members[1]).unwrap().position;
-        assert!(
-            (moved.y - -40.0).abs() > 1.0,
-            "40 m is past a 30 m range, though not past 60 m: {moved:?}"
-        );
-        assert_eq!(w.get(members[1]).unwrap().area, area);
-        // The same member within its range but with no ray to the controlled creature.
-        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        let blocked = |_: &crate::world::World, _: u32, _: u32| false;
-        crate::game::party::follow::party_after_conversation(&mut w, None, &clear, &blocked);
-        assert_ne!(w.get(members[0]).unwrap().position, Vec3::new(0.0, -20.0, 0.0));
     }
 }
 
-/// When the party plans, the party shall immediately send a follower only where its distance on the ground from the
-/// leader's path's end (a walking leader) or place (a standing one) is at least its personal space + its slot's length
-/// (the root of its walking offset's x² + y², 5 m past the formation) + 2 m, + 2 m more for a standing leader, exactly
-/// at it included, whatever their heights and whether the leader perceives it. [ShouldMove 0x00760980:
-/// 0x00760A06-0x00760AC2; GetSlotLength 0x00760520]
+// Whom the plan sends.
+
+/// When the party plans, it shall immediately send a follower only at a ground distance of at least
+/// its personal space + its slot's length + 2 m from the leader's path's end, 2 m more if it stands.
+/// [ShouldMove 0x00760980: 0x00760A06-0x00760AC2; 0x00C0D230, 0x00AE7108]
 #[test]
 fn a_follower_sets_off_past_its_start_distance() {
-    // Case: the start distance.
-    {
-        // Slot 0, a humanoid (0.35): 6.15 m from a standing leader, 4.15 from a moving one's end.
-        let (mut w, f) = party(1, Vec3::new(0.0, -6.1, 0.0));
+    let walking = Some(Vec3::ZERO);
+    // (case, the follower's place, where the walking leader's path ends, half-metre spaces, the slot, perceived, sent)
+    let cases: [(&str, Vec3, Option<Vec3>, bool, usize, bool, bool); 14] = [
+        (
+            "a humanoid, slot 0, standing: 6.1 m",
+            Vec3::new(0.0, -6.1, 0.0),
+            None,
+            false,
+            0,
+            true,
+            false,
+        ),
+        (
+            "a humanoid, slot 0, standing: 6.2 m",
+            Vec3::new(0.0, -6.2, 0.0),
+            None,
+            false,
+            0,
+            true,
+            true,
+        ),
+        (
+            "a humanoid, slot 0, walking: 4.1 m to its end",
+            Vec3::ZERO,
+            Some(Vec3::new(0.0, 4.1, 0.0)),
+            false,
+            0,
+            true,
+            false,
+        ),
+        (
+            "a humanoid, slot 0, walking: 4.2 m to its end",
+            Vec3::ZERO,
+            Some(Vec3::new(0.0, 4.2, 0.0)),
+            false,
+            0,
+            true,
+            true,
+        ),
+        (
+            "6.1 m on the ground, 100 m above",
+            Vec3::new(0.0, -6.1, 100.0),
+            None,
+            false,
+            0,
+            true,
+            false,
+        ),
+        (
+            "6.2 m on the ground, 100 m below",
+            Vec3::new(0.0, -6.2, -100.0),
+            None,
+            false,
+            0,
+            true,
+            true,
+        ),
+        (
+            "slot 2, standing: 6.9 m",
+            Vec3::new(0.0, -6.9, 0.0),
+            None,
+            true,
+            2,
+            true,
+            false,
+        ),
+        (
+            "slot 2, standing: 6.9 m, not perceived",
+            Vec3::new(0.0, -6.9, 0.0),
+            None,
+            true,
+            2,
+            false,
+            false,
+        ),
+        (
+            "slot 2, standing: exactly 7 m",
+            Vec3::new(0.0, -7.0, 0.0),
+            None,
+            true,
+            2,
+            true,
+            true,
+        ),
+        (
+            "slot 2, standing: 7.1 m",
+            Vec3::new(0.0, -7.1, 0.0),
+            None,
+            true,
+            2,
+            true,
+            true,
+        ),
+        (
+            "slot 2, walking: 4.9 m",
+            Vec3::new(0.0, -4.9, 0.0),
+            walking,
+            true,
+            2,
+            true,
+            false,
+        ),
+        (
+            "slot 2, walking: 5.1 m",
+            Vec3::new(0.0, -5.1, 0.0),
+            walking,
+            true,
+            2,
+            true,
+            true,
+        ),
+        (
+            "slot 0, walking 10 m on: 13 m to its end",
+            Vec3::new(0.0, -3.0, 0.0),
+            Some(Vec3::new(0.0, 10.0, 0.0)),
+            false,
+            0,
+            true,
+            true,
+        ),
+        (
+            "slot 0, standing: 3 m",
+            Vec3::new(0.0, -3.0, 0.0),
+            None,
+            false,
+            0,
+            true,
+            false,
+        ),
+    ];
+    for (case, at, path_end, half, slot, perceived, sent) in cases {
+        let (mut w, f) = party(1, at);
         let hero = w.hero();
-        assert!(!should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
-        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -6.2, 0.0);
-        assert!(should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
-        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, 0.0, 0.0);
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::new(0.0, 4.1, 0.0),
-                direction: Vec2::new(0.0, 1.0),
-            },
-        );
-        assert!(!should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
-        w.party_state.motion.get_mut(&hero).unwrap().destination = Vec3::new(0.0, 4.2, 0.0);
-        assert!(should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
-    }
-    // Case: should move measures the start distance on the ground.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -6.1, 100.0));
-        let hero = w.hero();
-        assert!(!should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
-        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -6.2, -100.0);
-        assert!(should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
-    }
-    // Case: should move starts past its personal space the slots length and two margins.
-    {
-        // Slot 2's length is 2.5: standing 0.5 + 2.5 + 2 + 2 = 7, walking 0.5 + 2.5 + 2 = 5.
-        assert_eq!(slot_length(2), 2.5);
-        let standing = 0.5 + slot_length(2) + MARGIN + MARGIN;
-        let (mut w, f) = party(1, Vec3::new(0.0, -(standing - 0.1), 0.0));
-        let hero = w.hero();
-        assert!(!moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        assert!(
-            !moves_with_half_metre_spaces(&mut w, f[0], hero, 2),
-            "unperceived, but near"
-        );
-        w.get_mut(hero).unwrap().creature.perception.insert(f[0]);
-        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -(standing + 0.1), 0.0);
-        assert!(moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
-        // A walking leader, its path ending where it stands: 2 m less.
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::ZERO,
-                direction: Vec2::new(0.0, 1.0),
-            },
-        );
-        let walking = 0.5 + slot_length(2) + MARGIN;
-        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -(walking - 0.1), 0.0);
-        assert!(!moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
-        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -(walking + 0.1), 0.0);
-        assert!(moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
-    }
-    // Case: should move moves exactly at the start distance.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -7.0, 0.0));
-        let hero = w.hero();
-        assert!(moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
-    }
-    // Case: get slot length is the walking offsets length.
-    {
-        for (slot, (x, y)) in WALKING.iter().enumerate() {
-            assert_eq!(slot_length(slot), (x * x + y * y).sqrt(), "slot {slot}");
+        if let Some(end) = path_end {
+            walk_to(&mut w, hero, end, Vec2::new(0.0, 1.0));
         }
-        assert!((slot_length(0) - 1.802_775_6).abs() < 1e-6);
-        assert_eq!(slot_length(2), 2.5);
-        assert!((slot_length(3) - 4.272_001).abs() < 1e-5);
-    }
-    // Case: get slot length is a ground length.
-    {
-        for (slot, &(x, y)) in WALKING.iter().enumerate() {
-            let ground = distance_2d(Vec3::ZERO, Vec3::new(x, y, 0.0));
-            assert!((slot_length(slot) - ground).abs() < 1e-6, "slot {slot}");
-            assert!(slot_length(slot) <= x.abs() + y.abs());
+        if !perceived {
+            w.get_mut(hero).unwrap().creature.perception.forget_all();
         }
-    }
-    // Case: get slot length is 5 past the formation.
-    {
-        for slot in [SLOTS, SLOTS + 1, 100] {
-            assert_eq!(slot_length(slot), SLOT_LENGTH_PAST, "slot {slot}");
-            assert_eq!(slot_length(slot), 5.0);
-        }
-        assert_ne!(slot_length(SLOTS - 1), SLOT_LENGTH_PAST);
-    }
-    // Case: party follow should move measures a walking leader from its paths end.
-    {
-        let (mut w, members) = party_of(1, Vec3::new(0.0, -3.0, 0.0));
-        let hero = w.hero();
-        assert!(
-            !should_move(&Functions::new(&mut w), members[0], hero, 0),
-            "3 m behind a standing leader: within its room"
-        );
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::new(0.0, 10.0, 0.0),
-                direction: Vec2::new(0.0, 1.0),
-            },
-        );
-        assert!(
-            should_move(&Functions::new(&mut w), members[0], hero, 0),
-            "13 m from where the leader walks to"
-        );
+        let got = if half {
+            moves_with_half_metre_spaces(&mut w, f[0], hero, slot)
+        } else {
+            should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, slot)
+        };
+        assert_eq!(got, sent, "{case}");
     }
 }
 
-/// When the party plans a follower past its start distance, the party shall immediately send it where it is in the
-/// leader's area, alive, out of combat with no attack target, and idle, playing an animation, or on a move that is not
-/// the player's (flag 6 read from the current move while it has sub-actions left, else from the queue's first);
-/// otherwise only where the leader does not perceive it, neither is in combat and it is alive; and it shall send nobody
-/// while the leader's command under way, not a queued one, is a Deathblow. [ShouldMove 0x00760980: 0x00760AFC,
-/// 0x00760B06, 0x00760B93, 0x00760BC1, 0x00760C0C, 0x00760C53; LeaderPerceives 0x00760940]
+/// When the party measures a slot, it shall immediately take the ground length of its walking offset, to within 1e-5 m,
+/// and 5 m for a slot past the formation. [GetSlotLength 0x00760520; 0x00AE7308]
+#[test]
+fn a_slots_length_is_its_walking_offsets() {
+    // (case, the slot, its length)
+    let cases = [
+        ("slot 0", 0, 1.802_775_6),
+        ("slot 2", 2, 2.5),
+        ("slot 3", 3, 4.272_001),
+        ("slot 11", SLOTS, SLOT_LENGTH_PAST),
+        ("slot 12", SLOTS + 1, SLOT_LENGTH_PAST),
+        ("slot 100", 100, SLOT_LENGTH_PAST),
+    ];
+    for (case, slot, want) in cases {
+        assert!((slot_length(slot) - want).abs() < 1e-5, "{case}: {}", slot_length(slot));
+    }
+    for (slot, &(x, y)) in WALKING.iter().enumerate() {
+        let ground = distance_2d(Vec3::ZERO, Vec3::new(x, y, 0.0));
+        assert!((slot_length(slot) - ground).abs() < 1e-6, "slot {slot}");
+        assert_eq!(slot_length(slot), (x * x + y * y).sqrt(), "slot {slot}");
+    }
+    assert_ne!(slot_length(SLOTS - 1), SLOT_LENGTH_PAST);
+}
+
+/// When the party plans a follower past its start distance, it shall immediately send it if perceived and idle,
+/// animating or on a move not the player's, else if unperceived; never if fighting or dead. [ShouldMove 0x00760980:
+/// 0x00760B06, 0x00760B93, 0x00760BC1, 0x00760C0C, 0x00760C53]
 #[test]
 fn what_a_follower_is_doing_decides_whether_it_is_sent() {
-    // Case: should move the leaders deathblow holds every follower.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        assert!(moves(&mut w, f[0]));
-        w.get_mut(hero).unwrap().current = Some(CommandData {
-            kind: DEATHBLOW,
-            ..CommandData::default()
-        });
-        assert!(!moves(&mut w, f[0]));
-    }
-    // Case: party follow should move holds for the leaders head deathblow.
-    {
-        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let deathblow = CommandData {
-            kind: DEATHBLOW,
-            ..CommandData::default()
-        };
-        w.get_mut(hero).unwrap().commands.push_back(deathblow.clone());
-        assert!(
-            should_move(&Functions::new(&mut w), members[0], hero, 0),
-            "queued at the head, none begun"
-        );
-        w.get_mut(hero).unwrap().current = Some(CommandData {
-            kind: MOVE_TO_LOCATION,
-            ..CommandData::default()
-        });
-        assert!(
-            should_move(&Functions::new(&mut w), members[0], hero, 0),
-            "behind the command under way"
-        );
-        w.get_mut(hero).unwrap().current = Some(deathblow);
-        assert!(!should_move(&Functions::new(&mut w), members[0], hero, 0), "under way");
-    }
-    // Case: should move moves an idle follower.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        assert!(moves(&mut w, f[0]));
-    }
-    // Case: should move moves a follower playing an animation.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let animation = CommandData {
-            kind: PLAY_ANIMATION,
-            ..CommandData::default()
-        };
-        w.get_mut(f[0]).unwrap().commands.push_back(animation.clone());
-        assert!(moves(&mut w, f[0]), "queued");
-        w.get_mut(f[0]).unwrap().commands.clear();
-        w.get_mut(f[0]).unwrap().current = Some(animation);
-        assert!(moves(&mut w, f[0]), "under way");
-    }
-    // Case: should move reads a moves player flag from the queue once its walk is done.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let walk = |id: u64, player: bool| {
-            let mut c = CommandData {
-                id,
-                kind: MOVE_TO_LOCATION,
-                ..CommandData::default()
-            };
-            c.set_flag(FLAG_PLAYER, player);
-            c
-        };
-        w.get_mut(f[0]).unwrap().current = Some(walk(1, false));
-        assert!(moves(&mut w, f[0]), "not the player's");
-        w.get_mut(f[0]).unwrap().current = Some(walk(1, true));
-        w.get_mut(f[0]).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
-        assert!(!moves(&mut w, f[0]), "the player's, under way");
-        w.get_mut(f[0]).unwrap().sub_actions = Default::default();
-        w.get_mut(f[0]).unwrap().commands.push_back(walk(2, true));
-        assert!(!moves(&mut w, f[0]), "its walk done: the queue's first is the player's");
-        w.get_mut(f[0]).unwrap().commands[0] = walk(2, false);
-        assert!(
-            moves(&mut w, f[0]),
-            "its walk done: the queue's first is not the player's"
-        );
-    }
-    // Case: party follow should move lets a finished players move follow.
-    {
-        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        let (hero, m) = (w.hero(), members[0]);
-        let mut order = CommandData {
-            id: 9,
-            kind: MOVE_TO_LOCATION,
-            ..CommandData::default()
-        };
-        order.set_flag(FLAG_PLAYER, true);
-        w.get_mut(m).unwrap().current = Some(order);
-        w.get_mut(m).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
-        assert!(
-            !should_move(&Functions::new(&mut w), m, hero, 0),
-            "the player's move under way is left alone"
-        );
-        w.get_mut(m).unwrap().sub_actions = Default::default();
-        assert!(
-            should_move(&Functions::new(&mut w), m, hero, 0),
-            "its walk done, the follower follows"
-        );
-    }
-    // Case: should move another command moves only far behind.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(f[0]).unwrap().current = Some(CommandData {
-            kind: crate::game::commands::WAIT,
-            ..CommandData::default()
-        });
-        assert!(!moves(&mut w, f[0]));
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        assert!(moves(&mut w, f[0]));
-    }
-    // Case: should move a follower with combat data set moves only far behind.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(f[0])
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
-        assert!(!moves(&mut w, f[0]));
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        assert!(moves(&mut w, f[0]));
-    }
-    // Case: party follow should move holds a follower with an attack target.
-    {
-        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        let (hero, m) = (w.hero(), members[0]);
-        let area = w.get(hero).unwrap().area;
-        let foe = creature(&mut w, area, 0, Vec3::new(0.0, 30.0, 0.0));
-        assert!(
-            should_move(&Functions::new(&mut w), m, hero, 0),
-            "idle and far: it follows"
-        );
-        w.get_mut(m).unwrap().creature.combat.set_attack_target(Some(foe));
-        assert!(
-            !should_move(&Functions::new(&mut w), m, hero, 0),
-            "its target kept, idle"
-        );
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        assert!(
-            should_move(&Functions::new(&mut w), m, hero, 0),
-            "out of perception: jumped"
-        );
-    }
-    // Case: should move far behind needs neither in combat and the follower alive.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        w.get_mut(f[0]).unwrap().current = Some(CommandData {
-            kind: crate::game::commands::WAIT,
-            ..CommandData::default()
-        });
-        assert!(moves(&mut w, f[0]));
-        w.get_mut(hero)
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        assert!(!moves(&mut w, f[0]), "the leader in combat");
-        w.get_mut(hero)
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::Out);
-        w.get_mut(f[0])
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        assert!(!moves(&mut w, f[0]), "the follower in combat");
-        w.get_mut(f[0])
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::Out);
-        w.set_dead_for_test(f[0], true);
-        assert!(!moves(&mut w, f[0]), "the follower dead");
-    }
-    // Case: should move a follower in another area moves only far behind.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let other = w.add(ObjectType::Area, "other", "", w.module(), Vec3::ZERO);
-        w.put_in_area(f[0], other);
-        assert!(!moves(&mut w, f[0]));
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        assert!(moves(&mut w, f[0]));
-    }
-    // Case: leader perceives a follower in its set.
-    {
-        let (w, f) = party(2, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        assert!(leader_perceives(&w, hero, f[0]));
-        assert!(leader_perceives(&w, hero, f[1]));
-    }
-    // Case: leader perceives not a follower out of its set.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perception.remove(f[0]);
-        assert!(!leader_perceives(&w, hero, f[0]));
-        assert!(leader_perceives(&w, hero, f[1]), "the other is still in it");
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        assert!(!leader_perceives(&w, hero, f[1]));
-    }
-    // Case: leader perceives asks the leaders set.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        w.get_mut(f[0]).unwrap().creature.perception.insert(hero);
-        assert!(
-            !leader_perceives(&w, hero, f[0]),
-            "only the follower perceives the leader"
-        );
-        assert!(leader_perceives(&w, f[0], hero), "the other way round");
-    }
-}
-
-/// At each plan, in explore or combat mode, with a living controlled creature and the party not holding its positions,
-/// the party shall immediately look at the active members in their order, then the non-party followers, each but the
-/// controlled creature, active or not, and send one on a slot under 11, its follow byte on (a creature with no follower
-/// record always following), that should move and is more than 1.0 m on the ground from its walking spot; and it shall
-/// send nobody for a dead controlled creature, in another mode, or while holding. [PartyFollow::Update 0x00760DC0:
-/// 0x00760E05, 0x00760E61-0x00760F53, 0x00760F7A-0x00760F97, 0x00760FA8, 0x00760FB5, 0x00761004; GetFollowPartyLeader
-/// 0x00632A80]
-#[test]
-fn each_plan_serves_the_party_then_the_non_party_followers() {
-    // Case: follow update does nothing for a dead leader.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.set_dead_for_test(hero, true);
-        w.party_state.catch_up.insert(f[0], 2.0);
-        follow_update(&mut commands(&mut w), None);
-        assert_eq!(w.party_state.catch_up.get(&f[0]), Some(&2.0));
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: follow update orders the party then the non party followers but not the leader.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        let mouse = w.add(ObjectType::Creature, "mouse", "", area, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(hero).unwrap().creature.perception.insert(mouse);
-        crate::game::party::membership::add_non_party_follower(&mut w, mouse);
-        follow_update(&mut commands(&mut w), None);
-        let spot = |s: usize| Vec3::new(WALKING[s].0, WALKING[s].1, 0.0);
-        assert_eq!(goal(&w, f[0]).map(|g| g.1), Some(spot(0)));
-        assert_eq!(goal(&w, f[1]).map(|g| g.1), Some(spot(1)));
-        assert_eq!(goal(&w, mouse).map(|g| g.1), Some(spot(2)));
-        assert_eq!(goal(&w, hero), None);
-    }
-    // Case: a non party follower follows after the party.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let mouse = w.add(
-            ObjectType::Creature,
-            "mouse",
-            "",
-            w.get(f[0]).unwrap().area,
-            Vec3::new(0.0, -20.0, 0.0),
-        );
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perception.insert(mouse);
-        crate::game::party::membership::add_non_party_follower(&mut w, mouse);
-        // SetFollowPartyLeader can't stop it: it has no follower entry.
-        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, mouse, false);
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, mouse).unwrap().1, Vec3::new(1.5, -1.0, 0.0));
-    }
-    // Case: party follow update orders an inactive member too.
-    {
-        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(members[0]).unwrap().active = false;
-        follow_update(&mut Functions::new(&mut w), None);
-        let order = w.get(members[0]).unwrap().commands.front().map(|c| c.kind);
-        assert_eq!(order, Some(MOVE_TO_LOCATION));
-    }
-    // Case: follow update gives slot 11 and past nothing.
-    {
-        let (mut w, _) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        // The party is the hero and one: the j-th non-party follower's slot is 1 + j.
-        let mice: Vec<u32> = (0..SLOTS)
-            .map(|j| {
-                let m = w.add(
-                    ObjectType::Creature,
-                    &format!("m{j}"),
-                    "",
-                    area,
-                    Vec3::new(0.0, -20.0, 0.0),
-                );
-                w.get_mut(hero).unwrap().creature.perception.insert(m);
-                crate::game::party::membership::add_non_party_follower(&mut w, m);
-                m
-            })
-            .collect();
-        assert_eq!(slot_of(&w, mice[SLOTS - 2], hero), Some(SLOTS - 1));
-        assert_eq!(slot_of(&w, mice[SLOTS - 1], hero), Some(SLOTS));
-        follow_update(&mut commands(&mut w), None);
-        assert_eq!(goal(&w, mice[SLOTS - 2]).map(|g| g.0), Some(MOVE_TO_LOCATION));
-        assert_eq!(goal(&w, mice[SLOTS - 1]), None);
-    }
-    // Case: follow update leaves a follower exactly 1 m from its slot.
-    {
-        let at = |y: f32| {
-            // The leader walks along +y to (0, 20): slot 0 is at (-1.5, -1).
-            let (mut w, f) = party(1, Vec3::new(-1.5, y, 0.0));
+    let noop: fn(&mut World, u32, u32) = |_, _, _| {};
+    // (case, the setup given the leader and the follower, sent while perceived, sent while not perceived)
+    let cases: [(&str, fn(&mut World, u32, u32), bool, bool); 15] = [
+        ("idle", noop, true, true),
+        (
+            "an animation queued",
+            |w, _, f| w.get_mut(f).unwrap().commands.push_back(command(PLAY_ANIMATION)),
+            true,
+            true,
+        ),
+        (
+            "an animation under way",
+            |w, _, f| w.get_mut(f).unwrap().current = Some(command(PLAY_ANIMATION)),
+            true,
+            true,
+        ),
+        (
+            "a move not the player's",
+            |w, _, f| w.get_mut(f).unwrap().current = Some(walk(1, false)),
+            true,
+            true,
+        ),
+        (
+            "the player's move under way",
+            |w, _, f| {
+                w.get_mut(f).unwrap().current = Some(walk(1, true));
+                w.get_mut(f).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
+            },
+            false,
+            true,
+        ),
+        (
+            "the player's move done, nothing queued",
+            |w, _, f| w.get_mut(f).unwrap().current = Some(walk(9, true)),
+            true,
+            true,
+        ),
+        (
+            "the player's move done, the queue's first the player's",
+            |w, _, f| {
+                w.get_mut(f).unwrap().current = Some(walk(1, true));
+                w.get_mut(f).unwrap().commands.push_back(walk(2, true));
+            },
+            false,
+            true,
+        ),
+        (
+            "the player's move done, the queue's first not",
+            |w, _, f| {
+                w.get_mut(f).unwrap().current = Some(walk(1, true));
+                w.get_mut(f).unwrap().commands.push_back(walk(2, false));
+            },
+            true,
+            true,
+        ),
+        (
+            "a wait under way",
+            |w, _, f| w.get_mut(f).unwrap().current = Some(command(crate::game::commands::WAIT)),
+            false,
+            true,
+        ),
+        (
+            "combat state 2",
+            |w, _, f| set_combat(w, f, CombatState::from_script(2)),
+            false,
+            true,
+        ),
+        (
+            "an attack target",
+            |w, l, f| {
+                let area = w.get(l).unwrap().area;
+                let foe = creature(w, area, 0, Vec3::new(0.0, 30.0, 0.0));
+                w.get_mut(f).unwrap().creature.combat.set_attack_target(Some(foe));
+            },
+            false,
+            true,
+        ),
+        (
+            "in another area",
+            |w, _, f| {
+                let other = w.add(ObjectType::Area, "other", "", w.module(), Vec3::ZERO);
+                w.put_in_area(f, other);
+            },
+            false,
+            true,
+        ),
+        (
+            "in combat",
+            |w, _, f| set_combat(w, f, CombatState::InCombat),
+            false,
+            false,
+        ),
+        (
+            "dead",
+            |w, _, f| {
+                w.set_dead_for_test(f, true);
+            },
+            false,
+            false,
+        ),
+        (
+            "a wait under way, the leader in combat",
+            |w, l, f| {
+                w.get_mut(f).unwrap().current = Some(command(crate::game::commands::WAIT));
+                set_combat(w, l, CombatState::InCombat);
+            },
+            false,
+            false,
+        ),
+    ];
+    for (case, setup, if_perceived, if_not) in cases {
+        for (perceived, sent) in [(true, if_perceived), (false, if_not)] {
+            let (mut w, f) = party(1, BEHIND);
             let hero = w.hero();
-            w.party_state.motion.insert(
-                hero,
-                Motion {
-                    destination: Vec3::new(0.0, 20.0, 0.0),
-                    direction: Vec2::new(0.0, 1.0),
-                },
-            );
-            follow_update(&mut commands(&mut w), None);
-            goal(&w, f[0]).map(|g| g.0)
-        };
-        assert_eq!(at(-1.0 - NEAR), None);
-        assert_eq!(at(-1.0 - NEAR - 0.01), Some(MOVE_TO_LOCATION));
-    }
-    // Case: update leaves a follower near its spot on the ground.
-    {
-        // The leader walks along +y from the origin: slot 0 is at (-1.5, -1.0), far from the path's end.
-        let moving = |at: Vec3| {
-            let (mut w, f) = party(1, at);
-            let hero = w.hero();
-            w.party_state.motion.insert(
-                hero,
-                Motion {
-                    destination: Vec3::new(0.0, 20.0, 0.0),
-                    direction: Vec2::new(0.0, 1.0),
-                },
-            );
-            follow(&mut w, 0.6);
-            goal(&w, f[0]).map(|g| g.0)
-        };
-        assert_eq!(moving(Vec3::new(-1.5, -1.0 - NEAR + 0.1, 50.0)), None);
-        assert_eq!(moving(Vec3::new(-1.5, -1.0 - NEAR - 0.5, 50.0)), Some(MOVE_TO_LOCATION));
-    }
-    // Case: follow update gives nothing with the follow flag off or the party holding.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
-        follow_update(&mut commands(&mut w), None);
-        assert_eq!(goal(&w, f[0]), None);
-        assert_eq!(goal(&w, f[1]).map(|g| g.0), Some(MOVE_TO_LOCATION));
-        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        w.party_state.hold = true;
-        follow_update(&mut commands(&mut w), None);
-        assert_eq!((goal(&w, f[0]), goal(&w, f[1])), (None, None));
-    }
-    // Case: follow update gives nothing to a follower that should not move.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(f[0])
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        let hero = w.hero();
-        assert!(!should_move(&commands(&mut w), f[0], hero, 0));
-        follow_update(&mut commands(&mut w), None);
-        assert_eq!(goal(&w, f[0]), None);
-        assert_eq!(goal(&w, f[1]).map(|g| g.0), Some(MOVE_TO_LOCATION));
-    }
-    // Case: get follow party leader the follow update reads the heros flag.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(0.0, -20.0, 0.0);
-        w.get_mut(f[0]).unwrap().creature.perception.insert(hero);
-        set_selection(&mut w, f[0], false);
-        assert_eq!(controlled(&w), f[0]);
-        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, hero, false);
-        follow_update(&mut commands(&mut w), None);
-        assert_eq!(goal(&w, hero), None);
-        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, hero, true);
-        follow_update(&mut commands(&mut w), None);
-        assert!(goal(&w, hero).is_some());
-    }
-    // Case: get follow party leader the follow update leaves a member with it cleared.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
-        follow_update(&mut commands(&mut w), None);
-        assert_eq!(goal(&w, f[0]), None);
-        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], true);
-        follow_update(&mut commands(&mut w), None);
-        assert!(goal(&w, f[0]).is_some());
-    }
-    // Case: what stops the follow.
-    {
-        let far = Vec3::new(0.0, -20.0, 0.0);
-        // The follow flag off; HoldPositions; a conversation (mode 4).
-        let (mut w, f) = party(1, far);
-        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, f[0]), None);
-        let (mut w, f) = party(1, far);
-        w.party_state.hold = true;
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, f[0]), None);
-        let (mut w, f) = party(1, far);
-        w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, f[0]), None);
-        // Fighting (combat state), or on a player's order, it is left alone while perceived.
-        let (mut w, f) = party(1, far);
-        w.get_mut(f[0])
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, f[0]), None);
-        let (mut w, f) = party(1, far);
-        let mut order = CommandData {
-            kind: MOVE_TO_LOCATION,
-            ints: vec![0, 0],
-            location: Some(Location::default()),
-            flags: vec![false, false, false, false, false, false, true],
-            ..CommandData::default()
-        };
-        w.add_command(f[0], order.clone());
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::ZERO);
-        // A script's move under way is retargeted.
-        let (mut w, f) = party(1, far);
-        order.set_flag(FLAG_PLAYER, false);
-        w.add_command(f[0], order);
-        w.start_next(f[0], None);
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::new(-1.5, -1.0, 0.0));
-        // Out of perception and fighting: not jumped either.
-        let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
-        w.get_mut(w.hero()).unwrap().creature.perception.forget_all();
-        w.get_mut(f[0])
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: holding stops the follow but not a group move.
-    {
-        for perceived in [true, false] {
-            let (mut w, f) = leading(20.0);
-            let hero = w.hero();
+            setup(&mut w, hero, f[0]);
             if !perceived {
                 w.get_mut(hero).unwrap().creature.perception.forget_all();
             }
-            w.party_state.hold = true;
-            plan(&mut w);
-            assert_eq!(doing(&w, f), None, "perceived {perceived}");
+            assert_eq!(moves(&mut w, f[0]), sent, "{case}, perceived {perceived}");
         }
-        let (mut w, f) = leading(20.0);
-        w.party_state.hold = true;
-        crate::game::party::selection::select_all(&mut w);
-        let mut fs = Functions::new(&mut w);
-        fs.data = Some(&crate::game::commands::queue::CommandsGda);
-        group_move(&mut fs, Vec3::new(10.0, 10.0, 0.0), true, None);
-        assert_eq!(doing(&w, f).map(|d| d.0), Some(MOVE_TO_LOCATION));
     }
 }
 
-/// When the plan sends a follower the leader perceives, the party shall immediately retarget its move under way in
-/// place to its walking spot (the same command, flags 3 and 1 set, flag 6 cleared, its start delay kept, flag 3 set
-/// even for the same spot), leave a current move whose walk is done alone, and otherwise remove its command numbered
-/// 20, then queue a new running MoveToLocation to the spot, distance 1e-6, not the player's, the follow's flag 12 set,
-/// whose commands.gda row hard-clears what it was doing (a static command kept). [PartyFollow::Update 0x00760DC0:
-/// 0x00761038-0x007610D0; QueueMoveToLocation 0x0069EF30]
+/// While the leader's command under way is a Deathblow, the party shall never send a follower; a Deathblow only queued
+/// shall hold nobody. [ShouldMove 0x00760980: 0x00760AFC; GetCurrentCommandType 0x0073C600]
 #[test]
-fn a_perceived_follower_runs_to_its_spot() {
-    // Case: follow update queues a running follow move for an idle follower.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        follow_update(&mut commands(&mut w), None);
-        let o = w.get(f[0]).unwrap();
-        let c = o.current.as_ref().or(o.commands.front()).unwrap();
-        assert_eq!(c.kind, MOVE_TO_LOCATION);
-        assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
-        assert_eq!(c.floats[0], FOLLOW_MOVE_DISTANCE);
-        assert!(c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER) && c.flag(crate::ai::in_way::FLAG_FOLLOW));
-        assert!(!c.player_issued);
-    }
-    // Case: followers run to their slots every half second and are retargeted.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        follow(&mut w, 0.3);
-        assert_eq!(goal(&w, f[0]), None, "not before 0.5 s");
-        follow(&mut w, 0.3);
-        assert_eq!(
-            goal(&w, f[0]),
-            Some((MOVE_TO_LOCATION, Vec3::new(-1.5, -1.0, 0.0), true))
-        );
-        assert_eq!(
-            goal(&w, f[1]),
-            Some((MOVE_TO_LOCATION, Vec3::new(1.5, -1.0, 0.0), true))
-        );
-        // Under way, it is retargeted in place as the leader moves on: the same command.
-        w.start_next(f[0], None);
-        let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
-        w.get_mut(hero).unwrap().position = Vec3::new(0.0, 10.0, 0.0);
-        follow(&mut w, 0.6);
-        let c = w.get(f[0]).unwrap().current.clone().unwrap();
-        assert_eq!((c.id, c.location.unwrap().position), (id, Vec3::new(-1.5, 9.0, 0.0)));
-        assert!(w.get(f[0]).unwrap().commands.is_empty());
-        // Its walk done (the move finished, not yet ended by its next step): neither retargeted nor replaced
-        // (0x0076104B).
-        w.complete(f[0], crate::game::commands::SUCCESSFUL);
-        w.get_mut(hero).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
-        follow(&mut w, 0.6);
-        let c = w.get(f[0]).unwrap().current.clone().unwrap();
-        assert_eq!((c.id, c.location.unwrap().position), (id, Vec3::new(-1.5, 9.0, 0.0)));
-        assert!(w.finished(f[0]) && w.get(f[0]).unwrap().commands.is_empty());
-        // Ended at its next step, the next plan gives it a new move.
-        w.advance_step();
-        follow(&mut w, 0.6);
-        assert_eq!(
-            goal(&w, f[0]),
-            Some((MOVE_TO_LOCATION, Vec3::new(-1.5, 19.0, 0.0), true))
-        );
-        w.get_mut(f[0]).unwrap().commands.clear();
-        w.get_mut(hero).unwrap().position = Vec3::new(0.0, 10.0, 0.0);
-        // Within its start distance it is left to finish; a spot within 1 m isn't issued either.
-        w.get_mut(f[0]).unwrap().position = Vec3::new(-1.5, 8.5, 0.0);
-        w.get_mut(f[0]).unwrap().current = None;
-        follow(&mut w, 0.6);
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: follow update retargets a move under way in place.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        w.add_command(f[0], script_move());
-        w.start_next(f[0], None);
-        let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
-        follow_update(&mut commands(&mut w), None);
-        let o = w.get(f[0]).unwrap();
-        let c = o.current.as_ref().unwrap();
-        assert_eq!(c.id, id);
-        assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
-        assert!(c.flag(FLAG_REGOAL) && c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER));
-        assert!(o.commands.is_empty());
-    }
-    // Case: follow update retarget keeps the moves start delay.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let mut walk = script_move();
-        walk.ints = vec![0, 0, 300];
-        walk.floats = vec![0.5];
-        w.add_command(f[0], walk);
-        w.start_next(f[0], None);
-        follow_update(&mut commands(&mut w), None);
-        let c = w.get(f[0]).unwrap().current.clone().unwrap();
-        assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
-        assert_eq!(c.ints[MOVE_DELAY], 300);
-        assert_eq!(c.floats, vec![0.5]);
-    }
-    // Case: party follow update sets the regoal flag on a move under way even for the same spot.
-    {
-        let (mut w, area) = world();
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().active = true;
-        set_follower_state(&mut w, hero, 1);
-        let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
-        set_follower_state(&mut w, member, 1);
-        w.get_mut(hero).unwrap().creature.perception.insert(member);
-        w.get_mut(member).unwrap().current = Some(CommandData {
-            id: 7,
-            kind: MOVE_TO_LOCATION,
-            ..CommandData::default()
-        });
-        w.get_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
-        follow_update(&mut Functions::new(&mut w), None);
-        let spot = |w: &crate::world::World| w.get(member).unwrap().current.as_ref().and_then(|c| c.location);
-        let first = spot(&w).expect("retargeted in place");
-        assert!(w.get(member).unwrap().current.as_ref().unwrap().flag(FLAG_REGOAL));
-        // The move update takes the flag (0x007A9307); the next plan, for the same spot, sets it again.
-        w.get_mut(member)
-            .unwrap()
-            .current
-            .as_mut()
-            .unwrap()
-            .set_flag(FLAG_REGOAL, false);
-        follow_update(&mut Functions::new(&mut w), None);
-        assert_eq!(spot(&w), Some(first));
-        assert!(w.get(member).unwrap().current.as_ref().unwrap().flag(FLAG_REGOAL));
-    }
-    // Case: follow update leaves a finished move alone.
-    {
-        let (mut w, follower, id) = with_a_finished_move();
-        follow_update(&mut commands(&mut w), None);
-        let o = w.get(follower).unwrap();
-        let c = o.current.as_ref().unwrap();
-        assert_eq!(c.id, id);
-        assert_eq!(c.location.unwrap().position, Vec3::ZERO);
-        assert!(!c.flag(FLAG_REGOAL));
-        assert!(o.commands.is_empty());
-    }
-    // Case: follow update replaces a queued move not yet begun.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        w.add_command(f[0], script_move());
-        let id = w.get(f[0]).unwrap().commands[0].id;
-        follow_update(&mut commands(&mut w), None);
-        let o = w.get(f[0]).unwrap();
-        assert!(o.current.is_none());
-        assert_eq!(o.commands.len(), 1);
-        let c = &o.commands[0];
-        assert_ne!(c.id, id);
-        assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
-        assert!(c.flag(crate::ai::in_way::FLAG_FOLLOW));
-    }
-    // Case: follow update removes the command numbered 20 before the new move.
-    {
-        assert_eq!(
-            queue_after_a_plan_with_a_static_wait_numbered(FOLLOW_REMOVED_COMMAND),
-            vec![MOVE_TO_LOCATION]
-        );
-        assert_eq!(
-            queue_after_a_plan_with_a_static_wait_numbered(21),
-            vec![crate::game::commands::WAIT, MOVE_TO_LOCATION]
-        );
-    }
-    // Case: a new move hard clears what the creature was doing.
-    {
-        // QueueNewCommand(20, ..., override -1): commands.gda row 20's AddBehavior 2 (0x007610B7, 0x006ADF70).
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        // A follower playing an animation (ShouldMove lets it be moved): the animation ends -2, the move takes over.
-        w.add_command(
-            f[0],
-            CommandData {
-                kind: PLAY_ANIMATION,
-                ..CommandData::default()
+fn a_leaders_deathblow_under_way_holds_the_followers() {
+    // (case, the leader's setup, whether the follower is sent)
+    let cases: [(&str, fn(&mut World, u32), bool); 3] = [
+        (
+            "a Deathblow under way",
+            |w, l| w.get_mut(l).unwrap().current = Some(command(DEATHBLOW)),
+            false,
+        ),
+        (
+            "a Deathblow queued, none begun",
+            |w, l| w.get_mut(l).unwrap().commands.push_back(command(DEATHBLOW)),
+            true,
+        ),
+        (
+            "a Deathblow queued behind a move under way",
+            |w, l| {
+                w.get_mut(l).unwrap().current = Some(command(MOVE_TO_LOCATION));
+                w.get_mut(l).unwrap().commands.push_back(command(DEATHBLOW));
             },
-        );
-        w.start_next(f[0], None);
-        follow(&mut w, 0.6);
-        let o = w.get(f[0]).unwrap();
-        assert!(o.current.is_none(), "the animation cleared");
-        assert_eq!(
-            goal(&w, f[0]),
-            Some((MOVE_TO_LOCATION, Vec3::new(-1.5, -1.0, 0.0), true))
-        );
-        // The controlled creature waiting (the scripts' AI_SetPartyAllowedToAttack Wait) and a Wait queued behind:
-        // a click's move clears both and is the only command left.
-        for _ in 0..2 {
-            w.add_command(
-                hero,
-                CommandData {
-                    kind: crate::game::commands::WAIT,
-                    floats: vec![1.0],
-                    ..CommandData::default()
-                },
+            true,
+        ),
+    ];
+    for (case, setup, sent) in cases {
+        for perceived in [true, false] {
+            let (mut w, f) = party(1, BEHIND);
+            let hero = w.hero();
+            setup(&mut w, hero);
+            if !perceived {
+                w.get_mut(hero).unwrap().creature.perception.forget_all();
+            }
+            assert_eq!(moves(&mut w, f[0]), sent, "{case}, perceived {perceived}");
+        }
+    }
+}
+
+/// When the party asks whether the leader perceives a follower, it shall immediately answer whether the follower is in
+/// the leader's own perception set. [LeaderPerceives 0x00760940]
+#[test]
+fn the_leader_perceives_whom_its_set_holds() {
+    // (case, the setup given the hero and the two followers, the asker and the asked as indices of [hero, f0, f1], the
+    // answer)
+    let cases: [(&str, fn(&mut World, &[u32]), (usize, usize), bool); 6] = [
+        ("in its set", |_, _| {}, (0, 1), true),
+        (
+            "the other taken out, it still in",
+            |w, o| {
+                w.get_mut(o[0]).unwrap().creature.perception.remove(o[1]);
+            },
+            (0, 2),
+            true,
+        ),
+        (
+            "taken out of its set",
+            |w, o| {
+                w.get_mut(o[0]).unwrap().creature.perception.remove(o[1]);
+            },
+            (0, 1),
+            false,
+        ),
+        (
+            "its set forgotten",
+            |w, o| {
+                w.get_mut(o[0]).unwrap().creature.perception.forget_all();
+            },
+            (0, 2),
+            false,
+        ),
+        (
+            "only the follower perceives the leader",
+            |w, o| {
+                w.get_mut(o[0]).unwrap().creature.perception.forget_all();
+                w.get_mut(o[1]).unwrap().creature.perception.insert(o[0]);
+            },
+            (0, 1),
+            false,
+        ),
+        (
+            "the follower asked of the leader",
+            |w, o| {
+                w.get_mut(o[0]).unwrap().creature.perception.forget_all();
+                w.get_mut(o[1]).unwrap().creature.perception.insert(o[0]);
+            },
+            (1, 0),
+            true,
+        ),
+    ];
+    for (case, setup, (leader, follower), want) in cases {
+        let (mut w, f) = party(2, Vec3::new(0.0, -12.0, 0.0));
+        let ids = [w.hero(), f[0], f[1]];
+        setup(&mut w, &ids);
+        assert_eq!(leader_perceives(&w, ids[leader], ids[follower]), want, "{case}");
+    }
+}
+
+/// At each plan, the party shall immediately send the active members in their order, then the non-party followers, each
+/// to its walking slot, and never the controlled creature. [PartyFollow::Update 0x00760DC0: 0x00760E61-0x00760F53]
+#[test]
+fn each_plan_serves_the_party_then_the_non_party_followers() {
+    let (mut w, f) = party(2, BEHIND);
+    let hero = w.hero();
+    let mouse = non_party(&mut w, "mouse", BEHIND);
+    crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, mouse, false);
+    w.get_mut(f[1]).unwrap().active = false;
+    follow_update(&mut commands(&mut w), None);
+    let spot = |s: usize| Some(Vec3::new(WALKING[s].0, WALKING[s].1, 0.0));
+    // (case, the creature, its spot, or none)
+    let cases = [
+        ("the first member", f[0], spot(0)),
+        ("the second member, inactive", f[1], spot(1)),
+        ("the non-party follower, no record to stop it", mouse, spot(2)),
+        ("the controlled creature", hero, None),
+    ];
+    for (case, o, want) in cases {
+        assert_eq!(goal(&w, o).map(|g| g.1), want, "{case}");
+    }
+}
+
+/// At each plan, the party shall immediately send nobody for a dead controlled creature, in a mode other than explore
+/// or combat, or while it holds its positions. [PartyFollow::Update 0x00760DC0: 0x00760E05, 0x00760F7A-0x00760F97]
+#[test]
+fn nobody_is_sent_for_a_dead_leader_another_mode_or_the_hold() {
+    // (case, the setup, whether the follower's catch-up is kept)
+    let cases: [(&str, fn(&mut World), bool); 4] = [
+        (
+            "a dead controlled creature",
+            |w| {
+                let h = w.hero();
+                w.set_dead_for_test(h, true);
+            },
+            true,
+        ),
+        (
+            "a conversation",
+            |w| {
+                w.game_mode_controller.set_mode_for_test(GameMode::Dialog);
+            },
+            false,
+        ),
+        ("holding, perceived", |w| w.party_state.hold = true, false),
+        (
+            "holding, not perceived",
+            |w| {
+                w.party_state.hold = true;
+                let h = w.hero();
+                w.get_mut(h).unwrap().creature.perception.forget_all();
+            },
+            false,
+        ),
+    ];
+    for (case, setup, kept) in cases {
+        let (mut w, f) = party(1, BEHIND);
+        w.party_state.catch_up.insert(f[0], 2.0);
+        setup(&mut w);
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(goal(&w, f[0]), None, "{case}");
+        assert_eq!(w.party_state.catch_up.contains_key(&f[0]), kept, "{case}: the catch-up");
+    }
+}
+
+/// When the party plans, it shall immediately send a follower only on a slot under 11, its follow byte on, and more
+/// than 1.0 m on the ground from its walking spot. [PartyFollow::Update 0x00760DC0: 0x00760FA8, 0x00760FB5, 0x00761004;
+/// GetFollowPartyLeader 0x00632A80]
+#[test]
+fn a_follower_is_sent_on_a_slot_with_its_byte_on_away_from_its_spot() {
+    /// The leader walking along +y to (0, 20): slot 0 is at (-1.5, -1).
+    fn walking_party(at: Vec3) -> (World, u32, Option<u32>) {
+        let (mut w, f) = party(1, at);
+        let hero = w.hero();
+        walk_to(&mut w, hero, Vec3::new(0.0, 20.0, 0.0), Vec2::new(0.0, 1.0));
+        (w, f[0], None)
+    }
+    /// The hero and one member, the j-th of eleven non-party followers asked about.
+    fn mice(j: usize) -> (World, u32, Option<u32>) {
+        let (mut w, _) = party(1, BEHIND);
+        let mice: Vec<u32> = (0..SLOTS)
+            .map(|i| non_party(&mut w, &format!("m{i}"), BEHIND))
+            .collect();
+        (w, mice[j], None)
+    }
+    /// A member controlled and the hero 20 m behind it, the hero's follow byte as given.
+    fn hero_behind(follows: bool) -> (World, u32, Option<u32>) {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        put(&mut w, hero, BEHIND);
+        w.get_mut(f[0]).unwrap().creature.perception.insert(hero);
+        set_selection(&mut w, f[0], false);
+        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, hero, follows);
+        (w, hero, None)
+    }
+    // (case, the world, the follower asked about and another, whether the follower is sent)
+    let cases: [(&str, fn() -> (World, u32, Option<u32>), bool); 12] = [
+        (
+            "its follow byte off",
+            || {
+                let (mut w, f) = party(2, BEHIND);
+                crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
+                (w, f[0], Some(f[1]))
+            },
+            false,
+        ),
+        (
+            "its follow byte set back on",
+            || {
+                let (mut w, f) = party(1, BEHIND);
+                crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
+                crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], true);
+                (w, f[0], None)
+            },
+            true,
+        ),
+        (
+            "the hero, another controlled, its byte off",
+            || hero_behind(false),
+            false,
+        ),
+        ("the hero, another controlled, its byte on", || hero_behind(true), true),
+        ("slot 10", || mice(SLOTS - 2), true),
+        ("slot 11", || mice(SLOTS - 1), false),
+        (
+            "exactly 1 m from its spot",
+            || walking_party(Vec3::new(-1.5, -1.0 - NEAR, 0.0)),
+            false,
+        ),
+        (
+            "1.01 m from its spot",
+            || walking_party(Vec3::new(-1.5, -1.0 - NEAR - 0.01, 0.0)),
+            true,
+        ),
+        (
+            "0.9 m on the ground, 50 m above",
+            || walking_party(Vec3::new(-1.5, -1.0 - NEAR + 0.1, 50.0)),
+            false,
+        ),
+        (
+            "1.5 m on the ground, 50 m above",
+            || walking_party(Vec3::new(-1.5, -1.0 - NEAR - 0.5, 50.0)),
+            true,
+        ),
+        (
+            "one that should not move",
+            || {
+                let (mut w, f) = party(2, BEHIND);
+                set_combat(&mut w, f[0], CombatState::InCombat);
+                (w, f[0], Some(f[1]))
+            },
+            false,
+        ),
+        (
+            "a far follower, its byte on",
+            || {
+                let (w, f) = party(1, BEHIND);
+                (w, f[0], None)
+            },
+            true,
+        ),
+    ];
+    for (case, make, sent) in cases {
+        let (mut w, o, other) = make();
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(goal(&w, o).map(|g| g.0), sent.then_some(MOVE_TO_LOCATION), "{case}");
+        if let Some(other) = other {
+            assert_eq!(
+                goal(&w, other).map(|g| g.0),
+                Some(MOVE_TO_LOCATION),
+                "{case}: the other sent"
             );
         }
-        w.start_next(hero, None);
-        set_selection(&mut w, hero, false);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 30.0, 0.0), true, None);
-        let o = w.get(hero).unwrap();
-        assert!(o.current.is_none());
-        assert_eq!(o.commands.len(), 1);
-        assert_eq!(o.commands[0].kind, MOVE_TO_LOCATION);
-        // A static command stays.
-        w.get_mut(hero).unwrap().commands.clear();
-        w.add_command(
-            hero,
-            CommandData {
-                kind: crate::game::commands::WAIT,
-                is_static: true,
-                ..CommandData::default()
-            },
+    }
+}
+
+// What a follower is given.
+
+/// When the plan sends a follower the leader perceives with no move under way, the party shall immediately queue a
+/// running MoveToLocation to its spot, distance 1e-6, not the player's, flag 12 set. [PartyFollow::Update 0x00760DC0:
+/// 0x007610A4-0x007610D0; QueueMoveToLocation 0x0069EF30]
+#[test]
+fn a_perceived_follower_runs_to_its_spot() {
+    // (case, the setup given the follower: the id of a command it had, if any)
+    let cases: [(&str, fn(&mut World, u32) -> Option<u64>); 2] = [
+        ("idle", |_, _| None),
+        ("a move queued, not begun", |w, f| {
+            w.add_command(f, script_move());
+            Some(w.get(f).unwrap().commands[0].id)
+        }),
+    ];
+    for (case, setup) in cases {
+        let (mut w, f) = party(1, BEHIND);
+        let had = setup(&mut w, f[0]);
+        follow_update(&mut commands(&mut w), None);
+        let o = w.get(f[0]).unwrap();
+        assert!(o.current.is_none(), "{case}");
+        assert_eq!(o.commands.len(), 1, "{case}");
+        let c = &o.commands[0];
+        assert_ne!(Some(c.id), had, "{case}: a new command");
+        assert_eq!(c.kind, MOVE_TO_LOCATION, "{case}");
+        assert_eq!(
+            c.location.unwrap().position,
+            Vec3::new(WALKING[0].0, WALKING[0].1, 0.0),
+            "{case}"
         );
-        w.party_state.follow.last_order = None;
-        group_move(&mut commands(&mut w), Vec3::new(5.0, 30.0, 0.0), true, None);
-        let kinds: Vec<i32> = w.get(hero).unwrap().commands.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, vec![crate::game::commands::WAIT, MOVE_TO_LOCATION]);
+        assert_eq!(c.floats[0], FOLLOW_MOVE_DISTANCE, "{case}");
+        assert!(
+            c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER) && c.flag(crate::ai::in_way::FLAG_FOLLOW),
+            "{case}"
+        );
+        assert!(!c.player_issued, "{case}");
     }
-    // Case: a follower far behind is moved to its spot.
-    {
-        let (mut w, f) = leading(20.0);
-        plan(&mut w);
-        assert_eq!(doing(&w, f), Some((MOVE_TO_LOCATION, false)));
-        let (mut w, f) = leading(20.0);
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        plan(&mut w);
-        assert_eq!(doing(&w, f).map(|d| d.0), Some(JUMP_TO_LOCATION));
+}
+
+/// When the plan sends a follower, the party shall immediately remove its command numbered 20 and hard-clear what it
+/// was doing, a static command kept. [PartyFollow::Update 0x00760DC0: 0x007610A4, 0x007610B7; commands.gda row 20]
+#[test]
+fn a_followers_new_move_clears_what_it_was_doing() {
+    // (case, the number of a static wait queued behind an animation under way, the queue after)
+    let cases = [
+        (
+            "the static wait numbered 20",
+            FOLLOW_REMOVED_COMMAND,
+            vec![MOVE_TO_LOCATION],
+        ),
+        (
+            "a static wait numbered 21",
+            21,
+            vec![crate::game::commands::WAIT, MOVE_TO_LOCATION],
+        ),
+    ];
+    for (case, number, queue) in cases {
+        assert_eq!(queue_after_a_plan_with_a_static_wait_numbered(number), queue, "{case}");
     }
+}
+
+/// When the plan sends a follower whose move is under way, the party shall immediately retarget that move in place to
+/// its spot, flags 3 and 1 set, flag 6 cleared, its start delay kept. [PartyFollow::Update 0x00760DC0:
+/// 0x00761038-0x00761070]
+#[test]
+fn a_followers_move_under_way_is_retargeted_in_place() {
+    // (case, the world and the follower, the spot, the start delay and distance kept)
+    let cases: [(&str, fn() -> (World, u32), Vec3, Option<(i32, f32)>); 3] = [
+        (
+            "a script's move",
+            || {
+                let (mut w, f) = party(1, BEHIND);
+                w.add_command(f[0], script_move());
+                w.start_next(f[0], None);
+                (w, f[0])
+            },
+            Vec3::new(-1.5, -1.0, 0.0),
+            None,
+        ),
+        (
+            "a move with a start delay and a distance",
+            || {
+                let (mut w, f) = party(1, BEHIND);
+                let mut c = script_move();
+                c.ints = vec![0, 0, 300];
+                c.floats = vec![0.5];
+                w.add_command(f[0], c);
+                w.start_next(f[0], None);
+                (w, f[0])
+            },
+            Vec3::new(-1.5, -1.0, 0.0),
+            Some((300, 0.5)),
+        ),
+        (
+            "the follow's own move, the leader gone on to (0, 10)",
+            || {
+                let (mut w, f) = party(2, BEHIND);
+                follow(&mut w, 0.6);
+                w.start_next(f[0], None);
+                let hero = w.hero();
+                put(&mut w, hero, Vec3::new(0.0, 10.0, 0.0));
+                (w, f[0])
+            },
+            Vec3::new(-1.5, 9.0, 0.0),
+            None,
+        ),
+    ];
+    for (case, make, want, kept) in cases {
+        let (mut w, o) = make();
+        let id = w.get(o).unwrap().current.as_ref().unwrap().id;
+        follow_update(&mut commands(&mut w), None);
+        let c = current(&w, o);
+        assert_eq!((c.id, c.location.unwrap().position), (id, want), "{case}");
+        assert!(
+            c.flag(FLAG_REGOAL) && c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER),
+            "{case}"
+        );
+        assert!(w.get(o).unwrap().commands.is_empty(), "{case}: nothing queued");
+        if let Some((delay, distance)) = kept {
+            assert_eq!(
+                (c.ints[MOVE_DELAY], c.floats.clone()),
+                (delay, vec![distance]),
+                "{case}"
+            );
+        }
+    }
+    // Flag 3 set again for the same spot, once the move's update has taken it (0x007A9307).
+    let (mut w, area) = world();
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().active = true;
+    set_follower_state(&mut w, hero, ACTIVE);
+    let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
+    set_follower_state(&mut w, member, ACTIVE);
+    w.get_mut(hero).unwrap().creature.perception.insert(member);
+    w.get_mut(member).unwrap().current = Some(command(MOVE_TO_LOCATION));
+    w.get_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
+    follow_update(&mut Functions::new(&mut w), None);
+    let first = current(&w, member).location;
+    assert!(first.is_some() && current(&w, member).flag(FLAG_REGOAL));
+    w.get_mut(member)
+        .unwrap()
+        .current
+        .as_mut()
+        .unwrap()
+        .set_flag(FLAG_REGOAL, false);
+    follow_update(&mut Functions::new(&mut w), None);
+    assert_eq!(current(&w, member).location, first);
+    assert!(current(&w, member).flag(FLAG_REGOAL));
+}
+
+/// When the plan finds a follower's move done but not yet ended, the party shall immediately leave it alone, neither
+/// retargeted nor replaced, and send it at the plan after its end. [PartyFollow::Update 0x00760DC0: 0x0076104B]
+#[test]
+fn a_followers_done_move_is_left_until_it_ends() {
+    let (mut w, follower, id) = with_a_finished_move();
+    follow_update(&mut commands(&mut w), None);
+    let c = current(&w, follower);
+    assert_eq!((c.id, c.location.unwrap().position), (id, Vec3::ZERO));
+    assert!(!c.flag(FLAG_REGOAL));
+    assert!(w.get(follower).unwrap().commands.is_empty());
+    w.advance_step();
+    follow_update(&mut commands(&mut w), None);
+    assert_eq!(
+        goal(&w, follower),
+        Some((MOVE_TO_LOCATION, Vec3::new(-1.5, -1.0, 0.0), true))
+    );
 }
 
 /// When the plan sends a follower the leader does not perceive, the party shall immediately clear its commands hard (a
-/// static one kept), turn it to the leader's orientation vector made unit in 3-D, and queue in front a jump to its
-/// arrival spot in the leader's area asking a reachable place, its catch-up left unset. [PartyFollow::Update
-/// 0x00760DC0: 0x007610D7-0x00761133]
+/// static one kept) and queue in front a reachable jump to its arrival spot. [PartyFollow::Update 0x00760DC0:
+/// 0x007610D7-0x00761133; QueueJumpToLocation]
 #[test]
 fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
-    // Case: far behind it jumps to its arrival slot.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
+    let (mut w, f) = party(1, FAR_BEHIND);
+    let hero = w.hero();
+    let area = w.get(hero).unwrap().area;
+    w.get_mut(hero).unwrap().creature.perception.forget_all();
+    let wait = |is_static| CommandData {
+        kind: crate::game::commands::WAIT,
+        is_static,
+        ..CommandData::default()
+    };
+    w.add_command(f[0], wait(false));
+    w.start_next(f[0], None);
+    w.add_command(f[0], wait(false));
+    w.add_command(f[0], wait(true));
+    follow_update(&mut commands(&mut w), None);
+    let o = w.get(f[0]).unwrap();
+    assert!(o.current.is_none());
+    let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, vec![JUMP_TO_LOCATION, crate::game::commands::WAIT]);
+    assert!(o.commands[1].is_static);
+    let jump = &o.commands[0];
+    assert!(
+        jump.flag(0) && !jump.is_static && !jump.player_issued,
+        "reachable, not static, not the player's"
+    );
+    let at = jump.location.unwrap();
+    assert_eq!(at.area, area);
+    assert!(near(at.position, would_be(&w, hero, 0, true, None).unwrap()));
+    assert_eq!(w.party_state.catch_up.get(&f[0]), None);
+    // The spot moved by the walk grid, as an arrival slot is (the leader at (4, 4): the slot (3, 3.5)).
+    let leader_at = Vec3::new(4.0, 4.0, 0.0);
+    let found = Vec3::new(6.0, 4.0, 0.0);
+    // (case, a straight walk, in an area, the spot, the search asked)
+    let cases = [
+        ("no straight walk: the safe place", false, true, found, true),
+        ("a straight walk: its slot", true, true, Vec3::new(3.0, 3.5, 0.0), false),
+        (
+            "in no area: its slot, no grid asked",
+            false,
+            false,
+            Vec3::new(3.0, 3.5, 0.0),
+            false,
+        ),
+    ];
+    for (case, straight, in_area, want, asked) in cases {
+        let (mut w, f) = party(1, FAR_BEHIND);
+        let hero = w.hero();
+        put(&mut w, hero, leader_at);
+        w.get_mut(hero).unwrap().creature.perception.forget_all();
+        if !in_area {
+            w.put_in_area(f[0], crate::scripting::value::OBJECT_INVALID);
+        }
+        let grid = SlotGrid::new(None, straight, SafeSearch::Found(found));
+        follow_with(&mut w, &grid);
+        let c = w.get(f[0]).unwrap().commands.front().expect("a jump").clone();
+        assert_eq!(c.kind, JUMP_TO_LOCATION, "{case}");
+        assert!(near(c.location.unwrap().position, want), "{case}");
+        assert_eq!(grid.asked.get().is_some(), asked, "{case}");
+        if !in_area {
+            assert_eq!(grid.walked.get(), None, "{case}");
+        }
+    }
+}
+
+/// When the plan jumps a follower the leader does not perceive, the party shall immediately turn it to the leader's
+/// orientation vector made unit in 3-D, to within 1e-6. [PartyFollow::Update 0x00760DC0: 0x007610D7]
+#[test]
+fn a_jumped_follower_takes_the_leaders_orientation() {
+    // (case, the leader's setup)
+    let cases: [(&str, fn(&mut World, u32)); 2] = [
+        ("facing 30", |w, l| {
+            w.get_mut(l).unwrap().set_facing(30.0);
+        }),
+        ("a vector tilted up, 5 long", |w, l| {
+            w.get_mut(l).unwrap().orientation = Vec3::new(0.0, 3.0, 4.0)
+        }),
+    ];
+    for (case, setup) in cases {
+        let (mut w, f) = party(1, FAR_BEHIND);
         let hero = w.hero();
         w.get_mut(hero).unwrap().creature.perception.forget_all();
-        w.get_mut(hero).unwrap().set_facing(30.0);
-        let wait = CommandData {
-            kind: crate::game::commands::WAIT,
-            ..CommandData::default()
-        };
-        w.add_command(f[0], wait);
-        w.start_next(f[0], None);
+        setup(&mut w, hero);
         follow(&mut w, 0.6);
-        let o = w.get(f[0]).unwrap();
-        assert!(o.current.is_none());
-        assert!((o.facing() - 30.0).abs() < 1e-3);
-        let c = o.commands.front().unwrap();
-        assert_eq!(c.kind, JUMP_TO_LOCATION);
+        let want = w.get(hero).unwrap().orientation.normalized();
+        let got = w.get(f[0]).unwrap().orientation;
         assert!(
-            c.flag(0),
-            "the jump asks its safe spot reachable (QueueJumpToLocation's flag)"
-        );
-        let expected = would_be(&w, hero, 0, true, None).unwrap();
-        assert!(near(c.location.unwrap().position, expected));
-    }
-    // Case: follow update jumps a follower out of perception to its arrival slot.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        w.get_mut(hero).unwrap().creature.perception.forget_all();
-        w.get_mut(hero).unwrap().set_facing(30.0);
-        let wait = |is_static| CommandData {
-            kind: crate::game::commands::WAIT,
-            is_static,
-            ..CommandData::default()
-        };
-        w.add_command(f[0], wait(false));
-        w.start_next(f[0], None);
-        w.add_command(f[0], wait(false));
-        w.add_command(f[0], wait(true));
-        follow_update(&mut commands(&mut w), None);
-        let leader_orientation = w.get(hero).unwrap().orientation;
-        let o = w.get(f[0]).unwrap();
-        assert!(o.current.is_none());
-        assert_eq!(o.orientation, leader_orientation.normalized());
-        let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, vec![JUMP_TO_LOCATION, crate::game::commands::WAIT]);
-        assert!(o.commands[1].is_static);
-        let jump = &o.commands[0];
-        assert!(jump.flag(0) && !jump.is_static && !jump.player_issued);
-        let at = jump.location.unwrap();
-        assert_eq!(at.area, area);
-        assert!(near(at.position, would_be(&w, hero, 0, true, None).unwrap()));
-        assert_eq!(w.party_state.catch_up.get(&f[0]), None);
-    }
-    // Case: party follow update turns a jumped follower to the leaders vector.
-    {
-        let (mut w, area) = world();
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().active = true;
-        w.get_mut(hero).unwrap().orientation = Vec3::new(0.0, 3.0, 4.0);
-        set_follower_state(&mut w, hero, 1);
-        let member = creature(&mut w, area, 0, Vec3::new(40.0, 0.0, 0.0));
-        set_follower_state(&mut w, member, 1);
-        follow_update(&mut Functions::new(&mut w), None);
-        let v = w.get(member).unwrap().orientation;
-        assert!(
-            (v.x).abs() < 1e-6 && (v.y - 0.6).abs() < 1e-6 && (v.z - 0.8).abs() < 1e-6,
-            "{v:?}"
+            (got - want).to_array().iter().all(|d| d.abs() < 1e-6),
+            "{case}: {got:?}"
         );
     }
 }
+
+// The group move.
 
 /// When the player orders a group move to a point, the party shall immediately order the controlled creature to the
-/// point, the player's, run as asked, and each other selected creature whose effects disable neither its movement nor
-/// its input to its walking slot about the point, turned by the unit way from the controlled creature to the point ((1,
-/// 0, 0) for a way of 1 mm or less, its orientation vector for none), on free ground toward the point, at the point's
-/// height, to within 1e-4 m, each start put off min(slot + 1, movers) x 300 ms, 300 ms more for all when the controlled
-/// creature is strictly farther from the point on the ground than the movers' last, a fifth of that while the
-/// controlled creature's combat state is 1; a point strictly behind the controlled creature shall swap the sides first;
-/// with no mover left it shall order nobody; and holding its positions shall not stop it. [MoveGroupTo 0x006389F0:
-/// 0x00638A48, 0x00638A53, 0x00638A86, 0x00638A9F, 0x00638AD5, 0x00638B0D, 0x00638B4B-0x00638BDE,
-/// 0x00638C83-0x00638CB7]
+/// point, the player's, run as asked, with no start delay, its only order. [MoveGroupTo 0x006389F0: 0x00638A48,
+/// 0x00638A53]
 #[test]
-fn a_group_move_sends_the_controlled_creature_and_the_selection() {
-    // Case: a group move and the conversation end.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, -100.0, 0.0));
-        let hero = w.hero();
-        // Only the controlled creature is selected: one order, the player's.
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        let c = w.get(hero).unwrap().commands.front().unwrap().clone();
-        assert!(c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN) && c.ints[0] == 1);
-        assert_eq!(goal(&w, f[0]), None);
-        // The same point again within a second: nothing; another, all selected: each to its slot
-        // about it, 300 ms more apart each.
-        crate::game::party::selection::select_all(&mut w);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), false, None);
-        assert_eq!(goal(&w, f[1]), None);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 12.0, 0.0), false, None);
-        assert_eq!(
-            goal(&w, f[1]),
-            Some((MOVE_TO_LOCATION, Vec3::new(1.5, 11.0, 0.0), false))
-        );
-        let delay = |w: &World, o: u32| w.get(o).unwrap().commands.front().unwrap().ints[MOVE_DELAY];
-        assert_eq!((delay(&w, f[0]), delay(&w, f[1])), (300, 600));
-        // The conversation's end puts those past 60 m on their slots.
-        party_after_conversation(&mut w, None, &|_, _, _| true, &|_, _, _| true);
-        assert!(near(w.get(f[0]).unwrap().position, Vec3::new(-1.5, -1.0, 0.0)));
-        assert!(w.placed.contains(&f[0]));
-    }
-    // Case: a group move s delays.
-    {
-        let (mut w, f) = party(2, Vec3::new(0.0, 2.0, 0.0));
-        let hero = w.hero();
-        crate::game::party::selection::select_all(&mut w);
-        // The members nearer the point than the controlled creature: 300 ms more each; in a fight
-        // a fifth of it.
-        w.get_mut(hero)
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        let delay = |w: &World, o: u32| w.get(o).unwrap().commands.front().unwrap().ints[MOVE_DELAY];
-        assert_eq!((delay(&w, f[0]), delay(&w, f[1])), (120, 180));
-        // A point within 0.1 m of the controlled creature's walk's goal (its path's end, B+0x30): nothing new.
-        w.now = 5.0;
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: Vec3::new(0.0, 10.0, 0.0),
-                direction: Vec2::new(0.0, 1.0),
+fn a_group_move_sends_the_controlled_creature_to_the_point() {
+    // (case, the world, the point, run)
+    let cases: [(&str, fn() -> World, Vec3, bool); 4] = [
+        (
+            "run, only it selected",
+            || party(2, Vec3::new(0.0, -100.0, 0.0)).0,
+            Vec3::new(0.0, 10.0, 0.0),
+            true,
+        ),
+        (
+            "walked, all selected",
+            || group(2, BEHIND).0,
+            Vec3::new(4.0, 10.0, 0.0),
+            false,
+        ),
+        (
+            "its input disabled",
+            || {
+                let (mut w, _) = group(1, BEHIND);
+                let h = w.hero();
+                disable(&mut w, h, FLAG_DISABLE_INPUT);
+                w
             },
+            Vec3::new(0.0, 10.0, 0.0),
+            true,
+        ),
+        (
+            "the party holding",
+            || {
+                let (mut w, _) = group(1, BEHIND);
+                w.party_state.hold = true;
+                w
+            },
+            Vec3::new(10.0, 10.0, 0.0),
+            true,
+        ),
+    ];
+    for (case, make, point, run) in cases {
+        let mut w = make();
+        let hero = w.hero();
+        group_move(&mut commands(&mut w), point, run, None);
+        let orders = queued(&w, hero);
+        assert_eq!(orders.len(), 1, "{case}");
+        let c = &orders[0];
+        assert_eq!(c.location.unwrap().position, point, "{case}");
+        assert!(c.flag(FLAG_PLAYER), "{case}");
+        assert_eq!((c.flag(FLAG_RUN), c.ints[0]), (run, i32::from(run)), "{case}");
+        assert_eq!(c.ints[MOVE_DELAY], 0, "{case}");
+    }
+    // Holding, a selected member is moved all the same.
+    let (mut w, f) = group(1, BEHIND);
+    w.party_state.hold = true;
+    group_move(&mut commands(&mut w), Vec3::new(10.0, 10.0, 0.0), true, None);
+    assert_eq!(goal(&w, f[0]).map(|g| g.0), Some(MOVE_TO_LOCATION));
+    // Only the controlled creature selected: nobody else is ordered.
+    let (mut w, f) = party(2, Vec3::new(0.0, -100.0, 0.0));
+    group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
+    assert_eq!((goal(&w, f[0]), goal(&w, f[1])), (None, None));
+}
+
+/// When the player orders a group move, the party shall immediately order each other selected mover to its walking slot
+/// about the point, turned by the way to it, at its height, to within 1e-4 m. [MoveGroupTo 0x006389F0: 0x00638A86,
+/// 0x00638A9F, 0x00638B4B-0x00638BDE]
+#[test]
+fn a_group_move_sends_each_mover_to_its_slot_about_the_point() {
+    fn from(at: Vec3, orientation: Vec3) -> (World, Vec<u32>) {
+        let (mut w, f) = group(1, BEHIND);
+        let h = w.hero();
+        put(&mut w, h, at);
+        w.get_mut(h).unwrap().orientation = orientation;
+        (w, f)
+    }
+    // (case, the world, the point, the follower asked about, its spot)
+    let cases: [(&str, fn() -> (World, Vec<u32>), Vec3, usize, Vec3); 7] = [
+        (
+            "along +x, at the point's height",
+            || group(1, BEHIND),
+            Vec3::new(10.0, 0.0, 2.0),
+            0,
+            Vec3::new(9.0, 1.5, 2.0),
+        ),
+        (
+            "along +y, slot 1",
+            || group(2, BEHIND),
+            Vec3::new(0.0, 12.0, 0.0),
+            1,
+            Vec3::new(1.5, 11.0, 0.0),
+        ),
+        (
+            "at a right angle: the sides kept",
+            || group(1, BEHIND),
+            Vec3::new(5.0, 0.0, 0.0),
+            0,
+            Vec3::new(4.0, 1.5, 0.0),
+        ),
+        (
+            "behind: the sides swapped first",
+            || group(1, BEHIND),
+            Vec3::new(0.0, -10.0, 0.0),
+            0,
+            Vec3::new(-1.5, -9.0, 0.0),
+        ),
+        (
+            "a way of 1 mm or less: east, behind it facing -x",
+            || from(Vec3::new(5.0, 5.0, 0.0), Vec3::new(-1.0, 0.0, 0.0)),
+            Vec3::new(5.0, 5.0005, 0.0),
+            0,
+            Vec3::new(4.0, 3.5005, 0.0),
+        ),
+        (
+            "its own spot: its orientation -x",
+            || from(Vec3::new(5.0, 5.0, 0.0), Vec3::new(-1.0, 0.0, 0.0)),
+            Vec3::new(5.0, 5.0, 0.0),
+            0,
+            Vec3::new(6.0, 3.5, 0.0),
+        ),
+        (
+            "its own spot, from (3, 0): the sides kept",
+            || from(Vec3::new(3.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
+            Vec3::new(3.0, 0.0, 0.0),
+            0,
+            Vec3::new(1.5, -1.0, 0.0),
+        ),
+    ];
+    for (case, make, point, i, want) in cases {
+        let (mut w, f) = make();
+        group_move(&mut commands(&mut w), point, true, None);
+        let (kind, spot, _) = goal(&w, f[i]).expect(case);
+        assert_eq!(kind, MOVE_TO_LOCATION, "{case}");
+        assert!(near(spot, want), "{case}: {spot:?}");
+        let c = w.get(f[i]).unwrap().commands.front().unwrap().clone();
+        assert!(
+            c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN),
+            "{case}: the player's, run as asked"
         );
-        w.get_mut(f[0]).unwrap().commands.clear();
-        group_move(&mut commands(&mut w), Vec3::new(0.05, 10.0, 0.0), true, None);
-        assert_eq!(goal(&w, f[0]), None);
+        assert_eq!(c.floats.first(), Some(&0.0), "{case}: distance 0");
     }
-    // Case: move group to sends the controlled creature to the point at once.
-    {
-        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let point = Vec3::new(4.0, 10.0, 0.0);
-        group_move(&mut commands(&mut w), point, false, None);
-        let c = w.get(hero).unwrap().commands.front().unwrap().clone();
-        assert_eq!(c.location.unwrap().position, point);
-        assert!(c.flag(FLAG_PLAYER));
-        assert!(!c.flag(FLAG_RUN));
-        assert_eq!(c.ints[MOVE_DELAY], 0);
-    }
-    // Case: move group to swaps nothing for a point at a right angle.
-    {
-        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        group_move(&mut commands(&mut w), Vec3::new(5.0, 0.0, 0.0), true, None);
-        assert!(!w.party_state.follow.swapped);
-    }
-    // Case: move group to turns the slots by the way to the point.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        group_move(&mut commands(&mut w), Vec3::new(10.0, 0.0, 2.0), true, None);
-        assert!(!w.party_state.follow.swapped);
-        let (kind, spot, _) = goal(&w, f[0]).unwrap();
-        assert_eq!(kind, MOVE_TO_LOCATION);
-        assert!(near(spot, Vec3::new(9.0, 1.5, 2.0)), "{spot:?}");
-        // MoveToLocation(spot, run, 0.0, 1, delay) at 0x00638CCE: the player's order, run as asked, distance 0.
-        let c = w.get(f[0]).unwrap().commands.front().unwrap().clone();
-        assert!(c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN));
-        assert_eq!(c.floats.first(), Some(&0.0));
-    }
-    // Case: move group to places the slots on the sides after the swap.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        group_move(&mut commands(&mut w), Vec3::new(0.0, -10.0, 0.0), true, None);
-        assert!(w.party_state.follow.swapped);
-        // Going south, slot 1's (1.5, -1.0) is to the west and a metre short (north) of the point.
-        let (_, spot, _) = goal(&w, f[0]).unwrap();
-        assert!(near(spot, Vec3::new(-1.5, -9.0, 0.0)), "{spot:?}");
-    }
-    // Case: move group to adds no extra wait at the same distance.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, 20.0, 0.0));
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS));
-    }
-    // Case: move group to measures the extra wait on the ground.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, 20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(0.0, 0.0, -50.0);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS));
-    }
-    // Case: move group to puts the slots on free ground toward the point.
-    {
-        let (mut w, f) = group(2, Vec3::new(0.0, -20.0, 0.0));
-        let point = Vec3::new(0.0, 10.0, 0.0);
-        let asked = std::cell::RefCell::new(Vec::new());
-        let ground = |spot: Vec3, toward: Vec3| {
-            asked.borrow_mut().push((spot, toward));
-            (spot.x < 0.0).then_some(Vec3::new(-0.5, 9.5, 0.0))
-        };
-        group_move(&mut commands(&mut w), point, true, Some(&ground));
-        assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::new(-0.5, 9.5, 0.0));
-        let (x, y) = WALKING[1];
-        assert!(near(goal(&w, f[1]).unwrap().1, Vec3::new(x, 10.0 + y, 0.0)));
-        assert!(asked.borrow().iter().all(|&(_, toward)| toward == point));
-        assert_eq!(asked.borrow().len(), 2);
-    }
-    // Case: move group to orders nobody with no mover left.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        disable_input(&mut w, hero);
-        disable_input(&mut w, f[0]);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert!(w.get(hero).unwrap().commands.is_empty());
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: move group to orders the controlled creature though it is filtered out.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        disable_input(&mut w, hero);
-        let point = Vec3::new(0.0, 10.0, 0.0);
-        group_move(&mut commands(&mut w), point, true, None);
-        assert_eq!(goal(&w, hero).map(|g| g.1), Some(point));
-        assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS));
-    }
-    // Case: move group to takes a way under a millimetre as east.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(5.0, 5.0, 0.0);
-        w.get_mut(hero).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
-        let point = Vec3::new(5.0, 5.0005, 0.0);
-        group_move(&mut commands(&mut w), point, true, None);
-        assert!(w.party_state.follow.swapped);
-        // Going east with the sides swapped, slot 1's (1.5, -1.0) is south of the point and a metre short (west) of it.
-        let (_, spot, _) = goal(&w, f[0]).unwrap();
-        assert!(near(spot, Vec3::new(point.x - 1.0, point.y - 1.5, 0.0)), "{spot:?}");
-    }
-    // Case: move group to takes the orientation for a point on its own spot.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let at = Vec3::new(5.0, 5.0, 0.0);
-        w.get_mut(hero).unwrap().position = at;
-        w.get_mut(hero).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
-        group_move(&mut commands(&mut w), at, true, None);
-        assert!(!w.party_state.follow.swapped);
-        // Going west, slot 0's (-1.5, -1.0) is south of the point and a metre short (east) of it.
-        let (_, spot, _) = goal(&w, f[0]).unwrap();
-        assert!(near(spot, Vec3::new(6.0, 3.5, 0.0)), "{spot:?}");
-    }
-    // Case: move group to gives the controlled creature no slot order.
-    {
-        let (mut w, _) = group(2, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let point = Vec3::new(0.0, 10.0, 0.0);
-        group_move(&mut commands(&mut w), point, true, None);
-        let orders = &w.get(hero).unwrap().commands;
-        assert_eq!(orders.len(), 1);
-        assert_eq!(orders[0].location.unwrap().position, point);
-        assert_eq!(orders[0].ints[MOVE_DELAY], 0);
-    }
-    // Case: move group to puts each start off by its slot up to the movers.
-    {
-        let (mut w, f) = group(3, Vec3::new(0.0, -20.0, 0.0));
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        let delays = [f[0], f[1], f[2]].map(|o| delay_of(&w, o));
-        assert_eq!(delays, [Some(STAGGER_MS), Some(2 * STAGGER_MS), Some(3 * STAGGER_MS)]);
+    // On the free ground toward the point, the ground asked once a mover.
+    let (mut w, f) = group(2, BEHIND);
+    let point = Vec3::new(0.0, 10.0, 0.0);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let ground = |spot: Vec3, toward: Vec3| {
+        asked.borrow_mut().push((spot, toward));
+        (spot.x < 0.0).then_some(Vec3::new(-0.5, 9.5, 0.0))
+    };
+    group_move(&mut commands(&mut w), point, true, Some(&ground));
+    assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::new(-0.5, 9.5, 0.0));
+    assert!(near(
+        goal(&w, f[1]).unwrap().1,
+        Vec3::new(WALKING[1].0, 10.0 + WALKING[1].1, 0.0)
+    ));
+    assert!(asked.borrow().iter().all(|&(_, toward)| toward == point));
+    assert_eq!(asked.borrow().len(), 2);
+}
 
-        let (mut w, f) = group(3, Vec3::new(0.0, -20.0, 0.0));
+/// When the player orders a group move, the party shall immediately put each mover's start off min(slot + 1, movers) x
+/// 300 ms, a fifth while the controlled creature fights; an effect-held one is no mover. [MoveGroupTo 0x006389F0:
+/// 0x00638AD5, 0x00638B0D, 0x00638C83-0x00638CB7]
+#[test]
+fn a_group_moves_starts_are_put_off_by_slot() {
+    // (case, the world, the start delays of the followers in order, none for no order; whether the controlled creature
+    // is ordered)
+    let cases: [(&str, fn() -> (World, Vec<u32>), &[Option<i32>], bool); 8] = [
+        (
+            "three movers",
+            || group(3, BEHIND),
+            &[Some(STAGGER_MS), Some(2 * STAGGER_MS), Some(3 * STAGGER_MS)],
+            true,
+        ),
+        (
+            "the third alone selected",
+            || {
+                let (mut w, f) = group(3, BEHIND);
+                let h = w.hero();
+                crate::game::party::selection::set_selection_list(&mut w, &[h, f[2]], true);
+                (w, f)
+            },
+            &[None, None, Some(2 * STAGGER_MS)],
+            true,
+        ),
+        (
+            "a follower fighting: the whole",
+            || {
+                let (mut w, f) = group(1, BEHIND);
+                set_combat(&mut w, f[0], CombatState::InCombat);
+                (w, f)
+            },
+            &[Some(STAGGER_MS)],
+            true,
+        ),
+        (
+            "the controlled creature fighting: a fifth",
+            || {
+                let (mut w, f) = group(1, BEHIND);
+                let h = w.hero();
+                set_combat(&mut w, h, CombatState::InCombat);
+                (w, f)
+            },
+            &[Some(STAGGER_MS / 5)],
+            true,
+        ),
+        (
+            "two held by their effects",
+            || {
+                let (mut w, f) = group(3, BEHIND);
+                let h = w.hero();
+                disable(&mut w, f[0], DISABLE_MOVEMENT);
+                disable(&mut w, f[1], FLAG_DISABLE_INPUT);
+                disable(&mut w, h, FLAG_DISABLE_INPUT);
+                (w, f)
+            },
+            &[None, None, Some(STAGGER_MS)],
+            true,
+        ),
+        (
+            "the controlled creature's input disabled",
+            || {
+                let (mut w, f) = group(1, BEHIND);
+                let h = w.hero();
+                disable(&mut w, h, FLAG_DISABLE_INPUT);
+                (w, f)
+            },
+            &[Some(STAGGER_MS)],
+            true,
+        ),
+        (
+            "no mover left: its movement and the follower's input",
+            || {
+                let (mut w, f) = group(1, BEHIND);
+                let h = w.hero();
+                disable(&mut w, h, DISABLE_MOVEMENT);
+                disable(&mut w, f[0], FLAG_DISABLE_INPUT);
+                (w, f)
+            },
+            &[None],
+            false,
+        ),
+        (
+            "no mover left: both inputs",
+            || {
+                let (mut w, f) = group(1, BEHIND);
+                let h = w.hero();
+                disable(&mut w, h, FLAG_DISABLE_INPUT);
+                disable(&mut w, f[0], FLAG_DISABLE_INPUT);
+                (w, f)
+            },
+            &[None],
+            false,
+        ),
+    ];
+    for (case, make, delays, ordered) in cases {
+        let (mut w, f) = make();
         let hero = w.hero();
-        crate::game::party::selection::set_selection_list(&mut w, &[hero, f[2]], true);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert_eq!(delay_of(&w, f[2]), Some(2 * STAGGER_MS));
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: move group to adds the extra wait for a controlled creature farther off.
-    {
-        let (mut w, f) = group(2, Vec3::new(0.0, 9.0, 0.0));
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert_eq!(delay_of(&w, f[0]), Some(2 * STAGGER_MS));
-        assert_eq!(delay_of(&w, f[1]), Some(3 * STAGGER_MS));
-    }
-    // Case: move group to waits a fifth while the controlled creature fights.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(f[0])
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS));
-
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero)
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS / 5));
-    }
-    // Case: move group to leaves out the selected whose effects disable moving.
-    {
-        let (mut w, members) = party_of(3, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        select_all(&mut w);
-        disable(&mut w, members[0], DISABLE_MOVEMENT);
-        disable(&mut w, members[1], FLAG_DISABLE_INPUT);
-        disable(&mut w, hero, FLAG_DISABLE_INPUT);
-        group_move(&mut Functions::new(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert_eq!(ordered_delay(&w, members[0]), None, "held by its effect");
-        assert_eq!(ordered_delay(&w, members[1]), None, "held by its effect");
-        // Slot 2, the one mover left: min(3, 1) x 300 (of all four selected it would be 900); the movers' last
-        // (itself) is farther from the point than the controlled creature (30 m to 10 m), so no extra.
-        assert_eq!(ordered_delay(&w, members[2]), Some(300));
-        assert!(ordered_delay(&w, hero).is_some(), "the controlled creature still goes");
-    }
-    // Case: move group to orders nobody when no mover is left.
-    {
-        let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        select_all(&mut w);
-        disable(&mut w, hero, DISABLE_MOVEMENT);
-        disable(&mut w, members[0], FLAG_DISABLE_INPUT);
-        group_move(&mut Functions::new(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        assert_eq!((ordered_delay(&w, hero), ordered_delay(&w, members[0])), (None, None));
-    }
-    // Case: move group to puts the groups extra wait by its last creature.
-    {
-        let (mut w, members) = party_of(2, Vec3::new(0.0, 8.0, 0.0));
-        w.get_mut(members[1]).unwrap().position = Vec3::new(0.0, -5.0, 0.0);
-        select_all(&mut w);
-        assert_eq!(selection(&w).last(), Some(&members[1]));
-        group_move(&mut Functions::new(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        let delay = |o: u32| {
-            let c = w.get(o).unwrap();
-            c.commands.front().map(|c| c.ints[MOVE_DELAY])
-        };
-        assert_eq!((delay(members[0]), delay(members[1])), (Some(300), Some(600)));
-    }
-    // Case: move group to swaps sides only behind.
-    {
-        let (mut w, _) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
-        w.party_state.follow.since_flip = 1.0;
-        group_move(&mut Functions::new(&mut w), Vec3::new(3.0, 0.0, 0.0), true, None);
-        assert!(!w.party_state.follow.swapped, "its own spot");
-        group_move(&mut Functions::new(&mut w), Vec3::new(3.0, -5.0, 0.0), true, None);
-        assert!(w.party_state.follow.swapped, "behind it");
+        let got: Vec<Option<i32>> = f.iter().map(|&o| delay_of(&w, o)).collect();
+        assert_eq!(got, delays, "{case}");
+        assert_eq!(goal(&w, hero).is_some(), ordered, "{case}: the controlled creature");
     }
 }
+
+/// When the controlled creature is farther on the ground from a group move's point than the movers' last, the party
+/// shall immediately put every mover's start off 300 ms more (a fifth in a fight). [MoveGroupTo 0x006389F0: 0x00638B0D]
+#[test]
+fn a_group_moves_starts_wait_for_a_controlled_creature_farther_off() {
+    // (case, the world, the start delays of the followers in order)
+    let cases: [(&str, fn() -> (World, Vec<u32>), &[Option<i32>]); 5] = [
+        (
+            "farther than the movers' last",
+            || group(2, Vec3::new(0.0, 9.0, 0.0)),
+            &[Some(2 * STAGGER_MS), Some(3 * STAGGER_MS)],
+        ),
+        (
+            "as far: nothing more",
+            || group(1, Vec3::new(0.0, 20.0, 0.0)),
+            &[Some(STAGGER_MS)],
+        ),
+        (
+            "as far on the ground, 50 m apart in height",
+            || {
+                let (mut w, f) = group(1, Vec3::new(0.0, 20.0, 0.0));
+                let h = w.hero();
+                put(&mut w, h, Vec3::new(0.0, 0.0, -50.0));
+                (w, f)
+            },
+            &[Some(STAGGER_MS)],
+        ),
+        (
+            "the movers' last is the selection's last",
+            || {
+                let (mut w, f) = group(2, Vec3::new(0.0, 8.0, 0.0));
+                put(&mut w, f[1], Vec3::new(0.0, -5.0, 0.0));
+                assert_eq!(selection(&w).last(), Some(&f[1]));
+                (w, f)
+            },
+            &[Some(STAGGER_MS), Some(2 * STAGGER_MS)],
+        ),
+        (
+            "farther, fighting: a fifth",
+            || {
+                let (mut w, f) = group(2, Vec3::new(0.0, 2.0, 0.0));
+                let h = w.hero();
+                set_combat(&mut w, h, CombatState::InCombat);
+                (w, f)
+            },
+            &[Some(2 * STAGGER_MS / 5), Some(3 * STAGGER_MS / 5)],
+        ),
+    ];
+    for (case, make, delays) in cases {
+        let (mut w, f) = make();
+        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
+        let got: Vec<Option<i32>> = f.iter().map(|&o| delay_of(&w, o)).collect();
+        assert_eq!(got, delays, "{case}");
+    }
+}
+
+// The player's move.
 
 /// When the player's move is given to a creature whose current command is a move to a location, the commands shall
-/// immediately retarget that move in place to the new point, raising no event: made the player's, flag 1 the run, its
-/// distance 0, flags 3 and 6 set (3 even for the same point), its start delay replaced; otherwise they shall queue a
-/// new move at the back with the run, distance 0, flag 6 and the delay, not static, the player's, raising
-/// PLAYER_COMMAND_ADDED on the creature, after commands.gda row 20's hard clear. [MoveToLocation 0x006ADF70:
-/// 0x006ADF84, 0x006ADF95, 0x006ADFEE-0x006AE057, 0x006AE075]
+/// immediately retarget that move in place to the point, the player's, raising no event. [MoveToLocation 0x006ADF70:
+/// 0x006ADF84, 0x006ADF95, 0x006ADFEE-0x006AE057]
 #[test]
-fn a_players_move_retargets_a_move_under_way_or_queues_one() {
-    // Case: move to location retargets a current move in place.
-    {
+fn a_players_move_retargets_a_move_under_way() {
+    // (case, run, the start delay, to the point it already has)
+    let cases = [
+        ("run, put off 600 ms", true, 600, false),
+        ("walked, no delay", false, 0, false),
+        ("the same point", true, 0, true),
+    ];
+    for (case, run, delay, same) in cases {
         let (mut w, f) = party(1, Vec3::ZERO);
         let id = following(&mut w, f[0]);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 0);
-        assert_eq!(current(&w, f[0]).id, id);
-        assert_eq!(current(&w, f[0]).kind, MOVE_TO_LOCATION);
-        assert!(queued(&w, f[0]).is_empty());
-        assert!(w.next_given().is_none());
-    }
-    // Case: move to location gives the move the new point.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        following(&mut w, f[0]);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 0);
-        assert_eq!(
-            current(&w, f[0]).location.map(|l| l.position),
-            Some(Vec3::new(5.0, 0.0, 0.0))
-        );
-    }
-    // Case: move to location makes the retargeted command the players.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        following(&mut w, f[0]);
-        assert!(!current(&w, f[0]).player_issued);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, false, 0);
-        assert!(current(&w, f[0]).player_issued);
-    }
-    // Case: move to location sets the run flag to its argument.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        following(&mut w, f[0]);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 0);
-        let c = current(&w, f[0]);
-        assert!(c.flag(FLAG_RUN));
-        assert_eq!(c.ints[0], 1);
-        click(&mut w, f[0], spot, false, 0);
-        let c = current(&w, f[0]);
-        assert!(!c.flag(FLAG_RUN));
-        assert_eq!(c.ints[0], 0);
-    }
-    // Case: move to location writes the distance over the follows.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        following(&mut w, f[0]);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 0);
-        assert_eq!(current(&w, f[0]).floats.first(), Some(&0.0));
-    }
-    // Case: move to location sets flag 3 even for the same point.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        following(&mut w, f[0]);
-        let same = current(&w, f[0]).location.unwrap();
-        assert!(!current(&w, f[0]).flag(FLAG_REGOAL));
-        click(&mut w, f[0], same, true, 0);
-        assert!(current(&w, f[0]).flag(FLAG_REGOAL));
-    }
-    // Case: move to location sets flag 6 to player issued.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        following(&mut w, f[0]);
-        assert!(!current(&w, f[0]).flag(FLAG_PLAYER));
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 0);
-        assert!(current(&w, f[0]).flag(FLAG_PLAYER));
-    }
-    // Case: move to location replaces the start delay.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        following(&mut w, f[0]);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 600);
-        assert_eq!(current(&w, f[0]).ints[MOVE_DELAY], 600);
-        click(&mut w, f[0], spot, true, 0);
-        assert_eq!(current(&w, f[0]).ints[MOVE_DELAY], 0);
-    }
-    // Case: move to location queues a new move otherwise.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 600);
-        let q = queued(&w, f[0]);
-        assert_eq!(q.len(), 1);
-        let m = &q[0];
-        assert_eq!(m.kind, MOVE_TO_LOCATION);
-        assert_eq!(m.location.map(|l| l.position), Some(Vec3::new(5.0, 0.0, 0.0)));
-        assert!(m.flag(FLAG_RUN) && m.flag(FLAG_PLAYER) && !m.flag(crate::ai::in_way::FLAG_FOLLOW));
-        assert_eq!((m.floats.first(), m.ints[MOVE_DELAY]), (Some(&0.0), 600));
-        assert!(m.player_issued && !m.is_static);
-
-        let wait = CommandData {
-            kind: crate::game::commands::WAIT,
-            floats: vec![1.0],
-            ..CommandData::default()
-        };
-        let (mut w, f) = party(1, Vec3::ZERO);
-        w.add_command(f[0], wait.clone());
-        w.add_command(f[0], wait);
-        w.start_next(f[0], None);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, false, 0);
-        let o = w.get(f[0]).unwrap();
-        assert!(o.current.is_none(), "the wait ended by the hard clear");
-        assert_eq!(
-            queued(&w, f[0]).iter().map(|c| c.kind).collect::<Vec<_>>(),
-            vec![MOVE_TO_LOCATION]
-        );
-    }
-    // Case: move to location raises player command added only when it queues.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 0);
-        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
-            .map(|q| (q.event.target, q.event.kind))
-            .collect();
-        assert!(raised.contains(&(f[0], crate::game::commands::PLAYER_COMMAND_ADDED)));
-        let (mut w, f) = party(1, Vec3::ZERO);
-        following(&mut w, f[0]);
-        let spot = east(&w, f[0]);
-        click(&mut w, f[0], spot, true, 0);
+        let before = current(&w, f[0]);
         assert!(
-            !std::iter::from_fn(|| w.next_given()).any(|q| q.event.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
+            !before.player_issued && !before.flag(FLAG_PLAYER) && !before.flag(FLAG_REGOAL),
+            "{case}"
         );
+        let spot = if same { before.location.unwrap() } else { east(&w, f[0]) };
+        click(&mut w, f[0], spot, run, delay);
+        let c = current(&w, f[0]);
+        assert_eq!((c.id, c.kind), (id, MOVE_TO_LOCATION), "{case}: the same command");
+        assert_eq!(c.location.map(|l| l.position), Some(spot.position), "{case}");
+        assert!(
+            c.player_issued && c.flag(FLAG_PLAYER) && c.flag(FLAG_REGOAL),
+            "{case}: the player's, flag 3 set"
+        );
+        assert_eq!((c.flag(FLAG_RUN), c.ints[0]), (run, i32::from(run)), "{case}");
+        assert_eq!((c.floats.first(), c.ints[MOVE_DELAY]), (Some(&0.0), delay), "{case}");
+        assert!(queued(&w, f[0]).is_empty(), "{case}: nothing queued");
+        assert!(w.next_given().is_none(), "{case}: no event");
     }
-    // Case: move to location from a group move retargets the controlled creatures move.
-    {
-        let (mut w, _) = party(0, Vec3::ZERO);
-        let hero = w.hero();
-        let id = following(&mut w, hero);
-        set_selection(&mut w, hero, false);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 30.0, 0.0), true, None);
-        let c = current(&w, hero);
-        assert_eq!(c.id, id);
-        assert_eq!(c.location.map(|l| l.position), Some(Vec3::new(0.0, 30.0, 0.0)));
-        assert!(c.player_issued && c.flag(FLAG_PLAYER) && c.flag(FLAG_REGOAL));
-        assert_eq!(c.floats.first(), Some(&0.0));
-        assert!(queued(&w, hero).is_empty());
-    }
-    // Case: a move under way retargeted takes the new start delay with the new point (MoveToLocation 0x006ADF70,
-    // SetInteger 0x006AE030).
-    {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.add_command(
-            c,
-            CommandData {
-                kind: MOVE_TO_LOCATION,
-                ints: vec![0, 0, 300],
-                ..CommandData::default()
+    // A group move's order to the controlled creature, and a move under way given a new delay.
+    let (mut w, _) = party(0, Vec3::ZERO);
+    let hero = w.hero();
+    let id = following(&mut w, hero);
+    set_selection(&mut w, hero, false);
+    group_move(&mut commands(&mut w), Vec3::new(0.0, 30.0, 0.0), true, None);
+    let c = current(&w, hero);
+    assert_eq!(
+        (c.id, c.location.map(|l| l.position)),
+        (id, Some(Vec3::new(0.0, 30.0, 0.0)))
+    );
+    assert!(c.player_issued && c.flag(FLAG_PLAYER) && c.flag(FLAG_REGOAL));
+    assert!(queued(&w, hero).is_empty());
+    let (mut w, area) = world();
+    let o = creature(&mut w, area, 0, Vec3::ZERO);
+    w.add_command(
+        o,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ints: vec![0, 0, 300],
+            ..CommandData::default()
+        },
+    );
+    w.start_next(o, None);
+    let spot = Location {
+        area,
+        position: Vec3::new(5.0, 0.0, 0.0),
+        facing: 0.0,
+        orientation: None,
+    };
+    issue_move(&mut Functions::new(&mut w), o, spot, true, true, 900);
+    let c = current(&w, o);
+    assert_eq!(
+        (c.ints[MOVE_DELAY], c.location.map(|l| l.position)),
+        (900, Some(spot.position))
+    );
+}
+
+/// When the player's move is given to a creature with no move under way, the commands shall immediately queue a new
+/// MoveToLocation at the back, the player's, and raise PLAYER_COMMAND_ADDED on it. [MoveToLocation 0x006ADF70:
+/// 0x006AE063, 0x006AE075]
+#[test]
+fn a_players_move_is_queued_otherwise() {
+    // (case, the setup, run, the start delay)
+    let cases: [(&str, fn(&mut World, u32), bool, i32); 2] = [
+        ("idle", |_, _| {}, true, 600),
+        (
+            "waiting, a wait queued",
+            |w, o| {
+                let wait = CommandData {
+                    kind: crate::game::commands::WAIT,
+                    floats: vec![1.0],
+                    ..CommandData::default()
+                };
+                w.add_command(o, wait.clone());
+                w.add_command(o, wait);
+                w.start_next(o, None);
             },
-        );
-        w.start_next(c, None);
-        let spot = crate::game::commands::Location {
-            area,
-            position: Vec3::new(5.0, 0.0, 0.0),
-            facing: 0.0,
-            orientation: None,
-        };
-        issue_move(&mut Functions::new(&mut w), c, spot, true, true, 900);
-        let current = w.get(c).unwrap().current.as_ref().unwrap();
-        assert_eq!(current.ints[MOVE_DELAY], 900);
+            false,
+            0,
+        ),
+    ];
+    for (case, setup, run, delay) in cases {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        setup(&mut w, f[0]);
+        while w.next_given().is_some() {}
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, run, delay);
+        assert!(w.get(f[0]).unwrap().current.is_none(), "{case}: nothing under way");
+        let q = queued(&w, f[0]);
+        assert_eq!(q.len(), 1, "{case}: the move alone");
+        let m = &q[0];
         assert_eq!(
-            current.location.as_ref().map(|l| l.position),
-            Some(Vec3::new(5.0, 0.0, 0.0))
+            (m.kind, m.location.map(|l| l.position)),
+            (MOVE_TO_LOCATION, Some(spot.position)),
+            "{case}"
+        );
+        assert!(m.flag(FLAG_PLAYER) && !m.flag(crate::ai::in_way::FLAG_FOLLOW), "{case}");
+        assert_eq!(m.flag(FLAG_RUN), run, "{case}");
+        assert_eq!((m.floats.first(), m.ints[MOVE_DELAY]), (Some(&0.0), delay), "{case}");
+        assert!(m.player_issued && !m.is_static, "{case}");
+        assert!(
+            raised_on(&mut w, f[0]).contains(&crate::game::commands::PLAYER_COMMAND_ADDED),
+            "{case}"
         );
     }
 }
 
-/// When a move to a location is queued, the commands shall immediately hold a MoveToLocation to the place as vector 0
-/// alone, with flag 1 and int 0 the run, float 0 the distance, the start delay, flags 6, 9 and 12 from their arguments
-/// and no other flag set, filed in front or at the back as told, static and player-issued as told, a player's raising
-/// PLAYER_COMMAND_ADDED on the creature, clearing by commands.gda's row 20 for override -1 (a queued non-static command
-/// dropped, a static one kept) or by the override given; the click's move the player's with distance 0 and flag 12
-/// clear, the follow's not the player's with distance 1e-6 and flag 12 set. [QueueMoveToLocation 0x0069EF30,
+/// When a move to a location is queued, the commands shall immediately file a MoveToLocation with the place as vector 0
+/// alone and the run, distance, delay and flags given, in front or behind as told. [QueueMoveToLocation 0x0069EF30,
 /// QueueNewCommand 0x0073D000, QueueCommand 0x0073CD10]
 #[test]
 fn a_queued_move_carries_what_it_was_given() {
-    // Case: queue move to location queues a move to location.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
-        let q = queued(&w, f[0]);
-        assert_eq!(q.len(), 1);
-        assert_eq!(q[0].kind, MOVE_TO_LOCATION);
-        assert_eq!(q[0].location.unwrap().position, Vec3::new(5.0, 0.0, 0.0));
-    }
-    // Case: queue move to location keeps the place as vector 0 alone.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
-        let c = &queued(&w, f[0])[0];
-        assert_eq!(c.to_saved().data.vectors, vec![Vec3::new(5.0, 0.0, 0.0)]);
-        assert_eq!(c.location.unwrap().turn(), None);
-    }
-    // Case: queue move to location keeps the run the distance and the delay.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        let m = QueuedMove {
-            run: true,
-            distance: 0.5,
-            delay_ms: 250,
-            ..plain_move()
-        };
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
-        let c = &queued(&w, f[0])[0];
-        assert!(c.flag(FLAG_RUN));
-        assert_eq!(c.floats.first(), Some(&0.5));
-        assert_eq!(c.ints[MOVE_DELAY], 250);
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
-        assert!(!queued(&w, f[0])[0].flag(FLAG_RUN));
-    }
-    // Case: queue move to location sets flags 6 9 and 12 from their arguments.
-    {
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        let m = QueuedMove {
-            player: true,
-            pushed: true,
-            follow: true,
-            ..plain_move()
-        };
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
-        let c = &queued(&w, f[0])[0];
-        let set: Vec<usize> = (0..c.flags.len()).filter(|&i| c.flag(i)).collect();
-        assert_eq!(
-            set,
-            vec![
-                FLAG_PLAYER,
-                crate::ai::in_way::FLAG_PUSHED,
-                crate::ai::in_way::FLAG_FOLLOW
-            ]
-        );
-        let (mut w, f) = party(1, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
-        let c = &queued(&w, f[0])[0];
-        assert!((0..c.flags.len()).all(|i| !c.flag(i)));
-    }
-    // Case: queue move to location files it as queuenewcommand is told.
-    {
-        let wait = CommandData {
-            kind: crate::game::commands::WAIT,
-            ..CommandData::default()
-        };
-        let (mut w, f) = party(1, Vec3::ZERO);
-        w.add_command(f[0], wait.clone());
-        let spot = east(&w, f[0]);
-        let m = QueuedMove {
-            front: true,
-            is_static: true,
-            player_issued: true,
-            ..plain_move()
-        };
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
-        let q = queued(&w, f[0]);
-        assert_eq!(
-            q.iter().map(|c| c.kind).collect::<Vec<_>>(),
-            vec![MOVE_TO_LOCATION, crate::game::commands::WAIT]
-        );
-        assert!(q[0].is_static && q[0].player_issued);
-        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
-            .map(|q| (q.event.target, q.event.kind))
-            .collect();
-        assert!(raised.contains(&(f[0], crate::game::commands::PLAYER_COMMAND_ADDED)));
-        // At the back, not the player's: no event.
-        let (mut w, f) = party(1, Vec3::ZERO);
-        w.add_command(f[0], wait);
-        let spot = east(&w, f[0]);
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
-        let q = queued(&w, f[0]);
-        assert_eq!(
-            q.iter().map(|c| c.kind).collect::<Vec<_>>(),
-            vec![crate::game::commands::WAIT, MOVE_TO_LOCATION]
-        );
-        assert!(!q[1].is_static && !q[1].player_issued);
-        assert!(
-            !std::iter::from_fn(|| w.next_given()).any(|q| q.event.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
-        );
-    }
-    // Case: queue move to location clears by its override.
-    {
-        let wait = |is_static| CommandData {
-            kind: crate::game::commands::WAIT,
-            is_static,
-            ..CommandData::default()
-        };
-        let (mut w, f) = party(1, Vec3::ZERO);
-        w.add_command(f[0], wait(false));
-        w.add_command(f[0], wait(true));
-        let spot = east(&w, f[0]);
-        let m = QueuedMove {
-            behaviour: -1,
-            ..plain_move()
-        };
-        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
-        let q = queued(&w, f[0]);
-        assert_eq!(
-            q.iter().map(|c| (c.kind, c.is_static)).collect::<Vec<_>>(),
-            vec![(crate::game::commands::WAIT, true), (MOVE_TO_LOCATION, false)]
-        );
-        let (mut w, f) = party(1, Vec3::ZERO);
-        w.add_command(f[0], wait(false));
-        let spot = east(&w, f[0]);
-        let m = QueuedMove {
-            behaviour: 2,
-            front: true,
-            ..plain_move()
-        };
-        queue_move_to_location(&mut Functions::new(&mut w), f[0], spot, m);
-        assert_eq!(
-            queued(&w, f[0]).iter().map(|c| c.kind).collect::<Vec<_>>(),
-            vec![MOVE_TO_LOCATION]
-        );
-    }
-    // Case: queue move to location takes the clicks and the follows arguments.
-    {
-        let (mut w, f) = party(2, Vec3::ZERO);
-        let spot = east(&w, f[0]);
-        issue_move(&mut commands(&mut w), f[0], spot, true, true, 300);
-        issue_move(&mut commands(&mut w), f[1], spot, true, false, 0);
-        let click = &queued(&w, f[0])[0];
-        assert!(click.player_issued && click.flag(FLAG_PLAYER) && !click.flag(crate::ai::in_way::FLAG_FOLLOW));
-        assert_eq!((click.floats.first(), click.ints[MOVE_DELAY]), (Some(&0.0), 300));
-        let follow = &queued(&w, f[1])[0];
-        assert!(!follow.player_issued && !follow.flag(FLAG_PLAYER) && follow.flag(crate::ai::in_way::FLAG_FOLLOW));
-        assert!(follow.flag(FLAG_RUN) && !follow.flag(crate::ai::in_way::FLAG_PUSHED));
-        assert_eq!(follow.floats.first(), Some(&FOLLOW_MOVE_DISTANCE));
-    }
-    // Case: queue move to location is the players from a click not from the follow.
-    {
-        let (mut w, area) = world();
-        let clicked = creature(&mut w, area, 1, Vec3::ZERO);
-        let follower = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
-        /// Fixture: where both are sent.
-        const SPOT: Vec3 = Vec3::new(5.0, 0.0, 0.0);
-        let spot = crate::game::commands::Location {
-            area,
-            position: SPOT,
-            facing: 0.0,
-            orientation: None,
-        };
-        crate::game::party::follow::issue_move(&mut Functions::new(&mut w), clicked, spot, true, true, 0);
-        crate::game::party::follow::issue_move(&mut Functions::new(&mut w), follower, spot, true, false, 0);
-        let move_of = |w: &crate::world::World, o: u32| w.get(o).unwrap().commands.front().cloned().unwrap();
-        assert!(move_of(&w, clicked).player_issued && move_of(&w, clicked).flag(FLAG_PLAYER));
-        assert!(!move_of(&w, follower).player_issued && !move_of(&w, follower).flag(FLAG_PLAYER));
-        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
-            .map(|q| (q.event.target, q.event.kind))
-            .collect();
-        assert!(raised.contains(&(clicked, crate::game::commands::PLAYER_COMMAND_ADDED)));
-        assert!(!raised.iter().any(|&(o, _)| o == follower));
-    }
-}
-
-/// When the player clicks a move, the steering shall order nothing for a point under 0.1 m (0.01 squared) on the ground
-/// from the last kept one within 1000 ms of it, keeping nothing; and otherwise keep the point and its time, and order
-/// nothing more for a point under 0.1 m in 3-D of the controlled creature's walk's goal (its path's end, the origin for
-/// a standing creature, so a click on its own spot moves it); an order shall run the controlled creature and each mover
-/// whatever the run/walk toggle. [MoveToPoint 0x00764020: 0x0076404A, 0x0076406F, 0x00764108, 0x00764122, 0x00764131]
-#[test]
-fn a_click_repeated_or_on_the_walks_goal_orders_nothing() {
-    // Case: move to point the same point within a second does nothing.
-    {
-        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let p = Vec3::new(0.0, 10.0, 0.0);
-        assert!(clicked(&mut w, p).is_some());
-        w.now = REPEAT_WITHIN - 0.01;
-        // 0.09 m off on the ground (0.0081 squared) and 5 m up: the same point.
-        assert_eq!(clicked(&mut w, Vec3::new(0.09, 10.0, 5.0)), None);
-        assert_eq!(w.party_state.follow.last_order, Some((0.0, p)));
-    }
-    // Case: move to point a new point or a second later is kept and ordered.
-    {
-        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let p = Vec3::new(0.0, 10.0, 0.0);
-        assert!(clicked(&mut w, p).is_some());
-        // 0.2 m off within the second (0.04 squared, past the 0.01).
-        w.now = 0.5;
-        let q = Vec3::new(0.0, 10.2, 0.0);
-        assert_eq!(clicked(&mut w, q).map(|g| g.1), Some(q));
-        assert_eq!(w.party_state.follow.last_order, Some((0.5, q)));
-        // The same point a second later.
-        w.now = 0.5 + REPEAT_WITHIN;
-        assert_eq!(clicked(&mut w, q).map(|g| g.1), Some(q));
-        assert_eq!(w.party_state.follow.last_order, Some((0.5 + REPEAT_WITHIN, q)));
-    }
-    // Case: move to point a point at the walks goal orders nothing but is kept.
-    {
-        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let end = Vec3::new(0.0, 10.0, 0.0);
-        w.party_state.motion.insert(
-            hero,
-            Motion {
-                destination: end,
-                direction: Vec2::new(0.0, 1.0),
+    use crate::ai::in_way::{FLAG_FOLLOW, FLAG_PUSHED};
+    use crate::game::commands::{PLAYER_COMMAND_ADDED, WAIT};
+    // (case, the move's arguments, a wait queued before, the kinds after, the flags set, the distance, the delay, the
+    // player's event raised where it is asked)
+    let cases: [(&str, QueuedMove, bool, &[i32], &[usize], f32, i32, Option<bool>); 5] = [
+        (
+            "nothing set",
+            plain_move(),
+            false,
+            &[MOVE_TO_LOCATION],
+            &[],
+            0.0,
+            0,
+            None,
+        ),
+        (
+            "run, 0.5 m, put off 250 ms",
+            QueuedMove {
+                run: true,
+                distance: 0.5,
+                delay_ms: 250,
+                ..plain_move()
             },
-        );
-        let near_end = Vec3::new(0.05, 10.0, 0.05);
-        assert_eq!(clicked(&mut w, near_end), None);
-        assert_eq!(w.party_state.follow.last_order, Some((0.0, near_end)));
-        // Up 0.2 m: in three dimensions, past the 0.1 m.
-        w.now = REPEAT_WITHIN;
-        let above = Vec3::new(0.0, 10.0, SAME_DESTINATION * 2.0);
-        assert_eq!(clicked(&mut w, above).map(|g| g.1), Some(above));
-    }
-    // Case: move to point a click runs whatever the toggle.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.party_state.run = false;
-        assert_eq!(clicked(&mut w, Vec3::new(0.0, 10.0, 0.0)).map(|g| g.2), Some(true));
-        let c = w.get(hero).unwrap().commands.front().unwrap().clone();
-        assert!(c.flag(FLAG_RUN));
-        assert_eq!(goal(&w, f[0]).map(|g| g.2), Some(true));
-    }
-    // Case: a move click on the spot still moves and tells the training.
-    {
-        use crate::scripting::machine::{Op, Script};
-        use crate::scripting::value::Value;
-        use std::sync::Arc;
-        struct Tutorial(Arc<Script>);
-        impl crate::scripting::events::Scripts for Tutorial {
-            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-                (name == crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
-            }
+            false,
+            &[MOVE_TO_LOCATION],
+            &[FLAG_RUN],
+            0.5,
+            250,
+            None,
+        ),
+        (
+            "flags 6, 9 and 12",
+            QueuedMove {
+                player: true,
+                pushed: true,
+                follow: true,
+                ..plain_move()
+            },
+            false,
+            &[MOVE_TO_LOCATION],
+            &[FLAG_PLAYER, FLAG_PUSHED, FLAG_FOLLOW],
+            0.0,
+            0,
+            None,
+        ),
+        (
+            "in front, static, the player's",
+            QueuedMove {
+                front: true,
+                is_static: true,
+                player_issued: true,
+                ..plain_move()
+            },
+            true,
+            &[MOVE_TO_LOCATION, WAIT],
+            &[],
+            0.0,
+            0,
+            Some(true),
+        ),
+        (
+            "at the back",
+            plain_move(),
+            true,
+            &[WAIT, MOVE_TO_LOCATION],
+            &[],
+            0.0,
+            0,
+            Some(false),
+        ),
+    ];
+    for (case, m, wait_before, kinds, flags, distance, delay, event) in cases {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        if wait_before {
+            w.add_command(f[0], command(WAIT));
         }
-        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
+        while w.next_given().is_some() {}
+        let spot = east(&w, f[0]);
+        let (is_static, player_issued) = (m.is_static, m.player_issued);
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
+        let q = queued(&w, f[0]);
+        assert_eq!(q.iter().map(|c| c.kind).collect::<Vec<_>>(), kinds, "{case}");
+        let c = q.iter().find(|c| c.kind == MOVE_TO_LOCATION).unwrap();
+        assert_eq!(
+            c.to_saved().data.vectors,
+            vec![Vec3::new(5.0, 0.0, 0.0)],
+            "{case}: the place alone"
+        );
+        assert_eq!(c.location.unwrap().turn(), None, "{case}");
+        let set: Vec<usize> = (0..c.flags.len()).filter(|&i| c.flag(i)).collect();
+        assert_eq!(set, flags, "{case}");
+        assert_eq!(
+            (c.floats.first(), c.ints[MOVE_DELAY]),
+            (Some(&distance), delay),
+            "{case}"
+        );
+        assert_eq!((c.is_static, c.player_issued), (is_static, player_issued), "{case}");
+        if let Some(event) = event {
+            assert_eq!(raised_on(&mut w, f[0]).contains(&PLAYER_COMMAND_ADDED), event, "{case}");
+        }
+    }
+    // The click's move and the follow's.
+    let (mut w, f) = party(2, Vec3::ZERO);
+    while w.next_given().is_some() {}
+    let spot = east(&w, f[0]);
+    issue_move(&mut commands(&mut w), f[0], spot, true, true, 300);
+    issue_move(&mut commands(&mut w), f[1], spot, true, false, 0);
+    let click = &queued(&w, f[0])[0];
+    assert!(click.player_issued && click.flag(FLAG_PLAYER) && !click.flag(FLAG_FOLLOW));
+    assert_eq!((click.floats.first(), click.ints[MOVE_DELAY]), (Some(&0.0), 300));
+    let follow = &queued(&w, f[1])[0];
+    assert!(!follow.player_issued && !follow.flag(FLAG_PLAYER) && follow.flag(FLAG_FOLLOW));
+    assert!(follow.flag(FLAG_RUN) && !follow.flag(FLAG_PUSHED));
+    assert_eq!(follow.floats.first(), Some(&FOLLOW_MOVE_DISTANCE));
+    let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
+        .map(|q| (q.event.target, q.event.kind))
+        .collect();
+    assert!(raised.contains(&(f[0], PLAYER_COMMAND_ADDED)));
+    assert!(!raised.iter().any(|&(o, _)| o == f[1]), "the follow's raises nothing");
+}
+
+/// When a move is queued with override -1, the commands shall immediately clear by commands.gda's row 20: a queued
+/// non-static command dropped, a static one kept; with another override, by that one. [QueueNewCommand 0x0073D000]
+#[test]
+fn a_queued_moves_override_clears_the_queue() {
+    use crate::game::commands::WAIT;
+    let wait = |is_static| CommandData {
+        kind: WAIT,
+        is_static,
+        ..CommandData::default()
+    };
+    // (case, the waits queued (static or not), the override, in front, the queue after)
+    let cases: [(&str, &[bool], i32, bool, &[(i32, bool)]); 2] = [
+        (
+            "override -1",
+            &[false, true],
+            -1,
+            false,
+            &[(WAIT, true), (MOVE_TO_LOCATION, false)],
+        ),
+        ("override 2, in front", &[false], 2, true, &[(MOVE_TO_LOCATION, false)]),
+    ];
+    for (case, waits, behaviour, front, after) in cases {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        for &is_static in waits {
+            w.add_command(f[0], wait(is_static));
+        }
+        let spot = east(&w, f[0]);
+        let m = QueuedMove {
+            behaviour,
+            front,
+            ..plain_move()
+        };
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
+        let got: Vec<(i32, bool)> = queued(&w, f[0]).iter().map(|c| (c.kind, c.is_static)).collect();
+        assert_eq!(got, after, "{case}");
+    }
+    // A click's move on the controlled creature: what it was doing ends, a static command stays.
+    let (mut w, _) = party(1, BEHIND);
+    let hero = w.hero();
+    for _ in 0..2 {
+        w.add_command(hero, wait(false));
+    }
+    w.start_next(hero, None);
+    set_selection(&mut w, hero, false);
+    group_move(&mut commands(&mut w), Vec3::new(0.0, 30.0, 0.0), true, None);
+    assert!(w.get(hero).unwrap().current.is_none());
+    assert_eq!(
+        queued(&w, hero).iter().map(|c| c.kind).collect::<Vec<_>>(),
+        vec![MOVE_TO_LOCATION]
+    );
+    w.get_mut(hero).unwrap().commands.clear();
+    w.add_command(hero, wait(true));
+    w.party_state.follow.last_order = None;
+    group_move(&mut commands(&mut w), Vec3::new(5.0, 30.0, 0.0), true, None);
+    let kinds: Vec<i32> = queued(&w, hero).iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, vec![WAIT, MOVE_TO_LOCATION]);
+}
+
+// The click.
+
+/// When the player clicks a move within 1000 ms of the last kept point and under 0.1 m from it on the ground, the
+/// steering shall immediately order nothing and keep nothing. [MoveToPoint 0x00764020: 0x0076404A, 0x0076406F]
+#[test]
+fn a_click_repeated_within_a_second_orders_nothing() {
+    let p = Vec3::new(0.0, 10.0, 0.0);
+    let q = Vec3::new(0.0, 10.2, 0.0);
+    // (case, the second click's time, its point, whether it is ordered, the point and time kept)
+    let cases = [
+        (
+            "0.09 m off on the ground and 5 m up, within",
+            REPEAT_WITHIN - 0.01,
+            Vec3::new(0.09, 10.0, 5.0),
+            false,
+            (0.0, p),
+        ),
+        ("0.2 m off, within", 0.5, q, true, (0.5, q)),
+        ("the same point 1 s later", REPEAT_WITHIN, p, true, (REPEAT_WITHIN, p)),
+    ];
+    for (case, now, at, ordered, kept) in cases {
+        let (mut w, _) = group(1, BEHIND);
+        assert!(clicked(&mut w, p).is_some(), "{case}: the first click");
+        w.now = now;
+        assert_eq!(clicked(&mut w, at).map(|g| g.1), ordered.then_some(at), "{case}");
+        assert_eq!(w.party_state.follow.last_order, Some(kept), "{case}");
+    }
+    // A group move's repeat alike.
+    let (mut w, f) = party(2, Vec3::new(0.0, -100.0, 0.0));
+    group_move(&mut commands(&mut w), p, true, None);
+    select_all(&mut w);
+    group_move(&mut commands(&mut w), p, false, None);
+    assert_eq!(goal(&w, f[1]), None);
+}
+
+/// When the player clicks a move under 0.1 m in 3-D from the controlled creature's walk's goal, the steering shall
+/// immediately order nothing and keep the point. [MoveToPoint 0x00764020: 0x00764108, 0x00764122]
+#[test]
+fn a_click_on_the_walks_goal_orders_nothing() {
+    let end = Vec3::new(0.0, 10.0, 0.0);
+    // (case, the click's point, whether it is ordered)
+    let cases = [
+        ("0.05 m off on each axis", Vec3::new(0.05, 10.0, 0.05), false),
+        ("0.2 m above", Vec3::new(0.0, 10.0, SAME_DESTINATION * 2.0), true),
+    ];
+    for (case, at, ordered) in cases {
+        let (mut w, _) = group(1, BEHIND);
         let hero = w.hero();
-        crate::game::party::selection::select_all(&mut w);
-        w.interface.training_mode = 2;
-        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
-            step: 1,
-            kind: TRAINING_MOVE,
-            event: None,
-        });
-        // An idle creature has no path goal (B+0x30 zero, 0x00A62F30): it stands away from the origin, and the click is
-        // there.
-        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 0.0, 0.0);
-        let here = w.get(hero).unwrap().position;
-        // SetLocalInt(hero, "moved", 1) (64): the tutorial script's mark.
-        let mut scripts = Tutorial(Arc::new(Script::assemble(
-            crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,
-            vec![
-                Op::Const(Value::Int(1)),
-                Op::Const(Value::String("moved".into())),
-                Op::Const(Value::Object(hero)),
-                Op::Action {
-                    command: SET_LOCAL_INT,
-                    args: 3,
-                },
-                Op::Retn,
-            ],
-        )));
-        let mut functions = commands(&mut w);
-        functions.scripts = Some(&mut scripts);
-        move_click(&mut functions, here, None);
-        assert!(goal(&w, f[0]).is_some());
-        assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), Some(&1));
-        // MoveToPoint answers 1 whatever it did (0x0076413D): the same click again, which the steering drops, still
-        // tells the training.
-        w.get_mut(hero).unwrap().locals.ints.remove("moved");
-        w.get_mut(hero).unwrap().commands.clear();
-        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
-            step: 1,
-            kind: TRAINING_MOVE,
-            event: None,
-        });
-        let mut functions = commands(&mut w);
-        functions.scripts = Some(&mut scripts);
-        move_click(&mut functions, here, None);
-        assert!(w.get(hero).unwrap().commands.is_empty(), "the repeat ordered nothing");
-        assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), Some(&1));
+        walk_to(&mut w, hero, end, Vec2::new(0.0, 1.0));
+        assert_eq!(clicked(&mut w, at).map(|g| g.1), ordered.then_some(at), "{case}");
+        assert_eq!(w.party_state.follow.last_order, Some((0.0, at)), "{case}: kept");
+    }
+    // A group move alike, past the repeat's second.
+    let (mut w, f) = group(1, Vec3::new(0.0, 2.0, 0.0));
+    let hero = w.hero();
+    w.now = 5.0;
+    walk_to(&mut w, hero, end, Vec2::new(0.0, 1.0));
+    group_move(&mut commands(&mut w), Vec3::new(0.05, 10.0, 0.0), true, None);
+    assert_eq!(goal(&w, f[0]), None);
+}
+
+/// When a click orders a move, the steering shall immediately run the controlled creature and each mover, whatever the
+/// run/walk toggle. [MoveToPoint 0x00764020: 0x00764131]
+#[test]
+fn a_click_runs_whatever_the_toggle() {
+    let (mut w, f) = group(1, BEHIND);
+    let hero = w.hero();
+    w.party_state.run = false;
+    assert_eq!(clicked(&mut w, Vec3::new(0.0, 10.0, 0.0)).map(|g| g.2), Some(true));
+    assert!(queued(&w, hero)[0].flag(FLAG_RUN));
+    assert_eq!(goal(&w, f[0]).map(|g| g.2), Some(true));
+}
+
+/// When the act button is released, the explore mode shall immediately go on to the move only if a press armed it
+/// since, the release disarming it; otherwise it plays the Click (row 3). [MoveCharacterToLocationMessage 0x0070C9A0,
+/// PreMoveCharacterToLocationMessage 0x0070AAF0]
+#[test]
+fn a_release_moves_only_after_a_press() {
+    // (case, the presses and disarms before the release, whether it goes on to the move)
+    let cases: [(&str, fn(&mut MovePressed), bool); 6] = [
+        ("no press", |_| {}, false),
+        (
+            "a press",
+            |p| {
+                p.press();
+            },
+            true,
+        ),
+        (
+            "a press, released once already",
+            |p| {
+                p.press();
+                assert!(p.release());
+            },
+            false,
+        ),
+        (
+            "a press, then disarmed by the input context",
+            |p| {
+                p.press();
+                p.disarm();
+            },
+            false,
+        ),
+        (
+            "two presses",
+            |p| {
+                p.press();
+                assert!(p.armed());
+                p.press();
+            },
+            true,
+        ),
+        (
+            "a press after a disarm",
+            |p| {
+                p.press();
+                p.disarm();
+                p.press();
+            },
+            true,
+        ),
+    ];
+    for (case, before, moves) in cases {
+        let mut pressed = MovePressed::default();
+        before(&mut pressed);
+        assert_eq!(pressed.release(), moves, "{case}");
+        assert!(!pressed.armed(), "{case}: disarmed after");
+    }
+    assert_eq!((CLICK_SOUND_INDEX, CLICK_SOUND), (3, "Click"));
+    // Unwalkable ground is no move.
+    let at = Vec3::new(1.0, 2.0, 3.0);
+    assert_eq!(
+        (move_destination(at, false), move_destination(at, true)),
+        (None, Some(at))
+    );
+}
+
+/// When a move click reaches a living controlled creature, the explore mode shall immediately give the steering's move,
+/// then raise ORDER_RECEIVED from it, also for a click the steering drops. [MoveCharacterToLocationMessage 0x0070C9A0,
+/// MoveTo 0x0070BE80]
+#[test]
+fn a_move_click_moves_then_tells_the_order() {
+    use crate::gui::explore_actions::ORDER_RECEIVED;
+    let p = Vec3::new(0.0, 10.0, 0.0);
+    let (mut w, _) = group(1, BEHIND);
+    let hero = w.hero();
+    let received = (ORDER_RECEIVED, hero, crate::scripting::value::OBJECT_INVALID);
+    let events = click_events(&mut w, p);
+    let c = queued(&w, hero)[0].clone();
+    assert_eq!((c.kind, c.location.unwrap().position), (MOVE_TO_LOCATION, p));
+    assert!(c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN));
+    let kinds: Vec<i32> = events
+        .iter()
+        .filter(|e| e.1 == hero || e.2 == hero)
+        .map(|e| e.0)
+        .collect();
+    let added = kinds
+        .iter()
+        .position(|&k| k == crate::game::commands::PLAYER_COMMAND_ADDED);
+    let told = kinds.iter().position(|&k| k == ORDER_RECEIVED);
+    assert!(
+        added.is_some() && told.is_some() && added < told,
+        "in this order: {kinds:?}"
+    );
+    assert!(events.contains(&received));
+    w.get_mut(hero).unwrap().commands.clear();
+    w.get_mut(hero).unwrap().current = None;
+    let again = click_events(&mut w, p);
+    assert_eq!(goal(&w, hero), None, "the repeat ordered nothing");
+    assert_eq!(again, [received], "the order told all the same");
+}
+
+/// If the controlled creature is dead or there is none, then a move click shall never move anybody, raise
+/// ORDER_RECEIVED or answer the training. [MoveCharacterToLocationMessage 0x0070C9A0, MoveTo 0x0070BE80]
+#[test]
+fn a_move_click_without_a_living_controlled_creature_does_nothing() {
+    // (case, the setup)
+    let cases: [(&str, fn(&mut World)); 2] = [
+        ("dead", |w| {
+            let h = w.hero();
+            w.set_dead_for_test(h, true);
+        }),
+        ("none", |w| {
+            w.party_state.selection.put(&[]);
+        }),
+    ];
+    for (case, setup) in cases {
+        let (mut w, f) = group(1, Vec3::new(0.0, 2.0, 0.0));
+        let hero = w.hero();
+        setup(&mut w);
+        assert!(
+            click_events(&mut w, Vec3::new(0.0, 10.0, 0.0)).is_empty(),
+            "{case}: no event"
+        );
+        assert!(
+            !click_tells_the_training(&mut w, Vec3::new(0.0, 12.0, 0.0)),
+            "{case}: no training"
+        );
+        assert_eq!((goal(&w, hero), goal(&w, f[0])), (None, None), "{case}: nobody moved");
     }
 }
 
-/// When the act button is released over walkable ground after a press (the press arming it whatever it held, the
-/// release disarming it), with a living controlled creature, the explore mode shall immediately give the steering's
-/// move, then raise ORDER_RECEIVED from the creature with no target (also for a click the steering drops), in this
-/// order, then answer a training step waiting for 1073; a release with no press since shall only play the Click (row
-/// 3); and with unwalkable ground, a dead controlled creature or none, it shall move nobody, raise no ORDER_RECEIVED
-/// and answer no training step. [MoveCharacterToLocationMessage 0x0070C9A0, PreMoveCharacterToLocationMessage
-/// 0x0070AAF0, MoveTo 0x0070BE80]
+/// When a move click reaches a living controlled creature, the explore mode shall immediately answer a training step
+/// waiting for 1073, also for a click the steering drops. [MoveCharacterToLocationMessage 0x0070C9A0: 0x0070CAAB;
+/// MoveToPoint 0x0076413D]
 #[test]
-fn a_move_click_moves_a_living_controlled_creature_then_tells_the_order_and_the_training() {
-    // Case: move character to location an unarmed release only clicks.
-    {
-        let mut pressed = MovePressed::default();
-        assert!(!pressed.release(), "unarmed: the Click, no move");
-        assert!(!pressed.armed());
-        // What it plays: `0070c9f6 PUSH 0x3` and the wide string at 0x00B05DAC.
-        assert_eq!((CLICK_SOUND_INDEX, CLICK_SOUND), (3, "Click"));
-    }
-    // Case: move character to location the armed release disarms.
-    {
-        let mut pressed = MovePressed::default();
-        pressed.press();
-        assert!(pressed.release(), "armed: on to the move");
-        assert!(!pressed.armed());
-        assert!(!pressed.release(), "the second release: the Click");
-        pressed.press();
-        pressed.disarm();
-        assert!(!pressed.release(), "disarmed by the input context: the Click");
-    }
-    // Case: pre move character to location a press arms whatever the byte held.
-    {
-        let mut pressed = MovePressed::default();
-        pressed.press();
-        assert!(pressed.armed(), "a press from clear arms");
-        pressed.press();
-        assert!(pressed.armed(), "a press from armed stays armed");
-        assert!(pressed.release(), "the release after: on to the move");
-        assert!(!pressed.armed());
-    }
-    // Case: pre move character to location a press after a disarm arms.
-    {
-        let mut pressed = MovePressed::default();
-        pressed.press();
-        pressed.disarm();
-        pressed.press();
-        assert!(pressed.release(), "re-armed: on to the move");
-    }
-    // Case: move character to location unwalkable ground is no move.
-    {
-        let at = Vec3::new(1.0, 2.0, 3.0);
-        assert_eq!(move_destination(at, false), None);
-        assert_eq!(move_destination(at, true), Some(at));
-    }
-    // Case: move character to location a dead creature tells the training nothing.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
-        let hero = w.hero();
-        crate::game::party::selection::select_all(&mut w);
-        w.set_dead_for_test(hero, true);
-        assert!(!click_tells_the_training(&mut w, Vec3::new(0.0, 10.0, 0.0)));
-        assert_eq!(goal(&w, hero), None);
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: move character to location no controlled creature does nothing.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
-        let hero = w.hero();
-        w.party_state.selection.put(&[]);
-        assert!(!click_tells_the_training(&mut w, Vec3::new(0.0, 10.0, 0.0)));
-        assert_eq!(goal(&w, hero), None);
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: move character to location a living creature moves and tells the training.
-    {
-        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
-        let hero = w.hero();
-        crate::game::party::selection::select_all(&mut w);
-        let at = move_destination(Vec3::new(0.0, 10.0, 0.0), true).expect("walkable ground is the destination");
-        assert!(click_tells_the_training(&mut w, at));
-        assert_eq!(goal(&w, hero).map(|g| g.1), Some(at));
-        assert!(goal(&w, f[0]).is_some());
-    }
-    // Case: move to no creature does nothing.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        w.party_state.selection.put(&[]);
-        let events = click_events(&mut w, Vec3::new(0.0, 10.0, 0.0));
-        assert!(events.is_empty());
-        assert_eq!(goal(&w, w.hero()), None);
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: move to a dead creature does nothing.
-    {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        w.set_dead_for_test(hero, true);
-        let events = click_events(&mut w, Vec3::new(0.0, 10.0, 0.0));
-        assert!(events.is_empty());
-        assert_eq!(goal(&w, hero), None);
-        assert_eq!(goal(&w, f[0]), None);
-    }
-    // Case: move to a living creature is moved to the point running.
-    {
-        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let p = Vec3::new(0.0, 10.0, 0.0);
-        click_events(&mut w, p);
-        let c = w.get(hero).unwrap().commands.front().unwrap().clone();
-        assert_eq!(c.kind, MOVE_TO_LOCATION);
-        assert_eq!(c.location.unwrap().position, p);
-        assert!(c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN));
-    }
-    // Case: move to the order is received even when the steering drops the click.
-    {
-        use crate::gui::explore_actions::ORDER_RECEIVED;
-        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let p = Vec3::new(0.0, 10.0, 0.0);
-        let received = (ORDER_RECEIVED, hero, crate::scripting::value::OBJECT_INVALID);
-        assert!(click_events(&mut w, p).contains(&received));
-        w.get_mut(hero).unwrap().commands.clear();
-        w.get_mut(hero).unwrap().current = None;
-        let again = click_events(&mut w, p);
-        assert_eq!(goal(&w, hero), None, "the repeat ordered nothing");
-        assert_eq!(again, [received]);
-    }
-    // Case: move to the move is queued before the order is received.
-    {
-        use crate::gui::explore_actions::ORDER_RECEIVED;
-        let (mut w, _) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let kinds: Vec<i32> = click_events(&mut w, Vec3::new(0.0, 10.0, 0.0))
-            .into_iter()
-            .filter(|e| e.1 == hero || e.2 == hero)
-            .map(|e| e.0)
-            .collect();
-        let added = kinds
-            .iter()
-            .position(|&k| k == crate::game::commands::PLAYER_COMMAND_ADDED);
-        let received = kinds.iter().position(|&k| k == ORDER_RECEIVED);
-        assert!(added.is_some() && received.is_some() && added < received, "{kinds:?}");
-    }
+fn a_move_click_answers_the_training() {
+    let (mut w, f) = group(1, Vec3::new(0.0, 2.0, 0.0));
+    let hero = w.hero();
+    // An idle creature has no path goal (B+0x30 zero, 0x00A62F30): standing away from the origin, a click on its spot
+    // moves it.
+    let here = Vec3::new(3.0, 0.0, 0.0);
+    put(&mut w, hero, here);
+    assert!(click_tells_the_training(&mut w, here), "a click on its own spot");
+    assert!(goal(&w, f[0]).is_some());
+    w.get_mut(hero).unwrap().commands.clear();
+    assert!(
+        click_tells_the_training(&mut w, here),
+        "the same click, dropped by the steering"
+    );
+    assert!(w.get(hero).unwrap().commands.is_empty(), "the repeat ordered nothing");
+    let at = move_destination(Vec3::new(0.0, 10.0, 0.0), true).unwrap();
+    w.now = 5.0;
+    assert!(click_tells_the_training(&mut w, at), "a click elsewhere");
+    assert_eq!(goal(&w, hero).map(|g| g.1), Some(at));
 }
