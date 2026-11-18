@@ -34,6 +34,7 @@
 
 use super::SLOT_CHEST;
 use crate::game::Game;
+use crate::game::data_arrays::{Float, Int};
 use crate::game::effects::life;
 use crate::game::effects::property_vfx;
 use crate::game::effects::record;
@@ -105,11 +106,21 @@ fn property_effect(world: &mut World, tables: &dyn Data, creator: u32, id: i32, 
     }
     let mut e = record::new_effect(world, Some(tables), kind, creator);
     e.duration_type = DURATION_EQUIPPED;
-    e.script
-        .set_ints(vec![itemprps::int0(tables, id), itemprps::int1(tables, id)]);
-    e.script.set_floats(floats.to_vec());
+    let [float0, float1] = floats;
+    e.script.set(PROPERTY_INT0, itemprps::int0(tables, id));
+    e.script.set(PROPERTY_INT1, itemprps::int1(tables, id));
+    e.script.set(PROPERTY_FLOAT0, float0);
+    e.script.set(PROPERTY_FLOAT1, float1);
     Some(e)
 }
+
+/// A passive property's effect's script arguments, the itemprps row's (0x00759190's setters at 0x0075945F..0x0075948F):
+/// its `Int0` and `Int1` as ints 0 and 1, its `Float0` and `Float1`, the one `ScalingVector` names multiplied by the
+/// power, as floats 0 and 1. What each means is the effect type's (the row's `Effect`).
+const PROPERTY_INT0: Int = Int::at(0);
+const PROPERTY_INT1: Int = Int::at(1);
+const PROPERTY_FLOAT0: Float = Float::at(0);
+const PROPERTY_FLOAT1: Float = Float::at(1);
 
 /// Applies one of a worn item's properties to its wearer, keeping the effect's id in the item's list (`ApplyProperty`
 /// 0x00759190): a passive one's effect and its visual, an on-hit one's visual (effects/property_vfx.rs). `outer` is the
