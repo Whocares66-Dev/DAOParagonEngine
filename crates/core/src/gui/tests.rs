@@ -230,7 +230,7 @@ fn addrecipe_with_no_argument_answers_its_usage_and_learns_nothing() {
     let mut f = Functions::new(&mut world);
     assert_eq!(f.console_command("addrecipe").unwrap(), "AddRecipe [recipe ID]");
     assert_eq!(f.console_command("addrecipe   ").unwrap(), "AddRecipe [recipe ID]");
-    assert!(f.world.recipes.is_empty());
+    assert!(f.world.party_recipes().is_empty());
 }
 
 /// Console::AddRecipe (0x00616C70): with no party (GetParty 0x005D57C0 null, 0x00616D20) the answer is the usage even
@@ -242,7 +242,7 @@ fn addrecipe_with_no_party_answers_its_usage_and_learns_nothing() {
     world.destroy(party);
     let mut f = Functions::new(&mut world);
     assert_eq!(f.console_command("addrecipe 12").unwrap(), "AddRecipe [recipe ID]");
-    assert!(f.world.recipes.is_empty());
+    assert!(f.world.party_recipes().is_empty());
 }
 
 /// Console::AddRecipe (0x00616C70): the id is the argument's leading int as wcstol with base 0 reads it
@@ -257,7 +257,7 @@ fn addrecipe_learns_the_arguments_leading_int_as_wcstol_reads_it() {
     assert_eq!(f.console_command("addrecipe -3z").unwrap(), "Added recipe -3");
     assert_eq!(f.console_command("addrecipe 7 9").unwrap(), "Added recipe 7");
     assert_eq!(f.console_command("addrecipe abc").unwrap(), "Added recipe 0");
-    assert_eq!(f.world.recipes, [16, 8, -3, 7, 0]);
+    assert_eq!(f.world.party_recipes(), [16, 8, -3, 7, 0]);
 }
 
 /// Console::AddRecipe (0x00616C70) through `Inventory::LearnRecipe` (0x007408B0): an id the party's list has, however
@@ -265,12 +265,12 @@ fn addrecipe_learns_the_arguments_leading_int_as_wcstol_reads_it() {
 #[test]
 fn addrecipe_appends_an_id_once_in_the_order_learnt_and_answers_added_regardless() {
     let mut world = World::default();
-    world.recipes = vec![5];
+    *world.party_recipes_mut() = vec![5];
     let mut f = Functions::new(&mut world);
     assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
     assert_eq!(f.console_command("addrecipe 5").unwrap(), "Added recipe 5");
     assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
-    assert_eq!(f.world.recipes, [5, 12]);
+    assert_eq!(f.world.party_recipes(), [5, 12]);
 }
 
 /// Console::AddRecipe (0x00616C70) is reached by its word in any case (the console's Execute lower-cases it).
@@ -280,7 +280,7 @@ fn addrecipe_is_reached_by_its_word_in_any_case() {
     let mut f = Functions::new(&mut world);
     assert_eq!(f.console_command("AddRecipe 12").unwrap(), "Added recipe 12");
     assert_eq!(f.console_command("ADDRECIPE 7").unwrap(), "Added recipe 7");
-    assert_eq!(f.world.recipes, [12, 7]);
+    assert_eq!(f.world.party_recipes(), [12, 7]);
 }
 
 #[test]

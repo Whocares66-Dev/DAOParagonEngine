@@ -1569,10 +1569,10 @@ mod tests {
         let mut w = crate::world::World::default();
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 40);
-        w.recipes.push(9);
+        w.party_recipes_mut().push(9);
         reset_for_char_gen(&mut w, |_, _| true);
         assert_eq!(w.get(w.party()).unwrap().state.get("money").copied().unwrap_or(0), 0);
-        assert!(w.recipes.is_empty());
+        assert!(w.party_recipes().is_empty());
     }
 
     /// `CCParty::GetHero` (0x0062F390) answers the id the party holds as its hero (+0x1F8), as it is: an id whose object is

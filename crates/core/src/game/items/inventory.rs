@@ -1033,8 +1033,8 @@ impl Functions<'_> {
     /// template's CraftingRecipeID gives) to the Inventory's list at +0x38
     /// unless the list has it (0x00768B80, the find), then the item is deleted (vtable slot 0 with 1) and the add
     /// answers as copper's does (record +0x1C 0, bytes +0 and +0x30 1); the list's notify is its vtable +0x24. The branch has no owner test (unlike copper's):
-    /// a pool member's Inventory is the party's (`World::recipes`), a creature outside the pool has its own
-    /// (`Object::recipes`). An `Inventory` is made only for a creature (+0xBF0: 0x006A29A0, 0x006B4070) and the party
+    /// a pool member's Inventory is the party's, a creature outside the pool has its own (each object's own list,
+    /// [`crate::game::crafting::learn_recipe`]). An `Inventory` is made only for a creature (+0xBF0: 0x006A29A0, 0x006B4070) and the party
     /// (`CCParty` 0x0063A3C0), so a placeable or a store keeps a recipe as an item. The branch makes no call to the
     /// possessor's OnItemAdded (0x00763390, which raises INVENTORY_ADDED) nor to the Backpack (whose owner's OnItemAdded gives the "Items received"
     /// alert), so neither follows, and a stack of recipes is one id. Answers whether the item was taken as a recipe.
@@ -1046,16 +1046,7 @@ impl Functions<'_> {
             return false;
         }
         let holder = self.world.pack_of(to);
-        let list = if holder == self.world.party() {
-            Some(&mut self.world.recipes)
-        } else {
-            self.world.get_mut(holder).map(|o| &mut o.recipes)
-        };
-        if let Some(list) = list
-            && !list.contains(&id)
-        {
-            list.push(id);
-        }
+        crate::game::crafting::learn_recipe(self.world, holder, id);
         self.world.destroy(item);
         true
     }

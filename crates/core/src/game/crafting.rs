@@ -1,13 +1,13 @@
 //! Crafting (herbalism, poison-making, trap-making): backpack items exchanged for a new item by a recipe the party has learnt.
 //!
 //! Crafting has no object of its own. Its state is one list on each `Inventory`: the ids of the recipes learnt, in the order
-//! learnt, none twice; the party's is the one the crafting screen uses (`World::recipes`). A recipe is a row of
+//! learnt, none twice; the party's is the one the crafting screen uses ([`World::party_recipes`]). A recipe is a row of
 //! crafting_recipes (table 144): up to four ingredients, each a tag and a count, and the template of what it makes.
 //!
 //! What happens, in order:
 //! - learning: an item of base item 108 (a recipe) that is not a plot item, arriving in any `Inventory`, is not placed:
 //!   its recipe id is added to that inventory's list if absent and the item deleted, with no event and no notice (the
-//!   inventory's add routes it: `Inventory::Add` 0x00740A58, `Inventory::LearnRecipe` 0x007408B0; the items' add);
+//!   inventory's add routes it: `Inventory::Add` 0x00740A58, `Inventory::LearnRecipe` 0x007408B0, [`learn_recipe`]; the items' add);
 //! - crafting ([`craft_item`], the screen's Create): the recipe made from the party's backpack ([`Functions::craft_recipe`]),
 //!   then the module's script runs EVENT_TYPE_CRAFT_ITEM at once with the crafting character as object 0, whether
 //!   anything was made or not.
@@ -41,6 +41,32 @@ pub const TABLE_RECIPES: i32 = 144;
 pub const EVENT_CRAFT_ITEM: i32 = 102;
 /// bitm_base's row of a crafting recipe item.
 pub const BASE_ITEM_RECIPE: i32 = 108;
+
+impl World {
+    /// The recipes the party's `Inventory` has learnt (`CCParty+0x20C`, its list +0x38), in the order learnt: the list a
+    /// craft asks and the crafting screen shows. None without a party.
+    pub fn party_recipes(&self) -> &[i32] {
+        self.get(self.party()).map_or(&[], |p| &p.recipes)
+    }
+
+    /// The party's list, for a test to set.
+    #[cfg(test)]
+    pub(crate) fn party_recipes_mut(&mut self) -> &mut Vec<i32> {
+        let party = self.party();
+        &mut self.get_mut(party).expect("a party").recipes
+    }
+}
+
+/// `Inventory::LearnRecipe` (0x007408B0): `recipe` appended to the list of the `Inventory` `holder` keeps (a creature's own,
+/// or the party object's) unless the list holds it (`IndexOf` == -1, then `push_back`). The list's change notice (its
+/// slot +0x24) is the interface's, which reads the list again.
+pub(crate) fn learn_recipe(world: &mut World, holder: u32, recipe: i32) {
+    if let Some(list) = world.get_mut(holder).map(|o| &mut o.recipes)
+        && !list.contains(&recipe)
+    {
+        list.push(recipe);
+    }
+}
 
 /// A row of crafting_recipes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -136,7 +162,7 @@ impl Functions<'_> {
     /// recipe not learnt (0x0073FE5D) or not in the table, an ingredient short (0x0073FF98), a product that cannot be made
     /// (0x0074002F); nothing has changed then.
     fn craft_recipe(&mut self, id: i32) -> bool {
-        if !self.world.recipes.contains(&id) {
+        if !self.world.party_recipes().contains(&id) {
             return false;
         }
         let Some(row) = self.data.and_then(|d| recipe_row(d, id)) else {

@@ -188,7 +188,7 @@ pub(super) fn refresh_tree(
             shown_before.as_ref(),
             c,
             &held,
-            &w.recipes,
+            w.party_recipes(),
             false,
         );
         // GUIInventory's ContainerView is a FilteredGroupedItemView too (+0x21C): no tab's filter, the container's own
@@ -196,7 +196,7 @@ pub(super) fn refresh_tree(
         let items = paragon_core::gui::panels::item_list::refresh(
             held,
             paragon_core::gui::panels::item_list::ItemFilter::All,
-            &w.recipes,
+            w.party_recipes(),
             0,
             false,
         );
@@ -282,7 +282,7 @@ pub(super) fn refresh_tree(
         paragon_core::gui::panels::item_list::refresh(
             items,
             paragon_core::gui::panels::item_list::ItemFilter::from_key(category),
-            &w.recipes,
+            w.party_recipes(),
             tree.sort,
             false,
         )
@@ -321,7 +321,7 @@ pub(super) fn refresh_tree(
                     .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
                     .collect(),
                 paragon_core::gui::panels::item_list::ItemFilter::from_key(category),
-                &w.recipes,
+                w.party_recipes(),
                 0,
                 false,
             ),

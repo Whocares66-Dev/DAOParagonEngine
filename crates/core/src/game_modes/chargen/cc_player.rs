@@ -494,7 +494,7 @@ mod tests {
     fn load_from_save_0x0062f320_loads_the_inventory_without_a_plot_manager() {
         let mut w = crate::world::World::default();
         let old_party = w.party();
-        w.recipes.push(7);
+        w.party_recipes_mut().push(7);
         let mut loaded_into = crate::scripting::value::OBJECT_INVALID;
         assert!(create_hero_from_chargen(
             &mut w,
@@ -503,12 +503,12 @@ mod tests {
             |_, _| true,
             |w| {
                 loaded_into = w.party();
-                w.recipes.push(3);
+                w.party_recipes_mut().push(3);
             }
         ));
         assert_ne!(loaded_into, old_party);
         assert_eq!(loaded_into, w.party());
-        assert_eq!(w.recipes, [3]);
+        assert_eq!(w.party_recipes(), [3]);
         assert!(w.plots.write_to_save().is_empty());
     }
 

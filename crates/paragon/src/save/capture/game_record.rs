@@ -189,7 +189,7 @@ pub fn capture_of_kind(
             .copied()
             .unwrap_or(0),
         max_items: Some(world.max_slots(hero)), // CALL 0x007CA82B
-        recipes: world.recipes.clone(),
+        recipes: world.party_recipes().to_vec(),
         selected: written.selected,
         leader: written.leader,
         approval: written

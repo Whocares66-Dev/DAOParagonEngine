@@ -46,13 +46,13 @@ impl World {
 
     /// `CCPlayer::CreateParty` (0x0069D200): a new `CCParty` (0x4B0 bytes, its constructor 0x0063A3C0, a new object id)
     /// at the player's +0x58, as the constructor starts every party: what Paragon keeps of it, its state (`PartyData`'s
-    /// default is the constructor's), the recipes of its inventory (+0x20C), its tracking (+0x414..+0x430) and the plot
+    /// default is the constructor's), its inventory (+0x20C, the new object's own, with no recipes), its tracking
+    /// (+0x414..+0x430) and the plot
     /// manager it makes afresh (`EnsurePlotManager` 0x0062EBC0: +0x210 is 0 from the constructor), and the player's MapZoom
     /// 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
     pub(crate) fn create_party(&mut self) {
         self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
         self.party_state = crate::game::party::PartyData::default();
-        self.recipes.clear();
         self.survival = Default::default();
         self.tracked.clear();
         self.plots.reset();
@@ -270,12 +270,12 @@ mod tests {
         let mut w = World::default();
         let old = w.party();
         w.set_money(old, 40);
-        w.recipes.push(9);
+        w.party_recipes_mut().push(9);
         w.create_party();
         let party = w.party();
         assert_eq!(w.money(party), 0);
         assert!(w.get(party).unwrap().inventory.is_empty());
-        assert!(w.recipes.is_empty());
+        assert!(w.party_recipes().is_empty());
     }
 
     /// 0x0063A81E: a new party's alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520), so an

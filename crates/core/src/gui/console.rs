@@ -86,9 +86,8 @@ impl Functions<'_> {
                     "AddRecipe [recipe ID]".to_owned()
                 } else {
                     let id = crate::scripting::commands::leading_int(rest);
-                    if !self.world.recipes.contains(&id) {
-                        self.world.recipes.push(id);
-                    }
+                    let party = self.world.party();
+                    crate::game::crafting::learn_recipe(self.world, party, id);
                     format!("Added recipe {id}")
                 }
             }
@@ -381,7 +380,7 @@ mod tests {
             assert!(f.console_command(line).is_err(), "{line:?}");
         }
         assert!(f.log.is_empty(), "{:?}", f.log);
-        assert!(f.world.recipes.is_empty());
+        assert!(f.world.party_recipes().is_empty());
     }
 
     /// Console::ExecuteCommand 0x008425C0: the argument is the line from the first character after the word that is not
@@ -404,7 +403,7 @@ mod tests {
         let mut world = World::default();
         let mut f = Functions::new(&mut world);
         assert_eq!(f.console_command("addrecipe [nosuch]5").unwrap(), "Added recipe 5");
-        assert_eq!(f.world.recipes, [5]);
+        assert_eq!(f.world.party_recipes(), [5]);
     }
 
     /// Console::ExecuteCommand 0x008425C0: with the flag clear the answer is printed (PrintAt, slot +0x30, at 0x0084287C for
@@ -445,7 +444,10 @@ mod console_tests {
         let Some(Value::String(answer)) = stack.first() else {
             panic!("no answer: {stack:?}");
         };
-        (answer.to_string(), world.recipes.iter().map(|&r| r as u32).collect())
+        (
+            answer.to_string(),
+            world.party_recipes().iter().map(|&r| r as u32).collect(),
+        )
     }
 
     /// The command's script run with `cells` pushed under it (the first on top): whether the run failed, and the stack left.
@@ -472,7 +474,7 @@ mod console_tests {
         let (failed, stack) = run_with(&mut world, &[Value::Int(12)]);
         assert!(failed);
         assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
-        assert!(world.recipes.is_empty());
+        assert!(world.party_recipes().is_empty());
         let (failed, stack) = run_with(&mut world, &[]);
         assert!(failed);
         assert!(stack.is_empty(), "{stack:?}");

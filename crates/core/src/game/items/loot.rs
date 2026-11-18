@@ -705,13 +705,13 @@ mod tests {
         let id = s.give(hero, "recipe_5", 1);
         assert!(s.world.get(id).is_none(), "the item is deleted");
         assert!(s.world.backpack(hero).is_empty());
-        assert_eq!(s.world.recipes, [5]);
+        assert_eq!(s.world.party_recipes(), [5]);
         assert_eq!(s.world.queue_len(), queued, "no INVENTORY_ADDED");
         assert!(!s.world.interface.items_alert, "no Items received alert");
         // Learnt already: not appended again, and the item still goes.
         let again = s.give(hero, "recipe_5", 1);
         assert!(s.world.get(again).is_none());
-        assert_eq!(s.world.recipes, [5]);
+        assert_eq!(s.world.party_recipes(), [5]);
         // In the order learnt; taken from a chest the same way.
         let loot = s.give(chest, "recipe_3", 1);
         assert_eq!(
@@ -722,7 +722,7 @@ mod tests {
         let (taken, _) = s.with(|f| acquire_item(f, hero, loot));
         assert_eq!(taken.moved, [loot]);
         assert!(s.world.get(loot).is_none());
-        assert_eq!(s.world.recipes, [5, 3]);
+        assert_eq!(s.world.party_recipes(), [5, 3]);
         assert!(s.world.backpack(hero).is_empty());
     }
 
@@ -733,10 +733,10 @@ mod tests {
         let mut s = scene();
         let hero = s.hero;
         crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
-        s.world.recipes = vec![1, 2];
+        *s.world.party_recipes_mut() = vec![1, 2];
         let id = s.give(hero, "recipe_3", 1);
         assert!(s.world.get(id).is_none());
-        assert_eq!(s.world.recipes, [1, 2, 3]);
+        assert_eq!(s.world.party_recipes(), [1, 2, 3]);
     }
 
     /// `ECDynArray::IndexOf` (0x00768B80) searches the whole list from its start: an id known before the last is found,
@@ -746,11 +746,11 @@ mod tests {
         let mut s = scene();
         let hero = s.hero;
         crate::game::party::membership::set_follower_state(&mut s.world, hero, 1);
-        s.world.recipes = vec![5, 1, 2];
+        *s.world.party_recipes_mut() = vec![5, 1, 2];
         let id = s.give(hero, "recipe_5", 1);
         assert!(s.world.get(id).is_none(), "the item is still deleted");
         assert!(s.world.backpack(hero).is_empty());
-        assert_eq!(s.world.recipes, [5, 1, 2]);
+        assert_eq!(s.world.party_recipes(), [5, 1, 2]);
     }
 
     #[test]
@@ -760,7 +760,7 @@ mod tests {
         let id = s.give(hero, "recipe_3", 1);
         assert!(s.world.get(id).is_none());
         assert_eq!(s.world.get(hero).unwrap().recipes, [3]);
-        assert!(s.world.recipes.is_empty(), "not the party's");
+        assert!(s.world.party_recipes().is_empty(), "not the party's");
         // A plot recipe (+0x2C4 set) goes to the plot items before the recipe test: an item.
         let queued = s.world.queue_len();
         let plot = s.give(hero, "recipe_plot", 1);

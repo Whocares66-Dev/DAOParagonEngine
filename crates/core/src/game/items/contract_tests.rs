@@ -419,7 +419,7 @@ fn an_item_entering_the_partys_inventory_is_told_to_the_controlled_creature() {
     g.create("copper", follower, 1);
     g.create("recipe", hero, 1);
     assert_eq!(g.w.money(hero), money + 25);
-    assert!(g.w.recipes.contains(&RECIPE));
+    assert!(g.w.party_recipes().contains(&RECIPE));
     assert_eq!((g.queued_added().len(), g.w.backpack(party).len()), (events, held));
 }
 

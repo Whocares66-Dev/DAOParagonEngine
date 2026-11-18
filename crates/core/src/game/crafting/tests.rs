@@ -82,7 +82,7 @@ fn a_recipe_takes_its_ingredients_and_gives_its_product() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-    world.recipes = vec![1, 2];
+    *world.party_recipes_mut() = vec![1, 2];
     let mut f = Functions::new(&mut world);
     f.data = Some(&Tables);
     give(&mut f, "elfroot", 3);
@@ -106,7 +106,7 @@ pub(super) fn stocked(recipes: Vec<i32>) -> (World, u32) {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-    world.recipes = recipes;
+    *world.party_recipes_mut() = recipes;
     (world, hero)
 }
 

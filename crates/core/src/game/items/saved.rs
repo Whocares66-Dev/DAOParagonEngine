@@ -291,11 +291,11 @@ pub fn inventory_load(f: &mut Functions<'_>, party: u32, saved: &SavedInventory<
         p.state.insert(crate::game::items::money::MONEY, saved.money);
     }
     if let Some(recipes) = saved.recipes {
-        f.world.recipes.clear();
+        if let Some(p) = f.world.get_mut(party) {
+            p.recipes.clear();
+        }
         for &recipe in recipes {
-            if !f.world.recipes.contains(&recipe) {
-                f.world.recipes.push(recipe);
-            }
+            crate::game::crafting::learn_recipe(f.world, party, recipe);
         }
     }
 }
@@ -542,13 +542,13 @@ mod tests {
     fn inventory_load_0x00740790_replaces_the_known_recipes_with_the_saved_list() {
         let mut w = World::default();
         let party = w.party();
-        w.recipes = vec![9, 4];
+        *w.party_recipes_mut() = vec![9, 4];
         let saved = SavedInventory {
             recipes: Some(&[3, 5, 1]),
             ..SavedInventory::default()
         };
         inventory_load(&mut Functions::new(&mut w), party, &saved);
-        assert_eq!(w.recipes, [3, 5, 1]);
+        assert_eq!(w.party_recipes(), [3, 5, 1]);
     }
 
     /// `Inventory::Load` (0x00740790): an id already in the list is not appended again (`IndexOf` 0x0074086D, `push_back`
@@ -562,7 +562,7 @@ mod tests {
             ..SavedInventory::default()
         };
         inventory_load(&mut Functions::new(&mut w), party, &saved);
-        assert_eq!(w.recipes, [3, 5, 1]);
+        assert_eq!(w.party_recipes(), [3, 5, 1]);
     }
 
     /// `Inventory::Load` (0x00740790): without the recipe list (`HasField` 0x3F63 false, the jump at 0x00740800) the known
@@ -571,9 +571,9 @@ mod tests {
     fn inventory_load_0x00740790_leaves_the_recipes_without_the_list() {
         let mut w = World::default();
         let party = w.party();
-        w.recipes = vec![9, 4];
+        *w.party_recipes_mut() = vec![9, 4];
         inventory_load(&mut Functions::new(&mut w), party, &SavedInventory::default());
-        assert_eq!(w.recipes, [9, 4]);
+        assert_eq!(w.party_recipes(), [9, 4]);
     }
 
     /// `Inventory::Load` (0x00740790): a present but empty list still clears the known recipes (the Clear at 0x0074082C
@@ -582,13 +582,13 @@ mod tests {
     fn inventory_load_0x00740790_an_empty_recipe_list_clears_the_known_ones() {
         let mut w = World::default();
         let party = w.party();
-        w.recipes = vec![9];
+        *w.party_recipes_mut() = vec![9];
         let saved = SavedInventory {
             recipes: Some(&[]),
             ..SavedInventory::default()
         };
         inventory_load(&mut Functions::new(&mut w), party, &saved);
-        assert!(w.recipes.is_empty());
+        assert!(w.party_recipes().is_empty());
     }
 
     /// `CCObject::SaveToStruct` (0x00697EE0): `wstring::compare` minds case, so a tag differing from the resref only in

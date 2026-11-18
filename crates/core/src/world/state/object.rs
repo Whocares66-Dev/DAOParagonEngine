@@ -230,8 +230,9 @@ pub struct Object {
     /// the party object's (`World::pack_of`); read and write it through `World::backpack` and
     /// `Functions::put_in`.
     pub inventory: Vec<u32>,
-    /// The recipes a creature outside the party pool has taken (its own `Inventory`'s +0x38, `loot::add_item`); the
-    /// party's are `World::recipes`. None for any other object.
+    /// The recipes its `Inventory` has learnt (+0x38), in the order learnt, none twice: a creature's own, the party
+    /// object's the party's (`CCParty+0x20C`, the one crafting uses: [`crate::world::World::party_recipes`]). An object
+    /// with no `Inventory` has none.
     pub recipes: Vec<i32>,
     /// A projectile's own values (effects.rs); none for any other object.
     pub projectile: Option<crate::game::effects::projectiles::Projectile>,

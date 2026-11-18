@@ -52,7 +52,7 @@ fn a_recipe_item_is_learnt_once_and_leaves_no_item() {
     let held = f.world.backpack(party).len();
     f.create_items("recipe", party, 1, "", true);
     f.create_items("recipe", party, 1, "", true);
-    assert_eq!(f.world.recipes, [1]);
+    assert_eq!(f.world.party_recipes(), [1]);
     assert_eq!(f.world.backpack(party).len(), held);
     assert_eq!(f.world.pending_events().len(), queued);
 }

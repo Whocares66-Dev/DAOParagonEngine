@@ -205,7 +205,7 @@ pub fn recipe_name(data: &dyn Data, row: &RecipeRow) -> String {
 /// at 0x007279C9 tests the Type read at 0x007278E3; a row the table lacks leaves it 0).
 pub fn listed(data: &dyn Data, world: &World) -> Vec<RecipeRow> {
     world
-        .recipes
+        .party_recipes()
         .iter()
         .filter_map(|&id| recipe_row(data, id))
         .filter(|r| r.kind != 0)
@@ -629,7 +629,7 @@ mod screen_tests {
     #[test]
     fn a_list_never_given_a_buffer_lists_nothing() {
         let world = World::default();
-        assert!(world.recipes.is_empty());
+        assert!(world.party_recipes().is_empty());
         assert!(listed(&rows(), &world).is_empty());
     }
 
@@ -637,9 +637,9 @@ mod screen_tests {
     #[test]
     fn a_list_emptied_of_its_recipes_lists_nothing() {
         let mut world = World::default();
-        world.recipes = vec![1];
-        world.recipes.clear();
-        assert!(world.recipes.capacity() > 0);
+        *world.party_recipes_mut() = vec![1];
+        world.party_recipes_mut().clear();
+        assert!(world.party_recipes_mut().capacity() > 0);
         assert!(listed(&rows(), &world).is_empty());
     }
 
@@ -647,7 +647,7 @@ mod screen_tests {
     #[test]
     fn a_list_of_one_known_recipe_lists_it() {
         let mut world = World::default();
-        world.recipes = vec![1];
+        *world.party_recipes_mut() = vec![1];
         let listed = listed(&rows(), &world);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, 1);
@@ -719,7 +719,7 @@ mod screen_tests {
     fn shown(known: Vec<i32>) -> Option<Vec<RecipeView>> {
         let data = rows();
         let mut world = World::default();
-        world.recipes = known;
+        *world.party_recipes_mut() = known;
         let mut f = Functions::new(&mut world);
         f.data = Some(&data);
         gui_crafting_on_show(&f, named)
@@ -749,7 +749,7 @@ mod screen_tests {
     #[test]
     fn on_show_without_the_party_builds_nothing() {
         let mut world = World::default();
-        world.recipes = vec![1];
+        *world.party_recipes_mut() = vec![1];
         let party = world.party();
         world.destroy(party);
         let data = rows();
@@ -830,7 +830,7 @@ mod screen_tests {
     #[test]
     fn on_show_counts_each_ingredient_in_the_backpack() {
         let mut world = World::default();
-        world.recipes = vec![1];
+        *world.party_recipes_mut() = vec![1];
         carry(&mut world, "elfroot");
         carry(&mut world, "elfroot");
         carry(&mut world, "flask");
