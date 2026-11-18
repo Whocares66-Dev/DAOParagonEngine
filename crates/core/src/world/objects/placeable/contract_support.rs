@@ -1168,3 +1168,132 @@ pub(crate) fn read(world: &mut World, key: &str, flag: i32) -> bool {
 pub(crate) fn resrefs(list: &[crate::world::plots::journal::JournalEntry]) -> Vec<&str> {
     list.iter().map(|e| e.resref.as_str()).collect()
 }
+
+// The plots' situations: a world of named plots with the tables a case gives, and the reads of what a set told.
+
+pub(crate) use crate::world::plots::journal::JournalEntry;
+
+/// A world whose plot manager holds `plots`, entered as a new game enters the install's files (no codex sections).
+pub(crate) fn plot_world(plots: impl IntoIterator<Item = PlotData>) -> World {
+    let mut w = World::default();
+    crate::test_support::enter_plots(&mut w, plots);
+    w
+}
+
+/// SetPlotFlag(key, flag, value) as a rule with the tables `data`, no scripts, no script asked and no owner.
+pub(crate) fn set_by(w: &mut World, data: &dyn Data, key: &str, flag: i32, value: bool) {
+    functions(w, data, None).set_plot_flag(key, flag, value, OBJECT_INVALID, false);
+}
+
+/// GetPlotFlag(key, flag) as a rule with the tables `data`, no scripts, no script asked and no owner.
+pub(crate) fn read_by(w: &mut World, data: &dyn Data, key: &str, flag: i32) -> bool {
+    functions(w, data, None).plot_flag(key, flag, OBJECT_INVALID, false)
+}
+
+/// Flag `id` of no journal text, named `F<id>`.
+pub(crate) fn bare_flag(id: i32) -> PlotFlagData {
+    PlotFlagData {
+        id,
+        name: format!("F{id}"),
+        journal: u32::MAX,
+        ..Default::default()
+    }
+}
+
+/// The GUID of the plot the plot manager finds by `key`.
+pub(crate) fn found(w: &World, key: &str) -> Option<String> {
+    w.plots.find(key).map(|e| e.guid().to_owned())
+}
+
+/// The four words of stored flags the plot manager holds for the plot found by `key`.
+pub(crate) fn words(w: &World, key: &str) -> Option<[u32; 4]> {
+    w.plots.find(key).map(|e| e.flags().0)
+}
+
+/// The resrefs of the quests in progress, in order.
+pub(crate) fn listed(w: &World) -> Vec<&str> {
+    resrefs(&w.journal.in_progress)
+}
+
+/// The resrefs of the completed quests, in order.
+pub(crate) fn done(w: &World) -> Vec<&str> {
+    resrefs(&w.journal.completed)
+}
+
+/// The resrefs of the parts waiting for their quest (the third list), in order.
+pub(crate) fn waiting(w: &World) -> Vec<&str> {
+    resrefs(&w.journal.orphans)
+}
+
+/// The quest banners raised, by resref, in order.
+pub(crate) fn banners(w: &World) -> Vec<&str> {
+    w.interface.quest_banners.iter().map(|b| b.resref.as_str()).collect()
+}
+
+/// The quest alerts raised, as (resref, name, completed), in order.
+pub(crate) fn notices(w: &World) -> Vec<(&str, &str, bool)> {
+    let notices = &w.interface.quest_notices;
+    notices
+        .iter()
+        .map(|n| (n.resref.as_str(), n.name.as_str(), n.completed))
+        .collect()
+}
+
+/// How many tutorial pages are queued.
+pub(crate) fn pages(w: &World) -> usize {
+    w.interface.tutorials.entries.len()
+}
+
+/// The map's destinations: each tag with the GUIDs pointing at it, in the map's order.
+pub(crate) fn destinations(w: &World) -> Vec<(String, Vec<String>)> {
+    w.journal.destinations.clone()
+}
+
+/// The strings of each EVENT_TYPE_PLOT_COMPLETED queued, in order.
+pub(crate) fn completions(w: &World) -> Vec<Vec<String>> {
+    let kind = crate::world::plots::told::PLOT_COMPLETED;
+    queued(w, kind).into_iter().map(|e| e.strings).collect()
+}
+
+/// The codex article of `resref`, in whichever section holds it.
+pub(crate) fn article(w: &World, resref: &str) -> crate::world::codex::CodexEntry {
+    let groups = &w.journal.codex.groups;
+    groups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .find(|e| e.resref == resref)
+        .cloned()
+        .unwrap()
+}
+
+/// A journal entry of `resref` filed under `group`.
+pub(crate) fn entry(resref: &str, group: &str) -> JournalEntry {
+    JournalEntry {
+        resref: resref.into(),
+        group: group.into(),
+        ..Default::default()
+    }
+}
+
+/// A journal entry of `resref` under the parent `parent`.
+pub(crate) fn child(resref: &str, parent: &str) -> JournalEntry {
+    JournalEntry {
+        resref: resref.into(),
+        parent: parent.into(),
+        ..Default::default()
+    }
+}
+
+/// Whether script command `command` run by `caller` with `args` (the first on top) in the call `f` fails the script.
+pub(crate) fn command_fails(f: &mut Functions<'_>, caller: u32, command: u16, args: &[Value]) -> bool {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("contract", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    machine.run(&script, f).is_err()
+}
