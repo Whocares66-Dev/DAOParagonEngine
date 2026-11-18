@@ -2220,24 +2220,32 @@ extern "C"
     const dl_sv_area *dl_save_area_view(const dl_save_area *area);
     void dl_save_area_free(dl_save_area *area);
 
-    // A save's metadata (<name>.das.met, core's SaveMeta): what the load screen shows, its text as UTF-8 (cut to fit).
+    // A save's metadata (<name>.das.met, core's SaveMeta): what the load screen shows, its text as UTF-8 and whole. The
+    // engine holds every one of these strings at any length (`SaveGame::WriteMetadata` 0x00648110 sets each with
+    // `Gff4::BlockRef::SetStringById` from a wstring or a LocString's text), so none is cut to a buffer here.
     typedef struct dl_save_meta
     {
         int32_t seconds_played, level, character_class, gender, race, background;
-        char area[256];
-        char character[128];
-        char name[128];
+        const char *area;
+        const char *character;
+        const char *name;
         // The journal's story so far (16511, `SaveLoadProxy::ReadMetaStoryText` 0x006CC270), read only: a write leaves the
         // file's.
-        char story[8192];
+        const char *story;
         // The modules the save was made in (16809, "single player;") and their overrides (16810, "SP;"), which
         // `SaveLoadProxy::RefreshHeroes` (0x006CFB60) reads for the hero import; a write sets both when `modules` is not empty (as
-        // `SaveGame::WriteMetadata` 0x00648110 does), else leaves the file's.
-        char modules[256];
-        char module_overrides[256];
+        // `SaveGame::WriteMetadata` 0x00648110 does), else leaves the file's. The list grows by a module each time one is
+        // played (`CreatureAbilities::GetModuleListWithCurrent` 0x0062A3B0 appends to a wstring), so it has no bound.
+        const char *modules;
+        const char *module_overrides;
     } dl_save_meta;
 
-    int dl_save_meta_parse(const uint8_t *data, size_t len, dl_save_meta *out);
+    // A save's metadata read (core's SaveMeta::Parse): its view's strings live as long as it does. Null if the bytes are
+    // not a save's metadata, with the reason in dl_last_error.
+    typedef struct dl_save_meta_read dl_save_meta_read;
+    dl_save_meta_read *dl_save_meta_parse(const uint8_t *data, size_t len);
+    const dl_save_meta *dl_save_meta_view(const dl_save_meta_read *meta);
+    void dl_save_meta_free(dl_save_meta_read *meta);
 
     // -- A saved game written in the original's format (core's savegame::Write, DAOLib #221): the original's .das
     // bytes with Paragon's state, given as the views above (daolib-sys fills them from its Saved* model), laid over
@@ -2260,7 +2268,8 @@ extern "C"
     // `original` for a game that was not loaded from a save. Null if core made none.
     dl_save_written *dl_save_blank(void);
     // The metadata of a save written: the original's .das.met, or with len 0 core's blank metadata (SaveMeta::Blank), with
-    // the time played, level, area, name, character, class, gender, race and background set.
+    // the time played, level, area, name, character, class, gender, race and background set. A null string is written
+    // as empty; `story` is not read.
     dl_save_written *dl_save_meta_write(const uint8_t *original, size_t len, const dl_save_meta *meta);
 
     // -- An area's colour grade, as its row of areadata.gda (Area Data) gives it, read by

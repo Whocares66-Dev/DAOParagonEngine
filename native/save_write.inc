@@ -1857,7 +1857,7 @@ extern "C"
             parsed->background = meta->background;
             // The module lists (WriteMetadata 0x00648110, 0x41A9 and 0x41AA together): given when the module list is not
             // empty, else the file's ride along.
-            if (meta->modules[0])
+            if (meta->modules && meta->modules[0])
             {
                 parsed->modules = Wide(meta->modules);
                 parsed->moduleOverrides = Wide(meta->module_overrides);

@@ -9662,6 +9662,12 @@ struct dl_save_area
     dl_sv_area view{};
 };
 
+struct dl_save_meta_read
+{
+    Arena arena;
+    dl_save_meta view{};
+};
+
 extern "C"
 {
 
@@ -9754,37 +9760,42 @@ extern "C"
         });
     }
 
-    int dl_save_meta_parse(const uint8_t *data, size_t len, dl_save_meta *out)
+    dl_save_meta_read *dl_save_meta_parse(const uint8_t *data, size_t len)
     {
-        return Guard([&]() -> int {
+        return Guard([&]() -> dl_save_meta_read * {
             const auto bytes = Copied(data, len);
             const auto meta = core::SaveMeta::Parse(bytes);
             if (!meta)
             {
                 Fail("not a save's metadata");
-                return 0;
+                return nullptr;
             }
-            *out = {};
-            out->seconds_played = meta->secondsPlayed;
-            out->level = meta->level;
-            out->character_class = meta->characterClass;
-            out->gender = meta->gender;
-            out->race = meta->race;
-            out->background = meta->background;
-            const auto put = [](char *to, std::size_t size, const std::wstring &text) {
-                std::string utf8 = Utf8(text);
-                if (utf8.size() >= size)
-                    utf8.resize(size - 1);
-                std::memcpy(to, utf8.c_str(), utf8.size() + 1);
-            };
-            put(out->area, sizeof out->area, meta->area);
-            put(out->character, sizeof out->character, meta->character);
-            put(out->name, sizeof out->name, meta->name);
-            put(out->story, sizeof out->story, meta->story);
-            put(out->modules, sizeof out->modules, meta->modules);
-            put(out->module_overrides, sizeof out->module_overrides, meta->moduleOverrides);
-            return 1;
+            auto out = std::make_unique<dl_save_meta_read>();
+            auto &v = out->view;
+            v.seconds_played = meta->secondsPlayed;
+            v.level = meta->level;
+            v.character_class = meta->characterClass;
+            v.gender = meta->gender;
+            v.race = meta->race;
+            v.background = meta->background;
+            v.area = out->arena.Str(meta->area);
+            v.character = out->arena.Str(meta->character);
+            v.name = out->arena.Str(meta->name);
+            v.story = out->arena.Str(meta->story);
+            v.modules = out->arena.Str(meta->modules);
+            v.module_overrides = out->arena.Str(meta->moduleOverrides);
+            return out.release();
         });
+    }
+
+    const dl_save_meta *dl_save_meta_view(const dl_save_meta_read *meta)
+    {
+        return &meta->view;
+    }
+
+    void dl_save_meta_free(dl_save_meta_read *meta)
+    {
+        delete meta;
     }
 
     void dl_save_free(dl_save *save)

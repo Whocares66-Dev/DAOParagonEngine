@@ -942,31 +942,17 @@ impl Meta {
         m.gender = self.gender;
         m.race = self.race;
         m.background = self.background;
-        let put = |to: &mut [c_char], text: &str| {
-            let n = text.len().min(to.len() - 1);
-            for (d, s) in to.iter_mut().zip(text.as_bytes()[..n].iter()) {
-                *d = *s as c_char;
-            }
-        };
-        put(&mut m.area, &self.area);
-        put(&mut m.name, &self.name);
-        put(&mut m.character, &self.character);
-        // The module lists, both or neither (`WriteMetadata` 0x00648110 writes 0x41A9 and 0x41AA together): written when the
-        // module list is given, which a played game's never is empty; the file's own ride along otherwise. A list the
-        // buffers cannot hold is an error, not a cut one.
+        // Every string whole, as `WriteMetadata` (0x00648110) sets each from a wstring of any length; the story is the
+        // file's (the shim does not take it).
+        let mut a = Arena::default();
+        m.area = a.s(&self.area);
+        m.name = a.s(&self.name);
+        m.character = a.s(&self.character);
+        // The module lists, both or neither (`WriteMetadata` writes 0x41A9 and 0x41AA together): written when the module
+        // list is given, which a played game's never is empty; the file's own ride along otherwise.
         if !self.modules.is_empty() {
-            for (text, to) in [
-                (&self.modules, &mut m.modules),
-                (&self.module_overrides, &mut m.module_overrides),
-            ] {
-                if text.len() >= to.len() {
-                    return Err(crate::Error(format!(
-                        "a module list of {} bytes does not fit the metadata",
-                        text.len()
-                    )));
-                }
-                put(to, text);
-            }
+            m.modules = a.s(&self.modules);
+            m.module_overrides = a.s(&self.module_overrides);
         }
         let original = original.unwrap_or_default();
         let raw = unsafe { sys::dl_save_meta_write(original.as_ptr(), original.len(), &m) };

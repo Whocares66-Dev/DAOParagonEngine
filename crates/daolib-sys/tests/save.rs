@@ -883,6 +883,32 @@ fn refresh_heroes_0x006cfb60_reads_a_metas_module_list_and_overrides() {
     assert_eq!(meta.module_overrides, "SP;");
 }
 
+/// `SaveGame::WriteMetadata` (0x00648110) sets the module list (0x41A9) and its overrides (0x41AA) from the wstrings
+/// `CreatureAbilities::GetModuleListWithCurrent` (0x0062A3B0) and `GetModuleOverrideListWithCurrent` build, which grow by a
+/// module each time one is played and have no bound; the area, save name and character are set from wstrings as well.
+/// Lists and names longer than any fixed buffer (#540: a 309-byte list from a game with add-ins) come back whole.
+#[test]
+fn write_metadata_0x00648110_writes_long_module_lists_and_names_whole() {
+    let modules = (0..24).map(|i| format!("add-in module {i};")).collect::<String>();
+    let module_overrides = (0..24).map(|i| format!("override {i};")).collect::<String>();
+    assert!(modules.len() > 300 && module_overrides.len() > 256);
+    let meta = Meta {
+        area: "Á".repeat(300),
+        character: "Lyna ".repeat(40),
+        name: "A save with a long name ".repeat(10),
+        modules,
+        module_overrides,
+        ..Default::default()
+    };
+    let out = meta.write(None).expect("written");
+    let again = Meta::parse(&out).expect("reads");
+    assert_eq!(again.modules, meta.modules);
+    assert_eq!(again.module_overrides, meta.module_overrides);
+    assert_eq!(again.area, meta.area);
+    assert_eq!(again.character, meta.character);
+    assert_eq!(again.name, meta.name);
+}
+
 /// `SaveLoadProxy::ReadMetaAreaName` (0x006CC130): the area is the metadata's string 0x41A0 (16800), read as written.
 #[test]
 fn read_meta_area_name_0x006cc130_reads_the_area_string() {
@@ -1022,14 +1048,6 @@ fn write_metadata_0x00648110_writes_the_module_lists_given() {
     assert_eq!(
         kept.modules, "single player;dao_prc_ep_1;",
         "no list given: the file's stays"
-    );
-    let long = Meta {
-        modules: "x".repeat(300),
-        ..Default::default()
-    };
-    assert!(
-        long.write(None).is_err(),
-        "a list that does not fit is refused, not cut"
     );
 }
 

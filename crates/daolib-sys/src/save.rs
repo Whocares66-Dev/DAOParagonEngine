@@ -730,12 +730,18 @@ mod sys {
         pub gender: i32,
         pub race: i32,
         pub background: i32,
-        pub area: [c_char; 256],
-        pub character: [c_char; 128],
-        pub name: [c_char; 128],
-        pub story: [c_char; 8192],
-        pub modules: [c_char; 256],
-        pub module_overrides: [c_char; 256],
+        pub area: *const c_char,
+        pub character: *const c_char,
+        pub name: *const c_char,
+        pub story: *const c_char,
+        pub modules: *const c_char,
+        pub module_overrides: *const c_char,
+    }
+
+    /// A save's metadata read (`dl_save_meta_parse`): opaque, its view's strings its own.
+    #[repr(C)]
+    pub struct dl_save_meta_read {
+        _private: [u8; 0],
     }
 
     /// A save written (`dl_save_write`): opaque.
@@ -751,7 +757,9 @@ mod sys {
         pub fn dl_save_area_read(save: *const c_void, tag: *const c_char) -> *mut c_void;
         pub fn dl_save_area_view(area: *const c_void) -> *const dl_sv_area;
         pub fn dl_save_area_free(area: *mut c_void);
-        pub fn dl_save_meta_parse(data: *const u8, len: usize, out: *mut dl_save_meta) -> i32;
+        pub fn dl_save_meta_parse(data: *const u8, len: usize) -> *mut dl_save_meta_read;
+        pub fn dl_save_meta_view(meta: *const dl_save_meta_read) -> *const dl_save_meta;
+        pub fn dl_save_meta_free(meta: *mut dl_save_meta_read);
         pub fn dl_save_write(
             original: *const u8,
             len: usize,
@@ -2338,25 +2346,34 @@ pub struct Meta {
 }
 
 impl Meta {
+    /// The metadata in a `.das.met`'s bytes, every string whole.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let mut m = std::mem::MaybeUninit::<sys::dl_save_meta>::zeroed();
-        if unsafe { sys::dl_save_meta_parse(bytes.as_ptr(), bytes.len(), m.as_mut_ptr()) } == 0 {
+        /// The shim's read, freed when the strings are copied out.
+        struct Read(*mut sys::dl_save_meta_read);
+        impl Drop for Read {
+            fn drop(&mut self) {
+                unsafe { sys::dl_save_meta_free(self.0) };
+            }
+        }
+        let raw = unsafe { sys::dl_save_meta_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
             return Err(last_error());
         }
-        let m = unsafe { m.assume_init() };
+        let read = Read(raw);
+        let m = unsafe { &*sys::dl_save_meta_view(read.0) };
         Ok(Self {
-            area: cs(m.area.as_ptr()),
+            area: cs(m.area),
             seconds_played: m.seconds_played,
             level: m.level,
             class: m.character_class,
             gender: m.gender,
             race: m.race,
             background: m.background,
-            character: cs(m.character.as_ptr()),
-            name: cs(m.name.as_ptr()),
-            story: cs(m.story.as_ptr()),
-            modules: cs(m.modules.as_ptr()),
-            module_overrides: cs(m.module_overrides.as_ptr()),
+            character: cs(m.character),
+            name: cs(m.name),
+            story: cs(m.story),
+            modules: cs(m.modules),
+            module_overrides: cs(m.module_overrides),
         })
     }
 }
