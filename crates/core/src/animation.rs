@@ -30,6 +30,7 @@ pub mod controllers;
 pub mod face;
 pub mod idle_twitch;
 pub mod look_at;
+pub mod looking;
 pub mod play;
 pub mod playing;
 pub mod rows;
