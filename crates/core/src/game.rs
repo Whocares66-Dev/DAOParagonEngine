@@ -327,15 +327,6 @@ impl<'g> Game<'g> {
             .push(line);
     }
 
-    /// A line for the developer that no script printed (a run that failed, an event dropped past its depth, a refusal's
-    /// reason): the game's diagnostic, kept for the host's log apart from the print log ([`take_notes`]).
-    pub fn note(&mut self, line: String) {
-        NOTES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(line);
-    }
-
     /// Lines printed elsewhere (a nested run's, a dispatch's), after those printed here: the runner's alone.
     pub(crate) fn append_printed(&mut self, mut lines: Vec<String>) {
         self.printed.append(&mut lines);
