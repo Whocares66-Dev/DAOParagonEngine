@@ -397,8 +397,8 @@ fn a_non_combatant_outside_the_party_is_neither_told_of_nor_told() {
     for (name, mine, theirs, side, outcome) in CASES {
         let (mut w, area) = world();
         let (me, other) = perceiver_and(&mut w, area, FRIEND, Vec3::new(5.0, 0.0, 0.0), RANGE);
-        template_field(&mut w, me, "combatant", mine as i32);
-        template_field(&mut w, other, "combatant", theirs as i32);
+        template_field(&mut w, me, "creature.profile.combatant", mine as i32);
+        template_field(&mut w, other, "creature.profile.combatant", theirs as i32);
         if side == Member {
             join_party(&mut w, other);
         }

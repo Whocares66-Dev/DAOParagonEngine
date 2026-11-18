@@ -95,8 +95,7 @@ impl Functions<'_> {
     // Death and bodies.
     pub(crate) fn get_can_die_permanently(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party
-        // pool whose template's NoPermDeath (+0xBD8, where the host gives it:
-        // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted. The pool is
+        // pool whose template's NoPermDeath (+0xBD8, `Profile::no_permanent_death`) is 0; anything not a creature FALSE. Death is not consulted. The pool is
         // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
         let o = m.pop_object()?;
         let can = crate::game::combat::is_creature(self.game.world, o)
@@ -105,7 +104,7 @@ impl Functions<'_> {
                 .game
                 .world
                 .get(o)
-                .is_some_and(|o| o.state.get("no_perm_death").copied().unwrap_or(0) == 0);
+                .is_some_and(|o| !o.creature.profile.no_permanent_death);
         m.push(Value::Int(can.into()));
         Ok(())
     }

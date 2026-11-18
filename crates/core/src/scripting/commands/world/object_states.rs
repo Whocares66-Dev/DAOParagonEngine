@@ -225,7 +225,7 @@ impl Functions<'_> {
     /// attribute at +0x4B0), 0 for anything `GetCreatureById` finds no creature for.
     pub(crate) fn get_creature_rank(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        m.push(Value::Int(self.creature_state(o, "rank", 0)));
+        m.push(Value::Int(self.creature_field(o, |c| c.profile.rank)));
         Ok(())
     }
 
@@ -242,7 +242,7 @@ impl Functions<'_> {
     /// anything `GetCreatureById` finds no creature for.
     pub(crate) fn get_package(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        m.push(Value::Int(self.creature_state(o, "package", 0)));
+        m.push(Value::Int(self.creature_field(o, |c| c.profile.package)));
         Ok(())
     }
 
@@ -250,7 +250,7 @@ impl Functions<'_> {
     /// for anything `GetCreatureById` finds no creature for.
     pub(crate) fn get_package_ai(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        m.push(Value::Int(self.creature_state(o, "package_ai", 0)));
+        m.push(Value::Int(self.creature_field(o, |c| c.profile.package_ai)));
         Ok(())
     }
 
@@ -258,7 +258,7 @@ impl Functions<'_> {
     /// (+0xBD4), 0 unless the template says otherwise and for anything `GetCreatureById` finds no creature for.
     pub(crate) fn get_combatant_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        m.push(Value::Int(self.creature_state(o, "combatant", 0)));
+        m.push(Value::Int(self.creature_field(o, |c| c.profile.combatant)));
         Ok(())
     }
 
@@ -275,7 +275,7 @@ impl Functions<'_> {
     /// finds no creature for.
     pub(crate) fn get_creature_treasure_category(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        m.push(Value::Int(self.creature_state(o, "treasure_category", 0)));
+        m.push(Value::Int(self.creature_field(o, |c| c.profile.treasure_category)));
         Ok(())
     }
 
@@ -324,7 +324,7 @@ impl Functions<'_> {
     pub(crate) fn set_creature_rank(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        self.set_creature_state(o, "rank", v);
+        self.set_creature_field(o, |c| c.profile.rank = v);
         Ok(())
     }
 
@@ -1537,7 +1537,7 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().insert_state("package_ai", 9);
+        w.get_mut(c).unwrap().creature.profile.package_ai = 9;
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         for (o, answer) in [(c, 9), (door, 0), (crate::scripting::value::OBJECT_INVALID, 0)] {
             let stack = crate::test_support::call_counted(
@@ -1558,7 +1558,7 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().insert_state("combatant", 1);
+        w.get_mut(c).unwrap().creature.profile.combatant = 1;
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         for (o, answer) in [(c, 1), (door, 0), (crate::scripting::value::OBJECT_INVALID, 0)] {
             let stack = crate::test_support::call_counted(
@@ -1587,7 +1587,7 @@ mod tests {
             assert_eq!(call(&mut w, c, get, &[O(c)]), [I(3)]);
         }
         call(&mut w, c, SET_CREATURE_RANK, &[O(p), I(4)]);
-        assert!(!w.get(p).unwrap().state.contains_key("rank"));
+        assert_eq!(w.get(p).unwrap().creature.profile.rank, 0);
         call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(4)]);
         assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(4)]);
         // SetGroupId writes any object's group.
@@ -1604,7 +1604,7 @@ mod tests {
         for v in [0, 1, 2, 5, -3, 1000] {
             call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(v)]);
             assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(v)], "{v}");
-            assert_eq!(w.get(c).unwrap().state["rank"], v);
+            assert_eq!(w.get(c).unwrap().creature.profile.rank, v);
         }
     }
 
@@ -1616,11 +1616,11 @@ mod tests {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
-        w.get_mut(other).unwrap().insert_state("rank", 2);
+        w.get_mut(other).unwrap().creature.profile.rank = 2;
         for v in [3, 0, -7, 1000] {
-            w.get_mut(c).unwrap().insert_state("rank", v);
+            w.get_mut(c).unwrap().creature.profile.rank = v;
             assert_eq!(call(&mut w, other, GET_CREATURE_RANK, &[O(c)]), [I(v)], "{v}");
-            assert_eq!(w.get(c).unwrap().state["rank"], v);
+            assert_eq!(w.get(c).unwrap().creature.profile.rank, v);
         }
         // The object popped is the one read, not the caller.
         assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(other)]), [I(2)]);
@@ -1643,7 +1643,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for kind in [ObjectType::Placeable, ObjectType::Item] {
             let o = w.add(kind, "o", "o", w.module(), Vec3::ZERO);
-            w.get_mut(o).unwrap().insert_state("rank", 3);
+            w.get_mut(o).unwrap().creature.profile.rank = 3;
             assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(o)]), [I(0)], "{kind:?}");
         }
     }
@@ -1684,7 +1684,7 @@ mod tests {
         others.extend([area, w.module()]);
         for o in others {
             call(&mut w, c, SET_CREATURE_RANK, &[O(o), I(4)]);
-            assert!(!w.get(o).unwrap().state.contains_key("rank"), "{o}");
+            assert_eq!(w.get(o).unwrap().creature.profile.rank, 0, "{o}");
             assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(o)]), [I(0)], "{o}");
         }
     }
@@ -1857,9 +1857,9 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(c).unwrap().insert_state("treasure_category", 7);
+        w.get_mut(c).unwrap().creature.profile.treasure_category = 7;
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
-        w.get_mut(c).unwrap().insert_state("treasure_category", 12);
+        w.get_mut(c).unwrap().creature.profile.treasure_category = 12;
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(12)]);
     }
 
@@ -1876,7 +1876,7 @@ mod tests {
         for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
             if kind != ObjectType::Placeable {
-                w.get_mut(o).unwrap().insert_state("treasure_category", 7);
+                w.get_mut(o).unwrap().creature.profile.treasure_category = 7;
             }
             assert_eq!(
                 call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(o)]),
@@ -1897,7 +1897,7 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let gone = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(gone).unwrap().insert_state("treasure_category", 7);
+        w.get_mut(gone).unwrap().creature.profile.treasure_category = 7;
         w.destroy(gone);
         for o in [gone, gone + 100, crate::scripting::value::OBJECT_INVALID] {
             assert_eq!(
@@ -1917,7 +1917,7 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(c).unwrap().state.remove("treasure_category");
+        w.get_mut(c).unwrap().creature.profile.treasure_category = 0;
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(0)]);
     }
 

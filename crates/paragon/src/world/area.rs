@@ -544,6 +544,6 @@ mod tests {
                 .instance_state(paragon_core::world::state::object::ObjectType::Creature)
         };
         assert!(creature("lite_mage_harrith").contains(&("interaction.interactive", 0)));
-        assert!(creature("arl110cr_hannah").contains(&("treasure_category", 1)));
+        assert!(creature("arl110cr_hannah").contains(&("creature.profile.treasure_category", 1)));
     }
 }

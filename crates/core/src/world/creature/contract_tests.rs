@@ -225,10 +225,7 @@ pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_se
     let (mut w, area) = crate::test_support::world();
     if !hero_set_up {
         let hero = w.hero();
-        w.get_mut(hero)
-            .unwrap()
-            .state
-            .remove(crate::world::creature::char_type::CHAR_TYPE);
+        w.get_mut(hero).unwrap().creature.profile.char_type = 0;
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(tables);
@@ -539,9 +536,10 @@ pub(super) fn perception_range(w: &mut World, c: u32, metres: f32) {
     w.get_mut(c).unwrap().creature.perception.set_range(metres);
 }
 
-/// One of `c`'s fields as its template or a script's setter leaves it, by its state key: `stealth` (the stealth mode
-/// +0x7F0), `combatant` (+0xBD4), `can_be_tracked` (Trackable, +0xB94), `race`, `interactive` (+0x42C), `immortal`
-/// (+0x2C0), `gender`, [`crate::world::creature::char_type::CHAR_TYPE`] (+0x7D4).
+/// One of `c`'s fields as its template or a script's setter leaves it, by its record's path as a template's list names
+/// it ([`crate::world::state::object::Object::set_word`]): `creature.concealment.stealth_mode` (+0x7F0),
+/// `creature.profile.combatant` (+0xBD4), `creature.concealment.trackable` (+0xB94), `interaction.interactive` (+0x42C),
+/// `protection.immortal` (+0x2C0), `creature.profile.char_type` (+0x7D4), ...
 pub(super) fn template_field(w: &mut World, c: u32, key: &'static str, value: i32) {
     w.get_mut(c).unwrap().set_word(key, value);
 }
@@ -883,9 +881,7 @@ pub(super) fn heroic_stats() -> crate::test_support::TableRows {
 /// engine reads them once the hero is made.
 pub(super) fn set_up_hero(w: &mut World, tables: &crate::test_support::TableRows) {
     let hero = w.hero();
-    w.get_mut(hero)
-        .unwrap()
-        .insert_state(crate::world::creature::char_type::CHAR_TYPE, 1);
+    w.get_mut(hero).unwrap().creature.profile.char_type = 1;
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = Some(tables);
     crate::world::properties::load_property_rows(f.game.world, f.game.tables());

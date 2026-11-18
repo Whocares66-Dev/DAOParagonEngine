@@ -70,7 +70,6 @@ use crate::scripting::commands::names::{
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::world::World;
-use crate::world::creature::char_type::CHAR_TYPE;
 use crate::world::state::object::ObjectType;
 
 /// A new game's world: the hero alone in the party, controlled, in an area.
@@ -120,7 +119,7 @@ pub(super) fn set_state(w: &mut World, o: u32, state: i32) {
 }
 
 pub(super) fn rank(w: &mut World, o: u32, r: i32) {
-    w.get_mut(o).unwrap().insert_state(CHAR_TYPE, r);
+    w.get_mut(o).unwrap().creature.profile.char_type = r;
 }
 
 /// The ON_SELECT events given since the queue was emptied.

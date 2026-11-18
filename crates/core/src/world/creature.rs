@@ -49,25 +49,7 @@ pub(crate) mod tests_support;
 
 /// The keys of the states the object-state script commands keep in an object's state (their handlers:
 /// scripting/commands/world/object_states.rs), for setting one an object has not been given yet.
-const STATE_KEYS: &[&str] = &[
-    "weapon_set",
-    "rank",
-    "gender",
-    "race",
-    "package",
-    "package_ai",
-    "combatant",
-    "humanoid",
-    "stealth",
-    "treasure_category",
-    "statue",
-    "ghost",
-    "can_use_item",
-    "can_be_tracked",
-    "can_change_equipment",
-    "background_defaults_index",
-    "show_as_ally_on_map",
-];
+const STATE_KEYS: &[&str] = &["humanoid", "background_defaults_index"];
 
 /// The combat block's drawn byte of the main hand (`CCCombatData` +0x08, set by EquipR and UnequipR) and of the off hand
 /// (+0x09, EquipL and UnequipL): the one place a creature's drawn state is kept (`CCCombatData::SetWeaponsDrawn`

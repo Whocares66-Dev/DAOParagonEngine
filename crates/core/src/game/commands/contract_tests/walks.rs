@@ -2124,9 +2124,7 @@ fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
 #[test]
 fn a_heros_jump_to_a_location_stays_under_way_while_it_is_in_no_area() {
     let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
-    w.get_mut(c)
-        .unwrap()
-        .insert_state(crate::world::creature::char_type::CHAR_TYPE, 1);
+    w.get_mut(c).unwrap().creature.profile.char_type = 1;
     w.put_in_area(c, GONE);
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert!(ended(&mut w, c).is_empty(), "not ended");

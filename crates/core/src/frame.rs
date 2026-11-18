@@ -178,8 +178,8 @@ pub fn turn_of(world: &World, id: u32) -> Option<Turn> {
 
 /// The blocks of an update that is past its head, in the function's order.
 fn blocks(world: &World, id: u32) -> Turn {
-    let state = |key: &str| world.get(id).and_then(|o| o.state.get(key).copied()).unwrap_or(0);
-    let combatant_block = state("combatant") == 0; // 0x006BE77F `CMP [ESI+0xBD4], 0`
+    let creature = world.get(id).map(|o| &o.creature);
+    let combatant_block = creature.is_none_or(|c| c.profile.combatant == 0); // 0x006BE77F `CMP [ESI+0xBD4], 0`
     Turn {
         id,
         ambient: crate::game::creature_update::ambient_branch(world, id),
@@ -1344,12 +1344,12 @@ mod tests {
         let turn = turn_of(&w, c).unwrap();
         assert!(turn.combatant_block && !turn.statue_block && !turn.twitch_in_statue_block());
         // A non-combatant: neither block.
-        w.get_mut(c).unwrap().insert_state("statue", 0);
-        w.get_mut(c).unwrap().insert_state("combatant", 1);
+        w.get_mut(c).unwrap().creature.statue.is_statue = false;
+        w.get_mut(c).unwrap().creature.profile.combatant = 1;
         let turn = turn_of(&w, c).unwrap();
         assert!(!turn.combatant_block && !turn.statue_block);
         // The ambient flag: the twitch's first call, never its second.
-        w.get_mut(c).unwrap().insert_state("combatant", 0);
+        w.get_mut(c).unwrap().creature.profile.combatant = 0;
         w.get_mut(c)
             .unwrap()
             .locals
@@ -1407,8 +1407,8 @@ mod tests {
         w.slice.set_clock(|| 0);
         let statue = creature(&mut w, "s", 1);
         let idle = creature(&mut w, "n", 1);
-        w.get_mut(statue).unwrap().insert_state("statue", 1);
-        w.get_mut(idle).unwrap().insert_state("combatant", 1);
+        w.get_mut(statue).unwrap().creature.statue.is_statue = true;
+        w.get_mut(idle).unwrap().creature.profile.combatant = 1;
         for c in [statue, idle] {
             w.get_mut(c).unwrap().creature.heartbeat = Some(0.05);
         }

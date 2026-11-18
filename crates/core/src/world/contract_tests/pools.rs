@@ -335,12 +335,12 @@ fn a_pooled_creature_alone_keeps_a_non_zero_no_perm_death() {
         ..Made::of(CREATURE_BIT, "hurlock")
     };
     assert_eq!(create(&mut w, None, keeping, spot(area)), first);
-    assert_eq!(state_of(&w, first, "no_perm_death"), Some(1));
+    assert_eq!(state_of(&w, first, "creature.profile.no_permanent_death"), Some(1));
     assert_eq!(
         create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
         second
     );
-    assert_eq!(state_of(&w, second, "no_perm_death"), None);
+    assert_eq!(state_of(&w, second, "creature.profile.no_permanent_death"), Some(0));
     let new = create(
         &mut w,
         None,
@@ -351,7 +351,7 @@ fn a_pooled_creature_alone_keeps_a_non_zero_no_perm_death() {
         spot(area),
     );
     assert_ne!(new, OBJECT_INVALID);
-    assert_eq!(state_of(&w, new, "no_perm_death"), None);
+    assert_eq!(state_of(&w, new, "creature.profile.no_permanent_death"), Some(0));
 }
 
 /// When a pooled creature is deactivated, the area shall immediately make it available again, unless its head is gone,

@@ -742,7 +742,11 @@ impl crate::world::game::Data for Templates {
                 tag: "the_demon".into(),
                 script: "bhm600cr_demon".into(),
                 locals,
-                state: vec![("allegiance.group", 3), ("allegiance.team", 2), ("rank", 3)],
+                state: vec![
+                    ("allegiance.group", 3),
+                    ("allegiance.team", 2),
+                    ("creature.profile.rank", 3),
+                ],
                 abilities: vec![90081, 90102],
                 perception_range: Some(30.0),
                 appearance: 27,
@@ -841,7 +845,10 @@ fn create_reads_its_template_and_spawns() {
         (o.script.as_str(), o.appearance, o.active),
         ("bhm600cr_demon", 27, false)
     );
-    assert_eq!((o.allegiance.group, o.allegiance.team, o.state["rank"]), (3, 2, 3));
+    assert_eq!(
+        (o.allegiance.group, o.allegiance.team, o.creature.profile.rank),
+        (3, 2, 3)
+    );
     assert!(o.abilities.holds(90081) && o.abilities.holds(90102));
     assert_eq!(o.creature.perception.range(), 30.0);
     assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));

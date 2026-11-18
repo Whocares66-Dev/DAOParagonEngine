@@ -530,12 +530,7 @@ fn stealthed(world: &World, id: u32) -> bool {
 /// Whether the events about `other` are kept from `perceiver` (`SendPerceptionAppear` 0x006AFD1F, the lost walk
 /// 0x006B8B4F): `other` is no active party member and either is a non-combatant (the template's `Combatant`, +0xBD4, 1).
 fn non_combatant_outside_party(world: &World, perceiver: u32, other: u32) -> bool {
-    let combatant = |id: u32| {
-        world
-            .get(id)
-            .and_then(|x| x.state.get("combatant").copied())
-            .unwrap_or(0)
-    };
+    let combatant = |id: u32| world.get(id).map(|x| x.creature.profile.combatant).unwrap_or(0);
     !membership::is_active_party_member(world, other) && (combatant(perceiver) == 1 || combatant(other) == 1)
 }
 

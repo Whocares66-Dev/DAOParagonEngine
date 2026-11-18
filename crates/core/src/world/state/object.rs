@@ -915,8 +915,8 @@ mod object_rule_tests {
         let (mut w, area) = world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
-        assert_eq!(o.insert_state("rank", 3), None);
-        assert_eq!(o.state.get("rank"), Some(&3));
+        assert_eq!(o.insert_state("humanoid", 3), None);
+        assert_eq!(o.state.get("humanoid"), Some(&3));
         let owned = [
             "group",
             "allegiance.team",
@@ -943,7 +943,7 @@ mod object_rule_tests {
             crate::world::state::object::Object::record_owning("allegiance.group"),
             Some(("allegiance", "group"))
         );
-        assert_eq!(crate::world::state::object::Object::record_owning("rank"), None);
+        assert_eq!(crate::world::state::object::Object::record_owning("humanoid"), None);
     }
 
     /// A creature's gore after `CAppearance::SetGore` (0x00747C40) is given `gore`.

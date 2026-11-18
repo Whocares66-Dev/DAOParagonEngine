@@ -267,7 +267,7 @@ pub fn read_fields(field: &dyn Fn(&str) -> Option<i64>) -> Vec<(&'static str, i3
 }
 
 /// A placeable's treasure rank (+0x6BC, `CCPlaceable::ReadFields` 0x00750370 stores the field Rank there at 0x0075099B),
-/// a field of its own and not a creature's rank (+0x4B0, the state "rank").
+/// a field of its own and not a creature's rank (+0x4B0, `Profile::rank`).
 pub const TREASURE_RANK: &str = "placeable.container.treasure_rank";
 /// A placeable's treasure category (+0x6C0, the field TreasureCategory), a field of its own and not a creature's
 /// (+0xBD0, the state "treasure_category").

@@ -306,9 +306,9 @@ fn a_creatures_packages_and_combatant_type_are_answered_as_its_template_gave_the
     ];
     // Each value's own key, the other two held at another value so a read of the wrong one shows.
     let keys = [
-        (GET_PACKAGE, "package"),
-        (GET_PACKAGE_AI, "package_ai"),
-        (GET_COMBATANT_TYPE, "combatant"),
+        (GET_PACKAGE, "creature.profile.package"),
+        (GET_PACKAGE_AI, "creature.profile.package_ai"),
+        (GET_COMBATANT_TYPE, "creature.profile.combatant"),
     ];
     for case in cases {
         let (mut w, area) = world();
@@ -345,7 +345,7 @@ fn a_rank_is_stored_on_the_creature_named() {
     let caller = template_creature(&mut w, area, 0, Vec3::ZERO);
     let named = template_creature(&mut w, area, 0, Vec3::ZERO);
     assert!(call(&mut w, caller, SET_CREATURE_RANK, &[O(named), I(3)]).is_empty());
-    assert_eq!(field(&w, named, "rank"), Some(3));
+    assert_eq!(field(&w, named, "creature.profile.rank"), Some(3));
     for kind in [Of::Gone, Of::NeverMade, Of::Invalid] {
         let o = of_kind(&mut w, area, kind);
         assert!(
@@ -353,7 +353,7 @@ fn a_rank_is_stored_on_the_creature_named() {
             "{kind:?}"
         );
     }
-    assert_eq!(field(&w, caller, "rank"), None, "the caller");
+    assert_eq!(field(&w, caller, "creature.profile.rank"), Some(0), "the caller");
 }
 
 /// When a script sets whether a creature can change its equipment, the creature shall immediately store the int as a

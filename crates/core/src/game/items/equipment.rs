@@ -467,7 +467,7 @@ pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i3
         return;
     };
     if (o.creature.items_scaled && level == 0)
-        || o.state.get("combatant").copied().unwrap_or(0) != 0
+        || o.creature.profile.combatant != 0
         || membership::in_party(game.world, creature)
     {
         return;

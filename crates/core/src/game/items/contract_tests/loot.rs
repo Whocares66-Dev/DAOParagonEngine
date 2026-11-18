@@ -1017,7 +1017,7 @@ fn an_emptied_body_bags_creature_starts_decaying_if_it_may() {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(false);
         if combatant {
-            s.b.w.get_mut(corpse).unwrap().insert_state("combatant", 1);
+            s.b.w.get_mut(corpse).unwrap().creature.profile.combatant = 1;
         }
         assert!(!s.b.w.get(corpse).unwrap().creature.decay.delay_set, "{case}");
         s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));

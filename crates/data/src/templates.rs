@@ -136,26 +136,23 @@ fn creature_script(file: &Creature) -> TemplateScript {
         ("allegiance.team", CreatureInt::TeamId),
         // ReadFields writes the TeamId into the original team too (0x0069B15A).
         ("allegiance.original_team", CreatureInt::TeamId),
-        ("rank", CreatureInt::Rank),
+        ("creature.profile.rank", CreatureInt::Rank),
         // The treasure scripts roll its loot by it (GetCreatureProperty 315).
-        ("treasure_category", CreatureInt::TreasureCategory),
+        ("creature.profile.treasure_category", CreatureInt::TreasureCategory),
         ("protection.plot", CreatureInt::Plot),
         // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
         ("map_marker.plot_giver", CreatureInt::IsPlotGiver),
         // Health and MaxHealth are not a creature's state: `CCCreature::ReadFields` (0x006C06F0) gives them to its Health
         // property, whose template read is the properties' to port; as keys here they were written and read by nothing.
         ("protection.immortal", CreatureInt::Immortal),
-        ("combatant", CreatureInt::Combatant),
-        ("gender", CreatureInt::Gender),
-        ("race", CreatureInt::Race),
-        ("package", CreatureInt::Package),
-        ("package_ai", CreatureInt::PackageAI),
+        ("creature.profile.combatant", CreatureInt::Combatant),
+        ("creature.identity.gender", CreatureInt::Gender),
+        ("creature.identity.race", CreatureInt::Race),
+        ("creature.profile.package", CreatureInt::Package),
+        ("creature.profile.package_ai", CreatureInt::PackageAI),
         // The template load reads CharType with the creature's own as its default (0x006C0A16, stored by 0x0069E480 at
         // 0x006C0A41), so a template without it leaves it unset (DAOLib dev/script_commands/players.md, IsHero).
-        (
-            paragon_core::world::creature::char_type::CHAR_TYPE,
-            CreatureInt::CharType,
-        ),
+        ("creature.profile.char_type", CreatureInt::CharType),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))

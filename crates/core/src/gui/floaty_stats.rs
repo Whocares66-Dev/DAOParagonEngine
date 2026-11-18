@@ -181,7 +181,7 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
         }),
         current: health(crate::world::properties::CURRENT),
         total: health(crate::world::properties::TOTAL),
-        rank: o.state.get("rank").copied().unwrap_or(0),
+        rank: o.creature.profile.rank,
     }
 }
 
@@ -408,7 +408,7 @@ mod tests {
         let n = stats_floaty_numbers(&world, id, false, false);
         assert_eq!((n.current, n.total), (40, 50));
         assert_eq!(n.rank, 0);
-        world.get_mut(id).unwrap().insert_state("rank", 3);
+        world.get_mut(id).unwrap().creature.profile.rank = 3;
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 3, "+0x4B0");
         let mut rows = crate::world::properties::definitions::Rows::new();
         rows.insert(
@@ -472,8 +472,8 @@ mod tests {
         let id = creature(&mut world);
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 0);
         let o = world.get_mut(id).unwrap();
-        o.insert_state("rank", 4);
-        o.insert_state(crate::game::combat::perception::IS_HOSTILE, 1);
+        o.creature.profile.rank = 4;
+        o.creature.hostility.is_hostile = true;
         o.creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);

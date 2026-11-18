@@ -27,8 +27,8 @@ fn two_frames(row: &Row) -> (World, u32, u32, Vec<u32>) {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     let friend = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
     set(&mut w, c, HEALTH_REGEN, BASE, 3.0);
-    template_field(&mut w, c, "combatant", row.combatant);
-    template_field(&mut w, c, "statue", row.statue);
+    template_field(&mut w, c, "creature.profile.combatant", row.combatant);
+    template_field(&mut w, c, "creature.statue.is_statue", row.statue);
     w.get_mut(c).unwrap().creature.heartbeat = Some(1.0);
     let stepped = frames(&mut w, &Sight::default(), &[16.0, 3001.0]);
     (w, c, friend, stepped)

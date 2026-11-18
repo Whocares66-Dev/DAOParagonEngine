@@ -174,7 +174,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         tag: _,              // the caller names the object
         follower_state: _,   // restored by the caller before this, as SetFollowerState's (0x006BEAA1)
         name_strref: _,      // not restored: the name is the template's unless the save has a text
-        importance: _,       // the caller's spawn keeps it (the Placed's importance, area_index::CREATURE_IMPORTANCE)
+        importance: _,       // the caller's spawn keeps it (the Placed's importance, `Profile::importance`)
         no_perm_death: _,    // with the states below (0x006BF699)
         can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
         controllable,        // through ForScript_SetControllable below (0x006BEEA1)
@@ -230,8 +230,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         for (key, value) in [
             ("allegiance.group", c.group),
             ("allegiance.team", c.team),
-            ("rank", c.rank),
-            ("race", c.race),
+            ("creature.profile.rank", c.rank),
+            ("creature.identity.race", c.race),
             ("protection.plot", c.plot.into()),
             ("map_marker.plot_giver", c.plot_giver.into()),
             ("interaction.interactive", c.interactive.into()),
@@ -239,7 +239,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             ("stealth", c.stealth),
             ("weapon_set", c.equipment_set),
             // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads.
-            ("no_perm_death", c.no_perm_death.into()),
+            ("creature.profile.no_permanent_death", c.no_perm_death.into()),
         ] {
             o.set_word(key, value);
         }
@@ -1502,7 +1502,7 @@ mod tests {
                 id,
                 &saved,
             );
-            assert_eq!(world.get(id).unwrap().state.get("no_perm_death"), Some(&state));
+            assert_eq!(world.get(id).unwrap().creature.profile.no_permanent_death, state != 0);
         }
     }
 

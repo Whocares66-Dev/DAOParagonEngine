@@ -108,13 +108,13 @@ fn main() {
         for (key, field) in [
             ("allegiance.group", CreatureInt::GroupId),
             ("allegiance.team", CreatureInt::TeamId),
-            ("rank", CreatureInt::Rank),
+            ("creature.profile.rank", CreatureInt::Rank),
             ("protection.plot", CreatureInt::Plot),
-            ("gender", CreatureInt::Gender),
-            ("race", CreatureInt::Race),
-            ("package", CreatureInt::Package),
-            ("package_ai", CreatureInt::PackageAI),
-            ("combatant", CreatureInt::Combatant),
+            ("creature.identity.gender", CreatureInt::Gender),
+            ("creature.identity.race", CreatureInt::Race),
+            ("creature.profile.package", CreatureInt::Package),
+            ("creature.profile.package_ai", CreatureInt::PackageAI),
+            ("creature.profile.combatant", CreatureInt::Combatant),
             ("protection.immortal", CreatureInt::Immortal),
         ] {
             if let Some(v) = utc.int(field) {

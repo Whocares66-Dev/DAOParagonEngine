@@ -137,9 +137,8 @@ pub(crate) fn decayable(world: &World, tables: &dyn Data, creature: u32) -> bool
     if o.creature.decay.delay_set {
         return true;
     }
-    let state = |key: &str| o.state.get(key).copied().unwrap_or(0);
-    if (state("no_perm_death") != 0 && !pooled(o))
-        || state("combatant") != 0
+    if (o.creature.profile.no_permanent_death && !pooled(o))
+        || o.creature.profile.combatant != 0
         || membership::pool(world).contains(&creature)
         || o.locals
             .ints
@@ -557,7 +556,7 @@ mod tests {
         // CanCorpseDecay 0x006A3AD0: the template's Combatant (+0xBD4) refuses before the behaviour is asked.
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().insert_state("combatant", 1);
+        w.get_mut(c).unwrap().creature.profile.combatant = 1;
         run(&mut w, 10.0, 7);
         assert!(w.get(c).is_some());
         set_decay_delay(&mut w, c, 0.0);
@@ -570,7 +569,7 @@ mod tests {
         // The NoPermDeath refusal needs +0xB60 clear: a pooled creature escapes it (CanCorpseDecay 0x006A3AD0).
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().insert_state("no_perm_death", 1);
+        w.get_mut(c).unwrap().creature.profile.no_permanent_death = true;
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
@@ -898,7 +897,7 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         bagged(&mut w, c);
-        w.get_mut(c).unwrap().insert_state("combatant", 1);
+        w.get_mut(c).unwrap().creature.profile.combatant = 1;
         w.set_money(c, PURSE);
         decay_corpse(&mut w, c, false);
         assert!(!stepped(&w, c));
@@ -1151,7 +1150,7 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         let partner = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().insert_state("combatant", 1);
+        w.get_mut(c).unwrap().creature.profile.combatant = 1;
         let r = w.sync_align_mut(c).record_mut();
         r.creature = Some(partner);
         r.rate = 1.0;
@@ -1166,7 +1165,7 @@ mod tests {
     fn update_corpse_decay_counts_nothing_for_a_corpse_that_may_not_decay() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().insert_state("combatant", 1);
+        w.get_mut(c).unwrap().creature.profile.combatant = 1;
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
         assert!(w.decay.pending.is_empty());

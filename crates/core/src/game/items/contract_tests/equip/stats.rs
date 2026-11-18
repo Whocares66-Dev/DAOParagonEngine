@@ -507,7 +507,7 @@ fn a_creature_is_scaled_unless_a_combatant_or_a_party_member() {
         assert!(b.equip(c, boots, BOOTS, ACTIVE), "{}", r.case);
         set_area_id(&mut b, c, AREA_54);
         if matches!(r.kind, Kind::Combatant) {
-            b.w.get_mut(c).unwrap().insert_state("combatant", 1);
+            b.w.get_mut(c).unwrap().creature.profile.combatant = 1;
         }
         b.w.get_mut(c).unwrap().creature.items_scaled = matches!(r.kind, Kind::Scaled);
         scale(&mut b, c, r.level);

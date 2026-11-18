@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::game::items::{ItemData, ItemTemplate};
-use crate::world::creature::char_type::CHAR_TYPE;
 
 /// The type of a save's destroy (11), item use (16) and net event (27) as `CAIEvent::ReadFromSave` (0x0079C0C0) keeps them.
 const DESTROY: i32 = 0xB;
@@ -107,7 +106,7 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
         let o = match char_type {
             Some(t) => {
                 if let Some(t) = t {
-                    w.get_mut(c).unwrap().insert_state(CHAR_TYPE, t);
+                    w.get_mut(c).unwrap().creature.profile.char_type = t;
                 }
                 c
             }

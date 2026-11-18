@@ -3,7 +3,6 @@
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use crate::world::creature::char_type::CHAR_TYPE;
 use crate::world::state::object::ObjectType;
 
 impl World {
@@ -35,7 +34,7 @@ impl World {
         );
         // A new creature has no tactics (the constructor leaves +0xC00 null); its join to the pool gives it them.
         if let Some(h) = self.objects.get_mut(&self.hero) {
-            h.insert_state(CHAR_TYPE, 1);
+            h.creature.profile.char_type = 1;
             // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
             h.allegiance.group = 0;
         }

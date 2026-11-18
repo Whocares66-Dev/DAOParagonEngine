@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::scripting::commands::names::{GET_STEALTH_ENABLED, IS_HERO};
-use crate::world::creature::char_type::{CHAR_TYPE, NO_CHAR_TYPE};
+use crate::world::creature::char_type::NO_CHAR_TYPE;
 
 /// When a script asks IsHero of an object, the creature shall immediately answer 1 for a creature whose CharType is
 /// exactly 1 and 0 for anything else. [IsHero 0x00660A20: GetObjectById's JZ at 0x00660A54, the cast's JZ at
@@ -46,17 +46,17 @@ fn is_hero_answers_a_creatures_char_type_of_1() {
             Of::Creature(char_type) => {
                 let it = creature(&mut w, area, 0, Vec3::ZERO);
                 if let Some(v) = char_type {
-                    template_field(&mut w, it, CHAR_TYPE, v);
+                    template_field(&mut w, it, "creature.profile.char_type", v);
                 }
                 it
             }
             Of::Placeable => {
                 let p = placeable(&mut w, area, Vec3::ZERO);
-                template_field(&mut w, p, CHAR_TYPE, 1);
+                template_field(&mut w, p, "creature.profile.char_type", 1);
                 p
             }
             Of::Area => {
-                template_field(&mut w, area, CHAR_TYPE, 1);
+                template_field(&mut w, area, "creature.profile.char_type", 1);
                 area
             }
             Of::Destroyed => {
@@ -85,7 +85,7 @@ fn a_destroy_spares_a_char_type_1_creature() {
     for c in cases {
         let (mut w, area) = world();
         let it = creature(&mut w, area, 0, Vec3::ZERO);
-        template_field(&mut w, it, CHAR_TYPE, c.char_type);
+        template_field(&mut w, it, "creature.profile.char_type", c.char_type);
         crate::world::destroy::queue(&mut w, it, 0.0);
         w.destroy_due();
         assert_eq!(w.get(it).is_some(), c.kept, "{}", c.name);

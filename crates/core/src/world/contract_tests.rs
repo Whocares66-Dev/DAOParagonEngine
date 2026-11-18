@@ -1802,9 +1802,7 @@ pub(super) fn tag_of(w: &World, o: u32) -> String {
 
 /// `o` of the character type `t` (`CCCreature` +0x7C4: 1 the hero's).
 pub(super) fn of_char_type(w: &mut World, o: u32, t: i32) {
-    w.get_mut(o)
-        .expect("the object")
-        .insert_state(crate::world::creature::char_type::CHAR_TYPE, t);
+    w.get_mut(o).expect("the object").creature.profile.char_type = t;
 }
 
 /// A script command of one object argument run by `caller`: the one cell it answers.

@@ -123,7 +123,7 @@ pub struct CreatureTemplateBytes {
 /// StealthRadius or Trackable). An `.are` instance's Trackable is `instance_state`'s.
 pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, i32)> {
     [
-        ("no_perm_death", f.no_perm_death.map(i32::from)),
+        ("creature.profile.no_permanent_death", f.no_perm_death.map(i32::from)),
         ("interaction.interactive", f.is_selectable.map(|v| i32::from(v != 0))),
     ]
     .into_iter()
@@ -268,7 +268,7 @@ pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str
             crate::world::objects::placeables::TREASURE_CATEGORY,
         )
     } else {
-        ("rank", "treasure_category")
+        ("creature.profile.rank", "creature.profile.treasure_category")
     };
     // Each class's reader reads its own fields: a placeable's (0x00750370) its lock, its trap and Useable, a creature's
     // (0x006C06F0) IsSelectable and Trackable; neither reads the other's.
@@ -1121,9 +1121,13 @@ mod tests {
                 ..Default::default()
             })
         };
-        assert_eq!(state(1), [("no_perm_death", 1)]);
-        assert_eq!(state(0), [("no_perm_death", 0)]);
-        assert_eq!(state(200), [("no_perm_death", 200)], "the byte, not its truth");
+        assert_eq!(state(1), [("creature.profile.no_permanent_death", 1)]);
+        assert_eq!(state(0), [("creature.profile.no_permanent_death", 0)]);
+        assert_eq!(
+            state(200),
+            [("creature.profile.no_permanent_death", 200)],
+            "the byte, not its truth"
+        );
     }
 
     /// 0x006C0A68 (`TEST AL, AL`, `SETNZ AL`) and 0x006C0A70: SetObjectInteractive is given whether IsSelectable is not 0.
@@ -1145,18 +1149,33 @@ mod tests {
     #[test]
     fn read_fields_0x006c06f0_a_template_without_a_byte_leaves_the_creatures_own() {
         assert!(creature_template_state(&CreatureTemplateBytes::default()).is_empty());
-        let mut state: std::collections::HashMap<&str, i32> =
-            [("no_perm_death", 1), ("interaction.interactive", 0)].into();
+        let mut state: std::collections::HashMap<&str, i32> = [
+            ("creature.profile.no_permanent_death", 1),
+            ("interaction.interactive", 0),
+        ]
+        .into();
         state.extend(creature_template_state(&CreatureTemplateBytes {
             is_selectable: Some(1),
             ..Default::default()
         }));
-        assert_eq!((state["no_perm_death"], state["interaction.interactive"]), (1, 1));
+        assert_eq!(
+            (
+                state["creature.profile.no_permanent_death"],
+                state["interaction.interactive"]
+            ),
+            (1, 1)
+        );
         state.extend(creature_template_state(&CreatureTemplateBytes {
             no_perm_death: Some(0),
             ..Default::default()
         }));
-        assert_eq!((state["no_perm_death"], state["interaction.interactive"]), (0, 1));
+        assert_eq!(
+            (
+                state["creature.profile.no_permanent_death"],
+                state["interaction.interactive"]
+            ),
+            (0, 1)
+        );
     }
 
     /// 0x006C0AB5 and 0x006C0AC0: the instance's Trackable is +0xB94 as the int it holds; an instance without it writes

@@ -113,7 +113,7 @@ fn a_new_creature_never_keeps_no_perm_death() {
     };
     let id = create(&mut w, None, made, spot(here));
     assert_ne!(id, OBJECT_INVALID);
-    assert_eq!(state_of(&w, id, "no_perm_death"), None);
+    assert_eq!(state_of(&w, id, "creature.profile.no_permanent_death"), Some(0));
 }
 
 /// If the controlled creature is in no area, then CreateObject shall immediately make nothing and answer OBJECT_INVALID.

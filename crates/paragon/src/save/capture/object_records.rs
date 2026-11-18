@@ -201,12 +201,12 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         // A group not given is the constructor's -1 (0x00699670, +0x3C0), as the core reads it.
         group: o.allegiance.group,
         team: paragon_core::world::area_objects::team_id(o),
-        race: state("race").unwrap_or(0),
-        rank: state("rank").unwrap_or(0),
+        race: o.creature.identity.race,
+        rank: o.creature.profile.rank,
         // `CCCreature::SaveToStruct` (0x006B2470): the importance +0xCF8 as 0x3F87 (0x006B24CB), NoPermDeath +0xBD8 as
         // 0x4060 (0x006B2F23).
-        importance: state(paragon_core::world::area_index::CREATURE_IMPORTANCE).unwrap_or(0),
-        no_perm_death: state("no_perm_death").unwrap_or(0) != 0,
+        importance: o.creature.profile.importance,
+        no_perm_death: o.creature.profile.no_permanent_death,
         // The corpse's clock (+0xC88, ms) and its body bag (+0x790), kept as the engine saves them (SAVES.md "Dead creatures").
         time_since_death: o.creature.decay.dead_ms as i32,
         body_bag_id: state("body_bag").map(|b| b as u32),
@@ -1057,9 +1057,7 @@ mod tests {
     #[test]
     fn save_to_struct_0x006b2470_writes_the_importance() {
         let saved = written(|w, c| {
-            w.get_mut(c)
-                .unwrap()
-                .insert_state(paragon_core::world::area_index::CREATURE_IMPORTANCE, 1);
+            w.get_mut(c).unwrap().creature.profile.importance = 1;
         });
         assert_eq!(saved.importance, 1);
         assert_eq!(written(|_, _| {}).importance, 0);
@@ -1110,7 +1108,7 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_no_perm_death() {
         assert!(!written(|_, _| {}).no_perm_death);
         let saved = written(|w, c| {
-            w.get_mut(c).unwrap().insert_state("no_perm_death", 1);
+            w.get_mut(c).unwrap().creature.profile.no_permanent_death = true;
         });
         assert!(saved.no_perm_death);
     }

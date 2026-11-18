@@ -162,11 +162,9 @@ pub(crate) fn object_updates(world: &World, id: u32) -> bool {
 /// Combatant alone: the client pass is `ClientAIMaster`'s, over its id list ([`crate::world::objects::scene::client_listed`]), not
 /// `CCCreature::Update`'s, so none of [`updates`]' tests (the AI level list, active, the slice's budget, a hold) applies.
 pub fn client_update_combatant_block(world: &World, id: u32) -> bool {
-    world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && state(world, id, "combatant") == 0
-}
-
-fn state(world: &World, id: u32, key: &str) -> i32 {
-    world.get(id).and_then(|o| o.state.get(key).copied()).unwrap_or(0)
+    world
+        .get(id)
+        .is_some_and(|o| o.kind == ObjectType::Creature && o.creature.profile.combatant == 0)
 }
 
 /// Queues an event to the creature through `AIMaster::AddEventDeltaTime` (0x0064ACE0) with no delay, the creature the
@@ -645,7 +643,7 @@ mod tests {
     fn refresh_is_in_party_0x006bd4d0_a_combatant_skips_the_member_block() {
         let (mut w, c) = setup();
         let o = w.get_mut(c).unwrap();
-        o.insert_state("combatant", 1);
+        o.creature.profile.combatant = 1;
         o.creature.timers.effects_dirty = true;
         o.creature.timers.stealth_dirty = true;
         assert!(!client_update_combatant_block(&w, c));
@@ -1209,7 +1207,7 @@ mod tests {
         w.get_mut(c).unwrap().insert_state("statue", 1);
         let combatant_block = |w: &World| crate::frame::turn_of(w, c).is_some_and(|t| t.combatant_block);
         assert!(combatant_block(&w) && !statue_block(&w));
-        w.get_mut(c).unwrap().insert_state("combatant", 1);
+        w.get_mut(c).unwrap().creature.profile.combatant = 1;
         assert!(updates(&w, c) && !combatant_block(&w));
     }
 

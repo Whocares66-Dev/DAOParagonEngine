@@ -537,14 +537,14 @@ fn threat_cools_and_nears_at_each_update_in_combat_and_the_most_hated_is_first()
     );
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]), [F(19.0)]);
     let before = table(&w, c);
-    w.get_mut(c).unwrap().insert_state("combatant", 1);
+    w.get_mut(c).unwrap().creature.profile.combatant = 1;
     pass(&mut w, 2000.0);
     assert_eq!(
         table(&w, c),
         before,
         "a creature whose turn runs no statue block is not updated"
     );
-    w.get_mut(c).unwrap().insert_state("combatant", 0);
+    w.get_mut(c).unwrap().creature.profile.combatant = 0;
     pass(&mut w, 100_000.0);
     assert_eq!(
         call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]),

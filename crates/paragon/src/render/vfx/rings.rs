@@ -129,8 +129,7 @@ pub(crate) fn selection_rings(
         // The callers of `UpdateSelectionRing` (EFFECTS.md): the creature's update (`AIUpdate` 0x006BD4D0, 0x006BD6C7: one
         // the throttle let through, and not a `Combatant` +0xBD4), the paused pass, a model's build (force 1, 0x006BE1CA) and
         // the cursor coming onto or off the creature (`SetCursorTargeted` 0x006AAE00, 0x006AAE12).
-        let updated =
-            UpdateGate::dt(gate, time.delta_secs()).is_some() && o.state.get("combatant").copied().unwrap_or(0) == 0;
+        let updated = UpdateGate::dt(gate, time.delta_secs()).is_some() && o.creature.profile.combatant == 0;
         let built = figure.is_some_and(|f| f.is_changed());
         let cursor = state.targeted != inputs.targeted;
         state.targeted = inputs.targeted;

@@ -2185,7 +2185,7 @@ fn get_can_die_permanently_a_creature_outside_the_pool_without_no_perm_death_can
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
-    w.get_mut(c).unwrap().insert_state("no_perm_death", 0);
+    w.get_mut(c).unwrap().creature.profile.no_permanent_death = false;
     assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
 }
 
@@ -2195,7 +2195,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
     let mut w = World::default();
     let c = creature(&mut w);
     for flag in [1, 2, -1] {
-        w.get_mut(c).unwrap().insert_state("no_perm_death", flag);
+        w.get_mut(c).unwrap().creature.profile.no_permanent_death = flag != 0;
         assert_eq!(can_die_permanently(&mut w, c, c), [I(0)], "flag {flag}");
     }
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::AVAILABLE);
@@ -2207,7 +2207,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
 fn get_can_die_permanently_a_pool_member_cannot() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().insert_state("no_perm_death", 0);
+    w.get_mut(c).unwrap().creature.profile.no_permanent_death = false;
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
@@ -2219,7 +2219,7 @@ fn get_can_die_permanently_the_hero_cannot() {
     let c = creature(&mut w);
     let hero = w.hero();
     assert_eq!(w.get(hero).unwrap().kind, ObjectType::Creature);
-    assert!(!w.get(hero).unwrap().state.contains_key("no_perm_death"));
+    assert!(!w.get(hero).unwrap().creature.profile.no_permanent_death);
     assert_eq!(can_die_permanently(&mut w, c, hero), [I(0)]);
 }
 
@@ -2248,7 +2248,7 @@ fn get_can_die_permanently_anything_not_a_creature_cannot() {
     let mut w = World::default();
     let c = creature(&mut w);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    w.get_mut(p).unwrap().insert_state("no_perm_death", 0);
+    w.get_mut(p).unwrap().creature.profile.no_permanent_death = false;
     for o in [p, 9999, OBJECT_INVALID] {
         assert_eq!(can_die_permanently(&mut w, c, o), [I(0)], "object {o}");
     }
@@ -2274,7 +2274,7 @@ fn get_can_die_permanently_changes_nothing() {
     let c = creature(&mut w);
     let a = creature(&mut w);
     crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::AVAILABLE);
-    w.get_mut(c).unwrap().insert_state("no_perm_death", 1);
+    w.get_mut(c).unwrap().creature.profile.no_permanent_death = true;
     let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().state.clone());
     let before = (states(&w), crate::game::party::membership::pool(&w));
     for o in [c, a, w.hero()] {

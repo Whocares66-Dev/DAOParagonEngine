@@ -370,7 +370,7 @@ pub(crate) fn read_property_tables(world: &mut World, tables: &dyn Data) {
 pub fn tick_cooldowns(world: &mut World, seconds: f32) {
     for id in world.ids() {
         let Some(o) = world.get(id) else { continue };
-        if o.abilities.cooldowns().entries().is_empty() || o.state.get("combatant").copied().unwrap_or(0) != 0 {
+        if o.abilities.cooldowns().entries().is_empty() || o.creature.profile.combatant != 0 {
             continue;
         }
         let Some(dt) = world.client_secs(id, seconds) else {
