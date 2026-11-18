@@ -320,6 +320,11 @@ fn a_shared_tree_is_applied_with_the_first_and_removed_with_the_last() {
     assert_eq!(steps[1], [tree(0)], "the second: counted");
     assert_eq!(steps[2], [tree(0)], "one still wants it");
     assert_eq!(steps[3], [tree(0), tree(2)], "the last: removed");
+    let (mut w, c) = scene();
+    for _ in 0..2 {
+        run_with(&mut w, &rows, OBJECT_INVALID, ADD_ABILITY, &[O(c), I(TOUGH)]);
+    }
+    assert_eq!(tree_orders(&w, c), [tree(0)], "given again while held: not asked again");
 }
 
 /// When character creation clears a kind of list (1 to 3, or 0 for all three), the abilities shall immediately take

@@ -49,6 +49,27 @@ fn a_cooldown_set_is_read_at_once() {
     let (mut w, cr) = scene();
     cooling(&mut w, cr, f32::NAN);
     assert!(left(&mut w, cr, TOUGH, "").is_nan(), "a NaN is kept as set");
+    let (mut w, cr) = scene();
+    give(&mut w, cr, TOUGH);
+    assert!(
+        run(
+            &mut w,
+            SET_COOLDOWN,
+            &[O(cr), I(TOUGH), F(7.5), Value::String("".into())]
+        )
+        .is_empty(),
+        "four arguments: pushes nothing"
+    );
+    assert_eq!(
+        left(&mut w, cr, TOUGH, ""),
+        7.5,
+        "the object, the ability, the seconds, the tag popped in order"
+    );
+    assert!(
+        run(&mut w, SET_COOLDOWN, &[O(cr), I(TOUGH), F(5.0)]).is_empty(),
+        "three arguments: pushes nothing"
+    );
+    assert_eq!(left(&mut w, cr, TOUGH, ""), 5.0, "three arguments: the empty tag's");
 }
 
 /// When a script reads or sets a timer, the cooldowns shall find it by the ability exactly and the tag without case,
@@ -125,6 +146,12 @@ fn a_cooldown_is_set_only_for_a_timer_the_creature_holds() {
     }
     let (mut w, cr) = scene();
     with_potion(&mut w, cr, "pot");
+    set_cooldown(&mut w, cr, POTION, 5.0, "belt");
+    assert_eq!(
+        left(&mut w, cr, POTION, "belt"),
+        0.0,
+        "under another item's tag it is not"
+    );
     set_cooldown(&mut w, cr, POTION, 5.0, "POT");
     assert_eq!(left(&mut w, cr, POTION, "pot"), 5.0, "under its item's tag it is set");
 }

@@ -144,19 +144,17 @@ mod tests {
     use crate::math::Vec3;
     use crate::scripting::commands::names::GET_ITEM_IN_EQUIP_SLOT;
     use crate::scripting::commands::names::{
-        ENGINE_SET_MODAL_ABILITY_GUI, GET_CLASS_RANK, GET_CREATURE_CAN_BE_TRACKED, IS_MODAL_ABILITY_ACTIVE,
-        RESET_REACTION, SET_CLASS_RANK, SET_CREATURE_CAN_BE_TRACKED, SET_GROUP_ID, SET_REACTION_OVERRIDE,
+        GET_CLASS_RANK, GET_CREATURE_CAN_BE_TRACKED, RESET_REACTION, SET_CLASS_RANK, SET_CREATURE_CAN_BE_TRACKED,
+        SET_GROUP_ID, SET_REACTION_OVERRIDE,
     };
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::world::World;
     use crate::world::creature::tests_support::ability_command;
-    use crate::world::creature::tests_support::add;
     use crate::world::creature::tests_support::creature_with_ranks;
     use crate::world::creature::tests_support::held;
     use crate::world::creature::tests_support::ranks_of;
     use crate::world::creature::tests_support::stranger;
-    use crate::world::creature::tests_support::tree_orders;
     use crate::world::state::object::ObjectType;
 
     /// `Notifications::AddUberAbilityAlert` 0x006291C0: no banner for an ability whose GUI record's GUIType is 12 (the JZ
@@ -207,222 +205,6 @@ mod tests {
                 ability_type: 2,
             }]
         );
-    }
-
-    fn survival_rank(w: &World) -> i32 {
-        crate::game::combat::perception::survival(w).rank
-    }
-
-    /// `AddAbility` 0x0071EB07: `GetAbilityType` (0x00719990) answering 0 returns at once: a type-0 ability is not held
-    /// afterwards and asks no tree.
-    #[test]
-    fn add_ability_0x0071eac0_does_not_add_a_type_0_ability() {
-        let mut w = World::default();
-        let c = stranger(&mut w);
-        add(&mut w, c, 12);
-        assert!(held(&w, c).is_empty());
-        assert!(tree_orders(&w, c).is_empty());
-    }
-
-    /// `AddAbility` 0x0071EB52 (`FindOrAppend` 0x0076B540): an ability not held is appended, after those already held.
-    #[test]
-    fn add_ability_0x0071eac0_appends_a_new_ability_after_those_held() {
-        let mut w = World::default();
-        let c = stranger(&mut w);
-        add(&mut w, c, 14);
-        add(&mut w, c, 10);
-        assert_eq!(held(&w, c), [14, 10], "the talents' list");
-    }
-
-    /// `AddAbility` 0x0071EB1C: an ability already held (`HasAbility` 0x0071BEC0) is not added again: the list keeps its
-    /// length and order.
-    #[test]
-    fn add_ability_0x0071eac0_does_not_add_a_held_ability_again() {
-        let mut w = World::default();
-        let c = stranger(&mut w);
-        add(&mut w, c, 10);
-        add(&mut w, c, 11);
-        add(&mut w, c, 10);
-        assert_eq!(held(&w, c), [10, 11]);
-    }
-
-    /// `AddAbility` 0x0071EB21, 0x0071EB2E: an ability already held, not an item's, returns before everything: no tree
-    /// asked again and the party's tracking not worked out again (a rank given behind its back stays unseen).
-    #[test]
-    fn add_ability_0x0071eac0_a_held_ability_changes_nothing() {
-        let mut w = World::default();
-        let hero = w.hero();
-        add(&mut w, hero, 10);
-        let orders = tree_orders(&w, hero);
-        add(&mut w, hero, 10);
-        assert_eq!(tree_orders(&w, hero), orders);
-        assert_eq!(held(&w, hero).iter().filter(|a| **a == 10).count(), 1);
-        w.get_mut(hero)
-            .unwrap()
-            .abilities
-            .give(crate::game::abilities::held::AbilityType::Talent, 100_051);
-        add(&mut w, hero, 10);
-        assert_eq!(survival_rank(&w), 0, "the tracking was not worked out again");
-    }
-
-    /// `AddAbility` 0x0071EB71-0x0071EB7F: a new ability on a creature in the party (`CCParty::IsInParty` 0x00631830) works
-    /// the party's tracking out again: a Survival rank given to the hero is tracked at once.
-    #[test]
-    fn add_ability_0x0071eac0_a_party_members_new_ability_works_the_tracking_out_again() {
-        let mut w = World::default();
-        let hero = w.hero();
-        add(&mut w, hero, 100_052);
-        assert_eq!(survival_rank(&w), 2);
-    }
-
-    /// `AddAbility` 0x0071EB73: a new ability on a creature not in the party skips `CCParty::UpdateSurvival`: a rank the
-    /// hero was given behind the tracking's back stays unseen until a party member's add works it out.
-    #[test]
-    fn add_ability_0x0071eac0_a_new_ability_outside_the_party_leaves_the_tracking() {
-        let mut w = World::default();
-        let hero = w.hero();
-        w.get_mut(hero)
-            .unwrap()
-            .abilities
-            .give(crate::game::abilities::held::AbilityType::Talent, 100_051);
-        let s = stranger(&mut w);
-        add(&mut w, s, 10);
-        assert!(held(&w, s).contains(&10));
-        assert_eq!(survival_rank(&w), 0, "not worked out for a stranger's add");
-        add(&mut w, hero, 11);
-        assert_eq!(survival_rank(&w), 1);
-    }
-
-    /// `AddAbility` 0x0071EBCB-0x0071EBFE: a new ability's tree (abi_base GUIType -> guitypes BlendTree) is applied, kind 0,
-    /// for the first ability wanting it, and counted.
-    #[test]
-    fn add_ability_0x0071eac0_applies_a_new_abilitys_tree_for_the_first_that_wants_it() {
-        use crate::world::properties::TreeOrder;
-        let mut w = World::default();
-        let c = stranger(&mut w);
-        add(&mut w, c, 10);
-        assert_eq!(
-            tree_orders(&w, c),
-            [TreeOrder::Apply {
-                kind: 0,
-                name: "tree_a".to_owned()
-            }]
-        );
-    }
-
-    /// `AddAbility` 0x0071EBDF: a second ability wanting a tree already counted raises the count only; the tree is not
-    /// applied again.
-    #[test]
-    fn add_ability_0x0071eac0_a_second_ability_of_a_tree_only_counts_it() {
-        let mut w = World::default();
-        let c = stranger(&mut w);
-        add(&mut w, c, 10);
-        add(&mut w, c, 11);
-        assert_eq!(tree_orders(&w, c).len(), 1);
-    }
-
-    /// SetModalAbility (0x00669E80, into `Engine_SetModalAbilityGUI` 0x0071DA90 at 0x00669F0A): on a creature, switch 1 adds
-    /// the ability to its modal list and 0 takes it out, as IsModalAbilityActive then reads (the Rage demon's MONSTER_AURA_FIRE).
-    #[test]
-    fn a_modal_ability_switched_on_and_off() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(0)]);
-        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(90151), I(1)]);
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(1)]);
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90152)]), [I(0)]);
-        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(90151), I(0)]);
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(0)]);
-    }
-
-    /// SetModalAbility (0x00669E80) hands the switch on to `Engine_SetModalAbilityGUI` (0x0071DA90) as given, which removes
-    /// only for 0: any other int, 2 among them, switches the mode on.
-    #[test]
-    fn set_modal_ability_0x00669e80_any_switch_but_0_is_on() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(7), I(2)]);
-        assert_eq!(w.get(c).unwrap().creature.modal, [7]);
-        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(9), I(-1)]);
-        assert_eq!(w.get(c).unwrap().creature.modal, [7, 9]);
-    }
-
-    /// The first int popped (into [ESP+8], 0x00669EB6) is the ability and the second ([ESP+4], 0x00669ED0) the switch, pushed
-    /// as the callee's first and second arguments (0x00669EFB..0x00669EFC).
-    #[test]
-    fn set_modal_ability_0x00669e80_pops_the_ability_then_the_switch() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(5), I(1)]);
-        assert_eq!(w.get(c).unwrap().creature.modal, [5]);
-        // Switch 0 for ability 1: ability 1 is not listed, so nothing changes; were the two swapped, the first call would
-        // have listed ability 1 and this one would add ability 0.
-        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(1), I(0)]);
-        assert_eq!(w.get(c).unwrap().creature.modal, [5]);
-    }
-
-    /// The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00669EE8): a placeable, or an id with no object, is
-    /// none and nothing is done (`JZ` at 0x00669EEF): no mode listed and no ability GUI change recorded.
-    #[test]
-    fn set_modal_ability_0x00669e80_does_nothing_for_an_object_not_a_creature() {
-        let mut w = World::default();
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        assert!(call(&mut w, p, ENGINE_SET_MODAL_ABILITY_GUI, &[O(p), I(7), I(1)]).is_empty());
-        let o = w.get(p).unwrap();
-        assert!(o.creature.modal.is_empty());
-        assert!(o.creature.ability_gui.is_empty());
-        let none = p + 1000;
-        assert!(call(&mut w, p, ENGINE_SET_MODAL_ABILITY_GUI, &[O(none), I(7), I(1)]).is_empty());
-        assert!(w.get(none).is_none());
-    }
-
-    /// The handler returns 0 with nothing pushed (`XOR EAX, EAX` at 0x00669F0F): the script's stack is left empty, on as off.
-    #[test]
-    fn set_modal_ability_0x00669e80_pushes_nothing() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        assert!(call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(7), I(1)]).is_empty());
-        assert!(call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(7), I(0)]).is_empty());
-    }
-
-    /// IsModalAbilityActive (0x0066DD80) pops the object first (0x0066DDA1), then the ability (0x0066DDC1): a creature whose
-    /// stats' list holds the ability answers 1, one whose list does not answers 0.
-    #[test]
-    fn is_modal_ability_active_pops_the_object_then_the_ability() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.modal = vec![7, 9];
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(9)]), [I(1)]);
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(8)]), [I(0)]);
-    }
-
-    /// A creature whose modal list does not hold the ability answers 0 (`VectorContains` 0x008663A0 at 0x0066DDFC answering
-    /// 0), with other abilities in the list or with none.
-    #[test]
-    fn is_modal_ability_active_is_0_for_an_ability_not_in_the_list() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(9)]), [I(0)]);
-        w.get_mut(c).unwrap().creature.modal = vec![7, 10];
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(9)]), [I(0)]);
-    }
-
-    /// The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x0066DDD5): an object not a creature answers 0
-    /// (`JZ` at 0x0066DDDC) whatever its list holds.
-    #[test]
-    fn is_modal_ability_active_is_0_for_an_object_not_a_creature() {
-        let mut w = World::default();
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        w.get_mut(p).unwrap().creature.modal = vec![9];
-        assert_eq!(call(&mut w, p, IS_MODAL_ABILITY_ACTIVE, &[O(p), I(9)]), [I(0)]);
-    }
-
-    /// An id naming no object answers 0, the answer the handler starts with (`XOR ESI, ESI` at 0x0066DD9F).
-    #[test]
-    fn is_modal_ability_active_is_0_for_no_object() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c + 1000), I(9)]), [I(0)]);
     }
 
     #[test]

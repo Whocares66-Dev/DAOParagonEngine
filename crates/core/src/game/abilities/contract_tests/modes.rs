@@ -212,21 +212,29 @@ fn a_mode_switched_on_is_listed_last_and_one_switched_off_alone_leaves() {
     struct Row {
         case: &'static str,
         before: &'static [i32],
-        switch: (i32, bool),
+        /// The ability and the switch the script passes, the ability popped first.
+        switch: (i32, i32),
         after: &'static [i32],
     }
     #[rustfmt::skip]
     let rows = [
-        Row { case: "on: last", before: &[SPIDER], switch: (BEAR, true), after: &[SPIDER, BEAR] },
-        Row { case: "on again: no change, not moved", before: &[BEAR, SPIDER], switch: (BEAR, true), after: &[BEAR, SPIDER] },
-        Row { case: "off: only it, the order kept", before: &[SPIDER, OTHER, PLAIN], switch: (OTHER, false), after: &[SPIDER, PLAIN] },
-        Row { case: "off of one not listed: no change", before: &[SPIDER, PLAIN], switch: (BEAR, false), after: &[SPIDER, PLAIN] },
-        Row { case: "on after an off: the end of the order, not its id's place", before: &[BEAR, PLAIN], switch: (OTHER, true), after: &[BEAR, PLAIN, OTHER] },
+        Row { case: "on: last", before: &[SPIDER], switch: (BEAR, 1), after: &[SPIDER, BEAR] },
+        Row { case: "on by 2: any switch but 0 is on", before: &[], switch: (BEAR, 2), after: &[BEAR] },
+        Row { case: "on by -1", before: &[SPIDER], switch: (OTHER, -1), after: &[SPIDER, OTHER] },
+        Row { case: "on again: no change, not moved", before: &[BEAR, SPIDER], switch: (BEAR, 1), after: &[BEAR, SPIDER] },
+        Row { case: "off: only it, the order kept", before: &[SPIDER, OTHER, PLAIN], switch: (OTHER, 0), after: &[SPIDER, PLAIN] },
+        Row { case: "off of one not listed: no change", before: &[SPIDER, PLAIN], switch: (BEAR, 0), after: &[SPIDER, PLAIN] },
+        Row { case: "on after an off: the end of the order, not its id's place", before: &[BEAR, PLAIN], switch: (OTHER, 1), after: &[BEAR, PLAIN, OTHER] },
     ];
     for row in rows {
         let (mut w, c) = scene();
         in_modes(&mut w, c, row.before);
-        switch_mode(&mut w, c, row.switch.0, row.switch.1);
+        let (ability, switch) = row.switch;
+        assert!(
+            run(&mut w, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(ability), I(switch)]).is_empty(),
+            "{}: pushes nothing",
+            row.case
+        );
         assert_eq!(modes(&w, c), row.after, "{}", row.case);
         for ability in [BEAR, SPIDER, PLAIN, OTHER] {
             assert_eq!(
@@ -244,6 +252,26 @@ fn a_mode_switched_on_is_listed_last_and_one_switched_off_alone_leaves() {
     assert!(
         modes(&w, c).is_empty() && queued(&w, c).is_empty(),
         "no creature: nothing listed or queued"
+    );
+    assert!(
+        run(&mut w, ENGINE_SET_MODAL_ABILITY_GUI, &[O(no_object), I(BEAR), I(1)]).is_empty(),
+        "no object: the script's switch pushes nothing"
+    );
+    assert!(
+        !mode_on(&mut w, no_object, BEAR),
+        "no object: IsModalAbilityActive answers 0"
+    );
+    let area = area_of(&w, c);
+    let p = placeable(&mut w, area);
+    assert!(run(&mut w, ENGINE_SET_MODAL_ABILITY_GUI, &[O(p), I(BEAR), I(1)]).is_empty());
+    assert!(
+        modes(&w, p).is_empty() && interface_told(&w, p).is_empty(),
+        "a placeable: nothing listed or told"
+    );
+    in_modes(&mut w, p, &[BEAR]);
+    assert!(
+        !mode_on(&mut w, p, BEAR),
+        "a placeable answers 0 whatever its list holds"
     );
 }
 

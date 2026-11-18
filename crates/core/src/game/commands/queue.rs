@@ -880,111 +880,12 @@ pub(crate) fn queue_command(
 #[cfg(test)]
 mod commands_tests {
     use crate::math::Vec3;
-    use crate::scripting::commands::names::{ENGINE_APPLY_EFFECT_ON_OBJECT, GET_REMAINING_COOLDOWN, SET_COOLDOWN};
+    use crate::scripting::commands::names::ENGINE_APPLY_EFFECT_ON_OBJECT;
     use crate::test_support::{call, creature, world};
     use crate::{
         game::commands::{ATTACK, CommandData},
         world::World,
     };
-
-    /// `SetCooldown` (0x0066A150, command 194) with 3 arguments pops no tag (`0066a1e6 CMP argc,4 / JL`), and
-    /// `GetRemainingCooldown` (0x0066A280, command 195) with 2 pops none (`0066a2fc CMP argc,3 / JL`): the empty tag.
-    #[test]
-    fn set_cooldown_0x0066a150_and_get_remaining_cooldown_0x0066a280_take_an_empty_tag_when_short() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
-        let (mut w, _) = world();
-        let hero = w.hero();
-        // The creature's own ability: its entry is the one under the empty tag, which the short calls pass.
-        w.get_mut(hero)
-            .unwrap()
-            .abilities
-            .give(crate::game::abilities::held::AbilityType::Talent, 1);
-        assert_eq!(call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(1), F(5.0)]), []);
-        assert_eq!(call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(1)]), [F(5.0)]);
-    }
-
-    /// `SetCooldown` (0x0066A150, command 194) reaches `CooldownManager::SetCooldown` 0x0071D630 (CALL at 0x0066A247), which
-    /// writes only an entry that exists: the ability's own (an empty tag) for a creature that has it, or an item ability's
-    /// under the tag of the item it was given with; another item tag, or an ability the creature lacks, keeps no cooldown.
-    #[test]
-    fn set_cooldown_0x0066a150_writes_only_an_existing_entry() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
-        use crate::world::state::object::ObjectType;
-        let (mut w, _) = world();
-        let hero = w.hero();
-        assert_eq!(w.get(hero).unwrap().kind, ObjectType::Creature);
-        w.get_mut(hero)
-            .unwrap()
-            .abilities
-            .give(crate::game::abilities::held::AbilityType::Talent, 10);
-        let ring = w.add(
-            ObjectType::Item,
-            "ring",
-            "ring",
-            crate::scripting::value::OBJECT_INVALID,
-            crate::math::Vec3::ZERO,
-        );
-        crate::scripting::delivery::functions(&mut w).add_ability(
-            hero,
-            20,
-            Some(ring),
-            crate::game::abilities::giving::Acquisition::Live,
-        );
-        let set = |w: &mut crate::world::World, ability: i32, tag: &str| {
-            call(w, hero, SET_COOLDOWN, &[O(hero), I(ability), F(5.0), S(tag.into())]);
-            call(w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(ability), S(tag.into())])
-        };
-        assert_eq!(set(&mut w, 10, ""), [F(5.0)], "the creature's own ability");
-        assert_eq!(set(&mut w, 11, ""), [F(0.0)], "an ability it does not have");
-        assert_eq!(set(&mut w, 20, "ring"), [F(5.0)], "an item ability's instance");
-        assert_eq!(set(&mut w, 20, "belt"), [F(0.0)], "an item tag with no instance");
-    }
-
-    /// `SetCooldown` (0x0066A150) pops the object (0x0066A191), the ability (0x0066A1AD), the seconds (0x0066A1C7) and
-    /// the tag (0x0066A1F3) in that order, and pushes nothing (`XOR EAX,EAX` at 0x0066A25D, no StackPush).
-    #[test]
-    fn set_cooldown_0x0066a150_pops_object_ability_seconds_tag_and_pushes_nothing() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
-        let (mut w, _) = world();
-        let hero = w.hero();
-        w.get_mut(hero)
-            .unwrap()
-            .abilities
-            .give(crate::game::abilities::held::AbilityType::Talent, 3);
-        assert_eq!(
-            call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(3), F(7.5), S("".into())]),
-            []
-        );
-        assert_eq!(
-            call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(3), S("".into())]),
-            [F(7.5)]
-        );
-    }
-
-    /// `SetCooldown` (0x0066A150): an object that is no creature (`GetCreatureById` 0x005D58C0 answers 0, `JZ` at
-    /// 0x0066A226) reaches no `CCCreatureStats::SetCooldown`, so it keeps no cooldown even with the ability on it.
-    #[test]
-    fn set_cooldown_0x0066a150_sets_nothing_on_an_object_that_is_no_creature() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
-        let (mut w, area) = world();
-        let hero = w.hero();
-        let p = w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            area,
-            Vec3::ZERO,
-        );
-        w.get_mut(p)
-            .unwrap()
-            .abilities
-            .give(crate::game::abilities::held::AbilityType::Talent, 1);
-        assert_eq!(
-            call(&mut w, hero, SET_COOLDOWN, &[O(p), I(1), F(5.0), S("".into())]),
-            []
-        );
-        assert_eq!(w.get(p).unwrap().abilities.cooldowns().remaining(1, ""), 0.0);
-    }
 
     /// `EffectsManager::ApplyEffectType2` (0x007A01A0, 0x007A01CD): the type 2 effect's visual starts only with the LootShimmer
     /// option on; its own int 0 is written the row 0x47B either way (`MOV ECX,ESI` at 0x007A01B3: the effect's arrays, not the
@@ -1038,28 +939,6 @@ mod commands_tests {
         use crate::game::effects::shimmer::SHIMMER_ROW;
         assert_eq!(shown(&mut w, false), (0, false));
         assert_eq!(shown(&mut w, true), (SHIMMER_ROW, true));
-    }
-
-    /// `CooldownManager::SetCooldown` (0x0071D630): a time under 0 is stored as 0 (`0071D66E JP` keeps what is not under 0).
-    #[test]
-    fn set_cooldown_0x0071d630_stores_a_negative_time_as_0() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
-        let (mut w, _) = world();
-        let hero = w.hero();
-        w.get_mut(hero)
-            .unwrap()
-            .abilities
-            .give(crate::game::abilities::held::AbilityType::Talent, 7);
-        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(7), F(5.0), S("".into())]);
-        assert_eq!(
-            call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(7), S("".into())]),
-            [F(5.0)]
-        );
-        call(&mut w, hero, SET_COOLDOWN, &[O(hero), I(7), F(-3.0), S("".into())]);
-        assert_eq!(
-            call(&mut w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(7), S("".into())]),
-            [F(0.0)]
-        );
     }
 
     /// `CCCreature::PlayMissEvadeReaction` (0x006AAE20) counts the attacker's waiting commands (the list at +0x2CC, size +0x2D4,

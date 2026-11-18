@@ -4,7 +4,6 @@ use crate::game::combat::tests::call;
 use crate::math::Vec3;
 use crate::scripting::value::Value;
 use crate::scripting::value::Value::Int as I;
-use crate::scripting::value::Value::Object as O;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -42,26 +41,6 @@ impl crate::world::game::Data for AddRows {
             _ => None,
         }
     }
-}
-
-/// The script's AddAbility (253, the native 0x00669AB0 calling `AddAbility` 0x0071EAC0 at 0x00669BCB) of `ability` on
-/// `o`, no banner asked, with [`AddRows`].
-pub(crate) fn add(w: &mut World, o: u32, ability: i32) {
-    use crate::scripting::machine::{Machine, Op, Script};
-    let ops = vec![
-        Op::Const(I(0)),
-        Op::Const(I(ability)),
-        Op::Const(O(o)),
-        Op::Action {
-            command: crate::scripting::commands::names::ADD_ABILITY,
-            args: 3,
-        },
-        Op::Retn,
-    ];
-    let script = std::sync::Arc::new(Script::assemble("t", ops));
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = Some(&AddRows);
-    Machine::default().run(&script, &mut f).unwrap();
 }
 
 /// One of the abilities' script commands (HasAbility 252, AddAbility 253, RemoveAbility 254: the native 0x00669AB0)

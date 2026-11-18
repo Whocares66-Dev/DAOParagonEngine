@@ -522,11 +522,6 @@ pub(super) fn set_cooldown(w: &mut World, c: u32, ability: i32, seconds: f32, ta
     );
 }
 
-/// The scripts' Engine_SetModalAbilityGUI of `ability` on or off for `c`.
-pub(super) fn switch_mode(w: &mut World, c: u32, ability: i32, on: bool) {
-    run(w, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(ability), I(i32::from(on))]);
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Readers: what a script, the event queue or the host reads.
 

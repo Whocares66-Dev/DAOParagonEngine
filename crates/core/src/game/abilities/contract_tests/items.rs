@@ -622,15 +622,46 @@ fn leaving_the_active_party_or_the_pool_keeps_the_item_abilities() {
     }
 }
 
+/// Survival's first rank.
+const SURVIVAL_RANK_ONE: i32 = 100_051;
+/// The rank a stale tracking shows.
+const STALE: i32 = 3;
+
+/// When AddAbility gives a party member an ability it does not hold, the abilities shall immediately work the party's
+/// tracking out again; not for a creature outside the party or an ability held. [AddAbility 0x0071EAC0: the held
+/// return at 0x0071EB2E, `CCParty::IsInParty` 0x00631830 at 0x0071EB71..0x0071EB7F]
+#[test]
+fn a_member_gaining_an_ability_works_the_tracking_out_again() {
+    struct Row {
+        case: &'static str,
+        member: bool,
+        ability: i32,
+        rank: i32,
+    }
+    #[rustfmt::skip]
+    let rows = [
+        Row { case: "outside the party: not worked out", member: false, ability: TOUGH, rank: STALE },
+        Row { case: "held already: not worked out", member: true, ability: PLAIN_TALENT, rank: STALE },
+        Row { case: "a new ability of a member: worked out again", member: true, ability: TOUGH, rank: 1 },
+    ];
+    for row in rows {
+        let (mut w, c) = scene();
+        if row.member {
+            follower(&mut w, c, 1);
+        }
+        listed(&mut w, c, AbilityType::Talent, SURVIVAL_RANK_ONE);
+        listed(&mut w, c, AbilityType::Talent, PLAIN_TALENT);
+        stale_survival(&mut w, STALE);
+        give(&mut w, c, row.ability);
+        assert_eq!(survival_rank(&w), row.rank, "{}", row.case);
+    }
+}
+
 /// When RemoveAbility takes a held ability from a party member, the abilities shall immediately work the party's
 /// tracking out again; not for a creature outside the party or an ability not held. [RemoveAbility 0x0071EF00:
 /// IsInParty at 0x0071EFF6; the script command at 0x00669BA2]
 #[test]
 fn a_member_losing_an_ability_works_the_tracking_out_again() {
-    /// Survival's first rank.
-    const SURVIVAL_RANK_ONE: i32 = 100_051;
-    /// The rank a stale tracking shows.
-    const STALE: i32 = 3;
     struct Row {
         case: &'static str,
         member: bool,
