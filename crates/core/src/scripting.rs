@@ -2,6 +2,8 @@
 //! script functions it calls by number, the events that wake a script, and the add-ins' list scripts.
 
 pub mod commands;
+#[cfg(test)]
+mod contract_tests;
 pub mod decode;
 pub mod delivery;
 pub mod events;
