@@ -2,14 +2,24 @@
 //! struct, so that what reads or writes a record by name walks the declaration and names no field itself.
 //!
 //! A record is a struct of typed fields with the class constructor's values as its `Default` (each field's doc gives its
-//! offset and that value). Beside it, one [`record!`](crate::record) block lists its fields, a line a field: its name and
-//! its kind. The block makes the record's [`Record::FIELDS`], and two walkers read them:
+//! offset and that value). Beside it, one [`record!`](crate::record) block lists its fields, a line a field: its name, its
+//! kind, and where the exe's readers and writers find it: its template label and width (`template "PickLock" I32`, as the
+//! class's `ReadFields` reads the GFF3 template by name), its save label and width (`save OBJECT_PICK_LOCK I32`, a
+//! constant of [`crate::save::labels`], as the class's `SaveToStruct` and `LoadFromStruct` write and read the GFF4 struct),
+//! and `setter HANDLE` where the class's load hands the field to a setter that does more than store it. The block makes the
+//! record's [`Record::FIELDS`] and, for each setter's field, its [`Handle`] (`Durability::HEALTH`), with which the class's
+//! own code reads that field alone. The walkers read the declaration and nothing else names a field:
 //! - [`view`]: every field's value by its name, a held record's as a nested list, as the remote control prints an object;
-//! - [`set`]: one field stored by its dotted path (`"key.name"`), as the remote control's setter and the lists that still
-//!   name an object's fields by a string (a template's, an area instance's, a save's) store one.
+//! - [`set`]: one field stored by its dotted path (`"key.name"`), as the remote control's setter stores one;
+//! - [`read_template`] and [`read_save`]: each field with a label of that side asked of a [`Source`] at its width and
+//!   stored where the source has it, left as it stands where it has none (the exe's `ReadField*` and `Get*` with the
+//!   current value as the default, and its `HasField` guards); a setter's field is left to the class's code;
+//! - [`write_save`]: each field with a save label set into a [`Sink`] at its width, a setter's field too, wherever the
+//!   struct's template has the label (the exe's `HasField` guard; the template places the fields, so the order is not the
+//!   walker's).
 //!
-//! A store through [`set`] is a plain store. Where the exe writes a field through a setter that does more (`SetImmortal`,
-//! `SetIsStatue`), that setter is the rule's, and a caller that wants it runs it.
+//! A store through [`set`] or a read walker is a plain store. Where the exe writes a field through a setter that does more
+//! (`SetImmortal`, `SetCurrentHealth`), that setter is the rule's, and a caller that wants it runs it.
 //!
 //! The kinds are the fields' Rust types as the exe types them: [`Value::Flag`] a byte flag (`bool`), [`Value::Int`] an
 //! int (`i32`), [`Value::Object`] an object reference (`Option<u32>`, none for OBJECT_INVALID), [`Value::MaybeInt`] an int
@@ -52,6 +62,82 @@ impl Value {
     }
 }
 
+/// A field's label in a source: by name in a template (GFF3, `ReadFieldINT(.., "PickLock", ..)`), by number in a save
+/// (GFF4, `GetRawDword(0x3F82, ..)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Label {
+    Name(&'static str),
+    Number(u32),
+}
+
+/// The width the exe's call reads or writes a field at: a whole number of 8, 16 or 32 bits, signed or not
+/// (`GetUInt8`, `ReadFieldSHORT`, `SetInt32`, ...), a text, or a talk-table string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Width {
+    U8,
+    I16,
+    U16,
+    I32,
+    U32,
+    Text,
+    Tlk,
+}
+
+impl Width {
+    /// A whole number as a read at this width gives it: its low bits, signed or not as the width is, as the record's
+    /// int holds it (a `U32` keeps its bits).
+    pub fn narrow(self, v: i64) -> i32 {
+        match self {
+            Width::U8 => i32::from(v as u8),
+            Width::I16 => i32::from(v as i16),
+            Width::U16 => i32::from(v as u16),
+            Width::I32 | Width::U32 | Width::Text | Width::Tlk => v as i32,
+        }
+    }
+}
+
+/// A struct of fields by label: a template's (GFF3, by name) or a save's (GFF4, by number).
+pub trait Source {
+    /// The value at a label as a read at `width` gives it ([`Value::Int`] for a whole number, [`Value::Text`],
+    /// [`Value::Tlk`]); none where the struct has no such field.
+    fn get(&self, label: Label, width: Width) -> Option<Value>;
+}
+
+/// A save's struct being written.
+pub trait Sink {
+    /// The value set at the label, at the field's own width in the struct; false, with nothing set, where the struct's
+    /// template has no such field (the exe's `HasField`).
+    fn set(&mut self, label: Label, width: Width, value: &Value) -> bool;
+}
+
+/// A field read alone by the class's own code: its template label and its save label, each with its width, as the
+/// field's line declares them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handle {
+    pub template: Option<(&'static str, Width)>,
+    pub save: Option<(u32, Width)>,
+}
+
+impl Handle {
+    /// The field's value in a save's struct; none where the field has no save label or the struct lacks it.
+    pub fn read_save(&self, s: &dyn Source) -> Option<Value> {
+        let (label, width) = self.save?;
+        s.get(Label::Number(label), width)
+    }
+
+    /// The field's value in a template; none where the field has no template label or the template lacks it.
+    pub fn read_template(&self, s: &dyn Source) -> Option<Value> {
+        let (label, width) = self.template?;
+        s.get(Label::Name(label), width)
+    }
+
+    /// The field's value set into a save's struct at its save label; false where it has none or the struct lacks it.
+    pub fn write_save(&self, s: &mut dyn Sink, value: &Value) -> bool {
+        self.save
+            .is_some_and(|(label, width)| s.set(Label::Number(label), width, value))
+    }
+}
+
 /// How a field is read and stored, by its kind: a getter and a store, each a plain function of the record.
 pub enum Kind<R: 'static> {
     Flag(fn(&R) -> bool, fn(&mut R, bool)),
@@ -60,19 +146,33 @@ pub enum Kind<R: 'static> {
     MaybeInt(fn(&R) -> Option<i32>, fn(&mut R, Option<i32>)),
     MaybeFlag(fn(&R) -> Option<bool>, fn(&mut R, Option<bool>)),
     Text(fn(&R) -> String, fn(&mut R, String)),
-    /// A talk-table string: its value, and a store of one part by its name.
+    /// A talk-table string: its value, a store of one part by its name, and a store of it whole.
     Tlk(
         fn(&R) -> crate::world::state::object::TlkString,
         fn(&mut R, &str, Value) -> bool,
+        fn(&mut R, crate::world::state::object::TlkString),
     ),
-    /// A held record: its view, and a store by the path within it.
-    Record(fn(&R) -> Vec<(&'static str, Value)>, fn(&mut R, &str, Value) -> bool),
+    /// A held record: the walkers over it.
+    Record(Nested<R>),
 }
 
-/// One field of a record: its name (the struct's own) and its kind.
+/// The walkers over a record held inside another, each through the held record's own declaration.
+pub struct Nested<R: 'static> {
+    pub view: fn(&R) -> Vec<(&'static str, Value)>,
+    pub set: fn(&mut R, &str, Value) -> bool,
+    pub read_template: fn(&mut R, &dyn Source),
+    pub read_save: fn(&mut R, &dyn Source),
+    pub write_save: fn(&R, &mut dyn Sink),
+}
+
+/// One field of a record: its name (the struct's own), its kind, its labels and widths, and whether the class's load
+/// hands it to a setter.
 pub struct Field<R: 'static> {
     pub name: &'static str,
     pub kind: Kind<R>,
+    pub template: Option<(&'static str, Width)>,
+    pub save: Option<(u32, Width)>,
+    pub setter: bool,
 }
 
 /// A record: a struct whose fields its [`record!`](crate::record) block declares.
@@ -83,22 +183,100 @@ pub trait Record: Sized + 'static {
 
 /// Every field of `r` with its value, in the declaration's order.
 pub fn view<R: Record>(r: &R) -> Vec<(&'static str, Value)> {
-    R::FIELDS
-        .iter()
-        .map(|f| {
-            let v = match &f.kind {
-                Kind::Flag(get, _) => Value::Flag(get(r)),
-                Kind::Int(get, _) => Value::Int(get(r)),
-                Kind::Object(get, _) => Value::Object(get(r)),
-                Kind::MaybeInt(get, _) => Value::MaybeInt(get(r)),
-                Kind::MaybeFlag(get, _) => Value::MaybeFlag(get(r)),
-                Kind::Text(get, _) => Value::Text(get(r)),
-                Kind::Tlk(get, _) => Value::Tlk(get(r)),
-                Kind::Record(get, _) => Value::Record(get(r)),
-            };
-            (f.name, v)
-        })
-        .collect()
+    R::FIELDS.iter().map(|f| (f.name, value_of(r, f))).collect()
+}
+
+/// One field's value.
+fn value_of<R: Record>(r: &R, f: &Field<R>) -> Value {
+    match &f.kind {
+        Kind::Flag(get, _) => Value::Flag(get(r)),
+        Kind::Int(get, _) => Value::Int(get(r)),
+        Kind::Object(get, _) => Value::Object(get(r)),
+        Kind::MaybeInt(get, _) => Value::MaybeInt(get(r)),
+        Kind::MaybeFlag(get, _) => Value::MaybeFlag(get(r)),
+        Kind::Text(get, _) => Value::Text(get(r)),
+        Kind::Tlk(get, ..) => Value::Tlk(get(r)),
+        Kind::Record(n) => Value::Record((n.view)(r)),
+    }
+}
+
+/// One field stored with `value`: a value of its own kind as it is, an [`Value::Int`] as the word a list by name holds
+/// (a flag where it is not 0, an object by its script id, an int set to it). False, with nothing stored, for a value
+/// that does not fit it or a held record.
+fn store<R: Record>(r: &mut R, f: &Field<R>, value: Value) -> bool {
+    match (&f.kind, value) {
+        (Kind::Flag(_, store), Value::Flag(b)) => store(r, b),
+        (Kind::Flag(_, store), Value::Int(v)) => store(r, v != 0),
+        (Kind::Int(_, store), Value::Int(v)) => store(r, v),
+        (Kind::Object(_, store), Value::Object(o)) => store(r, o),
+        (Kind::Object(_, store), Value::Int(v)) => store(r, object_from_script(v as u32)),
+        (Kind::Text(_, store), Value::Text(t)) => store(r, t),
+        (Kind::Tlk(.., store), Value::Tlk(t)) => store(r, t),
+        (Kind::MaybeInt(_, store), Value::MaybeInt(v)) => store(r, v),
+        (Kind::MaybeInt(_, store), Value::Int(v)) => store(r, Some(v)),
+        (Kind::MaybeFlag(_, store), Value::MaybeFlag(v)) => store(r, v),
+        (Kind::MaybeFlag(_, store), Value::Int(v)) => store(r, Some(v != 0)),
+        _ => return false,
+    }
+    true
+}
+
+/// Which source a read walks.
+#[derive(Clone, Copy)]
+enum Side {
+    Template,
+    Save,
+}
+
+/// `r`'s fields read from a template: each with a template label asked of `s` at its width and stored where the template
+/// has it; one it lacks is left as it stands, as the class's `ReadField*` with the current value as its default leaves
+/// it. A setter's field is left to the class's code; a held record is read through its own declaration.
+pub fn read_template<R: Record>(r: &mut R, s: &dyn Source) {
+    read(r, s, Side::Template);
+}
+
+/// `r`'s fields read from a save's struct: each with a save label asked of `s` and stored where the struct has it, the
+/// rest left as the template made them, as the class's `LoadFromStruct` leaves them (its `Get*` with the current value
+/// as the default, and its `HasField` guards). A setter's field is left to the class's code.
+pub fn read_save<R: Record>(r: &mut R, s: &dyn Source) {
+    read(r, s, Side::Save);
+}
+
+fn read<R: Record>(r: &mut R, s: &dyn Source, side: Side) {
+    for f in R::FIELDS {
+        if let Kind::Record(n) = &f.kind {
+            match side {
+                Side::Template => (n.read_template)(r, s),
+                Side::Save => (n.read_save)(r, s),
+            }
+            continue;
+        }
+        if f.setter {
+            continue;
+        }
+        let asked = match side {
+            Side::Template => f.template.map(|(name, width)| (Label::Name(name), width)),
+            Side::Save => f.save.map(|(number, width)| (Label::Number(number), width)),
+        };
+        if let Some((label, width)) = asked
+            && let Some(value) = s.get(label, width)
+        {
+            store(r, f, value);
+        }
+    }
+}
+
+/// `r`'s fields written into a save's struct: each with a save label, a setter's too, set at its width wherever the
+/// struct's template has the label (the class's `SaveToStruct`, its `HasField` guards); a held record through its own
+/// declaration.
+pub fn write_save<R: Record>(r: &R, s: &mut dyn Sink) {
+    for f in R::FIELDS {
+        if let Kind::Record(n) = &f.kind {
+            (n.write_save)(r, s);
+        } else if let Some((label, width)) = f.save {
+            s.set(Label::Number(label), width, &value_of(r, f));
+        }
+    }
 }
 
 /// The field of `r` at `path` (a name, or names joined by `.` through held records) stored with `value`. A value of the
@@ -113,50 +291,11 @@ pub fn set<R: Record>(r: &mut R, path: &str, value: Value) -> bool {
     let Some(f) = R::FIELDS.iter().find(|f| f.name == name) else {
         return false;
     };
-    match (&f.kind, rest, value) {
-        (Kind::Record(_, store), Some(rest), value) | (Kind::Tlk(_, store), Some(rest), value) => store(r, rest, value),
-        (_, Some(_), _) | (Kind::Record(..) | Kind::Tlk(..), None, _) => false,
-        (Kind::Flag(_, store), None, Value::Flag(b)) => {
-            store(r, b);
-            true
-        }
-        (Kind::Flag(_, store), None, Value::Int(v)) => {
-            store(r, v != 0);
-            true
-        }
-        (Kind::Int(_, store), None, Value::Int(v)) => {
-            store(r, v);
-            true
-        }
-        (Kind::Object(_, store), None, Value::Object(o)) => {
-            store(r, o);
-            true
-        }
-        (Kind::Object(_, store), None, Value::Int(v)) => {
-            store(r, object_from_script(v as u32));
-            true
-        }
-        (Kind::Text(_, store), None, Value::Text(t)) => {
-            store(r, t);
-            true
-        }
-        (Kind::MaybeInt(_, store), None, Value::MaybeInt(v)) => {
-            store(r, v);
-            true
-        }
-        (Kind::MaybeInt(_, store), None, Value::Int(v)) => {
-            store(r, Some(v));
-            true
-        }
-        (Kind::MaybeFlag(_, store), None, Value::MaybeFlag(v)) => {
-            store(r, v);
-            true
-        }
-        (Kind::MaybeFlag(_, store), None, Value::Int(v)) => {
-            store(r, Some(v != 0));
-            true
-        }
-        _ => false,
+    match (&f.kind, rest) {
+        (Kind::Record(n), Some(rest)) => (n.set)(r, rest, value),
+        (Kind::Tlk(_, part, _), Some(rest)) => part(r, rest, value),
+        (_, Some(_)) | (Kind::Record(..) | Kind::Tlk(..), None) => false,
+        (_, None) => store(r, f, value),
     }
 }
 
@@ -190,19 +329,50 @@ fn get_in(fields: &[(&'static str, Value)], path: &str) -> Option<Value> {
     }
 }
 
-/// A record's declaration: `record! { Name { field: Kind; ... } }`, a line a field, its kind one of `Flag`, `Int`,
-/// `Object`, `MaybeInt`, `MaybeFlag`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has its own block). It makes the record's [`Record::FIELDS`].
+/// A record's declaration: `record! { Name { field: Kind, template "Label" Width, save LABEL Width, setter HANDLE; ... } }`,
+/// a line a field, each part after the kind left out where the field has none. The kind is one of `Flag`, `Int`,
+/// `Object`, `MaybeInt`, `MaybeFlag`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has its own
+/// block); a `save` label is a constant of [`crate::save::labels`] by its name; a width is a [`Width`](crate::world::state::record::Width).
+/// It makes the record's [`Record::FIELDS`] and a [`Handle`](crate::world::state::record::Handle) constant for each
+/// `setter`.
 #[macro_export]
 macro_rules! record {
-    ($name:ident { $($field:ident : $kind:ident;)* }) => {
+    ($name:ident { $(
+        $field:ident : $kind:ident
+        $(, template $tl:literal $tw:ident)?
+        $(, save $sl:ident $sw:ident)?
+        $(, setter $h:ident)?
+    ;)* }) => {
         impl $crate::world::state::record::Record for $name {
             const FIELDS: &'static [$crate::world::state::record::Field<Self>] = &[
                 $($crate::world::state::record::Field {
                     name: stringify!($field),
                     kind: $crate::record!(@kind $name, $field, $kind),
+                    template: $crate::record!(@template $($tl $tw)?),
+                    save: $crate::record!(@save $($sl $sw)?),
+                    setter: $crate::record!(@setter $($h)?),
                 },)*
             ];
         }
+        impl $name {
+            $($crate::record!(@handle [$($h)?] [$($tl $tw)?] [$($sl $sw)?]);)*
+        }
+    };
+    (@template) => { None };
+    (@template $tl:literal $tw:ident) => { Some(($tl, $crate::world::state::record::Width::$tw)) };
+    (@save) => { None };
+    (@save $sl:ident $sw:ident) => {
+        Some(($crate::save::labels::$sl, $crate::world::state::record::Width::$sw))
+    };
+    (@setter) => { false };
+    (@setter $h:ident) => { true };
+    (@handle [] [$($t:tt)*] [$($s:tt)*]) => {};
+    (@handle [$h:ident] [$($t:tt)*] [$($s:tt)*]) => {
+        /// The field's handle, for the class's code that reads it alone.
+        pub const $h: $crate::world::state::record::Handle = $crate::world::state::record::Handle {
+            template: $crate::record!(@template $($t)*),
+            save: $crate::record!(@save $($s)*),
+        };
     };
     (@kind $name:ident, $field:ident, Flag) => {
         $crate::world::state::record::Kind::Flag(|r: &$name| r.$field, |r: &mut $name, v| r.$field = v)
@@ -226,13 +396,17 @@ macro_rules! record {
         $crate::world::state::record::Kind::Tlk(
             |r: &$name| r.$field.clone(),
             |r: &mut $name, part, v| r.$field.set(part, v),
+            |r: &mut $name, v| r.$field = v,
         )
     };
     (@kind $name:ident, $field:ident, Record) => {
-        $crate::world::state::record::Kind::Record(
-            |r: &$name| $crate::world::state::record::view(&r.$field),
-            |r: &mut $name, path, v| $crate::world::state::record::set(&mut r.$field, path, v),
-        )
+        $crate::world::state::record::Kind::Record($crate::world::state::record::Nested {
+            view: |r: &$name| $crate::world::state::record::view(&r.$field),
+            set: |r: &mut $name, path, v| $crate::world::state::record::set(&mut r.$field, path, v),
+            read_template: |r: &mut $name, s| $crate::world::state::record::read_template(&mut r.$field, s),
+            read_save: |r: &mut $name, s| $crate::world::state::record::read_save(&mut r.$field, s),
+            write_save: |r: &$name, s| $crate::world::state::record::write_save(&r.$field, s),
+        })
     };
 }
 
@@ -438,5 +612,138 @@ mod tests {
         assert_eq!(Value::Object(Some(4)).word(), Some(4));
         assert_eq!(Value::MaybeInt(None).word(), None);
         assert_eq!(Value::Record(Vec::new()).word(), None);
+    }
+
+    /// A held record with a save label of the tests' own.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Deep {
+        checks: i32,
+    }
+    crate::record! { Deep {
+        checks: Int, template "TrapDetection" I32, save OBJECT_DC_DETECT_CHECK I32;
+    } }
+
+    /// A record whose lines name labels: one on both sides, one on the template's alone, one a setter takes, a text, an
+    /// object, a held record and a field with none.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Labelled {
+        lock: i32,
+        required: bool,
+        health: i32,
+        key: String,
+        corpse: Option<u32>,
+        deep: Deep,
+        unsaved: i32,
+    }
+    crate::record! { Labelled {
+        lock: Int, template "PickLock" I32, save OBJECT_PICK_LOCK I32;
+        required: Flag, template "KeyRequired" U8;
+        health: Int, template "Health" I16, save OBJECT_HEALTH I32, setter HEALTH;
+        key: Text, template "KeyName" Text;
+        corpse: Object, save LOOTABLE_OBJECT_ID U32;
+        deep: Record;
+        unsaved: Int;
+    } }
+
+    use crate::save::labels::{LOOTABLE_OBJECT_ID, OBJECT_DC_DETECT_CHECK, OBJECT_HEALTH, OBJECT_PICK_LOCK};
+    use crate::test_support::Fields;
+
+    /// Every field as a test sets it before a read.
+    fn before() -> Labelled {
+        Labelled {
+            lock: 10,
+            required: false,
+            health: 5,
+            key: "old".into(),
+            corpse: Some(3),
+            deep: Deep { checks: 1 },
+            unsaved: 7,
+        }
+    }
+
+    /// When a template is read into a record, the walker shall store each field the template has by its template label
+    /// (a held record's through its own declaration), shall leave a field the template lacks, a field with no template
+    /// label and a setter's field as they stand. [CCPlaceable::ReadFields 0x00750370: ReadFieldINT 0x00A37050 with the
+    /// current value as its default]
+    #[test]
+    fn a_template_read_stores_what_the_template_has() {
+        let template = Fields::of([
+            (Label::Name("PickLock"), Value::Int(40)),
+            (Label::Name("KeyName"), Value::Text("key".into())),
+            (Label::Name("Health"), Value::Int(9)),
+            (Label::Name("TrapDetection"), Value::Int(12)),
+        ]);
+        let mut r = before();
+        read_template(&mut r, &template);
+        assert_eq!(
+            r,
+            Labelled {
+                lock: 40,
+                key: "key".into(),
+                deep: Deep { checks: 12 },
+                ..before()
+            }
+        );
+        assert!(
+            !template.asked.borrow().contains(&Label::Name("Health")),
+            "a setter's field is the class's to read"
+        );
+    }
+
+    /// When a save's struct is read into a record, the walker shall store each field the struct has by its save label,
+    /// an object as its id or none for OBJECT_INVALID, and leave the rest as the template made them. [CCPlaceable::
+    /// LoadFromStruct 0x0074FE30: HasField, then Get* with the current value as the default]
+    #[test]
+    fn a_save_read_stores_what_the_struct_has() {
+        let save = Fields::of([
+            (Label::Number(OBJECT_PICK_LOCK), Value::Int(25)),
+            (Label::Number(LOOTABLE_OBJECT_ID), Value::Int(OBJECT_INVALID as i32)),
+            (Label::Number(OBJECT_HEALTH), Value::Int(0)),
+        ]);
+        let mut r = before();
+        read_save(&mut r, &save);
+        assert_eq!(
+            r,
+            Labelled {
+                lock: 25,
+                corpse: None,
+                ..before()
+            }
+        );
+        assert_eq!(
+            Labelled::HEALTH.read_save(&save),
+            Some(Value::Int(0)),
+            "the setter's handle reads it"
+        );
+    }
+
+    /// When a record is written into a save's struct, the walker shall set every field with a save label at its width, a
+    /// setter's and a held record's too, wherever the struct's template has the label, and nothing else.
+    /// [CCPlaceable::SaveToStruct 0x0074D600: HasField 0x004D9F90 before each guarded Set*]
+    #[test]
+    fn a_save_write_sets_every_saved_field_the_template_has() {
+        let mut save = Fields::template(&[OBJECT_PICK_LOCK, OBJECT_HEALTH, OBJECT_DC_DETECT_CHECK]);
+        write_save(&before(), &mut save);
+        assert_eq!(
+            save.set,
+            [
+                (Label::Number(OBJECT_PICK_LOCK), Width::I32),
+                (Label::Number(OBJECT_HEALTH), Width::I32),
+                (Label::Number(OBJECT_DC_DETECT_CHECK), Width::I32),
+            ],
+            "the corpse's label is not in the struct's template"
+        );
+        assert_eq!(save.values[&Label::Number(OBJECT_HEALTH)], Some(Value::Int(5)));
+        assert_eq!(save.values[&Label::Number(OBJECT_DC_DETECT_CHECK)], Some(Value::Int(1)));
+    }
+
+    /// A whole number read at a width keeps its low bits, signed as the width is. [ReadFieldSHORT 0x00A36F70: MOVSX;
+    /// GetUInt8: one byte]
+    #[test]
+    fn a_width_narrows_a_whole_number() {
+        assert_eq!(Width::U8.narrow(0x1FF), 0xFF);
+        assert_eq!(Width::I16.narrow(0xFFFF), -1);
+        assert_eq!(Width::U16.narrow(-1), 0xFFFF);
+        assert_eq!(Width::U32.narrow(0xFFFF_FFFF), -1);
     }
 }

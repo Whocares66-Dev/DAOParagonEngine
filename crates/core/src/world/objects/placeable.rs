@@ -111,8 +111,10 @@ const AUTO_REMOVE_MADE: i32 = 1;
 const PICK_LOCK_MADE: i32 = 10;
 
 crate::record! { Lock {
-    pick_lock: Int;
-    key_required: Int;
+    // ReadFields 0x00750370 "PickLock"; SaveToStruct 0x0074D600 and LoadFromStruct 0x0074FE30 16258, where PLC1 has it.
+    pick_lock: Int, template "PickLock" I32, save OBJECT_PICK_LOCK I32;
+    // Not in the save.
+    key_required: Int, template "KeyRequired" U8;
     key: Record;
 } }
 
@@ -149,8 +151,9 @@ impl Key {
 }
 
 crate::record! { Key {
-    name: Text;
-    auto_remove: Int;
+    // ReadFields 0x00750370; neither is in the save.
+    name: Text, template "KeyName" Text;
+    auto_remove: Int, template "AutoRemoveKey" U8;
 } }
 
 /// A placeable's trap (`CCPlaceable`): whether it is trapped and how hard the trap is to find and to disarm.
@@ -163,7 +166,8 @@ pub struct Trap {
 }
 
 crate::record! { Trap {
-    flag: Int;
+    // ReadFields 0x00750370 "TrapFlag"; not in the save.
+    flag: Int, template "TrapFlag" U8;
     checks: Record;
 } }
 
@@ -178,8 +182,10 @@ pub struct TrapChecks {
 }
 
 crate::record! { TrapChecks {
-    detection: Int;
-    disarm: Int;
+    // The placeable's labels (ReadFields 0x00750370; LoadFromStruct 0x0074FE30 and SaveToStruct 0x0074D600 where PLC1
+    // has them). The trap trigger's are its class's own (AREA_TRIGGER_DC_DETECT_CHECK 16105, 16106), named at its turn.
+    detection: Int, template "TrapDetection" I32, save OBJECT_DC_DETECT_CHECK I32;
+    disarm: Int, template "TrapDisarm" I32, save OBJECT_DC_DISARM_CHECK I32;
 } }
 
 /// What a placeable holds as a container (`CCPlaceable`): whether it is a body bag and whose, whether it may be added to
@@ -220,13 +226,20 @@ impl Default for Container {
 }
 
 crate::record! { Container {
-    is_body_bag: Int;
-    die_when_empty: Flag;
+    // Both reads hand it to SetIsBodyBag (0x0074BD70: ReadFields at 0x00750696, LoadFromStruct at 0x0074FF15); the save
+    // writes `!= 0` (0x0074D600).
+    is_body_bag: Int, template "IsBodyBag" U8, save IS_BODYBAG U8, setter IS_BODY_BAG;
+    // One set makes the container take nothing more (0x0075081B), the template load's code; not in the save.
+    die_when_empty: Flag, template "DieWhenEmpty" U8, setter DIE_WHEN_EMPTY;
+    // OpenInventory's alone; not in the template or the save.
     cannot_add_items: Flag;
-    lootable_object: Object;
-    body_bag_appearance: Int;
-    treasure_rank: Int;
-    treasure_category: Int;
+    // Read whatever the flag (0x0074FF30), written always (0x0074D600).
+    lootable_object: Object, template "LootableObjectId" U32, save LOOTABLE_OBJECT_ID U32;
+    // Not in the template; where PLC1 has it in the save (0x0074FFB1).
+    body_bag_appearance: Int, save OBJECT_LOOTABLE_CREATURE_APPEARANCE_TYPE U16;
+    // ReadFields' "Rank" (the label at 0x00B10754) and "TreasureCategory"; the save's where PLC1 has them.
+    treasure_rank: Int, template "Rank" I32, save OBJECT_RANK I32;
+    treasure_category: Int, template "TreasureCategory" I32, save OBJECT_TREASURE_GROUP I32;
 } }
 
 /// A placeable's health (`CCPlaceable`), which a placeable keeps itself where a creature has its Health property.
@@ -239,8 +252,10 @@ pub struct Durability {
 }
 
 crate::record! { Durability {
-    health: Int;
-    max_health: Int;
+    // Both handed to the class's setters: the template reads them as SHORT (0x00750370, the labels at 0x00B1BF14 and
+    // 0x00B069E4), the save as Int32 (LoadFromStruct 0x0074FE30, SaveToStruct 0x0074D600).
+    health: Int, template "Health" I16, save OBJECT_HEALTH I32, setter HEALTH;
+    max_health: Int, template "MaxHealth" I16, save OBJECT_MAX_HEALTH I32, setter MAX_HEALTH;
 } }
 
 /// The rooms a placeable stands between and how the party has seen them (`CCPlaceable`).
@@ -269,8 +284,9 @@ impl Default for Rooms {
 pub const NO_ROOM: i32 = -1;
 
 crate::record! { Rooms {
-    room_1: Int;
-    room_2: Int;
+    // ReadFields 0x00750370 "RoomID1", "RoomID2"; not in the save (the engine takes them from the area's instance).
+    room_1: Int, template "RoomID1" I32;
+    room_2: Int, template "RoomID2" I32;
 } }
 
 /// What a placeable's pointer and popup show (`CCPlaceable`): its popup text and its two action labels, each a
@@ -286,7 +302,9 @@ pub struct Labels {
 }
 
 crate::record! { Labels {
-    popup: Tlk;
+    // ReadFields 0x00750370 "LocPopupText" (ReadFieldCExoLocString, the LocString whole); not in the save.
+    popup: Tlk, template "LocPopupText" Tlk;
+    // RefreshActionLabels' (0x0074C760), made again from the state.
     primary_action: Tlk;
     secondary_action: Tlk;
 } }

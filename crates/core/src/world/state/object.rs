@@ -337,11 +337,15 @@ impl Default for Allegiance {
 }
 
 crate::record! { Allegiance {
-    group: Int;
-    team: Int;
-    original_team: Int;
+    // CCObject::ReadFields 0x0069AAD0 "GroupId"; not in PLC1 (a creature's GroupId is its class's).
+    group: Int, template "GroupId" U32;
+    // ReadFields reads TeamId into both teams (0x0069B154, 0x0069B15A); the save's TeamID into the current team alone
+    // (LoadFromStruct 0x00698ED0, written by SaveToStruct 0x0074D600 always).
+    team: Int, template "TeamId" I32, save TEAM_ID I32;
+    original_team: Int, template "TeamId" I32;
+    // GroupOverridden and GroupForceHsti read as one state, the instance's reader's code.
     reaction_override: MaybeInt;
-    last_hostile_actor: Object;
+    last_hostile_actor: Object, template "LastHostileActor" U32;
 } }
 
 /// Whether an object can be hurt (`CCObject`): its plot byte and its immortal word, read together by the damage and death
@@ -355,8 +359,11 @@ pub struct Protection {
 }
 
 crate::record! { Protection {
-    plot: Flag;
-    immortal: Int;
+    // ReadFields 0x0069AAD0 "Plot"; the save's where the struct has it (0x00698ED0, written by 0x00697EE0).
+    plot: Flag, template "Plot" U8, save OBJECT_PLOT U8;
+    // The template's byte is stored as read (0x0069AE92), the save's as `!= 0` (0x00698ED0), and the write keeps the
+    // int's low byte (0x00697EE0): the class's code.
+    immortal: Int, template "Immortal" U8, save OBJECT_IMMORTAL U8, setter IMMORTAL;
 } }
 
 /// Whether an object can be removed (`CCObject`): what a destroy event asks.
@@ -373,7 +380,8 @@ impl Default for Removal {
 }
 
 crate::record! { Removal {
-    destroyable: Flag;
+    // ReadFields 0x0069AAD0 "IsDestroyable"; not in the save.
+    destroyable: Flag, template "IsDestroyable" U8;
 } }
 
 /// Whether the player can act on an object (`CCObject`): what picking, the cursor and the interactive shimmer ask.

@@ -695,3 +695,67 @@ impl ValueKindNumber for crate::world::properties::PropertyValue {
         crate::world::properties::PropertyValue::number(self)
     }
 }
+
+/// A struct of fields by label as a test gives it, for the record walkers: a template's or a save's, each value as a
+/// read at its width gives it, with the labels a walk asked and set noted.
+#[derive(Default)]
+pub(crate) struct Fields {
+    /// The struct's fields: its template's labels, each with its value (none for a field the template has and nothing
+    /// set yet).
+    pub values:
+        std::collections::BTreeMap<crate::world::state::record::Label, Option<crate::world::state::record::Value>>,
+    /// The labels asked, in order.
+    pub asked: std::cell::RefCell<Vec<crate::world::state::record::Label>>,
+    /// The labels set, in order, with their widths.
+    pub set: Vec<(crate::world::state::record::Label, crate::world::state::record::Width)>,
+}
+
+impl Fields {
+    /// A struct holding `values`.
+    pub(crate) fn of(
+        values: impl IntoIterator<Item = (crate::world::state::record::Label, crate::world::state::record::Value)>,
+    ) -> Self {
+        Self {
+            values: values.into_iter().map(|(l, v)| (l, Some(v))).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// A save's struct whose template has `labels`, nothing set in it.
+    pub(crate) fn template(labels: &[u32]) -> Self {
+        Self {
+            values: labels
+                .iter()
+                .map(|&l| (crate::world::state::record::Label::Number(l), None))
+                .collect(),
+            ..Self::default()
+        }
+    }
+}
+
+impl crate::world::state::record::Source for Fields {
+    fn get(
+        &self,
+        label: crate::world::state::record::Label,
+        _: crate::world::state::record::Width,
+    ) -> Option<crate::world::state::record::Value> {
+        self.asked.borrow_mut().push(label);
+        self.values.get(&label).cloned().flatten()
+    }
+}
+
+impl crate::world::state::record::Sink for Fields {
+    fn set(
+        &mut self,
+        label: crate::world::state::record::Label,
+        width: crate::world::state::record::Width,
+        value: &crate::world::state::record::Value,
+    ) -> bool {
+        let Some(slot) = self.values.get_mut(&label) else {
+            return false;
+        };
+        *slot = Some(value.clone());
+        self.set.push((label, width));
+        true
+    }
+}
