@@ -36,11 +36,11 @@ pub(crate) use talks::Talks;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueSystems;
 
-/// The dialogue mode's entry: the request filed before the frame's switch takes it, and after the switch
-/// `BeginConversation`'s steps the enter made (the controlled creature's `SetState(0)`, the owner's `HardStop` and standing
-/// turn). `GameModeController::Update` (0x00641F90) runs `SwitchMode` (the modes' `Leave` and `Enter`, 0x00641F9A) first,
-/// then `ClientAIMaster::Update` (0x00641FC0) and `World_Update`, so the steps are done before the client pass
-/// (`UpdateGateSet`, walk, root motion) moves anyone.
+/// The dialogue mode's entry: the request filed before the frame's switch takes it, and in the switch's host part
+/// (`crate::scripting::world_pass::FrameSwitched`) `BeginConversation`'s steps the enter made (the controlled creature's
+/// `SetState(0)`, the owner's `HardStop` and standing turn). `GameModeController::Update` (0x00641F90) runs `SwitchMode`
+/// (the modes' `Leave` and `Enter`, 0x00641F9A) first, then `ClientAIMaster::Update` (0x00641FC0) and `World_Update`, so
+/// the steps are done before the client pass moves anyone.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueEntry;
 
@@ -91,17 +91,15 @@ impl Plugin for DialoguePlugin {
             .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(
                 Update,
-                (
-                    (talk_key, test_talk, restore_barks, start)
-                        .chain()
-                        .before(crate::frame::FrameHeadSet),
-                    (pass_on_entry_acts, entry_acts)
-                        .chain()
-                        .after(crate::frame::FrameHeadSet)
-                        .before(crate::creature::update_gate::UpdateGateSet),
-                )
+                (talk_key, test_talk, restore_barks, start)
+                    .chain()
                     .in_set(DialogueSystems)
-                    .in_set(DialogueEntry),
+                    .in_set(DialogueEntry)
+                    .before(crate::scripting::world_pass::world_frame),
+            )
+            .add_systems(
+                crate::scripting::world_pass::FrameSwitched,
+                (pass_on_entry_acts, entry_acts).chain().in_set(DialogueEntry),
             )
             .add_systems(
                 Update,
@@ -110,8 +108,7 @@ impl Plugin for DialoguePlugin {
                     .in_set(DialogueSystems)
                     .in_set(DialogueUpdate)
                     .after(DialogueEntry)
-                    .after(crate::scripting::run_scripts)
-                    .after(crate::scripting::world_pass::update_creatures),
+                    .after(crate::scripting::world_pass::world_frame),
             );
     }
 }

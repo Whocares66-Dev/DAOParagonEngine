@@ -144,7 +144,19 @@ fn the_frames_drain_comes_after_the_client_pass() {
     let mut book = Book::default().with("rec", reads_the_cooldown);
     queue(&mut w, c, 0, event(SCRIPTS_OWN, c, OBJECT_INVALID));
     w.slice.set_client_pass([(c, Some(1.0))]);
-    let done = crate::frame::client_pass_and_drain(&mut w, &mut book, None, 1.0);
+    let now = w.now;
+    let done = {
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        f.game.scripts = Some(&mut book);
+        crate::frame::walk_frame(
+            &mut f,
+            &mut crate::game_modes::game_mode_controller::NoHost,
+            now,
+            1.0,
+            &crate::frame::OpenHost,
+            &mut |_, _| {},
+        )
+    };
     assert_eq!(ran(&done), [("rec", c, SCRIPTS_OWN)]);
     assert_eq!(
         local_int(&w, c, "LEFT"),

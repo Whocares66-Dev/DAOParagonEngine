@@ -21,7 +21,7 @@ impl Plugin for InteractPlugin {
             Update,
             (
                 cross_triggers,
-                placeable_collisions.after(crate::scripting::run_scripts),
+                placeable_collisions.after(crate::scripting::world_pass::world_frame),
             ),
         );
     }
@@ -41,7 +41,7 @@ struct CollisionState {
 /// -> `RaisePlaceableCollisionEvent` 0x0074DAA0). A per-frame overlap test of the creature's capsule with each box stands
 /// for PhysX's trigger reports (INFERRED), and the rule on the overlaps is `paragon_core::game::traps::PlaceableCollisions`'.
 /// The event is delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
-/// runs after `run_scripts`. The creature's movement state is `World::moving` (the host keeps it as the walkers move).
+/// runs after the world's frame. The creature's movement state is `World::moving` (the host keeps it as the walkers move).
 /// Unpaused is the game's clock running and the world not held by a cutscene (INFERRED for the cutscene: no creature is
 /// updated while it is).
 fn placeable_collisions(

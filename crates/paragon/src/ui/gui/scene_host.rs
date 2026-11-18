@@ -504,7 +504,7 @@ mod tests {
         (tree, app)
     }
 
-    /// The head of the world's frame as `run_scripts` makes it, for an app of the interface's systems alone: the
+    /// The head of the world's frame as `world_pass::world_frame` makes it, for an app of the interface's systems alone: the
     /// controller's update, the game's pause agreed with the clock around it.
     fn frame_head(mut world: ResMut<ScriptWorld>, mut clock: ResMut<Time<Virtual>>, mut agreed: Local<bool>) {
         crate::scripting::agree_on_pause(&mut world.0, &mut clock, &mut agreed);

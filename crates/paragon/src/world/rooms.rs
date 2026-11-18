@@ -77,6 +77,7 @@ impl Plugin for RoomsPlugin {
                 Update,
                 (update_rooms, placeable_ai_updates, apply_rooms)
                     .chain()
+                    .after(crate::scripting::world_pass::world_frame)
                     .before(crate::scripting::commands::show_active),
             );
     }

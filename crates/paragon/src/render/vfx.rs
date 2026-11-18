@@ -77,7 +77,7 @@ impl Plugin for VfxPlugin {
                     start::update_move_markers,
                     start_effects,
                     start_paperdoll_effects,
-                    selection_rings.after(crate::creature::update_gate::UpdateGateSet),
+                    selection_rings.after(crate::scripting::world_pass::world_frame),
                     aim_ring.after(crate::input::aim::AimSystems),
                     land_projectiles,
                     advance_effects,

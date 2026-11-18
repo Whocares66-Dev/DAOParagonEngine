@@ -1,4 +1,79 @@
-//! The creatures' updates of a frame, each creature's whole before the next's (`World_Update` 0x0064B010, issue #435).
+//! The game's frame (`CClientExoApp::FrameUpdate` 0x005D7560 into `GameModeController::Update` 0x00641F90), its order
+//! declared once ([`FRAME`]) and walked by [`FrameRun`], and the creatures' updates inside it, each creature's whole
+//! before the next's (`World_Update` 0x0064B010, issue #435).
+//!
+//! # The frame's order
+//!
+//! A frame, in the exe's order, each step with the requirement that states it:
+//!
+//! 1. The clock. The world clock is advanced to the host's reading (`EC::WorldTimer::Advance` 0x00A35A10, in FrameUpdate
+//!    before the controller's update; [`World::advance_clock`]). [game_modes `the_frames_clock_advances_before_the_switch`;
+//!    frame `the_host_parts_run_under_the_mode_the_switch_entered_and_the_frames_clock`]
+//! 2. The switch. The controller makes its one switch (`SwitchMode` 0x00641D30, CALL at 0x00641F9A): the modes' Leave
+//!    and Enter with the host's mode parts ([`World::update_game_mode`]). [game_modes
+//!    `a_frame_switches_then_runs_the_passes_then_the_modes_update`; world `the_switch_comes_before_the_worlds_gate_is_asked`]
+//!    What the Leave and the Enter asked of the host's bodies (the dialogue's entry acts, a release's clip, the party
+//!    after a conversation, 0x006911B2) is the host's part [`HostPart::Switched`], right after it. [frame
+//!    `a_conversation_left_by_the_switch_is_left_at_the_switchs_host_part`]
+//! 3. The gate. Steps 4 to 10 belong to a mode that runs the world (its slot +0x48 at 0x00641FA8, and the app's
+//!    ClientAIMaster at 0x00641FBC; with no mode, `JZ` 0x00641FA4, none of them). A step marked [`Gate::Mode`] is passed
+//!    over in any other mode; one marked [`Gate::Own`] runs in every frame and asks its own gate, which holds what the
+//!    exe's gate holds and lets through what other callers of the same code run (the drain's [`crate::scripting::events::frame_drains`]).
+//!    Each step's own gate also holds it while the clocks are stopped (0x0064A30B, 0x0064B027). [world
+//!    `the_frames_gates_hold_the_objects_updates`, `the_frames_gates_hold_the_client_masters_walk`; game_modes
+//!    `the_frame_updates_objects_only_in_a_mode_that_runs_the_world`]
+//! 4. The client pass (`ClientAIMaster::Update` 0x0064A2D0, CALL at 0x00641FC0): its timer (0x0064A2D9), then each shown
+//!    object's client update in the list's order (`UpdateFade` at 0x0064A44C, slot +0x160 at 0x0064A463; a creature's is
+//!    `CCCreature::AIUpdate` 0x006BD4D0):
+//!    - (a) the host's part, [`HostPart::Client`]: the clip events handed out (`DispatchAnimationEvents` 0x0069A600), the
+//!      movement (slot 0x110, `UpdateMovement` 0x006BB890, with the root motion and the blocked tick), the body tilt
+//!      (0x006A7AE0), the look-at, the fade [world `a_shown_object_gets_its_client_update_every_frame_outside_the_levels`];
+//!    - (b) core's parts ([`client_parts`], #536): the shown corpses' decay (0x006BD58C), the cooldowns (`TickCooldowns`
+//!      0x0071CA70), the quickbar (0x006BD6B0, 0x006BD6BE) [scripting `the_frames_drain_comes_after_the_client_pass`];
+//!    - (c) last, the projectiles (`CProjectileManager::Update` 0x00679D20, 0x0064A4D2 to 0x0064A4F2), the host's part
+//!      [`HostPart::Projectiles`], over its level's rays [world `the_projectiles_fly_by_the_frames_step_above_0`; frame
+//!      `the_client_pass_and_the_projectiles_run_before_the_drain`].
+//! 5. World_Update (`AIMaster::UpdateObjects` 0x0064B010, CALL at 0x00641FD1), which returns at once while the world is
+//!    held (app +0x100, `JNZ` at 0x0064B027). [frame `world_update_0x0064b010_does_nothing_while_the_world_is_held`]
+//! 6. The drain (`AIMaster::Update` 0x0064AF00 at 0x0064B047, [`crate::scripting::events::dispatch_budgeted`]), with no
+//!    budget in mode 9; character creation's own drain (`GameModeCharGen::Update` 0x007193C0) and the area load steps'
+//!    are let through here by its gate. [scripting `queue.rs`: the drain after the client pass, a no-delay event in the
+//!    same drain, the budget; world `queue.rs`]
+//! 7. Perception's creature trees rebuilt (`CCArea::RebuildCreatureTree` 0x00686C10 at 0x0064B05F) and the time slice's
+//!    pass opened ([`begin`]). [world `creature_tree.rs`]
+//! 8. The updates called out of the pass's order since the last frame ([`update_out_of_turn`], `SendAmbientContinue`
+//!    0x007F26F0 at 0x007F27B3), each whole: the exe runs them inside that call, Paragon at the head of the pass.
+//!    [frame `update_0x006be4b0_called_out_of_turn_runs_whole_with_the_held_time_before_the_pass_takes_the_creature`]
+//! 9. The levels, 4 down to 0 (0x0064B064), each object taken by `LevelList::NextObject` (0x0064AC10 at 0x0064B0FB)
+//!    under its level's budget (the table ending at 0x00B06B0C), active (+0x2C5), its slot +0x15C at 0x0064B160: a
+//!    creature's `CCCreature::Update` 0x006BE4B0 ([`UpdateRun`], with the host's [`HostPart::Twitch`],
+//!    [`HostPart::Statue`] and [`HostPart::Step`]), any other's [`object_update`]. [world `object_pass.rs`; scripting
+//!    `an_event_the_objects_update_queues_waits_for_the_next_frames_drain`]
+//! 10. The area list's step (`CCModule::UpdateAreaList`, `JMP 0x005FE200` at 0x0064B203; `UpdateStep` 0x006FA700 at
+//!     0x005FE20D, [`update_step`]). [frame `world_update_0x0064b010_steps_the_area_list_after_the_levels`]
+//! 11. The mode's update (slot +0x20, CALL at 0x00641FEA, in every mode with a mode object), core's part
+//!     ([`mode_update`]): the explore mode's colour fade (0x0071318F) and `GameMode::Update`'s module (0x00694640). The
+//!     host's part of it (the camera, the steering, the dialogue's update, the loading mode's routine) and the roof fade
+//!     (0x005CC4D0 at 0x00641FFA) follow the frame, the host's own. [game_modes
+//!     `an_order_the_modes_update_gives_is_met_by_the_next_frames_object_pass`, `the_module_is_updated_only_where_the_mode_allows`;
+//!     frame `the_modes_update_runs_after_the_objects_updates`]
+//!
+//! The order is data ([`FRAME`]): each step is core's function over the game or the name of a part only the host can run
+//! ([`HostPart`]), marked with its gate. [`FrameRun::begin`] makes the head (the clock, the switch, the gate) and
+//! [`FrameRun::next`] runs core's steps over the game up to the next host part, which it answers: the host runs that part
+//! with its own data and calls `next` again, holding nothing of the game between. The creatures' updates (step 9) are
+//! walked the same way: core's parts of each up to each host part.
+//!
+//! Gaps: step 2's host part is stated by no core requirement (the dialogue's entry acts and a release's clip are the
+//! app's, `conversation/dialogue/starting.rs` and `conversation/cutscene/frame_update.rs`); the app's client part (step
+//! 4a) runs in every mode with its own gates (the throttle, a cut's hold) where the exe runs it only in a mode that runs
+//! the world, so it is marked [`Gate::Own`]; the steps of `ClientAIMaster::Update` that Paragon does not hold (its own
+//! queue of client events, 0x0064A328 to 0x0064A40B; `FlushDeferredRemovals` 0x00649C80; `VfxManager::Update` 0x0079E820;
+//! the animation events' clear, slot 0x40 at 0x0064A4A6) are no step: the client events are not ported, the removals are
+//! made where they are asked, the effects are the host's drawing and the clip events not taken are dropped by the
+//! hand-out itself ([`crate::animation::clip_events::hand_out_clip_events`]).
+//!
+//! # The creatures' updates
 //!
 //! `World_Update` drains the AI events (`AIMaster::Update` 0x0064AF00, the host's [`crate::scripting::events::dispatch_budgeted`]), rebuilds
 //! perception's creature trees (`CCArea::RebuildCreatureTree` 0x00686C10), then walks the AI levels 4 to 0 and, for each
@@ -38,7 +113,6 @@ use crate::game::combat::perception::PerceptionFrame;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::Dispatched;
 use crate::world::World;
-use crate::world::game::Data;
 
 /// What the creatures' updates ask of the host: its level's rooms and sight, and its animation.
 pub trait CreatureHost {
@@ -74,33 +148,267 @@ pub struct Frame {
     perception: Option<PerceptionFrame>,
 }
 
-/// The world's part of a frame before the objects' updates, in the order `GameModeController::Update` (0x00641F90) runs
-/// it where the mode runs the world: first the client pass's parts that are no object's own update (`ClientAIMaster::Update`
-/// 0x0064A2D0, called at 0x00641FC0: the cooldowns' tick `TickCooldowns` 0x0071CA70, the shown corpses' decay 0x006BD58C,
-/// the quickbar's step and rebuild 0x006BD6B0, 0x006BD6BE), then the AI events' drain, the first call of
-/// `AIMaster::UpdateObjects` (0x0064B010, at 0x0064B047; [`crate::scripting::events::dispatch_budgeted`]). A script the
-/// drain delivers so reads the cooldowns and the corpses as this frame's client pass left them. What the client parts
-/// printed comes first in the answer's log, then what the drain ran and printed.
-pub fn client_pass_and_drain<S: crate::scripting::events::Scripts>(
-    world: &mut World,
-    scripts: &mut S,
-    data: Option<&dyn Data>,
+/// How a step of the frame is gated (the head's step 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gate {
+    /// Run in every frame: the switch's host part and the mode's update (each mode asks its own, 0x00641FD6).
+    Always,
+    /// Passed over where the mode does not run the world (its slot +0x48 at 0x00641FA8).
+    Mode,
+    /// Run in every frame, the step asking its own gate, which holds it wherever the exe's does and lets through the
+    /// other callers of the same code.
+    Own,
+}
+
+/// A step of the frame: core's function over the game, or a part only the host runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// [`HostPart::Switched`].
+    Switched,
+    /// [`HostPart::Client`].
+    Client,
+    /// Core's parts of the client pass ([`client_parts`]).
+    ClientParts,
+    /// [`HostPart::Projectiles`].
+    Projectiles,
+    /// The AI events' drain ([`drain`]).
+    Drain,
+    /// World_Update past its drain: the creature trees, the pass and every object's update in it ([`begin`], [`Pass`]).
+    Objects,
+    /// The area list's step ([`update_step`]), where the objects' update ran.
+    AreaStep,
+    /// Core's part of the mode's update ([`mode_update`]).
+    ModeUpdate,
+}
+
+/// A step as the frame declares it: what it is and how it is gated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Declared {
+    pub step: Step,
+    pub gate: Gate,
+}
+
+/// The frame's steps after its head (the clock and the switch, [`FrameRun::begin`]), in the exe's order: the module's
+/// head says each one's address and requirement.
+pub const FRAME: [Declared; 8] = [
+    Declared {
+        step: Step::Switched,
+        gate: Gate::Always,
+    },
+    Declared {
+        step: Step::Client,
+        gate: Gate::Own,
+    },
+    Declared {
+        step: Step::ClientParts,
+        gate: Gate::Mode,
+    },
+    // The projectiles' own gate (`World::projectile_update_secs`); the host's part also takes the uses that failed in
+    // the frame before (0x007421C1), which no gate holds.
+    Declared {
+        step: Step::Projectiles,
+        gate: Gate::Own,
+    },
+    Declared {
+        step: Step::Drain,
+        gate: Gate::Own,
+    },
+    Declared {
+        step: Step::Objects,
+        gate: Gate::Mode,
+    },
+    Declared {
+        step: Step::AreaStep,
+        gate: Gate::Mode,
+    },
+    Declared {
+        step: Step::ModeUpdate,
+        gate: Gate::Always,
+    },
+];
+
+/// Core's parts of the client pass (`ClientAIMaster::Update` 0x0064A2D0, called at 0x00641FC0), for every object whose
+/// client update runs this frame ([`World::client_secs`]): the cooldowns' tick (`TickCooldowns` 0x0071CA70), the shown
+/// corpses' decay (0x006BD58C), the quickbar's step and rebuild (0x006BD6B0, 0x006BD6BE). The drain after it so reads them
+/// as this frame's pass left them.
+pub fn client_parts(f: &mut Functions<'_>, seconds: f32) {
+    crate::world::properties::tick_cooldowns(f.game.world, seconds); // TickCooldowns 0x0071CA70
+    crate::game::combat::decay::decay_corpses_shown(&mut f.game, seconds); // 0x006BD58C
+    crate::gui::quickbar::update_quickbars_in_client_update(f, seconds); // 0x006BD6B0, 0x006BD6BE
+}
+
+/// The AI events' drain (`AIMaster::Update` 0x0064AF00, the first call of `World_Update` at 0x0064B047;
+/// [`crate::scripting::events::dispatch_budgeted`], which asks its own gate) over the call's scripts and tables, what it
+/// ran added to `done`.
+pub fn drain(f: &mut Functions<'_>, done: &mut Dispatched) {
+    let tables = f.game.tables;
+    let world = &mut *f.game.world;
+    let drained = match f.game.scripts.as_deref_mut() {
+        Some(scripts) => crate::scripting::events::dispatch_budgeted(world, scripts, tables),
+        None => crate::scripting::events::dispatch_budgeted(world, &mut crate::scripting::delivery::NoScripts, tables),
+    };
+    done.absorb(drained);
+}
+
+/// Core's part of the mode's update (the mode's slot +0x20, CALL at 0x00641FEA): the explore mode lets a colour fade go
+/// (`GameModeExplore::Update` 0x00712F90, 0x0071318F; combat's update is the explore mode's), and `GameMode::Update`
+/// (0x00694640) updates the module where the mode allows (0x006946B9, [`Functions::update_module`]).
+pub fn mode_update(f: &mut Functions<'_>, seconds: f32) {
+    if f.game.world.game_mode_controller.mode().is_explore_or_combat() {
+        f.game.world.frame_effects.explore_colour_fade(seconds);
+    }
+    f.update_module(seconds);
+}
+
+/// One frame as it is walked: where it stands in [`FRAME`], whether its mode runs the world, its seconds, and the objects'
+/// pass while it is under way. It holds no borrow of the game: the host lends the game to each [`FrameRun::next`].
+#[derive(Debug)]
+pub struct FrameRun {
+    at: usize,
+    runs_world: bool,
     seconds: f32,
+    pass: Option<Pass>,
+    /// Whether the objects' update ran: World_Update did not return at its head (0x0064B027).
+    updated: bool,
+}
+
+impl FrameRun {
+    /// The frame's head: the world clock advanced to the host's reading `elapsed` (`EC::WorldTimer::Advance` 0x00A35A10),
+    /// the controller's switch with the host's mode parts (`SwitchMode` at 0x00641F9A), then the gate asked of the mode the
+    /// switch entered (slot +0x48 at 0x00641FA8; no mode, `JZ` 0x00641FA4, runs none). `seconds` is the frame's.
+    pub fn begin(
+        world: &mut World,
+        modes: &mut dyn crate::game_modes::game_mode_controller::FrameHost,
+        elapsed: f64,
+        seconds: f32,
+    ) -> Self {
+        world.advance_clock(elapsed);
+        world.update_game_mode(modes);
+        let mode = world.game_mode_controller.mode();
+        Self {
+            at: 0,
+            runs_world: mode != crate::gui::GameMode::Invalid && mode.runs_world(),
+            seconds,
+            pass: None,
+            updated: false,
+        }
+    }
+
+    /// Core's steps over the game, in [`FRAME`]'s order, up to the next part only the host runs, which it answers; none
+    /// once the frame is over. What their scripts ran is added to `done`.
+    pub fn next(&mut self, f: &mut Functions<'_>, host: &dyn CreatureHost, done: &mut Dispatched) -> Option<HostPart> {
+        loop {
+            if let Some(pass) = &mut self.pass {
+                if let Some(part) = pass.next(f, host, done) {
+                    return Some(part);
+                }
+                self.pass = None;
+            }
+            let declared = FRAME.get(self.at)?;
+            self.at += 1;
+            if declared.gate == Gate::Mode && !self.runs_world {
+                continue;
+            }
+            match declared.step {
+                Step::Switched => return Some(HostPart::Switched),
+                Step::Client => return Some(HostPart::Client),
+                Step::Projectiles => return Some(HostPart::Projectiles),
+                Step::ClientParts => client_parts(f, self.seconds),
+                Step::Drain => drain(f, done),
+                Step::Objects => {
+                    let mode = f.game.world.game_mode_controller.mode();
+                    let ms = self.seconds * crate::ai::ai_slice::MS_PER_SECOND;
+                    // The loading mode's pass serves all (0x0064B0C0); perception stops in a conversation, whose mode does
+                    // not perceive (slot +0x4C), the creature trees rebuilt all the same (0x0064B05F).
+                    let loading = mode == crate::gui::GameMode::Loading;
+                    let perceives = mode != crate::gui::GameMode::Dialog;
+                    self.pass = Pass::begin(f, host, ms, loading, perceives);
+                    self.updated = self.pass.is_some();
+                }
+                Step::AreaStep => {
+                    if self.updated {
+                        update_step(f); // CALL 0x005FE20D
+                    }
+                }
+                Step::ModeUpdate => mode_update(f, self.seconds),
+            }
+        }
+    }
+}
+
+/// The objects' update of a frame past its drain (`World_Update` 0x0064B010 from 0x0064B05F) as it is walked: the frame's
+/// head ([`begin`]), the updates owed since the last pass, then each object the time slice takes, a creature's update run
+/// to each of its host parts.
+#[derive(Debug)]
+pub struct Pass {
+    frame: Frame,
+    owed: std::collections::VecDeque<Owed>,
+    update: Option<UpdateRun>,
+}
+
+impl Pass {
+    /// The pass begun ([`begin`]) with the updates owed since the last ([`take_owed`]); none where World_Update returns at
+    /// its head.
+    pub fn begin(
+        f: &mut Functions<'_>,
+        host: &dyn CreatureHost,
+        ms: f32,
+        loading: bool,
+        perceives: bool,
+    ) -> Option<Self> {
+        let frame = begin(f.game.world, ms, loading, perceives, host)?;
+        Some(Self {
+            frame,
+            owed: take_owed(f.game.world).into(),
+            update: None,
+        })
+    }
+
+    /// Core's parts of the pass up to the host's next part of a creature's update, which it answers; none once the levels'
+    /// walk is over.
+    pub fn next(&mut self, f: &mut Functions<'_>, host: &dyn CreatureHost, done: &mut Dispatched) -> Option<HostPart> {
+        loop {
+            if let Some(run) = &mut self.update {
+                if let Some(part) = run.next(f, &self.frame, host, done) {
+                    return Some(part);
+                }
+                self.update = None;
+            }
+            // The updates called out of the pass's order since the last pass, each whole, before the levels' walk.
+            if let Some(owed) = self.owed.pop_front() {
+                self.update = Some(UpdateRun::owed(owed));
+                continue;
+            }
+            let id = crate::ai::ai_slice::next_creature(f.game.world)?;
+            if f.game
+                .world
+                .get(id)
+                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+            {
+                self.update = Some(UpdateRun::at_turn(id));
+            } else {
+                // A placeable, a trigger, an area of effect or an item a script gave a level: its own update.
+                object_update(f, &self.frame, id, done);
+            }
+        }
+    }
+}
+
+/// A whole frame for a host whose parts need only the game (a test, a tool, the flows' scene): [`FrameRun`] walked over
+/// `f`, each host part handed to `part` with the game, `modes` the switch's host. Answers what the frame's scripts ran.
+pub fn walk_frame(
+    f: &mut Functions<'_>,
+    modes: &mut dyn crate::game_modes::game_mode_controller::FrameHost,
+    elapsed: f64,
+    seconds: f32,
+    host: &dyn CreatureHost,
+    part: &mut dyn FnMut(&mut Functions<'_>, HostPart),
 ) -> Dispatched {
-    let printed = {
-        let mut f = crate::scripting::delivery::functions(world);
-        f.game.scripts = Some(&mut *scripts);
-        f.game.tables = data;
-        crate::world::properties::tick_cooldowns(f.game.world, seconds); // TickCooldowns 0x0071CA70
-        crate::game::combat::decay::decay_corpses_shown(&mut f.game, seconds); // 0x006BD58C
-        crate::gui::quickbar::update_quickbars_in_client_update(&mut f, seconds); // 0x006BD6B0, 0x006BD6BE
-        f.game.take_printed()
-    };
-    let mut done = Dispatched {
-        log: printed,
-        ..Dispatched::default()
-    };
-    done.absorb(crate::scripting::events::dispatch_budgeted(world, scripts, data)); // 0x0064B047
+    let mut done = Dispatched::default();
+    let mut run = FrameRun::begin(f.game.world, modes, elapsed, seconds);
+    while let Some(p) = run.next(f, host, &mut done) {
+        part(f, p);
+    }
     done
 }
 
@@ -230,18 +538,27 @@ pub fn update_out_of_turn(world: &mut World, id: u32) {
     });
 }
 
-/// The parts of a creature's update that only the host can run (its animation, its movement and its commands' bodies), at
-/// which [`UpdateRun::next`] stops, in the update's order.
+/// The parts of the frame that only the host can run (its bodies, their movement and animation, its level's rays, its
+/// commands' bodies), at which [`FrameRun::next`] stops, in the frame's order: the three of the frame's own steps, then a
+/// creature's update's, each with the creature's [`Turn`] ([`UpdateRun::next`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostPart {
+    /// What the switch's Leave and Enter asked of the host's bodies (0x00641F9A): the dialogue's entry acts, a release's
+    /// clip, the party after a conversation (`GameModeDialog::Leave` 0x006910D0 at 0x006911B2).
+    Switched,
+    /// The client pass's walk of the shown objects as the host holds them (`ClientAIMaster::Update` 0x0064A2D0, slot
+    /// +0x160 at 0x0064A463): the clip events' hand-out, the movement and its blocked tick, the tilt, the look-at, the fade.
+    Client,
+    /// The projectiles' flight over the host's level (`CProjectileManager::Update` 0x00679D20, the client pass's last call).
+    Projectiles,
     /// The idle twitch (`UpdateIdleTwitch` 0x006AB6E0): after the ambient branch where the update's ambient flag is set
     /// (0x006BE6D2), at the statue block's end where it is clear (0x006BE884).
-    Twitch,
+    Twitch(Turn),
     /// The host's part of the statue block, after the melee rings: the approach timer (`TickApproachTimer` 0x006A2D10) and,
     /// for the controlled creature, the party's update (`CCParty::Update` 0x00630F60 at 0x006BE876).
-    Statue,
+    Statue(Turn),
     /// The commands' step past its head (`StepCommands` 0x0073D320 at 0x006BE958): the command carried out.
-    Step,
+    Step(Turn),
 }
 
 /// Where a creature's update stands between two of the host's parts.
@@ -323,8 +640,8 @@ impl UpdateRun {
                     } else {
                         Stage::Over
                     };
-                    if self.turn.is_some_and(|t| t.twitch_in_ambient()) {
-                        return Some(HostPart::Twitch);
+                    if let Some(turn) = self.turn.filter(Turn::twitch_in_ambient) {
+                        return Some(HostPart::Twitch(turn));
                     }
                 }
                 (Stage::Effects, Some(turn)) => {
@@ -334,19 +651,19 @@ impl UpdateRun {
                     }
                     self.stage = Stage::StatueEnd;
                     if turn.statue_block {
-                        return Some(HostPart::Statue);
+                        return Some(HostPart::Statue(turn));
                     }
                 }
                 (Stage::StatueEnd, Some(turn)) => {
                     self.stage = Stage::Heartbeat;
                     if turn.twitch_in_statue_block() {
-                        return Some(HostPart::Twitch);
+                        return Some(HostPart::Twitch(turn));
                     }
                 }
-                (Stage::Heartbeat, Some(_)) => {
+                (Stage::Heartbeat, Some(turn)) => {
                     after_statue_block(f, frame, self.id, done);
                     self.stage = Stage::Over;
-                    return Some(HostPart::Step);
+                    return Some(HostPart::Step(turn));
                 }
                 (Stage::Effects | Stage::StatueEnd | Stage::Heartbeat, None) | (Stage::Over, _) => {
                     if let Some(owed) = self.owed.take() {
@@ -550,8 +867,8 @@ pub fn update_step(f: &mut Functions<'_>) -> bool {
     true
 }
 
-/// A whole frame of the creatures' updates for a host with no parts of its own (a test, a tool): [`begin`], then each
-/// creature the pass takes updated whole, `step` standing for the host's command step.
+/// The objects' update of a frame alone (steps 7 to 10 of the module's head) for a host with no parts of its own (a test,
+/// a tool): [`Pass`] walked, `step` standing for the host's command step, then the area list's step.
 pub fn update_creatures(
     f: &mut Functions<'_>,
     frame_ms: f32,
@@ -561,22 +878,12 @@ pub fn update_creatures(
 ) -> Dispatched {
     let mut done = Dispatched::default();
     let perceives = f.game.world.game_mode_controller.mode() != crate::gui::GameMode::Dialog;
-    let Some(frame) = begin(f.game.world, frame_ms, loading, perceives, host) else {
+    let Some(mut pass) = Pass::begin(f, host, frame_ms, loading, perceives) else {
         return done;
     };
-    // The updates called out of the pass's order since the last pass, each whole, before the levels' walk.
-    for owed in take_owed(f.game.world) {
-        run_whole(f, &frame, host, &mut UpdateRun::owed(owed), step, &mut done);
-    }
-    while let Some(id) = crate::ai::ai_slice::next_creature(f.game.world) {
-        if f.game
-            .world
-            .get(id)
-            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        {
-            run_whole(f, &frame, host, &mut UpdateRun::at_turn(id), step, &mut done);
-        } else {
-            object_update(f, &frame, id, &mut done);
+    while let Some(part) = pass.next(f, host, &mut done) {
+        if let HostPart::Step(turn) = part {
+            step(f, turn.id);
         }
     }
     // The module's area step follows the levels' walk (`CCModule::UpdateAreaList`, its CALL of UpdateStep at 0x005FE20D).
@@ -584,22 +891,8 @@ pub fn update_creatures(
     done
 }
 
-/// A creature's update run whole for a host with no parts of its own: `step` stands for its commands' step, and its twitch
-/// and its statue block's part are nothing.
-fn run_whole(
-    f: &mut Functions<'_>,
-    frame: &Frame,
-    host: &dyn CreatureHost,
-    run: &mut UpdateRun,
-    step: &mut dyn FnMut(&mut Functions<'_>, u32),
-    done: &mut Dispatched,
-) {
-    while let Some(part) = run.next(f, frame, host, done) {
-        if part == HostPart::Step {
-            step(f, run.id());
-        }
-    }
-}
+#[cfg(test)]
+mod contract_tests;
 
 #[cfg(test)]
 mod tests {

@@ -198,66 +198,63 @@ mod tests {
     use crate::conversation::dialogue::DialoguePlugin;
     use crate::conversation::dialogue::starting::{entry_acts, start};
 
-    /// `GameModeController::Update` (0x00641F90) switches modes, then runs the client pass and `World_Update`, then the mode's update:
-    /// the dialogue's entry is ordered before the client pass (`UpdateGateSet`) and `run_scripts`, its update after `run_scripts`,
-    /// the cutscenes' before its update, and the whole is a schedule with no cycle.
-    #[test]
-    fn the_dialogue_entry_precedes_the_creature_step_and_its_update_follows_it() {
+    /// The ids of the systems of `label`'s schedule in the order it runs them, the schedule built with no cycle.
+    fn order_of(app: &mut App, label: impl bevy::ecs::schedule::ScheduleLabel + Clone) -> Vec<std::any::TypeId> {
         use bevy::ecs::schedule::Schedules;
-        use bevy::ecs::system::System as _;
-        use std::any::TypeId;
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::time::TimePlugin,
-            crate::creature::update_gate::UpdateGatePlugin,
-            crate::movement::walk::WalkPlugin,
-            DialoguePlugin,
-            crate::conversation::cutscene::CutscenePlugin,
-            crate::creature::root_motion::RootMotionPlugin,
-        ))
-        // (`ScriptPlugin` holds more systems than this concerns; `run_scripts` and `update_creatures` are the ones the edges name.)
-        .add_systems(
-            Update,
-            (
-                crate::scripting::run_scripts,
-                crate::scripting::world_pass::update_creatures.after(crate::scripting::run_scripts),
-            ),
-        );
         let mut schedules = app.world_mut().remove_resource::<Schedules>().unwrap();
-        let schedule = schedules.get_mut(Update).unwrap();
+        let schedule = schedules.get_mut(label).unwrap();
         if let Err(e) = schedule.initialize(app.world_mut()) {
             panic!(
-                "the Update schedule must build with no cycle: {}",
+                "the schedule must build with no cycle: {}",
                 e.to_string(schedule.graph(), app.world())
             );
         }
-        let order: Vec<TypeId> = schedule
+        let order = schedule
             .systems()
             .expect("initialized")
             .map(|(_, system)| system.system_type())
             .collect();
-        fn id_of<M, F: IntoSystem<(), (), M>>(f: F) -> TypeId {
-            IntoSystem::into_system(f).system_type()
-        }
-        let at = |id: TypeId| order.iter().position(|t| *t == id).expect("registered");
-        assert!(at(id_of(start)) < at(id_of(crate::creature::update_gate::gate)));
-        assert!(at(id_of(entry_acts)) < at(id_of(crate::scripting::run_scripts)));
-        assert!(at(id_of(crate::scripting::run_scripts)) < at(id_of(choose)));
-        // `World_Update` (the creatures' updates) precedes the mode's update.
-        assert!(at(id_of(crate::scripting::world_pass::update_creatures)) < at(id_of(choose)));
-        // A release's clip is played after each of the three places that make one.
+        app.world_mut().insert_resource(schedules);
+        order
+    }
+
+    fn id_of<M, F: IntoSystem<(), (), M>>(f: F) -> std::any::TypeId {
+        use bevy::ecs::system::System as _;
+        IntoSystem::into_system(f).system_type()
+    }
+
+    /// `GameModeController::Update` (0x00641F90) switches modes (0x00641F9A), then runs the client pass and `World_Update`,
+    /// then the mode's update (0x00641FEA): the dialogue's request is filed before the world's frame, whose switch takes it,
+    /// and the entry's acts and a release's clip are the switch's host part (`FrameSwitched`), in that order; the dialogue's
+    /// update follows the frame, the cutscenes' before it; a release's clip is played after each of the two places in
+    /// `Update` that make one (the creatures' updates and the mode's update); and each schedule builds with no cycle.
+    #[test]
+    fn the_dialogue_entry_precedes_the_creature_step_and_its_update_follows_it() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::time::TimePlugin,
+            DialoguePlugin,
+            crate::conversation::cutscene::CutscenePlugin,
+        ))
+        .add_systems(Update, crate::scripting::world_pass::world_frame);
+        let frame = id_of(crate::scripting::world_pass::world_frame);
+        let settle = id_of(crate::conversation::cutscene::frame_update::settle);
+        let order = order_of(&mut app, Update);
+        let at = |id: std::any::TypeId| order.iter().position(|t| *t == id).expect("registered");
+        assert!(at(id_of(start)) < at(frame));
+        assert!(at(frame) < at(id_of(choose)));
         let settles: Vec<usize> = order
             .iter()
             .enumerate()
-            .filter(|(_, t)| **t == id_of(crate::conversation::cutscene::frame_update::settle))
+            .filter(|(_, t)| **t == settle)
             .map(|(i, _)| i)
             .collect();
-        assert_eq!(settles.len(), 3);
-        assert!(at(id_of(entry_acts)) < settles[0] && settles[0] < at(id_of(crate::creature::update_gate::gate)));
-        assert!(
-            at(id_of(crate::scripting::world_pass::update_creatures)) < settles[1] && settles[1] < at(id_of(choose))
-        );
-        assert!(at(id_of(choose)) < settles[2]);
+        assert_eq!(settles.len(), 2);
+        assert!(at(frame) < settles[0] && settles[0] < at(id_of(choose)));
+        assert!(at(id_of(choose)) < settles[1]);
         assert!(at(id_of(crate::conversation::cutscene::line_following::hold_replies)) < at(id_of(choose)));
+        let switched = order_of(&mut app, crate::scripting::world_pass::FrameSwitched);
+        let at = |id: std::any::TypeId| switched.iter().position(|t| *t == id).expect("registered");
+        assert!(at(id_of(entry_acts)) < at(settle));
     }
 }

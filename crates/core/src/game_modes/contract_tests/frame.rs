@@ -15,34 +15,53 @@ struct Runs {
 /// Fixture: a frame's seconds.
 const FRAME: f32 = 0.016;
 
-/// A host that records the frame's passes in the order they run, and whose mode update can give the controlled
-/// creature an order.
+/// The switch's host, which records the conversation's deletion.
 #[derive(Default)]
 struct Passes {
     calls: Vec<&'static str>,
-    /// The creature the mode's update gives a move to, and the orders the object pass found on it, a frame each.
-    orders: Option<(u32, Vec<usize>)>,
 }
 
 impl FrameHost for Passes {
     fn delete_conversation(&mut self, _: &mut World) {
         self.calls.push("delete conversation");
     }
-    fn client_pass(&mut self, _: &mut World) {
-        self.calls.push("client pass");
+}
+
+/// One frame of the game's walk ([`crate::frame::walk_frame`]) with `host` the switch's: what the switch called on it,
+/// then "client pass" where the client pass's host part found its walk running, "update objects" where the pass took an
+/// object, "mode update" where a mode was current for its update. `at_step` is told the game at each creature's step.
+fn frame(w: &mut World, host: &mut Passes, at_step: &mut dyn FnMut(&World, u32)) {
+    let mut parts = Vec::new();
+    let mut f = crate::scripting::delivery::functions(w);
+    crate::frame::walk_frame(
+        &mut f,
+        host,
+        0.0,
+        FRAME,
+        &crate::frame::OpenHost,
+        &mut |f, part| match part {
+            crate::frame::HostPart::Client if !f.game.world.client_update_held() => parts.push("client pass"),
+            crate::frame::HostPart::Step(turn) => at_step(f.game.world, turn.id),
+            _ => {}
+        },
+    );
+    if !w.slice.order().is_empty() {
+        parts.push("update objects");
     }
-    fn update_objects(&mut self, w: &mut World) {
-        self.calls.push("update objects");
-        if let Some((c, met)) = &mut self.orders {
-            met.push(w.get(*c).map_or(0, |o| o.commands.len()));
-        }
+    if w.game_mode_controller.mode() != GameMode::Invalid {
+        parts.push("mode update");
     }
-    fn mode_update(&mut self, w: &mut World, _: f32) {
-        self.calls.push("mode update");
-        if let Some((c, _)) = &self.orders {
-            w.add_command(*c, move_order());
-        }
+    host.calls.extend(parts);
+}
+
+/// The hero listed in the AI's level 0, active, so the objects' pass takes it.
+fn hero_listed(mut w: World) -> World {
+    let hero = w.hero();
+    if let Some(o) = w.get_mut(hero) {
+        o.active = true;
     }
+    crate::ai::ai_level::store_ai_level(&mut w, hero, 0);
+    w
 }
 
 /// A move order, as a click's handler or the mode's update gives the controlled creature one.
@@ -75,9 +94,9 @@ fn a_frame_switches_then_runs_the_passes_then_the_modes_update() {
         Frame { case: "no mode", start: || { let mut w = world(); w.game_mode_controller.set_mode_for_test(GameMode::Invalid); w }, calls: &[] },
     ];
     for Frame { case, start, calls } in cases {
-        let mut w = start();
+        let mut w = hero_listed(start());
         let mut host = Passes::default();
-        w.game_mode_controller_update(&mut host, FRAME);
+        frame(&mut w, &mut host, &mut |_, _| {});
         assert_eq!(host.calls, calls, "{case}");
     }
 }
@@ -156,18 +175,23 @@ fn the_frame_delivers_queued_events_only_where_the_world_runs_and_in_character_c
 /// CClientExoApp::FrameUpdate 0x005D7560; Update 0x00641F90: UpdateObjects, then the mode's slot 8]
 #[test]
 fn an_order_the_modes_update_gives_is_met_by_the_next_frames_object_pass() {
-    let mut w = world();
+    let mut w = hero_listed(world());
     let hero = w.hero();
-    let mut host = Passes {
-        orders: Some((hero, Vec::new())),
-        ..Passes::default()
-    };
+    let mut host = Passes::default();
+    let mut met = Vec::new();
     w.add_command(hero, move_order());
-    w.game_mode_controller_update(&mut host, FRAME);
-    w.game_mode_controller_update(&mut host, FRAME);
+    for _ in 0..2 {
+        frame(&mut w, &mut host, &mut |w, id| {
+            if id == hero {
+                met.push(w.get(id).map_or(0, |o| o.commands.len()));
+            }
+        });
+        // The mode's update, after the walk, gives the controlled creature a move.
+        w.add_command(hero, move_order());
+    }
     assert_eq!(
-        host.orders.map(|(_, met)| met),
-        Some(vec![1, 2]),
+        met,
+        [1, 2],
         "the handler's order in its own frame, the mode's in the next"
     );
 }

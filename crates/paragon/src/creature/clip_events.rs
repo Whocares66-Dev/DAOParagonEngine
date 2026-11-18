@@ -58,11 +58,8 @@ impl Plugin for ClipEventsPlugin {
             // `World_Update`: the events the animation raised since the last hand-out (last frame's PostUpdate here) are
             // handed out before the movement controller and the world's pass.
             .add_systems(
-                Update,
-                (hand_out, hide_heads_of_the_decapitated)
-                    .before(crate::creature::update_gate::UpdateGateSet)
-                    .before(crate::scripting::run_scripts)
-                    .in_set(crate::frame::ClipEventSet),
+                crate::scripting::world_pass::ClientPass,
+                (hand_out, hide_heads_of_the_decapitated).in_set(crate::frame::ClipEventSet),
             );
     }
 }
@@ -408,7 +405,7 @@ mod tests {
         (app, creature, node)
     }
 
-    /// A playhead of `entity` crosses a mark, and a frame passes.
+    /// A playhead of `entity` crosses a mark, and the next client pass hands it out.
     fn cross(app: &mut App, entity: Entity, id: u32, text: &str) {
         app.world_mut().write_message(ClipEventCrossed {
             entity,
@@ -416,7 +413,7 @@ mod tests {
             clip: Arc::from("clip"),
             text: text.into(),
         });
-        app.update();
+        app.world_mut().run_schedule(crate::scripting::world_pass::ClientPass);
     }
 
     /// A node an event hides is not drawn until another event shows it (0x006A05C0); a name the model lacks does nothing.

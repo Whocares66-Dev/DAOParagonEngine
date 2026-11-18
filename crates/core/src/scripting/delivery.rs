@@ -54,7 +54,7 @@ impl std::fmt::Debug for InstalledScriptHost {
 }
 
 /// No script by any name: what a world with no machine installed delivers over.
-struct NoScripts;
+pub(crate) struct NoScripts;
 
 impl Scripts for NoScripts {
     fn load(&mut self, _name: &str) -> Option<Arc<Script>> {

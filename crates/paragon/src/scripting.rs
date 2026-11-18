@@ -653,7 +653,6 @@ impl Plugin for ScriptPlugin {
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
             .init_resource::<AgreedPause>()
-            .add_systems(Update, frame_head.in_set(crate::frame::FrameHeadSet))
             .add_systems(PreStartup, ensure_script_host)
             .add_systems(First, ensure_script_host)
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
@@ -666,15 +665,8 @@ impl Plugin for ScriptPlugin {
                 (
                     client_options,
                     hero_at_camera,
-                    // The client pass's (`ClientAIMaster::Update` 0x0064A2D0), before the drain at 0x0064B047: the
-                    // blocked tick (slot 0x160's `UpdateMovement` 0x006BB890, after the walk and the root motion), then
-                    // the projectiles' flight, the pass's last call (`CProjectileManager::Update` 0x00679D20).
-                    carry_out_frame.after(crate::creature::root_motion::RootMotionSet),
-                    abilities_frame,
-                    run_scripts,
-                    // Each creature's update whole in turn (World_Update 0x0064B010, world_pass.rs).
-                    world_pass::update_creatures,
-                    mode_update,
+                    // The world's frame: core's walk, the app's parts at their places (world_pass.rs).
+                    world_pass::world_frame,
                     apply_requested_effects,
                     log_notes,
                     evade,
@@ -695,7 +687,7 @@ impl Plugin for ScriptPlugin {
             .add_systems(
                 Update,
                 chargen::auto_level_party
-                    .after(run_scripts)
+                    .after(world_pass::world_frame)
                     .run_if(resource_exists::<crate::world::level::Install>),
             )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
@@ -724,6 +716,18 @@ impl Plugin for ScriptPlugin {
             // `SetCombatTrees` 0x006A7F30 at once, 0x006ABA40): a move that begins in the frame the state turns would
             // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's
             // approach, #375).
+            // The client pass's parts the app holds (`ClientAIMaster::Update` 0x0064A2D0): each object's `UpdateFade` before
+            // its slot 0x160 (0x0064A44C), so the list the gate reads is this frame's; the blocked tick (slot 0x160's
+            // `UpdateMovement` 0x006BB890), after the walk and the root motion; and last the projectiles' flight
+            // (`CProjectileManager::Update` 0x00679D20).
+            .add_systems(
+                world_pass::ClientPass,
+                (
+                    scene_fades.before(crate::creature::update_gate::UpdateGateSet),
+                    carry_out_frame.after(crate::creature::root_motion::RootMotionSet),
+                ),
+            )
+            .add_systems(world_pass::ClientProjectiles, abilities_frame)
             .add_schedule(world_pass::schedule(world_pass::CreatureTwitch))
             .add_schedule(world_pass::schedule(world_pass::CreatureStatue))
             .add_schedule(world_pass::schedule(world_pass::CreatureStep))
@@ -759,17 +763,10 @@ impl Plugin for ScriptPlugin {
                     load_step_pause,
                     // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are read
                     // first: the scale of the frame; and `LodManager::Update` (0x00619060) after the camera's update.
-                    game_time_scale
-                        .after(crate::frame::ModeUpdateSet)
-                        .after(crate::frame::ClipEventSet),
+                    game_time_scale.after(crate::frame::ModeUpdateSet),
                     lod_bands
                         .in_set(crate::frame::ModeUpdateSet)
                         .after(crate::camera::CameraUpdateSet),
-                    // `ClientAIMaster::Update` (0x0064A2D0) runs each object's `UpdateFade` before its slot 0x160: the list the
-                    // gate reads is this frame's.
-                    scene_fades
-                        .after(crate::frame::FrameHeadSet)
-                        .before(crate::creature::update_gate::UpdateGateSet),
                     scene_model::scene_model,
                     #[cfg(feature = "gui")]
                     tutorial_option,
@@ -782,27 +779,6 @@ impl Plugin for ScriptPlugin {
                 body_overlay::step_weight.before(crate::creature::clipset::advance),
             );
     }
-}
-
-/// Core's part of the mode's update (the mode's slot +0x20, CALL at 0x00641FEA, after `World_Update` at 0x00641FD1): the
-/// explore mode lets a colour fade go (`GameModeExplore::Update` 0x00712F90, 0x0071318F), and `CCModule::Update` as the
-/// mode's update reaches it (core's `update_module`: the army's plot-action cooldowns, `ArmyControl::UpdateCooldowns`
-/// 0x006FC7B0, gated on the mode at 0x006946B9 of `GameMode::Update` 0x00694640). The purse's money event is the party's
-/// GUI pass's (`update_quickbars`).
-fn mode_update(
-    time: Res<Time>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-) {
-    let dt = time.delta_secs();
-    if world.0.game_mode_controller.mode().is_explore_or_combat() {
-        world.0.frame_effects.explore_colour_fade(dt);
-    }
-    with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-        f.update_module(dt)
-    });
 }
 
 /// The pause the area load's step 7 asks for (`World::load_step_pause`, 0x006C91A0..0x006C9247): paused while the load holds
@@ -1010,66 +986,7 @@ fn conjuring_to_world(
 
 /// The game's pause as it and the host's clock last agreed ([`agree_on_pause`]), kept across the frame's systems.
 #[derive(Resource, Default)]
-pub(crate) struct AgreedPause(bool);
-
-/// The head of the world's frame (`CClientExoApp::FrameUpdate` 0x005D7560 into `GameModeController::Update` 0x00641F90):
-/// the world's clock advanced (held in a cutscene: `World::advance_clock`, `EC::WorldTimer::Advance` 0x00A35A10), then the
-/// controller's one switch with the modes' parts the app holds ([`crate::conversation::mode_host::ModeParts`], `SwitchMode`
-/// at 0x00641F9A), before the client pass ([`crate::frame::FrameHeadSet`]). The game's pause is agreed with the clock
-/// around the switch ([`agree_on_pause`]).
-pub(crate) fn frame_head(
-    time: Res<Time>,
-    mut clock: ResMut<Time<Virtual>>,
-    mut agreed_pause: ResMut<AgreedPause>,
-    install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-    mut modes: crate::conversation::mode_host::ModeParts,
-) {
-    world.0.advance_clock(time.elapsed_secs_f64());
-    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause.0);
-    modes.update_game_mode(&mut world.0, &install.0, &mut cache, talks.as_deref());
-    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause.0);
-}
-
-/// The world's frame after the client pass's host systems: the client pass's parts that are not an object's own update
-/// (the cooldowns, the shown corpses, the quickbar) and then every event due delivered within the drain's budget, in the
-/// exe's order ([`paragon_core::frame::client_pass_and_drain`]). The objects' updates follow, each whole in turn
-/// ([`world_pass::update_creatures`]). The game's pause is agreed with the clock after the drain ([`agree_on_pause`]).
-pub(crate) fn run_scripts(
-    time: Res<Time>,
-    mut clock: ResMut<Time<Virtual>>,
-    mut agreed_pause: ResMut<AgreedPause>,
-    install: Res<crate::world::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    mut cache: ResMut<ScriptCache>,
-    mut trace: ResMut<ScriptTrace>,
-    talks: Option<Res<crate::conversation::dialogue::talks::Talks>>,
-) {
-    // CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead).
-    for object in std::mem::take(&mut world.0.spawn_dead_pending) {
-        with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-            paragon_core::game::effects::death::spawn_dead(&mut f.game, object)
-        });
-    }
-    let mut scripts = InstallScripts {
-        install: &install.0,
-        cache: &cache.0,
-    };
-    let data = InstallData::new(&install.0, talks.as_deref());
-    // The client pass's parts (`ClientAIMaster::Update` 0x0064A2D0, called at 0x00641FC0), then AIMaster::Update's drain
-    // (0x0064B047) within its time budget, the rest left for the next frame; none in a frame whose world update the exe does
-    // not run (a pause, a cutscene's hold, a mode that does not run the world).
-    let done = paragon_core::frame::client_pass_and_drain(&mut world.0, &mut scripts, Some(&data), time.delta_secs());
-    // A pause an event's script set or lifted (`CClientExoApp::SetPaused` 0x005D6740 from ToggleGamePause 0x0066A7A0 or
-    // ShowStartMenu's unpause) is the clock's at once.
-    agree_on_pause(&mut world.0, &mut clock, &mut agreed_pause.0);
-    for line in &done.log {
-        info!("script: {line}");
-    }
-    trace_ran(&mut trace, world.0.now, done.ran);
-}
+pub(crate) struct AgreedPause(pub(crate) bool);
 
 /// The game's pause and the host's clock kept in step, `agreed` the pause both stood at when last agreed. The game's flag
 /// is the world's (`CClientExoApp::SetPaused` 0x005D6740, which the modes' enters and leaves, the scripts and the player's

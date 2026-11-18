@@ -48,17 +48,12 @@ pub struct UpdateGatePlugin;
 
 impl Plugin for UpdateGatePlugin {
     fn build(&self, app: &mut App) {
-        // The client pass reads the rooms' darkness before the area's update of them (`ClientAIMaster::Update` precedes
-        // `World_Update`, whose area update runs `RoomsSeen`, 0x0068AF30).
+        // The client pass's (`ClientAIMaster::Update` 0x0064A2D0, after the frame's switch at 0x00641F9A), which reads the
+        // rooms' darkness before the area's update of them (the mode's update, `CCModule::Update` into `CCArea::Update`
+        // 0x0068AF30, whose `RoomsSeen` world/rooms.rs runs after the frame).
         app.init_resource::<ClientAiMaster>()
             .add_systems(Startup, start_world_timer)
-            .add_systems(
-                Update,
-                // The client pass, after the frame's switch (0x00641F9A before 0x00641FC0).
-                gate.in_set(UpdateGateSet)
-                    .after(crate::frame::FrameHeadSet)
-                    .before(crate::world::rooms::update_rooms),
-            );
+            .add_systems(crate::scripting::world_pass::ClientPass, gate.in_set(UpdateGateSet));
     }
 }
 

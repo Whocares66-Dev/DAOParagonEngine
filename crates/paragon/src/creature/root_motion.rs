@@ -235,21 +235,10 @@ pub struct RootMotionPlugin;
 impl Plugin for RootMotionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SyncRootMotionOut>();
-        // `UpdateMovement`'s (slot 0x110 of the client pass), so before the world's pass (`run_scripts`) as the controller is.
+        // `UpdateMovement`'s (slot 0x110 of the client pass), so in the client pass as the controller is.
         app.add_systems(
-            Update,
-            apply
-                .in_set(RootMotionSet)
-                .in_set(crate::frame::WorldPassSet)
-                .before(crate::scripting::run_scripts),
-        )
-        .add_systems(
-            Update,
-            apply_sync
-                .after(apply)
-                .in_set(RootMotionSet)
-                .in_set(crate::frame::WorldPassSet)
-                .before(crate::scripting::run_scripts),
+            crate::scripting::world_pass::ClientPass,
+            (apply, apply_sync.after(apply)).in_set(RootMotionSet),
         );
     }
 }

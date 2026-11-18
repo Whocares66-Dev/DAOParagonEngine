@@ -74,8 +74,8 @@ impl Plugin for ArrowsPlugin {
         app.add_message::<ArrowSeen>().add_systems(
             Update,
             (
-                draw_arrows.after(crate::scripting::world_pass::update_creatures),
-                draw_fired.after(crate::scripting::world_pass::update_creatures),
+                draw_arrows.after(crate::scripting::world_pass::world_frame),
+                draw_fired.after(crate::scripting::world_pass::world_frame),
                 unstick_arrows.after(draw_arrows),
                 remove_projectiles.after(draw_arrows),
                 crate::world::level::drawing::draw_models

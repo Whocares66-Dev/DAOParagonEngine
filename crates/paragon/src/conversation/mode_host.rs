@@ -1,5 +1,5 @@
 //! The modes' parts the app holds, handed to the controller's update at the head of the world's frame
-//! (`GameModeController::Update` 0x00641F90, [`crate::scripting::run_scripts`]): the dialogue mode's conversation (its
+//! (`GameModeController::Update` 0x00641F90, [`crate::scripting::world_pass::world_frame`]): the dialogue mode's conversation (its
 //! acceptance, its start line, its deletion, core's `DialogueHost`) and the cutscene mode's player (its teardown and
 //! end script, [`CutsceneEnd`]). A cut a conversation's end action or a cut's end script loads is read inside the leave,
 //! so its request is on the queue for the switch's second take.
@@ -17,7 +17,7 @@ use paragon_core::game_modes::game_mode_controller::FrameHost;
 use paragon_core::gui::ConversationRequest;
 use paragon_core::world::World;
 
-/// The resources the mode host is made of, as the frame's head ([`crate::scripting::run_scripts`]) takes them. An app
+/// The resources the mode host is made of, as the frame's head ([`crate::scripting::world_pass::world_frame`]) takes them. An app
 /// without the conversations' plugins (a test of the scripts alone) has none, and its update runs with no host parts.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ModeParts<'w, 's> {
@@ -30,23 +30,26 @@ pub(crate) struct ModeParts<'w, 's> {
 }
 
 impl ModeParts<'_, '_> {
-    /// The controller's one switch of the frame (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` at
-    /// 0x00641F9A), the app's mode parts its host.
-    pub(crate) fn update_game_mode(
+    /// The frame's head (core's `FrameRun::begin`: the clock advanced to `elapsed`, then the controller's one switch,
+    /// `GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` at 0x00641F9A), the app's mode parts the switch's
+    /// host; `seconds` the frame's.
+    pub(crate) fn begin_frame(
         &mut self,
         world: &mut World,
         install: &daolib_sys::Index,
         cache: &mut ScriptCache,
         talks: Option<&Talks>,
-    ) {
+        elapsed: f64,
+        seconds: f32,
+    ) -> paragon_core::frame::FrameRun {
         let (Some(dialogue), Some(barks), Some(open_at), Some(cutscenes)) = (
             self.dialogue.as_deref_mut(),
             self.barks.as_deref_mut(),
             self.open_at.as_deref_mut(),
             self.cutscenes.as_deref_mut(),
         ) else {
-            world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-            return;
+            let mut none = paragon_core::game_modes::game_mode_controller::NoHost;
+            return paragon_core::frame::FrameRun::begin(world, &mut none, elapsed, seconds);
         };
         let no_talks = Talks::default();
         let data = crate::scripting::install_data::InstallData::new(install, talks);
@@ -62,7 +65,7 @@ impl ModeParts<'_, '_> {
             cutscenes,
             area_shown: self.shown.as_ref().is_some_and(|s| s.0.is_some()),
         };
-        world.update_game_mode(&mut host);
+        paragon_core::frame::FrameRun::begin(world, &mut host, elapsed, seconds)
     }
 }
 

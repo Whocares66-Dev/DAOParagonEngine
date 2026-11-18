@@ -6,12 +6,15 @@
 //! 1. F1 `DispatchInput` (0x00412EB0): the input's messages are handled before the world. [`InputDispatchSet`] is where a
 //!    system that turns input into orders for the world goes (nothing sits in it yet: the click has to follow the HUD's pick,
 //!    which follows the interface's update, F5; see [`ModeUpdateSet`]).
-//! 2. F3 `CClientExoApp::FrameUpdate` (0x005D7560) -> `GameModeController::Update` (0x00641F90), the world pass:
+//! 2. F3 `CClientExoApp::FrameUpdate` (0x005D7560) -> `GameModeController::Update` (0x00641F90), the world's frame, in
+//!    [`WorldPassSet`]: core's walk of it (`paragon_core::frame`, its order declared once), run by
+//!    `scripting::world_pass::world_frame`, whose host parts are schedules of their own. The client pass's
+//!    (`scripting::world_pass::ClientPass`):
 //!    - V3b each creature's clip events first: `CCObject::DispatchAnimationEvents` (0x0069A600), the first thing of
 //!      `RefreshIsInParty` (0x006BD4D0), before its own movement and every creature's AI of the frame, throttled or not. The
-//!      readers of the clips' events are in [`ClipEventSet`], before [`WorldPassSet`].
+//!      readers of the clips' events are in [`ClipEventSet`], first in the client pass.
 //!    - V3c the movement controller, root motion (`ApplyRootMotion` 0x006A3150, in `UpdateMovement` 0x006BB890), body tilt
-//!      (0x006A7AE0) and the commands: [`WorldPassSet`].
+//!      (0x006A7AE0); the commands are the creatures' updates after the drain.
 //! 3. After the world pass, the mode's update (`GameModeExplore::Update` 0x00712F90: the cursor's pick, `UpdatePlayerSteering`,
 //!    whose orders are first stepped next frame) and `GameMode::Update` (0x00694640: `UpdateCamera`, the rig and its shake, then
 //!    `LodManager::Update` 0x00619060): [`ModeUpdateSet`].
@@ -39,23 +42,19 @@ use bevy::prelude::*;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InputDispatchSet;
 
-/// The head of `GameModeController::Update` (0x00641F90) after FrameUpdate's clock (`EC::WorldTimer::Advance` 0x00A35A10):
-/// the controller's switch (`SwitchMode` at 0x00641F9A), before the client pass (0x00641FC0) whose parts are in
-/// [`ClipEventSet`] and [`WorldPassSet`]: the client pass runs under the mode the switch entered.
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct FrameHeadSet;
-
 /// The readers of a clip's events (the `OnAnimationEvent` handlers of `CCObject::DispatchAnimationEvents` 0x0069A600, V3b):
 /// the movement controller's events 25 and 26, a node hidden or shown (0x27 and 0x28), a visual effect played once (0x26) and
-/// the game speed (0x21). They run before [`WorldPassSet`], the events of the last frame's animation tick being delivered
-/// before any creature's controller or AI of this frame, and the game speed before the time scale is taken (`game_time_scale`).
+/// the game speed (0x21). They run first in the client pass (`scripting::world_pass::ClientPass`), the events of the last
+/// frame's animation tick being delivered before any creature's controller or AI of this frame, and the game speed before
+/// the time scale is taken (`game_time_scale`, after the mode's update).
 /// The events are written in `PostUpdate` (Bevy's `advance_animations`), so each is read one frame on, as the exe's are
 /// (produced by the animation tick F5a, delivered at F3 of the next frame).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ClipEventSet;
 
-/// The creatures' per-frame update: the commands and the AI, the movement controller, the root motion and the body tilt
-/// (`GameModeController::Update` 0x00641F90, V3 to V8).
+/// The world's frame (`GameModeController::Update` 0x00641F90, V3 to V8: the switch, the client pass with the movement
+/// controller, the root motion and the body tilt, the drain, the creatures' commands and AI), then what the app does with
+/// what it asked.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WorldPassSet;
 
@@ -79,16 +78,11 @@ impl Plugin for FrameOrderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AnimationStep>()
             .init_resource::<WorldTime>()
+            .configure_sets(Update, (InputDispatchSet, WorldPassSet, ModeUpdateSet).chain())
+            // The clip events' readers come first in the client pass, before its gate and its walk.
             .configure_sets(
-                Update,
-                (
-                    InputDispatchSet,
-                    FrameHeadSet,
-                    ClipEventSet,
-                    WorldPassSet,
-                    ModeUpdateSet,
-                )
-                    .chain(),
+                crate::scripting::world_pass::ClientPass,
+                ClipEventSet.before(crate::creature::update_gate::UpdateGateSet),
             )
             .add_systems(
                 PostUpdate,
@@ -198,8 +192,8 @@ mod tests {
         move |mut l| l.0.push(what)
     }
 
-    /// The order of a frame's effects (0x00412EB0, 0x005D7560, 0x0069A600, 0x00712F90, 0x00694640): input, the clip events,
-    /// the world pass, the mode's update; whatever order the systems were added in.
+    /// The order of a frame's effects (0x00412EB0, 0x005D7560, 0x00712F90, 0x00694640): input, the world's frame, the mode's
+    /// update; whatever order the systems were added in.
     #[test]
     fn the_frames_sets_run_in_the_exes_order() {
         let mut app = App::new();
@@ -208,10 +202,9 @@ mod tests {
             .add_plugins(FrameOrderPlugin);
         app.add_systems(Update, log("mode").in_set(ModeUpdateSet))
             .add_systems(Update, log("world").in_set(WorldPassSet))
-            .add_systems(Update, log("events").in_set(ClipEventSet))
             .add_systems(Update, log("input").in_set(InputDispatchSet));
         app.update();
-        assert_eq!(app.world().resource::<Log>().0, ["input", "events", "world", "mode"]);
+        assert_eq!(app.world().resource::<Log>().0, ["input", "world", "mode"]);
     }
 
     /// `FrameUpdate` (0x005D7560) skips only the world timer's `Advance` while paused (0x005D757E) and gives the mode's update
@@ -528,7 +521,7 @@ mod tests {
             crate::input::aim::AimPlugin,
             crate::render::vfx::VfxPlugin,
         ));
-        app.world_mut().schedule_scope(Update, |world, schedule| {
+        let check = |schedule: &mut Schedule, world: &mut World| {
             if let Err(e) = schedule.initialize(world) {
                 let names: Vec<String> = schedule
                     .graph()
@@ -537,14 +530,24 @@ mod tests {
                     .map(|(k, s, _)| format!("{k:?} {}", s.name()))
                     .collect();
                 panic!(
-                    "the Update schedule has a cycle: {e:?}
-{}",
-                    names.join(
-                        "
-"
-                    )
+                    "the {:?} schedule has a cycle: {e:?}\n{}",
+                    schedule.label(),
+                    names.join("\n")
                 );
             }
-        });
+        };
+        app.world_mut()
+            .schedule_scope(Update, |world, schedule| check(schedule, world));
+        // The world frame's host parts run as their own schedules.
+        app.world_mut()
+            .schedule_scope(crate::scripting::world_pass::ClientPass, |world, schedule| {
+                check(schedule, world)
+            });
+        // (The switch's host part has systems only where the conversations' and the party's plugins are added.)
+        let _ = app
+            .world_mut()
+            .try_schedule_scope(crate::scripting::world_pass::FrameSwitched, |world, schedule| {
+                check(schedule, world)
+            });
     }
 }

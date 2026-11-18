@@ -36,12 +36,6 @@ pub trait FrameHost {
     /// called once inside the leave, the mode still 5 and the world held, after the subtitle is cleared and before the
     /// clocks are let go, the second take, the next mode's enter and event 60.
     fn end_cutscene(&mut self, _world: &mut World) {}
-    /// The client pass (`ClientAIMaster::Update` 0x0064A2D0), in a mode that runs the world.
-    fn client_pass(&mut self, _world: &mut World) {}
-    /// The world's update (`AIMaster::UpdateObjects` 0x0064B010), after the client pass, in a mode that runs the world.
-    fn update_objects(&mut self, _world: &mut World) {}
-    /// The current mode's update (its slot 8), `dt` the frame's seconds.
-    fn mode_update(&mut self, _world: &mut World, _dt: f32) {}
     /// The game's tables, which a conversation's and a cut's enter ask of each placeable of the area: its slot 0x94
     /// (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) reads its state's primary action from the placeable state
     /// table (`GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0). A host with no tables has every placeable answer
@@ -51,7 +45,7 @@ pub trait FrameHost {
     }
 }
 
-/// A host with nothing of its own: no conversation to delete, no pass to run.
+/// A host with nothing of its own: no conversation to delete, no cut to end.
 pub struct NoHost;
 
 impl FrameHost for NoHost {}
@@ -69,7 +63,7 @@ enum SecondTake {
 /// The exe's `GameModeController` (0xD8 bytes, one for the run, made by `CClientExoApp::Initialize` at 0x005DC030,
 /// constructor 0x00641370): which mode the game is in, the mode it left, the one base request and the queue of
 /// requests. Requests are filed by [`Self::set_game_mode`] and taken by the controller's update
-/// ([`World::game_mode_controller_update`]). The thirteen mode objects of its table (+0x58) are [`GameMode`]'s
+/// ([`World::update_game_mode`], the head of the frame's walk [`crate::frame::FrameRun`]). The thirteen mode objects of its table (+0x58) are [`GameMode`]'s
 /// answers and the modes' own state; the camera rig (+0x5C), the explore camera controller (+0x60) and the roof fade
 /// (+0xB0) are the camera's and the host's. The three words the switch stores beside the mode (+0x7C the mode the
 /// request was filed in, +0x80 its force, +0x84 zeroed at each switch, 0x00641E2C to 0x00641E4C) are read by the
@@ -477,26 +471,6 @@ impl World {
         if self.takes_request_now() {
             self.take_and_switch(host);
         }
-    }
-
-    /// `GameModeController::Update` (0x00641F90), one frame of the mode machine in the exe's order: the switch
-    /// ([`Self::update_game_mode`]); then, where the mode entered runs the world (its slot +0x48, 0x00641FA8,
-    /// [`GameMode::runs_world`]), the client pass and after it the world's update; then the mode's own update. With no
-    /// mode (-1) there is no mode object: no pass and no update. The passes and the modes' updates are the host's
-    /// ([`FrameHost`]). The roof fade the exe advances last (+0xB0, 0x00641FF5) is advanced by the host with its picture.
-    pub fn game_mode_controller_update(&mut self, host: &mut dyn FrameHost, dt: f32) {
-        self.update_game_mode(host);
-        if self.game_mode_controller.current == GameMode::Invalid {
-            return;
-        }
-        if self.game_mode_controller.current.runs_world() {
-            host.client_pass(self);
-            host.update_objects(self);
-        }
-        if self.game_mode_controller.current == GameMode::Loading {
-            self.update_loading_mode();
-        }
-        host.mode_update(self, dt);
     }
 
     /// Whether the take's gate is open with the queue empty (`TakeRequest` 0x00640C60, 0x00640C80..0x00640CC1 with no

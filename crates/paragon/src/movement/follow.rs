@@ -61,19 +61,12 @@ impl Plugin for FollowPlugin {
         // (`CreatureStatue`, the host's part of its statue block), before the commands it gives are carried out. What a
         // conversation's end asks of the party is the dialogue mode's leave's (`GameModeDialog::Leave` 0x006910D0, at
         // 0x006911B2), inside the frame's switch (0x00641F9A): right after it, before the client pass (0x00641FC0).
-        app.add_systems(
-            Update,
-            (
-                party_keys,
-                mark_controlled,
-                party_after_talk
-                    .after(crate::frame::FrameHeadSet)
-                    .before(crate::frame::ClipEventSet)
-                    .before(crate::creature::update_gate::UpdateGateSet),
+        app.add_systems(Update, (party_keys, mark_controlled).chain())
+            .add_systems(
+                crate::scripting::world_pass::FrameSwitched,
+                party_after_talk.before(crate::conversation::dialogue::DialogueEntry),
             )
-                .chain(),
-        )
-        .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
+            .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
     }
 }
 

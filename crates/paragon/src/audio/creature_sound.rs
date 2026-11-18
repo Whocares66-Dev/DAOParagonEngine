@@ -480,7 +480,7 @@ impl Plugin for CreatureSoundPlugin {
             // In the frame the scripts launch or land a projectile (carry_out).
             .add_systems(
                 Update,
-                projectile_sounds.after(crate::scripting::world_pass::update_creatures),
+                projectile_sounds.after(crate::scripting::world_pass::world_frame),
             );
     }
 }

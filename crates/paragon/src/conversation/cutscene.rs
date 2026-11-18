@@ -200,15 +200,13 @@ impl Plugin for CutscenePlugin {
             .add_systems(
                 Update,
                 (
-                    settle
-                        .after(crate::frame::FrameHeadSet)
-                        .after(crate::conversation::dialogue::DialogueEntry)
-                        .before(crate::creature::update_gate::UpdateGateSet),
-                    settle
-                        .after(crate::scripting::world_pass::update_creatures)
-                        .before(load),
+                    settle.after(crate::scripting::world_pass::world_frame).before(load),
                     settle.after(crate::conversation::dialogue::DialogueSystems),
                 ),
+            )
+            .add_systems(
+                crate::scripting::world_pass::FrameSwitched,
+                settle.after(crate::conversation::dialogue::DialogueEntry),
             )
             .add_systems(
                 PostUpdate,

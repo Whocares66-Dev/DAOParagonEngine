@@ -53,29 +53,28 @@ impl Plugin for WalkPlugin {
                     // after the world pass.
                     click_route.in_set(crate::frame::InputDispatchSet),
                     draw_route,
-                    // The movement controller is the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's
-                    // `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before `World_Update` (the events,
-                    // then each creature's update and its commands' step): so before `run_scripts` and the commands, which give
-                    // it the moves and turns it carries out from the next frame on, as the exe's controller first steps a
-                    // command's move in the frame after the step that set it. The root motion of its clips places the
-                    // creatures after it (creature/root_motion.rs, `UpdateMovement`'s own). And before a line's cut starts
-                    // (`follow_dialogue`): the mode's update, which binds the cut's actors and `HardStop`s them (0x007F2460),
-                    // follows the creatures' updates.
+                    crate::movement::ground::placeable_shapes,
+                    keep_current,
+                ),
+            )
+            // The movement controller is the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's
+            // `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before `World_Update` (the events,
+            // then each creature's update and its commands' step): so before the drain and the commands, which give it the
+            // moves and turns it carries out from the next frame on, as the exe's controller first steps a command's move in
+            // the frame after the step that set it. The root motion of its clips places the creatures after it
+            // (creature/root_motion.rs, `UpdateMovement`'s own). The movement controller's clip events (`OnAnimEvent`
+            // 0x00A6BFA0 cases 0x19 and 0x1A) are delivered at V3b (`DispatchAnimationEvents` 0x0069A600) before the
+            // controller (V3c).
+            .add_systems(
+                crate::scripting::world_pass::ClientPass,
+                (
                     (crate::movement::command_end::apply_command_ends, walk)
                         .chain()
-                        .before(crate::scripting::run_scripts)
                         .after(crate::creature::update_gate::UpdateGateSet)
-                        .before(crate::conversation::cutscene::loading::load)
-                        .before(crate::creature::root_motion::RootMotionSet)
-                        .in_set(crate::frame::WorldPassSet),
-                    // The movement controller's clip events (`OnAnimEvent` 0x00A6BFA0 cases 0x19 and 0x1A), delivered at V3b
-                    // (`DispatchAnimationEvents` 0x0069A600) before the controller (V3c) and before the AI of the frame: in
-                    // front of the whole world pass, where they once ran after the commands.
+                        .before(crate::creature::root_motion::RootMotionSet),
                     (set_transitions, set_offsets, set_locks)
                         .after(crate::creature::clip_events::hand_out)
                         .in_set(crate::frame::ClipEventSet),
-                    crate::movement::ground::placeable_shapes,
-                    keep_current,
                 ),
             )
             // After the placeables' clips have posed their nodes and the transforms are propagated.

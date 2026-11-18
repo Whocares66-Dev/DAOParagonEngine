@@ -86,15 +86,11 @@ pub struct LookAtPlugin;
 impl Plugin for LookAtPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<crate::input::cursor::ResetCursor>()
+            .add_systems(Update, (controlled_look.in_set(crate::frame::ModeUpdateSet),))
+            // `UpdateLookAt`, the client pass's (`CCCreature::AIUpdate` 0x006BD4D0), after the movement and its root motion.
             .add_systems(
-                Update,
-                (
-                    update_look_at
-                        .in_set(crate::frame::WorldPassSet)
-                        .after(crate::creature::root_motion::RootMotionSet)
-                        .before(crate::scripting::run_scripts),
-                    controlled_look.in_set(crate::frame::ModeUpdateSet),
-                ),
+                crate::scripting::world_pass::ClientPass,
+                update_look_at.after(crate::creature::root_motion::RootMotionSet),
             )
             .add_systems(
                 PostUpdate,
