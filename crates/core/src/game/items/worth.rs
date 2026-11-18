@@ -22,6 +22,7 @@
 
 use super::equipment::TYPE_AMMO;
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
+use crate::game::items::inventory;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -38,7 +39,7 @@ const LEAST_AMMUNITION_COST: i32 = 1;
 /// An item's cost counted again from its base cost, material, properties and runes; nothing where there are no tables.
 pub(crate) fn recalculate_cost(world: &mut World, tables: &dyn Data, item: u32) {
     let data = tables;
-    let Some(i) = crate::game::items::inventory::item(world, item) else {
+    let Some(i) = inventory::item(world, item) else {
         return;
     };
     let rule = data
@@ -62,11 +63,11 @@ pub(crate) fn recalculate_cost(world: &mut World, tables: &dyn Data, item: u32) 
     let runes = i
         .runes
         .iter()
-        .filter_map(|&rune| crate::game::items::inventory::item(world, rune))
+        .filter_map(|&rune| inventory::item(world, rune))
         .map(|rune| rune.value)
         .fold(0, i32::saturating_add);
     let value = cost_of(i.base_cost, multiplier, properties.as_deref(), ammunition).saturating_add(runes);
-    if let Some(i) = crate::game::items::inventory::item_mut(world, item) {
+    if let Some(i) = inventory::item_mut(world, item) {
         i.value = value;
     }
 }

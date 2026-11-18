@@ -22,10 +22,23 @@ use super::{
     ADD_ITEM_TO, BITM_BASE, ItemData, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_NEW_MARK, NO_WRAPPER_CHECK, OPTION_BACKPACK,
     OPTION_EQUIPPED, TemplateItem,
 };
+use crate::animation::character;
 use crate::game::Game;
+use crate::game::crafting;
+use crate::game::effects::shimmer;
+use crate::game::items;
+use crate::game::items::equipment;
+use crate::game::items::item_props;
+use crate::game::items::owner_told;
+use crate::game::items::runes;
+use crate::game::items::stacking;
+use crate::game::items::worth;
+use crate::game::party::item_abilities;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::creature::drawn_weapons;
+use crate::world::destroy;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
@@ -37,7 +50,7 @@ pub(crate) fn base_column(world: &World, tables: &dyn Data, item: u32, column: &
 
 /// An item's count where items are counted: its stack for one that stacks, else 1.
 pub(crate) fn count_of(world: &World, tables: &dyn Data, item: u32) -> i32 {
-    if crate::game::items::stacking::stacks(world, tables, item) {
+    if stacking::stacks(world, tables, item) {
         crate::game::items::inventory::item(world, item).map_or(0, |i| i.stack)
     } else {
         1
@@ -94,9 +107,9 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
     o.locals = t.locals;
     // The template load sets the material through SetItemMaterialType (0x007572D0 calls 0x00756540 at 0x00757558),
     // which sizes the rune slots.
-    crate::game::items::runes::fit_runes(game, id);
+    runes::fit_runes(game, id);
     // The template load's last step counts the Cost (0x0075795C).
-    crate::game::items::worth::recalculate_cost(game.world, game.tables(), id);
+    worth::recalculate_cost(game.world, game.tables(), id);
     Some(id)
 }
 
@@ -106,7 +119,7 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
 pub(crate) fn put_in(game: &mut Game<'_>, to: u32, item: u32) {
     // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
     if place_in(game.world, to, item) && game.world.pack_of(to) == game.world.party() {
-        crate::game::party::item_abilities::on_item_added(game.world, item);
+        item_abilities::on_item_added(game.world, item);
     }
 }
 
@@ -146,7 +159,7 @@ fn place_in(world: &mut World, to: u32, item: u32) -> bool {
 /// callback ([`equipment_on_item_removed`](crate::game::items::equipment::equipment_on_item_removed)) once the item is where it goes.
 pub(crate) fn detach(game: &mut Game<'_>, item: u32) -> (u32, Option<i32>, Option<i32>) {
     let owner = crate::game::items::inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
-    let set = crate::game::items::equipment::set_of(game.world, owner, item);
+    let set = equipment::set_of(game.world, owner, item);
     let mut slot = None;
     if let Some(o) = game.world.get_mut(owner) {
         slot = o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s);
@@ -157,7 +170,7 @@ pub(crate) fn detach(game: &mut Game<'_>, item: u32) -> (u32, Option<i32>, Optio
         o.inventory.retain(|i| *i != item);
     }
     if slot.is_some() {
-        crate::game::items::equipment::remove_stats(game, owner, item);
+        equipment::remove_stats(game, owner, item);
     }
     if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
         i.owner = OBJECT_INVALID;
@@ -183,7 +196,7 @@ pub(crate) fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i
     if delay == 0 {
         take_item(game, item); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
     }
-    crate::world::destroy::queue(game.world, item, at); // CALL 0x00696A60 at 0x00752CBB
+    destroy::queue(game.world, item, at); // CALL 0x00696A60 at 0x00752CBB
 }
 
 /// One entry of a template's item list made and added (the list loader 0x00761EC0 and its entry reader
@@ -199,7 +212,7 @@ pub(crate) fn add_listed(game: &mut Game<'_>, to: u32, entry: &TemplateItem) -> 
         return None;
     };
     read_entry_fields(game.world, item, entry);
-    if crate::game::items::stacking::merge_onto_stacks(game.world, game.tables(), to, item) {
+    if stacking::merge_onto_stacks(game.world, game.tables(), to, item) {
         game.world.destroy(item);
     } else {
         put_in(game, to, item);
@@ -297,14 +310,14 @@ pub(crate) fn load_equip_item_list(game: &mut Game<'_>, creature: u32, items: &s
             continue;
         };
         read_entry_fields(game.world, item, entry);
-        match crate::game::items::equipment::can_equip_item_in_slot(game, creature, item, entry.slot) {
+        match equipment::can_equip_item_in_slot(game, creature, item, entry.slot) {
             EQUIP_OK => {
                 with_flags(game, NO_WRAPPER_CHECK, |game| {
-                    crate::game::items::equipment::equip(game, creature, item, entry.slot, entry.set)
+                    equipment::equip(game, creature, item, entry.slot, entry.set)
                 });
             }
             EQUIP_NO | EQUIP_UNUSABLE => {
-                crate::game::items::add_item_to(game, item, creature); // 0x006BCDAE, 0x006BCDD3; its ItemMove is destroyed unused
+                items::add_item_to(game, item, creature); // 0x006BCDAE, 0x006BCDD3; its ItemMove is destroyed unused
             }
             _ => {}
         }
@@ -360,7 +373,7 @@ pub(crate) fn create_items(
     // The target's placeable cast (its slot 0x24, `CALL EAX` at 0x0067388C) not null: `SetObjectInteractive(1)`
     // (0x0069BA70, CALL at 0x00673896), so a chest given items is offered for looting.
     if is_placeable(game.world, target) {
-        crate::game::effects::shimmer::set_object_interactive(game, target, true);
+        shimmer::set_object_interactive(game, target, true);
     }
     // The id the handler reads after the add (0x0067385E): for copper a freed item's, [I] its old id.
     last
@@ -380,8 +393,8 @@ pub(crate) fn items_from_template(game: &mut Game<'_>, resref: &str, count: i32)
     if count <= 1 {
         return items;
     }
-    if crate::game::items::stacking::stacks(game.world, game.tables(), first) {
-        let most = crate::game::items::stacking::max_stack(game.world, game.tables(), first);
+    if stacking::stacks(game.world, game.tables(), first) {
+        let most = stacking::max_stack(game.world, game.tables(), first);
         let mut left = count;
         let mut item = first;
         loop {
@@ -528,18 +541,18 @@ pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
 pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Option<u32>, i32)> {
     let (stack, infinite) =
         crate::game::items::inventory::item(game.world, item).map(|i| (i.stack, i.props.infinite))?;
-    if crate::game::items::equipment::is_made(game.world, item) {
+    if equipment::is_made(game.world, item) {
         return None;
     }
     if let Removal::Part(n) = Removal::of(stack, infinite, n) {
         // The record's place is the stack's, found before the split (`FindItemLocationOrInvalid`, CALL 0x00761A42).
         let owner = crate::game::items::inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
-        let set = crate::game::items::equipment::set_of(game.world, owner, item);
-        let copy = crate::game::items::stacking::split_off(game, item, n);
+        let set = equipment::set_of(game.world, owner, item);
+        let copy = stacking::split_off(game, item, n);
         if let Some(copy) = copy {
             // The location's remove callback with the copy and the record's split byte (+0x30, 0x00761AB6; CALL EDX
             // at 0x00761AE4): the equipment's runs no on-unequip, the stack staying worn, only its ammunition step.
-            crate::game::items::equipment::equipment_on_item_removed(game, owner, copy, None, set);
+            equipment::equipment_on_item_removed(game, owner, copy, None, set);
             take_item(game, copy);
         }
         return Some((copy, n));
@@ -612,7 +625,7 @@ pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     c.strings = strings;
     c.effects = effects.into();
     // `SetItemMaterialType` (0x00758C68): the copy's rune slots sized for it; its cost is the source's after.
-    crate::game::items::runes::fit_runes(game, id);
+    runes::fit_runes(game, id);
     Some(id)
 }
 
@@ -622,41 +635,41 @@ pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
 /// (`CAppearance::SlotOfInventorySlot` 0x007480D0: inventory slots 0, 1, 2, 4, 5, 6, 7 and 8; any other maps to none), the model's
 /// part reloaded (`0x006C1400`) and `RecheckWeaponsDrawn(1, 1)` (0x00756634).
 pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
-    let wearer = crate::game::items::item_props::wearer(game.world, item);
+    let wearer = item_props::wearer(game.world, item);
     if let Some(owner) = wearer {
-        crate::game::items::equipment::remove_stat_modifiers(game, owner, item);
+        equipment::remove_stat_modifiers(game, owner, item);
     }
     if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
         i.material = material;
     }
     if let Some(owner) = wearer {
-        crate::game::items::equipment::add_stat_modifiers(game, owner, item);
+        equipment::add_stat_modifiers(game, owner, item);
         // `SlotItemLocation::GetSlotOfItem` (0x007F4EE0): the slot the wearer holds the item in.
         let slot = game
             .world
             .get(owner)
             .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item))
             .map_or(crate::animation::character::NO_SLOT.into(), |(slot, _)| *slot);
-        let appearance_slot = crate::animation::character::slot_of_inventory_slot(slot);
+        let appearance_slot = character::slot_of_inventory_slot(slot);
         if usize::from(appearance_slot) < crate::animation::character::APPEARANCE_SLOTS {
             // `CAppearance::SetSlotMaterialType` (0x00747DD0, called at 0x00756615), then `SetAppearance` (0x00756629).
             if let Some(o) = game.world.get_mut(owner) {
                 o.creature.slot_looks.set_slot_material_type(appearance_slot, material);
             }
             // `SetAppearance` with the creature's own appearance (all its arguments 0): unchanged.
-            crate::game::items::equipment::set_appearance(game, owner, false); // CALL 0x006C1400 at 0x00756629
+            equipment::set_appearance(game, owner, false); // CALL 0x006C1400 at 0x00756629
             // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
             if let Some(o) = game.world.get_mut(owner) {
-                crate::world::creature::drawn_weapons::recheck_instant(o, true);
+                drawn_weapons::recheck_instant(o, true);
             }
         }
     }
     // 0x00756540 step 5: the rune slots sized to the new count (runes.rs).
-    crate::game::items::runes::fit_runes(game, item);
+    runes::fit_runes(game, item);
     // The holder's slot 0x28 with the item (0x007566D8).
     notify_holder(game, item);
     // Then the Cost counted again (0x007566DC).
-    crate::game::items::worth::recalculate_cost(game.world, game.tables(), item);
+    worth::recalculate_cost(game.world, game.tables(), item);
 }
 
 /// The tail of `ForScript_SetItemMaterialType`, `ForScript_SetItemIrremovable` (0x00752BF0), `ForScript_SetItemIndestructible`
@@ -668,7 +681,7 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
 pub(crate) fn notify_holder(game: &mut Game<'_>, item: u32) {
     let owner = crate::game::items::inventory::item(game.world, item).map_or(OBJECT_INVALID, |i| i.owner);
     if owner != OBJECT_INVALID
-        && crate::game::items::item_props::wearer(game.world, item).is_none()
+        && item_props::wearer(game.world, item).is_none()
         && game.world.backpack(owner).contains(&item)
     {
         re_add_item(game, item, owner); // 0x007566D8, 0x00752C1E, 0x00752C5E, 0x00752DAE
@@ -697,7 +710,7 @@ pub(crate) fn item_mut(world: &mut World, id: u32) -> Option<&mut ItemData> {
 pub(crate) fn re_add_item(game: &mut Game<'_>, item: u32, owner: u32) {
     with_flags(game, NO_EVENTS | NO_ALERT | NO_NEW_MARK, |game| {
         take_item(game, item);
-        crate::game::items::add_item_to(game, item, owner); // 0x007CA7DF
+        items::add_item_to(game, item, owner); // 0x007CA7DF
     });
 }
 
@@ -834,7 +847,7 @@ pub(crate) fn in_backpack(world: &World, item: u32) -> bool {
 /// walking the list; here the search answers for it, the item's own entry not excluded (an in-pack item answers for itself,
 /// as in `CanAdd`, 0x007CA900).
 pub(crate) fn find_location_for_or_invalid(world: &World, tables: &dyn Data, to: u32, item: u32) -> Option<u32> {
-    match ListItemLocation::of(crate::game::items::stacking::records(world, tables), to, item).find_location_for(item) {
+    match ListItemLocation::of(stacking::records(world, tables), to, item).find_location_for(item) {
         ListPlace::Stack(entry) => Some(entry),
         ListPlace::Before { .. } | ListPlace::End { .. } => None,
     }
@@ -866,8 +879,8 @@ pub(crate) fn take_item(game: &mut Game<'_>, item: u32) -> u32 {
         return OBJECT_INVALID;
     }
     let (from, slot, set) = detach(game, item);
-    crate::game::items::equipment::equipment_on_item_removed(game, from, item, slot, set);
-    crate::game::items::owner_told::tell_owner_removed(game, from, item);
+    equipment::equipment_on_item_removed(game, from, item, slot, set);
+    owner_told::tell_owner_removed(game, from, item);
     from
 }
 
@@ -941,6 +954,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 }
 
 /// `body` run with the bits `bits` or'd into the global item flags, which are put back after.
+/// It takes the game because it runs its body's rules, which run scripts.
 pub(crate) fn with_flags<R>(game: &mut Game<'_>, bits: u32, body: impl FnOnce(&mut Game<'_>) -> R) -> R {
     let flags = game.world.inventory_flags;
     game.world.inventory_flags |= bits;
@@ -982,9 +996,9 @@ pub(crate) fn add_item(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// so stays an item. The craft adds its product so (0x0074014F).
 pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let stack = crate::game::items::inventory::item(game.world, item).map_or(0, |i| i.stack);
-    if let Some(stack) = crate::game::items::stacking::merge_onto(game.world, game.tables(), to, item) {
+    if let Some(stack) = stacking::merge_onto(game.world, game.tables(), to, item) {
         game.world.destroy(item);
-        crate::game::items::owner_told::tell_owner_added(game, to, stack);
+        owner_told::tell_owner_added(game, to, stack);
         return true;
     }
     let merged_in_part = crate::game::items::inventory::item(game.world, item).is_some_and(|i| i.stack != stack);
@@ -992,7 +1006,7 @@ pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
         return false;
     }
     place_in_list(game.world, game.tables(), to, item);
-    crate::game::items::owner_told::tell_owner_added(game, to, item);
+    owner_told::tell_owner_added(game, to, item);
     true
 }
 
@@ -1019,8 +1033,7 @@ fn add_to_money(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// 0x007CAC30: the array's InsertAt at the place's index, then the item's StackingGroupID, +0x600, set to the place's
 /// second word).
 fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) {
-    let place =
-        ListItemLocation::of(crate::game::items::stacking::records(world, tables), to, item).find_location_for(item);
+    let place = ListItemLocation::of(stacking::records(world, tables), to, item).find_location_for(item);
     let held = world.backpack(to).contains(&item);
     place_in(world, to, item);
     if !held {
@@ -1057,7 +1070,7 @@ fn learn_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
         return false;
     }
     let holder = game.world.pack_of(to);
-    crate::game::crafting::learn_recipe(game.world, holder, id);
+    crafting::learn_recipe(game.world, holder, id);
     game.world.destroy(item);
     true
 }

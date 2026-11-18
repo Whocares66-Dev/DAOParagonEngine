@@ -17,6 +17,8 @@
 
 use super::{StoreFields, StoreStock, StoreTemplate, get, get_mut};
 use crate::game::Game;
+use crate::game::items::inventory;
+use crate::game::items::saved;
 use crate::game::items::saved::{Holding, SavedItem};
 use crate::game::items::{NO_EVENTS, NO_ITEM_LIMIT, TemplateItem};
 
@@ -57,7 +59,7 @@ pub fn load(game: &mut Game<'_>, store: u32, template: Option<&StoreTemplate>, s
             }
         }
         // The save's path runs under the flag 0x2 (0x007EB862): nothing it adds is heard.
-        Source::Save(saved) => crate::game::items::inventory::with_flags(game, NO_EVENTS, |game| {
+        Source::Save(saved) => inventory::with_flags(game, NO_EVENTS, |game| {
             read_template(game, store, template, false);
             read_save(game, store, saved);
         }),
@@ -83,7 +85,7 @@ fn read_template(game: &mut Game<'_>, store: u32, template: &StoreTemplate, with
 /// like stack, and the store hears INVENTORY_ADDED. The entry's StackSize and Infinite are read over the item's own; a store's
 /// entry has no Droppable or Stealable, so a stocked item is neither (the template's own, which no `.uti` sets).
 fn stock(game: &mut Game<'_>, store: u32, entry: &StoreStock) {
-    let Some(item) = crate::game::items::inventory::make_item(game, &entry.resref) else {
+    let Some(item) = inventory::make_item(game, &entry.resref) else {
         game.print(format!("store: no item {}", entry.resref));
         return;
     };
@@ -93,8 +95,8 @@ fn stock(game: &mut Game<'_>, store: u32, entry: &StoreStock) {
         infinite: Some(entry.infinite),
         ..TemplateItem::default()
     };
-    crate::game::items::inventory::read_entry_fields(game.world, item, &fields);
-    crate::game::items::inventory::add_item(game, item, store);
+    inventory::read_entry_fields(game.world, item, &fields);
+    inventory::add_item(game, item, store);
 }
 
 /// The save's state read over the template's (`Store::LoadFromStruct` 0x007EC0B0): the event script, the fields, then the
@@ -112,6 +114,6 @@ fn read_save(game: &mut Game<'_>, store: u32, saved: &SavedStore<'_>) {
         game.world.set_max_slots(store, slots);
     }
     for item in saved.items {
-        crate::game::items::saved::restore_item(game, store, item, Holding::Pack);
+        saved::restore_item(game, store, item, Holding::Pack);
     }
 }

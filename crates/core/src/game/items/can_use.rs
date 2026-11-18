@@ -11,10 +11,13 @@
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
 use crate::game::Game;
 use crate::game::combat::{TOTAL, read_unsigned};
+use crate::game::items::inventory;
+use crate::game::party::membership;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::creature::life;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
@@ -175,8 +178,8 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
         .unwrap_or_default();
     let mut e = EventData::new(EVENT_RESTRICTION);
     e.creator = creature;
-    e.objects = vec![item, creature];
-    e.ints = vec![property];
+    e.data.set_objects(vec![item, creature]);
+    e.data.set_ints(vec![property]);
     if game.scripts.is_some() {
         if let Err(error) = through_functions(game, |f| f.deliver(creature, e, &script)) {
             game.print(format!("an item's restriction: {error}"));
@@ -227,7 +230,7 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return false;
     }
-    let Some(i) = crate::game::items::inventory::item(game.world, item) else {
+    let Some(i) = inventory::item(game.world, item) else {
         return false;
     };
     let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
@@ -238,18 +241,18 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     }
     let d = game.tables();
     if !ignores_requirements(d, &properties) {
-        let in_pool = crate::game::party::membership::in_pool(game.world, creature);
+        let in_pool = membership::in_pool(game.world, creature);
         for index in 0..requirement_count(d, base) {
             let has_magic = game
                 .world
                 .get(creature)
                 .is_some_and(|o| o.abilities.holds(COMBAT_MAGIC));
-            let strength = through_functions(game, |f| f.property(creature, 1, TOTAL)).unwrap_or(0.0);
-            let magic = through_functions(game, |f| f.property(creature, 4, TOTAL)).unwrap_or(0.0);
+            let strength = life::property(game.world, game.tables(), creature, 1, TOTAL).unwrap_or(0.0);
+            let magic = life::property(game.world, game.tables(), creature, 4, TOTAL).unwrap_or(0.0);
             let has = |a: i32| a == COMBAT_MAGIC && has_magic;
             let total = |p: i32| if p == 1 { strength } else { magic };
             let (property, value) = item_requirement(d, base, material, index, Some((&has, &total)));
-            let total = through_functions(game, |f| f.property(creature, property, TOTAL)).unwrap_or(0.0);
+            let total = life::property(game.world, game.tables(), creature, property, TOTAL).unwrap_or(0.0);
             if !meets_item_requirement(total, value, in_pool) {
                 return false;
             }
@@ -264,11 +267,9 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     }
     // The tail: a slot the creature can equip it in, then a stack not used in full by others (0x006AEB7C).
     let tag = game.world.get(creature).map_or("", |o| o.tag.as_str());
-    let item_slots =
-        crate::game::items::inventory::base_column(game.world, game.tables(), item, "EquippableSlots").unwrap_or(0);
+    let item_slots = inventory::base_column(game.world, game.tables(), item, "EquippableSlots").unwrap_or(0);
     slot_fits(item_slots, available_slots(d, tag))
-        && crate::game::items::inventory::item(game.world, item)
-            .is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
+        && inventory::item(game.world, item).is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
 }
 
 /// `GuiFSCommand::CreatureCanUseItem` 0x00715180, the interface's "<creature> <item>": [`can_use_item`], the number
@@ -419,8 +420,7 @@ pub(crate) fn reserve_for_use(world: &mut World, creature: u32, item: u32) -> bo
     let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
         return true;
     };
-    let owned =
-        i.owner == creature || (i.owner == world.party() && crate::game::party::membership::in_party(world, creature));
+    let owned = i.owner == creature || (i.owner == world.party() && membership::in_party(world, creature));
     if !owned || !stack_free_to(i.stack, &i.reservations, creature) {
         return false;
     }

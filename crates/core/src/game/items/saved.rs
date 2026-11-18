@@ -2,6 +2,11 @@
 
 use super::{ItemData, ItemProps, ItemTemplate, WEAPON_SLOTS, active_set, stats_of};
 use crate::game::Game;
+use crate::game::crafting;
+use crate::game::effects::visuals;
+use crate::game::items::equipment;
+use crate::game::items::inventory;
+use crate::game::items::runes;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
@@ -195,12 +200,12 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     o.script = t.script;
     o.locals = locals;
     o.effects = saved.effects.clone().into();
-    crate::game::effects::visuals::make_loaded(o);
+    visuals::make_loaded(o);
     // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
-    crate::game::items::runes::fit_runes(game, id);
-    crate::game::items::runes::restore_runes(game, id, &saved.subitems);
+    runes::fit_runes(game, id);
+    runes::restore_runes(game, id, &saved.subitems);
     match holding {
-        Holding::Pack => crate::game::items::inventory::put_in(game, owner, id),
+        Holding::Pack => inventory::put_in(game, owner, id),
         Holding::Slot { slot, set } => {
             let active = active_set(game.world, owner);
             let Some(c) = game.world.get_mut(owner) else {
@@ -247,7 +252,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
             // `ItemSet_Update` answers (and the enchantment's), which puts a worn set's "Item Set Bonus" (ability 200253)
             // on a creature whose save lists no effect for it: a party-pool member's list is never saved (#422).
             if set == active || !WEAPON_SLOTS.contains(&slot) {
-                crate::game::items::equipment::equip_event(game, super::EVENT_EQUIP, owner, id, slot);
+                equipment::equip_event(game, super::EVENT_EQUIP, owner, id, slot);
             }
         }
     }
@@ -296,7 +301,7 @@ pub fn inventory_load(game: &mut Game<'_>, party: u32, saved: &SavedInventory<'_
             p.recipes.clear();
         }
         for &recipe in recipes {
-            crate::game::crafting::learn_recipe(game.world, party, recipe);
+            crafting::learn_recipe(game.world, party, recipe);
         }
     }
 }

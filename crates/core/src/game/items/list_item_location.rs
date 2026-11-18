@@ -1,5 +1,6 @@
 //! `ListItemLocation` and `Inventory` as the world keeps them: whose backpack an object's is, and its slots.
 
+use crate::game::party::membership;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -16,9 +17,7 @@ impl World {
     /// the flag), its state "money" the purse (+0x28, copper), its state `MAX_SLOTS` the backpack's +0x28.
     /// Equipment stays on each creature (+0xBE0).
     pub fn pack_of(&self, o: u32) -> u32 {
-        if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
-            && crate::game::party::membership::in_pool(self, o)
-        {
+        if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && membership::in_pool(self, o) {
             self.party
         } else {
             o

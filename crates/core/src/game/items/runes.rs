@@ -37,6 +37,9 @@
 
 use super::{BITM_BASE, MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD};
 use crate::game::Game;
+use crate::game::items::inventory;
+use crate::game::items::item_props;
+use crate::game::items::worth;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -61,7 +64,7 @@ pub(crate) fn rune_slot_count(world: &World, tables: &dyn Data, item: u32) -> us
 /// The rune slots sized to the count, as the material's setter does (0x00756540): the runes past it destroyed.
 pub(crate) fn fit_runes(game: &mut Game<'_>, item: u32) {
     let n = rune_slot_count(game.world, game.tables(), item);
-    let Some(i) = crate::game::items::inventory::item_mut(game.world, item) else {
+    let Some(i) = inventory::item_mut(game.world, item) else {
         return;
     };
     if i.runes.len() == n {
@@ -83,7 +86,7 @@ pub(crate) fn fit_runes(game: &mut Game<'_>, item: u32) {
 /// A save's runes (`ItemSubitemsResRefs`, 0x00758340): the slots grown to the list's length, each named rune made
 /// from its template into its slot.
 pub(crate) fn restore_runes(game: &mut Game<'_>, item: u32, resrefs: &[String]) {
-    if let Some(i) = crate::game::items::inventory::item_mut(game.world, item)
+    if let Some(i) = inventory::item_mut(game.world, item)
         && i.runes.len() < resrefs.len()
     {
         i.runes.resize(resrefs.len(), OBJECT_INVALID);
@@ -92,8 +95,8 @@ pub(crate) fn restore_runes(game: &mut Game<'_>, item: u32, resrefs: &[String]) 
         if resref.is_empty() {
             continue;
         }
-        if let Some(rune) = crate::game::items::inventory::make_item(game, resref)
-            && let Some(i) = crate::game::items::inventory::item_mut(game.world, item)
+        if let Some(rune) = inventory::make_item(game, resref)
+            && let Some(i) = inventory::item_mut(game.world, item)
         {
             i.runes[slot] = rune;
         }
@@ -102,42 +105,42 @@ pub(crate) fn restore_runes(game: &mut Game<'_>, item: u32, resrefs: &[String]) 
 
 /// A rune's change on an item: the wearer's effects of it off, the slot set, the properties on again.
 fn set_rune(game: &mut Game<'_>, item: u32, slot: usize, rune: u32) {
-    let wearer = crate::game::items::item_props::wearer(game.world, item);
+    let wearer = item_props::wearer(game.world, item);
     if let Some(w) = wearer {
-        crate::game::items::item_props::unapply_item_properties(game, w, item);
+        item_props::unapply_item_properties(game, w, item);
     }
-    if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+    if let Some(i) = inventory::item_mut(game.world, item) {
         i.runes[slot] = rune;
     }
     if let Some(w) = wearer {
-        crate::game::items::item_props::apply_item_properties(game, w, item);
+        item_props::apply_item_properties(game, w, item);
     }
     // The value counted again, the runes' with it (0x00755430 at 0x00759BF3 and 0x00759DCE).
-    crate::game::items::worth::recalculate_cost(game.world, game.tables(), item);
+    worth::recalculate_cost(game.world, game.tables(), item);
 }
 
 /// `<item>.AttachRuneToItem <rune> <slot>` (0x00759B00): the rune out of the backpack into an empty slot. Whether it was.
 pub fn attach_rune(game: &mut Game<'_>, item: u32, rune: u32, slot: usize) -> bool {
-    let empty = crate::game::items::inventory::item(game.world, item)
+    let empty = inventory::item(game.world, item)
         .and_then(|i| i.runes.get(slot))
         .is_some_and(|r| *r == OBJECT_INVALID);
     // The exe has no `rune != item` test (0x00759B00..0x00759BC0): a rune that is the item itself goes through the same
     // removal. The slot is empty (0x00759B72 `CMP [..], -1`) and the rune an item (`GetItemById` non-null, else
     // `ForScript_RemoveItem` 0x00762100 leaves its result byte 0).
-    if !empty || crate::game::items::inventory::item(game.world, rune).is_none() {
+    if !empty || inventory::item(game.world, rune).is_none() {
         return false;
     }
     // ForScript_RemoveItem(rune, -1): out of its holder, the holder told. The attach goes on only where its result byte is 1
     // (0x00759BC0): a rune with no location (+0x4E8 null, 0x00762100 sets the byte) or whose holder lets it go
     // (`CanRemoveChecked` 0x007611E0: flag 0x100, else slot 14, which lets everything through that is read).
-    crate::game::items::inventory::take_item(game, rune);
+    inventory::take_item(game, rune);
     set_rune(game, item, slot, rune);
     true
 }
 
 /// `<item>.DetachRuneFromItem <slot>` (0x00759C60): a slot's rune back into the party's inventory. Whether it was.
 pub fn detach_rune(game: &mut Game<'_>, item: u32, slot: usize) -> bool {
-    let Some(rune) = crate::game::items::inventory::item(game.world, item)
+    let Some(rune) = inventory::item(game.world, item)
         .and_then(|i| i.runes.get(slot))
         .copied()
     else {
@@ -145,10 +148,7 @@ pub fn detach_rune(game: &mut Game<'_>, item: u32, slot: usize) -> bool {
     };
     let party = game.world.party();
     // The slot's id must resolve to an item (`GetItemById` 0x00759D17, null for any other object, 0x00759D1E `JZ`).
-    if rune == OBJECT_INVALID
-        || crate::game::items::inventory::item(game.world, rune).is_none()
-        || game.world.get(party).is_none()
-    {
+    if rune == OBJECT_INVALID || inventory::item(game.world, rune).is_none() || game.world.get(party).is_none() {
         return false;
     }
     // The add (0x00762B90: the flags |= 8 around 0x00762010 into the party's Inventory, party +0x20C) under the flags
@@ -157,8 +157,8 @@ pub fn detach_rune(game: &mut Game<'_>, item: u32, slot: usize) -> bool {
     // on 0x2 alone (0x006313AA: ItemPossessor::OnItemAdded 0x00763390 -> 0x00763100, which returns at 0x00763123; 0x00631415), so they are raised, queued
     // (no 0x400). That 0x00762010 reaches `Inventory::Add` and the Backpack's OnItemAdded is [I] (not followed).
     // The slot is cleared, the effects and the cost made again, only where the add's result byte is 1 (0x00759D9A).
-    if !crate::game::items::inventory::with_flags(game, NO_CAN_ADD | NO_ALERT, |game| {
-        crate::game::items::inventory::add_item(game, rune, party)
+    if !inventory::with_flags(game, NO_CAN_ADD | NO_ALERT, |game| {
+        inventory::add_item(game, rune, party)
     }) {
         return false;
     }

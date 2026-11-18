@@ -34,7 +34,11 @@
 
 use super::{ITEM_PROPERTIES, SLOT_CHEST};
 use crate::game::Game;
+use crate::game::effects::life;
+use crate::game::effects::property_vfx;
+use crate::game::effects::record;
 use crate::game::effects::{DURATION_EQUIPPED, EffectData};
+use crate::game::items::inventory;
 use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::game::Data;
@@ -109,13 +113,13 @@ fn property_effect(world: &mut World, tables: &dyn Data, creator: u32, id: i32, 
         "float1" => floats[1] *= power as f32,
         _ => {}
     }
-    let mut e = crate::game::effects::record::new_effect(world, Some(tables), kind, creator);
+    let mut e = record::new_effect(world, Some(tables), kind, creator);
     e.duration_type = DURATION_EQUIPPED;
-    e.script.ints = vec![
+    e.script.set_ints(vec![
         crate::game::items::item_props::property_int(tables, id, "Int0"),
         crate::game::items::item_props::property_int(tables, id, "Int1"),
-    ];
-    e.script.floats = floats.to_vec();
+    ]);
+    e.script.set_floats(floats.to_vec());
     Some(e)
 }
 
@@ -136,7 +140,7 @@ fn apply_item_property(game: &mut Game<'_>, wearer: u32, item: u32, outer: u32, 
             // too), goes to SetPropertyEffectId: a stale id from an earlier application is overwritten.
             let effect = property_effect(game.world, game.tables(), outer, id, power);
             let effect_id = effect.as_ref().map_or(-1, |e| e.id);
-            if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+            if let Some(i) = inventory::item_mut(game.world, item) {
                 let n = i.props.properties.len();
                 if i.props.property_effects.len() < n {
                     i.props.property_effects.resize(n, -1);
@@ -144,11 +148,11 @@ fn apply_item_property(game: &mut Game<'_>, wearer: u32, item: u32, outer: u32, 
                 i.props.property_effects[at] = effect_id;
             }
             if let Some(e) = effect {
-                crate::game::effects::life::apply_effect_on_object(game, wearer, e);
+                life::apply_effect_on_object(game, wearer, e);
             }
-            crate::game::effects::property_vfx::apply_passive_property_vfx(game, item, outer, at, id);
+            property_vfx::apply_passive_property_vfx(game, item, outer, at, id);
         }
-        IP_ON_HIT => crate::game::effects::property_vfx::apply_property_vfx(game, item, outer, at, id, power),
+        IP_ON_HIT => property_vfx::apply_property_vfx(game, item, outer, at, id, power),
         _ => {}
     }
 }
@@ -180,8 +184,8 @@ pub(crate) fn unapply_item_properties(game: &mut Game<'_>, wearer: u32, item: u3
 /// (`ClearPropertyEffectIds`, 0x00757C53). The effects come off once, by the creator.
 fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer: u32) {
     // The item's own holder: what its creator made there, the property visuals, the stealth and ghost ones (0x00757B90).
-    crate::game::effects::property_vfx::remove_created_item_vfx(game, item, outer);
-    if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
+    property_vfx::remove_created_item_vfx(game, item, outer);
+    if let Some(i) = inventory::item_mut(game.world, item) {
         i.props.property_effects.iter_mut().for_each(|e| *e = -1);
     }
     let ids: Vec<i32> = game.world.get(wearer).map_or(Vec::new(), |o| {
@@ -192,11 +196,11 @@ fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer
             .collect()
     });
     for id in ids {
-        crate::game::effects::life::remove_effect(game, wearer, id);
+        life::remove_effect(game, wearer, id);
     }
     // Each rune in +0x4BC that resolves to an item (ITEMS.md).
     for rune in crate::game::items::item_props::runes_of(game.world, item) {
-        if crate::game::items::inventory::item(game.world, rune).is_some() {
+        if inventory::item(game.world, rune).is_some() {
             unapply_item_properties_in(game, wearer, rune, outer);
         }
     }
@@ -210,14 +214,14 @@ fn unapply_item_properties_in(game: &mut Game<'_>, wearer: u32, item: u32, outer
 pub(crate) fn add_item_property(game: &mut Game<'_>, item: u32, id: i32, power: i32) -> bool {
     if id <= 0
         || power <= 0
-        || crate::game::items::inventory::item(game.world, item).is_none()
+        || inventory::item(game.world, item).is_none()
         || crate::game::items::item_props::item_properties(game.world, item)
             .iter()
             .any(|p| p.0 == id)
     {
         return false;
     }
-    let Some(i) = crate::game::items::inventory::item_mut(game.world, item) else {
+    let Some(i) = inventory::item_mut(game.world, item) else {
         return false;
     };
     let n = i.props.properties.len();
@@ -227,7 +231,7 @@ pub(crate) fn add_item_property(game: &mut Game<'_>, item: u32, id: i32, power: 
     i.props.property_effects.push(-1);
     // AddProperty tells the holder (+0x4E8) through its slot 0x28 (CALL at 0x00756918): a backpack's or repository's
     // ReAddItem takes the item out and adds it again.
-    crate::game::items::inventory::notify_holder(game, item);
+    inventory::notify_holder(game, item);
     if let Some(wearer) = crate::game::items::item_props::wearer(game.world, item) {
         apply_item_property(game, wearer, item, item, n);
     }
@@ -249,12 +253,11 @@ pub(crate) fn remove_item_property(game: &mut Game<'_>, item: u32, id: i32) -> b
     // With no holder creature only `CCItem::RemoveProperty` runs (the branch at 0x006653E0 over `GetCreatureById` of the
     // item's +0x4A8, the wearer here): the visual's removal and the last on-hit visual's re-application need one.
     // `IsCurrentVfxProperty`'s call 0x006B35C1, `RemovePropertyEffects`' 0x006B35CE.
-    let was_shown =
-        wearer.is_some() && crate::game::effects::property_vfx::is_current_vfx_property(game.world, item, id); // 0x006B35C1
+    let was_shown = wearer.is_some() && property_vfx::is_current_vfx_property(game.world, item, id); // 0x006B35C1
     if let Some(wearer) = wearer {
-        crate::game::effects::property_vfx::remove_property_effects(game, item, wearer, at); // 0x006B35CE
+        property_vfx::remove_property_effects(game, item, wearer, at); // 0x006B35CE
     }
-    let Some(i) = crate::game::items::inventory::item_mut(game.world, item) else {
+    let Some(i) = inventory::item_mut(game.world, item) else {
         return false;
     };
     let n = i.props.properties.len();
@@ -267,9 +270,9 @@ pub(crate) fn remove_item_property(game: &mut Game<'_>, item: u32, id: i32) -> b
     // `CCItem::RemoveProperty` (0x007562E0) then tells the holder (+0x4E8) through its slot 0x28 (CALL at 0x007563AE), as
     // AddProperty does: a backpack's or repository's ReAddItem places the item again. Its own slot 0x64 after (0x007563B7)
     // is `Stub::NoOp` (0x005BDCF0, the vftable 0x00B1C61C).
-    crate::game::items::inventory::notify_holder(game, item); // the holder's slot 0x28, CALL at 0x007563AE
+    inventory::notify_holder(game, item); // the holder's slot 0x28, CALL at 0x007563AE
     if was_shown {
-        crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(game, item, item);
+        property_vfx::apply_last_on_hit_property_vfx(game, item, item);
     }
     true
 }
@@ -290,8 +293,8 @@ pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, ta
         let mut e = EventData::new(EVENT_ITEM_ONHIT);
         e.creator = creator;
         e.target = target;
-        e.objects = vec![creator, item];
-        e.ints = vec![id, power];
+        e.data.set_objects(vec![creator, item]);
+        e.data.set_ints(vec![id, power]);
         // `AddEventDeltaTime(0, 0, item, item, 10, ev)` (0x00758210): due now, behind the events due with it, and
         // waiting while the world is held. A delay of 0 is always below a day, so the call never refuses.
         world.add_event_delta_time(item, 0, 0, e, None);
@@ -310,7 +313,7 @@ pub(crate) fn property_int(tables: &dyn Data, id: i32, column: &str) -> i32 {
 
 /// An item's properties as (id, power), the lists taken as parallel as far as both go.
 pub(crate) fn item_properties(world: &World, item: u32) -> Vec<(i32, i32)> {
-    crate::game::items::inventory::item(world, item).map_or(Vec::new(), |i| {
+    inventory::item(world, item).map_or(Vec::new(), |i| {
         i.props
             .properties
             .iter()
@@ -322,14 +325,14 @@ pub(crate) fn item_properties(world: &World, item: u32) -> Vec<(i32, i32)> {
 
 /// The creature wearing an item (in a slot of its active set), if any.
 pub(crate) fn wearer(world: &World, item: u32) -> Option<u32> {
-    let owner = crate::game::items::inventory::item(world, item)?.owner;
+    let owner = inventory::item(world, item)?.owner;
     let o = world.get(owner)?;
     (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
 }
 
 /// The runes attached to an item (+0x4BC), the empty slots left out.
 pub(crate) fn runes_of(world: &World, item: u32) -> Vec<u32> {
-    crate::game::items::inventory::item(world, item).map_or(Vec::new(), |i| {
+    inventory::item(world, item).map_or(Vec::new(), |i| {
         i.runes
             .iter()
             .copied()
@@ -363,7 +366,7 @@ pub fn landed_blow(
             world
                 .get(c)
                 .and_then(|o| o.equipped.get(&slot).copied())
-                .filter(|i| crate::game::items::inventory::item(world, *i).is_some())
+                .filter(|i| inventory::item(world, *i).is_some())
         };
         let weapon = if ranged {
             held(world, attacker, crate::game::items::SLOT_RANGEDAMMO)

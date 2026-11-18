@@ -24,10 +24,18 @@
 
 use super::{DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, NO_ALERT, NO_EVENTS, NO_NEW_MARK};
 use crate::game::Game;
+use crate::game::items::equipment;
+use crate::game::items::inventory;
+use crate::game::items::loot;
+use crate::game::party::item_abilities;
+use crate::game::party::selection;
+use crate::game::party::stored_items;
 use crate::gui::GameMode;
+use crate::scripting::delivery;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::events::{EventData, Queued, gated};
 use crate::world::World;
+use crate::world::creature::item_events;
 use crate::world::state::object::ObjectType;
 
 /// Who owns the place an item arrived in or left, as the exe's possessors tell them apart.
@@ -86,7 +94,7 @@ pub(crate) fn tell_owner_added(game: &mut Game<'_>, to: u32, item: u32) {
         Owner::Creature(creature) => {
             // `CCCreature::OnItemAdded` 0x006A2EE0: the flag 0x2 OR'd in (0x006A2F5B) for a creature outside the active
             // party, so the base call raises nothing.
-            if crate::world::creature::item_events::raises_item_added(game.world, creature) {
+            if item_events::raises_item_added(game.world, creature) {
                 raise_inventory_event(game, InventoryEvent::Added, creature, item);
             }
         }
@@ -109,7 +117,7 @@ pub(crate) fn tell_owner_removed(game: &mut Game<'_>, from: u32, item: u32) {
         }
         Owner::Creature(creature) => {
             // `CCCreature::OnItemRemoved` 0x006A2FA0: silenced for a creature outside the party.
-            if crate::world::creature::item_events::raises_item_removed(game.world, creature) {
+            if item_events::raises_item_removed(game.world, creature) {
                 raise_inventory_event(game, InventoryEvent::Removed, creature, item);
             }
         }
@@ -117,8 +125,8 @@ pub(crate) fn tell_owner_removed(game: &mut Game<'_>, from: u32, item: u32) {
             raise_inventory_event(game, InventoryEvent::Removed, placeable, item);
             // `CCPlaceable::OnItemRemoved` 0x0074FC60: the party forgets the item as stored there (`ForgetStoredItem`
             // 0x00636250), then the emptied-container check (0x0074E710).
-            crate::game::party::stored_items::forget_stored_item(game.world, item);
-            crate::game::items::loot::emptied(game, placeable);
+            stored_items::forget_stored_item(game.world, item);
+            loot::emptied(game, placeable);
         }
         Owner::Other(owner) => raise_inventory_event(game, InventoryEvent::Removed, owner, item),
     }
@@ -142,17 +150,17 @@ fn party_item_added(game: &mut Game<'_>, item: u32) {
         }
     }
     if flags & NO_NEW_MARK == 0
-        && let Some(i) = crate::game::items::inventory::item_mut(game.world, item)
+        && let Some(i) = inventory::item_mut(game.world, item)
     {
         i.newly_acquired = true;
     }
-    crate::game::party::item_abilities::on_item_added(game.world, item);
+    item_abilities::on_item_added(game.world, item);
 }
 
 /// The party's event, which goes to the controlled creature in its place (`GetControlledCreatureId`, then
 /// `RaiseInventoryAddedEvent` on that creature's possessor, 0x00631415); none with no controlled creature.
 fn raise_to_controlled(game: &mut Game<'_>, event: InventoryEvent, item: u32) {
-    let controlled = crate::game::party::selection::controlled(game.world);
+    let controlled = selection::controlled(game.world);
     if game
         .world
         .get(controlled)
@@ -174,7 +182,7 @@ pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, 
     let flags = game.world.inventory_flags;
     let kind = event.kind();
     if flags & NO_EVENTS != 0
-        || crate::game::items::equipment::is_made(game.world, item)
+        || equipment::is_made(game.world, item)
         || game.world.get(recipient).is_none()
         || gated(game.world, recipient, kind)
     {
@@ -184,10 +192,10 @@ pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, 
     let mut e = EventData::new(kind);
     e.creator = recipient;
     e.target = recipient;
-    e.objects = vec![item];
-    e.ints = vec![i32::from(now)];
+    e.data.set_objects(vec![item]);
+    e.data.set_ints(vec![i32::from(now)]);
     if now {
-        if let Err(error) = crate::scripting::delivery::run_on_object(game, recipient, e) {
+        if let Err(error) = delivery::run_on_object(game, recipient, e) {
             game.print(format!("event {kind} of {recipient}: {error}"));
         }
     } else {

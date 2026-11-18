@@ -16,6 +16,8 @@
 
 use super::{StoreMark, get, mark_of, set_mark};
 use crate::game::Game;
+use crate::game::items;
+use crate::game::items::inventory;
 use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_EVENTS};
 use crate::world::World;
 
@@ -45,15 +47,13 @@ fn end_visit(game: &mut Game<'_>, store: u32) {
     let party = game.world.party();
     let sold = unmark(game.world, store, StoreMark::Sold);
     let bought = unmark(game.world, party, StoreMark::Bought);
-    crate::game::items::inventory::with_flags(game, SILENT, |game| {
+    inventory::with_flags(game, SILENT, |game| {
         for (items, to) in [(bought, party), (sold, store)] {
             for &item in &items {
-                crate::game::items::inventory::take_item(game, item);
+                inventory::take_item(game, item);
             }
             for &item in &items {
-                crate::game::items::inventory::with_flags(game, NO_CAN_ADD, |game| {
-                    crate::game::items::add_item_to(game, item, to)
-                });
+                inventory::with_flags(game, NO_CAN_ADD, |game| items::add_item_to(game, item, to));
             }
         }
     });

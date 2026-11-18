@@ -12,9 +12,16 @@
 //! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
 
 use crate::game::Game;
+use crate::game::combat::body_bag;
+use crate::game::combat::decay;
+use crate::game::effects::shimmer;
+use crate::game::items::equipment;
+use crate::game::items::inventory;
 use crate::game::items::{DELIVER_NOW, NO_ALERT};
 use crate::world::World;
+use crate::world::doors;
 use crate::world::game::Data;
+use crate::world::objects::placeable;
 use crate::world::state::object::ObjectType;
 
 /// A backpack's most entries by default, stacks counting one each: the base constructor `ListItemLocation`
@@ -64,9 +71,7 @@ pub const ACQUIRE_ITEM_CLICK: i32 = 0x12;
 /// holds no items.
 pub fn acquire_all_items(game: &mut Game<'_>, receiver: u32, container: u32) -> Loot {
     let mut loot = Loot::default();
-    if !crate::game::items::inventory::possessor(game.world, container)
-        || !crate::game::items::inventory::possessor(game.world, receiver)
-    {
+    if !inventory::possessor(game.world, container) || !inventory::possessor(game.world, receiver) {
         // ForScript_MoveAllItems returns a default ItemMove (byte +0 = 0) for a null possessor, so the JNZ at 0x006A205B
         // is not taken and the overlay flashes.
         loot.failed = true;
@@ -74,12 +79,12 @@ pub fn acquire_all_items(game: &mut Game<'_>, receiver: u32, container: u32) -> 
     }
     // The list is copied first (0x00762E90), the moves made after: the container's item location as its iterator walks it
     // (a creature's Inventory without its copper).
-    let items = crate::game::items::inventory::location_items(game.world, container);
+    let items = inventory::location_items(game.world, container);
     // Under the flags 0x424 (CCCreature::HandleMessage 0x006A1FD0, DAOLib dev/ITEMS.md "Taking loot"): 0x4 no "Items
     // received" alert.
-    crate::game::items::inventory::with_flags(game, CREATURE_TAKE, |game| {
+    inventory::with_flags(game, CREATURE_TAKE, |game| {
         for item in items {
-            if crate::game::items::inventory::move_into(game, item, receiver) {
+            if inventory::move_into(game, item, receiver) {
                 loot.moved.push(item);
             } else {
                 loot.failed = true;
@@ -91,7 +96,7 @@ pub fn acquire_all_items(game: &mut Game<'_>, receiver: u32, container: u32) -> 
 
 /// Items made in an object's inventory from a template (the scripts' CreateItemOnObject): for a host that tests a panel.
 pub fn create_items_in(game: &mut Game<'_>, owner: u32, resref: &str, count: i32) -> u32 {
-    crate::game::items::inventory::create_items(game, resref, owner, count, "", true)
+    inventory::create_items(game, resref, owner, count, "", true)
 }
 
 /// `SelectedChar.AcquireItem <item>` (`CCCreature::HandleMessage` 0x006A70E0): one item, from whatever holds
@@ -100,11 +105,10 @@ pub fn create_items_in(game: &mut Game<'_>, owner: u32, resref: &str, count: i32
 ///
 /// The "Click" (row [`ACQUIRE_ITEM_CLICK`], 0x006A7164) plays whenever the item exists, before the move; no item, no sound.
 pub fn acquire_item(game: &mut Game<'_>, receiver: u32, item: u32) -> Loot {
-    let sound_row = crate::game::items::inventory::item(game.world, item)
+    let sound_row = inventory::item(game.world, item)
         .is_some()
         .then_some(ACQUIRE_ITEM_CLICK);
-    let mut loot =
-        crate::game::items::inventory::with_flags(game, CREATURE_TAKE, |game| take_one(game, receiver, item));
+    let mut loot = inventory::with_flags(game, CREATURE_TAKE, |game| take_one(game, receiver, item));
     loot.sound_row = sound_row;
     loot
 }
@@ -115,7 +119,7 @@ pub fn acquire_item(game: &mut Game<'_>, receiver: u32, item: u32) -> Loot {
 /// 0x20 (REMOVED's flag 0, which no script reads) nor the 0x4 (no new-item notice) bit is set. The creature's single
 /// take (`acquire_item`) runs under 0x424.
 pub fn container_acquire_item(game: &mut Game<'_>, container: u32, item: u32) -> Loot {
-    crate::game::items::inventory::with_flags(game, DELIVER_NOW, |game| take_one(game, container, item))
+    inventory::with_flags(game, DELIVER_NOW, |game| take_one(game, container, item))
 }
 
 /// `Container.InventoryClosedMessage` (`CCPlaceable::HandleMessage` 0x0074E8D0, DAOLib dev/PLACEABLES.md): the
@@ -127,12 +131,10 @@ pub fn close_container(game: &mut Game<'_>, container: u32) {
 
 fn take_one(game: &mut Game<'_>, to: u32, item: u32) -> Loot {
     let mut loot = Loot::default();
-    if !crate::game::items::inventory::possessor(game.world, to)
-        || crate::game::items::inventory::item(game.world, item).is_none()
-    {
+    if !inventory::possessor(game.world, to) || inventory::item(game.world, item).is_none() {
         return loot;
     }
-    if crate::game::items::inventory::move_into(game, item, to) {
+    if inventory::move_into(game, item, to) {
         loot.moved.push(item);
     } else {
         loot.failed = true;
@@ -166,31 +168,30 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
     }
     // Each weapon set below `Equipment::GetSetCount` (0x007977B0), 0x006B9665..0x006B9680.
     for set in 0..super::SETS {
-        crate::game::items::equipment::destroy_made_ammo(game, creature, set);
+        equipment::destroy_made_ammo(game, creature, set);
     }
     let Some(c) = game.world.get(creature) else { return };
-    let droppable =
-        |game: &Game<'_>, i: &u32| crate::game::items::inventory::item(game.world, *i).is_some_and(|i| i.droppable);
+    let droppable = |game: &Game<'_>, i: &u32| inventory::item(game.world, *i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530) is a
     // copy of the Backpack's items then the PlotItems' (0x00740566, 0x00740582), so the moves do not disturb it. A copper item
     // a creature outside the party holds is a Backpack item (`Inventory::Add` 0x00740950 sends copper to the Money only for
     // the party), so it is walked and moved as any other.
-    let carried = crate::game::items::inventory::backpack_then_plot(game.world, game.world.backpack(creature).to_vec());
+    let carried = inventory::backpack_then_plot(game.world, game.world.backpack(creature).to_vec());
     let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
     for item in carried.into_iter().chain(worn) {
         if droppable(game, &item) {
-            crate::game::items::inventory::move_into(game, item, bag);
+            inventory::move_into(game, item, bag);
         }
     }
     let money = game.world.money(creature);
     if money > 0 {
         // `CreateItemsFromTemplate` (CALL 0x006B986F) with the empty tag: the items are the template's own, their droppable
         // flag included. `ForScript_MoveItemList` (CALL 0x006B988B; `MoveItemList` 0x00762D60) moves each as any item is moved.
-        let coppers = crate::game::items::inventory::items_from_template(game, COPPER_ITEM, money);
+        let coppers = inventory::items_from_template(game, COPPER_ITEM, money);
         if !coppers.is_empty() {
             for copper in coppers {
-                crate::game::items::inventory::move_into(game, copper, bag);
+                inventory::move_into(game, copper, bag);
             }
             game.world.purse_add(creature, -money);
         }
@@ -213,12 +214,12 @@ pub fn lootable_body_bag(world: &World, tables: &dyn Data, creature: u32) -> Opt
     if !world.creature_dead(creature) {
         return None;
     }
-    let bag = crate::game::combat::body_bag::body_bag(world, creature);
+    let bag = body_bag::body_bag(world, creature);
     let b = world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
-    if crate::world::objects::placeable::placeable_action(world, Some(tables), bag, 0) == 0 {
+    if placeable::placeable_action(world, Some(tables), bag, 0) == 0 {
         return None;
     }
-    (crate::game::combat::body_bag::has_loot(world, c) || !b.inventory.is_empty()).then_some(bag)
+    (body_bag::has_loot(world, c) || !b.inventory.is_empty()).then_some(bag)
 }
 
 /// `CCCreature::HandleEmptiedBodyBag` (0x006A93F0), on the creature of an emptied body bag: its innate type-2 effects
@@ -226,13 +227,13 @@ pub fn lootable_body_bag(world: &World, tables: &dyn Data, creature: u32) -> Opt
 /// coin bag its link to the bag (+0x790) set to -1, then, where it may decay (`CanCorpseDecay` 0x006A3AD0),
 /// `SetDecayDelay(0)` (0x0069F360).
 fn handle_emptied_body_bag(game: &mut Game<'_>, creature: u32, coin_bag: bool) {
-    crate::game::effects::shimmer::remove_markers(game, creature);
-    crate::game::effects::shimmer::set_object_interactive(game, creature, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
+    shimmer::remove_markers(game, creature);
+    shimmer::set_object_interactive(game, creature, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
     if coin_bag && let Some(c) = game.world.get_mut(creature) {
         c.state.remove("body_bag");
     }
-    if crate::game::combat::decay::decayable(game.world, game.tables(), creature) {
-        crate::game::combat::decay::set_decay_delay(game.world, creature, 0.0);
+    if decay::decayable(game.world, game.tables(), creature) {
+        decay::set_decay_delay(game.world, creature, 0.0);
     }
 }
 
@@ -250,7 +251,7 @@ pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:
     // `RemoveInnateType2Effects`, 0x0074E81C the count test).
     if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 {
-        crate::game::effects::shimmer::remove_markers(game, container);
+        shimmer::remove_markers(game, container);
         return;
     }
     // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
@@ -258,20 +259,20 @@ pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     // bag here.
     let creature = o.state.get("body_bag_of").map(|&c| c as u32);
     let coin_bag = creature.is_some_and(|c| {
-        let model = crate::world::doors::get_body_bag_model_name(game.world, Some(game.tables()), container, Some(c));
+        let model = doors::get_body_bag_model_name(game.world, Some(game.tables()), container, Some(c));
         model.eq_ignore_ascii_case(COIN_BAG_MODEL)
     });
     let Some(o) = game.world.get(container) else {
         return;
     };
     let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
-    crate::game::effects::shimmer::set_object_interactive(game, container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
+    shimmer::set_object_interactive(game, container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
     if let Some(creature) = creature.filter(|&c| game.world.get(c).is_some()) {
         handle_emptied_body_bag(game, creature, coin_bag);
     }
     // The final empty check (0x0074E81E) runs after the destroy call on a container the exe still holds; the world's destroy
     // removes it at once, so the effects are removed first.
-    crate::game::effects::shimmer::remove_markers(game, container);
+    shimmer::remove_markers(game, container);
     if destroy {
         game.world.destroy(container);
     }
