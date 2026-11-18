@@ -89,6 +89,11 @@ clippy_step() {  # <label> <log> <cargo clippy args>...
 # gate writes over it, and a test binary that dies leaves no failed test to name (trains 013754 and 015925).
 workspace_step() {  # <log dir>
     local dir=$1 failed=""
+    # Core's docs with a link that names nothing an error, as tools/check.ps1 has it (about 20 s).
+    RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links" build doc -p paragon-core --no-deps --document-private-items \
+        > "$dir/doc.log" 2>&1
+    local doc=$?; say "core doc links" $doc
+    [ $doc = 0 ] || { grep -A3 '^error' "$dir/doc.log"; failed="$dir/doc.log"; }
     if clippy_step "workspace clippy" "$dir/clippy.log" --workspace --all-targets --features paragon/remote; then
         build test --workspace --features paragon/remote > "$dir/tests.log" 2>&1
         local rc=$?; say "workspace tests" $rc
