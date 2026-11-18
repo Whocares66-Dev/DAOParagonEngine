@@ -5,26 +5,19 @@ use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::objects::script_commands::get_plot_summary;
-use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 impl Functions<'_> {
     pub(crate) fn set_plot_giver(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetPlotGiver (0x00663E90, the object's slot 98, 0x0074E6A0; DAOLib
-        // dev/script_commands/plotman.md): a creature's or placeable's flag (+0x25A, saved as
-        // SavegameIsPlotGiver), any non-zero as 1; anything else nothing. The journal's list of
-        // plot givers and the overhead icon (PlotGiver, or PlotDestination for one the party
-        // counts a destination, with the PlotAssist option on), refreshed when the flag
-        // changes, are the host's to draw from the flag.
+        // dev/script_commands/plotman.md): any non-zero as 1, through the object's setter
+        // ([`Object::set_plot_giver`](crate::world::state::object::Object::set_plot_giver)). The overhead icon
+        // (PlotGiver, or PlotDestination for one the party counts a destination, with the PlotAssist option on) is the
+        // host's to draw from the flag.
         let o = m.pop_object()?;
         let giver = m.pop_int()? != 0;
-        if let Some(o) = self
-            .game
-            .world
-            .get_mut(o)
-            .filter(|o| matches!(o.kind, ObjectType::Creature | ObjectType::Placeable))
-        {
-            o.map_marker.plot_giver = giver;
+        if let Some(o) = self.game.world.get_mut(o) {
+            o.set_plot_giver(giver);
         }
         Ok(())
     }

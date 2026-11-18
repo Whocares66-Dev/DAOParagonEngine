@@ -399,6 +399,17 @@ crate::record! { MapMarker {
     plot_giver: Flag;
 } }
 
+impl Object {
+    /// `CCObject::SetPlotGiver` (0x0074E6A0, slot 98 of a creature and a placeable; `CCObject`'s own slot does nothing):
+    /// the plot-giver byte (+0x25A). The journal's list of plot givers and the overhead icon, which the exe tells when the
+    /// byte changes, are drawn from the byte here.
+    pub fn set_plot_giver(&mut self, giver: bool) {
+        if matches!(self.kind, ObjectType::Creature | ObjectType::Placeable) {
+            self.map_marker.plot_giver = giver;
+        }
+    }
+}
+
 /// An object's AI level and a script's pin on it (`CCObject`): which of `AIMaster`'s level lists it is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AiLevel {

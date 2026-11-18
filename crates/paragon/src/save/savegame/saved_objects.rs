@@ -460,7 +460,8 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.position = paragon_core::math::Vec3::from_array(p.position);
         o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
         o.protection.plot = p.plot;
-        o.map_marker.plot_giver = p.plot_giver;
+        // IsPlotGiver (16455) through the object's SetPlotGiver (slot 0x188, CALL EDX at 0x0075000B).
+        o.set_plot_giver(p.plot_giver);
         o.allegiance.team = p.team;
         // InteractionRadius (16262, +0x3CC) where the struct has it, over the instance's (`CCObject::LoadFromStruct`
         // 0x00698ED0: `HasField`, then `GetFloat` with the current value as the default).
