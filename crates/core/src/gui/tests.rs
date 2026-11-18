@@ -2791,10 +2791,10 @@ fn plot_givers_names_stores_and_the_party_picker() {
         ],
     );
     let h = world.get(hero).unwrap();
-    assert_eq!(h.state.get("plot_giver"), Some(&1));
+    assert!(h.map_marker.plot_giver);
     assert_eq!(h.strings.get("name"), None);
     assert_eq!(h.state.get("name_strref"), Some(&1234));
-    assert_eq!(world.get(wp).unwrap().state.get("plot_giver"), None);
+    assert!(!world.get(wp).unwrap().map_marker.plot_giver);
     assert_eq!(log, ["gui: store"]);
     let ui = &world.interface;
     assert_eq!(ui.store, Some(store));

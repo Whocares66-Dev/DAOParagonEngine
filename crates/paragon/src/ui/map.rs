@@ -507,7 +507,7 @@ fn pins(
             if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
                 && o.area == plot_area
                 && o.is_active()
-                && o.state.get("plot_giver").copied().unwrap_or(0) != 0
+                && o.map_marker.plot_giver
             {
                 givers.extend(object(id, names));
             }

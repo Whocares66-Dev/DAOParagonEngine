@@ -833,7 +833,7 @@ pub fn plot_icon_of(f: &impl Frame, o: &Object, id: u32, plot_assist: bool) -> &
         .destinations
         .iter()
         .any(|(tag, _)| tag.eq_ignore_ascii_case(&o.tag));
-    let giver = o.state.get("plot_giver").copied().unwrap_or(0) != 0;
+    let giver = o.map_marker.plot_giver;
     plot_icon(
         in_world(f, o),
         plot_assist,
@@ -3460,7 +3460,7 @@ mod tests {
         let c = ids[0];
         let o = h.w.get_mut(c).unwrap();
         o.tag = "npc".into();
-        o.state.insert("plot_giver", 1);
+        o.map_marker.plot_giver = true;
         h.w.journal.destinations.push(("npc".into(), Vec::new()));
         (h, c)
     }
@@ -3510,7 +3510,7 @@ mod tests {
         let (mut h, c) = plot_host();
         h.w.journal.destinations.clear();
         assert_eq!(icon_now(&h, c, true), "PlotGiver");
-        h.w.get_mut(c).unwrap().state.insert("plot_giver", 0);
+        h.w.get_mut(c).unwrap().map_marker.plot_giver = false;
         assert_eq!(icon_now(&h, c, true), "");
     }
 
@@ -4896,7 +4896,7 @@ mod tests {
     #[test]
     fn on_show_0x00725200_runs_once_as_the_scene_comes_up() {
         let (mut h, ids) = host(1);
-        h.w.get_mut(ids[0]).unwrap().state.insert("plot_giver", 1);
+        h.w.get_mut(ids[0]).unwrap().map_marker.plot_giver = true;
         let mut layer = FloatyLayer::default();
         layer.scene_shown(false, &h, true);
         assert!(icons_of(&layer, ids[0]).is_empty());

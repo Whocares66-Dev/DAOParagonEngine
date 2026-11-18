@@ -23,7 +23,7 @@ impl Functions<'_> {
             .get_mut(o)
             .filter(|o| matches!(o.kind, ObjectType::Creature | ObjectType::Placeable))
         {
-            o.state.insert("plot_giver", giver.into());
+            o.map_marker.plot_giver = giver;
         }
         Ok(())
     }
