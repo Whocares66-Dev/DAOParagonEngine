@@ -113,8 +113,8 @@
 //! scripts is the same mislabelling as a rule written as a method of `Functions`, so this stage belongs to the family.
 //!
 //! **Diagnostics.** What a rule says for the developer (a script not found, an event dropped past its depth) is not
-//! what a script printed. It goes to `game.note(line)`, one call. A `Game` lives for one call into the game, so the
-//! notes are kept for the process ([`take_notes`]) and the app writes them as warnings each frame; no test reads them.
+//! what a script printed. It goes to `game.note(line)`, one call, which the world keeps ([`World::take_notes`]); the
+//! app writes them as warnings each frame, and no test reads them.
 //! The print log then holds only what scripts print. An area's diagnostics move with their own commit after its
 //! conversion.
 //!
@@ -254,15 +254,6 @@ use crate::scripting::events::Scripts;
 use crate::world::World;
 use crate::world::game::Data;
 
-/// The game's diagnostics noted since the host last took them ([`Game::note`]). A `Game` lives for one call into the
-/// game, so its notes are kept for the process until the host writes them to its log.
-static NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// The diagnostics noted since the last call, in order, for the host's log.
-pub fn take_notes() -> Vec<String> {
-    std::mem::take(&mut *NOTES.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
-}
-
 /// What the exe's globals hold, for one call into the game: the world, the tables, the scripts, and what the scripts
 /// printed (the module's head says why each is here). The runner makes one ([`crate::scripting::delivery`]).
 ///
@@ -319,12 +310,10 @@ impl<'g> Game<'g> {
     }
 
     /// A line for the developer that no script printed (a run that failed, an event dropped past its depth, a refusal's
-    /// reason): the game's diagnostic, kept for the host's log apart from the print log ([`take_notes`]).
+    /// reason): the game's diagnostic, kept by the world for the host's log apart from the print log
+    /// ([`World::take_notes`]).
     pub fn note(&mut self, line: String) {
-        NOTES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(line);
+        self.world.add_note(line);
     }
 
     /// Lines printed elsewhere (a nested run's, a dispatch's), after those printed here: the runner's alone.

@@ -457,6 +457,9 @@ pub struct World {
     /// What the deliveries at once made through `script_host` ran and printed, until the host takes it
     /// ([`World::take_delivered_now`]).
     pub(crate) delivered_now: crate::scripting::events::Dispatched,
+    /// The game's diagnostics noted in this world since the host last took them ([`crate::game::Game::note`],
+    /// [`World::take_notes`]): what rules said for the developer, apart from what scripts printed.
+    notes: Vec<String>,
     /// Every delivery at once as it was raised (the object, the event with its own script), for a test to read.
     #[cfg(test)]
     pub(crate) raised_now: Vec<(u32, Queued)>,
@@ -634,6 +637,7 @@ impl Default for World {
             animation_requests: std::collections::HashMap::new(),
             script_host: None,
             delivered_now: crate::scripting::events::Dispatched::default(),
+            notes: Vec::new(),
             #[cfg(test)]
             raised_now: Vec::new(),
             vfx_places: Vec::new(),
@@ -663,6 +667,16 @@ impl Default for World {
 }
 
 impl World {
+    /// The diagnostics noted since the last call, in order, for the host's log.
+    pub fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
+    }
+
+    /// A diagnostic noted ([`crate::game::Game::note`]).
+    pub(crate) fn add_note(&mut self, line: String) {
+        self.notes.push(line);
+    }
+
     /// `Random`'s next number below `below`, from the world's generator, which goes on from one script run to the next.
     pub fn random_below(&mut self, below: i32) -> i32 {
         self.random.below(below)

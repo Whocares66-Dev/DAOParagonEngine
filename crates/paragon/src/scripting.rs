@@ -310,9 +310,9 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
 /// shown, `CCObject::SetVisible` 0x0069A950, activated or its conversation left, `CCObject::ResumeEffects` 0x006978F0, an equipped
 /// item's or a cutscene actor's, `SetEquippedItemsEffectsActive` 0x006A00D0 and `SetEffectsActive` 0x006A0F10), done with the install's
 /// tables (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, `RemoveAllEffects` 0x007A1710). No script runs: the events are off.
-/// The game's diagnostics noted since the last frame, written as warnings ([`paragon_core::game::take_notes`]).
-fn log_notes() {
-    for line in paragon_core::game::take_notes() {
+/// The game's diagnostics noted since the last frame, written as warnings ([`paragon_core::world::World::take_notes`]).
+fn log_notes(mut world: ResMut<ScriptWorld>) {
+    for line in world.bypass_change_detection().0.take_notes() {
         warn!("game: {line}");
     }
 }
