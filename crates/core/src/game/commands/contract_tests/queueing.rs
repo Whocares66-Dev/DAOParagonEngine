@@ -528,7 +528,11 @@ fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_cr
         let ordered = if creature { c } else { s.area };
         // A draw under way (it gives way to no soft clear), a plain wait, a static one and another plain one queued.
         s.drawing(c);
-        let (plain, kept, other) = (wait_ms(&mut s, c, 1000), wait_ms(&mut s, c, 2000), wait_ms(&mut s, c, 3000));
+        let (plain, kept, other) = (
+            wait_ms(&mut s, c, 1000),
+            wait_ms(&mut s, c, 2000),
+            wait_ms(&mut s, c, 3000),
+        );
         s.add(c, &plain, 0, 0, 0);
         s.add(c, &kept, 0, 1, 0);
         s.add(c, &other, 0, 0, 0);
@@ -540,10 +544,18 @@ fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_cr
                 (0, 0),
                 "{case}"
             );
-            assert_eq!(queue_ms(&mut s, c), [1000, 2000, 3000], "{case}: the creature's queue as it was");
+            assert_eq!(
+                queue_ms(&mut s, c),
+                [1000, 2000, 3000],
+                "{case}: the creature's queue as it was"
+            );
             continue;
         }
-        assert_eq!((s.ran(c, PLAYER_COMMAND_ADDED), s.ran(c, ORDER_RECEIVED)), (1, 1), "{case}");
+        assert_eq!(
+            (s.ran(c, PLAYER_COMMAND_ADDED), s.ran(c, ORDER_RECEIVED)),
+            (1, 1),
+            "{case}"
+        );
         // ORDER_RECEIVED ran last, the soft clear done and the attack queued: the draw goes on, the static wait behind
         // the attack.
         assert_eq!(s.seen(c, "kind"), ORDER_RECEIVED, "{case}");
@@ -677,7 +689,7 @@ fn a_clear_ends_the_command_under_way_as_its_front_sub_action_allows() {
                 UnderWay::IdleTwitch => {
                     let twitch = crate::animation::idle_twitch::queued_commands(false, TWITCH_ROW).remove(0);
                     s.w.add_command(c, twitch);
-                    s.w.start_next(c, None);
+                    s.w.start_next(c, &crate::game::NoTables);
                 }
                 UnderWay::ExecuteEffect => {
                     let effect = CommandData {
@@ -685,7 +697,7 @@ fn a_clear_ends_the_command_under_way_as_its_front_sub_action_allows() {
                         ..CommandData::default()
                     };
                     s.w.add_command(c, effect);
-                    s.w.start_next(c, None);
+                    s.w.start_next(c, &crate::game::NoTables);
                 }
                 UnderWay::Finished => {
                     let wait = s.wait(c, 0.0);
@@ -1065,7 +1077,7 @@ fn remove_command_ends_the_command_under_way_as_a_hard_clear_and_looks_no_furthe
             }
         };
         if !matches!(named, Named::Draw) {
-            s.w.start_next(c, None);
+            s.w.start_next(c, &crate::game::NoTables);
         }
         assert_eq!(s.current(c), kind, "{case}: under way");
         s.queued();
@@ -1326,7 +1338,7 @@ fn get_previous_command_answers_the_last_ended_command() {
     let p = s.w.add(ObjectType::Placeable, "p", "p", s.area, Vec3::ZERO);
     let placeable_wait = s.wait(c, 1.0);
     s.add(p, &placeable_wait, 0, 0, 0);
-    s.w.start_next(p, None);
+    s.w.start_next(p, &crate::game::NoTables);
     s.cmd(c, CLEAR_CURRENT_COMMAND, &[O(p)]);
     assert_eq!(s.previous(p), WAIT, "a placeable's end");
 }
@@ -1362,7 +1374,7 @@ fn held_member() -> (World, u32) {
         ..CommandData::default()
     };
     w.add_command(c, mv);
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.party_state.hold = true;
     (w, c)
 }
@@ -1458,7 +1470,7 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
     for (case, change, table, held) in cases {
         let (mut w, c) = held_member();
         change(&mut w, c);
-        let data: Option<&dyn crate::world::game::Data> = if table { Some(&HOLD_ROWS) } else { None };
+        let data: &dyn crate::world::game::Data = if table { &HOLD_ROWS } else { &crate::game::NoTables };
         assert_eq!(move_blocked_by_hold_position(&w, data, c), held, "{case}");
         assert_eq!(
             move_blocked_by_hold_position(&w, data, c),
@@ -1492,7 +1504,7 @@ fn hold_position_turns_a_held_moves_going_on_into_minus_8() {
     for (case, held, answer, filtered) in CASES {
         let (mut w, c) = held_member();
         w.party_state.hold = held;
-        assert_eq!(filter_move_result(&w, Some(&HOLD_ROWS), c, answer), filtered, "{case}");
+        assert_eq!(filter_move_result(&w, &HOLD_ROWS, c, answer), filtered, "{case}");
     }
 }
 

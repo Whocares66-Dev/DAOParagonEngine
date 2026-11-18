@@ -6,13 +6,20 @@
 //! `JumpToLocationStart` 0x00742770) puts the one step on the list; its run ([`run`]) finds where the command aims,
 //! then the safe spot about it, and places the creature there, done in that run, or fails.
 
+use crate::animation::sync_align;
+use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::sub_actions::Answer;
+use crate::game::combat::aoe;
 use crate::game::commands::CommandData;
 use crate::game::commands::JUMP_TO_LOCATION;
 use crate::game::commands::JUMP_TO_OBJECT;
+use crate::game::commands::script_commands;
+use crate::game::effects::sync_pair;
+use crate::game::party::follow;
 use crate::math::Vec3;
+use crate::scripting::delivery;
 
 /// One run of a jump on its command's data: to a location's place or to an object's; a target that is not there fails
 /// the command (`crate::game::carry_out::no_target_status`).
@@ -34,7 +41,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
             "{now:.2} s: object {object} has no target to jump to ({:?})",
             command.objects
         ));
-        return Answer::Failed(crate::game::carry_out::no_target_status(command.kind));
+        return Answer::Failed(carry_out::no_target_status(command.kind));
     };
     jump(cx, host, &command, target)
 }
@@ -73,7 +80,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         // safe spot is asked, so a jump that finds none stands in it too; the host plays it (`World::pause_plays`). Its fourth
         // argument lets the creature go of its pair (`after_play`, 0x006AA83B).
         cx.game.world.pause_plays.push(object);
-        crate::animation::sync_align::after_play(cx.game.world, object, crate::game::performing::PAUSE_ROW, true);
+        sync_align::after_play(cx.game.world, object, crate::game::performing::PAUSE_ROW, true);
     }
     let mut face = None;
     let mut jump_area = jump_area;
@@ -86,8 +93,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
                 return Answer::Failed(crate::game::commands::INVALID_DATA);
             }
             // Where the target's kind puts the creature and the way it is turned there (`jump_spot`).
-            let (spot, facing) =
-                crate::game::party::follow::jump_spot(&mut cx.game, object, to).unwrap_or((target, None));
+            let (spot, facing) = follow::jump_spot(cx.game, object, to).unwrap_or((target, None));
             face = facing;
             // The area is the target's (`CCObject::Area` 0x00695180 of the target at 0x007A3EE4); one in none answers -1
             // (0x007A3EED).
@@ -107,18 +113,16 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         }
         // JumpToLocation (0x007A4100): a party member sent onto the controlled creature's own spot takes its slot of the
         // arrival formation (0x007A426A, `PlaceInPartyFormation` 0x006AA440).
-        (JUMP_TO_LOCATION, _) => {
-            crate::game::party::follow::place_near_controlled_in_formation(&mut cx.game, object, target)
-        } // 0x007A426A in JumpToLocation (0x007A4100)
+        (JUMP_TO_LOCATION, _) => follow::place_near_controlled_in_formation(cx.game, object, target), // 0x007A426A in JumpToLocation (0x007A4100)
         _ => target,
     };
-    let reach = crate::game::carry_out::jump_reach(kind);
+    let reach = carry_out::jump_reach(kind);
     // Both executors call GetSafeLocation with creatureCheck 1 (0x007A4100 and JumpToObject's, DAOLib dev/PATHFINDING.md
     // section 8B): the spot is clear of the other creatures' discs, so a party sent to one waypoint stands apart, not stacked.
     // Read 2026-11-01 (paragon-agent-2, two readings): the segment test 0x0073D780 returns blocked where CreatureContactTest
     // 0x0073D570 answers false for a disc it crosses, and with its modes 0 (the trailing arguments here) it always does: any
     // disc blocks.
-    let probe = crate::scripting::delivery::through_functions(cx.game, |f| f.safe_probe(object, true));
+    let probe = delivery::through_functions(cx.game, |f| f.safe_probe(object, true));
     // The grid asked is the creature's area's: a location in another area has none here to ask.
     let same_area = jump_area.is_none_or(|a| cx.game.world.get(object).is_some_and(|o| o.area == a));
     let target = match cx.game.world.walk_grid_of(object).filter(|_| same_area) {
@@ -126,7 +130,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
             // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push 0` at
             // 0x007A3F20). DAOLib PATHFINDING.md a91beef.
-            let reachable = crate::game::carry_out::jump_reachable(command);
+            let reachable = carry_out::jump_reachable(command);
             match host.jump_spot(g, target, reach, reachable, &probe) {
                 Some(spot) => spot,
                 None => {
@@ -144,11 +148,11 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     // The safe spot found (GetSafeLocation answered 1: 0x007A3F40 in JumpToObject 0x007A3C80, 0x007A42A1 in JumpToLocation
     // 0x007A4100), the creature's sync effects end before it is placed (`EffectsHolder::RemoveSyncEffects` 0x007A0DC0, called at
     // 0x007A3F48 and 0x007A42AD on its holder +0x70).
-    crate::game::effects::sync_pair::remove_sync_effects(&mut cx.game, object);
+    sync_pair::remove_sync_effects(cx.game, object);
     // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` (0x007A3F5B, 0x007A42C0) and `StopPartnerRate` (0x007A3F62,
     // 0x007A42C7), on the safe spot found (JumpToLocation's 0x007A42A4).
-    crate::animation::sync_align::set_rate(cx.game.world, object, 0.0); // CALL 0x007C1690 at 0x007A42C0, 0x007A3F5B
-    crate::animation::sync_align::stop_partner_rate(cx.game.world, object); // CALL 0x007C1EA0 at 0x007A42C7, 0x007A3F62
+    sync_align::set_rate(cx.game.world, object, 0.0); // CALL 0x007C1690 at 0x007A42C0, 0x007A3F5B
+    sync_align::stop_partner_rate(cx.game.world, object); // CALL 0x007C1EA0 at 0x007A42C7, 0x007A3F62
     // A location in another area (the creature's current area differing, 0x007A42F3): the creature is added to it through slot
     // 0xF8 (`SetLocation`, which carries the areas of effect it holds there), the orientation stored as it is (0x007A4359).
     // An object in another area (slot 0xA0 of the creature differing from the target's, 0x007A3F75): the same slot 0xF8 with
@@ -161,13 +165,13 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         let orientation = (kind == JUMP_TO_LOCATION)
             .then(|| command.location.map(|l| l.vector()))
             .flatten();
-        crate::game::commands::script_commands::set_location(cx.game, object, area, target, orientation);
+        script_commands::set_location(cx.game, object, area, target, orientation);
         host.parts().1.stop_movement(true);
         return Answer::Done;
     }
     // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or another creature's
     // controller its capsule would overlap there.
-    let target = crate::scripting::delivery::through_functions(cx.game, |f| f.snap_placement(object, target));
+    let target = delivery::through_functions(cx.game, |f| f.snap_placement(object, target));
     // SetPositionBase stores the place at once: the next creature's jump this frame (a party sent to one waypoint) reads it
     // among the creatures' discs. A jump to a location then stores the location's orientation vector as it is
     // (`CCObject::SetOrientation` at 0x007A4359 in `CSSubActionHandler::JumpToLocation` 0x007A4100), (0, 0, 0) for one never
@@ -191,7 +195,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     host.place(target, face);
     // The jump commands re-attach the creature's own areas of effect (0x006B3070, DAOLib dev/script_commands/aoe.md): they are
     // set where it landed, as walking never does.
-    crate::game::combat::aoe::carry_attached(&mut cx.game, object);
+    aoe::carry_attached(cx.game, object);
     host.parts().1.stop_movement(true);
     Answer::Done
 }

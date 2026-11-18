@@ -580,7 +580,7 @@ impl Stage {
     /// A location kept for a script.
     pub(crate) fn keep(&mut self, l: crate::game::commands::Location) -> Value {
         crate::game::commands::script_commands::keep_location(
-            &mut crate::scripting::delivery::functions(&mut self.w).game,
+            crate::scripting::delivery::functions(&mut self.w).game.world,
             l,
         )
     }

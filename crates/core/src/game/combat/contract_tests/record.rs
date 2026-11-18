@@ -126,7 +126,7 @@ fn a_commands_end_zeroes_the_scripts_times() {
                 ..CommandData::default()
             },
         );
-        assert!(w.start_next(c, None).is_some(), "{case}");
+        assert!(w.start_next(c, &crate::game::NoTables).is_some(), "{case}");
         if by_clear {
             w.clear_all_commands(c);
         } else {

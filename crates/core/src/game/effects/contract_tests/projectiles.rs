@@ -413,7 +413,7 @@ fn ended_on() -> (World, u32, u32, u32) {
 fn location(w: &mut World, area: u32, at: Vec3) -> Value {
     rule(w, None, |f| {
         crate::game::commands::script_commands::keep_location(
-            &mut f.game,
+            f.game.world,
             crate::game::commands::Location {
                 area,
                 position: at,

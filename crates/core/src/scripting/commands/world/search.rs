@@ -99,7 +99,7 @@ impl Functions<'_> {
         let ally_fail = m.pop_int()?;
         m.pop_int()?; // bReturnFirstMatch: popped and never read by the exe
         let l = self.cluster_center(creator, ability, size, ally_fail);
-        let v = crate::game::commands::script_commands::keep_location(&mut self.game, l);
+        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }
@@ -114,7 +114,7 @@ impl Functions<'_> {
         };
         let kind = m.pop_int()?;
         let shape = m.pop_int()?;
-        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
+        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
         let a = m.pop_float()?;
         let b = m.pop_float()?;
         m.pop_float()?; // fC: no shape here uses it

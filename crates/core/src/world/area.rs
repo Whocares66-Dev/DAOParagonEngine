@@ -175,7 +175,7 @@ pub struct InstanceReactions {
     pub conversation: Option<String>,
 }
 
-impl crate::world::World {
+impl World {
     /// The instance block of `CCObject::ReadFields` (0x0069AAD0), in its order, each field read with the object's current value
     /// as the default (so one the instance lacks leaves the template's):
     /// - EventScript, only where written and not empty (`CResRef::GetLength` at 0x0069ADD4): the object's script (+0x26C,

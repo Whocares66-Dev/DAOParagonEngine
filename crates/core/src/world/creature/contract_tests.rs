@@ -1121,7 +1121,7 @@ pub(super) fn stopped_visual(holder: u32, id: i32) -> crate::game::effects::Effe
 /// How a case row sets its creature's location.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum By {
-    /// The script's SetLocation (`Functions::set_location`).
+    /// The script's SetLocation (`script_commands::set_location`).
     Script,
     /// The class's SetLocation, mode 0.
     Class,
@@ -1143,7 +1143,7 @@ pub(super) fn playing(p: &mut Places) -> u32 {
     let c = p.c;
     let play = p.cmd(COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
     p.cmd(ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
-    p.w.start_next(c, None);
+    p.w.start_next(c, &crate::game::NoTables);
     assert!(p.w.get(c).unwrap().current.is_some());
     c
 }

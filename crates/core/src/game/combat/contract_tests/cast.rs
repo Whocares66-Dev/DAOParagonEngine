@@ -63,7 +63,7 @@ fn using() -> (World, u32, u32) {
     let caster = in_area(&mut w, Vec3::ZERO);
     let target = beside(&mut w, caster, Vec3::new(10.0, 0.0, 0.0));
     w.add_command(caster, use_of(ARCANE_BOLT, target, None, Vec3::ZERO));
-    w.start_next(caster, None);
+    w.start_next(caster, &crate::game::NoTables);
     (w, caster, target)
 }
 

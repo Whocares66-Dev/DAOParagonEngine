@@ -6,6 +6,8 @@
 use crate::math::Quat;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::world::World;
+use crate::world::game::Data;
 pub mod anim_controller;
 pub mod controller;
 pub mod frame_step;
@@ -162,7 +164,7 @@ pub fn root_motion_update(ms: i32, rate: f32) -> Option<RootUpdate> {
 /// (`CCCreature::SetMovementSpeedMultiplier` 0x006A3700 from `ApplyMovementRate` 0x007A0610 and `RemoveMovementRate`
 /// 0x007A0690). The other states (0, 3 and 4, the entries at 0x00A63170) want 0 times the multiplier, which no caller
 /// here asks.
-pub fn get_speed(world: &crate::world::World, creature: u32, table_speed: f32) -> f32 {
+pub fn get_speed(world: &World, creature: u32, table_speed: f32) -> f32 {
     let offset = world.party_state.catch_up.get(&creature).copied().unwrap_or(0.0);
     let multiplier = world
         .get(creature)
@@ -330,7 +332,7 @@ impl AppearanceMovement {
 /// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four characters again:
 ///   here a column not found is an empty name, the first load's.
 pub fn load_appearance(
-    data: &dyn crate::world::game::Data,
+    data: &dyn Data,
     appearance: i32,
     gender: i32,
     has_resource: &dyn Fn(&str) -> bool,
@@ -1047,7 +1049,7 @@ pub const INTERACTION_COUNT: &str = "interaction_count";
 /// `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2 ([`crate::world::objects::scene::controller_drawn`]), as the walk's
 /// `SetDesiredFacing` reads it. A creature not drawn, or gone, drops the event: a hidden one from the hide itself, its fade
 /// still running. `XOR AL, AL` (0x00A631F0) only makes the zero the byte is compared with: the function returns nothing.
-pub fn on_anim_event(world: &crate::world::World, creature: u32) -> bool {
+pub fn on_anim_event(world: &World, creature: u32) -> bool {
     crate::world::objects::scene::controller_drawn(world, creature)
 }
 
@@ -1063,7 +1065,7 @@ pub const CONTROLLER_INCLUDED: &str = "controller_included";
 /// byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE; stored as the controller's flag. The argument is the caller's:
 /// `SetControllerInteractionCount` passes the count's low byte, `RefreshControllerInteraction` and
 /// `AdjustControllerInteractionCount` whether the count is above 0.
-pub fn apply_controller_interaction(world: &mut crate::world::World, creature: u32, argument: u8) {
+pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: u8) {
     if let Some(o) = world
         .get_mut(creature)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -1075,7 +1077,7 @@ pub fn apply_controller_interaction(world: &mut crate::world::World, creature: u
 
 /// `CCCreature::SetControllerInteractionCount` (0x0069EBB0): the count's low byte written (+0x778, `MOVZX EDX, AL` at 0x0069EBB4)
 /// and passed on to [`apply_controller_interaction`].
-pub fn set_controller_interaction_count(world: &mut crate::world::World, creature: u32, count: i32) {
+pub fn set_controller_interaction_count(world: &mut World, creature: u32, count: i32) {
     let low = count as u8;
     if let Some(o) = world.get_mut(creature) {
         o.insert_state(INTERACTION_COUNT, i32::from(low));
@@ -1085,7 +1087,7 @@ pub fn set_controller_interaction_count(world: &mut crate::world::World, creatur
 
 /// `CCCreature::RefreshControllerInteraction` (0x0069EBD0): [`apply_controller_interaction`] with whether the count is above 0
 /// (`SETG` at 0x0069EBD7).
-pub fn refresh_controller_interaction(world: &mut crate::world::World, creature: u32) {
+pub fn refresh_controller_interaction(world: &mut World, creature: u32) {
     let Some(o) = world.get(creature) else { return };
     let above = interaction_count(o) > 0;
     apply_controller_interaction(world, creature, u8::from(above));
@@ -1116,7 +1118,7 @@ pub fn controller_included(o: &crate::world::state::object::Object) -> bool {
         .map_or_else(|| controller_included_now(o), |v| *v != 0)
 }
 
-impl crate::world::World {
+impl World {
     /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and the creature
     /// snapped to the ground (`SnapToGround(0)`), which the host's pass asks of the walk grid (`World::placement_snaps`,
     /// `Functions::snap_ended_placements`).
@@ -1153,7 +1155,7 @@ impl crate::scripting::commands::Functions<'_> {
 /// Before them the animation base's (+0x154) byte +0xEA is set to 1 (0x006A0DFB): the root motion's no-clip byte
 /// (+0x6A), which `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::ai::movement::root_motion::RootMotion::is_lunging`]). Nothing for an object
 /// that is no creature.
-pub fn disable_controller_collision(world: &mut crate::world::World, creature: u32) {
+pub fn disable_controller_collision(world: &mut World, creature: u32) {
     let Some(o) = world
         .get_mut(creature)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -1174,7 +1176,7 @@ pub const CONTROLLER_ON_EVENT: u32 = 0x24;
 /// `Commands::FlyEnd` (0x00747330): `SetControllerInteractionCount(this, 1)` (0x0069EBB0 at 0x006A0E15: the count to 1, whatever
 /// it was) and the creature's slot +0x178 (`EndManualPlacement` 0x006BA870, the JMP at 0x006A0E25), which gives back what
 /// [`disable_controller_collision`] took. The function is a CCCreature's: nothing for an object that is no creature.
-pub fn enable_controller_collision(world: &mut crate::world::World, creature: u32) {
+pub fn enable_controller_collision(world: &mut World, creature: u32) {
     if world
         .get(creature)
         .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
@@ -1193,11 +1195,7 @@ pub fn enable_controller_collision(world: &mut crate::world::World, creature: u3
 /// has its ghost byte +0xC90 set (0x006B1FBE, the `ghost` state). `Functions::has_controller` is that test, and a
 /// creature without a capsule is moved by `UpdateController` (0x006B6880) through `CCObject::SetPosition`. A creature that is
 /// not dead is never placed plainly here.
-pub fn plain_placed(
-    world: &mut crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    creature: u32,
-) -> bool {
+pub fn plain_placed(world: &mut World, data: Option<&dyn Data>, creature: u32) -> bool {
     // `ApplyRootMotion` (0x006A3150) tests +0x420 alone (CMP byte ptr [ESI + 0x420], 0 at 0x006A3492, the JNZ at 0x006A349D to the
     // plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart` sets it, 0x007463D9) among them.
     if world.get(creature).is_some_and(|o| o.placement.manual) {

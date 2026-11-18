@@ -1,6 +1,7 @@
 //! A PlayAnimation command played: its steps through the animation tables, as the host is asked to show them.
 
 use super::{CommandData, INVALID_DATA, LOOPING, SUCCESSFUL};
+use crate::world::game::Data;
 
 /// The animation tables' number among the m2da tables (anim_base and the anim_ files).
 pub(crate) const TABLE_ANIMATIONS: i32 = 0;
@@ -319,7 +320,7 @@ impl PlayingAnimation {
     /// times nLoops. At a one-shot's end a deactivation pending (+0x421, 0x007A478B) ends the command with 1, nothing taken up;
     /// the next clip's lead is cleared as it is taken up (`SetInteger(5, 0)`, 0x007A46FF and 0x007A47F2); a loop's exit is
     /// timed by its `AnimationStepLength` (0x007A4723).
-    pub fn step(&mut self, data: &dyn crate::world::game::Data, rows: &PlayRows) -> AnimationStep {
+    pub fn step(&mut self, data: &dyn Data, rows: &PlayRows) -> AnimationStep {
         // GetAnimNameOrEmpty (0x005CB810): a row with no name is no row.
         let has_row = |a: i32| a != 0 && !crate::animation::rows::name_or_empty(data, a).is_empty();
         let looping = rows.loops;

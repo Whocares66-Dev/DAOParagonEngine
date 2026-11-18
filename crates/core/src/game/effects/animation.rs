@@ -410,7 +410,8 @@ pub fn begin_execute_effect(world: &mut World, object: u32) -> bool {
         .and_then(|o| o.commands.front())
         .is_some_and(|c| c.kind == EXECUTE_EFFECT);
     if next {
-        world.start_next(object, None);
+        // An ExecuteEffect's start (`Commands::ExecuteEffectStart` 0x00742B70) reads no table.
+        world.start_next(object, &crate::game::NoTables);
     }
     next
 }

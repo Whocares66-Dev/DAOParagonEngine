@@ -1577,7 +1577,7 @@ mod tests {
         );
         assert_eq!(evades(&mut w, attacker, target, || ODD), None);
         // The command under way is not in the count.
-        w.start_next(attacker, None);
+        w.start_next(attacker, &crate::game::NoTables);
         assert_eq!(evades(&mut w, attacker, target, || ODD), Some(EVADE_V1));
     }
 

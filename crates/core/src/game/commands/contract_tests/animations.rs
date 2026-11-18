@@ -950,7 +950,7 @@ fn start(
         flags,
         ..CommandData::default()
     };
-    begin(&w, Some(data as &dyn Data), creature, &command)
+    begin(&w, data as &dyn Data, creature, &command)
         .expect("the partner is there")
         .1
 }

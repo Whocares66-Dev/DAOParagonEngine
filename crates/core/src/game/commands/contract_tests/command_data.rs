@@ -722,7 +722,7 @@ fn get_command_priority_answers_0_for_any_command() {
     let (c, place) = (f.c, f.place.clone());
     let fly = made(&mut f.w, c, COMMAND_FLY, &[place, I(0)]);
     call(&mut f.w, c, ADD_COMMAND, &[O(c), fly, I(0), I(1), I(0)]);
-    f.w.start_next(c, None);
+    f.w.start_next(c, &crate::game::NoTables);
     let order = CommandData {
         kind: WAIT,
         floats: vec![2.0],
@@ -971,7 +971,7 @@ fn set_command_int_changes_no_command() {
         let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(seconds)]);
         call(&mut f.w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0), I(0)]);
     }
-    f.w.start_next(c, None);
+    f.w.start_next(c, &crate::game::NoTables);
     let w = &mut f.w;
     // (case, the command, the int, the index)
     let cases = [

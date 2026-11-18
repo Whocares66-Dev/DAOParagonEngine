@@ -995,7 +995,7 @@ mod cast_end_tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(caster, None);
+        world.start_next(caster, &paragon_core::game::NoTables);
         let command = world.get(caster).unwrap().current.as_ref().unwrap().id;
         let state = Casting {
             command,

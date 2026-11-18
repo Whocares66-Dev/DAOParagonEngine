@@ -15,6 +15,9 @@
 //! The host passes the partner's +0x130 as it holds it (`Object::orientation`).
 
 use super::CommandData;
+use crate::ai::movement;
+use crate::game::combat::attack::reach;
+use crate::game::combat::perception;
 use crate::math::{Quat, Vec3};
 use crate::world::World;
 use crate::world::game::Data;
@@ -96,7 +99,7 @@ pub fn reposition(skip: bool, row: Option<(SyncPlacement, Vec3, Vec3)>, creature
     };
     let (spot, facing) = compute_sync_placement(&row, position, direction);
     // CALL 0x0067A000 at 0x00743768.
-    if crate::game::combat::perception::distance_2d(spot, creature) <= per_space {
+    if perception::distance_2d(spot, creature) <= per_space {
         Reposition::Nothing
     } else {
         Reposition::Spot { spot, facing }
@@ -418,7 +421,7 @@ impl Interacting {
 /// partner gone is the animation's -7).
 pub fn begin(
     world: &World,
-    data: Option<&dyn Data>,
+    tables: &dyn Data,
     object: u32,
     command: &CommandData,
 ) -> Result<(u32, Option<(Vec3, Turn)>), i32> {
@@ -430,11 +433,10 @@ pub fn begin(
     };
     let (id, ..) = asks(command);
     let row = (p.kind == crate::world::state::object::ObjectType::Placeable)
-        .then(|| data.and_then(|d| sync_placement(d, id)))
+        .then(|| sync_placement(tables, id))
         .flatten()
         .map(|r| (r, p.position, p.orientation));
-    let per_space =
-        crate::game::combat::attack::reach::per_space_of(data.unwrap_or(&crate::game::NoTables), me.appearance);
+    let per_space = reach::per_space_of(tables, me.appearance);
     let choice = reposition(command.flag(FLAG_SKIP), row, me.position, per_space);
     Ok((partner, plan_start(choice, p.position)))
 }
@@ -443,7 +445,7 @@ pub fn begin(
 /// (`SetControllerInteractionCount(0)`, CALL 0x0069EBB0 at 0x007A7130) and the manual placement flag set (+0x420, the store
 /// at 0x007A7139, [`Placement::manual`](crate::world::state::object::Placement::manual)). [`interact_end`] gives both back.
 pub fn controller_off(world: &mut World, object: u32) {
-    crate::ai::movement::set_controller_interaction_count(world, object, 0);
+    movement::set_controller_interaction_count(world, object, 0);
     if let Some(o) = world.get_mut(object) {
         o.placement.manual = true;
     }
@@ -464,6 +466,6 @@ pub fn interact_end(world: &mut World, object: u32) {
     {
         return;
     }
-    crate::ai::movement::set_controller_interaction_count(world, object, 1);
+    movement::set_controller_interaction_count(world, object, 1);
     world.end_manual_placement(object);
 }

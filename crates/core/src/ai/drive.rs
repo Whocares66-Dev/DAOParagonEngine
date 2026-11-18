@@ -18,9 +18,17 @@
 //!   sub-actions, so the command's own data stands for its sub-action's (`CommandData::floats` and `flags`).
 //! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`](crate::ai::in_way::step).
 
+use crate::game::Game;
+
 pub mod steering;
 
+use crate::game::approach;
+use crate::game::combat::modal;
+use crate::game::commands;
 use crate::game::commands::{CommandData, FLAG_RUN, SUCCESSFUL};
+use crate::game::party::follow;
+use crate::game::party::membership;
+use crate::game::party::selection;
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
 
@@ -91,7 +99,7 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
         steering::STEERING_WRAP_MAX,
     );
     if (facing - steer.heading).abs() > FLIP_SIDE_ANGLE {
-        crate::game::party::follow::flip_sides(world);
+        follow::flip_sides(world);
     }
     let finished = world.finished(object);
     let Some(o) = world.get_mut(object) else { return };
@@ -147,7 +155,7 @@ pub fn creature_movement_mode(world: &World, object: u32) -> i32 {
     let template = world
         .get(object)
         .is_some_and(|o| o.creature.combat.keeps_weapons_drawn());
-    movement_mode(crate::game::approach::is_in_combat(world, object), template)
+    movement_mode(approach::is_in_combat(world, object), template)
 }
 
 /// The data's integer that holds the weapon-state mode (`SetInteger(2, ..)` at 0x007458EA), which `Drive` hands to
@@ -186,28 +194,28 @@ pub struct Apply {
 /// overlay set, before `CheckModalAbilities` ([`Step::weapon_mode`] for the host's draw or sheathe over the legs).
 /// Hand-off to paragon-agent-2's `RequestPath` port: `MovementPath::LiftObstacle` and `PlaceObstacle` (the walk grid's own
 /// stamps are the host's). The vector 0 write of the position is never read by anything.
-pub fn drive(game: &mut crate::game::Game<'_>, object: u32, mover: Mover) -> Option<Step> {
+pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
     let live = game.world.under_way(object).filter(|c| c.kind == DRIVE)?.clone();
-    if crate::game::commands::queue::move_blocked_by_hold_position(game.world, game.tables, object) {
+    if crate::game::commands::queue::move_blocked_by_hold_position(game.world, game.tables(), object) {
         game.world.complete(object, crate::game::combat::ability::DISABLED);
         return None;
     }
     let started = live.flag(FLAG_STARTED);
     let refreshed = live.flag(FLAG_REFRESHED);
     let mut apply = refreshed || !started || matches!(mover, Mover::Moving);
-    if crate::game::party::membership::in_party(game.world, object) {
-        apply &= crate::game::party::selection::controlled(game.world) == object;
+    if membership::in_party(game.world, object) {
+        apply &= selection::controlled(game.world) == object;
     }
     if let Some(c) = game.world.get_mut(object).and_then(|o| o.current.as_mut()) {
         c.set_flag(FLAG_REFRESHED, false);
         c.set_flag(FLAG_STARTED, true);
     }
-    let in_party = crate::game::party::membership::in_party(game.world, object);
+    let in_party = membership::in_party(game.world, object);
     let weapon_mode = (!started).then(|| live.ints.get(MOVEMENT_MODE).copied().unwrap_or(0));
     if !started {
-        crate::game::combat::modal::cancel_auto_modals(game, object);
+        modal::cancel_auto_modals(game, object);
         if in_party {
-            crate::game::party::follow::replan(game.world);
+            follow::replan(game.world);
         }
     }
     let heading = live.floats.get(HEADING).copied().unwrap_or(0.0);
@@ -222,7 +230,7 @@ pub fn drive(game: &mut crate::game::Game<'_>, object: u32, mover: Mover) -> Opt
     let ended = mover == Mover::Idle && apply.is_none();
     if ended {
         if in_party {
-            crate::game::party::follow::replan(game.world);
+            follow::replan(game.world);
         }
         game.world.complete(object, SUCCESSFUL);
     }
@@ -281,7 +289,7 @@ pub fn turning_camera(act: bool, free_look: bool, mouse_x: i32, camera_left: boo
 /// (`SetVector(0)`, 0x006ADEFF). Where a turn is under way, the exe looks among its sub-actions for a 0x28 (0x006ADED4);
 /// a turn runs a 0x2A (`TurnStart` 0x00742200), so none is found and nothing is turned. Else [`queue_turn_command`]
 /// (0x006A22D0, CALL 0x006ADF5F).
-pub fn turn_to_angle(game: &mut crate::game::Game<'_>, o: u32, angle: f32) {
+pub fn turn_to_angle(game: &mut Game<'_>, o: u32, angle: f32) {
     let way = Vec3::from_angle(angle);
     let Some(object) = game.world.get_mut(o) else {
         return;
@@ -310,8 +318,8 @@ pub fn turn_to_angle(game: &mut crate::game::Game<'_>, o: u32, angle: f32) {
 /// (`QueueCommand` 0x0073CD10, 0x006A23C0), not static (+0xC zeroed at 0x006A23B9). Its one datum is vector 0, the engine
 /// angle's way: `Vector3::FromAngle(angle)` worked inline (the negated angle times the double at 0x00AF14C0 rounded to a
 /// float, `FSINCOS` at 0x006A2330, so (-sin a, cos a, 0)). Whether it queued one is its answer.
-pub fn queue_turn_command(game: &mut crate::game::Game<'_>, o: u32, angle: f32) -> bool {
-    if crate::game::commands::current_command_type(game.world, o) != 0 {
+pub fn queue_turn_command(game: &mut Game<'_>, o: u32, angle: f32) -> bool {
+    if commands::current_command_type(game.world, o) != 0 {
         return false;
     }
     let command = CommandData {
@@ -370,7 +378,7 @@ mod tests {
     }
 
     fn started(world: &mut World, object: u32) {
-        let _ = world.start_next(object, None);
+        let _ = world.start_next(object, &crate::game::NoTables);
     }
 
     #[test]
@@ -402,7 +410,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         steer_drive(&mut world, p, 0.0, steer(10.0, true));
-        assert!(world.start_next(p, None).is_none());
+        assert!(world.start_next(p, &crate::game::NoTables).is_none());
         assert!(world.finished(p));
         let c = world.get(p).unwrap().current.as_ref().unwrap();
         assert_eq!(c.kind, DRIVE);
@@ -426,7 +434,7 @@ mod tests {
         steer_drive(&mut world, a, 30.0, given);
         let queued = world.get(a).unwrap().commands[0].clone();
         let begun = world
-            .start_next(a, None)
+            .start_next(a, &crate::game::NoTables)
             .cloned()
             .expect("a creature's drive is under way");
         assert!(!world.finished(a));
@@ -455,7 +463,7 @@ mod tests {
             }
             assert_eq!(movement_mode(combat, drawn), mode);
             steer_drive(&mut world, a, 0.0, steer(0.0, false));
-            let begun = world.start_next(a, None).cloned().unwrap();
+            let begun = world.start_next(a, &crate::game::NoTables).cloned().unwrap();
             assert_eq!(begun.ints.len(), MOVEMENT_MODE + 1);
             assert_eq!(begun.ints[MOVEMENT_MODE], mode, "combat {combat}, drawn {drawn}");
             assert!(begun.ints[..MOVEMENT_MODE].iter().all(|&i| i == 0));

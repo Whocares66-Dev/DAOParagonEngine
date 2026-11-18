@@ -815,11 +815,7 @@ fn a_use_uses_only_an_action_the_placeables_state_offers() {
         if plot {
             w.get_mut(door).unwrap().protection.plot = true;
         }
-        assert_eq!(
-            use_object(&mut w, Some(&door_data()), door, user, action),
-            answer,
-            "{case}"
-        );
+        assert_eq!(use_object(&mut w, &door_data(), door, user, action), answer, "{case}");
         assert_eq!(queued(&mut w, USE).len(), uses, "{case}");
         assert_eq!(action_in_use(&w, door), kept, "{case}");
     }
@@ -903,7 +899,7 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
 fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     let (mut w, door, user) = door_and_user();
     w.get_mut(door).unwrap().insert_state(TRAP_FLAG, 1);
-    assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
+    assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
     let due = w.take_due_for_test();
     let sprung: Vec<(u32, u32)> = due
         .iter()
@@ -913,13 +909,13 @@ fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     assert_eq!(sprung, [(door, user)]);
     assert!(!due.iter().any(|(_, e)| e.kind == USE), "no USE");
     w.get_mut(door).unwrap().disabled_events.insert(TRAP_TRIGGERED);
-    assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
+    assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
     assert!(
         w.take_due_for_test().is_empty(),
         "nothing where the trap's event is off"
     );
     let lever = w.add(ObjectType::Placeable, "lever", "lever", w.module(), Vec3::ZERO);
-    assert_eq!(use_object(&mut w, Some(&door_data()), door, lever, 5), SUCCESSFUL);
+    assert_eq!(use_object(&mut w, &door_data(), door, lever, 5), SUCCESSFUL);
     assert_eq!(queued(&mut w, USE).len(), 1, "a user that is no creature uses it");
 }
 
@@ -955,11 +951,7 @@ fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
         let (mut w, door, user) = door_and_user();
         w.get_mut(door).unwrap().orientation = orientation;
         w.get_mut(user).unwrap().position = at;
-        assert_eq!(
-            use_object(&mut w, Some(&door_data()), door, user, 5),
-            SUCCESSFUL,
-            "{case}"
-        );
+        assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL, "{case}");
         let used: Vec<(u32, u32, Vec<i32>)> = queued(&mut w, USE)
             .into_iter()
             .map(|e| (e.target, e.creator, e.data.ints().to_vec()))
@@ -968,7 +960,7 @@ fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
     }
     let (mut w, door, user) = door_and_user();
     w.get_mut(door).unwrap().disabled_events.insert(USE);
-    assert_eq!(use_object(&mut w, Some(&door_data()), door, user, 5), SUCCESSFUL);
+    assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
     assert!(queued(&mut w, USE).is_empty(), "USE off: none");
     assert_eq!(action_in_use(&w, door), 5, "the action still kept");
 }
@@ -1277,7 +1269,7 @@ fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
             ..CommandData::default()
         },
     );
-    w.start_next(attacker, None);
+    w.start_next(attacker, &crate::game::NoTables);
     w.get_mut(attacker).unwrap().sub_actions = SubActionList::of(vec![Entry::giving_way(SubAction::Drive)]);
     match ended {
         Ended::Cleared => w.clear_all_commands(attacker),

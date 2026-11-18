@@ -9,6 +9,7 @@
 //! A location is ENGINE_STRUCTURE_1: an area, a position and a facing.
 
 use crate::math::{Vec2, Vec3};
+use crate::world::World;
 pub mod animation;
 pub mod interact;
 pub mod queue;
@@ -195,7 +196,7 @@ pub const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 /// command (`StartNextCommand` 0x0073C7D0 from `StepCommands` 0x0073D320). The commands waiting are another list
 /// (+0x2CC), which this function leaves alone: between `QueueCommand` (0x0073CD10) and the owner's next step a command
 /// is queued, none is under way, and the answer is 0.
-pub fn current_command_type(world: &crate::world::World, o: u32) -> i32 {
+pub fn current_command_type(world: &World, o: u32) -> i32 {
     world.get(o).and_then(|o| o.current.as_ref()).map_or(0, |c| c.kind)
 }
 

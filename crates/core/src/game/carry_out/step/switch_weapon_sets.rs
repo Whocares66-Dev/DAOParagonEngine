@@ -9,6 +9,7 @@
 use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::commands::INVALID_DATA;
+use crate::game::items;
 
 /// One run of the switch: `ForScript_SwitchWeaponSet` of the step's set ([`crate::game::items::switch_weapon_set`]),
 /// done; -3 for an owner that is no creature (its slot +0x10 null).
@@ -21,6 +22,6 @@ pub(super) fn switch_weapon_set(cx: &mut StepCx<'_, '_>, set: i32) -> Answer {
     if !creature {
         return Answer::Failed(INVALID_DATA);
     }
-    crate::game::items::switch_weapon_set(&mut cx.game, cx.object, set);
+    items::switch_weapon_set(cx.game, cx.object, set);
     Answer::Done
 }

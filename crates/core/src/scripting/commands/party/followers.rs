@@ -202,7 +202,7 @@ impl Functions<'_> {
             .with_vector(l.orientation),
             _ => Location::empty(), // CALL 0x007ABD00 at 0x006666F6
         };
-        let v = crate::game::commands::script_commands::keep_location(&mut self.game, l);
+        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }

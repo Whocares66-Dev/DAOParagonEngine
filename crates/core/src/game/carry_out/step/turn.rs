@@ -22,6 +22,7 @@
 //! `Commands::TurnStart` 0x00742200, which adds 42 with the command's way; `Commands::TurnEnd` 0x00746E10, the command's
 //! end, which is `MovementController::turn_end`.
 
+use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
@@ -33,6 +34,7 @@ use crate::game::commands::CommandData;
 use crate::game::commands::Subaction;
 use crate::game::commands::{SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT};
 use crate::math::Vec3;
+use crate::world::objects::scene;
 
 /// Sub-action 42's type, the turn to a facing (`TurnStart` 0x00742200; a move to a location's last step too).
 pub const SUBACTION_TURN_FACING: u32 = 42;
@@ -114,7 +116,7 @@ impl Turning {
 /// 0x00742259), byte 0. CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the
 /// engine's.
 pub(in crate::game::carry_out) fn turn_start(command: &CommandData) -> Vec<Entry> {
-    let way = crate::game::carry_out::turn_to(command);
+    let way = carry_out::turn_to(command);
     vec![Entry::giving_way(SubAction::Turn(Turning::facing(way)))]
 }
 
@@ -127,12 +129,10 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
     let way = match turning.toward {
         Toward::Facing(way) => way,
         Toward::Point(point) => turn_to_point_way(point, here),
-        Toward::Object(target) => {
-            match crate::game::combat::attack::turn_toward::turn_goal(&mut cx.game, object, target) {
-                Some(goal) => turn_to_object_way(goal, here),
-                None => return Answer::Failed(FAILED),
-            }
-        }
+        Toward::Object(target) => match crate::game::combat::attack::turn_toward::turn_goal(cx.game, object, target) {
+            Some(goal) => turn_to_object_way(goal, here),
+            None => return Answer::Failed(FAILED),
+        },
     };
     let turn = if turning.begun { Turn::UnderWay } else { Turn::Starting };
     match turn_toward(cx, host, way, turn) {
@@ -168,7 +168,7 @@ fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: V
     let facing = host.parts().1.orientation.to_angle();
     let run =
         crate::game::combat::attack::turn_toward::turn_toward_run(cx.game.world, cx.game.tables(), object, way, facing);
-    let drawn = crate::world::objects::scene::controller_drawn(cx.game.world, object);
+    let drawn = scene::controller_drawn(cx.game.world, object);
     let ms = cx.update_ms as i32;
     let w = host.parts().1;
     match (run, turn) {

@@ -209,7 +209,7 @@ impl Functions<'_> {
                 _ => none,
             },
         };
-        let v = crate::game::commands::script_commands::keep_location(&mut self.game, l);
+        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }

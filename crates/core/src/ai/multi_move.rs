@@ -595,7 +595,12 @@ impl<N> Mover for MultiMoveWalker<'_, N> {
 
     fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         let answer = self.update(walk, flags);
-        crate::game::commands::queue::filter_move_result(self.world, self.ctx.data, self.object, answer)
+        crate::game::commands::queue::filter_move_result(
+            self.world,
+            self.ctx.data.unwrap_or(&crate::game::NoTables),
+            self.object,
+            answer,
+        )
     }
 
     fn place_stall(&mut self) {

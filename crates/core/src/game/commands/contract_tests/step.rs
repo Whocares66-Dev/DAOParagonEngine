@@ -77,7 +77,7 @@ fn the_complete(w: &mut World) -> EventData {
 /// at 0x0073D436).
 fn failed(w: &mut World, o: u32, command: CommandData, result: i32) {
     w.add_command(o, command);
-    w.start_next(o, None);
+    w.start_next(o, &crate::game::NoTables);
     w.complete(o, result);
 }
 
@@ -154,10 +154,13 @@ fn the_step_starts_the_queues_head_alone() {
     for seconds in [1.0, 2.0, 3.0] {
         w.add_command(c, wait_of(seconds));
     }
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.complete(c, SUCCESSFUL);
     w.advance_step();
-    assert_eq!(w.start_next(c, None).map(|q| q.floats.clone()), Some(vec![2.0]));
+    assert_eq!(
+        w.start_next(c, &crate::game::NoTables).map(|q| q.floats.clone()),
+        Some(vec![2.0])
+    );
     let left: Vec<f32> = w.get(c).unwrap().commands.iter().map(|q| q.floats[0]).collect();
     assert_eq!(left, [3.0], "the rest still waiting in order");
 }
@@ -334,7 +337,7 @@ fn a_start_that_adds_no_sub_action_ends_with_success_at_the_next_step() {
         let (mut w, area, _) = owner();
         let t = w.add(kind, "t", "t", area, Vec3::ZERO);
         w.add_command(t, wait_of(1.0));
-        w.start_next(t, None);
+        w.start_next(t, &crate::game::NoTables);
         w.complete(t, SUCCESSFUL);
         assert!(
             w.finished(t) && completes(&mut w, t).is_empty(),
@@ -361,7 +364,7 @@ fn a_start_that_adds_no_sub_action_ends_with_success_at_the_next_step() {
 fn an_execute_effect_on_a_creature_is_under_way_from_its_start() {
     let (mut w, _, c) = owner();
     w.add_command(c, of(EXECUTE_EFFECT));
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     assert!(!w.finished(c), "not finished at its start");
     assert_eq!(w.under_way(c).map(|q| q.kind), Some(EXECUTE_EFFECT));
     assert!(
@@ -372,7 +375,7 @@ fn an_execute_effect_on_a_creature_is_under_way_from_its_start() {
     let (mut w, area, _) = owner();
     let p = placeable(&mut w, area);
     w.add_command(p, of(EXECUTE_EFFECT));
-    w.start_next(p, None);
+    w.start_next(p, &crate::game::NoTables);
     assert!(w.finished(p) && !crate::game::effects::animation::executing_effect(&w, p));
 }
 
@@ -434,7 +437,7 @@ fn a_clear_before_the_next_step_ends_a_finished_command_as_cleared() {
         let (mut w, _, c) = owner();
         let play = call(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
         call(&mut w, c, ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
-        w.start_next(c, None);
+        w.start_next(c, &crate::game::NoTables);
         w.complete(c, SUCCESSFUL);
         call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(hard)]);
         w.advance_step();
@@ -767,7 +770,7 @@ fn a_soft_clear_reads_the_running_sub_action_or_else_the_front() {
                 ..of(EXECUTE_EFFECT)
             },
         );
-        w.start_next(c, None);
+        w.start_next(c, &crate::game::NoTables);
         let _ = completes(&mut w, c);
         assert_eq!(
             w.clear_current_command(c, false, false),
@@ -846,7 +849,7 @@ fn a_start_puts_its_types_sub_actions_on_the_list() {
         ),
     ];
     for (name, command, expected) in cases {
-        let steps: Vec<(u32, bool)> = started(&world, None, hero, &command)
+        let steps: Vec<(u32, bool)> = started(&world, &crate::game::NoTables, hero, &command)
             .iter()
             .map(|e| (e.action.number(), e.uninterruptible))
             .collect();
@@ -1066,7 +1069,7 @@ fn command_complete_names_the_owner_the_commands_object_its_type_and_its_result(
         let _ = completes(&mut w, c);
         if result == CLEARED {
             w.add_command(c, command);
-            w.start_next(c, None);
+            w.start_next(c, &crate::game::NoTables);
             w.clear_all_commands(c);
         } else {
             failed(&mut w, c, command, result);
@@ -1092,7 +1095,7 @@ fn command_complete_names_the_owner_the_commands_object_its_type_and_its_result(
         },
     );
     let _ = w.take_due_for_test();
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.complete(c, SUCCESSFUL);
     w.advance_step();
     assert_eq!(
@@ -1214,7 +1217,7 @@ fn the_engines_idle_commands_are_queued_silent() {
     let queued = w.get(c).unwrap().commands.back().cloned().unwrap();
     assert_eq!((queued.kind, queued.silent), (SHEATHING, true), "the recheck's draw");
     let _ = completes(&mut w, c);
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.clear_all_commands(c);
     assert!(completes(&mut w, c).is_empty(), "its clear sends nothing");
 }
@@ -1256,7 +1259,7 @@ fn a_steps_end_runs_command_complete_inside_the_step() {
     let (mut w, _, c) = owner();
     w.add_command(c, wait_of(1.0));
     w.add_command(c, wait_of(1.0));
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.get_mut(c).unwrap().creature.cast.ability = 9;
     w.take_raised_now();
     w.complete(c, FAILURE);
@@ -1286,7 +1289,7 @@ fn a_clears_command_complete_is_queued_for_the_next_drain() {
     // Queued due now.
     let (mut w, _, c) = owner();
     w.add_command(c, of(WAIT));
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     let _ = completes(&mut w, c);
     w.now = 4.0;
     w.clear_all_commands(c);
@@ -1305,7 +1308,7 @@ fn a_clears_command_complete_is_queued_for_the_next_drain() {
 fn a_held_world_keeps_a_clears_command_complete_and_not_a_steps() {
     let (mut w, _, c) = owner();
     w.add_command(c, of(WAIT));
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     let _ = completes(&mut w, c);
     w.set_held(true);
     w.clear_all_commands(c);
@@ -1313,7 +1316,7 @@ fn a_held_world_keeps_a_clears_command_complete_and_not_a_steps() {
     w.set_held(false);
     assert_eq!(completes(&mut w, c), [(WAIT, CLEARED)], "given once let go");
     w.add_command(c, of(WAIT));
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.set_held(true);
     w.complete(c, FAILURE);
     assert_eq!(completes(&mut w, c), [(WAIT, FAILURE)], "a step's end's while held");
@@ -1370,7 +1373,7 @@ fn a_silent_end_at_the_steps_head_runs_no_earlier_event() {
     let (mut w, _, c) = owner();
     w.get_mut(c).unwrap().script = "s".into();
     w.add_command(c, of(WAIT));
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.clear_all_commands(c);
     w.add_command(
         c,
@@ -1379,7 +1382,7 @@ fn a_silent_end_at_the_steps_head_runs_no_earlier_event() {
             ..of(WAIT)
         },
     );
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.complete(c, SUCCESSFUL);
     w.step += 1;
     crate::test_support::install_scripts(&mut w, Returns, None);
@@ -1472,7 +1475,7 @@ fn every_end_resets_the_creatures_combat_records() {
     for (case, by, silent) in CASES {
         let (mut w, _, c) = owner();
         w.add_command(c, CommandData { silent, ..wait_of(1.0) });
-        w.start_next(c, None);
+        w.start_next(c, &crate::game::NoTables);
         let o = w.get_mut(c).unwrap();
         o.creature.cast.ability = 9;
         o.creature.attack.hands = [Hand {
@@ -1854,7 +1857,7 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
     // A flight's own placement, as its collision was taken off (DisableControllerCollision 0x007A2F86).
     let (mut w, _, c) = owner();
     w.add_command(c, of(FLY));
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     disable_controller_collision(&mut w, c);
     w.clear_all_commands(c);
     assert_eq!(w.get(c).unwrap().state.get(INTERACTION_COUNT), Some(&1));

@@ -32,6 +32,7 @@ use crate::game::commands::{
     CommandData, SHEATHING, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT,
     SUBACTION_APPROACH_POINT, SUBACTION_CONJURE, SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction, WAIT,
 };
+use crate::game::performing;
 use crate::game::swing::AttackOrder;
 use crate::game::swing::carry_out::{AttackApproach, Strike, StrikeKind};
 use crate::world::World;
@@ -705,7 +706,7 @@ impl SubActionList {
 ///   use's checks and clip lengths, `Commands::UseAbilityStart` 0x00743F50) and add their steps themselves
 ///   (`crate::game::carry_out::step`);
 /// - any other kind nothing (`Commands::DefaultStart` 0x007425A0 adds none, and the command ends with success).
-pub fn started(world: &World, data: Option<&dyn Data>, object: u32, command: &CommandData) -> Vec<Entry> {
+pub fn started(world: &World, tables: &dyn Data, object: u32, command: &CommandData) -> Vec<Entry> {
     use crate::game::commands::{
         DRIVE, EXECUTE_EFFECT, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
         MOVE_TO_POINTS, PLAY_ANIMATION, START_CONVERSATION, SWITCH_WEAPON_SETS, TURN, USE_OBJECT,
@@ -723,8 +724,8 @@ pub fn started(world: &World, data: Option<&dyn Data>, object: u32, command: &Co
         MOVE_TO_OBJECT => move_to_object_start(world, object, command),
         USE_OBJECT => use_object_start(world, object, command),
         MOVE_TO_POINTS => move_to_points_start(world, object, command),
-        START_CONVERSATION => start_conversation_start(world, data, object, command),
-        INTERACT => interact_start(world, data, object, command),
+        START_CONVERSATION => start_conversation_start(world, tables, object, command),
+        INTERACT => interact_start(world, tables, object, command),
         PLAY_ANIMATION => play_animation_start(command),
         FLY => vec![Entry::giving_way(SubAction::Fly)],
         JUMP_TO_OBJECT => vec![Entry::giving_way(SubAction::JumpToObject)],
@@ -749,7 +750,7 @@ fn play_animation_start(command: &CommandData) -> Vec<Entry> {
         ))),
         !command.flag(PLAY_INTERRUPTIBLE_FLAG),
     );
-    match crate::game::performing::animation_tree_order(command) {
+    match performing::animation_tree_order(command) {
         Some((order, true)) => vec![Entry::giving_way(SubAction::ApplyTree(order)), play],
         Some((order, false)) => vec![play, Entry::giving_way(SubAction::ApplyTree(order))],
         None => vec![play],

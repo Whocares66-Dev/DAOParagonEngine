@@ -18,23 +18,33 @@
 //! In the exe: `CSSubActionHandler::MoveToLocation` 0x007A99B0 and the move update 0x007A9130 it calls with the parameter
 //! 7, as the approaches (`ApproachRanged` 0x007AA200, `ApproachMelee` 0x007AA560) call it.
 
+use crate::ai::ai_level;
+use crate::ai::drive;
 use crate::ai::in_way;
 use crate::ai::in_way::Blocked;
 use crate::ai::in_way::Verdict;
+use crate::ai::movement;
 use crate::ai::movement::undrawn_step::UndrawnFrame;
+use crate::ai::strafe;
 use crate::game::approach;
 use crate::game::approach::TIMEOUT;
+use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::step::announce;
 use crate::game::carry_out::step::turn::Turning;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, grow_path, step_search};
+use crate::game::combat::attack::reach;
+use crate::game::combat::melee_ring;
 use crate::game::commands::CommandData;
 use crate::game::commands::MOVE_TO_LOCATION;
 use crate::game::commands::Subaction;
+use crate::game::commands::queue;
 use crate::math::Vec3;
+use crate::scripting::delivery;
 use crate::world::World;
+use crate::world::objects::scene;
 
 /// The speed (m/s) under which a walk whose path is walked counts as stopped: its command ends once the controller has come
 /// to rest from its stop, not while it still slides.
@@ -112,7 +122,7 @@ pub(in crate::game::carry_out) fn move_to_location_start(
         command.floats.first().copied().unwrap_or(0.0),
         command.floats.get(1).copied().unwrap_or(0.0),
     );
-    let mode = crate::ai::drive::creature_movement_mode(world, object);
+    let mode = drive::creature_movement_mode(world, object);
     let facing = command.location.map_or(Vec3::ZERO, |l| l.vector());
     vec![
         Entry::giving_way(SubAction::Wait { ms: delay }),
@@ -180,7 +190,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         (None, None) => None,
     };
     let Some(place) = place else {
-        return Answer::Failed(crate::game::carry_out::no_target_status(MOVE_TO_LOCATION));
+        return Answer::Failed(carry_out::no_target_status(MOVE_TO_LOCATION));
     };
     // A walk to a place arms no approach countdown (only the approaches read it, `ApproachTimedOut` 0x007A2210).
     host.parts().0.approach_timer = None;
@@ -188,7 +198,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         .xy()
         .extend(cx.ctx.data.and_then(|d| d.ground_height(place)).unwrap_or(place.z));
     let (most, least) = approach::clamp_range(step.range.0, step.range.1);
-    if crate::game::combat::melee_ring::within_band(host.here().xy(), place.xy(), most, least) {
+    if melee_ring::within_band(host.here().xy(), place.xy(), most, least) {
         return arrived(cx, host, &mut step.walk);
     }
     host.set_weapon_state(cx.game.world, object, step.mode, cx.now);
@@ -316,8 +326,7 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let w = host.parts().1;
     if cx.game.world.game_mode_controller.mode() == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
         let appearance = cx.game.world.get(object).map_or(0, |o| o.appearance);
-        let space =
-            crate::game::combat::attack::reach::per_space_of(cx.ctx.data.unwrap_or(&crate::game::NoTables), appearance);
+        let space = reach::per_space_of(cx.game.tables(), appearance);
         let forward = host.forward();
         let c = host.parts().0;
         if cx.game.world.keep_out.keep_walker_out_of_conversation(
@@ -348,7 +357,7 @@ pub(super) fn fail_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 /// does.
 fn hold_fails<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
     let disabled = crate::game::combat::ability::DISABLED;
-    if crate::game::commands::queue::filter_move_result(cx.game.world, cx.ctx.data, cx.object, 0) != disabled {
+    if queue::filter_move_result(cx.game.world, cx.game.tables(), cx.object, 0) != disabled {
         return Walked::GoingOn;
     }
     fail_walk(cx, host, "is held in position");
@@ -390,22 +399,19 @@ const MOVED_SQUARED: f32 = 1e-10;
 /// creature drawn.
 fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f32) {
     let object = cx.object;
-    if crate::world::objects::scene::controller_drawn(cx.game.world, object) || !cx.game.world.movement_enabled(object)
-    {
+    if scene::controller_drawn(cx.game.world, object) || !cx.game.world.movement_enabled(object) {
         return;
     }
     let Some(was) = cx.game.world.get(object).map(|o| o.position) else {
         return;
     };
     let in_combat = approach::is_in_combat(cx.game.world, object);
-    let pace = crate::ai::movement::get_speed(cx.game.world, object, host.table_speed(in_combat));
+    let pace = movement::get_speed(cx.game.world, object, host.table_speed(in_combat));
     let (moved, moving, facing) = {
         let world = &*cx.game.world;
         let w = host.parts().1;
         let target = w.move_target;
-        let aim = |from: Vec3| {
-            target.map(|t| crate::ai::strafe::direction_to_target(from, crate::ai::strafe::aim_point(world, t, from)))
-        };
+        let aim = |from: Vec3| target.map(|t| strafe::direction_to_target(from, strafe::aim_point(world, t, from)));
         let mut frame = UndrawnFrame {
             ms: update_ms as i32,
             position: was,
@@ -432,7 +438,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
         if stepped.length_squared() > MOVED_SQUARED {
             world.move_direction.insert(object, stepped);
         }
-        crate::scripting::delivery::through_functions(cx.game, |f| f.set_position(object, to, false));
+        delivery::through_functions(cx.game, |f| f.set_position(object, to, false));
     }
     if let Some(o) = cx.game.world.get_mut(object) {
         o.orientation = facing;
@@ -457,10 +463,10 @@ fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, h
     if no_move_target {
         w.clear_move_target();
     } else if strafes {
-        let mut f = crate::scripting::delivery::functions(cx.game.world);
-        f.game.tables = cx.ctx.data;
         let goal = w.path.last().copied().unwrap_or(here);
-        let target = crate::ai::strafe::within_approach_range(&mut f, object, goal, false, w.move_target.is_some());
+        let target = delivery::through_functions(cx.game, |f| {
+            strafe::within_approach_range(f, object, goal, false, w.move_target.is_some())
+        });
         w.take_move_target(target);
     }
 }
@@ -468,7 +474,7 @@ fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, h
 /// Where the creature is for the move update: a creature drawn where its body is drawn; one not drawn where the world
 /// has it, its own step having put it there ([`step_undrawn`]).
 fn standing_at<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>) -> Vec3 {
-    let drawn = crate::world::objects::scene::controller_drawn(cx.game.world, cx.object);
+    let drawn = scene::controller_drawn(cx.game.world, cx.object);
     let placed = cx.game.world.get(cx.object).map(|o| o.position);
     placed.filter(|_| !drawn).unwrap_or_else(|| host.here())
 }
@@ -487,20 +493,20 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     let follow = current.is_some_and(|c| c.flag(in_way::FLAG_FOLLOW));
     let in_combat = approach::is_in_combat(cx.game.world, object);
     let mut blocked = host.parts().0.blocked;
-    let mut f = crate::scripting::delivery::functions(cx.game.world);
-    f.game.tables = cx.ctx.data;
-    let verdict = in_way::step(
-        &mut f,
-        object,
-        here,
-        next - here,
-        follow,
-        in_combat,
-        &mut blocked,
-        &|w, o| approach::is_in_combat(w, o),
-        // The rooms' visibility (the candidates' room mask, as perception's; every room without a ground).
-        &|w, a, b| host.views(w, a, b),
-    );
+    let verdict = delivery::through_functions(cx.game, |f| {
+        in_way::step(
+            f,
+            object,
+            here,
+            next - here,
+            follow,
+            in_combat,
+            &mut blocked,
+            &|w, o| approach::is_in_combat(w, o),
+            // The rooms' visibility (the candidates' room mask, as perception's; every room without a ground).
+            &|w, a, b| host.views(w, a, b),
+        )
+    });
     let (c, w) = host.parts();
     c.blocked = blocked;
     let met = verdict == Verdict::Done;
@@ -528,7 +534,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
     // does (0x007A9BB9). Slot 33's arrival is tested each update, so a use held short of its spot (the Fade's jump portals)
     // has arrived before this.
     let quick = approach::quick_stall(cx.game.world, object);
-    let level = crate::ai::ai_level::ai_level(cx.game.world, object);
+    let level = ai_level::ai_level(cx.game.world, object);
     let w = host.parts().1;
     let walking = w.next < w.path.len();
     if (walk.band.is_some() || walking) && walk.stall.stood(here.xy(), cx.update_ms, quick, level) {

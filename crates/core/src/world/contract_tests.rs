@@ -2093,7 +2093,7 @@ pub(super) fn objects_in_area(w: &mut World, caller: u32, area: u32, tag: Option
 
 /// A location command of (location, value) run by `caller`: the location it pushes, read back.
 pub(super) fn location_with(w: &mut World, caller: u32, command: u16, l: Location, value: &[Value]) -> Location {
-    let cell = crate::game::commands::script_commands::keep_location(&mut functions(w).game, l);
+    let cell = crate::game::commands::script_commands::keep_location(functions(w).game.world, l);
     let mut cells = vec![cell];
     cells.extend(value.iter().cloned());
     let args = 2;
@@ -2349,7 +2349,7 @@ impl Places {
 
     /// A location kept for a script.
     pub(super) fn keep(&mut self, l: Location) -> Value {
-        crate::game::commands::script_commands::keep_location(&mut functions(&mut self.w).game, l)
+        crate::game::commands::script_commands::keep_location(functions(&mut self.w).game.world, l)
     }
 }
 
@@ -3556,7 +3556,7 @@ pub(super) fn placeable_health(w: &mut World, p: u32, health: i32) {
 /// the ids of the object array it answers (any other answer fails the test).
 pub(super) fn in_shape_asked(w: &mut World, among: Option<&[u32]>, shape: &Shape) -> Vec<u32> {
     use crate::scripting::commands::names::{FILTER_OBJECTS_IN_SHAPE, GET_OBJECTS_IN_SHAPE};
-    let location = crate::game::commands::script_commands::keep_location(&mut functions(w).game, shape.at);
+    let location = crate::game::commands::script_commands::keep_location(functions(w).game.world, shape.at);
     let mut cells: Vec<Value> = Vec::new();
     if let Some(ids) = among {
         cells.push(Value::array(

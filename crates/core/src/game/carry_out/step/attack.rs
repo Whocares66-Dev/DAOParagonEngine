@@ -7,10 +7,13 @@
 //! questions ([`run`]); at the command's end, however it ended, the body stands, a ranged weapon's attacker whose
 //! attack did not succeed with its pause ([`attack_end`]).
 
+use crate::game::approach;
 use crate::game::carry_out::step::{CommandHost, StepCx, stand};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
+use crate::game::combat::attack::reach;
 use crate::game::commands::CommandData;
 use crate::game::swing::carry_out::{approach_run, attack_steps, prepare_run, strike_run, turn_run};
+use crate::scripting::delivery;
 
 /// `Commands::AttackStart` (0x00742FD0) for the creature's command: the approach and the preparation put on its list
 /// ([`attack_steps`]); none for a target id naming no object, so the command, with no step, ends with success at its
@@ -22,12 +25,11 @@ pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, command: &CommandData) {
         .first()
         .copied()
         .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-    let Some(order) =
-        crate::scripting::delivery::through_functions(cx.game, |f| crate::game::swing::attack_start(f, object, target))
+    let Some(order) = delivery::through_functions(cx.game, |f| crate::game::swing::attack_start(f, object, target))
     else {
         return;
     };
-    let steps = attack_steps(order, crate::game::approach::approach_timeout(command), cx.now);
+    let steps = attack_steps(order, approach::approach_timeout(command), cx.now);
     if let Some(o) = cx.game.world.get_mut(object) {
         for step in steps {
             o.sub_actions.push(step);
@@ -43,7 +45,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     let Entry { action, length_ms, .. } = entry;
     let game = &mut *cx.game;
     host.attacking(now, ms, &mut |attacker| {
-        answer = crate::scripting::delivery::through_functions(game, |f| match action {
+        answer = delivery::through_functions(game, |f| match action {
             SubAction::AttackApproach(step) => approach_run(f, attacker, object, step),
             SubAction::AttackPrepare(order) => prepare_run(f, attacker, object, *order),
             SubAction::AttackTurn { order, turning } => turn_run(f, attacker, object, *order, turning),
@@ -67,7 +69,7 @@ pub(super) fn attack_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<
         walker.next = 0;
         return;
     }
-    let ranged = crate::game::combat::attack::reach::has_ranged_weapon(&mut cx.game, cx.object);
+    let ranged = reach::has_ranged_weapon(cx.game, cx.object);
     if crate::game::combat::attack::swing::attack_end(status, ranged) {
         host.pause_at_end();
     } else {

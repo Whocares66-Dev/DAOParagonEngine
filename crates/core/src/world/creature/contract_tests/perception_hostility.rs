@@ -282,7 +282,7 @@ fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() 
     told(&mut w, b);
     // A's WAIT finished at an earlier step; its handler: SetGroupId(A, 2).
     queue_command(&mut w, a, crate::game::commands::WAIT);
-    w.start_next(a, None);
+    w.start_next(a, &crate::game::NoTables);
     w.complete(a, crate::game::commands::SUCCESSFUL);
     w.step += 1;
     let ops = vec![

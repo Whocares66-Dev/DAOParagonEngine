@@ -28,7 +28,7 @@ fn set_location_refreshes_the_triggers_only_for_a_new_place() {
     for (case, from, listed) in cases {
         let (mut w, area, trigger, c) = plate(from);
         let l = crate::game::commands::script_commands::keep_location(
-            &mut crate::scripting::delivery::functions(&mut w).game,
+            crate::scripting::delivery::functions(&mut w).game.world,
             faced(area, inside, 0.0).with_vector(Vec3::X),
         );
         call(&mut w, c, SET_LOCATION, &[O(c), l]);
@@ -428,7 +428,7 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
     let (mut w, c, _, _) = controlled_in_area();
     let play = call(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
     call(&mut w, c, ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     class_set_location(&mut w, c, OBJECT_INVALID, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
     let o = w.get(c).unwrap();
     assert!(o.current.is_none() && o.area == OBJECT_INVALID && w.has_queued(EXIT));

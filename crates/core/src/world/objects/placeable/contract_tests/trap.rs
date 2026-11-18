@@ -25,10 +25,7 @@ fn trap_and_hero() -> (World, u32, u32) {
 fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use() {
     let (mut w, p, user) = stage(CHEST, CLOSED);
     object(&mut w, p).insert_state(TRAP_FLAG, 1);
-    assert_eq!(
-        crate::game::carry_out::use_object(&mut w, Some(&DOORS), p, user, OPEN),
-        1
-    );
+    assert_eq!(crate::game::carry_out::use_object(&mut w, &DOORS, p, user, OPEN), 1);
     let due: Vec<(i32, u32)> = w.take_due_for_test().iter().map(|(_, e)| (e.kind, e.creator)).collect();
     assert_eq!(due, [(EVENT_TRAP_TRIGGERED, user)]);
     let (mut w, p, hero) = trap_and_hero();

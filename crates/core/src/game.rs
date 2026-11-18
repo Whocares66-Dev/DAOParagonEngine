@@ -208,7 +208,7 @@
 //! # The family's conditions, and the searches that check them
 //!
 //! 1. No `impl Functions` outside `scripting/commands`, no function outside `scripting` that takes a `Functions`, and
-//!    no field of type `Functions` outside `scripting` (today `StepCx::f`).
+//!    no field of type `Functions` outside `scripting`.
 //! 2. No `Option<&dyn Data>` in core outside tests: no parameter, no field, no return.
 //! 3. No function that takes the world and a walk grid as two parameters, but `World::set_walk_grid`, the call that
 //!    hands the grid in.

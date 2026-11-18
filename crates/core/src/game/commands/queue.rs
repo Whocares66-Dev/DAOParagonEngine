@@ -5,9 +5,26 @@ use super::{
     MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED, SUCCESSFUL, Subaction, TURN,
     USE_ABILITY,
 };
+use crate::ai::drive;
+use crate::ai::movement;
+use crate::animation::sync_align;
+use crate::game::Game;
+use crate::game::carry_out::sub_actions;
+use crate::game::combat::melee_ring;
+use crate::game::combat::modal;
+use crate::game::commands::interact;
+use crate::game::creature_update;
+use crate::game::effects::animation;
+use crate::game::effects::death;
+use crate::game::effects::queries;
+use crate::game::items::can_use;
+use crate::game::party::membership;
+use crate::scripting::delivery;
+use crate::scripting::events;
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::creature::setters;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
@@ -27,7 +44,7 @@ fn move_end_drops_walk(kind: i32, status: i32) -> bool {
 /// The add behaviours `CCObject::QueueCommand` (0x0073CD10) switches on, by its chain of decrements from the value
 /// (`0073ce64 MOV EAX,[ESP+0x30] / SUB EAX,0x1 / JZ 0x0073ce85` soft, `SUB EAX,0x1 / JZ 0x0073ce7f` hard, `SUB EAX,0x1 / JNZ
 /// 0x0073ce90` the attack target's, any other nothing); script.ldf names the first three `COMMAND_ADDBEHAVIOR_*` (DONTCLEAR,
-/// SOFTCLEAR, HARDCLEAR). No row of commands.gda has the fourth (`Functions::apply_add_behaviour`).
+/// SOFTCLEAR, HARDCLEAR). No row of commands.gda has the fourth ([`apply_add_behaviour`]).
 pub(crate) const ADD_APPEND: i32 = 0;
 pub(crate) const ADD_SOFT_CLEAR: i32 = 1;
 pub(crate) const ADD_HARD_CLEAR: i32 = ADD_SOFT_CLEAR + 1;
@@ -45,8 +62,9 @@ pub(crate) fn queue_index(index: i32) -> usize {
 
 /// commands.gda's `RespectHoldPosition` (column hash 0x60BA01ED, u8): `Command::RespectsHoldPosition` (0x007420F0) is
 /// `CRules::GetBool(0x5E, type, 0x60BA01ED)`, false with no row.
-fn respects_hold_position(data: Option<&dyn Data>, kind: i32) -> bool {
-    data.and_then(|d| d.m2da_int(TABLE_COMMANDS, "RespectHoldPosition", kind, ""))
+fn respects_hold_position(tables: &dyn Data, kind: i32) -> bool {
+    tables
+        .m2da_int(TABLE_COMMANDS, "RespectHoldPosition", kind, "")
         .is_some_and(|v| v != 0)
 }
 
@@ -55,9 +73,8 @@ fn respects_hold_position(data: Option<&dyn Data>, kind: i32) -> bool {
 /// 0x007A2B2A) whose HoldPositions is set (+0xA4), whose current command is not the player's (+0x10 clear) and whose type
 /// respects hold position (commands.gda). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
-pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn Data>, object: u32) -> bool {
-    if crate::game::effects::queries::effects_flags(world, data, object)
-        & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED
+pub fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u32) -> bool {
+    if queries::effects_flags(world, Some(tables), object) & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED
         != 0
     {
         return true;
@@ -66,16 +83,16 @@ pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn Data>, obj
         return false;
     };
     !command.player_issued
-        && crate::game::party::membership::is_active_party_member(world, object)
+        && membership::is_active_party_member(world, object)
         && world.party_state.hold
-        && respects_hold_position(data, command.kind)
+        && respects_hold_position(tables, command.kind)
 }
 
 /// `CSSubActionHandler::FilterMoveResult` (0x007A3190), at the move update's every answer (0x007A9190, 0x007A96B5,
 /// 0x007A9894): 0 (going on) and 2 become -8 (`COMMAND_FAILED_DISABLED`) where the creature is blocked by hold position;
 /// the others (1 done, the failures) stand.
-pub fn filter_move_result(world: &World, data: Option<&dyn Data>, object: u32, result: i32) -> i32 {
-    if matches!(result, 0 | 2) && move_blocked_by_hold_position(world, data, object) {
+pub fn filter_move_result(world: &World, tables: &dyn Data, object: u32, result: i32) -> i32 {
+    if matches!(result, 0 | 2) && move_blocked_by_hold_position(world, tables, object) {
         crate::game::combat::ability::DISABLED
     } else {
         result
@@ -128,12 +145,12 @@ impl World {
     /// `StartNextCommand` 0x0073C7D0, after its head has ended the finished one).
     /// The command made current is `CSCommandHandler::Start`'s (0x00742DA0): it files the command as the object's first, tells the
     /// object its type, and runs the type's start handler, which puts the command's steps on the object's list
-    /// ([`crate::game::carry_out::sub_actions::started`], `data` the game's tables a talk's and an interaction's start
+    /// ([`crate::game::carry_out::sub_actions::started`], `tables` the game's tables a talk's and an interaction's start
     /// read). A command whose start adds no step for the object is current with an empty list, so it ends with
     /// COMMAND_SUCCESSFUL at the next step, and None is answered; an attack or a use of an ability by a creature is
     /// answered, its steps added by its start in the creature's step ([`crate::game::carry_out::step_commands`]), which
     /// reads the scripts' functions and the body.
-    pub fn start_next(&mut self, object: u32, data: Option<&dyn Data>) -> Option<&CommandData> {
+    pub fn start_next(&mut self, object: u32, tables: &dyn Data) -> Option<&CommandData> {
         if self.finished(object) {
             return None;
         }
@@ -146,11 +163,11 @@ impl World {
                 .get(object)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
             {
-                crate::animation::sync_align::on_command_started(self, object, next.kind);
+                sync_align::on_command_started(self, object, next.kind);
             }
-            let steps = crate::game::carry_out::sub_actions::started(self, data, object, &next);
+            let steps = sub_actions::started(self, tables, object, &next);
             let started_in_step = matches!(next.kind, ATTACK | crate::game::commands::USE_ABILITY)
-                && !crate::game::carry_out::sub_actions::adds_nothing(self, object, &next);
+                && !sub_actions::adds_nothing(self, object, &next);
             if steps.is_empty() && !started_in_step {
                 let o = self.get_mut(object)?;
                 o.sub_actions = crate::game::carry_out::SubActionList::default();
@@ -172,13 +189,13 @@ impl World {
             o.deactivating |= pending;
             let execute_effect = next.kind == crate::game::commands::EXECUTE_EFFECT;
             if next.kind == DRIVE {
-                crate::ai::drive::drive_start(self, object, &mut next);
+                drive::drive_start(self, object, &mut next);
             }
             let o = self.get_mut(object)?;
             o.sub_actions = crate::game::carry_out::SubActionList::of(steps);
             o.current = Some(next);
             if execute_effect {
-                crate::game::effects::death::death_command_started(self, object);
+                death::death_command_started(self, object);
             }
         }
         self.get(object)?.current.as_ref()
@@ -189,7 +206,7 @@ impl World {
     pub fn advance_step(&mut self) {
         self.step += 1;
         for id in self.update_order() {
-            crate::scripting::events::end_finished_command(self, id);
+            events::end_finished_command(self, id);
         }
     }
 
@@ -252,9 +269,7 @@ impl World {
         o.commands.push_back(command);
         if let Some(ability) = ability {
             // CCCreatureStats::CheckModalAbilities(0, ability, 0), CALL 0x0073CEF3: inside the queueing, paused or not.
-            self.with_script_host(|f| {
-                crate::game::combat::modal::check_modal_abilities(&mut f.game, object, false, ability, false)
-            });
+            self.with_script_host(|f| modal::check_modal_abilities(&mut f.game, object, false, ability, false));
         }
         true
     }
@@ -296,7 +311,7 @@ impl World {
         // A list read with no command (0x00747199 reads it apart) is kept by the exe where nothing runs it; here it is
         // dropped with nothing to read it.
         let list = match (o.current.as_ref(), resume) {
-            (Some(c), Some(saved)) => crate::game::carry_out::sub_actions::loaded(c, saved),
+            (Some(c), Some(saved)) => sub_actions::loaded(c, saved),
             _ => Vec::new(),
         };
         o.sub_actions = crate::game::carry_out::SubActionList::of(list);
@@ -459,7 +474,7 @@ impl World {
         if !pending {
             return;
         }
-        let member = crate::game::party::membership::in_party(self, object);
+        let member = membership::in_party(self, object);
         let Some(o) = self.get_mut(object) else { return };
         o.deactivating = false;
         if member {
@@ -497,7 +512,7 @@ impl World {
             return;
         }
         if let Some(&target) = done.objects.first() {
-            crate::game::combat::melee_ring::release_melee_ring_claim(self, object, target);
+            melee_ring::release_melee_ring_claim(self, object, target);
         }
         if let Some(o) = self.get_mut(object) {
             o.creature.attack.end_command();
@@ -568,7 +583,7 @@ impl World {
                 .get(object)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
-            crate::animation::sync_align::reverse_if_positive(self, object);
+            sync_align::reverse_if_positive(self, object);
         }
         // ExecuteEffectEnd's (0x00747250), whatever the status, for an object that is a creature (its slot 0x10 at 0x0074726B):
         // its controller counted in again (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x0074727F), its manual
@@ -580,10 +595,10 @@ impl World {
                 .get(object)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
-            crate::ai::movement::set_controller_interaction_count(self, object, 1);
+            movement::set_controller_interaction_count(self, object, 1);
             self.end_manual_placement(object);
-            crate::animation::sync_align::reverse_if_positive(self, object);
-            crate::animation::sync_align::stop_partner_rate(self, object);
+            sync_align::reverse_if_positive(self, object);
+            sync_align::stop_partner_rate(self, object);
         }
         // Then, with a top effect (+0x158 through `SafePointer::Get` 0x004621C0, 0x007472A5..0x007472B6) that is a paralysis
         // (`CMP [EAX + 0x24], 0x8` at 0x007472B8), the holder's slot 0x4C (0x007472C9), `SetAnimationPaused(0)`: the animation
@@ -594,28 +609,28 @@ impl World {
         if done.kind == crate::game::commands::EXECUTE_EFFECT
             && self.get(object).is_some_and(|o| {
                 o.kind == crate::world::state::object::ObjectType::Creature
-                    && crate::game::effects::animation::top_animation_effect(o)
+                    && animation::top_animation_effect(o)
                         .is_some_and(|top| top.kind == crate::game::effects::animation::TYPE_PARALYZE)
             })
         {
-            crate::world::creature::setters::set_animation_paused(self, object, false);
+            setters::set_animation_paused(self, object, false);
         }
         // FlyEnd's (0x00747330), whatever the status, for an object that is a creature (its slot 0x10 at 0x0074733F):
         // `CCCreature::EnableControllerCollision` (CALL 0x006A0E10 at 0x00747347), its controller counted in again
         // (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x006A0E15) and its manual placement ended (slot +0x178,
         // `EndManualPlacement` 0x006BA870, at 0x006A0E25): what the flight's `DisableControllerCollision` took is given back.
         if done.kind == crate::game::commands::FLY {
-            crate::ai::movement::enable_controller_collision(self, object);
+            movement::enable_controller_collision(self, object);
         }
         // InteractEnd's (0x007472E0), whatever the status: a creature's controller counted in again and its manual placement
         // ended ([`crate::game::commands::interact::interact_end`]).
         if done.kind == crate::game::commands::INTERACT {
-            crate::game::commands::interact::interact_end(self, object);
+            interact::interact_end(self, object);
         }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::game::effects::death::death_command_ended`).
         if done.kind == crate::game::commands::EXECUTE_EFFECT && status != SUCCESSFUL {
-            crate::game::effects::death::death_command_ended(self, object);
+            death::death_command_ended(self, object);
         }
         // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the jump at
         // 0x00746BE0 straight to EndShared).
@@ -625,7 +640,7 @@ impl World {
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             // The end's write of the attack target (0x00746D32), the record's.
-            let in_party = crate::game::creature_update::party_byte(self, object);
+            let in_party = creature_update::party_byte(self, object);
             if let Some(o) = self.get_mut(object) {
                 o.creature.combat.ability_ended(in_party);
             }
@@ -639,7 +654,7 @@ impl World {
                 // the status test's jump (0x00746BEC).
                 self.failed_uses.push((object, done.ints.first().copied().unwrap_or(0)));
                 let item = self.get(object).map_or(OBJECT_INVALID, |o| o.creature.cast.item);
-                crate::game::items::can_use::release_for_use(self, object, item);
+                can_use::release_for_use(self, object, item);
             }
         }
         if let Some(o) = self.get_mut(object) {
@@ -697,7 +712,7 @@ pub(crate) const OVERRIDE_FROM_TABLE: i32 = -1;
 /// list being empty (ClearCurrentCommand(result, immediate, a3, a4): cleared where the list is empty, or a3 is 1, or a3
 /// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
 /// Whether there was anything to clear ([`World::clear_all_commands_with`]).
-pub(crate) fn clear(game: &mut crate::game::Game<'_>, object: u32, hard: bool) -> bool {
+pub(crate) fn clear(game: &mut Game<'_>, object: u32, hard: bool) -> bool {
     game.world.clear_all_commands_with(object, hard, false)
 }
 
@@ -707,28 +722,23 @@ pub(crate) fn clear(game: &mut crate::game::Game<'_>, object: u32, hard: bool) -
 /// other than 1, 2 or 3 clears nothing: `JNZ` at 0x0073CDF4); for -1, commands.gda's (table 94)
 /// row of the kind, its `AddBehaviorSelf` where the command under way is of the same kind, else
 /// `AddBehavior`; a table with no such row, 0 (`param_4 = 0` before the read, 0x0073CDF5).
-pub(super) fn add_behaviour(game: &crate::game::Game<'_>, object: u32, kind: i32, overridden: i32) -> i32 {
+pub(super) fn add_behaviour(world: &World, tables: &dyn Data, object: u32, kind: i32, overridden: i32) -> i32 {
     if overridden != OVERRIDE_FROM_TABLE {
         return overridden; // 0x0073CDF4
     }
-    let same = game
-        .world
+    let same = world
         .get(object)
         .and_then(|o| o.current.as_ref())
         .is_some_and(|c| c.kind == kind);
     let column = if same { "AddBehaviorSelf" } else { "AddBehavior" };
-    game.tables
-        .and_then(|d| d.m2da_int(TABLE_COMMANDS, column, kind, ""))
-        .unwrap_or(ADD_APPEND)
+    tables.m2da_int(TABLE_COMMANDS, column, kind, "").unwrap_or(ADD_APPEND)
 }
 
 /// `QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10, `0073cd57 MOV EAX,[EBP+0x10] / TEST EAX,EAX / JZ 0x0073cdd6`, the
 /// player-issued word): [`player_command_event`] run at once on the object's script (`RunEventScript` at 0x0073CDD1,
-/// [`Functions::run_event_script`]), before the add behaviour's clear.
-pub(crate) fn player_command_added(game: &mut crate::game::Game<'_>, object: u32, kind: i32) {
-    crate::scripting::delivery::through_functions(game, |f| {
-        f.run_event_script(object, player_command_event(object, kind))
-    });
+/// [`crate::scripting::commands::Functions::run_event_script`]), before the add behaviour's clear.
+pub(crate) fn player_command_added(game: &mut Game<'_>, object: u32, kind: i32) {
+    delivery::through_functions(game, |f| f.run_event_script(object, player_command_event(object, kind)));
 }
 
 /// `CCObject::QueueCommand`'s clear (0x0073CD10, read 2026-11-06), before the command is added: the add behaviour
@@ -736,13 +746,8 @@ pub(crate) fn player_command_added(game: &mut crate::game::Game<'_>, object: u32
 /// clear for a creature whose new command's object 0 is not its attack target (the combat data's +4; decompiled:
 /// `if (creature != 0 && param_4 == 3) local_10 = GetObject(0) != *(*(creature + 0xc60) + 4)`, 0x0073CE39..0x0073CE56),
 /// else, and for anything not a creature, a soft one; any other value nothing.
-pub(crate) fn apply_add_behaviour(
-    game: &mut crate::game::Game<'_>,
-    object: u32,
-    command: &CommandData,
-    overridden: i32,
-) {
-    let hard = match add_behaviour(game, object, command.kind, overridden) {
+pub(crate) fn apply_add_behaviour(game: &mut Game<'_>, object: u32, command: &CommandData, overridden: i32) {
+    let hard = match add_behaviour(game.world, game.tables(), object, command.kind, overridden) {
         ADD_SOFT_CLEAR => false,
         ADD_HARD_CLEAR => true,
         ADD_BY_TARGET => game
@@ -771,7 +776,7 @@ pub(crate) fn player_command_event(object: u32, kind: i32) -> crate::scripting::
 
 /// A command queued at the front with an add behaviour given, as the engine's own `QueueNewCommand` does it (`0x0073D000`, then
 /// `QueueCommand` `0x0073CD10`): the behaviour's clear first, by the same `ClearAllCommands` the scripts' commands go through
-/// (`Functions::clear`: soft 1, hard 2; static commands stay), then the command in front. The evade's (`0x0073D150`: front, not
+/// ([`clear`]: soft 1, hard 2; static commands stay), then the command in front. The evade's (`0x0073D150`: front, not
 /// static, override 2) is one. With no game data an override of -1 reads no row (0, nothing cleared); a caller whose exe
 /// passes -1 queues through [`queue_new_command`] with the data. False where there is no such object.
 pub fn queue_command_front(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
@@ -787,18 +792,13 @@ pub fn queue_command_back(world: &mut World, object: u32, command: CommandData, 
 /// The player's order of `kind`, as `CCObject::QueuePlayerCommand` (0x0073D060) queues it: `QueueNewCommand(type, params,
 /// front, static 0, player issued 1, override -1)` (`0073d068 PUSH 0x1 / PUSH -0x1 / PUSH 0x1 / PUSH 0x0 / PUSH EAX`) marks it
 /// the player's (+0x10, `player_issued`) and hands it to `QueueCommand` (0x0073CD10) with the override -1, so commands.gda's
-/// add behaviour of its type, read through `f.data`, is applied before it goes in the queue ([`queue_new_command`]). An ability
+/// add behaviour of its type, read through the game's tables, is applied before it goes in the queue ([`queue_new_command`]). An ability
 /// order (`Orders::UseAbility` 0x007F6690; row 25, Use Ability) so hard-clears what the creature was doing, the Wait the party's
 /// AI gives an idle controlled creature among it (`AI_SetPartyAllowedToAttack`, ai_main_h_2.nss:3357-3378), and behind an
 /// ability under way soft-clears the queue and waits for it (DAOLib 09f508f dev/PARTY.md, "The order clears what the creature is
 /// doing"); `Orders::Attack` (0x007F6410) passes front 1, its row 1 soft-clearing. PLAYER_COMMAND_ADDED (94) is raised ahead of
 /// the clear. False where there is no such object.
-pub fn queue_player_command(
-    game: &mut crate::game::Game<'_>,
-    object: u32,
-    mut command: CommandData,
-    front: bool,
-) -> bool {
+pub fn queue_player_command(game: &mut Game<'_>, object: u32, mut command: CommandData, front: bool) -> bool {
     command.player_issued = true;
     queue_new_command(game, object, command, -1, front)
 }
@@ -838,7 +838,7 @@ impl crate::world::game::Data for CommandsGda {
 /// `CCObject::QueueNewCommand` (0x0073D000): the command made new, with a new id (`player_issued` its fifth argument), and
 /// handed to [`queue_command`]. False where there is no such object.
 pub fn queue_new_command(
-    game: &mut crate::game::Game<'_>,
+    game: &mut Game<'_>,
     object: u32,
     mut command: CommandData,
     behaviour: i32,
@@ -853,11 +853,11 @@ pub fn queue_new_command(
 
 /// `CCObject::QueueCommand` (0x0073CD10): the command filed as it is, its id kept. A player's (`player_issued`, its +0x10)
 /// raises PLAYER_COMMAND_ADDED first (0x0073CD57..0x0073CDD1, at once on the object's script:
-/// [`Functions::player_command_added`]); then the add behaviour's clear (`behaviour` -1: commands.gda's row through `f.data`,
-/// [`Functions::apply_add_behaviour`]); then the command in front (`0073ce90 CMP [ESP+0x2c],0x1 / JNZ`, the push front
+/// [`player_command_added`]); then the add behaviour's clear (`behaviour` -1: commands.gda's row through the game's tables,
+/// [`apply_add_behaviour`]); then the command in front (`0073ce90 CMP [ESP+0x2c],0x1 / JNZ`, the push front
 /// 0x0073CCD0) or at the back. True once queued (`MOV EAX, 0x1` at 0x0073CEF8); false where there is no such object.
 pub(crate) fn queue_command(
-    game: &mut crate::game::Game<'_>,
+    game: &mut Game<'_>,
     object: u32,
     command: CommandData,
     behaviour: i32,
@@ -881,7 +881,7 @@ pub(crate) fn queue_command(
         o.commands.push_back(command);
     }
     if let Some(ability) = ability {
-        crate::game::combat::modal::queued_ability_check(game, object, ability); // CALL 0x0073CEF3
+        modal::queued_ability_check(game, object, ability); // CALL 0x0073CEF3
     }
     true
 }
@@ -967,7 +967,7 @@ mod commands_tests {
         };
         w.add_command(attacker, attack());
         assert_eq!(waiting_commands(&w, attacker), 1);
-        w.start_next(attacker, None);
+        w.start_next(attacker, &crate::game::NoTables);
         assert!(w.get(attacker).unwrap().current.is_some());
         assert_eq!(waiting_commands(&w, attacker), 0);
         assert!(evade_allowed(None, waiting_commands(&w, attacker), false));

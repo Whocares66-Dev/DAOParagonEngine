@@ -49,7 +49,7 @@ fn an_attacks_start_writes_its_target_as_the_attack_target() {
                 ..CommandData::default()
             },
         );
-        w.start_next(me, None);
+        w.start_next(me, &crate::game::NoTables);
         let expected = written.then_some(foe);
         assert_eq!(w.get(me).unwrap().creature.combat.attack_target(), expected, "{case}");
     }

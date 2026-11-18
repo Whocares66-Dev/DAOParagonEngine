@@ -90,7 +90,7 @@ pub(crate) fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
             ..CommandData::default()
         },
     );
-    world.start_next(attacker, None);
+    world.start_next(attacker, &crate::game::NoTables);
     let mut ops = impact(9.0);
     ops.push(Op::Const(Value::Int(result2)));
     ops.extend(impact(5.0));

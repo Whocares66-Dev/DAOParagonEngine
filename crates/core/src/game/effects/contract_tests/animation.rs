@@ -694,7 +694,7 @@ fn with_an_execute_effect_there_only_an_instant_at_or_above_the_top_queues_anoth
     let victim = drawn(&mut w, "keeper");
     let rows = overwhelm_rows();
     apply_by(&mut w, Some(&rows), victim, victim, STUN, DURATION_TEMPORARY, 4.0);
-    w.start_next(victim, None);
+    w.start_next(victim, &crate::game::NoTables);
     w.add_command(victim, command(WAIT));
     apply_by(&mut w, Some(&rows), killer, victim, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     frame(&mut w, None);
@@ -741,7 +741,7 @@ fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
         "the static one kept"
     );
     // Taken as current, the 32 is static: a later hard clear leaves it (ClearCurrentCommand 0x0073C730).
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     crate::game::commands::queue::queue_command_front(&mut w, c, command(WAIT), 2);
     let current = current_of(&w, c).as_ref().map(|q| q.kind);
     assert_eq!(current, Some(EXECUTE_EFFECT), "under way, it stays");
@@ -830,7 +830,7 @@ fn an_instant_effects_execute_effect_carries_its_animation_rank_and_creator() {
     let c = drawn(&mut w, "keeper");
     let rows = overwhelm_rows();
     apply_by(&mut w, Some(&rows), c, c, STUN, DURATION_TEMPORARY, 4.0);
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     rule(&mut w, Some(&rows), |f| {
         let mut knock = crate::game::effects::record::new_effect(f.game.world, f.game.tables, KNOCKDOWN, 77);
         knock.duration_type = DURATION_INSTANT;
@@ -925,7 +925,7 @@ fn a_creatures_update_queues_execute_effect_for_a_valid_top_with_none() {
     let c = drawn(&mut w, "keeper");
     apply_by(&mut w, Some(&overwhelm_rows()), c, c, STUN, DURATION_TEMPORARY, 4.0);
     assert!(!update_execute_effect(&mut w, c), "the apply's own is queued");
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.get_mut(c).unwrap().current = None;
     w.add_command(c, command(WAIT));
     assert!(
@@ -1014,7 +1014,7 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     w.add_command(c, command(WAIT));
     start_execute_effect(&mut w, c, &ANIM_ROWS, None);
     assert!(current_of(&w, c).is_none(), "a wait first is not begun");
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     end_execute_effect(&mut w, c);
     let current = current_of(&w, c).as_ref().map(|p| p.kind);
     assert_eq!(current, Some(WAIT), "a wait is not ended");
@@ -1256,7 +1256,7 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
             ..command(EXECUTE_EFFECT)
         },
     );
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     let subs = executing_effect_subactions(&w, c).expect("a 32 under way");
     assert_eq!(subs.len(), 1);
     assert_eq!(subs[0].kind, SUBACTION_EXECUTE_EFFECT);

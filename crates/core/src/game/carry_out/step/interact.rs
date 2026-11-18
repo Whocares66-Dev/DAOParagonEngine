@@ -39,7 +39,6 @@ use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::turn::{Toward, Turning};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::commands::CommandData;
-use crate::game::commands::INVALID_DATA;
 use crate::game::commands::LOOPING;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::animation::Blend;
@@ -61,12 +60,12 @@ use crate::world::game::Data;
 /// first run fails (-7).
 pub(in crate::game::carry_out) fn interact_start(
     world: &World,
-    data: Option<&dyn Data>,
+    tables: &dyn Data,
     object: u32,
     command: &CommandData,
 ) -> Vec<Entry> {
     let animation = |partner| Entry::giving_way(SubAction::InteractWithObject(Interacting::new(partner)));
-    let (partner, walk) = match interact::begin(world, data, object, command) {
+    let (partner, walk) = match interact::begin(world, tables, object, command) {
         Ok(start) => start,
         Err(SUCCESSFUL) => return Vec::new(),
         Err(_) => {
@@ -156,7 +155,7 @@ fn play_phase<N>(
     phase: u8,
 ) -> Result<(), i32> {
     let (object, now) = (cx.object, cx.now);
-    let data = cx.game.tables.ok_or(INVALID_DATA)?;
+    let data = cx.game.tables();
     let (id, pose, loops, _) = interact::asks(command);
     let table = interact::table_of(partner_is_creature);
     let initiator = command.flag(interact::FLAG_INITIATOR);

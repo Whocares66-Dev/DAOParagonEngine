@@ -521,7 +521,7 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
     crate::scripting::events::end_finished_command(f.game.world, id);
     done.absorb(f.game.world.take_delivered_now()); // what the end's COMMAND_COMPLETE ran, for the pass's record
     let update_ms = f.game.world.update_ms(id, frame.frame_ms);
-    crate::game::carry_out::step_object_commands(f.game.world, id, update_ms);
+    crate::game::carry_out::step_object_commands(f.game.world, f.game.tables(), id, update_ms);
 }
 
 /// What `CSAreaList::UpdateStep` (0x006FA700) does of the area step, called by `CCModule::UpdateAreaList` at the end of
@@ -752,7 +752,7 @@ mod tests {
                 kind: crate::game::commands::WAIT,
                 ..Default::default()
             });
-        w.start_next(p, None);
+        w.start_next(p, &crate::game::NoTables);
         w.complete(p, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         let mut f = crate::scripting::delivery::functions(&mut w);
@@ -908,7 +908,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert!(w.start_next(p, None).is_some());
+        assert!(w.start_next(p, &crate::game::NoTables).is_some());
         w.complete(p, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         let mut f = crate::scripting::delivery::functions(&mut w);
@@ -1014,7 +1014,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        w.start_next(i, None);
+        w.start_next(i, &crate::game::NoTables);
         w.complete(i, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         i
@@ -1133,7 +1133,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        w.start_next(t, None);
+        w.start_next(t, &crate::game::NoTables);
         w.complete(t, crate::game::commands::SUCCESSFUL);
         w.get_mut(t).unwrap().active = active;
         w.step += 1;
@@ -1293,7 +1293,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            assert!(w.start_next(id, None).is_some());
+            assert!(w.start_next(id, &crate::game::NoTables).is_some());
             w.complete(id, crate::game::commands::SUCCESSFUL);
             id
         };

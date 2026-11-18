@@ -905,7 +905,7 @@ fn a_move_with_a_delay_sets_off_only_once_its_owner_has_waited_it_out() {
     let lists = [("a group move's member", 300), ("no delay", 0)];
     let (w, c) = mover(move_here(Vec3::X, 0, &[]));
     for (case, delay) in lists {
-        let list = started(&w, None, c, &move_here(Vec3::X, delay, &[]));
+        let list = started(&w, &crate::game::NoTables, c, &move_here(Vec3::X, delay, &[]));
         let kinds: Vec<u32> = list.iter().map(|e| e.action.number()).collect();
         assert_eq!(kinds, [crate::game::commands::SUBACTION_WAIT, 14, 42], "{case}");
         assert!(
@@ -1107,7 +1107,7 @@ fn a_move_that_arrives_turns_its_owner_to_the_locations_orientation() {
     ];
     for (case, orientation, turning, finished) in cases {
         let (mut w, c) = mover(move_here(orientation, 0, &[]));
-        assert!(w.start_next(c, None).is_some());
+        assert!(w.start_next(c, &crate::game::NoTables).is_some());
         let mut host = Bare::default();
         host.controller.orientation = Vec3::Y;
         // The walk set off and in its band about the creature's place: its next run arrives.
@@ -1147,7 +1147,7 @@ fn a_move_with_its_deactivate_flag_marks_its_owners_deactivation_as_it_starts() 
         let flags: &[usize] = if flag { &[FLAG_DEACTIVATE] } else { &[] };
         let (mut w, c) = mover(move_here(Vec3::X, 0, flags));
         w.get_mut(c).unwrap().deactivating = before;
-        assert!(w.start_next(c, None).is_some(), "{case}");
+        assert!(w.start_next(c, &crate::game::NoTables).is_some(), "{case}");
         let o = w.get(c).unwrap();
         assert_eq!(o.deactivating, after, "{case}");
         if after {
@@ -2055,7 +2055,7 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
         position: THERE,
         ..Location::empty()
     };
-    let place = crate::game::commands::script_commands::keep_location(&mut s.functions().game, place);
+    let place = crate::game::commands::script_commands::keep_location(s.functions().game.world, place);
     let jump = s.cmd(c, COMMAND_JUMP_TO_LOCATION, &[place]).remove(0);
     s.give(c, &jump);
     s.frame(FRAME_MS);

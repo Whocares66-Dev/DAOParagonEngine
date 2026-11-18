@@ -13,6 +13,8 @@ use crate::game::carry_out::step::{CommandHost, StepCx};
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::use_ability::{Casting, UseAbility, UseStep};
 use crate::game::commands::CommandData;
+use crate::game::effects::projectiles;
+use crate::scripting::delivery;
 
 /// `Commands::UseAbilityStart` (0x00743F50) for the creature's command: the use's checks, then its steps on the list
 /// ([`UseAbility::started`]); a use refused adds none and ends with success at the next step ([`Casting::begin`]).
@@ -21,7 +23,7 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let mut casting = None;
     let game = &mut *cx.game;
     host.using(now, ms, &mut |caster| {
-        casting = crate::scripting::delivery::through_functions(game, |f| Casting::begin(f, caster, object, command));
+        casting = delivery::through_functions(game, |f| Casting::begin(f, caster, object, command));
     });
     let Some(casting) = casting else { return };
     if let Some(o) = cx.game.world.get_mut(object) {
@@ -46,7 +48,7 @@ pub(super) fn run<N>(
     let game = &mut *cx.game;
     host.using(now, ms, &mut |caster| {
         let casting = &mut step.casting;
-        answer = crate::scripting::delivery::through_functions(game, |f| match step.step {
+        answer = delivery::through_functions(game, |f| match step.step {
             UseStep::Approach => casting.approach_run(f, caster, object),
             UseStep::Turn => casting.turn_run(f, caster, object),
             UseStep::Pending => casting.pending_run(f, caster, object),
@@ -59,8 +61,7 @@ pub(super) fn run<N>(
         });
     });
     if let Some(launched) = launched {
-        let projectile =
-            crate::game::effects::projectiles::launch_ability_projectile(cx.game.world, cx.game.tables, &launched);
+        let projectile = projectiles::launch_ability_projectile(cx.game.world, cx.game.tables, &launched);
         host.launched(projectile, &launched);
     }
     if let Some(o) = cx.game.world.get_mut(object) {

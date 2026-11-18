@@ -867,7 +867,7 @@ mod tests {
                 ..CommandData::default()
             },
         );
-        world.start_next(attacker, None);
+        world.start_next(attacker, &crate::game::NoTables);
         let order = super::super::attack_start(&crate::scripting::delivery::functions(world), attacker, target)
             .expect("an attack begins");
         list(world, attacker, attack_steps(order, None, 0.0));

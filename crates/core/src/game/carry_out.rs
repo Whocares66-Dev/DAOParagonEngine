@@ -7,6 +7,9 @@
 //!
 //! The rules were moved from the app as they were; each keeps the reading it was ported from.
 
+use crate::game::Game;
+use crate::world::game::Data;
+
 mod carrying;
 mod step;
 pub(crate) mod sub_actions;
@@ -24,8 +27,12 @@ pub use step::{CommandHost, StepCx, step_commands, step_object_commands};
 pub use sub_actions::{Answer, DrawOn, Entry, SubAction, SubActionList};
 pub use walk::{Growing, Search, Searching, Walk};
 
+use crate::game::combat::melee_ring;
+use crate::game::traps;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::scripting::delivery;
+use crate::world::objects::placeables;
 use crate::{
     game::commands::{
         CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUBACTION_MOVE_POINTS, SUCCESSFUL, WAIT,
@@ -108,7 +115,7 @@ pub const EVENT_TYPE_DIALOGUE: i32 = 18;
 /// `JZ`/`JNZ 0x007a37f8` at 0x007A3741 and 0x007A3750) and nothing is said. Answers the status. The data's flag 0, set by the first step
 /// ([`talk_waits`]), is not kept: an event's flags are read by no script command. Nor are the data's two vector lists (+0x18,
 /// +0x1C), which the copy takes too: a start-conversation command has none (its constructor sets object 0 and string 0 alone).
-pub fn speak_to(game: &mut crate::game::Game<'_>, target: u32, speaker: u32, command: &CommandData) -> i32 {
+pub fn speak_to(game: &mut Game<'_>, target: u32, speaker: u32, command: &CommandData) -> i32 {
     if game.world.get(target).is_none() || game.world.is_dead(target) {
         return crate::game::combat::attack::FAILED;
     }
@@ -119,7 +126,7 @@ pub fn speak_to(game: &mut crate::game::Game<'_>, target: u32, speaker: u32, com
     e.data.set_floats(command.floats.clone());
     e.data.set_objects(command.objects.clone());
     e.data.set_strings(command.strings.clone());
-    crate::scripting::delivery::through_functions(game, |f| f.run_event_script(target, e));
+    delivery::through_functions(game, |f| f.run_event_script(target, e));
     SUCCESSFUL
 }
 
@@ -240,7 +247,7 @@ pub const FLY_NOT_A_CREATURE: i32 = -1;
 ///
 /// - the distance on the ground: the creature's position less the point (`SUBPS` at 0x007A2BFF), its x and y squared and
 ///   summed, its z multiplied out as `0 * 0` (`FLDZ; FMUL` at 0x007A2C1A), the sum's square root (`_CIsqrt` at 0x007A2C28);
-/// - `to_facing`, the orientation's bearing (`ToAngle` at 0x007A2BEA, `crate::math::angle::to_angle`);
+/// - `to_facing`, the orientation's bearing (`ToAngle` at 0x007A2BEA, [`Vec3::to_angle`]);
 /// - the angle, `SignedAngleBetween` (0x004D4D10, at 0x007A2C8D) of the flat direction of that bearing, (sin -a, cos -a, 0)
 ///   with a in radians by the double 0x00AF14C0 rounded to a float (0x007A2C4F to 0x007A2C89), against the creature's
 ///   orientation vector (+0x130);
@@ -334,7 +341,7 @@ pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bo
         return Err(USE_INVALID_DATA);
     };
     let placeable = t.kind == crate::world::state::object::ObjectType::Placeable;
-    if world.is_dead(target) && !(placeable && !crate::world::objects::placeables::is_inventory_empty(t)) {
+    if world.is_dead(target) && !(placeable && !placeables::is_inventory_empty(t)) {
         return Err(USE_INVALID_DATA);
     }
     if !sees {
@@ -357,14 +364,8 @@ pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bo
 /// user). The dot is in 3-D: the placeable's orientation vector as stored (+0x130, tilted or not unit as it was loaded) with
 /// the user's place less the placeable's (`SUBPS` of +0x120 at 0x007A7B21) normalised by `Vector3::Normalized` (0x00451A30,
 /// (1, 0, 0) for no direction), so a NaN or a dot below 0 is 0. The answer: 1, or -1.
-pub fn use_object(
-    world: &mut World,
-    data: Option<&dyn crate::world::game::Data>,
-    target: u32,
-    user: u32,
-    action: i32,
-) -> i32 {
-    let offered = |n| crate::world::objects::placeable::placeable_action(world, data, target, n) as i16;
+pub fn use_object(world: &mut World, tables: &dyn Data, target: u32, user: u32, action: i32) -> i32 {
+    let offered = |n| crate::world::objects::placeable::placeable_action(world, Some(tables), target, n) as i16;
     let asked = action as i16;
     if asked != offered(0) && asked != offered(1) {
         return crate::game::combat::attack::FAILED;
@@ -372,7 +373,7 @@ pub fn use_object(
     if let Some(p) = world.get_mut(target).and_then(|p| p.placeable.as_mut()) {
         p.begin_use(i32::from(asked));
     }
-    if crate::game::traps::trap_on_use(world, target, user) {
+    if traps::trap_on_use(world, target, user) {
         return SUCCESSFUL;
     }
     if crate::scripting::events::gated(world, target, USE) {
@@ -413,7 +414,7 @@ pub fn no_target_status(kind: i32) -> i32 {
 /// flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). Its approach (sub-action 15, `MoveToObjectStart`
 /// 0x00746F00; a placeable's is sub-action 4, the use spot's walk) runs the move update 0x007A9130 from its first run (0x007AA200).
 pub fn approach_searches(flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
-    !flees && !crate::game::combat::melee_ring::within_band(here, there, range, least)
+    !flees && !melee_ring::within_band(here, there, range, least)
 }
 
 /// A jump's reach, GetSafeLocation's largest radius: `CSSubActionHandler::JumpToLocation` 0x007A4100's 20 m (the float at

@@ -303,7 +303,10 @@ fn a_humanoid_busy_or_armed_queues_no_draw() {
     w.get_mut(c).unwrap().appearance = HUMANOID_LOOK;
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
-    assert!(w.start_next(c, None).is_some(), "the creature's step starts the wait");
+    assert!(
+        w.start_next(c, &crate::game::NoTables).is_some(),
+        "the creature's step starts the wait"
+    );
     set_combat_state(&mut w, c, c, 1);
     assert!(w.get(c).unwrap().commands.is_empty(), "busy");
     assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(WAIT));

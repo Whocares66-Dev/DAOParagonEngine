@@ -638,7 +638,7 @@ fn a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
     );
     assert!(matches!(back[0].action, SubAction::Wait { ms: 3000 }));
     assert_eq!(back[0].length_ms, 0, "untimed until its first run");
-    let mut steps = started(&World::default(), None, 0, &wait);
+    let mut steps = started(&World::default(), &crate::game::NoTables, 0, &wait);
     steps[0].length_ms = 2000;
     steps[0].spent_ms = 500;
     let back = saved_and_read(&wait, steps);
@@ -919,7 +919,7 @@ fn a_play_saved_mid_way_comes_back_at_its_phase_and_time() {
     };
     let playing = PlayingAnimation::read(&saved_record);
     assert_eq!(playing.phase(), Some(2));
-    let mut steps = started(&World::default(), None, 0, &play);
+    let mut steps = started(&World::default(), &crate::game::NoTables, 0, &play);
     let SubAction::PlayAnimation(step) = &mut steps[0].action else {
         panic!("the play first");
     };
@@ -953,7 +953,7 @@ fn a_starts_saved_list_comes_back_as_its_steps() {
     let mut world = World::default();
     let hero = world.hero();
     world.get_mut(hero).unwrap().kind = ObjectType::Creature;
-    let mut steps = started(&world, None, hero, &command);
+    let mut steps = started(&world, &crate::game::NoTables, hero, &command);
     assert_eq!(steps[0].action.number(), SUBACTION_WAIT, "the delay's wait first");
     steps[0].action = SubAction::Wait { ms: 300 };
     steps[0].spent_ms = 120;
@@ -990,7 +990,7 @@ fn a_starts_saved_list_comes_back_as_its_steps() {
         ints: vec![1],
         ..CommandData::default()
     };
-    let steps = started(&world, None, hero, &switch);
+    let steps = started(&world, &crate::game::NoTables, hero, &switch);
     assert!(steps[0].uninterruptible, "the switch");
     let back = saved_and_read(&switch, steps);
     assert!(matches!(back[0].action, SubAction::SwitchWeaponSet { set: 1 }));
@@ -1076,7 +1076,7 @@ fn an_attack_saved_on_its_approach_is_saved_under_way_with_its_list() {
     for kind in [ATTACK, WAIT] {
         world.add_command(hero, of(kind));
     }
-    world.start_next(hero, None);
+    world.start_next(hero, &crate::game::NoTables);
     let (queue, current, subs) = world.saved_commands(hero, &|_, _| None);
     assert_eq!(current.map(|c| i32::from(c.kind)), Some(ATTACK));
     assert_eq!(subs.map(|l| l.len()), Some(0));

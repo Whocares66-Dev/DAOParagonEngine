@@ -14,6 +14,7 @@
 //!
 //! In the exe: `Commands::StartConversationStart` 0x007452A0, `Talk` 0x007A3700.
 
+use crate::game::carry_out;
 use crate::game::carry_out::TalkApproach;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
@@ -21,6 +22,7 @@ use crate::game::carry_out::step::approach_ranged::{ApproachRanged, FLAG_ALLOW_D
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::turn::{Toward, Turning};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
+use crate::game::combat::attack::reach;
 use crate::game::commands::CommandData;
 use crate::game::commands::SUCCESSFUL;
 use crate::world::World;
@@ -40,7 +42,7 @@ use crate::world::game::Data;
 /// run reads for its `SetWeaponState` (0x007AA200 at 0x007AA4AB), a part of that handler no walk to an object models.
 pub(in crate::game::carry_out) fn start_conversation_start(
     world: &World,
-    data: Option<&dyn Data>,
+    tables: &dyn Data,
     object: u32,
     command: &CommandData,
 ) -> Vec<Entry> {
@@ -53,9 +55,8 @@ pub(in crate::game::carry_out) fn start_conversation_start(
     let (Some(listener), Some(speaker)) = (world.get(target), world.get(object)) else {
         return vec![talk];
     };
-    let personal_space =
-        crate::game::combat::attack::reach::per_space_of(data.unwrap_or(&crate::game::NoTables), speaker.appearance);
-    let approach = crate::game::carry_out::talk_approach(
+    let personal_space = reach::per_space_of(tables, speaker.appearance);
+    let approach = carry_out::talk_approach(
         listener.interaction_radius,
         personal_space,
         listener.position,
@@ -86,7 +87,7 @@ pub(in crate::game::carry_out) fn start_conversation_start(
 /// ([`crate::game::carry_out::speak_to`], 0x007A37DF).
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, target: u32, waited: &mut bool) -> Answer {
     let speaker = cx.object;
-    match crate::game::carry_out::talk_waits(cx.game.world, target, waited) {
+    match carry_out::talk_waits(cx.game.world, target, waited) {
         Err(answer) => return Answer::Failed(answer),
         Ok(true) => return Answer::GoingOn,
         Ok(false) => {}
@@ -96,7 +97,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tar
     };
     let now = cx.now;
     host.say(format!("{now:.2} s: object {speaker} talks to {target}"));
-    match crate::game::carry_out::speak_to(cx.game, target, speaker, &command) {
+    match carry_out::speak_to(cx.game, target, speaker, &command) {
         SUCCESSFUL => Answer::Done,
         failure => Answer::Failed(failure),
     }

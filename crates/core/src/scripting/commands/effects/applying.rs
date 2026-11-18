@@ -57,7 +57,7 @@ impl Functions<'_> {
         // effect is kept on the area for the host to draw.
         let duration_type = m.pop_int()?;
         let e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
-        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
+        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
         let ability = if args > 5 { m.pop_int()? } else { 0 };
@@ -695,7 +695,7 @@ mod tests {
         ) -> EffectData {
             let effect = handle(w, e);
             let l = crate::game::commands::script_commands::keep_location(
-                &mut crate::scripting::delivery::functions(w).game,
+                crate::scripting::delivery::functions(w).game.world,
                 Location {
                     area,
                     position: Vec3::ZERO,
@@ -1128,7 +1128,7 @@ mod tests {
 
         fn location(w: &mut World, area: u32, position: Vec3, orientation: Vec3) -> Value {
             crate::game::commands::script_commands::keep_location(
-                &mut crate::scripting::delivery::functions(w).game,
+                crate::scripting::delivery::functions(w).game.world,
                 Location {
                     area,
                     position,

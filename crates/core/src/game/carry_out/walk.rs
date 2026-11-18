@@ -15,7 +15,7 @@
 //! it again; a later call of an approach's search is timed out by the approach's countdown; the first call of a fresh
 //! search switches off the auto-cancel modes, chooses the goal (made safe), stops the walker and settles its blocked
 //! state; then RequestPath runs once. A 4 leaves the walker standing on what it had, to ask again next update; a path is
-//! set walking (a partial one made longer by [`grow_path`]); a 6 or a 5 is the walk's to answer (`Searched::NoPath`).
+//! set walking (a partial one made longer by [`grow_path`]); a 6 or a 5 is the walk's to answer ([`Walked::NoPath`]).
 //!
 //! In the exe: `CSSubActionHandler::MoveUpdate` 0x007A9130's search block (0x007A9240-0x007A93D5) with the first runs of
 //! MoveToLocation 0x007A99B0, ApproachRanged 0x007AA200 and ApproachMelee 0x007AA560; the mover, the call and the goal's
@@ -24,13 +24,17 @@
 use super::step::CommandHost;
 use super::step::StepCx;
 use super::step::stand;
+use crate::ai::move_update;
 use crate::ai::move_update::{PathCall, mover_of, plain_goal};
+use crate::ai::movement;
 use crate::ai::pathfinding::request_path::Answer;
 use crate::game::approach::{Band, fighting};
 use crate::game::combat::melee_ring::Stall;
+use crate::game::combat::modal;
 use crate::game::commands::MOVE_TO_LOCATION;
 use crate::game::performing::{run_flag, runs};
 use crate::math::Vec3;
+use crate::scripting::delivery;
 
 /// How far (m, on the ground) the command's place must be from the one its search was asked for to be a new goal: a move to a
 /// location retargeted while its search runs (the follow's write of vectors 0 and 1 and flag 3) searches afresh.
@@ -190,7 +194,7 @@ impl Walk {
 /// dev/PATHFINDING.md, "The move update's calls of RequestPath"), which runs one slice of the search kept on the controller.
 /// While it answers 4 the walker stands, its standing not counted, and asks again on the next update with the search's ends.
 /// Then: a path is walked as the call leaves it (the answers 1, 2, 3 and 7 walk, 0x007A935F), and while it is not done
-/// the later updates' calls make it longer ([`grow_path`]); a 6 or a 5 is the walk's to answer (`Searched::NoPath`):
+/// the later updates' calls make it longer ([`grow_path`]); a 6 or a 5 is the walk's to answer ([`Walked::NoPath`]):
 /// a 6 fails the command with -9 and the creature's PathBlocker (0x007A92F8), the scripts' to answer
 /// (AI_DeterminePathBlockedAction's use of the door and the command put back, DAOLib dev/PLACEABLES.md (b)), a 5 or 8 with
 /// -4. The search reads the live grid at each call, so a door opened by its USE before the call that would have barred it
@@ -239,7 +243,7 @@ pub(super) fn step_search<N>(
     // (0x007AA560 at 0x007AA786) switches off the modes whose AutoCancel has bit 0, after their `SetWeaponState`; a later
     // run's search (a retarget, a re-goal, a re-path, a use spot asked again) switches off none.
     if first && search.kind == Search::First {
-        crate::game::combat::modal::cancel_auto_modals(&mut cx.game, object);
+        modal::cancel_auto_modals(cx.game, object);
     }
     let here = host.here();
     // The first run of sub-action 14 or 15 chooses the walk's goal, vector 1 (SetApproachGoal 0x007A6CA0, PlainApproachGoal
@@ -250,8 +254,7 @@ pub(super) fn step_search<N>(
         Search::Regoal => true,
         Search::Retarget | Search::Repath | Search::Respot => false,
     };
-    let probe = (first && chooses)
-        .then(|| crate::scripting::delivery::through_functions(cx.game, |f| f.safe_probe(object, false)));
+    let probe = (first && chooses).then(|| delivery::through_functions(cx.game, |f| f.safe_probe(object, false)));
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
     {
@@ -376,7 +379,7 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         Answer::Path { points, done } => {
             let w = host.parts().1;
             if points.len() > 1 {
-                w.next = crate::ai::movement::grown_path_next(w.next, points.len());
+                w.next = movement::grown_path_next(w.next, points.len());
                 w.path = points;
             }
             if !done {
@@ -409,7 +412,7 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
         from: here.xy(),
         to: goal.xy(),
     };
-    let answer = crate::ai::move_update::request_path(cx.game.world, &cx.ctx, &mut w.search, call);
+    let answer = move_update::request_path(cx.game.world, &cx.ctx, &mut w.search, call);
     if let Answer::Barred(barred) = &answer {
         let blocker = cx.game.world.path_blockers.get(&object).copied();
         host.debug(&format!(

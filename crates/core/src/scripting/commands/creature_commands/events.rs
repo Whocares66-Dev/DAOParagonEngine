@@ -114,7 +114,7 @@ impl Functions<'_> {
             let area = self.game.world.object(e.creator).map_or(0, |o| o.area);
             let position = e.data.vectors().get(i).copied().unwrap_or(Vec3::ZERO);
             let v = crate::game::commands::script_commands::keep_location(
-                &mut self.game,
+                self.game.world,
                 Location {
                     area,
                     position,
@@ -145,7 +145,7 @@ impl Functions<'_> {
         let index = m.pop_int()?;
         let i = usize::try_from(index).ok();
         if command == SET_EVENT_LOCATION {
-            let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
+            let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
             if let Some(i) = i {
                 e.data.set_vector(i, l.position);
             }

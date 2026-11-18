@@ -17,12 +17,15 @@
 //! `ApproachTimedOut` 0x007A2210 and, for a move away, `ChooseAwayGoal` 0x007A5450; `Commands::MoveToObjectStart`
 //! 0x00746F00, which adds it (or sub-action 4 for a placeable).
 
+use crate::ai::drive;
 use crate::ai::in_way::Blocked;
 use crate::ai::move_update::mover_of;
 use crate::game::approach;
 use crate::game::approach::Approach;
 use crate::game::approach::Band;
 use crate::game::approach::TIMEOUT;
+use crate::game::approach::away_goal;
+use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::step::move_to_location::{arrived, fail_walk, move_update};
@@ -30,6 +33,7 @@ use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, step_search};
 use crate::game::combat::attack::TARGET_DESTROYED;
+use crate::game::combat::attack::reach;
 use crate::game::commands::CommandData;
 use crate::game::commands::Subaction;
 use crate::game::performing::run_flag;
@@ -127,7 +131,7 @@ pub(in crate::game::carry_out) fn move_to_object_start(
         .unwrap_or(crate::scripting::value::OBJECT_INVALID);
     let placeable = world.get(target).is_some_and(|t| t.kind == ObjectType::Placeable);
     if placeable {
-        let mode = crate::ai::drive::creature_movement_mode(world, object);
+        let mode = drive::creature_movement_mode(world, object);
         let walk = ApproachMelee::new(target, approach::approach_timeout(command), mode);
         return vec![Entry::giving_way(SubAction::ApproachMelee(walk))];
     }
@@ -202,9 +206,8 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     step.range = (range, least);
     host.parts().0.approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
-    let flee = approach::asks_away_goal(step.away)
-        .then(|| crate::game::combat::attack::reach::per_space(cx.game.world, cx.game.tables(), object));
-    if crate::game::carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least) {
+    let flee = approach::asks_away_goal(step.away).then(|| reach::per_space(cx.game.world, cx.game.tables(), object));
+    if carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least) {
         step.seen = Some(there);
         step.walk.searching = Some(Searching::new(Search::First, there.extend(0.0), (range, least)));
         let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);
@@ -223,7 +226,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight walk
         // (Direct 0x00A626F0) fails at its first sample.
         g.with_lifted(object, |grid| {
-            crate::game::approach::away_goal::choose_away_goal(
+            away_goal::choose_away_goal(
                 here.xy(),
                 there,
                 away,

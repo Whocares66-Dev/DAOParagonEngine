@@ -726,7 +726,7 @@ fn busy(w: &mut World) -> u32 {
         };
         w.add_command(c, wait);
     }
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     c
 }
 
@@ -859,7 +859,7 @@ fn death_marks_the_death_effect_for_has_death_effect() {
 fn a_death_whose_command_is_cleared_waits_for_it() {
     let (mut w, killer, v) = victim();
     scripted_death(&mut w, killer, v);
-    w.start_next(v, None);
+    w.start_next(v, &crate::game::NoTables);
     tick(&mut w, None);
     w.clear_all_commands(v);
     w.now += 10.0;
@@ -876,12 +876,12 @@ fn a_death_whose_command_is_cleared_waits_for_it() {
 fn a_waiting_deaths_command_begun_again_restarts_its_step() {
     let (mut w, killer, v) = victim();
     scripted_death(&mut w, killer, v);
-    w.start_next(v, None);
+    w.start_next(v, &crate::game::NoTables);
     tick(&mut w, None);
     w.clear_all_commands(v);
     tick(&mut w, None);
     assert!(update_execute_effect(&mut w, v), "the command queued again");
-    w.start_next(v, None);
+    w.start_next(v, &crate::game::NoTables);
     assert_eq!(std::mem::take(&mut w.death_restarts), [v]);
     let trace = Trace::run(&mut w, |w| heard(w, v), |w| play_death(w, v, 1.0), 3, |w| tick(w, None));
     trace.within_updates(2, 2, &death_heard(killer));
@@ -893,13 +893,13 @@ fn a_waiting_deaths_command_begun_again_restarts_its_step() {
 fn death_runs_no_second_time_for_a_command_begun_again() {
     let (mut w, killer, v) = victim();
     scripted_death(&mut w, killer, v);
-    w.start_next(v, None);
+    w.start_next(v, &crate::game::NoTables);
     play_death(&mut w, v, 0.0);
     tick(&mut w, None);
     assert_eq!(heard(&mut w, v), [death_heard(killer)], "DEATH ran");
     w.clear_all_commands(v);
     assert!(update_execute_effect(&mut w, v));
-    w.start_next(v, None);
+    w.start_next(v, &crate::game::NoTables);
     assert!(w.death_restarts.is_empty() && w.dying.is_empty(), "nothing waits");
     w.now += 10.0;
     tick(&mut w, None);
@@ -1095,7 +1095,7 @@ fn dying_shown() -> (World, u32) {
     rule(&mut w, None, |f| {
         crate::game::effects::death::apply_death_effect(&mut f.game, c)
     });
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     assert!(executing_effect(&w, c));
     (w, c)
 }
@@ -1129,7 +1129,7 @@ fn other_top() -> (World, u32) {
         ..Default::default()
     };
     w.add_command(c, execute);
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
     w.get_mut(c).unwrap().scene = crate::world::objects::scene::Scene::gone();
     (w, c)
 }

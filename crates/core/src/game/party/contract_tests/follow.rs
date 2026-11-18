@@ -316,7 +316,7 @@ fn command(kind: i32) -> CommandData {
 fn with_a_finished_move() -> (World, u32, u64) {
     let (mut w, f) = party(1, BEHIND);
     w.add_command(f[0], script_move());
-    w.start_next(f[0], None);
+    w.start_next(f[0], &crate::game::NoTables);
     w.complete(f[0], crate::game::commands::SUCCESSFUL);
     assert!(w.finished(f[0]));
     let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
@@ -417,7 +417,7 @@ fn following(w: &mut World, o: u32) -> u64 {
     };
     c.set_flag(crate::ai::in_way::FLAG_FOLLOW, true);
     w.add_command(o, c);
-    w.start_next(o, None);
+    w.start_next(o, &crate::game::NoTables);
     while w.next_given().is_some() {}
     w.get(o).unwrap().current.as_ref().unwrap().id
 }
@@ -2412,7 +2412,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
             || {
                 let (mut w, f) = party(1, BEHIND);
                 w.add_command(f[0], script_move());
-                w.start_next(f[0], None);
+                w.start_next(f[0], &crate::game::NoTables);
                 (w, f[0])
             },
             Vec3::new(-1.5, -1.0, 0.0),
@@ -2426,7 +2426,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
                 c.ints = vec![0, 0, 300];
                 c.floats = vec![0.5];
                 w.add_command(f[0], c);
-                w.start_next(f[0], None);
+                w.start_next(f[0], &crate::game::NoTables);
                 (w, f[0])
             },
             Vec3::new(-1.5, -1.0, 0.0),
@@ -2437,7 +2437,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
             || {
                 let (mut w, f) = party(2, BEHIND);
                 follow(&mut w, 0.6);
-                w.start_next(f[0], None);
+                w.start_next(f[0], &crate::game::NoTables);
                 let hero = w.hero();
                 put(&mut w, hero, Vec3::new(0.0, 10.0, 0.0));
                 (w, f[0])
@@ -2522,7 +2522,7 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
         ..CommandData::default()
     };
     w.add_command(f[0], wait(false));
-    w.start_next(f[0], None);
+    w.start_next(f[0], &crate::game::NoTables);
     w.add_command(f[0], wait(false));
     w.add_command(f[0], wait(true));
     follow_update(&mut commands(&mut w).game, None);
@@ -2982,7 +2982,7 @@ fn a_players_move_retargets_a_move_under_way() {
             ..CommandData::default()
         },
     );
-    w.start_next(o, None);
+    w.start_next(o, &crate::game::NoTables);
     let spot = Location {
         area,
         position: Vec3::new(5.0, 0.0, 0.0),
@@ -3022,7 +3022,7 @@ fn a_players_move_is_queued_otherwise() {
                 };
                 w.add_command(o, wait.clone());
                 w.add_command(o, wait);
-                w.start_next(o, None);
+                w.start_next(o, &crate::game::NoTables);
             },
             false,
             0,
@@ -3222,7 +3222,7 @@ fn a_queued_moves_override_clears_the_queue() {
     for _ in 0..2 {
         w.add_command(hero, wait(false));
     }
-    w.start_next(hero, None);
+    w.start_next(hero, &crate::game::NoTables);
     set_selection(&mut w, hero, false);
     group_move(&mut commands(&mut w).game, Vec3::new(0.0, 30.0, 0.0), true, None);
     assert!(w.get(hero).unwrap().current.is_none());

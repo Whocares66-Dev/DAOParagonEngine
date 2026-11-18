@@ -24,7 +24,7 @@ impl Functions<'_> {
             }
         }
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: PLAY_ANIMATION,
                 ints,
@@ -44,7 +44,7 @@ impl Functions<'_> {
         let seconds = if seconds > 0.0 { seconds } else { 0.0 };
         let ms = crate::ai::ai_slice::ms_of(seconds);
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: WAIT,
                 floats: vec![ms / crate::ai::ai_slice::MS_PER_SECOND],
@@ -60,7 +60,7 @@ impl Functions<'_> {
         // CommandMoveToLocation (0x0066F080, lib-agent-2's reading): flag 1 bRunToLocation,
         // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
         // host reads it (Paragon's own).
-        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
+        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
         let (ints, flags) = if command == COMMAND_MOVE_TO_LOCATION {
             let run = m.pop_int()? != 0;
             let deactivate = (if args > 2 { m.pop_int()? } else { 0 }) != 0; // 0x0066F104
@@ -75,7 +75,7 @@ impl Functions<'_> {
             (Vec::new(), vec![true])
         };
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: if command == COMMAND_MOVE_TO_LOCATION {
                     MOVE_TO_LOCATION
@@ -117,7 +117,7 @@ impl Functions<'_> {
         let mut flags = vec![false; 6];
         (flags[1], flags[5]) = (run, original);
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: MOVE_TO_OBJECT,
                 floats: vec![if min > max { min } else { max }, min],
@@ -134,7 +134,7 @@ impl Functions<'_> {
     pub(crate) fn command_jump_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let target = m.pop_object()?;
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: JUMP_TO_OBJECT,
                 objects: vec![target],
@@ -153,7 +153,10 @@ impl Functions<'_> {
         let mut locations = Vec::new();
         for p in places {
             m.push(p);
-            locations.push(crate::game::commands::script_commands::pop_location(&mut self.game, m)?);
+            locations.push(crate::game::commands::script_commands::pop_location(
+                self.game.world,
+                m,
+            )?);
         }
         // CommandMoveToMultiLocations (0x00673280, commands.md): type 22, int 4 the count,
         // ints 5 and 6 the first place (lowered to the last when past it, never raised:
@@ -168,7 +171,7 @@ impl Functions<'_> {
         let mut flags = vec![false; 16];
         (flags[1], flags[15]) = (run, looped);
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: MOVE_TO_POINTS,
                 ints: vec![0, first, 0, 0, count, first, first],
@@ -185,7 +188,7 @@ impl Functions<'_> {
         let target = m.pop_object()?;
         let forced = if args > 1 { m.pop_int()? } else { 0 };
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: ATTACK,
                 ints: vec![forced],
@@ -200,7 +203,7 @@ impl Functions<'_> {
     pub(crate) fn command_turn(&mut self, m: &mut Machine) -> Result<(), String> {
         let facing = m.pop_float()?;
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             crate::game::commands::command_turn(facing),
         );
         m.push(v);
@@ -227,7 +230,7 @@ impl Functions<'_> {
         let conjure = m.pop_float()?;
         let item = m.pop_string()?.to_string();
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: USE_ABILITY,
                 ints: vec![ability],
@@ -251,7 +254,7 @@ impl Functions<'_> {
         let target = m.pop_object()?;
         let action = m.pop_int()?;
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: USE_OBJECT,
                 ints: vec![action],
@@ -272,7 +275,7 @@ impl Functions<'_> {
         let mut flags = vec![false; 6];
         (flags[1], flags[5]) = (run, true);
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: MOVE_TO_OBJECT,
                 floats: vec![0.5, 0.0, 0.0, 0.0, away],
@@ -290,10 +293,10 @@ impl Functions<'_> {
         // static as CommandDeathBlow's is; flag 0 is a second int script.ldf does not declare, popped after
         // the location only when the call gives more than one argument (`if (1 < paramCount)`). The
         // shipped scripts give it: rules_core and ai_main_h_2's users push FALSE then the location.
-        let l = crate::game::commands::script_commands::pop_location(&mut self.game, m)?;
+        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
         let flag = if args > 1 { m.pop_int()? != 0 } else { false };
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: FLY,
                 location: Some(l),
@@ -310,7 +313,7 @@ impl Functions<'_> {
     pub(crate) fn command_switch_weapon_set(&mut self, m: &mut Machine) -> Result<(), String> {
         let set = m.pop_int()?;
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: SWITCH_WEAPON_SETS,
                 ints: vec![set],
@@ -325,7 +328,7 @@ impl Functions<'_> {
     pub(crate) fn command_sheathe_weapons(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // Sheathing (0x0066FB30, commands.md), int 0 whether it sheathes (0) or draws (1).
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: SHEATHING,
                 ints: vec![i32::from(command == COMMAND_UNSHEATHE_WEAPONS)],
@@ -347,7 +350,7 @@ impl Functions<'_> {
             target = m.pop_object()?;
         }
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind: DEATHBLOW,
                 ints: vec![death],
@@ -380,7 +383,7 @@ impl Functions<'_> {
         } else {
             CommandData::default()
         };
-        let v = crate::game::commands::script_commands::keep_command(&mut self.game, c);
+        let v = crate::game::commands::script_commands::keep_command(self.game.world, c);
         m.push(v);
         Ok(())
     }
@@ -420,7 +423,7 @@ impl Functions<'_> {
             (UNEQUIP_ITEM, Vec::new())
         };
         let v = crate::game::commands::script_commands::keep_command(
-            &mut self.game,
+            self.game.world,
             CommandData {
                 kind,
                 ints,

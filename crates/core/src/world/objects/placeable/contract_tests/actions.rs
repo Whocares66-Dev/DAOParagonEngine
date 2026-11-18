@@ -100,7 +100,7 @@ fn a_use_must_name_an_action_the_state_offers() {
         if case.plot {
             object(&mut w, p).protection.plot = true;
         }
-        let answer = use_object(&mut w, Some(&DOORS), p, user, case.action);
+        let answer = use_object(&mut w, &DOORS, p, user, case.action);
         assert_eq!(answer == 1, case.taken, "{}: the answer {answer}", case.name);
         assert_eq!(
             action_in_use(&mut w, p),
@@ -125,7 +125,7 @@ fn a_use_tells_the_script_who_used_it_and_from_which_side() {
         let (mut w, p, user) = stage(DOOR, CLOSED);
         object(&mut w, p).orientation = Vec3::new(0.0, 1.0, 0.0);
         object(&mut w, user).position = user_at;
-        use_object(&mut w, Some(&DOORS), p, user, OPEN);
+        use_object(&mut w, &DOORS, p, user, OPEN);
         let used = events(&mut w, EVENT_USE);
         assert_eq!(used.len(), 1);
         assert_eq!(
@@ -137,7 +137,7 @@ fn a_use_tells_the_script_who_used_it_and_from_which_side() {
     let (mut w, door) = made_of(1);
     let area = seen(&w, door).area;
     let user = w.add(ObjectType::Creature, "u", "u", area, Vec3::new(1.0, 0.0, 0.0));
-    use_object(&mut w, Some(&door_rows()), door, user, 1);
+    use_object(&mut w, &door_rows(), door, user, 1);
     assert_eq!(action_asked(&mut w, door), [Value::Int(1)]);
 }
 

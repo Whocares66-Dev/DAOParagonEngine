@@ -458,7 +458,7 @@ fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
     let asleep = joined_at(&mut w, ObjectType::Creature, area, v(0.5, 0.0, 0.0));
     w.get_mut(asleep).unwrap().active = false;
     let l = crate::game::commands::script_commands::keep_location(
-        &mut crate::scripting::delivery::functions(&mut w).game,
+        crate::scripting::delivery::functions(&mut w).game.world,
         crate::game::commands::Location {
             area,
             position: Vec3::ZERO,

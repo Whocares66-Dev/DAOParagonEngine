@@ -10,12 +10,15 @@
 //! `Commands::FlyEnd` (0x00747330) switches the collision back on however the command ends (core's `command_completed`).
 
 use crate::ai::move_update::mover_of;
+use crate::ai::movement;
 use crate::ai::pathfinding::grid::WalkGrid;
+use crate::game::carry_out;
 use crate::game::carry_out::Fly;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
+use crate::game::combat::attack::reach;
 use crate::game::commands::animation::PlayingAnimation;
 use crate::game::sync::Placement;
 use crate::math::Vec3;
@@ -41,7 +44,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         .unwrap_or(false);
     let mover = mover_of(cx.ctx.data, cx.game.world, object);
     // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
-    let personal_space = crate::game::combat::attack::reach::per_space(cx.game.world, cx.game.tables(), object);
+    let personal_space = reach::per_space(cx.game.world, cx.game.tables(), object);
     // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations the
     // creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command location's:
     // the grid of that area.
@@ -51,7 +54,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         // placeable counter not minded. In an area with no grid the walk test fails.
         WalkGrid::can_walk_straight(grid, from, to, mover, true, true)
     };
-    let flight = crate::game::carry_out::fly_at(
+    let flight = carry_out::fly_at(
         cx.game.world,
         object,
         &l,
@@ -71,9 +74,9 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
             no_collision,
         } => {
             if no_collision {
-                crate::ai::movement::disable_controller_collision(cx.game.world, object); // CALL at 0x007A2F86
+                movement::disable_controller_collision(cx.game.world, object); // CALL at 0x007A2F86
             } else if let Some(events) = host.fly_clip(clip) {
-                host.controller_off_at(now + crate::ai::movement::ms_seconds(events.collision_ms));
+                host.controller_off_at(now + movement::ms_seconds(events.collision_ms));
             }
             // The play's data (0x007A2F9D..0x007A3043): the clip, its placement at the place with the facing over the
             // share `fraction` (flags 1 and 2, vector 1, float 2, float 1); no next clip, no flag 5.

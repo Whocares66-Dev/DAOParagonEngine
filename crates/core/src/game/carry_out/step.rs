@@ -51,6 +51,7 @@ use crate::game::sync::Placement;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::placement::SafeProbe;
 use crate::world::state::object::Object;
 
@@ -256,12 +257,12 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
 /// list run for the object's timer step. Of the steps a start adds only the wait is carried out for such an object;
 /// the starts that need a creature add nothing for it ([`crate::game::carry_out::sub_actions::adds_nothing`]), so their
 /// command ends with success at the next step.
-pub fn step_object_commands(world: &mut World, object: u32, update_ms: f32) {
+pub fn step_object_commands(world: &mut World, tables: &dyn Data, object: u32, update_ms: f32) {
     if !world.get(object).is_some_and(|o| o.active) {
         return;
     }
     if world.get(object).is_some_and(|o| o.current.is_none()) {
-        world.start_next(object, None);
+        world.start_next(object, tables);
     }
     let mut runs = ObjectRuns {
         world: &mut *world,
@@ -319,7 +320,7 @@ fn whole_ms(update_ms: f32) -> i32 {
 /// deathblow's ([`begin_deathblow`]), an attack's ([`attack::attack_start`]) and a use's ([`use_ability::use_start`]).
 fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let (object, now) = (cx.object, cx.now);
-    cx.game.world.start_next(object, cx.ctx.data);
+    cx.game.world.start_next(object, cx.game.tables());
     end_on_body(cx, host);
     host.end_commands(cx.game.world, object);
     let Some(command) = cx.game.world.get(object).and_then(|o| o.current.clone()) else {

@@ -1,10 +1,18 @@
 //! The script functions of commands and locations, by their numbers in script.ldf.
 
 use super::{COMMAND, CommandData, INTERACT, LOCATION, Location};
+use crate::game::Game;
+use crate::game::combat::aoe;
+use crate::game::commands::queue;
 use crate::game::effects::life::Notify;
+use crate::game::effects::suspend;
 use crate::math::Vec3;
+use crate::rendering::lod_band;
+use crate::scripting::delivery;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
+use crate::world::World;
+use crate::world::placement;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
@@ -34,35 +42,29 @@ pub(crate) const SET_LOCATION_MODE_READD: i32 = 1;
 /// where the location's area is one (the CMP at 0x0065B419, `GetAreaById` at 0x0065B428), goes through its class's
 /// SetLocation, vtable +0xF8, with mode 0 (the PUSH 0 at 0x0065B446, CALL EDX at 0x0065B45B: [`class_set_location`]).
 /// Every object then has its position set by `CCObject::SetPosition` with force 0 (CALL 0x0065B47E,
-/// [`Self::set_position`]): nothing where it is at that place already, as the class's SetLocation leaves it unless a
+/// [`crate::scripting::commands::Functions::set_position`]): nothing where it is at that place already, as the class's SetLocation leaves it unless a
 /// snap moved it; else the place stored and its OnPositionChanged run (a creature's snap, its regions, its linked areas
 /// of effect). Then its orientation vector (+0x130) where one is given, stored as it is (`SetOrientation`, CALL
 /// 0x0065B4A3). A move within the area it is in, or to a location whose area is not one (OBJECT_INVALID, a creature's
 /// id), is the position and the orientation alone.
 /// The object is `GetObjectById`'s (0x005D5BE0 at 0x0065B403, [`World::object`](crate::world::World::object)): an id not found, or the module's, an
 /// area's or the party's, changes nothing (`JZ` at 0x0065B40C).
-pub fn set_location(
-    game: &mut crate::game::Game<'_>,
-    object: u32,
-    area: u32,
-    position: Vec3,
-    orientation: Option<Vec3>,
-) {
+pub fn set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3, orientation: Option<Vec3>) {
     let Some(current) = game.world.object(object).map(|o| o.area) else {
         return;
     };
     if current != area && game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
         class_set_location(game, object, area, position, SET_LOCATION_MODE_MOVE);
     }
-    crate::scripting::delivery::through_functions(game, |f| f.set_position(object, position, false));
+    delivery::through_functions(game, |f| f.set_position(object, position, false));
     if let (Some(orientation), Some(o)) = (orientation, game.world.get_mut(object)) {
         o.orientation = orientation;
     }
     game.world.place(object);
 }
 
-pub(crate) fn keep_location(game: &mut crate::game::Game<'_>, l: Location) -> Value {
-    let id = game.world.keep(EngineData::Location(l));
+pub(crate) fn keep_location(world: &mut World, l: Location) -> Value {
+    let id = world.keep(EngineData::Location(l));
     Value::Engine(Engine { kind: LOCATION, id })
 }
 
@@ -70,17 +72,17 @@ pub(crate) fn keep_location(game: &mut crate::game::Game<'_>, l: Location) -> Va
 /// number here (`CommandPool::New` 0x007468C0); a copy of one (a getter's, a setter's) keeps
 /// its own, as the exe's copies do, so `RemoveCommand` finds it. A null command (type 0, as a
 /// getter gives for none) has none.
-pub(crate) fn keep_command(game: &mut crate::game::Game<'_>, mut c: CommandData) -> Value {
+pub(crate) fn keep_command(world: &mut World, mut c: CommandData) -> Value {
     if c.id == 0 && c.kind != 0 {
-        c.id = game.world.next_command_id();
+        c.id = world.next_command_id();
     }
-    let id = game.world.keep(EngineData::Command(c));
+    let id = world.keep(EngineData::Command(c));
     Value::Engine(Engine { kind: COMMAND, id })
 }
 
-pub(crate) fn pop_location(game: &mut crate::game::Game<'_>, m: &mut Machine) -> Result<Location, String> {
+pub(crate) fn pop_location(world: &mut World, m: &mut Machine) -> Result<Location, String> {
     match m.pop()? {
-        Value::Engine(Engine { kind: LOCATION, id }) => Ok(match game.world.engine(id) {
+        Value::Engine(Engine { kind: LOCATION, id }) => Ok(match world.engine(id) {
             Some(EngineData::Location(l)) => *l,
             _ => Location::empty(),
         }),
@@ -88,9 +90,9 @@ pub(crate) fn pop_location(game: &mut crate::game::Game<'_>, m: &mut Machine) ->
     }
 }
 
-pub(crate) fn pop_command(game: &mut crate::game::Game<'_>, m: &mut Machine) -> Result<CommandData, String> {
+pub(crate) fn pop_command(world: &mut World, m: &mut Machine) -> Result<CommandData, String> {
     match m.pop()? {
-        Value::Engine(Engine { kind: COMMAND, id }) => Ok(match game.world.engine(id) {
+        Value::Engine(Engine { kind: COMMAND, id }) => Ok(match world.engine(id) {
             Some(EngineData::Command(c)) => c.clone(),
             _ => CommandData::default(),
         }),
@@ -105,13 +107,7 @@ pub(crate) fn pop_command(game: &mut crate::game::Game<'_>, m: &mut Machine) -> 
 /// clear in the shipped table, ending what the creature was doing): object 0 the other party, ints 0
 /// to 2 the id, pose and loops, flag 2 whether it began it, flag 4 bPlayExit, flag 1
 /// bSkipReposition. `ints` are the script's id, pose, loops, bPlayExit, bSkipReposition.
-pub(crate) fn interact_with_object(
-    game: &mut crate::game::Game<'_>,
-    creature: u32,
-    other: u32,
-    initiator: bool,
-    ints: &[i32],
-) {
+pub(crate) fn interact_with_object(game: &mut Game<'_>, creature: u32, other: u32, initiator: bool, ints: &[i32]) {
     let mut flags = vec![false; 5];
     (flags[1], flags[2], flags[4]) = (ints[4] != 0, initiator, ints[3] != 0);
     let Some(o) = game.world.get_mut(creature) else {
@@ -132,7 +128,7 @@ pub(crate) fn interact_with_object(
         flags,
         ..CommandData::default()
     };
-    crate::game::commands::queue::queue_new_command(game, creature, command, -1, true); // QueueCommand 0x0073CD10
+    queue::queue_new_command(game, creature, command, -1, true); // QueueCommand 0x0073CD10
 }
 
 /// The arguments script.ldf declares for CommandDeathBlow (0x0066E860): the target and the death flag.
@@ -149,7 +145,7 @@ pub(crate) const ADD_COMMAND_FRONT: i32 = 1;
 /// ([`crate::game::combat::aoe::leave_areas_of_effect`]), and its root motion reset (`ResetRootMotion` 0x006A2150, CALL 0x006B6F52: the
 /// host lets go the clip it holds). The physics controller's destruction (0x0069EDC0) is the host's own (ledger). Whether a command
 /// was cleared.
-pub(crate) fn remove_from_area(game: &mut crate::game::Game<'_>, creature: u32) -> bool {
+pub(crate) fn remove_from_area(game: &mut Game<'_>, creature: u32) -> bool {
     // CALL 0x006B6E81; `Clear` is idempotent, so a request already waiting for the same creature (its destructor's) is the same one.
     let clear = crate::conversation::ambient::BarkClear::of(creature, true);
     if !game.world.bark_clears.contains(&clear) {
@@ -161,7 +157,7 @@ pub(crate) fn remove_from_area(game: &mut crate::game::Game<'_>, creature: u32) 
         .get(creature)
         .is_some_and(|c| game.world.get(c.area).is_some_and(|a| a.kind == ObjectType::Area));
     let cleared = in_area && game.world.clear_all_commands_hard(creature); // CALL 0x006B6EB6
-    crate::game::combat::aoe::leave_areas_of_effect(game, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
+    aoe::leave_areas_of_effect(game, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
     // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip held.
     game.world
         .sync_requests
@@ -173,7 +169,7 @@ pub(crate) fn remove_from_area(game: &mut crate::game::Game<'_>, creature: u32) 
 /// `CCObject::SetLocation` (0x00696F90) as every class has it. `mode` is its third argument: 1 takes the object out of its
 /// area and puts it back even where the area is the same ([`SET_LOCATION_MODE_READD`]); the script's command and the
 /// LOCATION event pass 0 ([`SET_LOCATION_MODE_MOVE`]: 0x0065B446, 0x006A26AF).
-pub(crate) fn class_set_location(game: &mut crate::game::Game<'_>, object: u32, area: u32, position: Vec3, mode: i32) {
+pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3, mode: i32) {
     let Some((kind, current)) = game.world.get(object).map(|o| (o.kind, o.area)) else {
         return;
     };
@@ -194,7 +190,7 @@ pub(crate) fn class_set_location(game: &mut crate::game::Game<'_>, object: u32, 
             // (`remove_from_area`), then those taken off (`SetEquippedItemsEffectsActive(false)`, CALL at 0x006B6F44)
             // before `CCObject::RemoveFromArea` queues the EXIT.
             remove_from_area(game, object);
-            crate::game::effects::suspend::set_equipped_items_effects_active(game, object, false);
+            suspend::set_equipped_items_effects_active(game, object, false);
         }
         // `CCObject::RemoveFromArea` (0x00697060): out of its area, the controlled creature's EXIT queued to it. So
         // `AddObject` below puts it back at the end of the list, even into the same area (mode 1), and with no area given
@@ -211,7 +207,7 @@ pub(crate) fn class_set_location(game: &mut crate::game::Game<'_>, object: u32, 
         // `carry_attached`'s below. Another kind holds no linked area of effect (`MoveLinkedObjects` 0x006969F0, CALL at
         // 0x00697AE3, walks a list only a creature's `AttachToObject` 0x007E64D0 fills).
         if !removed {
-            crate::scripting::delivery::through_functions(game, |f| f.set_position(object, position, true));
+            delivery::through_functions(game, |f| f.set_position(object, position, true));
         } else if let Some(o) = game.world.get_mut(object) {
             o.position = position;
         }
@@ -241,7 +237,7 @@ pub(crate) fn class_set_location(game: &mut crate::game::Game<'_>, object: u32, 
         game.world.place(object);
         // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`;
         // CALL EAX at 0x00697057), whenever the area is given, taken out or not.
-        crate::game::effects::suspend::apply_all_effects(game, object, Notify::Quiet);
+        suspend::apply_all_effects(game, object, Notify::Quiet);
     }
     if creature {
         creature_set_location_tail(game, object, area, position, to_area);
@@ -254,14 +250,14 @@ pub(crate) fn class_set_location(game: &mut crate::game::Game<'_>, object: u32, 
 /// Left: the controlled creature's room made the area's focus object (`CCArea::SetFocusObject(RoomAt(+0x120))`, 0x006B6D6F
 /// and 0x006B6D77), which has no port: the host takes the controlled creature's room as the scene's focus each frame. The
 /// area's physics scene (+0x62C, `GetPhysicsScene` 0x006B6D9A) is taken as there for any area, as
-/// [`Functions::has_controller`] takes it. The map icon's fourth lane (+0xD1C, 0x006B6E43): only x and y are read.
-fn creature_set_location_tail(game: &mut crate::game::Game<'_>, object: u32, area: u32, position: Vec3, to_area: bool) {
+/// [`crate::scripting::commands::Functions::has_controller`] takes it. The map icon's fourth lane (+0xD1C, 0x006B6E43): only x and y are read.
+fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, position: Vec3, to_area: bool) {
     // The attached areas of effect re-placed and re-attached (the loop over +0xB9C from 0x006B6CA3, slot 0xF8 of each, and
     // `ReattachAreasOfEffect` 0x006B3070 at 0x006B6D39).
-    crate::game::combat::aoe::carry_attached(game, object);
+    aoe::carry_attached(game, object);
     // `SetupMovementPath` (0x006A2A40, CALL 0x006B6D22): the movement controller takes the model's level now (0x006A2AB5),
     // the holder's +0x150: none (-1) until a band was handed to it.
-    let level = crate::rendering::lod_band::band(game.world, object);
+    let level = lod_band::band(game.world, object);
     game.world.movement_path_setups.push((object, level));
     // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B6DC4) where the creature is in an
     // area (slot 0xA0, 0x006B6D88) and has an appearance (the row id at +0x7B0's +0x58, 0x006B6DA9); its own gates are
@@ -277,13 +273,13 @@ fn creature_set_location_tail(game: &mut crate::game::Game<'_>, object: u32, are
         let built = if loading {
             at
         } else {
-            crate::scripting::delivery::through_functions(game, |f| f.snap_placement_forced(object, at))
+            delivery::through_functions(game, |f| f.snap_placement_forced(object, at))
         };
-        let snaps = crate::scripting::delivery::through_functions(game, |f| {
-            crate::world::placement::on_position_changed(f, object, position, built, true)
+        let snaps = delivery::through_functions(game, |f| {
+            placement::on_position_changed(f, object, position, built, true)
         });
         let landed = if snaps && !loading {
-            crate::scripting::delivery::through_functions(game, |f| f.snap_placement(object, built))
+            delivery::through_functions(game, |f| f.snap_placement(object, built))
         } else {
             built
         };
@@ -292,14 +288,14 @@ fn creature_set_location_tail(game: &mut crate::game::Game<'_>, object: u32, are
                 o.position = landed;
             }
             game.world.place(object); // kept for the host to move what shows it
-            crate::game::combat::aoe::position_set(game.world, object, at);
+            aoe::position_set(game.world, object, at);
         }
-        crate::game::combat::aoe::move_linked_objects(game.world, object);
+        aoe::move_linked_objects(game.world, object);
     }
     // The selection ring placed again (`SetSelectionVfx(+0xA0C, 1)`, 0x006B6DE3) and the equipped items' effects made
     // active (`SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC).
     game.world.located.push(object);
-    crate::game::effects::suspend::set_equipped_items_effects_active(game, object, true);
+    suspend::set_equipped_items_effects_active(game, object, true);
     // With the area given and a pool reference (+0xB60, 0x006B6DF7), the creature joins the area's pool of it
     // (`CCArea::AddPooledObject` 0x00687360, CALL 0x006B6E26).
     if to_area {

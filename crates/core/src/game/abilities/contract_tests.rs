@@ -288,7 +288,7 @@ pub(super) fn queue_use(w: &mut World, c: u32, ability: i32) {
 /// A wait command begun on `c` by its commands' step: a command under way.
 pub(super) fn doing_wait(w: &mut World, c: u32) {
     queue_wait(w, c);
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
 }
 
 /// A wait command queued at the back of `c`'s list and not begun.
@@ -988,7 +988,7 @@ pub(super) fn using(w: &mut World, c: u32, ability: i32, target: u32) {
             ..CommandData::default()
         },
     );
-    w.start_next(c, None);
+    w.start_next(c, &crate::game::NoTables);
 }
 
 /// The command result `c`'s last command left (`CCCreature` +0xC30), as an earlier command's answer leaves it.
@@ -1381,7 +1381,7 @@ pub(super) fn casting(world: &mut World, phase: CastPhase) -> (u32, u32, Casting
             ..CommandData::default()
         },
     );
-    world.start_next(caster, None);
+    world.start_next(caster, &crate::game::NoTables);
     let command = world.get(caster).unwrap().current.as_ref().unwrap().id;
     let state = Casting {
         command,

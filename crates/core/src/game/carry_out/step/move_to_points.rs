@@ -15,6 +15,7 @@
 //! In the exe: `Commands::MoveToPointsStart` 0x007457C0, `MoveToMultiLocations` 0x007A9BD0 over the move update
 //! 0x007A9130.
 
+use crate::ai::drive;
 use crate::ai::multi_move::MultiMoveWalker;
 use crate::ai::multi_move::Points;
 use crate::ai::multi_move::deliver_reached;
@@ -27,6 +28,7 @@ use crate::game::combat::melee_ring::Stall;
 use crate::game::commands::CommandData;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::Subaction;
+use crate::scripting::delivery;
 use crate::world::World;
 
 /// The indices of the saved walk's place (int 5) and weapon-state mode (int 2): a load walks on from the place it was
@@ -89,7 +91,7 @@ pub(in crate::game::carry_out) fn move_to_points_start(
     object: u32,
     command: &CommandData,
 ) -> Vec<Entry> {
-    let mode = crate::ai::drive::creature_movement_mode(world, object);
+    let mode = drive::creature_movement_mode(world, object);
     Points::of(command, mode)
         .map(|points| Entry::giving_way(SubAction::MoveToMultiLocations(Box::new(PointsWalk::new(points)))))
         .into_iter()
@@ -177,7 +179,7 @@ fn walk_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: 
     w.search = slot.search.take();
     c.blocked = slot.blocked;
     deliver_reached(reached, object, |event| {
-        crate::scripting::delivery::through_functions(cx.game, |f| f.run_event_script(object, event));
+        delivery::through_functions(cx.game, |f| f.run_event_script(object, event));
     });
     answer
 }

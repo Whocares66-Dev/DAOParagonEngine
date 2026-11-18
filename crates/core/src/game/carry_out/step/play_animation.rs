@@ -33,7 +33,6 @@ use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::step::announce;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::combat::deathblow::adjust_controller_interaction_count;
-use crate::game::commands::INVALID_DATA;
 use crate::game::commands::LOOPING;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::animation::AnimationStep;
@@ -133,8 +132,8 @@ pub(super) fn run<N>(
     }
     match next {
         AnimationStep::Run { play, seconds, blend } => {
-            if let (Some(row), Some(data)) = (play, cx.game.tables) {
-                host.play_row(row, blend, row_loops(data, row));
+            if let Some(row) = play {
+                host.play_row(row, blend, row_loops(cx.game.tables(), row));
             }
             if setting_up {
                 place(cx, host, &step.playing);
@@ -158,13 +157,7 @@ pub(super) fn run<N>(
 fn what_comes_now<N>(cx: &StepCx<'_, '_>, host: &dyn CommandHost<N>, playing: &mut PlayingAnimation) -> AnimationStep {
     let object = cx.object;
     let world = &*cx.game.world;
-    let Some(data) = cx.game.tables else {
-        return AnimationStep::End {
-            status: INVALID_DATA,
-            play: None,
-            blend: Blend::DEFAULT,
-        };
-    };
+    let data = cx.game.tables();
     playing.step(
         data,
         &PlayRows {

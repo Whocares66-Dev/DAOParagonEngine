@@ -55,7 +55,10 @@ impl Functions<'_> {
         let mut from = crate::scripting::value::OBJECT_INVALID;
         let mut location = None;
         if command == GET_NEAREST_OBJECT_TO_LOCATION {
-            location = Some(crate::game::commands::script_commands::pop_location(&mut self.game, m)?);
+            location = Some(crate::game::commands::script_commands::pop_location(
+                self.game.world,
+                m,
+            )?);
         } else {
             from = m.pop_object()?;
         }
