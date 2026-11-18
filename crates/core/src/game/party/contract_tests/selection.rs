@@ -104,9 +104,9 @@ fn controllable(w: &World, o: u32) -> Option<i32> {
 
 // Control is the selection's first.
 
-/// Whenever the selection changes, the party shall immediately make the selection's first creature the controlled
-/// creature GetMainControlled answers, and IsControlled shall answer 1 for each selected creature and 0 for every
-/// other. [OnSelectionChanged 0x00637220, CCPlayer::SetControlled 0x0069D540, IsControlled 0x006316D0]
+/// Whenever the selection changes, the party shall immediately make its first creature the controlled one
+/// GetMainControlled answers, and IsControlled answer 1 exactly for the selected. [OnSelectionChanged 0x00637220,
+/// CCPlayer::SetControlled 0x0069D540, IsControlled 0x006316D0]
 #[test]
 fn the_controlled_creature_is_the_first_selected() {
     type Change = fn(&mut World, [u32; 3]);
@@ -148,9 +148,8 @@ fn the_controlled_creature_is_the_first_selected() {
     }
 }
 
-/// When the selection is read, the party shall immediately answer the selected creatures in the order selected, a list
-/// replacing the one before, with no creature destroyed since. [RebuildSelectedCreatures 0x00635B40,
-/// FillSelectedCreatures 0x00635A90, ~CCCreature 0x006BAFE0]
+/// When the selection is read, the party shall immediately answer the selected creatures in the order selected, none
+/// destroyed since. [RebuildSelectedCreatures 0x00635B40, FillSelectedCreatures 0x00635A90, ~CCCreature 0x006BAFE0]
 #[test]
 fn the_selection_lists_the_selected_in_the_order_selected() {
     let (mut w, hero, a, b) = three();
@@ -207,10 +206,8 @@ fn a_switch_of_control_keeps_both_commands_and_gives_both_ai_levels() {
     }
 }
 
-/// When the selection empties, the party shall immediately leave the controlled creature as the last one controlled, so
-/// GetMainControlled answers it and IsControlled answers 0 for everyone; before anyone has been selected in a new
-/// party, GetMainControlled shall answer OBJECT_INVALID. [CCPlayer::SetControlled 0x0069D554, CCPlayer 0x0069D668,
-/// ControlledCreatureId 0x00606F10]
+/// When the selection empties, the party shall immediately keep the last controlled creature as GetMainControlled's
+/// answer, IsControlled answering 0 for everyone. [CCPlayer::SetControlled 0x0069D554]
 #[test]
 fn an_emptied_selection_keeps_the_last_controlled_creature() {
     type Change = fn(&mut World, [u32; 3]);
@@ -235,14 +232,19 @@ fn an_emptied_selection_keeps_the_last_controlled_creature() {
         assert_eq!(ask_object(&mut w, GET_MAIN_CONTROLLED), a, "{case}");
         assert_eq!(is_controlled(&mut w, &[hero, a, b]), [0, 0, 0], "{case}");
     }
+}
+
+/// In a new party, before anyone is selected, GetMainControlled shall immediately answer OBJECT_INVALID and
+/// IsControlled 0. [CCPlayer 0x0069D668, ControlledCreatureId 0x00606F10]
+#[test]
+fn a_new_party_controls_no_one() {
     let (mut w, hero) = hero_alone();
     w.create_party();
     assert_eq!(ask_object(&mut w, GET_MAIN_CONTROLLED), OBJECT_INVALID, "a new party");
     assert_eq!(is_controlled(&mut w, &[hero]), [0]);
 }
 
-/// When a creature leaves an area, the area shall immediately queue EXIT for it only if it is the controlled creature
-/// (the selection's first, not the hero by default), and none where the controlled id names no object.
+/// When a creature leaves an area, the area shall immediately queue EXIT for it only if it is the controlled creature.
 /// [CCArea::RemoveObject 0x0068B050, 0x0068B0FE, 0x0068B115, CCPlayer::GetControlledCreature 0x0069D2E0]
 #[test]
 fn an_area_hears_the_controlled_creature_leave() {
@@ -273,12 +275,10 @@ fn control_in_another_area_makes_it_current() {
     assert_eq!(ai_level(&w, p), 1);
 }
 
-/// When the controlled creature's area is asked, the party shall immediately answer the area the controlled creature
-/// (not the hero) stands in: for scripts (GetControlledArea) none with an empty active party; for the exe's own callers
-/// (GetControlledCreatureArea) whatever the party; the current area (CurrentArea) the character stage while it is
-/// switched to; and none where nobody is controlled, the controlled id names no creature, or the creature's area id
-/// names no area. [ScriptBackend::GetControlledArea 0x0062FD10, CClientExoApp::GetControlledCreatureArea 0x005D6B30,
-/// CCModule::CurrentArea 0x005FE470, GetAreaById 0x005D5960, CCObject::Area 0x00695180]
+/// When a script or the engine asks the controlled creature's area, the party shall immediately answer the area the
+/// controlled creature stands in, or none. [ScriptBackend::GetControlledArea 0x0062FD10,
+/// CClientExoApp::GetControlledCreatureArea 0x005D6B30, CCModule::CurrentArea 0x005FE470, GetAreaById 0x005D5960,
+/// CCObject::Area 0x00695180]
 #[test]
 fn the_controlled_creatures_area_is_asked_of_the_controlled_creature() {
     let areas = |w: &World| (get_controlled_area(w), get_controlled_creature_area(w), current_area(w));
@@ -332,11 +332,8 @@ fn the_controlled_creatures_area_is_asked_of_the_controlled_creature() {
 
 // The click's select.
 
-/// When the player selects a controllable living creature with a click (the click itself, the select message, the
-/// cursor's or the centring message), the party shall immediately make it the whole selection, so controlled, play the
-/// Click, and, if that changed the selection, run ON_SELECT (89) on it before the call returns, it the creator and the
-/// target and no other data, so what the script writes is there on return; the message shall always be taken.
-/// [Select 0x00639E50, 0x00639F34-0x00639F58, SelectCharacterMessage 0x00639F90, SelectPartyMemberUnderCursorMessage
+/// When the player clicks a controllable living creature, the party shall immediately make it the whole selection and
+/// play the Click. [Select 0x00639E50, SelectCharacterMessage 0x00639F90, SelectPartyMemberUnderCursorMessage
 /// 0x0070C0B0, CenterOnObjectUnderCursorMessage 0x0070C100, CenterOnObjectMessage 0x0070C140]
 #[test]
 fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
@@ -352,6 +349,27 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
         let (mut w, hero, a, b) = three();
         assert!(set_selection_list(&mut w, &[hero, b], true));
         clicks(&mut w);
+        assert!(entry(&mut w, a), "{case}: taken");
+        assert_eq!((selection(&w), controlled(&w)), (vec![a], a), "{case}");
+        assert_eq!(clicks(&mut w), 1, "{case}");
+    }
+}
+
+/// When a click changes the selection, the party shall immediately run ON_SELECT (89) on the creature clicked, it the
+/// creator and the target, before the call returns. [Select 0x00639E50, 0x00639F34-0x00639F58]
+#[test]
+fn a_click_that_changes_the_selection_runs_on_select_at_once() {
+    type Entry = fn(&mut World, u32) -> bool;
+    // (case, the way in)
+    let entries: [(&str, Entry); 2] = [
+        ("a click", |w, o| click(w, o, false)),
+        ("the cursor's message", |w, o| {
+            handle_message_select_party_member_under_cursor_message(&mut Functions::new(w), o, false)
+        }),
+    ];
+    for (case, entry) in entries {
+        let (mut w, hero, a, b) = three();
+        assert!(set_selection_list(&mut w, &[hero, b], true));
         quiet(&mut w);
         let trace = Trace::run(&mut w, seen, |w| assert!(entry(w, a), "{case}"), 0, |_| {});
         let on_select = Seen::Delivered {
@@ -362,8 +380,6 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
         };
         trace.happened_immediately(&on_select);
         assert_eq!(trace.count(&on_select), 1, "{case}");
-        assert_eq!((selection(&w), controlled(&w)), (vec![a], a), "{case}");
-        assert_eq!(clicks(&mut w), 1, "{case}");
     }
 
     let (mut w, _, a, _) = three();
@@ -406,9 +422,8 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
     assert_eq!(w.get(a).unwrap().locals.ints.get("picked").copied(), Some(1));
 }
 
-/// When the selection changes by any way but a click's select (a click on the selection already made, cycling,
-/// SetPrimaryControlled, the modifier's add, the box, a member leaving the active party), the party shall never run
-/// ON_SELECT. [Select 0x00639E50, the one caller of RunEventScript for ON_SELECT, 0x00639F58]
+/// When the selection changes by any way but a click's select, the party shall never run ON_SELECT. [Select 0x00639E50,
+/// the one caller of RunEventScript for ON_SELECT, 0x00639F58]
 #[test]
 fn only_a_clicks_select_raises_on_select() {
     let (mut w, hero, a, b) = three();
@@ -433,10 +448,9 @@ fn only_a_clicks_select_raises_on_select() {
     }
 }
 
-/// If the player clicks a creature that is uncontrollable, dead or no creature, then the party shall immediately leave
-/// the selection and control as they are, play nothing and raise no ON_SELECT, with or without the modifier, and the
-/// cursor's message shall still be taken. [Select 0x00639E83-0x00639EA6, SelectPartyMemberUnderCursorMessage
-/// 0x0070C0D2, CenterOnObjectMessage 0x0070C15C]
+/// If the player clicks an uncontrollable, dead or no creature, then the party shall immediately leave the selection
+/// and control as they are, with no Click and no ON_SELECT. [Select 0x00639E83-0x00639EA6,
+/// SelectPartyMemberUnderCursorMessage 0x0070C0D2, CenterOnObjectMessage 0x0070C15C]
 #[test]
 fn a_click_on_what_cannot_be_selected_changes_nothing() {
     let (mut w, hero, a, b) = three();
@@ -461,8 +475,7 @@ fn a_click_on_what_cannot_be_selected_changes_nothing() {
 }
 
 /// If the player clicks the creature that is already the whole selection, then the party shall immediately change
-/// nothing: no ON_SELECT, no Click, the interface not told, no input groups refreshed, no count for the music regions,
-/// the followers' catch-up kept; the click is still taken. [Select 0x00639F09, SetSelection 0x00636955-0x00636982]
+/// nothing and tell no one. [Select 0x00639F09, SetSelection 0x00636955-0x00636982]
 #[test]
 fn a_click_on_the_whole_selection_changes_nothing() {
     let (mut w, hero, a, _) = three();
@@ -485,10 +498,9 @@ fn a_click_on_the_whole_selection_changes_nothing() {
     assert_eq!(selection(&w), [hero]);
 }
 
-/// When the player clicks with the modifier, the party shall immediately append a creature not selected last, control
-/// kept; take a selected creature out where others are selected, dead or alive, control passing on only if it was the
-/// first; and do nothing for the only one selected (no cycling); never with ON_SELECT or the Click. [Select 0x00639EB9,
-/// 0x00639ED7, 0x00639EE7-0x00639EF0, AppendToSelection 0x006355A0, SelectPartyMemberUnderCursorMessage 0x0070C0B0]
+/// When the player clicks with the modifier, the party shall immediately append a creature not selected, or take a
+/// selected one out where others are selected, without the Click or ON_SELECT. [Select 0x00639EB9, 0x00639ED7,
+/// 0x00639EE7-0x00639EF0, AppendToSelection 0x006355A0, SelectPartyMemberUnderCursorMessage 0x0070C0B0]
 #[test]
 fn a_click_with_the_modifier_adds_or_takes_out() {
     let (mut w, hero, a, b) = three();
@@ -519,10 +531,9 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
     assert_eq!(clicks(&mut w), 0);
 }
 
-/// When the player presses the key of bar slot k, the party shall immediately select the bar's k-th member as a click
-/// does, appending or taking it out with the modifier; a summoned member takes no slot, a dead member's slot selects no
-/// one, and a slot past the bar's members selects no one; the key shall always be taken. [SelectPartyMemberIndexMessage
-/// 0x00639FB0, 0x00639FE3, 0x0063A00C, 0x0063A014, RebuildBar 0x00635B60]
+/// When the player presses bar slot k's key, the party shall immediately select the bar's k-th member as a click does,
+/// and no one for a dead member or a slot past the members. [SelectPartyMemberIndexMessage 0x00639FB0, 0x00639FE3,
+/// 0x0063A00C, 0x0063A014, RebuildBar 0x00635B60]
 #[test]
 fn a_slot_key_selects_the_bars_member() {
     let slot = |w: &mut World, k: u16, add: bool| {
@@ -575,11 +586,9 @@ fn a_slot_key_selects_the_bars_member() {
 
 // SetSelection.
 
-/// When the selection is made one creature, the party shall immediately make it the whole selection, tell the
-/// interface, count one change for the music regions, ask the creature's input groups refreshed, reset every follower's
-/// catch-up and play the Click only when asked to; made no creature (none, a placeable), it shall empty the selection,
-/// keep the controlled creature, refresh no input groups and play nothing, the rest alike. [SetSelection 0x006368F0:
-/// 0x00636A1B, 0x00636A7D-0x00636AAC, 0x00636B20, 0x00636B91, 0x00636B9D; ResetCatchUp 0x00760C60]
+/// When the selection is made one creature, the party shall immediately make it the whole selection, tell the interface
+/// and reset every follower's catch-up, with the Click only when asked. [SetSelection 0x006368F0: 0x00636A1B,
+/// 0x00636A7D-0x00636AAC, 0x00636B20, 0x00636B91, 0x00636B9D; ResetCatchUp 0x00760C60]
 #[test]
 fn making_the_selection_one_creature() {
     // (case, the selection before as indices of [hero, a, b], the id as an index or none, click; the answer, the
@@ -667,9 +676,9 @@ fn making_the_selection_one_creature() {
     assert_eq!((controlled(&w), clicks(&mut w)), (hero, 0));
 }
 
-/// When the selection is made a creature other than the party's leader, the party shall immediately send the training
-/// mode its SELECT_CHARACTER event (1060), which goes to the creature controlled before the switch; never for the
-/// leader. [SetSelection 0x00636B25-0x00636B73, TutorialControl::SendEvent]
+/// When the selection is made a creature other than the leader, the party shall immediately send the training mode
+/// SELECT_CHARACTER (1060), to the creature controlled before. [SetSelection 0x00636B25-0x00636B73,
+/// TutorialControl::SendEvent]
 #[test]
 fn selecting_another_than_the_leader_tells_the_training_mode() {
     // (case, whether the member is made the leader first)
@@ -710,10 +719,8 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
 // Cycling, deselecting, dying.
 
 /// When the player asks for the next (previous) character, the party shall immediately make the whole selection the
-/// party bar's next (previous) member after the controlled creature, wrapping, past the uncontrollable and the dead,
-/// with the Click; with nobody else to take it, the controlled creature alone; and nothing where the controlled
-/// creature is not on the bar or nobody is controlled; a member off the bar is never reached. [CycleSelection
-/// 0x00636CD0: 0x00636D35, 0x00636D98, 0x00636DCE, 0x00636DE2, 0x00636DFB; SelectNextCharacterMessage 0x00636E20,
+/// bar's next (previous) controllable living member, wrapping, with the Click. [CycleSelection 0x00636CD0: 0x00636D35,
+/// 0x00636D98, 0x00636DCE, 0x00636DE2, 0x00636DFB; SelectNextCharacterMessage 0x00636E20,
 /// SelectPreviousCharacterMessage 0x00636E30]
 #[test]
 fn cycling_walks_the_bar() {
@@ -775,10 +782,8 @@ fn cycling_walks_the_bar() {
     assert!(selection(&w).is_empty() && !told(&mut w), "nobody controlled");
 }
 
-/// When a selected creature is deselected (the player's, a death in the party, made uncontrollable) with others
-/// selected, the party shall immediately take it out, the rest in their order, tell the interface, and pass control to
-/// the new first if it was the first; a creature not selected, or one destroyed since, changes nothing; a death outside
-/// the party deselects no one. [Deselect 0x00639DB0: 0x00639DC5, 0x00639DD9, 0x00639E0C-0x00639E38; the death's
+/// When one of several selected creatures is deselected, the party shall immediately take it out, the rest in order,
+/// and pass control to the new first. [Deselect 0x00639DB0: 0x00639DC5, 0x00639DD9, 0x00639E0C-0x00639E38; the death's
 /// Deselect 0x007AB4C2, IsInParty 0x00631830]
 #[test]
 fn deselecting_one_of_several_takes_it_out() {
@@ -812,10 +817,9 @@ fn deselecting_one_of_several_takes_it_out() {
     assert_eq!(selection(&w), [a, s], "a death outside the party");
 }
 
-/// When the only selected creature is deselected (it dies, or is made uncontrollable), the party shall immediately pass
-/// the whole selection to the next controllable living member along the bar after it, wrapping, a summoned member
-/// passed over, the leader unchanged; with nobody to take it, it stays selected and controlled, a corpse if it is one.
-/// [Deselect 0x00639DFA-0x00639DFE -> CycleSelection 0x00636CD0]
+/// When the only selected creature is deselected, the party shall immediately pass the selection to the next
+/// controllable living member along the bar, wrapping, or keep it with none. [Deselect 0x00639DFA-0x00639DFE ->
+/// CycleSelection 0x00636CD0]
 #[test]
 fn deselecting_the_only_one_selected_passes_control_along_the_bar() {
     let (mut w, hero) = hero_alone();
@@ -871,11 +875,8 @@ fn the_controlled_creature_leaving_gives_control_to_the_first_member() {
 
 // The scripts' commands.
 
-/// When a script runs SetControllable, the creature's controllable flag shall immediately be 1 for any int not 0 and 0
-/// for 0; made uncontrollable, it shall be deselected, and if nobody has ever been controlled, the first living
-/// controllable member in the party's order shall be made the whole selection with the Click; with no such member
-/// nothing changes; made controllable, only the flag changes; for no creature nothing is written.
-/// [ForScript_SetControllable 0x006A5F40, SetControllable 0x00660FF0, 0x00661038, SelectFirstControllable 0x00636C00]
+/// When a script runs SetControllable on a creature, the party shall immediately set its controllable flag, 1 for any
+/// int not 0 and 0 for 0. [ForScript_SetControllable 0x006A5F40, SetControllable 0x00660FF0, 0x00661038]
 #[test]
 fn set_controllable_sets_the_flag_and_deselects_the_uncontrollable() {
     let (mut w, hero, a, _) = three();
@@ -893,7 +894,13 @@ fn set_controllable_sets_the_flag_and_deselects_the_uncontrollable() {
         call(&mut w, hero, SET_CONTROLLABLE, &[O(o), I(0)]);
     }
     assert_eq!(w.get(door).unwrap().state.get("controllable"), None, "no creature");
+}
 
+/// When a script makes a creature uncontrollable, the party shall immediately deselect it, selecting the first living
+/// controllable member with the Click if nobody was ever controlled. [SetControllable 0x00661038,
+/// SelectFirstControllable 0x00636C00]
+#[test]
+fn an_uncontrollable_creature_is_deselected() {
     // (case, the member made uncontrollable as an index of [hero, m0, m1], one made dead first; who is selected)
     let cases: [(&str, usize, Option<usize>, usize); 3] = [
         ("the first in the party's order", 2, None, 0),
@@ -933,9 +940,8 @@ fn set_controllable_sets_the_flag_and_deselects_the_uncontrollable() {
     assert_eq!(clicks(&mut w), 0);
 }
 
-/// When a script runs SetPrimaryControlled on a creature, the party shall immediately make it controllable, dead or
-/// alive, and, if it is alive, the whole selection, so controlled, without the Click and without ON_SELECT; a dead one
-/// is not selected; if there is no party, then nothing shall change. [SetPrimaryControlled 0x00661050: 0x00661074,
+/// When a script runs SetPrimaryControlled on a creature, the party shall immediately make it controllable and, if
+/// alive, the whole selection, without the Click or ON_SELECT. [SetPrimaryControlled 0x00661050: 0x00661074,
 /// 0x00661096, 0x006610B2-0x006610C2]
 #[test]
 fn set_primary_controlled_selects_a_living_creature_quietly() {
@@ -962,7 +968,12 @@ fn set_primary_controlled_selects_a_living_creature_quietly() {
     );
     assert_eq!(clicks(&mut w), 0);
     assert!(on_selects(&w).is_empty());
+}
 
+/// If there is no party, then SetPrimaryControlled shall immediately change neither the flag nor the selection.
+/// [SetPrimaryControlled 0x00661074]
+#[test]
+fn without_a_party_set_primary_controlled_changes_nothing() {
     let (mut w, m) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
     let hero = w.hero();
     call(&mut w, hero, SET_CONTROLLABLE, &[O(m[0]), I(0)]);
@@ -974,46 +985,35 @@ fn set_primary_controlled_selects_a_living_creature_quietly() {
     assert_eq!((controllable(&w, m[0]), selection(&w)), (Some(0), before), "no party");
 }
 
-/// When a script runs SetControllable or SetPrimaryControlled, the command shall immediately pop the object first, then
-/// SetControllable's int, and push nothing, answering success for a creature or not; if a pop finds no cell or a cell
-/// of another type, then the command shall fail with an error and change no flag and no selection. [SetControllable
-/// 0x00660FFD-0x00661048, SetPrimaryControlled 0x0066105B-0x006610C8]
+/// When a script runs SetControllable or SetPrimaryControlled, the command shall immediately pop the object, then
+/// SetControllable's int, and push nothing. [SetControllable 0x00660FFD-0x00661048, SetPrimaryControlled
+/// 0x0066105B-0x006610C8]
 #[test]
 fn the_control_commands_pop_their_arguments_and_push_nothing() {
     let (mut w, m) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
     let hero = w.hero();
     let c = m[0];
     let door = w.add(ObjectType::Placeable, "door", "", w.module(), Vec3::ZERO);
-    let before = controllable(&w, c);
-    // (command, the stack, its last cell on top; args)
-    let failing: [(u16, Vec<Value>, u8); 5] = [
-        (SET_CONTROLLABLE, vec![], 2),
-        (SET_CONTROLLABLE, vec![O(c)], 2),
-        (SET_CONTROLLABLE, vec![O(c), I(0)], 2),
-        (SET_PRIMARY_CONTROLLED, vec![], 1),
-        (SET_PRIMARY_CONTROLLED, vec![I(c as i32)], 1),
+    // (case, command, the stack, its last cell on top; args)
+    let succeeding: [(&str, u16, Vec<Value>, u8); 5] = [
+        ("SetControllable, a creature", SET_CONTROLLABLE, vec![I(1), O(c)], 2),
+        ("SetControllable, a placeable", SET_CONTROLLABLE, vec![I(1), O(door)], 2),
+        (
+            "SetControllable, no object",
+            SET_CONTROLLABLE,
+            vec![I(1), O(OBJECT_INVALID)],
+            2,
+        ),
+        ("SetPrimaryControlled, a member", SET_PRIMARY_CONTROLLED, vec![O(c)], 1),
+        (
+            "SetPrimaryControlled, the hero",
+            SET_PRIMARY_CONTROLLED,
+            vec![O(hero)],
+            1,
+        ),
     ];
-    for (command, stack, args) in failing {
-        assert!(run_on(&mut w, command, &stack, args).0.is_err(), "{command} {stack:?}");
-    }
-    assert_eq!(
-        (controllable(&w, c), controlled(&w)),
-        (before, hero),
-        "a failed pop changes nothing"
-    );
-    let succeeding: [(u16, Vec<Value>, u8); 5] = [
-        (SET_CONTROLLABLE, vec![I(1), O(c)], 2),
-        (SET_CONTROLLABLE, vec![I(1), O(door)], 2),
-        (SET_CONTROLLABLE, vec![I(1), O(OBJECT_INVALID)], 2),
-        (SET_PRIMARY_CONTROLLED, vec![O(c)], 1),
-        (SET_PRIMARY_CONTROLLED, vec![O(hero)], 1),
-    ];
-    for (command, stack, args) in succeeding {
-        assert_eq!(
-            run_on(&mut w, command, &stack, args),
-            (Ok(()), vec![]),
-            "{command} {stack:?}"
-        );
+    for (case, command, stack, args) in succeeding {
+        assert_eq!(run_on(&mut w, command, &stack, args), (Ok(()), vec![]), "{case}");
     }
     set_health(&mut w, c, 0.0);
     assert_eq!(
@@ -1023,12 +1023,53 @@ fn the_control_commands_pop_their_arguments_and_push_nothing() {
     );
 }
 
+/// If a control command's pop finds no cell or a cell of another type, then the command shall immediately fail with an
+/// error and change no flag and no selection. [SetControllable 0x00660FFD-0x00661048, SetPrimaryControlled
+/// 0x0066105B-0x006610C8]
+#[test]
+fn a_control_commands_failed_pop_is_an_error() {
+    let (mut w, m) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+    let hero = w.hero();
+    let c = m[0];
+    let before = controllable(&w, c);
+    // (case, command, the stack, its last cell on top; args)
+    let failing: [(&str, u16, Vec<Value>, u8); 5] = [
+        ("SetControllable, an empty stack", SET_CONTROLLABLE, vec![], 2),
+        ("SetControllable, the int missing", SET_CONTROLLABLE, vec![O(c)], 2),
+        (
+            "SetControllable, an int for the object",
+            SET_CONTROLLABLE,
+            vec![O(c), I(0)],
+            2,
+        ),
+        (
+            "SetPrimaryControlled, an empty stack",
+            SET_PRIMARY_CONTROLLED,
+            vec![],
+            1,
+        ),
+        (
+            "SetPrimaryControlled, an int for the object",
+            SET_PRIMARY_CONTROLLED,
+            vec![I(c as i32)],
+            1,
+        ),
+    ];
+    for (case, command, stack, args) in failing {
+        assert!(run_on(&mut w, command, &stack, args).0.is_err(), "{case}");
+    }
+    assert_eq!(
+        (controllable(&w, c), controlled(&w)),
+        (before, hero),
+        "a failed pop changes nothing"
+    );
+}
+
 // The box, select all, the load's restore.
 
-/// When the player releases a box over creatures, the party shall immediately, if every id is a creature, drop the old
-/// selection when asked to, append each id once in the box's order after those kept, and tell the interface even where
-/// nothing was added; an empty box or one with any id of no creature shall change nothing. [SetSelection(list)
-/// 0x00635630: 0x0063563C, 0x00635668-0x006356FC, 0x006356A7-0x006356CA, 0x0063572B, 0x0063583A-0x0063584D]
+/// When the player releases a box over creatures, the party shall immediately append each id once in the box's order,
+/// the old selection dropped when asked, and tell the interface. [SetSelection(list) 0x00635630: 0x0063563C,
+/// 0x00635668-0x006356FC, 0x006356A7-0x006356CA, 0x0063572B, 0x0063583A-0x0063584D]
 #[test]
 fn a_box_select_appends_each_creature_once_or_changes_nothing() {
     let (mut w, hero, a, b) = party_of_three();
@@ -1063,11 +1104,9 @@ fn a_box_select_appends_each_creature_once_or_changes_nothing() {
     }
 }
 
-/// When the player asks to select the whole party, the party shall immediately, where as many are selected as the
-/// active party has living members (counts, not who), make the selection its first alone without the Click, or leave it
-/// empty where both are none; else append every controllable living member not selected, in the party's order, control
-/// kept. [ToggleFullPartySelectMessage 0x00636E40: 0x00636ECB, 0x00636ED3, 0x00636F0D, 0x00636F39;
-/// SelectAllControllable 0x00635860]
+/// When the player asks to select the whole party, the party shall immediately select its first alone if every living
+/// member is selected, else append each controllable living member not selected. [ToggleFullPartySelectMessage
+/// 0x00636E40: 0x00636ECB, 0x00636ED3, 0x00636F0D, 0x00636F39; SelectAllControllable 0x00635860]
 #[test]
 fn select_all_toggles_between_the_party_and_its_first() {
     // (case, the selection before as indices of [hero, m0, m1], m0 dead, m1 uncontrollable; the selection after)
@@ -1121,10 +1160,8 @@ fn select_all_toggles_between_the_party_and_its_first() {
     );
 }
 
-/// When a load restores the selection, the party shall immediately make the saved id the whole selection as
-/// SetSelection does, without the Click, for any creature in the party or not; a saved -1 shall change nothing; a saved
-/// id already the whole selection shall change nothing. When a new game's hero joins, the hero shall be the leader and
-/// the whole selection. [RestoreSelection 0x00638560: 0x00638566, 0x0063856D, 0x00638570; CreateHeroFromChargen's join]
+/// When a load restores the selection, the party shall immediately make the saved id the whole selection, without the
+/// Click; a saved -1 shall change nothing. [RestoreSelection 0x00638560: 0x00638566, 0x0063856D, 0x00638570]
 #[test]
 fn a_load_restores_the_saved_selection() {
     let (mut w, hero, a, _) = three();
@@ -1145,7 +1182,12 @@ fn a_load_restores_the_saved_selection() {
     let serial = w.party_state.selection.serial();
     restore_selected(&mut w, s, hero);
     assert_eq!(w.party_state.selection.serial(), serial, "already the selection");
+}
 
+/// When a new game's hero joins, the party shall immediately make the hero the leader and the whole selection.
+/// [CreateHeroFromChargen's join, Add 0x0063769E]
+#[test]
+fn a_new_games_hero_leads_and_is_selected() {
     let (mut w, hero) = hero_alone();
     w.create_party();
     assert_eq!(ask_object(&mut w, GET_MAIN_CONTROLLED), OBJECT_INVALID);
@@ -1159,9 +1201,8 @@ fn a_load_restores_the_saved_selection() {
 
 // The leader.
 
-/// When a script runs SetPartyLeader on a creature, the party shall immediately make it the leader GetPartyLeader
-/// answers and move it to the head of the active party, the selection unchanged; a switch of control shall never change
-/// the leader. [ForScript_SetPartyLeader 0x00636180, SetSelection 0x006368F0]
+/// When a script runs SetPartyLeader on a creature, the party shall immediately make it the leader and move it to the
+/// head of the active party, the selection unchanged. [ForScript_SetPartyLeader 0x00636180]
 #[test]
 fn set_party_leader_moves_the_leader_first_and_leaves_control() {
     let (mut w, hero, a, b) = three();
@@ -1169,16 +1210,30 @@ fn set_party_leader_moves_the_leader_first_and_leaves_control() {
     assert_eq!(ask_object(&mut w, GET_PARTY_LEADER), b);
     assert_eq!(members(&w), [b, hero, a]);
     assert_eq!(controlled(&w), hero);
-    set_selection(&mut w, a, false);
-    assert_eq!(ask_object(&mut w, GET_PARTY_LEADER), b);
+}
+
+/// When control switches to another creature, the party shall never change the leader. [SetSelection 0x006368F0]
+#[test]
+fn a_switch_of_control_never_changes_the_leader() {
+    let (mut w, hero, a, b) = three();
+    call(&mut w, hero, SET_PARTY_LEADER, &[O(b)]);
+    // (case, the creature made the selection)
+    for (case, o) in [
+        ("a member", a),
+        ("the hero", hero),
+        ("the leader", b),
+        ("none", OBJECT_INVALID),
+    ] {
+        set_selection(&mut w, o, false);
+        assert_eq!(ask_object(&mut w, GET_PARTY_LEADER), b, "{case}");
+    }
 }
 
 // The bar the interface reads.
 
-/// Whenever the active party changes, the party bar the interface reads shall immediately hold the first four members
-/// of the active party, in its order, that are creatures and not summoned (a dead member keeping its slot), each slot
-/// with its member's summon or OBJECT_INVALID, the four summon slots OBJECT_INVALID past the members. [RebuildBar
-/// 0x00635B60: 0x00635CB7, 0x00635CF9, 0x00635D39, 0x00635DAC, 0x00635C27, 0x00635F2E]
+/// Whenever the active party changes, the party bar shall immediately hold its first four non-summoned members in
+/// order, each with its summon or OBJECT_INVALID. [RebuildBar 0x00635B60: 0x00635CB7, 0x00635CF9, 0x00635D39,
+/// 0x00635DAC, 0x00635C27, 0x00635F2E]
 #[test]
 fn the_bar_holds_the_first_four_members_and_their_summons() {
     let (w, m) = party_of(5, Vec3::new(0.0, -3.0, 0.0));
@@ -1236,11 +1291,9 @@ fn the_bar_holds_the_first_four_members_and_their_summons() {
     assert_eq!(party_bar(&w), PartyBar::default(), "an empty party");
 }
 
-/// Whenever the active party or the selection changes, the bar's SelectableMemberCount shall immediately be the members
-/// walked for the four slots that are pickable and alive, a summoned one included, and its SelectedCount the slots
-/// whose member is selected plus those whose summon is, so a selected creature off the bar or a summoned member counts
-/// nothing. [RebuildBar 0x00635B60: 0x00635D09, 0x00635D1D, 0x00635D28, 0x00635E17, 0x00635E62, 0x00635EDF-0x00635EE6;
-/// IsPickable 0x006BA810; OnSelectionChanged 0x006373B5]
+/// Whenever the active party or the selection changes, the bar shall immediately count its pickable living members and
+/// its selected slots and summons. [RebuildBar 0x00635B60: 0x00635D09, 0x00635D1D, 0x00635D28, 0x00635E17, 0x00635E62,
+/// 0x00635EDF-0x00635EE6; IsPickable 0x006BA810; OnSelectionChanged 0x006373B5]
 #[test]
 fn the_bar_counts_its_living_and_selected_members() {
     let counts = |w: &World| (party_bar(w).selectable, party_bar(w).selected);
@@ -1286,9 +1339,8 @@ fn the_bar_counts_its_living_and_selected_members() {
 
 // The purse, the rooms, the entry.
 
-/// When a purse is written, with any value or the same one, the interface's next update shall queue PARTY_MONEY_CHANGED
-/// (99) to the module, created by it, the money its int, once however many members share the purse; an update with no
-/// write since shall queue none. [UpdateMemberGuiStats 0x0062FD60: 0x0062FE98, 0x0062FEBB, 0x0062FF57]
+/// When a purse is written, the interface's next update shall queue PARTY_MONEY_CHANGED (99) to the module with the
+/// money, once however many members share it. [UpdateMemberGuiStats 0x0062FD60: 0x0062FE98, 0x0062FEBB, 0x0062FF57]
 #[test]
 fn a_purse_written_is_told_at_the_next_update() {
     let (mut w, m) = party_of(2, Vec3::ZERO);
@@ -1314,9 +1366,9 @@ fn a_purse_written_is_told_at_the_next_update() {
     trace.never(&told);
 }
 
-/// When an object is asked to be in an active member's room, the party shall immediately answer whether the object's
-/// own room, or for a placeable either of its two rooms, is a room a member stands in, a room of -1 being none.
-/// [IsObjectInMemberRoom 0x00637460, GatherMemberRooms 0x00635FD0, AsPlaceable slot 0x24]
+/// When an object is asked to be in an active member's room, the party shall immediately answer whether any of its
+/// rooms (a placeable's two) is a member's, -1 being none. [IsObjectInMemberRoom 0x00637460, GatherMemberRooms
+/// 0x00635FD0, AsPlaceable slot 0x24]
 #[test]
 fn an_object_is_in_a_members_room_by_its_rooms() {
     struct Rooms(Vec<(u32, Vec<i32>)>);

@@ -17,13 +17,9 @@ fn tags(t: &[&str]) -> Vec<String> {
     t.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// When the picker's list is built from the module's table of tags, the party shall immediately list, in this order,
-/// the hero first in state 7 (LOCKED_ACTIVE) whatever its own; then, for each of the table's tags in the table's order,
-/// an entry for every pool member whose tag is exactly that one (case counts), in the pool's order, with its own
-/// follower state, the hero again among them under its own tag's row, or, where no pool member has the tag, an empty
-/// seat (no creature, the tag, state 0); a creature outside the pool and a member whose tag has no row are not listed,
-/// and a build lists each entry once however often it runs. [BuildPartyPickerList 0x00638580: 0x006385B8, 0x0063863F,
-/// 0x006387DF, 0x00638790, 0x00638869, 0x006388C9, 0x006388ED]
+/// When the picker's list is built, the party shall immediately list the hero first, locked, then for each tag of the
+/// module's table the pool members of that tag, or an empty seat. [BuildPartyPickerList 0x00638580: 0x006385B8,
+/// 0x0063863F, 0x006387DF, 0x00638790, 0x00638869, 0x006388C9, 0x006388ED]
 #[test]
 fn the_picker_lists_the_hero_then_a_seat_a_tag() {
     let (mut w, hero, a, b) = party_of_three();
@@ -88,11 +84,9 @@ fn the_picker_lists_the_hero_then_a_seat_a_tag() {
     assert_eq!(shared.len(), 3, "and no empty seat");
 }
 
-/// When a picker entry's tint is set to a colour and an amount, each of its models (the body and both wielded weapons,
-/// whatever each held) shall immediately hold exactly that colour and that amount as its alpha, the four floats
-/// answered being those; a colour already held is kept and the amount still taken. [PartyPickerEntry::SetTint
-/// 0x00765470: 0x0076548A, 0x00765495; AnimBaseWield::SetTintColor 0x00A67010, SetColorAlpha 0x00A67080;
-/// AnimBase::SetTintColor 0x00A5D730, 0x00A5D74E]
+/// When a picker entry's tint is set, each of its models shall immediately hold that colour with the amount as its
+/// alpha. [PartyPickerEntry::SetTint 0x00765470: 0x0076548A, 0x00765495; AnimBaseWield::SetTintColor 0x00A67010,
+/// SetColorAlpha 0x00A67080; AnimBase::SetTintColor 0x00A5D730, 0x00A5D74E]
 #[test]
 fn a_picker_entrys_tint_is_the_colour_and_the_amount_given() {
     let tint = |rgb, alpha| ObjectTint { rgb, alpha };
@@ -123,10 +117,9 @@ fn a_picker_entrys_tint_is_the_colour_and_the_amount_given() {
     }
 }
 
-/// When a picker entry's tint is refreshed, its models shall immediately hold the picker's colour (black) with the
-/// amount 0.85 for an entry in state 3 (UNAVAILABLE) and 0 for any other, so a refresh after the state changes clears
-/// the amount. [PartyPickerEntry::RefreshTint 0x00765830: 0x00765839, 0x00765842, 0x0076584C; 0x00C374B0, 0x00C0D700;
-/// SelectEntry 0x00766040, DeselectEntry 0x007661B0, SetOpeningPoses 0x00766B39]
+/// When a picker entry's tint is refreshed, its models shall immediately hold black at 0.85 for an UNAVAILABLE entry
+/// and at 0 for any other. [PartyPickerEntry::RefreshTint 0x00765830: 0x00765839, 0x00765842, 0x0076584C; 0x00C374B0,
+/// 0x00C0D700; SelectEntry 0x00766040, DeselectEntry 0x007661B0, SetOpeningPoses 0x00766B39]
 #[test]
 fn a_picker_entrys_refreshed_tint_marks_the_unavailable() {
     assert_eq!(PICKER_TINT_COLOUR, [0.0; 3]);
@@ -160,9 +153,9 @@ fn a_picker_entrys_refreshed_tint_marks_the_unavailable() {
     );
 }
 
-/// When the picker's stage places its figures, it shall immediately place them in the order of their table row's ID,
-/// the figures with no row (key 0x7FFFFFFF) last, figures of one key in the order given. [SortAndPlaceEntries
-/// 0x0076AE90; operator< 0x007657C0; the insertion sort 0x00769F60; BuildEntries 0x0076C170]
+/// When the picker's stage places its figures, it shall immediately order them by their table row's ID, those with no
+/// row last. [SortAndPlaceEntries 0x0076AE90; operator< 0x007657C0; the insertion sort 0x00769F60; BuildEntries
+/// 0x0076C170]
 #[test]
 fn the_stage_places_figures_by_their_table_row() {
     let mut entries = [
@@ -201,10 +194,9 @@ impl Data for Transitions {
     }
 }
 
-/// When the picker opens, each figure shall at once rest in the Animations table's TransitionTo of one row, read once:
-/// its AddAnimation's for an entry chosen (1) or locked (7), its RemoveAnimation's for any other; a row with no
-/// TransitionTo (a 0 cell, no cell, no row, or one only in another table) rests in the pause. [SetOpeningPoses
-/// 0x00766AB0: 0x00766B4B, 0x00766B72, 0x00766BCC; GetAnimTransitionTo 0x005CA6B0]
+/// When the picker opens, each figure shall immediately rest in the TransitionTo of its AddAnimation if chosen or
+/// locked, else of its RemoveAnimation. [SetOpeningPoses 0x00766AB0: 0x00766B4B, 0x00766B72, 0x00766BCC;
+/// GetAnimTransitionTo 0x005CA6B0]
 #[test]
 fn a_figure_opens_resting_after_its_add_or_remove_animation() {
     use crate::game::performing::PAUSE_ROW;
@@ -228,10 +220,8 @@ fn a_figure_opens_resting_after_its_add_or_remove_animation() {
     }
 }
 
-/// When a figure's clip advances from one time to another, the stage shall count an event at a time as passed exactly
-/// when it lies after the old time and at or before the new one, or at 0 on the clip's first step; on a looping clip
-/// that wraps, when it lies after the old time or at or before the new one, within the clip's length; a clip held at
-/// its end passes none. [PartyPickerEntry::Update 0x00765880, the clone's advance by dt, slot +0x110]
+/// When a figure's clip advances, the stage shall immediately count an event as passed exactly when its time lies after
+/// the old time and at or before the new. [PartyPickerEntry::Update 0x00765880, the clone's advance by dt, slot +0x110]
 #[test]
 fn a_clips_event_is_passed_once_per_crossing() {
     // (case, before, after, length, looping, the event's time, passed)
@@ -252,18 +242,12 @@ fn a_clips_event_is_passed_once_per_crossing() {
     }
 }
 
-/// On the picker's opening frame, a chosen or locked entry whose row names an effect shall place its effect where it
-/// holds none and start it at once; any other entry gets none. After it, a pick shall place the effect held unstarted
-/// until the frame its pose's event 8 sets the flag, at which frame the effect starts for an entry chosen and is
-/// removed for any other, the flag then cleared so the next frame asks nothing; a let-go alone, a clear flag, the flag
-/// with no effect, or a row naming no effect, ask nothing. [SetOpeningPoses 0x00766AB0, 0x00766BA3; PlaceEffect
-/// 0x00765F90: 0x00765FBA, 0x00765FC1, 0x00766013; SelectEntry 0x007660FD; PartyPickerEntry::Update 0x00765880:
-/// 0x007658C4, 0x007658CA; EndEffect 0x00765400; StartHeldEffect 0x0079D810]
-#[test]
-fn a_picked_entrys_effect_is_placed_then_started_at_its_event() {
+/// The effect's cases: (case, has a row, opening, picked, was picked, holds an effect, the event's flag, what the
+/// frame asks).
+fn effect_cases() -> [(&'static str, bool, bool, bool, bool, bool, bool, CrustStep); 13] {
     let step = |place, start, remove| CrustStep { place, start, remove };
     // (case, has a row, opening, picked, was picked, holds an effect, the event's flag, what the frame asks)
-    let cases = [
+    [
         (
             "opening chosen",
             true,
@@ -385,8 +369,15 @@ fn a_picked_entrys_effect_is_placed_then_started_at_its_event() {
             CrustStep::default(),
         ),
         ("idle", true, false, false, false, true, false, CrustStep::default()),
-    ];
-    for (case, row, opening, picked, was, has, flag, asks) in cases {
+    ]
+}
+
+/// On the picker's opening frame, the stage shall immediately place and start the effect of a chosen or locked entry
+/// whose row names one, and give any other entry none. [SetOpeningPoses 0x00766AB0, 0x00766BA3; PlaceEffect
+/// 0x00765F90: 0x00765FBA, 0x00765FC1, 0x00766013]
+#[test]
+fn an_opening_entrys_effect_is_placed_and_started_at_once() {
+    for (case, row, opening, picked, was, has, flag, asks) in effect_cases().into_iter().filter(|c| c.2) {
         assert_eq!(crust_step(row, opening, picked, was, has, flag), asks, "{case}");
     }
     for bits in 0..16u8 {
@@ -396,5 +387,15 @@ fn a_picked_entrys_effect_is_placed_then_started_at_its_event() {
             CrustStep::default(),
             "no row: {bits:04b}"
         );
+    }
+}
+
+/// After the opening, when a picked entry's pose event sets the flag, the stage shall immediately start its held effect
+/// for an entry chosen and remove it for any other. [SelectEntry 0x007660FD; PartyPickerEntry::Update 0x00765880:
+/// 0x007658C4, 0x007658CA; EndEffect 0x00765400; StartHeldEffect 0x0079D810]
+#[test]
+fn a_picked_entrys_effect_is_placed_then_started_at_its_event() {
+    for (case, row, opening, picked, was, has, flag, asks) in effect_cases().into_iter().filter(|c| !c.2) {
+        assert_eq!(crust_step(row, opening, picked, was, has, flag), asks, "{case}");
     }
 }

@@ -33,13 +33,10 @@ fn fields(w: &mut World, o: u32) -> [i32; 3] {
     FIELDS.map(|(_, _, get, _)| ask(w, get, o))
 }
 
-/// When a script sets a pool member's sub-state, lock or follow-the-leader byte, the party shall immediately make that
-/// field of the member's record the value given (the sub-state any int as it is; the lock and the follow byte 1 for any
-/// int not 0, else 0), the record's other two fields, its state and the lists unchanged; if the creature has no record
-/// (outside the pool, a creature's load giving the field to one its saved state left outside), then the party shall
-/// write nothing and make none, so it answers the record-less default and, once it joins the pool, the new record's.
-/// [ForScript_SetFollowerSubState 0x00632880, ForScript_SetFollowerLocked 0x00632950, ForScript_SetFollowPartyLeader
-/// 0x00632A20, the commands' SETNZ 0x0065EBA4, LoadFromStruct 0x006BEC1B, 0x006BEC55, 0x006BEC89]
+/// When a script sets a pool member's sub-state, lock or follow byte, the party shall immediately write that field of
+/// its record alone; with no record, nothing. [ForScript_SetFollowerSubState 0x00632880, ForScript_SetFollowerLocked
+/// 0x00632950, ForScript_SetFollowPartyLeader 0x00632A20, the commands' SETNZ 0x0065EBA4, LoadFromStruct 0x006BEC1B,
+/// 0x006BEC55, 0x006BEC89]
 #[test]
 fn a_record_field_written_by_a_script_changes_that_field_alone() {
     // (field, the int given, what is read back)
@@ -97,11 +94,9 @@ fn a_record_field_written_by_a_script_changes_that_field_alone() {
     assert_eq!(fields(&mut w, outside), [0, 0, 1], "the new record's");
 }
 
-/// When a script asks a creature's sub-state, lock or follow-the-leader byte, the party shall immediately answer one
-/// int: the field of the creature's record (a new record's 0, 0 and 1), or, with no record (never in the pool, gone
-/// from it, not a creature, no object), 0, 0 and 1; asking shall change no field and make no record.
-/// [ForScript_GetFollowerSubState 0x006328E0, ForScript_IsFollowerLocked 0x006329B0, ForScript_GetFollowPartyLeader
-/// 0x00632A80, AddToPool's record 0x0063A0D5]
+/// When a script asks a creature's sub-state, lock or follow byte, the party shall immediately answer its record's
+/// field, or 0, 0 and 1 with no record. [ForScript_GetFollowerSubState 0x006328E0, ForScript_IsFollowerLocked
+/// 0x006329B0, ForScript_GetFollowPartyLeader 0x00632A80, AddToPool's record 0x0063A0D5]
 #[test]
 fn a_record_field_asked_answers_the_record_or_the_default() {
     let (mut w, hero) = hero_alone();
@@ -213,12 +208,8 @@ fn uses_queued(w: &World, who: u32, ability: i32) -> usize {
         .count()
 }
 
-/// When an item with an ability enters the party's pack, the party shall immediately give the ability to every creature
-/// of the pool, active or not, unless the hero already has a source of that ability for the item's tag: each then holds
-/// the ability once, appended after what it held, and an instance of it for the item's tag (tags equal without case)
-/// sourced from the item; a creature new to the ability is told once, ABILITY_ACQUIRED queued to it with the creature
-/// and the item, 1 and the ability. A second item of the same tag gives nothing; one of another tag makes that tag's
-/// instance and tells nothing; an item with no ability gives nothing. [OnItemAdded 0x006313A0, AddItemAbilityToMembers
+/// When an item with an ability enters the party's pack, the party shall immediately give every pool member the ability
+/// and an instance for the item's tag, unless the hero has one. [OnItemAdded 0x006313A0, AddItemAbilityToMembers
 /// 0x0062FA70, 0x0062FA8C, 0x0062FACB; CCCreature::AddAbility 0x006A8A70; AddAbility 0x0071EAC0, 0x0071EB34;
 /// QueueAbilityAcquiredEvent 0x0071A450]
 #[test]
@@ -272,12 +263,9 @@ fn an_item_entering_the_pack_gives_its_ability_to_the_pool() {
     );
 }
 
-/// When a creature is given an item ability with an item, its instances shall immediately hold one instance an ability
-/// and tag (tags equal without case): the instance of the ability and the item's tag takes the item's id and the tag as
-/// the item has it, in place, or with none a new one is appended last; an item with an empty tag takes the ability's
-/// first instance, whatever its tag; given no item, the ability's first instance is kept as it is, or with none one is
-/// appended with no item and no tag. Other abilities' instances are untouched. [AddOrUpdateInstance 0x0062D760:
-/// 0x0062D7F1, 0x0062D81D, 0x0062D85D, 0x0062D896; AbilityInstance 0x0075A230]
+/// When a creature is given an item ability with an item, the party shall immediately source the instance of that
+/// ability and tag from the item, or append one. [AddOrUpdateInstance 0x0062D760: 0x0062D7F1, 0x0062D81D, 0x0062D85D,
+/// 0x0062D896; AbilityInstance 0x0075A230]
 #[test]
 fn an_item_ability_given_updates_the_instance_of_its_tag_or_appends_one() {
     /// Fixture: two item ids.
@@ -356,11 +344,9 @@ fn an_item_ability_given_updates_the_instance_of_its_tag_or_appends_one() {
     assert_eq!(w.party_state.item_abilities[&active], rows(&[(POULTICE, "POT", b)]));
 }
 
-/// When the interface or a rule asks a creature's instance of an ability for a tag, the party shall immediately answer
-/// the first instance in the list's order of that ability whose tag equals the one asked without case, or, asked with
-/// an empty tag, the ability's first instance whatever its tag; an instance of another ability never, and none from an
-/// empty list or a creature with none. [AbilityInstance::FindInList 0x0062A300: 0x0062A313, 0x0062A35D, 0x0062A367,
-/// 0x0062A37B, 0x0062A39B]
+/// When a creature's instance of an ability is asked for a tag, the party shall immediately answer the first instance
+/// of that ability whose tag equals it without case. [AbilityInstance::FindInList 0x0062A300: 0x0062A313, 0x0062A35D,
+/// 0x0062A367, 0x0062A37B, 0x0062A39B]
 #[test]
 fn an_instance_is_found_by_its_ability_and_its_tag_without_case() {
     const ITEM_A: u32 = 2;
@@ -406,15 +392,10 @@ fn an_instance_is_found_by_its_ability_and_its_tag_without_case() {
     }
 }
 
-/// When an item leaves the party's pack and the first active member's instance of its ability and tag has that very
-/// item as its source, the party shall immediately, on every active member and on no other pool member: make another
-/// item of the pack with the ability and the same tag the source; with none, but an item of the ability of another tag
-/// in the pack, take the tag's instance and the queued uses of the ability, keep the ability and tell nothing; with
-/// neither, take the instance, the queued uses and the ability, telling ABILITY_ACQUIRED with the creature and no item,
-/// -1 and the ability. A member that does not hold the ability keeps its instance and uses and is told nothing; an item
-/// that is not the source changes nothing. [OnItemRemoved 0x00631470, RemoveItemAbilityFromMembers 0x0062FB40,
-/// 0x0062FC66; FindAbilityItem 0x006A6400; CCCreature::RemoveAbility 0x006A8A40; RemoveAbility 0x0071EF00, 0x0071EF66,
-/// 0x0071EF73]
+/// When an item that sources an ability leaves the pack, the party shall immediately source it from another item of its
+/// tag, or take the active members' instance and ability. [OnItemRemoved 0x00631470, RemoveItemAbilityFromMembers
+/// 0x0062FB40, 0x0062FC66; FindAbilityItem 0x006A6400; CCCreature::RemoveAbility 0x006A8A40; RemoveAbility 0x0071EF00,
+/// 0x0071EF66, 0x0071EF73]
 #[test]
 fn an_item_leaving_the_pack_passes_its_source_on_or_takes_the_ability() {
     // Another of the tag in the pack: it becomes the source of the active members; the available one keeps the old.
@@ -483,10 +464,8 @@ fn an_item_leaving_the_pack_passes_its_source_on_or_takes_the_ability() {
 }
 
 /// When a creature other than the hero joins the pool, the party shall immediately give it each of the hero's item
-/// ability instances that has a source item, as an item gives it (the ability held, the instance sourced from the
-/// hero's item, ABILITY_ACQUIRED told once with the creature and the item, 1 and the ability); an instance with no
-/// source item gives nothing, a hero with no instances gives nothing, and the hero joining is given nothing of its own.
-/// [AddToPool 0x0063A020; GuiAbilitiesAddIfNotOwner 0x00719B30, 0x00719B34, 0x00719B3F; AddInstancesToStats 0x0062A8A0]
+/// ability instances that has a source item. [AddToPool 0x0063A020; GuiAbilitiesAddIfNotOwner 0x00719B30, 0x00719B34,
+/// 0x00719B3F; AddInstancesToStats 0x0062A8A0]
 #[test]
 fn a_creature_joining_the_pool_is_given_the_heros_item_abilities() {
     let (mut w, hero, ..) = item_party();
@@ -531,11 +510,9 @@ fn a_creature_joining_the_pool_is_given_the_heros_item_abilities() {
     assert_eq!(w.party_state.item_abilities[&hero].len(), 1);
 }
 
-/// When a creature leaves the pool, the party shall immediately drop its party data: its item ability instances, its
-/// quick bars, its auto level-up and its heroic stats (ids 1000 to 1999, back to the definitions'), and nothing else:
-/// the abilities it holds, its own properties below 1000, the party-wide ones (2000 up) and every other member's stay.
-/// [RemoveFromPartyPool 0x0063B8B0, 0x0063B962; UnregisterAttributes 0x00719B70, 0x00719E65, 0x00719E83;
-/// DeleteHeroicStatList 0x00796FF0]
+/// When a creature leaves the pool, the party shall immediately drop its item ability instances, quick bars, auto
+/// level-up and heroic stats, and nothing else. [RemoveFromPartyPool 0x0063B8B0, 0x0063B962; UnregisterAttributes
+/// 0x00719B70, 0x00719E65, 0x00719E83; DeleteHeroicStatList 0x00796FF0]
 #[test]
 fn a_creature_leaving_the_pool_loses_its_party_data() {
     use crate::world::properties::BASE;
@@ -573,13 +550,10 @@ fn a_creature_leaving_the_pool_loses_its_party_data() {
 
 // The names, the keys, the stored items.
 
-/// When the party is given its hero, the party shall immediately make the hero's name its first name (its full name the
-/// first, a space and the last, which stays empty) and, where `background_defaults` has a row for the hero's index
-/// (race x 1000 + class x 100 + background, the class and background their base values truncated toward 0, a class
-/// never set its row's default base, a property the creature does not hold 0), make the dog's name that row's text;
-/// with no such row it shall keep the dog's name it had. [SetHero 0x00630240, 0x00630347; GetFullNameString 0x0062ECC0;
-/// GetBackgroundDefaultsIndex 0x0071BE90; GetClass 0x0071B010; GetBackground 0x0071AFB0; GetBase 0x00795A10;
-/// 0x0071B059]
+/// When the party is given its hero, the party shall immediately take the hero's name, and the dog's name from
+/// background_defaults' row for the hero's index where there is one. [SetHero 0x00630240, 0x00630347; GetFullNameString
+/// 0x0062ECC0; GetBackgroundDefaultsIndex 0x0071BE90; GetClass 0x0071B010; GetBackground 0x0071AFB0; GetBase
+/// 0x00795A10; 0x0071B059]
 #[test]
 fn the_hero_names_the_party_and_its_background_names_the_dog() {
     use crate::game::party::names::{BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, set_hero};
@@ -659,9 +633,9 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
     assert_eq!(w.party_state.names.dog, "Kept");
 }
 
-/// When the hold key's or the run/walk key's message comes, the party shall immediately flip that toggle
-/// (HoldPositions, run or walk), leave the other as it was, and answer that it took the message.
-/// [HandleMessage_ToggleHoldPartyMessage 0x0062F1F0, HandleMessage_ToggleRunWalkMessage 0x0062EC60]
+/// When the hold or the run/walk key's message comes, the party shall immediately flip that toggle alone and answer
+/// that it took the message. [HandleMessage_ToggleHoldPartyMessage 0x0062F1F0, HandleMessage_ToggleRunWalkMessage
+/// 0x0062EC60]
 #[test]
 fn the_hold_and_run_keys_flip_their_toggle() {
     use crate::game::party::options::{
@@ -688,9 +662,8 @@ fn the_hold_and_run_keys_flip_their_toggle() {
     }
 }
 
-/// When the party forgets a stored item, the party shall immediately erase that item's entry, so a save holds it no
-/// more; forgetting an item it does not store shall change nothing. [ForgetStoredItem 0x00636250, WriteToSave
-/// 0x006343A0]
+/// When the party forgets a stored item, the party shall immediately erase its entry, so a save holds it no more.
+/// [ForgetStoredItem 0x00636250, WriteToSave 0x006343A0]
 #[test]
 fn a_forgotten_item_is_no_longer_stored() {
     use crate::game::party::stored_items::{StoredItem, forget_stored_item};
@@ -722,11 +695,9 @@ fn aoe_of(w: &mut World, owner: u32) -> u32 {
     a
 }
 
-/// When the player's party is destroyed, the player shall immediately delete every creature of the pool, whatever its
-/// state and the hero with them, each one's own areas of effect before it, then the party object, the player then
-/// naming none; a pool id naming no creature shall be passed over and the walk go on, and nothing outside the pool
-/// (a creature with no state, an area of effect it owns or one with no owner) deleted. If there is no party object,
-/// then nothing shall be deleted. [DestroyParty 0x0069DDA0: 0x0069DDDC, 0x0069DE55, 0x0069DEAF, 0x0069DEC0, 0x0069DEF3]
+/// When the party is destroyed, the player shall immediately delete in this order: each pool creature's areas of effect
+/// and the creature, then the party object. [DestroyParty 0x0069DDA0: 0x0069DDDC, 0x0069DE55, 0x0069DEAF, 0x0069DEC0,
+/// 0x0069DEF3]
 #[test]
 fn destroying_the_party_deletes_the_pool_then_the_party() {
     use crate::game::party::tests_support::follower as pooled;
@@ -801,12 +772,9 @@ fn waiting(w: &World) -> Vec<(u32, i32, u32, u32)> {
         .collect()
 }
 
-/// When a creature's entry events are raised, the player shall immediately queue, in this order: ENTER (8) to the
-/// module, the creature its creator, unless the module has exactly ENTER disabled; and, when the creature is dead with
-/// its own DEATH enabled, DEATH (4) to the controlled creature with no creator. Both shall be due at once, behind the
-/// events already due, and delivered only while the world runs. If there is no module, then nothing shall be queued.
-/// [RaiseEntryEvents 0x0069DA70: 0x0069DAA7, 0x0069DABD, 0x0069DB18, 0x0069DB2B, 0x0069DB92; IsEventEnabled 0x005FFE90;
-/// SetEventEnabled 0x00601610; AddEventDeltaTime 0x0064ACE0]
+/// When a creature's entry events are raised, the player shall immediately queue in this order: ENTER (8) to the
+/// module, then DEATH (4) for a dead creature. [RaiseEntryEvents 0x0069DA70: 0x0069DAA7, 0x0069DABD, 0x0069DB18,
+/// 0x0069DB2B, 0x0069DB92; IsEventEnabled 0x005FFE90; SetEventEnabled 0x00601610; AddEventDeltaTime 0x0064ACE0]
 #[test]
 fn entry_events_queue_enter_then_a_dead_creatures_death() {
     let none = OBJECT_INVALID;
@@ -898,9 +866,9 @@ fn entry_events_queue_enter_then_a_dead_creatures_death() {
     assert_eq!(order, [1, ENTER, DEATH]);
 }
 
-/// When the hero is made, the player shall immediately make it from the template `default_player` where it has no
-/// record, else from the record's template lowered and cut to 32 characters (an empty one staying empty).
-/// [CreateHero 0x0069D910: 0x0069D953, 0x0069D968, 0x0069D97C; CResRef::FromWString 0x00A2A2B0; CopyLowered 0x00A2A090]
+/// When the hero is made, the player shall immediately make it from its record's template lowered and cut to 32
+/// characters, or from `default_player` with no record. [CreateHero 0x0069D910: 0x0069D953, 0x0069D968, 0x0069D97C;
+/// CResRef::FromWString 0x00A2A2B0; CopyLowered 0x00A2A090]
 #[test]
 fn the_hero_is_made_from_its_records_template_or_default_player() {
     // (case, the record's template, the template made from)
@@ -918,11 +886,9 @@ fn the_hero_is_made_from_its_records_template_or_default_player() {
     }
 }
 
-/// When the hero is made, the player shall immediately make a new creature the world's hero, of rank 1, before its
-/// template is laid on it; if that load works, then it shall answer that creature, with what the load laid; if not,
-/// then it shall delete it and answer none, so creation's reset queues no ENTER and an import answers false before the
-/// party's load, with no hero, no member, and no ENTER or IMPORT_HERO queued. [CreateHero 0x0069D910: 0x0069D9E6,
-/// 0x0069DA05, 0x0069DA1E, 0x0069DA25, 0x0069DA38, 0x0069DA3E; LoadCreatureFromTemplate 0x0069D8E8; 0x0069E023]
+/// If the hero's template fails to load, then the player shall immediately delete the new hero and answer none.
+/// [CreateHero 0x0069D910: 0x0069D9E6, 0x0069DA05, 0x0069DA1E, 0x0069DA25, 0x0069DA38, 0x0069DA3E;
+/// LoadCreatureFromTemplate 0x0069D8E8; 0x0069E023]
 #[test]
 fn a_hero_whose_load_fails_is_deleted() {
     let mut w = World::default();
@@ -984,10 +950,9 @@ fn a_hero_whose_load_fails_is_deleted() {
     assert!(waiting(&w).iter().all(|e| e.1 != ENTER && e.1 != import));
 }
 
-/// When a game's load reaches the player, the player shall immediately raise the entry events of the party's hero (not
-/// the controlled creature) and answer that the load goes on, leaving the map's zoom, its legend and the time played as
-/// they were; if there is no hero, then it shall answer that the load fails and queue nothing. [LoadFromSavegame
-/// 0x0069DBB0: 0x0069DBD9, 0x0069DD3D, 0x0069DD6F, 0x0069DD72, 0x0069DD89]
+/// When a game's load reaches the player, the player shall immediately raise the hero's entry events and answer that
+/// the load goes on; with no hero, that it fails. [LoadFromSavegame 0x0069DBB0: 0x0069DBD9, 0x0069DD3D, 0x0069DD6F,
+/// 0x0069DD72, 0x0069DD89]
 #[test]
 fn a_load_enters_the_partys_hero() {
     let (mut w, hero, a, _) = party_of_three();
@@ -1013,10 +978,8 @@ fn a_load_enters_the_partys_hero() {
     assert!(waiting(&w).is_empty());
 }
 
-/// When control passes to a creature in another area, the player shall immediately have the objects of the area entered
-/// and of the area left work out their AI levels again, so a bystander of the area entered joins the AI lists (level 1
-/// or more) and one of the area left falls out of them (-1); when the selection is emptied, the controlled creature and
-/// its AI level shall not change. [CCPlayer::SetControlled 0x0069D540: 0x0069D554, 0x0069D5C2, 0x0069D5DC;
+/// When control passes to a creature in another area, the player shall immediately work out again the AI levels of the
+/// area entered and of the area left. [CCPlayer::SetControlled 0x0069D540: 0x0069D554, 0x0069D5C2, 0x0069D5DC;
 /// CCArea::SetCurrent 0x006880E0]
 #[test]
 fn control_passing_to_another_area_wakes_it_and_lets_the_old_one_sleep() {

@@ -1,7 +1,7 @@
 //! The party's requirements (the party as the exe has it, GOG 1.05), each the description of the one test that checks
-//! it, a file a mechanism under `contract_tests/`. A test changes the party as a script does (the script commands), as the
-//! player does (a click's select, the keys' cycling, a group move), as the controlled creature's update does (the party's
-//! tick), or as a load does, and reads what a script, the player, the interface or a save is given.
+//! it, a file a mechanism under `contract_tests/`. A test changes the party as a script does (the script commands), as
+//! the player does (a click's select, the keys' cycling, a group move), as the controlled creature's update does (the
+//! party's tick), or as a load does, and reads what a script, the player, the interface or a save is given.
 //!
 //! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
 //! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
@@ -14,14 +14,14 @@
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled.
 //!
-//! 1. A standing leader's formation: the exe turns the walking slots by the leader's last movement direction while it is
-//!    still 0.99 long or more (`WouldBeLocation` 0x007608A1, the movement controller's +0xAB0), Paragon by its facing
-//!    once the host stops giving its motion. Settled by reading when +0xAB0 is cleared, or by a standing leader's slots
-//!    measured in the running game after a walk.
+//! 1. A standing leader's formation: the exe turns the walking slots by the leader's last movement direction while it
+//!    is still 0.99 long or more (`WouldBeLocation` 0x007608A1, the movement controller's +0xAB0), Paragon by its
+//!    facing once the host stops giving its motion. Settled by reading when +0xAB0 is cleared, or by a standing
+//!    leader's slots measured in the running game after a walk.
 //! 2. A member past slot 10 placed after a conversation: the exe asks a safe place within 4 m (0x0076092B), Paragon
 //!    takes the leader's place; the requirement states the case without a walk grid, where both agree.
-//! 3. The arrival placement of a transition (`world/transition.rs` `place_party`) takes the arrival slot's offset alone,
-//!    without `SlotLocation`'s free-ground, straight-walk and safe-place steps (0x006C75BF).
+//! 3. The arrival placement of a transition (`world/transition.rs` `place_party`) takes the arrival slot's offset
+//!    alone, without `SlotLocation`'s free-ground, straight-walk and safe-place steps (0x006C75BF).
 //! 4. The click's repeat guard (the same point within 1000 ms) is kept once for the party in Paragon and on each
 //!    creature's steering in the exe (0x00764020); they differ only when control changes between two clicks.
 //! 5. A player's move drops the queued moves before it is queued (`issue_move`); the exe's `MoveToLocation` queues it
@@ -30,23 +30,23 @@
 //! 6. What counts as the leader moving (`leader_motion`) and the start of the placement after a conversation are the
 //!    app's (the app polls the dialogue where the exe's dialog mode calls `CatchUpMembers` on leaving); their timing is
 //!    no core requirement until they are core's.
-//! 7. A destroyed creature from outside the party left in the selection: Paragon's Select with the modifier and Deselect
-//!    count the selection without it; the exe counts its ids list +0x184 (0x00639EBB, 0x00639DE6), which its destructor
-//!    edits only for an active member (`~CCCreature` 0x006BAFE0 -> `Remove` 0x006377E0). Settled by reading the
-//!    destructor and `RebuildSelectionIds` 0x00634260, or by the case played in the running game.
+//! 7. A destroyed creature from outside the party left in the selection: Paragon's Select with the modifier and
+//!    Deselect count the selection without it; the exe counts its ids list +0x184 (0x00639EBB, 0x00639DE6), which its
+//!    destructor edits only for an active member (`~CCCreature` 0x006BAFE0 -> `Remove` 0x006377E0). Settled by reading
+//!    the destructor and `RebuildSelectionIds` 0x00634260, or by the case played in the running game.
 //! 8. Whether the destructor clears `CCPlayer` +0x5C when the controlled creature is a stranger (made controlled by
 //!    `SetPrimaryControlled`) that is destroyed; Paragon keeps the id (0x0069D554) and the area queries answer none.
 //! 9. "Members in the party, nobody ever controlled" is reached in the exe only inside a load (`LoadFromStruct` calls
-//!    `SetControllable` at 0x006BEEA1 before the joins select anyone); its requirement puts the state directly until the
-//!    order of those calls inside a load is settled.
+//!    `SetControllable` at 0x006BEEA1 before the joins select anyone); its requirement puts the state directly until
+//!    the order of those calls inside a load is settled.
 //! 10. A hero with no stats: `names::set_hero` reads the background's row 0; no requirement states it until the branch
 //!     of `SetHero` 0x00630240 for a creature without stats is decompiled and compared.
 //! 11. The picker (the screens' contract, not here): Submit walks the movie's list, not the mode's entries
 //!     (game_modes/screens.rs, gui/panels/party.rs); its leader test uses the hero where the exe compares with the
 //!     leader attribute (0x0076C2CD); PARTYPICKER_INIT (104) runs at once where the screens' doc says queued
 //!     (0x0076C827).
-//! 12. The picker stage's frame rules (`crust_step`, `event_passed`) are asked as pure rules a frame; a requirement over
-//!     the stage's frames needs the stage's state in core (it is the app's ui/picker_stage.rs).
+//! 12. The picker stage's frame rules (`crust_step`, `event_passed`) are asked as pure rules a frame; a requirement
+//!     over the stage's frames needs the stage's state in core (it is the app's ui/picker_stage.rs).
 
 use crate::ai::ai_level::{AI_CONTROLLED, AI_MEMBER, ai_level};
 use crate::game::combat::tests::call;

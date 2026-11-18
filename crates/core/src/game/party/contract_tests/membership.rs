@@ -92,12 +92,10 @@ fn tactics_of(w: &World, o: u32) -> Option<crate::ai::tactics::saved::TacticsRec
 
 // Joining.
 
-/// When SetFollowerState gives a creature outside the pool state 1 or 7 (or AddToParty adds it), the party shall
-/// immediately append it to the pool with a new record {that state, sub-state 0, unlocked, following the leader}, new
-/// tactics, the party's inventory (its money added to the party's purse, none left its own), new party data and the
-/// hero's item abilities, so GetFollowerState answers the state. [SetFollowerState 0x0063B9A0, AddToPool 0x0063A020,
-/// EnsurePartyTactics 0x006A9030, JoinPartyInventory 0x006A8C10, EnsurePartyData 0x0071CCD0, GuiAbilitiesAddIfNotOwner
-/// 0x00719B30, ScriptCommand::ADDTOPARTY 0x0065E560]
+/// When a creature outside the pool is given state 1 or 7, the party shall immediately append it to the pool with a new
+/// record of that state, new tactics, new party data and the party's inventory. [SetFollowerState 0x0063B9A0, AddToPool
+/// 0x0063A020, EnsurePartyTactics 0x006A9030, JoinPartyInventory 0x006A8C10, EnsurePartyData 0x0071CCD0,
+/// GuiAbilitiesAddIfNotOwner 0x00719B30, ScriptCommand::ADDTOPARTY 0x0065E560]
 #[test]
 fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() {
     // (case, how it joins, the state it is given)
@@ -156,11 +154,9 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
     }
 }
 
-/// When a creature joins the active party (state 1 or 7), the party shall immediately list it by the join rule, give it
-/// the party's group (0), make it active, give it a party member's AI level and the party's level-of-detail class, ask
-/// the band pass at once and count it in the party's survival tracking, so IsFollower answers TRUE, its floaty shows no
-/// plot icon and the selection stays as it was. [Add 0x00637560: 0x006375DB, 0x00637753, 0x00637760, 0x0063777C,
-/// 0x00637786, 0x006377AD; IsInParty 0x00631830]
+/// When a creature joins the active party, the party shall immediately list it, put it in group 0, make it active at a
+/// member's AI level and level-of-detail class, and count it in the survival tracking. [Add 0x00637560: 0x006375DB,
+/// 0x00637753, 0x00637760, 0x0063777C, 0x00637786, 0x006377AD; IsInParty 0x00631830]
 #[test]
 fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active() {
     for (case, number) in [("ACTIVE", ACTIVE), ("LOCKED_ACTIVE", LOCKED_ACTIVE)] {
@@ -192,9 +188,9 @@ fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active
     }
 }
 
-/// When a pool member is given state 1, 2, 3, 5 or 7, the party shall immediately rewrite its record's state alone: its
-/// sub-state, lock, follow byte, place in the pool, tactics and party data stay as they were. [AddToPool 0x0063A020:
-/// 0x0063A194..0x0063A1A8; EnsurePartyData 0x0071CD0C]
+/// When a pool member is given state 1, 2, 3, 5 or 7, the party shall immediately rewrite its record's state alone, the
+/// rest of its record, its place, tactics and party data kept. [AddToPool 0x0063A020: 0x0063A194..0x0063A1A8;
+/// EnsurePartyData 0x0071CD0C]
 #[test]
 fn a_pool_member_given_another_state_keeps_the_rest_of_its_record() {
     let (mut w, hero) = hero_alone();
@@ -228,9 +224,8 @@ fn a_pool_member_given_another_state_keeps_the_rest_of_its_record() {
     }
 }
 
-/// When a creature that has party data joins the pool, the party shall immediately give it the party's auto-level
-/// default unless its own is forced (2); a creature with no party data yet keeps none. [AddToPool 0x0063A020:
-/// 0x0063A0A4, 0x0063A0C1; SetAutoLevelUp 0x00719B10]
+/// When a creature with party data joins the pool, the party shall immediately give it the party's auto-level default
+/// unless its own is forced (2). [AddToPool 0x0063A020: 0x0063A0A4, 0x0063A0C1; SetAutoLevelUp 0x00719B10]
 #[test]
 fn a_creature_joining_the_pool_takes_the_auto_level_default() {
     let (mut w, _) = hero_alone();
@@ -254,9 +249,8 @@ fn a_creature_joining_the_pool_takes_the_auto_level_default() {
     }
 }
 
-/// When a creature of rank 1 joins the pool, the party shall immediately take its name as the hero's; when another
-/// creature tagged gen00fl_dog joins, the party shall take its name as the dog's; a creature of rank 1 so tagged names
-/// the hero alone. [AddToPool 0x0063A020: 0x0063A14D, SetHero 0x00630240, 0x0063A15E, 0x0063A172]
+/// When a creature joins the pool, the party shall immediately take its name as the hero's for rank 1, else as the
+/// dog's for the tag gen00fl_dog. [AddToPool 0x0063A020: 0x0063A14D, SetHero 0x00630240, 0x0063A15E, 0x0063A172]
 #[test]
 fn a_creature_joining_the_pool_names_the_hero_or_the_dog() {
     // (case, tag, rank, name, the hero's name after, the dog's name after)
@@ -291,11 +285,9 @@ fn a_creature_joining_the_pool_names_the_hero_or_the_dog() {
 
 // Benching and leaving.
 
-/// When SetFollowerState gives an active member that is not the sole one state 2, 3 or 5, the party shall immediately
-/// take it out of the active list, the others keeping their order, keep it in the pool with that state, its tactics
-/// and its group, clear its level-up mark, give it its AI level again, file it under the class of those that left with
-/// no unavailable levels, and leave the selection, so IsFollower answers FALSE; given ACTIVE again it joins by the join
-/// rule. [SetFollowerState 0x0063B9A0, Remove 0x006377E0: 0x00637828, 0x0063783A, 0x006378F8, 0x0063790F..0x0063791A]
+/// When an active member that is not the sole one is given state 2, 3 or 5, the party shall immediately take it out of
+/// the active list and keep it in the pool with that state, its tactics and its group. [SetFollowerState 0x0063B9A0,
+/// Remove 0x006377E0: 0x00637828, 0x0063783A, 0x006378F8, 0x0063790F..0x0063791A]
 #[test]
 fn benching_a_member_takes_it_out_of_the_active_party_and_keeps_it_in_the_pool() {
     for (case, number) in [
@@ -333,9 +325,8 @@ fn benching_a_member_takes_it_out_of_the_active_party_and_keeps_it_in_the_pool()
     assert_eq!(members(&w), [hero, a, b]);
 }
 
-/// When SetFollowerState gives a creature outside the active party state 2, 3 or 5, the party shall immediately put it
-/// in the pool with that state, last, and change nothing else: the active party, the selection and every level-up mark
-/// stay. [Remove 0x006377E0 answering true at 0x006377F8, AddToPool 0x0063A020]
+/// When a creature outside the active party is given state 2, 3 or 5, the party shall immediately put it last in the
+/// pool with that state and change nothing else. [Remove 0x006377E0 answering true at 0x006377F8, AddToPool 0x0063A020]
 #[test]
 fn benching_a_creature_outside_the_active_party_puts_it_in_the_pool_alone() {
     for (case, number) in [
@@ -355,13 +346,10 @@ fn benching_a_creature_outside_the_active_party_puts_it_in_the_pool_alone() {
     }
 }
 
-/// When SetFollowerState gives a pool member state 0 (or RemoveFromParty removes it), and neither refusal holds, the
-/// party shall immediately take it out of the active party and the pool, the others keeping their order, erase its
-/// record, delete its tactics, drop its party data (bars, item abilities, auto level-up) and give it an empty backpack
-/// of its own, the party keeping the money, so GetFollowerState answers 0 and GetNumTactics 0; the abilities it holds
-/// stay; joining again it gets new tactics and party data made afresh. [RemoveFromPartyPool 0x0063B8B0: 0x0063B92E,
-/// 0x0063B93E, DestroyTactics 0x006A3710, CreateBackpack 0x006A29A0, UnregisterAttributes 0x00719B70; EnsurePartyData
-/// 0x0071CCD0, LoadHeroicDefinitions 0x007966D0; ScriptCommand::REMOVEFROMPARTY 0x0065E5C0]
+/// When a pool member is given state 0 and no refusal holds, the party shall immediately take it out of both lists and
+/// erase its record, tactics and party data, giving it an empty backpack of its own. [RemoveFromPartyPool 0x0063B8B0:
+/// 0x0063B92E, 0x0063B93E, DestroyTactics 0x006A3710, CreateBackpack 0x006A29A0, UnregisterAttributes 0x00719B70;
+/// EnsurePartyData 0x0071CCD0, LoadHeroicDefinitions 0x007966D0; ScriptCommand::REMOVEFROMPARTY 0x0065E5C0]
 #[test]
 fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_data() {
     // (case, the state it holds before, whether RemoveFromParty takes it out)
@@ -419,11 +407,8 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
     assert_eq!((members(&w), pool(&w)), (vec![hero], vec![hero]));
 }
 
-/// If SetFollowerState gives state 0 to a creature of rank 1 (the hero or another) or to the pool's last member, then
-/// the party shall immediately keep it in the pool with its record, state and party data as they were, taking it out of
-/// the active party only where others are active, so GetFollowerState can answer ACTIVE where IsFollower answers FALSE;
-/// given 0, a creature outside the pool shall change nothing. [RemoveFromPartyPool 0x0063B8B0: 0x0063B8D2, 0x0063B905,
-/// 0x0063B90E]
+/// If a creature of rank 1 or the pool's last member is given state 0, then the party shall immediately keep it in the
+/// pool with its record as it was. [RemoveFromPartyPool 0x0063B8B0: 0x0063B8D2, 0x0063B905, 0x0063B90E]
 #[test]
 fn leaving_is_refused_for_rank_1_and_the_pools_last_member() {
     let (mut w, hero) = hero_alone();
@@ -476,9 +461,8 @@ fn leaving_is_refused_for_rank_1_and_the_pools_last_member() {
     assert_eq!((record(&w, g), tactics_of(&w, g)), (None, None));
 }
 
-/// If SetFollowerState gives the active party's sole member state 0, 2, 3 or 5, then the party shall immediately change
-/// nothing: it stays the sole member, selected, filed as a member, with its state, tactics and level-up mark. [Remove
-/// 0x006377E0: 0x00637805..0x0063781D; SetFollowerState 0x0063B9C2, 0x0063B9FA]
+/// If the active party's sole member is given state 0, 2, 3 or 5, then the party shall immediately change nothing.
+/// [Remove 0x006377E0: 0x00637805..0x0063781D; SetFollowerState 0x0063B9C2, 0x0063B9FA]
 #[test]
 fn the_sole_active_member_is_never_taken_out() {
     for (case, number) in [
@@ -507,9 +491,8 @@ fn the_sole_active_member_is_never_taken_out() {
     }
 }
 
-/// If SetFollowerState is given 4, 6, a number above 7 or below 0, or an object that is no creature, then the party
-/// shall immediately change nothing, for a member and a stranger alike. [SetFollowerState 0x0063B9A0: 0x0063B9AB,
-/// 0x0063BA06; Add 0x00637560 at 0x0063757E]
+/// If SetFollowerState is given 4, 6, a number above 7 or below 0, or no creature, then the party shall immediately
+/// change nothing. [SetFollowerState 0x0063B9A0: 0x0063B9AB, 0x0063BA06; Add 0x00637560 at 0x0063757E]
 #[test]
 fn other_numbers_and_other_objects_change_nothing() {
     for number in [4, 6, 8, 100, -1] {
@@ -534,9 +517,8 @@ fn other_numbers_and_other_objects_change_nothing() {
     assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, chest), 0);
 }
 
-/// When a non-party follower is given ACTIVE, the party shall immediately put it in the pool with state ACTIVE and
-/// never in the active party, its group left as it was, so IsFollower answers FALSE, before and after it leaves the
-/// non-party list. [Add 0x00637560 refusing at 0x006375AB; IsInParty 0x00631830; IsNonPartyFollower 0x00631870]
+/// When a non-party follower is given ACTIVE, the party shall immediately put it in the pool and never in the active
+/// party. [Add 0x00637560 refusing at 0x006375AB; IsInParty 0x00631830; IsNonPartyFollower 0x00631870]
 #[test]
 fn a_non_party_follower_given_active_is_in_the_pool_alone() {
     let (mut w, hero) = hero_alone();
@@ -556,11 +538,9 @@ fn a_non_party_follower_given_active_is_in_the_pool_alone() {
 
 // The active party's order and its first member.
 
-/// When a creature joins the active party, the party shall immediately list it at the head for rank 1 or the leader, at
-/// the end for rank 0 (or none set), and else before the first member of a higher rank (an unsigned byte; an equal one
-/// is not higher), passing over a listed id with no creature; one in the list already is refused, listed once where it
-/// was, its group as it was. [Add 0x00637560: 0x00637590, 0x006375E3, 0x006375F5, 0x006375FE, 0x00637618..0x0063765A,
-/// 0x00637643; InitMembers 0x006B4070]
+/// When a creature joins the active party, the party shall immediately list it first for rank 1 or the leader, last for
+/// rank 0, else before the first member of a higher rank. [Add 0x00637560: 0x00637590, 0x006375E3, 0x006375F5,
+/// 0x006375FE, 0x00637618..0x0063765A, 0x00637643; InitMembers 0x006B4070]
 #[test]
 fn members_join_in_the_order_of_their_rank() {
     let (mut w, _) = hero_alone();
@@ -672,8 +652,7 @@ fn members_join_in_the_order_of_their_rank() {
 }
 
 /// When the first creature joins an empty active party, the party shall immediately make it the leader and the whole
-/// selection, so the controlled creature; one joining a party with a member shall change neither. [Add 0x00637560:
-/// 0x0063769E, 0x006376B3, 0x006376BB]
+/// selection. [Add 0x00637560: 0x0063769E, 0x006376B3, 0x006376BB]
 #[test]
 fn the_first_to_join_an_empty_party_leads_and_is_selected() {
     let (mut w, _) = hero_alone();
@@ -685,10 +664,8 @@ fn the_first_to_join_an_empty_party_leads_and_is_selected() {
     assert_eq!((leader(&w), selection(&w), members(&w)), (c, vec![c], vec![c, d]));
 }
 
-/// When the controlled creature leaves the active party, the party shall immediately make the selection the active
-/// list's head as it then stands (not the hero or the leader by right; living or not), which takes control at the
-/// controlled AI level; when a selected creature that is not controlled leaves, the party shall take it out of the
-/// selection and keep control; a selection without it is left whole. [Remove 0x006377E0: 0x00637853..0x00637882,
+/// When a selected creature leaves the active party, the party shall immediately take it out of the selection, which
+/// becomes the active list's head if it held control. [Remove 0x006377E0: 0x00637853..0x00637882,
 /// 0x00637972..0x0063798C]
 #[test]
 fn the_controlled_creature_leaving_gives_control_to_the_head_of_the_list() {
@@ -724,13 +701,9 @@ fn the_controlled_creature_leaving_gives_control_to_the_head_of_the_list() {
 
 // The leader.
 
-/// When SetPartyLeader (or a load's leader) names a creature, the party shall immediately make it the leader, in the
-/// active party or not, and, where it is in the active list and not first, move it to the head once, the creature it
-/// displaced keeping the place after it and later joins and leaves acting on that list; one outside the active party is
-/// not added; the selection does not change, a switch of control does not change the leader and the leader leaving
-/// stays the leader; if the id names no creature, then nothing changes. [ForScript_SetPartyLeader 0x00636180:
-/// 0x00636199, 0x006361AF, 0x006361EE, 0x00636214..0x0063622D; SetPartyLeader 0x0066135A; Load 0x00637EDD; SetSelection
-/// 0x006368F0]
+/// When SetPartyLeader names a creature, the party shall immediately make it the leader and, if it is in the active
+/// list, move it to the head. [ForScript_SetPartyLeader 0x00636180: 0x00636199, 0x006361AF, 0x006361EE,
+/// 0x00636214..0x0063622D; SetPartyLeader 0x0066135A; Load 0x00637EDD; SetSelection 0x006368F0]
 #[test]
 fn set_party_leader_makes_the_leader_and_moves_it_to_the_head_once() {
     let (mut w, hero) = hero_alone();
@@ -782,9 +755,8 @@ fn set_party_leader_makes_the_leader_and_moves_it_to_the_head_once() {
     );
 }
 
-/// When SetPartyLeader (or a load's leader) names a creature, the party shall immediately order the talk tables by its
-/// gender: female for a creature of gender 2, male for any other or none, whether it leads the active party or not.
-/// [ForScript_SetPartyLeader 0x00636180: 0x006361B7, CTlkTable::SetGender 0x006361D5]
+/// When SetPartyLeader names a creature, the party shall immediately order the talk tables female for gender 2 and male
+/// for any other. [ForScript_SetPartyLeader 0x00636180: 0x006361B7, CTlkTable::SetGender 0x006361D5]
 #[test]
 fn set_party_leader_orders_the_talk_tables_by_the_leaders_gender() {
     let (mut w, hero) = hero_alone();
@@ -819,10 +791,9 @@ fn set_party_leader_orders_the_talk_tables_by_the_leaders_gender() {
 
 // What scripts read.
 
-/// When a script asks GetFollowerState of an id, the party shall immediately answer the state its record holds (the
-/// hero's ACTIVE from its making until another is set), or 0 for an id with no record (a creature never given a state
-/// or taken out with 0, a placeable, an id with no object), and change nothing. [ForScript_GetFollowerState 0x00632810:
-/// 0x0063284F, 0x00632863; GetFollowerState 0x0065E670; RestoreState 0x006A8AC0]
+/// When a script asks GetFollowerState of an id, the party shall immediately answer its record's state, or 0 with no
+/// record. [ForScript_GetFollowerState 0x00632810: 0x0063284F, 0x00632863; GetFollowerState 0x0065E670; RestoreState
+/// 0x006A8AC0]
 #[test]
 fn get_follower_state_answers_the_records_state_or_0() {
     let (mut w, hero, f) = hero_and_follower();
@@ -861,9 +832,7 @@ fn get_follower_state_answers_the_records_state_or_0() {
 }
 
 /// When a script asks IsFollower of an id, the party shall immediately answer TRUE exactly for a creature in the active
-/// list (state ACTIVE or LOCKED_ACTIVE, the hero from its making) and FALSE for any other (a creature never a follower,
-/// one benched or taken out, a non-party follower given ACTIVE, an id with no object); the creature's own
-/// IsActivePartyMember answers alike. [IsFollower 0x00660CF0, IsInParty 0x00631830, IsActivePartyMember 0x006A2CE0]
+/// list. [IsFollower 0x00660CF0, IsInParty 0x00631830, IsActivePartyMember 0x006A2CE0]
 #[test]
 fn is_follower_answers_true_exactly_for_the_active_list() {
     // (case, the state given, the answer)
@@ -901,11 +870,9 @@ fn is_follower_answers_true_exactly_for_the_active_list() {
     }
 }
 
-/// If there is no party, then GetFollowerState and IsFollower shall immediately answer 0 for every id,
-/// AddNonPartyFollower shall answer 0 and list nothing, the creature's party and the camera's active members shall be
-/// none, and a creature destroyed shall leave control and every level-up mark as they were; a party with no member is
-/// still the party. [GetFollowerState 0x0065E6AF, IsFollower 0x00660D20, AddNonPartyFollower 0x006613A0, GetParty
-/// 0x006A2CC0, IsActivePartyMember 0x006A2CEA, CollectActivePartyMembers 0x00770EC6, ~CCCreature 0x006BB109]
+/// If there is no party, then the party's queries shall immediately answer that nothing is a member, and nothing shall
+/// join. [GetFollowerState 0x0065E6AF, IsFollower 0x00660D20, AddNonPartyFollower 0x006613A0, GetParty 0x006A2CC0,
+/// IsActivePartyMember 0x006A2CEA, CollectActivePartyMembers 0x00770EC6, ~CCCreature 0x006BB109]
 #[test]
 fn without_a_party_nothing_is_a_member() {
     let (mut w, hero, a, b) = hero_a_b();
@@ -937,9 +904,8 @@ fn without_a_party_nothing_is_a_member() {
 }
 
 /// When a script runs GetFollowerState, IsFollower or AddNonPartyFollower, the command shall immediately pop one object
-/// and push one int over the cells beneath, with a party or not; if the pop finds no cell or an int, then it shall fail
-/// with an error, push nothing and list nothing. [GetFollowerState 0x0065E687, 0x0065E6C4; IsFollower 0x00660CFF,
-/// 0x00660D3C; AddNonPartyFollower 0x00661387..0x006613BE]
+/// and push one int, or fail with an error if the pop fails. [GetFollowerState 0x0065E687, 0x0065E6C4; IsFollower
+/// 0x00660CFF, 0x00660D3C; AddNonPartyFollower 0x00661387..0x006613BE]
 #[test]
 fn the_membership_commands_pop_one_object_and_push_one_int() {
     let (mut w, hero) = hero_alone();
@@ -983,10 +949,9 @@ fn the_membership_commands_pop_one_object_and_push_one_int() {
     }
 }
 
-/// When creatures are first given a state, the party shall immediately list them in the pool in that order, each once
-/// however often its state changes after, keeping its place; one taken out with 0 leaves the pool, and given a state
-/// again is appended. [AddToPool 0x0063A020 at 0x0063A08B, GetPartyPoolCount 0x0062F9B0, RemoveFromPartyPool
-/// 0x0063B92E]
+/// When creatures are first given a state, the party shall immediately list them in the pool in that order, each
+/// keeping its place until it leaves. [AddToPool 0x0063A020 at 0x0063A08B, GetPartyPoolCount 0x0062F9B0,
+/// RemoveFromPartyPool 0x0063B92E]
 #[test]
 fn the_pool_keeps_the_order_of_first_states() {
     let (mut w, hero) = hero_alone();
@@ -1015,12 +980,9 @@ fn the_pool_keeps_the_order_of_first_states() {
 
 // The non-party followers.
 
-/// When AddNonPartyFollower names a creature in neither the non-party list nor the pool, the party shall immediately
-/// append it to the list, answer TRUE, give it the party's level-of-detail class and its AI level, make it active if it
-/// is not, and ask the band pass at once, without putting it in the pool; if the creature is listed already, is in the
-/// pool (the hero among them) or is no creature, then it shall answer FALSE and change nothing of it or the list.
-/// [ForScript_AddNonPartyFollower 0x006342E0: 0x006342F8, 0x00634314, 0x0063432F, 0x00634338, 0x00634347, 0x00634352,
-/// 0x0063436E, 0x00634378; LoadFromStruct 0x006BEB09]
+/// When AddNonPartyFollower names a creature in neither the list nor the pool, the party shall immediately append it to
+/// the list, make it active and answer TRUE; else answer FALSE. [ForScript_AddNonPartyFollower 0x006342E0: 0x006342F8,
+/// 0x00634314, 0x0063432F, 0x00634338, 0x00634347, 0x00634352, 0x0063436E, 0x00634378; LoadFromStruct 0x006BEB09]
 #[test]
 fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     let (mut w, hero) = hero_alone();
@@ -1070,11 +1032,9 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     assert!(!w.get(f).unwrap().is_active() && lod(&w, f) == class);
 }
 
-/// When RemoveNonPartyFollower names a creature in the non-party list, the party shall immediately take it out, the
-/// others keeping their order, file it under the class of those that left with no unavailable levels and choose its AI
-/// level again, leaving it active; for a creature not listed it shall change nothing; the command pushes nothing.
-/// [ForScript_RemoveNonPartyFollower 0x00631E00: 0x00631E19, 0x00631E3B, 0x00631E60, 0x00631E79, 0x00631E80;
-/// RemoveNonPartyFollower 0x0066141F]
+/// When RemoveNonPartyFollower names a listed creature, the party shall immediately take it out of the list, the others
+/// keeping their order. [ForScript_RemoveNonPartyFollower 0x00631E00: 0x00631E19, 0x00631E3B, 0x00631E60, 0x00631E79,
+/// 0x00631E80; RemoveNonPartyFollower 0x0066141F]
 #[test]
 fn remove_non_party_follower_takes_a_listed_creature_out() {
     let (mut w, hero, dogs) = non_party_followers(3);
@@ -1122,9 +1082,8 @@ fn remove_non_party_follower_takes_a_listed_creature_out() {
     }
 }
 
-/// When an area is unloaded, the party shall immediately take its non-party followers out of the list with it, they
-/// never being in the pool that travels. [RemovePartyFromArea 0x006C8720, PlaceParty 0x006C73C0, AddNonPartyFollower
-/// 0x006342E0]
+/// When an area is unloaded, the party shall immediately take its non-party followers out of the list.
+/// [RemovePartyFromArea 0x006C8720, PlaceParty 0x006C73C0, AddNonPartyFollower 0x006342E0]
 #[test]
 fn a_non_party_follower_stays_with_its_area() {
     let (mut w, hero) = hero_alone();
@@ -1137,12 +1096,9 @@ fn a_non_party_follower_stays_with_its_area() {
 
 // A creature destroyed.
 
-/// When a creature is destroyed while there is a party, the party shall immediately take it out of the active party and
-/// the pool with neither refusal (the sole member too), clear its level-up mark if it was active, take it out of the
-/// selection and, if it was controlled, make the selection the active list's head, or empty, the controlled id then
-/// staying its own; its party data goes and it holds no AI level after. [~CCCreature 0x006BAFE0: 0x006BB114,
-/// 0x006BB120, 0x006BB131, ClearAILevel 0x0064B240; Remove 0x006377E0; RemoveFromPartyPool 0x0063B8B0;
-/// CCPlayer::SetControlled 0x0069D554]
+/// When a creature is destroyed while there is a party, the party shall immediately take it out of the active party,
+/// the pool and the selection, with no refusal. [~CCCreature 0x006BAFE0: 0x006BB114, 0x006BB120, 0x006BB131,
+/// ClearAILevel 0x0064B240; Remove 0x006377E0; RemoveFromPartyPool 0x0063B8B0; CCPlayer::SetControlled 0x0069D554]
 #[test]
 fn a_destroyed_creature_leaves_the_party_by_force() {
     let (mut w, hero, a, b) = hero_a_b();
@@ -1182,12 +1138,10 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
 
 // The save and the load.
 
-/// When a game is saved, the save shall immediately hold the pool as creatures, the active party first in its order
-/// (the leader where SetPartyLeader moved it), then the pool's others in their order, each once and the hero in
-/// neither; the leader; the controlled creature, or OBJECT_INVALID with none; the lines seen in the order spoken; the
-/// options as they stand; the stored items by item id; and the new items, the backpack's then the plot items'.
-/// [WriteToSave 0x006343A0: 0x00634481, 0x006344A0, 0x00634553, 0x0063457D, 0x0063460B, 0x0063463A, 0x00634700,
-/// 0x0063473A..0x00634885, 0x00634A86, 0x00634BAE, 0x00634C70; GetControlledCreatureId 0x005D5CAE]
+/// When a game is saved, the save shall immediately hold the pool, the active party first in its order, the leader, the
+/// controlled creature and the party's options. [WriteToSave 0x006343A0: 0x00634481, 0x006344A0, 0x00634553,
+/// 0x0063457D, 0x0063460B, 0x0063463A, 0x00634700, 0x0063473A..0x00634885, 0x00634A86, 0x00634BAE, 0x00634C70;
+/// GetControlledCreatureId 0x005D5CAE]
 #[test]
 fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
     let (mut w, hero) = hero_alone();
@@ -1265,12 +1219,9 @@ fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
     assert_eq!(write_to_save(&w).new_items, [first, second, plot]);
 }
 
-/// When a game is loaded, the party shall immediately join each creature read by its saved state in the file's order
-/// through SetFollowerState (a state of 0 joins nothing), so the active order is the join rule's, not the order saved;
-/// a creature saved ACTIVE or LOCKED_ACTIVE shall be active whatever active flag it was saved with; then the saved
-/// leader is set through SetPartyLeader, and once the party is placed the selection is the saved controlled creature
-/// alone, or the joins' selection where none was saved. [Load 0x00637D50: 0x00637EB8..0x00637F0D; LoadFromStruct
-/// 0x006BE980: 0x006BEA63..0x006BEA74; RestoreSelection 0x00638560]
+/// When a game is loaded, the party shall immediately join the saved creatures by their states in this order: the
+/// file's, then set the saved leader, then select the saved controlled creature. [Load 0x00637D50:
+/// 0x00637EB8..0x00637F0D; LoadFromStruct 0x006BE980: 0x006BEA63..0x006BEA74; RestoreSelection 0x00638560]
 #[test]
 fn a_load_rebuilds_the_party_from_the_saved_states() {
     let (mut w, hero) = hero_alone();
@@ -1299,9 +1250,8 @@ fn a_load_rebuilds_the_party_from_the_saved_states() {
     }
 }
 
-/// When the camera asks for the party's watched members, the party shall immediately answer the active list in its
-/// order, each with whether the selection holds it; none with no member. [CollectActivePartyMembers 0x00770E80:
-/// 0x00770EE5, 0x00770F62]
+/// When the camera asks for the party's members, the party shall immediately answer the active list in its order, each
+/// marked with whether it is selected. [CollectActivePartyMembers 0x00770E80: 0x00770EE5, 0x00770F62]
 #[test]
 fn the_cameras_members_are_the_active_list_with_the_selected_marked() {
     let (mut w, hero, a, b) = hero_a_b();
