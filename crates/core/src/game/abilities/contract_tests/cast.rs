@@ -1,0 +1,570 @@
+//! The use-ability command's requirements: the use's sub-actions as its host plays them (game/cast/use_ability.rs): the
+//! pending step, the use step and its impact, the stance and the cast clip, the aim, the sub-actions' release and
+//! order, the use's end. The conjure's own are conjure.rs's.
+
+use super::*;
+use crate::game::carrier::CarrierHost;
+use crate::game::carrier::recorded::Recorded;
+use crate::game::carry_out::sub_actions::Answer;
+use crate::game::cast::Impacts;
+use crate::game::cast::use_ability::{CastPhase, Casting, OwnCast, UseHost};
+use crate::game::commands::{ATTACK, SUBACTION_CONJURE, USE_ABILITY};
+use crate::game::swing::{AIM, AIM_LOOP, FIRE, WITHDRAW};
+use crate::scripting::events::EventData;
+use crate::test_support::Tables;
+
+// The use's host and its situations.
+
+impl UseHost for Recorded {
+    fn plays_clips(&self) -> bool {
+        false
+    }
+    fn play_at_speed(&mut self, row: i32, speed: f32) {
+        self.asked.push("play");
+        self.played.push(row);
+        self.speeds.push((row, speed));
+    }
+    fn then_once(&mut self, _row: i32) {
+        self.asked.push("then_once");
+    }
+    fn stand(&mut self) {
+        self.asked.push("stand");
+    }
+    fn drop_walk(&mut self) {
+        self.asked.push("drop_walk");
+    }
+    fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
+        self.asked.push("hand_back");
+        self.handed_back = Some((finished, until));
+    }
+    fn own_cast_timing(&self, _world: &World, _object: u32, _row: i32) -> Option<OwnCast> {
+        None
+    }
+    fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
+        crate::game::cast::cast_command_seconds(self.step_ms)
+    }
+    fn animation_length(&self, _world: &World, _object: u32, row: i32) -> f32 {
+        self.clip(row).unwrap_or(0.0)
+    }
+}
+
+/// An aim's phase with its loop, Fire and Withdraw steps due at `steps` (none for a step let go), its impact at 10 s
+/// and its end at 20 s.
+fn aimed(steps: (Option<f32>, Option<f32>, Option<f32>)) -> CastPhase {
+    CastPhase::Aimed {
+        wait: (0.0, 0.0),
+        loop_at: steps.0,
+        fire_at: steps.1,
+        withdraw_at: steps.2,
+        impact_at: AIM_IMPACT_AT,
+        impacted: false,
+        until: AIM_UNTIL,
+    }
+}
+
+/// The aimed phases' impact and end.
+const AIM_IMPACT_AT: f32 = 10.0;
+const AIM_UNTIL: f32 = 20.0;
+
+/// A host with clips for the aim's loop, Fire and Withdraw, at `now`.
+fn aim_host(now: f32) -> Recorded {
+    Recorded {
+        now,
+        clips: [(AIM_LOOP, 1.0), (FIRE, 1.0), (WITHDRAW, 1.0)].into_iter().collect(),
+        ..Recorded::default()
+    }
+}
+
+/// The aim's loop, Fire and Withdraw steps still due, and its impact, impacted and end, of an aimed phase.
+fn aim_steps(phase: &CastPhase) -> ((Option<f32>, Option<f32>, Option<f32>), (f32, bool, f32)) {
+    let CastPhase::Aimed {
+        loop_at,
+        fire_at,
+        withdraw_at,
+        impact_at,
+        impacted,
+        until,
+        ..
+    } = *phase
+    else {
+        panic!("the use left its aim");
+    };
+    ((loop_at, fire_at, withdraw_at), (impact_at, impacted, until))
+}
+
+/// Fixture: the moment the aimed use's stance is over and its steps are queued.
+const AIM_BEGINS: f32 = 3.0;
+/// Fixture: the caster's Aim clip's length.
+const AIM_SECONDS: f32 = 1.0;
+/// Fixture: its Fire clip's length.
+const FIRE_SECONDS: f32 = 0.8;
+/// Fixture: the direct cast's row, the use's cast clip where it does not aim.
+pub(super) const CAST_ROW: i32 = 246;
+
+/// An aimed use that saw its target (`aim_fire`) past its stance at [`AIM_BEGINS`], the caster's attack time `duration`
+/// and aim loop `aim_loop` as its scripts set them: the use's phase and the host that played it.
+fn aim(duration: Option<f32>, aim_loop: Option<f32>, aim_fire: bool) -> (CastPhase, Recorded) {
+    let mut world = World::default();
+    let (caster, _, mut state) = casting(&mut world, CastPhase::Stance { until: 0.0 });
+    state.aim_fire = aim_fire;
+    state.row.cast_anim = CAST_ROW;
+    let combat = &mut world.get_mut(caster).unwrap().creature.combat;
+    if let Some(seconds) = duration {
+        combat.set_attack_duration(seconds);
+    }
+    if let Some(seconds) = aim_loop {
+        combat.set_aim_loop_duration(seconds);
+    }
+    let mut host = Recorded {
+        now: AIM_BEGINS,
+        clips: [
+            (AIM, AIM_SECONDS),
+            (AIM_LOOP, 1.0),
+            (FIRE, FIRE_SECONDS),
+            (WITHDRAW, 0.4),
+            (CAST_ROW, 1.0),
+        ]
+        .into_iter()
+        .collect(),
+        step_ms: 1000,
+        ..Recorded::default()
+    };
+    let (left, _) = step_use(&mut world, None, state, &mut host, caster);
+    (left.expect("the use goes on").phase, host)
+}
+
+/// A bar a cut-off conjure left partway and held.
+const LEFT_PARTWAY: crate::game::cast::SubActionProgress = crate::game::cast::SubActionProgress {
+    kind: SUBACTION_CONJURE,
+    value: 0.4,
+    held: true,
+};
+
+/// Fixture: ability 1's row, a spell (AbilityType 2) of Range 1, so its use asks no striking reach.
+const SPELL_ROW: Tables = Tables {
+    ints: &[
+        (ABI_BASE, "AbilityType", 1, 2),
+        (ABI_BASE, "TargetType", 1, 4),
+        (ABI_BASE, "Range", 1, 1),
+    ],
+    ..Tables::NONE
+};
+
+/// Fixture: the result and the vector CAST_START's SetAbilityResult left in the caster's record.
+const RESULT: i32 = 3;
+const RECORD_POINT: Vec3 = Vec3::new(2.0, 0.0, 0.0);
+
+/// Sub-action 8 (`CSSubActionHandler::UseAbility` 0x007A7440) run once on a use of ability 1 whose row's CastAnim is
+/// `cast_anim` and Flags `flags`, `aim_fire` as its pending step left it, the caster's cast record as CAST_START's
+/// SetAbilityResult fills it; `prepare` sets up the use. What is left of the use, the ABILITY_CAST_IMPACTs queued,
+/// the caster and the target.
+fn use_step(
+    cast_anim: i32,
+    flags: i32,
+    aim_fire: bool,
+    host: &mut Recorded,
+    prepare: impl FnOnce(&mut Casting),
+) -> (Option<Casting>, Vec<(u32, EventData)>, u32, u32) {
+    let mut world = World::default();
+    let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
+    state.row.cast_anim = cast_anim;
+    state.row.flags = flags;
+    state.aim_fire = aim_fire;
+    prepare(&mut state);
+    let record = crate::game::combat::CastRecord {
+        ability: 1,
+        target,
+        resistance: RESULT,
+        point: RECORD_POINT,
+        ..crate::game::combat::CastRecord::RESET
+    };
+    with_cast_record(&mut world, caster, record);
+    let rows = TableRows::default().with(&SPELL_ROW);
+    let left = rule_with(&mut world, &rows, |f| {
+        let (answer, _) = state.cast(f, host, caster);
+        (!matches!(answer, Answer::Failed(_))).then_some(state)
+    });
+    (left, impacts_queued(&mut world), caster, target)
+}
+
+/// When COMMAND_PENDING answers a use with anything but success, the use-ability command shall immediately fail it with
+/// -1, queuing no conjure and leaving the progress record. [UseAbilityPending 0x007A83F0: JNZ at 0x007A864E]
+#[test]
+fn a_refused_pending_step_fails_the_use_and_queues_nothing() {
+    for answer in [0, 2, -5] {
+        let (left, host, world, caster) = first_conjure_answered(answer, CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
+            with_progress(w, c, LEFT_PARTWAY);
+        });
+        assert!(left.is_none(), "answer {answer}: the use ends");
+        assert!(
+            ended_with(&host, crate::game::combat::attack::FAILED),
+            "answer {answer}: {:?}",
+            host.lines
+        );
+        assert!(host.played.is_empty(), "answer {answer}: no conjure");
+        assert_eq!(progress(&world, caster), LEFT_PARTWAY, "answer {answer}");
+    }
+}
+
+/// When COMMAND_PENDING allows a use, the use-ability command shall immediately clear the progress record, then begin
+/// in this order the conjure (7) and the use (8). [UseAbilityPending 0x007A83F0: 0x007A86BD, 0x007A871E,
+/// 0x007A873E..0x007A8749, 0x007A8781]
+#[test]
+fn an_allowed_pending_step_clears_the_bar_then_begins_the_conjure() {
+    let (left, host, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
+        with_progress(w, c, LEFT_PARTWAY);
+    });
+    let bar = progress(&world, caster);
+    assert_eq!((bar.value, bar.held), (0.0, false), "cleared before the conjure");
+    let left = left.expect("the use goes on");
+    let CastPhase::Conjure { from, until, .. } = left.phase else {
+        panic!("the conjure is not the step under way");
+    };
+    assert_eq!((from, until), (3.0, 3.5), "the conjure first, the use after it");
+    assert!(!ended_with(&host, crate::game::combat::attack::FAILED));
+}
+
+/// When COMMAND_PENDING allows a use, the use-ability command shall immediately ask the aim exactly when the row's
+/// Flags bit 0 is set, the use step otherwise keeping its instant impact. [UseAbilityPending 0x007A83F0: 0x007A874D,
+/// 0x007A876F, 0x007A8700]
+#[test]
+fn an_allowed_use_asks_the_aim_by_flags_bit_0() {
+    struct Row {
+        case: &'static str,
+        flags: i32,
+        aims: bool,
+    }
+    #[rustfmt::skip]
+    let rows = [
+        Row { case: "bit 0", flags: 1, aims: true },
+        Row { case: "no flag", flags: 0, aims: false },
+        Row { case: "bit 1 alone", flags: 2, aims: false },
+        Row { case: "bits 0 and 1", flags: 3, aims: true },
+    ];
+    for row in rows {
+        let (left, ..) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |_, _, s| s.row.flags = row.flags);
+        assert_eq!(left.expect("the use goes on").aim_fire, row.aims, "{}", row.case);
+    }
+}
+
+/// When a use step first runs past CAST_START, the use-ability command shall immediately raise the record's impact for
+/// no cast row and Flags bit 0 clear, none if aimed, and leave it to a cast row's clip. [UseAbility 0x007A7440:
+/// 0x007A761E, 0x007A7642, 0x007A7693, 0x007A76AB, 0x007A781A, 0x007A781F]
+#[test]
+fn the_use_step_raises_the_impact_itself_only_with_no_cast_row() {
+    struct Row {
+        case: &'static str,
+        cast_anim: i32,
+        flags: i32,
+        impacts: usize,
+        played: &'static [i32],
+        casting: bool,
+    }
+    #[rustfmt::skip]
+    let rows = [
+        Row { case: "no cast row: the record's impact, at once", cast_anim: 0, flags: 0, impacts: 1, played: &[], casting: false },
+        Row { case: "no cast row, aimed, no aim: none", cast_anim: 0, flags: 1, impacts: 0, played: &[], casting: false },
+        Row { case: "a cast row: its clip, no impact of its own", cast_anim: CAST_ROW, flags: 0, impacts: 0, played: &[CAST_ROW], casting: true },
+    ];
+    for row in rows {
+        let mut host = Recorded {
+            clips: [(CAST_ROW, 1.0)].into_iter().collect(),
+            step_ms: 1000,
+            ..Recorded::default()
+        };
+        let (left, impacts, ..) = use_step(row.cast_anim, row.flags, false, &mut host, |_| {});
+        let left = left.unwrap_or_else(|| panic!("{}: the use answers 1 and goes on", row.case));
+        assert!(!ended_with(&host, crate::game::combat::attack::FAILED), "{}", row.case);
+        assert_eq!(impacts.len(), row.impacts, "{}", row.case);
+        assert_eq!(host.played, row.played, "{}", row.case);
+        assert_eq!(
+            matches!(left.phase, CastPhase::Cast { .. }),
+            row.casting,
+            "{}",
+            row.case
+        );
+    }
+    let mut host = Recorded::default();
+    let (_, impacts, caster, target) = use_step(0, 0, false, &mut host, |_| {});
+    let [(to, e)] = impacts.as_slice() else {
+        panic!("one impact: {impacts:?}");
+    };
+    assert_eq!(
+        (*to, e.creator, e.target),
+        (caster, caster, OBJECT_INVALID),
+        "the caster's, from itself"
+    );
+    assert_eq!(e.objects, [caster, OBJECT_INVALID, target]);
+    assert_eq!(e.ints, [1, RESULT], "the ability and the record's result");
+    assert_eq!(e.locations[0].position, RECORD_POINT);
+}
+
+/// When a use plays its cast, the use-ability command shall immediately make it last the creature's step length less a
+/// fifth, whatever the clip's length or whether one is loaded; a step of 0 leaves it no time. [sub-action 37 flag 3 at
+/// 0x007A44AE, added for any row but 0 at 0x007A781A; AnimationStepLength 0x006957A0: 0x006957A6]
+#[test]
+fn a_cast_lasts_its_step_lengths_time_not_its_clips() {
+    const CLIP_SECONDS: f32 = 5.0;
+    const STEP_MS: i32 = 1267;
+    const UNLOADED_ROW: i32 = 2017;
+    struct Row {
+        case: &'static str,
+        cast_anim: i32,
+        clip: Option<f32>,
+        step_ms: i32,
+        until: Option<f32>,
+    }
+    let wanted = crate::game::cast::cast_command_seconds(STEP_MS);
+    #[rustfmt::skip]
+    let rows = [
+        Row { case: "a clip of 5 s: the step's time", cast_anim: CAST_ROW, clip: Some(CLIP_SECONDS), step_ms: STEP_MS, until: Some(wanted) },
+        Row { case: "no clip loaded: the step's time, no time of its own", cast_anim: UNLOADED_ROW, clip: None, step_ms: STEP_MS, until: Some(wanted) },
+        Row { case: "a step of 0: done in the run that played it", cast_anim: CAST_ROW, clip: Some(CLIP_SECONDS), step_ms: 0, until: None },
+    ];
+    assert!(wanted < CLIP_SECONDS, "not the clip's length");
+    for row in rows {
+        let mut host = Recorded {
+            clips: row.clip.map(|seconds| (row.cast_anim, seconds)).into_iter().collect(),
+            step_ms: row.step_ms,
+            ..Recorded::default()
+        };
+        let (left, ..) = use_step(row.cast_anim, 0, false, &mut host, |_| {});
+        match (left.expect("the use goes on").phase, row.until) {
+            (CastPhase::Cast { until, .. }, Some(wanted)) => assert_eq!(until, wanted, "{}", row.case),
+            (CastPhase::Done { .. }, None) => {}
+            (_, _) => panic!("{}: another phase", row.case),
+        }
+    }
+}
+
+/// While a creature is out of the scene, the use-ability command shall hold its cast clip's impacts back by the time it
+/// was away, and not the cast's end. [CCObject::DispatchAnimationEvents 0x0069A600; the use's step at 0x007A7440]
+#[test]
+fn a_casts_impacts_wait_for_the_creatures_return_and_its_end_does_not() {
+    /// The seconds the creature was away since the use last ran.
+    const AWAY: f64 = 0.5;
+    let mut world = World::default();
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([1.0, 2.0]),
+        until: 3.0,
+        then: None,
+    };
+    let (caster, _, mut state) = casting(&mut world, phase);
+    state.away = -AWAY;
+    let mut host = Recorded {
+        now: 1.4,
+        ..Recorded::default()
+    };
+    let (left, _) = step_use(&mut world, None, state, &mut host, caster);
+    assert!(
+        impacts_queued(&mut world).is_empty(),
+        "1.0 put back to 1.5: none due at 1.4"
+    );
+    let CastPhase::Cast { mut impacts, until, .. } = left.expect("the cast goes on").phase else {
+        panic!("the use left its cast");
+    };
+    assert_eq!(impacts.due(2.6), 2, "both by 2.6 (1.5 and 2.5)");
+    assert_eq!(until, 3.0, "the end is not put back");
+}
+
+/// When a use's last sub-action is done, the use-ability command shall keep the command current, its body handed back
+/// finished, and end it at the next update; steps finishing together run in one step. [StepCommands 0x0073D320;
+/// RunCurrentCommand 0x0073CB60: 0x0073CC84; UseAbility 0x007A7440]
+#[test]
+fn a_use_whose_steps_are_over_stays_current_until_the_next_update() {
+    struct Row {
+        case: &'static str,
+        phase: CastPhase,
+        handed_back_finished: bool,
+    }
+    let over = CastPhase::Cast {
+        impacts: Impacts::at(std::iter::empty()),
+        until: 0.0,
+        then: None,
+    };
+    #[rustfmt::skip]
+    let rows = [
+        Row { case: "a cast over: handed back finished", phase: over, handed_back_finished: true },
+        Row { case: "a stance over, the cast with no time after it: both in one step", phase: CastPhase::Stance { until: 0.0 }, handed_back_finished: false },
+    ];
+    for row in rows {
+        let mut world = World::default();
+        let (caster, _, state) = casting(&mut world, row.phase);
+        let mut host = Recorded::default();
+        let (left, launched) = step_use(&mut world, None, state, &mut host, caster);
+        let left = left.unwrap_or_else(|| panic!("{}: the use waits for the step's head", row.case));
+        assert!(matches!(left.phase, CastPhase::Done { keep: None }), "{}", row.case);
+        assert!(launched.is_none(), "{}", row.case);
+        assert_eq!(current_kind(&world, caster), Some(USE_ABILITY), "{}", row.case);
+        if row.handed_back_finished {
+            assert_eq!(
+                host.handed_back,
+                Some((true, None)),
+                "{}: as the last sub-action is done",
+                row.case
+            );
+        }
+    }
+}
+
+/// When a use stands aside before its end, the use-ability command shall immediately hand the body back not finished
+/// with no end clip, or, an attack having taken its place, only let its path go. [UseAbilityEnd 0x00746BA0]
+#[test]
+fn a_use_no_longer_current_gives_its_body_back_or_only_its_path() {
+    let mut host = Recorded::default();
+    Casting::end_on_body(&mut host, None);
+    assert_eq!(
+        host.handed_back,
+        Some((false, None)),
+        "nothing after it: handed back not finished"
+    );
+    let mut host = Recorded::default();
+    Casting::end_on_body(&mut host, Some(ATTACK));
+    assert_eq!(host.asked, ["drop_path"], "an attack after it: the path alone");
+}
+
+/// While a use's sub-action answers 0, the use-ability command shall run none after it until it is done, in this order:
+/// the stance linked in front, then the cast clip. [RunCurrentCommand 0x0073CB60: 0x0073CC9D; LinkSubAction 0x0073CF20
+/// with front set, 0x0073CCD0; SetWeaponState at 0x007A763B]
+#[test]
+fn the_stance_runs_before_the_cast_clip_and_holds_it() {
+    let mut world = World::default();
+    let (caster, _, mut state) = casting(&mut world, CastPhase::Stance { until: 2.0 });
+    state.row.cast_anim = CAST_ROW;
+    let mut host = Recorded {
+        now: 1.0,
+        clips: [(CAST_ROW, 1.0)].into_iter().collect(),
+        step_ms: 1000,
+        ..Recorded::default()
+    };
+    let (left, launched) = step_use(&mut world, None, state, &mut host, caster);
+    let left = left.expect("the stance goes on");
+    assert!(
+        matches!(left.phase, CastPhase::Stance { until } if until == 2.0),
+        "held"
+    );
+    assert!(
+        launched.is_none() && host.played.is_empty() && host.lines.is_empty(),
+        "nothing after it"
+    );
+    host.now = 2.0;
+    let (left, _) = step_use(&mut world, None, left, &mut host, caster);
+    assert_eq!(host.played, [CAST_ROW], "the cast clip once the stance is done");
+    assert!(matches!(left.expect("the cast goes on").phase, CastPhase::Cast { .. }));
+    let mut host = Recorded {
+        now: 3.0,
+        clips: [(CAST_ROW, 1.0)].into_iter().collect(),
+        stance: Some(0.5),
+        step_ms: 1000,
+        ..Recorded::default()
+    };
+    let (left, ..) = use_step(CAST_ROW, 0, false, &mut host, |s| s.stance = Some(true));
+    let CastPhase::Stance { until } = left.expect("the use goes on").phase else {
+        panic!("the draw does not come first");
+    };
+    assert_eq!(until, 3.5, "the use's own draw, after CAST_START, before the clip");
+    assert!(host.played.is_empty(), "the cast clip waits: {:?}", host.played);
+}
+
+/// While an aimed use waits, the use-ability command shall run each step once when due, in this order: loop, Fire,
+/// Withdraw, letting each go once run; the others keep their times. [LinkSubAction 0x0073CF20: push_back at
+/// 0x0073CF42; SubActionPool::Release 0x0073C810: 0x0073C871..0x0073C8F9; RemoveSubAction 0x00745240]
+#[test]
+fn an_aims_steps_run_once_each_in_order_when_due() {
+    type Steps = (Option<f32>, Option<f32>, Option<f32>);
+    struct Row {
+        case: &'static str,
+        steps: Steps,
+        runs: &'static [f32],
+        played: &'static [i32],
+        left: Steps,
+    }
+    const DUE: Steps = (Some(5.0), Some(1.0), Some(6.0));
+    #[rustfmt::skip]
+    let rows = [
+        Row { case: "Fire due: run and let go, the others kept", steps: DUE, runs: &[1.5], played: &[FIRE], left: (Some(5.0), None, Some(6.0)) },
+        Row { case: "Fire let go: not run again", steps: DUE, runs: &[1.5, 2.0], played: &[FIRE], left: (Some(5.0), None, Some(6.0)) },
+        Row { case: "loop and Fire due together", steps: DUE, runs: &[5.5], played: &[AIM_LOOP, FIRE], left: (None, None, Some(6.0)) },
+        Row { case: "both let go: neither again", steps: DUE, runs: &[5.5, 5.8], played: &[AIM_LOOP, FIRE], left: (None, None, Some(6.0)) },
+        Row { case: "Withdraw at its own time", steps: DUE, runs: &[5.5, 6.5], played: &[AIM_LOOP, FIRE, WITHDRAW], left: (None, None, None) },
+        Row { case: "all three due: in the order added", steps: (Some(1.0), Some(2.0), Some(3.0)), runs: &[5.0], played: &[AIM_LOOP, FIRE, WITHDRAW], left: (None, None, None) },
+        Row { case: "no steps left: nothing", steps: (None, None, None), runs: &[5.0], played: &[], left: (None, None, None) },
+    ];
+    for row in rows {
+        let mut world = World::default();
+        let (caster, _, state) = casting(&mut world, aimed(row.steps));
+        let mut host = aim_host(0.0);
+        let mut left = Some(state);
+        for &now in row.runs {
+            host.now = now;
+            let state = left.take().unwrap_or_else(|| panic!("{}: the use ended", row.case));
+            left = step_use(&mut world, None, state, &mut host, caster).0;
+        }
+        assert_eq!(host.played, row.played, "{}", row.case);
+        let phase = left.unwrap_or_else(|| panic!("{}: the use ended", row.case)).phase;
+        let (steps, rest) = aim_steps(&phase);
+        assert_eq!(steps, row.left, "{}", row.case);
+        assert_eq!(
+            rest,
+            (AIM_IMPACT_AT, false, AIM_UNTIL),
+            "{}: the impact and end kept",
+            row.case
+        );
+    }
+}
+
+/// When an aimed use has seen its target, the use-ability command shall immediately play the Aim at its length over the
+/// scripts' attack time above 0, else at 1; unseen, the cast clip. [QueueAimFireIfSeen 0x007A4DD0: JZ 0x007A4F77 at
+/// 0x007A4E32, JLE at 0x007A4E7C, FIDIV at 0x007A4E95]
+#[test]
+fn an_aim_plays_for_the_scripts_attack_time() {
+    struct Row {
+        case: &'static str,
+        duration: Option<f32>,
+        seen: bool,
+        aim: Option<(f32, f32)>,
+    }
+    #[rustfmt::skip]
+    let rows = [
+        Row { case: "an attack time of 2 s: half speed, 2 s", duration: Some(2.0), seen: true, aim: Some((0.5, AIM_BEGINS + 2.0)) },
+        Row { case: "no attack time: its own length", duration: None, seen: true, aim: Some((1.0, AIM_BEGINS + AIM_SECONDS)) },
+        Row { case: "an attack time of 0: its own length", duration: Some(0.0), seen: true, aim: Some((1.0, AIM_BEGINS + AIM_SECONDS)) },
+        Row { case: "unseen: the cast clip, no Aim", duration: Some(2.0), seen: false, aim: None },
+    ];
+    for row in rows {
+        let (phase, host) = aim(row.duration, Some(0.5), row.seen);
+        match (phase, row.aim) {
+            (CastPhase::Aimed { wait, .. }, Some((speed, until))) => {
+                assert_eq!(host.speeds, [(AIM, speed)], "{}", row.case);
+                assert_eq!(wait.0, until, "{}", row.case);
+            }
+            (CastPhase::Cast { .. }, None) => {
+                assert!(
+                    !host.played.contains(&AIM) && host.speeds.is_empty(),
+                    "{}: {:?}",
+                    row.case,
+                    host.played
+                );
+            }
+            (_, _) => panic!("{}: another phase", row.case),
+        }
+    }
+}
+
+/// When an aimed use has seen its target, the use-ability command shall queue its steps in this order: Aim, the aim's
+/// wait with its loop, Fire at the wait's end, Withdraw after Fire's clip. [QueueAimFireIfSeen 0x007A4DD0: 0x007A4EB2,
+/// 0x007A4F21, 0x007A4F6E]
+#[test]
+fn an_aimed_use_aims_then_waits_then_fires() {
+    let (phase, host) = aim(None, Some(0.5), true);
+    assert_eq!(host.played, [AIM]);
+    let CastPhase::Aimed { wait, .. } = phase else {
+        panic!("the use does not aim");
+    };
+    let aimed_until = AIM_BEGINS + AIM_SECONDS;
+    assert_eq!(wait, (aimed_until, aimed_until + 0.5));
+    let ((loop_at, fire_at, withdraw_at), _) = aim_steps(&phase);
+    assert_eq!(loop_at, Some(wait.0));
+    assert_eq!(fire_at, Some(wait.1));
+    assert_eq!(withdraw_at, Some(wait.1 + FIRE_SECONDS));
+}
