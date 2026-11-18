@@ -125,6 +125,14 @@
 //! 16. The revive's other steps (the hard command clear, the dead time, CREATURE_SPAWN_DEAD) and the stealth mark's
 //!     reach into an item's property visual are the creature's and the items' areas, not requirements here. Tests:
 //!     none.
+//! 17. When a death's clip begins: the requirements above time the death's step from the host's clip ([`play_death`]),
+//!     and no requirement states when the host begins it. The app begins it at the first frame it finds the creature
+//!     dead (paragon/src/scripting/death.rs `die`); the exe at sub-action 51's first tick (`ExecuteEffect` 0x007AAC10,
+//!     0x007AACD3), which runs at the dying creature's first update with its ExecuteEffect under way. A reading to make:
+//!     the frame of that first tick against the frame the health reaches 0 (with item 7). Tests: none; the game's flows
+//!     play it as the app does (flows/contract_tests.rs, its open item 4).
+//!
+//! [`play_death`]: crate::game::effects::death::play_death
 
 use std::sync::Arc;
 

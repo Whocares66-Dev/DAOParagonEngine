@@ -1,3 +1,9 @@
+//! The flows guard the engine's half of the game: which events reach the scripts, in what order and at which update,
+//! while the blow's damage (`rules_core`'s ATTACK_IMPACT into `Combat_HandleAttackImpact`, combat_h.nss, and
+//! `Effects_ApplyInstantEffectDamage`, effect_damage_h.nss) and the corpse's bag (`creature_core`'s DEATH handler,
+//! `SpawnBodyBag` unforced) are the shipped scripts' work, read from the player's install, for which the flows' scripts
+//! stand in (DAOLib dev/COMBAT.md, the ATTACK_IMPACT and death event notes; dev/ITEMS.md, the body bags' decay).
+//!
 //! The game's flows (level 6), each the description of the one test that checks it, a file a flow under
 //! `contract_tests/`: a click to an arrival (`click`), an attack to the loot on its victim (`attack`), a fight saved and
 //! loaded (`save`). A flow is built only from what its areas' requirements state: each step is asked through the
@@ -35,26 +41,28 @@
 //! Gaps between the areas' requirements a flow meets, and what cannot yet be stated exactly, with the evidence; none of
 //! them is asserted until settled.
 //!
-//! 1. No core call makes a whole frame. `frame::client_pass_and_drain` has the client pass's own parts before the drain
-//!    (`ClientAIMaster::Update` 0x0064A2D0 at 0x00641FC0, then the drain at 0x0064B047), but the clip events' hand-out
-//!    and the drawn creatures' movement are the stage's frame's (the app's in the game), which has no drain between
-//!    them and the objects' updates. So the scene drains before the stage's frame, and an event the clip hand-out
-//!    queues (ATTACK_IMPACT) reaches its script at the scene's next frame, one frame later than the exe's. The flows
-//!    assert the order of their steps, which this leaves alone, and no frame count across that hand-off.
+//! 1. No core call makes a whole frame, and the scene's frame is one frame late at one hand-off; the app's is not.
+//!    `frame::client_pass_and_drain` has the client pass's own parts before the drain (`ClientAIMaster::Update`
+//!    0x0064A2D0 at 0x00641FC0, then the drain at 0x0064B047), but the clip events' hand-out and the drawn creatures'
+//!    movement are the stage's frame's, which has no drain between them and the objects' updates. So the scene drains
+//!    before the stage's frame, and an event the clip hand-out queues (ATTACK_IMPACT) reaches its script at the scene's
+//!    next frame. The app hands the clip events out before its drain in the same frame (paragon/src/creature/
+//!    clip_events.rs `hand_out`, `.before(run_scripts)` in `ClipEventSet`; `run_scripts` then calls
+//!    `client_pass_and_drain`), as the exe does: the departure is the scene's alone. The flows assert the order of their
+//!    steps, which it leaves alone, and no frame count across that hand-off. Settled by level 6's frame function (one
+//!    core call for the whole frame), scheduled after the command chain's visit.
 //! 2. The player's attack order, `Orders::Attack` 0x007F6410 (`gui::explore_actions::attack_order`: the player's ATTACK
 //!    queued in front, commands.gda's row 1, then ORDER_RECEIVED), is stated by no area's requirement; the command
 //!    chain asks PLAYER_COMMAND_ADDED of a player's attack queued at the back
 //!    (`a_players_command_runs_player_command_added_before_its_clear`). The attack flow asserts only the two events'
 //!    order, which both share.
-//! 3. A blow's damage and a corpse's bag are the game's scripts', not the engine's: the engine queues ATTACK_IMPACT
-//!    (`RaiseAttackImpact` 0x006A6080) and runs DEATH (`ExecuteEffect` 0x007AAC10), and the shipped scripts' handlers
-//!    write the health and call SpawnBodyBag. The attack flow's scripts do the least of each (a write of health 0
-//!    through SetCreatureProperty 0x00669890, SpawnBodyBag 0x006A91E0 unforced on DEATH); which of the shipped
-//!    handlers does each, and with what, is no requirement here.
-//! 4. When the host begins a death's clip is no core requirement: the effects' requirements state the death's step as
-//!    timed by the host's clip (`death_runs_once_at_the_update_the_step_runs_out`, the effects' open item 6), and the
-//!    app begins it at the first frame it finds the creature dead (paragon/src/scripting/death.rs `die`), where the exe
-//!    begins it at sub-action 51's first tick (0x007AACD3). The scene plays it as the app does.
+//! 3. A blow's damage and a corpse's bag are the shipped scripts' (the head's sentence): the engine queues
+//!    ATTACK_IMPACT (`RaiseAttackImpact` 0x006A6080) and runs DEATH (`ExecuteEffect` 0x007AAC10). The attack flow's
+//!    stand-ins do the least of each (a write of health 0 through SetCreatureProperty 0x00669890; SpawnBodyBag
+//!    0x006A91E0 unforced on DEATH); what the shipped handlers compute (the damage, the bag's decay) is no requirement
+//!    here.
+//! 4. When the host begins a death's clip is no core requirement: a reading on the effects' open list (its item 17).
+//!    The scene plays it as the app does, at the first frame it finds the creature dead.
 //! 5. No core call saves or loads a game whole: the app's capture (paragon/src/save/capture) and `world_from_save` join
 //!    the areas' pieces in their own order (the saves' open items 1, 3 and 5). The save flow joins core's pieces in the
 //!    exe's order, through [`Scene::saved`] and [`Scene::load`]: each creature made again by the scene's set-up, as
@@ -62,12 +70,9 @@
 //!    `CurrentActionQueue::Read` 0x00747100), the clocks read (`EC::WorldTimer::Load` 0x00A36010) and the queue
 //!    appended (`AIMaster::Load` 0x0064AAD0). The file between is the scene's: each written queue record handed back as
 //!    the record read, field for field.
-//! 6. A creature's combat state across a save: no area states what a load makes of it. The creature's writer
-//!    (`CCCreature::WriteToSave` 0x006B2470, DAOLib dev/SAVE_WRITER.md section B) writes no field of its combat data
-//!    (`CCCombatData` at +0xC60), so a loaded creature holds the made creature's state 0 (`InitMembers` 0x006B4070, the
-//!    combat record's `a_creature_is_made_out_of_combat_unarmed_and_with_no_times`), as Paragon's app's
-//!    capture writes none (paragon/src/save/capture/object_records.rs); the combat page hands the save's side to the
-//!    saves' page (its open item 5). Settled by the saves' requirement and a fight saved and loaded in the running game.
+//! 6. A creature's combat state across a save: no area states what a load makes of it; a reading on the saves' open
+//!    list (its item 7, which combat's open item 5 hands there). The save flow does not ask it: the scene makes its
+//!    creatures afresh, so their state 0 would be the fixture's, not the load's.
 //! 7. A saved game's first drain and the loading mode's events (MODULE_LOAD, the hero's ENTER, the area's ENTER):
 //!    the saves' `loading.rs` states their order through the loading mode; the save flow's load appends the queue to a
 //!    world in explore, so where the saved events fall among those is not asked here.
