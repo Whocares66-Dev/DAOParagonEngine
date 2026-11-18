@@ -18,7 +18,9 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
     let mut b = Bench::over(w, area, data);
-    b.with_tables(None, |f| crate::game::party::selection::select(f, hero, false));
+    b.with_tables(None, |f| {
+        crate::game::party::selection::select(&mut f.game, hero, false)
+    });
     let l = crate::game::commands::Location {
         area,
         position: Vec3::ZERO,

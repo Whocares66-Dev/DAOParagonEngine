@@ -46,7 +46,7 @@ const LIST_LOCATION_SLOT: u64 = CHOOSE as u64;
 const SET_0: i32 = 0;
 const SET_1: i32 = 1;
 /// The set number an equip gives for "the active set".
-const ACTIVE: i32 = -1;
+pub(crate) const ACTIVE: i32 = -1;
 /// The script events (script.ldf's `EVENT_TYPE_*`).
 const EQUIP: i32 = 11;
 const UNEQUIP: i32 = 12;

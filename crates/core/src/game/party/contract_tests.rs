@@ -134,6 +134,7 @@ pub(super) fn on_selects(w: &World) -> Vec<(u32, u32, u32)> {
 
 mod approval;
 mod follow;
+mod inventory;
 mod membership;
 mod picker;
 mod records;

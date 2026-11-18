@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::game::party::membership::{ACTIVE, set_follower_state};
-use crate::game::party::selection::controlled;
 
 /// When a saved game is loaded, the loading mode shall give its first drain in this order: MODULE_LOAD, the module's
 /// ENTER for the hero, the saved events as filed, the area's ENTER; never MODULE_START.
@@ -91,24 +90,6 @@ fn a_list_come_back_to_keeps_its_own_creatures_silent_and_hears_the_partys_arriv
         .map(|(_, q)| q.event.target)
         .collect();
     assert_eq!(entered, [member], "only the party's arrival is heard");
-}
-
-/// When a saved game's load places the party, the loading mode shall select the saved creature after the placement,
-/// the area's ENTER coming from whoever the joins left controlled. (Lodged: the party.) [PlaceParty 0x006C73C0, then
-/// CCParty::RestoreSelection 0x00638560]
-#[test]
-fn the_saved_selection_is_applied_after_the_party_is_placed() {
-    let mut other = OBJECT_INVALID;
-    let (mut w, area) = loaded(&[], |w, area| {
-        other = standing(w, area, 5.0);
-        set_follower_state(w, other, ACTIVE);
-        other
-    });
-    let hero = w.hero();
-    let mut at_arrival = OBJECT_INVALID;
-    w.place_party_after_load(area, |w| at_arrival = controlled(w));
-    assert_eq!(at_arrival, hero, "the placement sees the joins' selection");
-    assert_eq!(controlled(&w), other, "then the saved one");
 }
 
 /// When a load reads the save's id pools and effect counter, the world database shall number new objects on from the

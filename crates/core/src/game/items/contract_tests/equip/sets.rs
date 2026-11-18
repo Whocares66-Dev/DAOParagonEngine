@@ -17,8 +17,7 @@ use crate::game::items::{
 use crate::math::Vec3;
 use crate::scripting::commands::names::{
     COUNT_ITEMS_BY_TAG, CREATE_ITEM_ON_OBJECT, GET_ACTIVE_WEAPON_SET, GET_ITEM_EQUIP_SLOT, GET_ITEM_POSSESSED_BY,
-    REMOVE_ITEMS_BY_TAG, RESTORE_FOLLOWER_INVENTORY, SET_FOLLOWER_STATE, STORE_FOLLOWER_INVENTORY, SWITCH_WEAPON_SET,
-    UNEQUIP_ITEM,
+    REMOVE_ITEMS_BY_TAG, SET_FOLLOWER_STATE, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
 };
 use crate::scripting::machine::Op;
 use crate::scripting::value::Value::{Int as I, Object as O, String as S};
@@ -976,22 +975,4 @@ fn a_removal_by_tag_asks_the_equipment_for_what_the_backpack_did_not_give() {
             r.case
         );
     }
-}
-
-/// When a script restores a follower's inventory, the creature shall immediately hold each item it wore in its slot again.
-/// [`RestoreFollowerInventory` 0x00639290, `StoreFollowerInventory` 0x00638EB0, `ForgetStoredItem` 0x00636250] Lodged here, the
-/// party's at its rollout: the party then forgets the stored item.
-#[test]
-fn a_followers_stored_equipment_goes_back_to_its_slot_and_is_then_forgotten() {
-    let mut b = Bench::new();
-    let c = b.stranger();
-    let chest = b.w.add(ObjectType::Placeable, "chest", "chest", b.area, Vec3::ZERO);
-    let sword = b.loose("sword");
-    assert!(b.equip(c, sword, MAIN, ACTIVE));
-    b.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
-    assert!(b.w.get(chest).unwrap().inventory.contains(&sword));
-    assert_eq!(b.w.party_state.stored_items.get(&sword).map(|s| s.owner), Some(c));
-    b.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
-    assert_eq!(b.slot(c, MAIN), Some(sword));
-    assert!(b.w.party_state.stored_items.is_empty());
 }

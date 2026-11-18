@@ -1,7 +1,7 @@
 //! The items' requirements: the inventory. What a holder's list does with an item that arrives, leaves or is counted
 //! (`ListItemLocation` 0x007CA5E0..0x007CAC30, `ItemLocation::Add` 0x00762240 and `Remove` 0x007619E0, `Inventory` 0x0073F600
-//! and its `RemoveByTag` 0x00740430, `MoveItemTo` 0x00762990), who is told (`RaiseInventoryAddedEvent` 0x00763100, the party's
-//! `OnItemAdded` 0x006313A0 and `OnItemRemoved` 0x00631470), what a script reads and does through the inventory's commands
+//! and its `RemoveByTag` 0x00740430, `MoveItemTo` 0x00762990), who is told (`RaiseInventoryAddedEvent` 0x00763100; what the
+//! party's `OnItemAdded` 0x006313A0 and `OnItemRemoved` 0x00631470 do is the party's tree's), what a script reads and does through the inventory's commands
 //! (`CountItemsByTag` 0x00666210, `MoveItem` 0x00665EF0, `SetMaxInventorySize` 0x0066C340, `StorePartyInventory` 0x00665CF0 and
 //! the rest), and the purse (`Money` 0x007C9F50..0x007CA240). The mechanisms are the files beside: `list`, `removal`, `events`,
 //! `script`, `storing` and `purse`. A copper arriving in a party member's inventory, a recipe item and the way alike entries
@@ -12,8 +12,8 @@ use crate::game::items::inventory::NO_ITEM_LIMIT;
 use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_MERGE, NO_WRAPPER_CHECK};
 use crate::game::party::stored_items::StoredItem;
 use crate::scripting::commands::names::{
-    COUNT_ITEMS_BY_TAG, GET_ITEMS_IN_INVENTORY, HAS_ABILITY, INT_TO_STRING, PRINT_STRING, REMOVE_ITEM,
-    REMOVE_ITEMS_BY_TAG, SET_ITEM_ABILITY_ID, SET_ITEM_IRREMOVABLE,
+    COUNT_ITEMS_BY_TAG, GET_ITEMS_IN_INVENTORY, REMOVE_ITEM, REMOVE_ITEMS_BY_TAG, SET_ITEM_ABILITY_ID,
+    SET_ITEM_IRREMOVABLE,
 };
 
 mod events;
@@ -28,12 +28,12 @@ mod storing;
 /// bitm_base's StackSize of the arrows in the test tables (`Tables::new`).
 const ARROWS_STACK: i32 = 99;
 /// An item ability, a row of abi_base.
-const ABILITY: i32 = 20;
+pub(crate) const ABILITY: i32 = 20;
 /// The set a follower's stored off-hand shield is put in.
 const STORED_SET: i32 = 1;
 
 /// The inventory events queued for `kind` (`ADDED` or `REMOVED`): (to whom, object 0, int 0), in the queue's order.
-fn queued(g: &Bench, kind: i32) -> Vec<(u32, u32, i32)> {
+pub(crate) fn queued(g: &Bench, kind: i32) -> Vec<(u32, u32, i32)> {
     g.w.pending_events()
         .into_iter()
         .filter(|(_, q)| q.event.kind == kind)
@@ -42,7 +42,7 @@ fn queued(g: &Bench, kind: i32) -> Vec<(u32, u32, i32)> {
 }
 
 /// The queued INVENTORY_ADDED or INVENTORY_REMOVED events of `kind`: (to whom, creator, object 0, int 0).
-fn raised(g: &Bench, kind: i32) -> Vec<(u32, u32, u32, i32)> {
+pub(crate) fn raised(g: &Bench, kind: i32) -> Vec<(u32, u32, u32, i32)> {
     g.w.pending_events()
         .into_iter()
         .filter(|(_, q)| q.event.kind == kind)
@@ -51,26 +51,19 @@ fn raised(g: &Bench, kind: i32) -> Vec<(u32, u32, u32, i32)> {
 }
 
 /// What `o` holds in its one list, in order.
-fn held(g: &Bench, o: u32) -> Vec<u32> {
+pub(crate) fn held(g: &Bench, o: u32) -> Vec<u32> {
     g.w.get(o).unwrap().inventory.clone()
 }
 
 /// An item of `resref` that no one holds, its stack `stack`.
-fn loose_stack(g: &mut Bench, resref: &str, stack: i32) -> u32 {
+pub(crate) fn loose_stack(g: &mut Bench, resref: &str, stack: i32) -> u32 {
     let item = g.loose(resref);
     g.data(item).stack = stack;
     item
 }
 
-/// An item that no one holds, of `ability`.
-fn with_ability(g: &mut Bench, ability: i32) -> u32 {
-    let item = g.loose("sword");
-    g.data(item).ability = ability;
-    item
-}
-
 /// `item` added to `to` as a mover does, under the global item flags `bits`: whether the move was done.
-fn moved(g: &mut Bench, item: u32, to: u32, bits: u32) -> bool {
+pub(crate) fn moved(g: &mut Bench, item: u32, to: u32, bits: u32) -> bool {
     g.with(|f| {
         crate::game::items::inventory::with_flags(&mut f.game, bits, |f| {
             crate::game::items::inventory::move_into(f, item, to)
@@ -93,7 +86,7 @@ fn put(g: &mut Bench, resref: &str, stack: i32, to: u32) -> u32 {
 }
 
 /// The controlled creature (the hero).
-fn controlled(g: &Bench) -> u32 {
+pub(crate) fn controlled(g: &Bench) -> u32 {
     crate::game::party::selection::controlled(&g.w)
 }
 
@@ -114,27 +107,6 @@ fn holders(g: &mut Bench) -> [(ObjectType, u32); 4] {
 /// What CountItemsByTag(`of`, `tag`) answers.
 fn count(g: &mut Bench, caller: u32, of: u32, tag: &str) -> Vec<Value> {
     g.call(caller, COUNT_ITEMS_BY_TAG, &[O(of), s(tag)])
-}
-
-/// "has_ability"'s ops: prints whether its object has `ABILITY`.
-fn has_ability_ops() -> Vec<Op> {
-    vec![
-        Op::Const(I(0)),
-        Op::Const(I(ABILITY)),
-        Op::SelfObject,
-        Op::Action {
-            command: HAS_ABILITY,
-            args: 2,
-        },
-        Op::Action {
-            command: INT_TO_STRING,
-            args: 1,
-        },
-        Op::Action {
-            command: PRINT_STRING,
-            args: 2,
-        },
-    ]
 }
 
 /// The hero's backpack holding a sword and a shield, a plot robe beside them, boots worn, and a chest.

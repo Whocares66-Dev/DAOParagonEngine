@@ -15,8 +15,9 @@
 //! the item location (`ItemLocation`, `ListItemLocation`), the equipment (`Equipment`), the creature (`CCCreature`'s
 //! item handlers, can-use, the weapon style and appearance), the item (`CCItem`), the placeable (`CCPlaceable`'s
 //! container), the store (`Store`), the crafting screen (`GUICrafting`), the item script commands (the handlers' own
-//! pops, pushes and answers). A requirement whose rule is another area's module (the party's `CCParty`, the
-//! interface's, the tutorial's, the quickbar's) says it is lodged here and moves whole at that area's rollout.
+//! pops, pushes and answers). A requirement whose rule is another area's module (the interface's, the tutorial's,
+//! the quickbar's) says it is lodged here and moves whole at that area's rollout; the party's (`CCParty`) are in
+//! the party's tree (party/contract_tests/inventory.rs).
 //!
 //! # The helpers
 //!
@@ -195,7 +196,7 @@ use std::sync::Arc;
 use super::saved::{Holding, SavedItem};
 use super::{
     BITM_BASE, DELIVER_NOW, ITEM_STAT_DEFINES, ITEM_STATS, ItemData, ItemTemplate, MATERIAL_RULES, MATERIAL_TYPES,
-    NO_EVENTS, NO_NEW_MARK, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, TemplateItem, TemplateItems,
+    NO_EVENTS, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, TemplateItem, TemplateItems,
 };
 use crate::game::store::load as store_load;
 use crate::game::store::{StoreFields, StoreStock, StoreTemplate};
@@ -205,8 +206,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADD_ITEM_PROPERTY, CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_ACTIVE_WEAPON_SET, GET_CURRENT_EVENT, GET_EVENT_CREATOR,
     GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TARGET, GET_EVENT_TYPE, GET_MAX_INVENTORY_SIZE, PRINT_INTEGER,
-    PRINT_OBJECT, SET_CREATURE_MONEY, SET_FOLLOWER_STATE, SET_LOCAL_INT, SET_MAX_INVENTORY_SIZE, SWITCH_WEAPON_SET,
-    UNEQUIP_ITEM,
+    PRINT_OBJECT, SET_FOLLOWER_STATE, SET_LOCAL_INT, SET_MAX_INVENTORY_SIZE, SWITCH_WEAPON_SET, UNEQUIP_ITEM,
 };
 use crate::scripting::events::Scripts;
 use crate::scripting::machine::{Machine, Op, Script};
@@ -217,14 +217,14 @@ use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// The equipment slots the tests use (script.ldf's `INVENTORY_SLOT_*`).
-const MAIN: i32 = 0;
+pub(crate) const MAIN: i32 = 0;
 const OFF_HAND: i32 = 1;
 const AMMO: i32 = 2;
 const CHEST: i32 = 4;
 const BOOTS: i32 = 6;
 /// The inventory events and the equip events (script.ldf's `EVENT_TYPE_*`).
-const ADDED: i32 = 6;
-const REMOVED: i32 = 7;
+pub(crate) const ADDED: i32 = 6;
+pub(crate) const REMOVED: i32 = 7;
 /// The default size of a backpack (`ListItemLocation`'s constructor 0x007CAAE0: 0x60).
 const DEFAULT_BACKPACK: i32 = 96;
 /// A recipe the "recipe" template teaches.
@@ -1092,8 +1092,8 @@ pub(crate) fn stock_of(items: &[(&str, i32, bool)], tweak: impl FnOnce(&mut Stor
     }
 }
 
-mod equip;
-mod inventory;
+pub(crate) mod equip;
+pub(crate) mod inventory;
 mod item;
 mod loot;
 mod usable;

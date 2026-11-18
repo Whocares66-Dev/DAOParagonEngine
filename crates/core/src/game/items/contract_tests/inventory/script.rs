@@ -1,11 +1,10 @@
 //! What a script reads and does through the inventory's commands: counting and finding by tag, the backpack's size, moving,
-//! making items on an object, and the pool a follower joins.
+//! making items on an object.
 
 use super::*;
-use crate::gui::GameMode;
 use crate::scripting::commands::names::{
-    CREATE_ITEM_ON_OBJECT, GET_CREATURE_MONEY, GET_ITEM_POSSESSED_BY, MOVE_ALL_ITEMS, MOVE_ITEM,
-    RESTORE_PARTY_INVENTORY, STORE_PARTY_INVENTORY,
+    CREATE_ITEM_ON_OBJECT, GET_ITEM_POSSESSED_BY, MOVE_ALL_ITEMS, MOVE_ITEM, RESTORE_PARTY_INVENTORY,
+    STORE_PARTY_INVENTORY,
 };
 
 /// One row of CountItemsByTag over a holder of ten arrows and a sword whose stack field is 4: the tag and the count.
@@ -521,138 +520,6 @@ fn create_item_on_object_ignores_a_full_backpack_and_makes_a_placeable_interacti
     let chest = g.chest();
     g.create("sword", chest, 1);
     assert_eq!(g.w.get(chest).unwrap().state.get("interactive"), Some(&1));
-}
-
-/// What an alert row makes an item on, whether the notification is suppressed, and the game's state.
-#[derive(Clone, Copy)]
-enum Maker {
-    Member,
-    Stranger,
-}
-
-const NOTIFY: i32 = 0;
-const SUPPRESS: i32 = 1;
-const PLAYING: bool = false;
-const LOADING: bool = true;
-const ALERTS: bool = true;
-const NO_ALERTS: bool = false;
-
-/// One row of the "Items received" alert: who the item is made on, bSuppressNotification, whether the game is loading,
-/// and whether the alert is raised.
-struct Made {
-    case: &'static str,
-    on: Maker,
-    suppress: i32,
-    loading: bool,
-    alert: bool,
-}
-
-impl Made {
-    const fn new(case: &'static str, on: Maker, suppress: i32, loading: bool, alert: bool) -> Self {
-        Self {
-            case,
-            on,
-            suppress,
-            loading,
-            alert,
-        }
-    }
-}
-
-const MADE: [Made; 4] = [
-    Made::new("a party member", Maker::Member, NOTIFY, PLAYING, ALERTS),
-    Made::new("suppressed", Maker::Member, SUPPRESS, PLAYING, NO_ALERTS),
-    Made::new("outside the party", Maker::Stranger, NOTIFY, PLAYING, NO_ALERTS),
-    Made::new("while loading", Maker::Member, NOTIFY, LOADING, NO_ALERTS),
-];
-
-/// When CreateItemOnObject is run on a party member, the party shall immediately raise the "Items received" alert unless
-/// the notification is suppressed or the game is loading. [`CCParty::OnItemAdded` 0x006313A0, 0x00629620;
-/// `CREATEITEMONOBJECT` 0x00673630] Lodged here, the party's at its rollout.
-#[test]
-fn items_made_for_the_party_raise_the_alert_unless_suppressed_or_loading() {
-    for Made {
-        case,
-        on,
-        suppress,
-        loading,
-        alert,
-    } in MADE
-    {
-        let mut g = Bench::new();
-        let hero = g.w.hero();
-        let to = match on {
-            Maker::Member => hero,
-            Maker::Stranger => g.stranger(),
-        };
-        if loading {
-            g.w.game_mode_controller.set_mode_for_test(GameMode::Loading);
-        }
-        g.w.interface.items_alert = false;
-        g.call(
-            hero,
-            CREATE_ITEM_ON_OBJECT,
-            &[r("boots"), O(to), I(1), s(""), I(suppress), I(1)],
-        );
-        assert_eq!(g.w.interface.items_alert, alert, "{case}");
-    }
-}
-
-/// When a creature joins the party's pool, the party shall immediately move its backpack into the party's, its money
-/// into the purse and leave its own inventory empty. [`CCCreature::ChangePartyMembership` 0x006A8C10, 0x006A29A0] Lodged
-/// here, the party's at its rollout.
-#[test]
-fn a_creature_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
-    let mut g = Bench::new();
-    let (hero, follower, party) = (g.w.hero(), g.stranger(), g.w.party());
-    let mine = g.create("robe", hero, 1);
-    let spare = g.create("shield", follower, 1);
-    let plot = g.create("sword", follower, 1);
-    g.data(plot).plot = true;
-    g.call(hero, SET_CREATURE_MONEY, &[I(7500), O(hero), I(0)]);
-    g.call(hero, SET_CREATURE_MONEY, &[I(40), O(follower), I(0)]);
-    g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(2)]);
-    assert!(held(&g, follower).is_empty());
-    assert_eq!(held(&g, party), [mine, spare, plot]);
-    assert_eq!(g.w.get(spare).unwrap().item.as_ref().unwrap().owner, party);
-    assert_eq!(g.w.money(party), 7540);
-    assert!(!g.w.get(follower).unwrap().state.contains_key("money"));
-    assert_eq!(g.call(hero, GET_CREATURE_MONEY, &[O(follower)]), [I(7540)]);
-}
-
-/// When a creature leaves the party's pool, the party shall immediately leave everything with the party and give it an
-/// empty inventory. [`CCCreature::ChangePartyMembership` 0x006A29A0: a new empty Inventory] Lodged here, the party's at
-/// its rollout.
-#[test]
-fn a_creature_leaving_the_pool_leaves_everything_with_the_party() {
-    let mut g = Bench::new();
-    let (hero, follower) = (g.w.hero(), g.stranger());
-    let mine = g.create("robe", hero, 1);
-    g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(2)]);
-    g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(0)]);
-    assert_eq!(g.w.backpack(hero), [mine]);
-    assert!(g.w.backpack(follower).is_empty());
-    assert_eq!(g.call(hero, GET_CREATURE_MONEY, &[O(follower)]), [I(0)]);
-}
-
-/// When a creature joins the party's pool, the party shall immediately merge its stacks onto the party's, keep the
-/// party's limit and delete what fits nowhere, raising no inventory event. [`CCCreature::ChangePartyMembership`
-/// 0x006A8C10: the old Inventory deleted at 0x006A8CCF] Lodged here, the party's at its rollout.
-#[test]
-fn a_pool_join_merges_stacks_keeps_the_limit_and_raises_no_event() {
-    let mut g = Bench::new();
-    let (hero, follower, party) = (g.w.hero(), g.stranger(), g.w.party());
-    let quiver = g.create("arrows", hero, 5);
-    let theirs = g.create("arrows", follower, 3);
-    let (sword, shield) = (g.create("sword", follower, 1), g.create("shield", follower, 1));
-    g.w.set_max_slots(party, 2);
-    let events = (queued(&g, ADDED).len(), queued(&g, REMOVED).len());
-    g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(1)]);
-    assert_eq!(held(&g, party), [quiver, sword]);
-    assert_eq!(g.stack(quiver), 8);
-    assert!(g.gone(theirs));
-    assert!(held(&g, follower).is_empty() && !held(&g, party).contains(&shield));
-    assert_eq!((queued(&g, ADDED).len(), queued(&g, REMOVED).len()), events);
 }
 
 /// One row of an operation that sets a global item flag around its work.

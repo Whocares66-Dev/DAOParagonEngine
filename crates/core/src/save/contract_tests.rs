@@ -25,9 +25,9 @@
 //!
 //! # Lodged here
 //!
-//! Requirements whose rule is another area's module, to move whole at that area's rollout: the saved selection's
-//! restore after the placement (the party, `CCParty::RestoreSelection`, in `loading.rs`), and the creatures a load
-//! lists in an area effect in silence (combat's area effects, in `loading.rs`).
+//! Requirements whose rule is another area's module, to move whole at that area's rollout: the creatures a load
+//! lists in an area effect in silence (combat's area effects, in `loading.rs`). The saved selection's restore after
+//! the placement (`CCParty::RestoreSelection`) is the party's tree's (party/contract_tests/selection.rs).
 //!
 //! # Open list
 //!
@@ -124,7 +124,7 @@ pub(super) fn ask(w: &mut World, kind: SaveKind, slot: i32, proxy_slot: i32) -> 
 
 /// A world read from a save: an area with the hero in it, the save's script events (to, kind) due now and the
 /// selection `selected` makes held, the loading mode taking the load.
-pub(super) fn loaded(saved: &[(u32, i32)], selected: impl FnOnce(&mut World, u32) -> u32) -> (World, u32) {
+pub(crate) fn loaded(saved: &[(u32, i32)], selected: impl FnOnce(&mut World, u32) -> u32) -> (World, u32) {
     let mut w = world();
     let module = w.module();
     let area = w.add(ObjectType::Area, "area", "area", module, Vec3::ZERO);
@@ -168,7 +168,7 @@ pub(super) fn arrive(area: u32) -> impl FnOnce(&mut World) {
 }
 
 /// A creature standing in `area` at `x`, alive and active.
-pub(super) fn standing(w: &mut World, area: u32, x: f32) -> u32 {
+pub(crate) fn standing(w: &mut World, area: u32, x: f32) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::new(x, 0.0, 0.0));
     w.put_in_area(c, area);
     w.set_dead_for_test(c, false);

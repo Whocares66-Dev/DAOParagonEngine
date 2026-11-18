@@ -14,6 +14,7 @@ use crate::game::party::selection::{
 };
 use crate::game::party::tests_support::{party_of, party_of_three};
 use crate::gui::sound::SoundRequest;
+use crate::save::contract_tests::{loaded, standing};
 use crate::scripting::commands::names::SET_CONTROLLABLE;
 use crate::scripting::machine::{Host, Machine};
 use crate::scripting::value::Value;
@@ -1453,4 +1454,22 @@ fn entering_raises_the_modules_events_only_with_a_module() {
     w.destroy(module);
     crate::game::party::player::raise_entry_events(&mut w, hero);
     assert!(w.next_given_to().is_none(), "no module, no DEATH");
+}
+
+/// When a saved game's load places the party, the loading mode shall select the saved creature after the placement,
+/// the area's ENTER coming from whoever the joins left controlled. [PlaceParty 0x006C73C0, then
+/// CCParty::RestoreSelection 0x00638560]
+#[test]
+fn the_saved_selection_is_applied_after_the_party_is_placed() {
+    let mut other = OBJECT_INVALID;
+    let (mut w, area) = loaded(&[], |w, area| {
+        other = standing(w, area, 5.0);
+        set_follower_state(w, other, ACTIVE);
+        other
+    });
+    let hero = w.hero();
+    let mut at_arrival = OBJECT_INVALID;
+    w.place_party_after_load(area, |w| at_arrival = controlled(w));
+    assert_eq!(at_arrival, hero, "the placement sees the joins' selection");
+    assert_eq!(controlled(&w), other, "then the saved one");
 }

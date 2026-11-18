@@ -11,7 +11,7 @@
 
 pub mod ask;
 #[cfg(test)]
-mod contract_tests;
+pub(crate) mod contract_tests;
 pub mod game_load;
 pub mod marks;
 pub mod worker;
