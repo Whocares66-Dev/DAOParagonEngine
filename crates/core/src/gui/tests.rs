@@ -4,6 +4,7 @@ use super::quickbar::{QuickSlot, quickslot_usable, set_quickslot};
 use super::sound::{MUSIC_VOLUME_STATE, MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest};
 use super::system::{gui_closed, gui_opened, gui_opened_int, training_event};
 use super::*;
+use crate::gui::full_screen::Screen;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
@@ -4031,6 +4032,14 @@ fn revealcurrentmap_0x00665030_is_idempotent() {
     assert_eq!(world.interface.revealed_maps, [area]);
 }
 
+/// Whether a script asked the GUI system for the screen (its `SetFullScreenGUIMessage` filed for the host).
+fn asked(world: &World, screen: Screen) -> bool {
+    world
+        .interface
+        .screen_asks
+        .contains(&crate::gui::panels::openers::ScreenAsk::FullScreen(screen))
+}
+
 #[test]
 fn item_upgrade_and_fade_map_are_asked_of_the_host() {
     let mut world = World::default();
@@ -4049,8 +4058,8 @@ fn item_upgrade_and_fade_map_are_asked_of_the_host() {
         ],
     );
     assert!(stack.is_empty());
-    assert!(world.interface.item_upgrade_asked);
-    assert!(world.interface.fade_map_asked);
+    assert!(asked(&world, Screen::ItemUpgrade));
+    assert!(asked(&world, Screen::FadeMap));
     assert_eq!(log, ["gui: item upgrade", "gui: fade map"]);
 }
 
@@ -4071,7 +4080,7 @@ fn openitemupgradegui_0x0065ac40_pops_and_pushes_nothing() {
         ],
     );
     assert_eq!(stack, [Value::Int(7)]);
-    assert!(world.interface.item_upgrade_asked);
+    assert!(asked(&world, Screen::ItemUpgrade));
 }
 
 /// The SetFullScreenGUIMessage("ItemUpgrade") is sent with no test of anything (Messages::Send, CALL at 0x0065AC9A):
@@ -4096,8 +4105,8 @@ fn openitemupgradegui_0x0065ac40_asks_the_screen_unconditionally() {
         ],
     );
     assert!(stack.is_empty());
-    assert!(world.interface.item_upgrade_asked);
-    assert!(!world.interface.fade_map_asked);
+    assert!(asked(&world, Screen::ItemUpgrade));
+    assert!(!asked(&world, Screen::FadeMap));
 }
 
 /// OpenFadeMap (0x00665010) with a module: `GetWorldMap` (0x005D57E0) answers the module's map, the `JZ` at 0x0066501D
@@ -4106,7 +4115,7 @@ fn openitemupgradegui_0x0065ac40_asks_the_screen_unconditionally() {
 fn openfademap_0x00665010_asks_the_fade_map_with_a_module() {
     let mut world = World::default();
     assert!(world.get(world.module()).is_some());
-    assert!(!world.interface.fade_map_asked);
+    assert!(!asked(&world, Screen::FadeMap));
     run(
         &mut world,
         vec![
@@ -4117,7 +4126,7 @@ fn openfademap_0x00665010_asks_the_fade_map_with_a_module() {
             Op::Retn,
         ],
     );
-    assert!(world.interface.fade_map_asked);
+    assert!(asked(&world, Screen::FadeMap));
 }
 
 /// `ForScript_OpenFadeMap` (0x007000A0) sends one SetFullScreenGUIMessage("FadeMap") (Messages::Send at 0x00700112) and
@@ -4137,13 +4146,13 @@ fn for_script_open_fade_map_0x007000a0_asks_nothing_but_the_fade_map() {
             Op::Retn,
         ],
     );
-    assert!(world.interface.fade_map_asked);
+    assert!(asked(&world, Screen::FadeMap));
     assert_eq!(world.interface.open_container, Some(5));
-    assert!(!world.interface.item_upgrade_asked);
+    assert!(!asked(&world, Screen::ItemUpgrade));
     assert_eq!(world.interface.store, None);
     world.tick(world.now);
     assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
-    assert!(world.interface.fade_map_asked, "kept until the host opens it");
+    assert!(asked(&world, Screen::FadeMap), "kept until the host takes it");
 }
 
 /// Without a module `GetWorldMap` answers null (0x005D57ED..0x005D57FF) and the `JZ` at 0x0066501D skips
@@ -4164,7 +4173,7 @@ fn openfademap_0x00665010_asks_nothing_without_a_module() {
             Op::Retn,
         ],
     );
-    assert!(!world.interface.fade_map_asked);
+    assert!(!asked(&world, Screen::FadeMap));
     assert_eq!(stack, [Value::Int(3)]);
 }
 
@@ -4190,7 +4199,7 @@ fn openfademap_0x00665010_pops_and_pushes_nothing() {
             ],
         );
         assert_eq!(stack, [Value::Int(7)], "with module: {with_module}");
-        assert_eq!(world.interface.fade_map_asked, with_module);
+        assert_eq!(asked(&world, Screen::FadeMap), with_module);
     }
 }
 

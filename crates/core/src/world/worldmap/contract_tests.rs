@@ -170,7 +170,12 @@ fn a_gui_status_of_0_refuses_the_world_map_alone() {
     let (mut w, _) = campaign();
     w.world_map.set_gui_status(0);
     command(&mut w, OPEN_FADE_MAP, &[], 0).expect("ran");
-    assert!(w.interface.fade_map_asked);
+    assert_eq!(
+        w.interface.screen_asks,
+        [crate::gui::panels::openers::ScreenAsk::FullScreen(
+            crate::gui::full_screen::Screen::FadeMap
+        )]
+    );
 }
 
 /// Property 3: a pin's status (0x0066DA00). The first activation of a pin never active marks it and flashes it unless
