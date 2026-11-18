@@ -21,26 +21,8 @@ pub struct DoorsPlugin;
 
 impl Plugin for DoorsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (
-                placeable_looks,
-                area_of_effect_counts
-                    .after(crate::scripting::run_scripts)
-                    .before(crate::scripting::world_pass::update_creatures),
-            ),
-        );
+        app.add_systems(Update, placeable_looks);
     }
-}
-
-/// The areas of effect at a location in the area shown counted into its walk grid's placeable counter, and given back
-/// when they leave it (`CCAreaOfEffectObject::SetLocation` 0x007E60D0 and `RemoveFromArea` 0x007E5670; the rule is
-/// `paragon_core::game::combat::aoe::sync_walk_grid`'s). A grid read again has none, and they are counted anew.
-fn area_of_effect_counts(mut world: ResMut<ScriptWorld>, shown: Option<Res<crate::world::level::ShownArea>>) {
-    let Some(area) = shown.and_then(|s| s.0) else {
-        return;
-    };
-    paragon_core::game::combat::aoe::sync_walk_grid(&mut world.0, area);
 }
 
 /// A placeable's nodes' rest translations, by name in lower case: what its clips' translations are

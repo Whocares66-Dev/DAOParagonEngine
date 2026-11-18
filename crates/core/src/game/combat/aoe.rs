@@ -703,6 +703,7 @@ impl Functions<'_> {
             None => e.script.objects.push(id),
         }
         attach_to_object(self.world, id, holder); // CALL 0x007E64D0 at 0x007A0430
+        count_on_walk_grid(self.world, id); // slot 62, 0x007E6286
         // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
         // back after (0x007A0435..0x007A047D), a new area of effect having it on.
         let enter_enabled = self.world.get(id).is_some_and(|o| !o.disabled_events.contains(&ENTER)); // 0x007A043D
@@ -806,12 +807,12 @@ impl Functions<'_> {
 /// 0x007E60D0, finds it among the area's objects no longer: [`Functions::join_area`]), and one whose owner is not put back
 /// stays in none.
 ///
-/// The walk grid's cells it counted are given back (0x007E56BB..0x007E573D) by [`sync_walk_grid`], which the host runs
-/// once a frame.
+/// The walk grid's cells it counted are given back then (0x007E56BB..0x007E573D, [`give_back_on_walk_grid`]).
 fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
     if f.world.area(aoe).is_some() {
         f.exit_listed_inside(aoe);
     }
+    give_back_on_walk_grid(f.world, aoe);
     f.world.remove_area_of_effect_object(aoe);
 }
 
@@ -828,48 +829,55 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
     crate::world::destroy::queue(world, aoe, now); // slot 0x198 at 0x007A0580
 }
 
-/// The walk grid of `area` brought to its areas of effect at a location (`stationary`, +0x4A4), the part of slot 62
-/// (`CCAreaOfEffectObject::SetLocation` 0x007E60D0, 0x007E6286-0x007E63B5) and slot 64 (`RemoveFromArea` 0x007E5670,
-/// 0x007E56BB-0x007E573D) that reaches the grid of the area (`AreaGridMap::Find` 0x00A486A0 for the area's id; none for an
-/// area whose grid is not loaded, 0x007E62C3). Each one in `area` not yet on the grid counts the cells around its centre
-/// that it holds (its own containment, [`AoeData::contains`] at its position, slot 0x180 at 0x007E6365) into their
-/// placeable counters ([`crate::ai::pathfinding::grid::WalkGrid::mark_area_of_effect`]). Each one on the grid that is no
-/// longer an area of effect in `area` (taken out of it, or destroyed) gives them back
-/// ([`crate::ai::pathfinding::grid::WalkGrid::unmark_area_of_effect`]). An area of effect on an
-/// object counts nothing. The host runs it once a frame for the area shown; the counter is what the pathfinder's cost and
-/// the counted free test read. A grid with nothing to change is left as it is, its revision too.
-pub fn sync_walk_grid(world: &mut World, area: u32) {
-    let Some(grid) = world.walk_grid(area) else { return };
-    let gone: Vec<u32> = grid
-        .areas_of_effect_marked()
-        .into_iter()
-        .filter(|&id| counted_on_grid(world, area, id).is_none())
-        .collect();
-    let new: Vec<(u32, Vec3, AoeData)> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| !grid.area_of_effect_marked(id))
-        .filter_map(|id| counted_on_grid(world, area, id).map(|(at, a)| (id, at, a.clone())))
-        .collect();
-    if gone.is_empty() && new.is_empty() {
+/// The walk grid's part of a stationary area of effect's placement (`CCAreaOfEffectObject::SetLocation`, slot 62,
+/// 0x007E60D0, 0x007E6286-0x007E63B5): the cells round its centre that it holds (its own containment, [`AoeData::contains`]
+/// at its position, slot 0x180 at 0x007E6365) counted into their placeable counters on its area's grid
+/// ([`crate::ai::pathfinding::grid::WalkGrid::mark_area_of_effect`]; `AreaGridMap::Find` 0x00A486A0 for the area's id), the
+/// counter the pathfinder's cost and the counted free test read. Nothing for an area of effect on an object (stationary
+/// +0x4A4 clear), an area whose grid is not loaded (0x007E62C3), or one counted already (the placement is refused while the
+/// area lists it, 0x007E6100).
+pub(crate) fn count_on_walk_grid(world: &mut World, aoe: u32) {
+    let Some((area, at, a)) = world.get(aoe).and_then(|o| {
+        o.aoe
+            .as_ref()
+            .filter(|a| a.stationary)
+            .map(|a| (o.area, o.position, a.clone()))
+    }) else {
+        return;
+    };
+    let Some(grid) = world.walk_grid_mut(area) else { return };
+    if grid.area_of_effect_marked(aoe) {
         return;
     }
-    let Some(grid) = world.walk_grid_mut(area) else { return };
-    for id in gone {
-        grid.unmark_area_of_effect(id);
-    }
-    for (id, at, a) in new {
-        grid.mark_area_of_effect(id, at, a.radius, |p| a.contains(at, p));
-    }
+    grid.mark_area_of_effect(aoe, at, a.radius, |p| a.contains(at, p));
     world.walk_grids.changed();
 }
 
-/// An area of effect at a location in `area`: its centre and its values; none for anything else.
-fn counted_on_grid(world: &World, area: u32, id: u32) -> Option<(Vec3, &AoeData)> {
-    world
-        .get(id)
-        .filter(|o| o.area == area)
-        .and_then(|o| o.aoe.as_ref().filter(|a| a.stationary).map(|a| (o.position, a)))
+/// The walk grid's part of its removal from its area (slot 64, `RemoveFromArea` 0x007E5670, 0x007E56BB..0x007E573D): the
+/// cells it counted given back ([`crate::ai::pathfinding::grid::WalkGrid::unmark_area_of_effect`]).
+fn give_back_on_walk_grid(world: &mut World, aoe: u32) {
+    let Some(area) = world.get(aoe).map(|o| o.area) else {
+        return;
+    };
+    let Some(grid) = world.walk_grid_mut(area) else { return };
+    if !grid.area_of_effect_marked(aoe) {
+        return;
+    }
+    grid.unmark_area_of_effect(aoe);
+    world.walk_grids.changed();
+}
+
+/// A grid read again for `area` ([`World::set_walk_grid`]): every stationary area of effect already in it counted as its
+/// placement counted it into the grid the exe had from the area's load on (the load places them, 0x0067E0D0 to slot 62).
+pub(crate) fn count_areas_of_effect_on_walk_grid(world: &mut World, area: u32) {
+    let placed: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| world.get(id).is_some_and(|o| o.area == area && o.aoe.is_some()))
+        .collect();
+    for id in placed {
+        count_on_walk_grid(world, id);
+    }
 }
 
 /// What the enter and exit scan (0x007E5950) starts short of the least x by, beside the radius: the double at 0x00AE70F8
@@ -1086,8 +1094,8 @@ impl Functions<'_> {
     /// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place (`SetPosition` 0x00695540 at 0x00696FD4,
     /// in no area then, so its scan does nothing) and the area, joining its lists as the latest (`CCArea::AddObject`
     /// 0x0068BF90 at 0x00697001, [`World::add_object`]); its rectangle's corners are laid again, and
-    /// the join's scan runs (ENTER to those inside). The cells one at a location counts on the area's walk grid
-    /// (0x007E6286-0x007E63B5) are [`sync_walk_grid`]'s, which the host runs on the grid it holds.
+    /// the cells one at a location holds are counted on the area's walk grid (0x007E6286-0x007E63B5,
+    /// [`count_on_walk_grid`]), and the join's scan runs (ENTER to those inside).
     fn join_area(&mut self, aoe: u32, area: u32, at: Vec3) {
         if self.world.get(aoe).is_none_or(|o| o.area == area) {
             return;
@@ -1104,6 +1112,7 @@ impl Functions<'_> {
                 a.place_corners(at, facing);
             }
         }
+        count_on_walk_grid(self.world, aoe);
         scan_area_of_effect(self.world, aoe, None, None);
     }
 
@@ -4149,14 +4158,16 @@ mod tests {
 
     /// An open walk grid of 20 by 20 cells of 0.5 m (padding 0.25, base at the origin): cell (r, c)'s position is
     /// (c * 0.5 + 0.25, r * 0.5 + 0.25, 0).
-    /// The world's grid of `area` made `g`, brought to its areas of effect ([`sync_walk_grid`]), and read back into `g`.
+    /// The world's grid of `area`, made `g` the first time (the areas of effect already there counted into it), read back
+    /// into `g`: the placements and removals since have counted and given back their cells.
     fn synced(w: &mut World, area: u32, g: &mut WalkGrid) {
-        w.set_walk_grid(
-            area,
-            g.clone(),
-            std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
-        );
-        sync_walk_grid(w, area);
+        if w.walk_grid(area).is_none() {
+            w.set_walk_grid(
+                area,
+                g.clone(),
+                std::sync::Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
+            );
+        }
         *g = w.walk_grid(area).expect("the area's grid").clone();
     }
 
@@ -4244,7 +4255,8 @@ mod tests {
         assert_eq!(g.placeable_count(10, 10), 0);
     }
 
-    /// `RemoveFromArea` (0x007E5670, 0x007E56BB-0x007E573D): taken out of its area, it gives back each cell it counted.
+    /// `RemoveFromArea` (0x007E5670, 0x007E56BB-0x007E573D): removed from its area (its destroy event), it gives back each
+    /// cell it counted.
     #[test]
     fn set_location_0x007e60d0_gives_its_cells_back_when_it_leaves() {
         let (mut w, area) = scan_world();
@@ -4252,7 +4264,7 @@ mod tests {
         let aoe = at_location(&mut w, area, CELL_10, 1.0);
         synced(&mut w, area, &mut g);
         assert_eq!(g.placeable_count(10, 10), 1);
-        w.put_in_area(aoe, OBJECT_INVALID);
+        Functions::new(&mut w).area_of_effect_destroy_event(aoe);
         synced(&mut w, area, &mut g);
         assert!(!g.area_of_effect_marked(aoe));
         assert_eq!(g.placeable_count(10, 10), 0);
@@ -4269,12 +4281,12 @@ mod tests {
         synced(&mut w, area, &mut g);
         assert_eq!(g.placeable_count(10, 10), 3);
         for &id in &ids[..1] {
-            w.destroy(id);
+            Functions::new(&mut w).area_of_effect_destroy_event(id);
         }
         synced(&mut w, area, &mut g);
         assert_eq!(g.placeable_count(10, 10), 2, "one off the capped 3");
         for &id in &ids[1..] {
-            w.destroy(id);
+            Functions::new(&mut w).area_of_effect_destroy_event(id);
         }
         synced(&mut w, area, &mut g);
         assert_eq!(g.placeable_count(10, 10), 0);

@@ -112,10 +112,11 @@ impl World {
     }
 
     /// `area`'s layout read: its grid in place of the area left's, with the install's placeable `types`
-    /// (`AreaGridMap::AddAreaGrid` 0x00A48E30). The objects already in the area stamp it as the exe's did into a grid that
+    /// (`AreaGridMap::AddAreaGrid` 0x00A48E30). The objects already in the area, placeables and stationary areas of effect, stamp it as the exe's did into a grid that
     /// was there from the area's load on ([`World::restore_walk_patches`]): a grid read again starts with no stamp.
     pub fn set_walk_grid(&mut self, area: u32, grid: WalkGrid, types: Arc<dyn PlaceableTypes>) {
         self.walk_grids.insert(area, grid, types);
         self.restore_walk_patches(area);
+        crate::game::combat::aoe::count_areas_of_effect_on_walk_grid(self, area);
     }
 }
