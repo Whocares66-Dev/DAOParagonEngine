@@ -187,8 +187,8 @@ fn a_stat_that_takes_the_wearers_health_to_0_kills_it() {
     b.w.set_property_rows(rows);
     let c = b.stranger();
     b.with(|f| {
-        f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
-        f.set_property(c, crate::game::combat::HEALTH, CURRENT, 50.0);
+        crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, BASE, 50.0);
+        crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, CURRENT, 50.0);
     });
     let boots = b.create("boots", c, 1);
     assert!(b.equip(c, boots, BOOTS, ACTIVE));

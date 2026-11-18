@@ -274,14 +274,14 @@ fn standing_in_a_trigger() -> (World, u32, u32) {
 /// The creature's health written to 0 by its stats' writer, which tells it (the health handler's death).
 fn kill(w: &mut World, c: u32) {
     rule(w, None, |f| {
-        f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0)
+        crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0)
     });
 }
 
 /// The creature's health written above 0 by its stats' writer (the health handler's revive).
 fn revive(w: &mut World, c: u32) {
     rule(w, None, |f| {
-        f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 10.0)
+        crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 10.0)
     });
 }
 
@@ -1349,7 +1349,7 @@ fn a_revive_removes_the_innate_interactive_markers() {
         }
         w.set_dead_for_test(c, true);
         rule(&mut w, None, |f| {
-            f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 1.0)
+            crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 1.0)
         });
         let valid: Vec<_> = effect_on(&w, c).iter().map(|e| e.id).collect();
         assert_eq!(valid, ids, "{case}");

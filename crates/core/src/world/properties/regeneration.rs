@@ -17,12 +17,12 @@ const PERIOD_IN_COMBAT_MS: f32 = 2000.0;
 
 /// One creature's regeneration at its turn in the world pass, `seconds` the frame's. In a held world (a cutscene) nothing
 /// runs.
-pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
-    f.read_property_tables();
-    if f.game.world.world_held() {
+pub fn regenerate_one(game: &mut crate::game::Game<'_>, id: u32, seconds: f32) {
+    crate::world::properties::read_property_tables(game);
+    if game.world.world_held() {
         return;
     }
-    let world = &mut *f.game.world;
+    let world = &mut *game.world;
     let own_ms = world.update_ms(id, seconds * 1000.0);
     let Some(o) = world.get_mut(id) else { return };
     if o.kind != ObjectType::Creature {
@@ -42,6 +42,6 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
             o.properties.regenerate_all(in_combat);
         }
     }
-    f.notify_property_changed(id, HEALTH, old_health, true); // 0x0071B201
-    f.notify_property_changed(id, MANA_STAMINA, old_mana, true); // 0x0071B214
+    crate::world::creature::life::notify_property_changed(game, id, HEALTH, old_health, true); // 0x0071B201
+    crate::world::creature::life::notify_property_changed(game, id, MANA_STAMINA, old_mana, true); // 0x0071B214
 }

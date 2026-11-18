@@ -458,7 +458,7 @@ fn statue_block_with(
     crate::game::combat::threat::threat_update(&mut f.game, id, ms);
     crate::game::creature_update::check_roam_distance(f.game.world, id, ms);
     crate::game::combat::combat_data::clear_creatures_target_if_gone(f.game.world, id);
-    crate::world::properties::regeneration::regenerate_one(f, id, crate::ai::ai_slice::secs_of_ms(ms));
+    crate::world::properties::regeneration::regenerate_one(&mut f.game, id, crate::ai::ai_slice::secs_of_ms(ms));
     crate::game::combat::melee_ring::refresh_melee_ring(
         f.game.world,
         f.game.tables(),

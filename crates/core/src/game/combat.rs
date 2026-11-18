@@ -377,10 +377,10 @@ pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i3
 /// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record.
 pub(crate) fn ability_available(game: &mut Game<'_>, o: u32, ability: i32) -> bool {
     let d = game.tables();
-    let level = through_functions(game, |f| f.property(o, 15, TOTAL)).unwrap_or(0.0);
+    let level = through_functions(game, |f| crate::world::creature::life::property(&mut f.game, o, 15, TOTAL)).unwrap_or(0.0);
     let mut bases = std::collections::HashMap::new();
     if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
-        let base = through_functions(game, |f| f.property(o, attribute, crate::world::properties::BASE));
+        let base = through_functions(game, |f| crate::world::creature::life::property(&mut f.game, o, attribute, crate::world::properties::BASE));
         bases.insert(attribute, base.unwrap_or(0.0));
     }
     let world = &*game.world;
@@ -411,7 +411,7 @@ pub fn has_ability_pre_requisites(game: &mut Game<'_>, args: &str) -> Option<boo
 /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`](crate::game::abilities::gate::use_conditions)
 /// passed.
 pub(crate) fn conditions_met(game: &mut Game<'_>, o: u32, ability: i32, asked: i32) -> bool {
-    through_functions(game, |f| f.read_property_tables());
+    through_functions(game, |f| crate::world::properties::read_property_tables(&mut f.game));
     gate::use_conditions(game.world, Some(game.tables()), o, ability, asked).0
 }
 

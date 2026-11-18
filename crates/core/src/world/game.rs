@@ -1255,7 +1255,7 @@ mod tests {
         property: i32,
         kind: crate::world::properties::PropertyValue,
     ) -> Option<f32> {
-        crate::scripting::delivery::functions(world).property(o, property, kind)
+        crate::world::creature::life::property(&mut crate::scripting::delivery::functions(world).game, o, property, kind)
     }
 
     fn death_effects(world: &crate::world::World, o: u32) -> usize {

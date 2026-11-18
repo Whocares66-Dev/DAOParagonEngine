@@ -212,7 +212,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     seed_achievements(&mut world, install);
     // The property definitions (CreatureProperties::LoadDefinitions 0x007964F0) are read when the engine starts.
     with_world_functions(&mut world, install, &mut ScriptCache::default(), None, |f| {
-        paragon_core::world::properties::load_property_rows(f)
+        paragon_core::world::properties::load_property_rows(&mut f.game)
     });
     // The module's journal and the party's plot manager (`CCModule::CCModule` 0x00604410, `CCParty::EnsurePlotManager`
     // 0x0062EBC0 -> `PlotManager::LoadPlotResources` 0x0075DB80): every plot entered, the codex and the quest headings.

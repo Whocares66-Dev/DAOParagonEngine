@@ -202,7 +202,7 @@ impl Functions<'_> {
         let value = i32::from(value as i16); // 0x0065A298
         match self.game.world.object(o).map(|x| x.kind) {
             Some(ObjectType::Creature) => {
-                self.set_property(
+                crate::world::creature::life::set_property(&mut self.game, 
                     o,
                     crate::game::combat::HEALTH,
                     crate::world::properties::CURRENT,
@@ -1971,8 +1971,8 @@ mod set_health_tests {
         w.set_property_rows(rows);
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.set_property(c, HEALTH, BASE, 50.0);
-        f.set_property(c, HEALTH, CURRENT, 50.0);
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, BASE, 50.0);
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, 50.0);
         (w, area, c)
     }
 
@@ -2002,7 +2002,7 @@ mod set_health_tests {
         set_health(&mut w, c, 30);
         assert_eq!(get_health(&mut w, c), [Value::Int(30)]);
         assert_eq!(
-            crate::scripting::delivery::functions(&mut w).property(c, HEALTH, BASE),
+            crate::world::creature::life::property(&mut crate::scripting::delivery::functions(&mut w).game, c, HEALTH, BASE),
             Some(50.0)
         );
         assert!(!w.creature_dead(c));
@@ -2139,9 +2139,9 @@ mod get_max_health_tests {
         let (mut w, area) = health_world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.set_property(c, HEALTH, BASE, 40.7);
-        f.set_property(c, HEALTH, MODIFIER, 10.0);
-        f.set_property(c, HEALTH, CURRENT, 12.0);
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, BASE, 40.7);
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, MODIFIER, 10.0);
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, 12.0);
         assert_eq!(get_max_health(&mut w, c), [Value::Int(50)]);
     }
 

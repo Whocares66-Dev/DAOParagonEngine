@@ -36,7 +36,7 @@ pub(crate) fn modify_properties(game: &mut Game<'_>, object: u32, e: &EffectData
         };
         for p in properties {
             through_functions(game, |f| {
-                f.update_property_flagged(object, p, VALUE_MODIFIER, change, true)
+                crate::world::creature::life::update_property_flagged(&mut f.game, object, p, VALUE_MODIFIER, change, true)
             });
         }
     }

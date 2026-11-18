@@ -96,12 +96,12 @@ pub(crate) mod tests {
         w.put_in_area(hero, module);
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
-        f.set_property(c, crate::game::combat::HEALTH, CURRENT, 10.0);
-        f.set_property(c, crate::game::combat::MANA_STAMINA, BASE, 30.0);
-        f.set_property(c, crate::game::combat::MANA_STAMINA, CURRENT, 5.0);
-        f.set_property(c, HEALTH_REGEN, BASE, 4.0);
-        f.set_property(c, MANA_REGEN, BASE, 2.0);
+        crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, BASE, 50.0);
+        crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, CURRENT, 10.0);
+        crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::MANA_STAMINA, BASE, 30.0);
+        crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::MANA_STAMINA, CURRENT, 5.0);
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH_REGEN, BASE, 4.0);
+        crate::world::creature::life::set_property(&mut f.game, c, MANA_REGEN, BASE, 2.0);
         (w, c)
     }
 

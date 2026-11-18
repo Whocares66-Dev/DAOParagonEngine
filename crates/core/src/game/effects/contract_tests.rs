@@ -513,7 +513,7 @@ fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
     use crate::world::properties::CURRENT;
     let old = w.get(c).map_or(0.0, |o| o.properties.value(HEALTH, CURRENT));
     w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, value);
-    rule(w, None, |f| f.notify_property_changed(c, HEALTH, old, true)).1
+    rule(w, None, |f| crate::world::creature::life::notify_property_changed(&mut f.game, c, HEALTH, old, true)).1
 }
 
 // An update: one holder's update of its effects, as its object's update runs it (`SEffectsHolder::UpdateEffects`

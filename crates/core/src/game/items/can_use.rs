@@ -253,12 +253,12 @@ impl Functions<'_> {
                     .world
                     .get(creature)
                     .is_some_and(|o| o.abilities.holds(COMBAT_MAGIC));
-                let strength = self.property(creature, 1, TOTAL).unwrap_or(0.0);
-                let magic = self.property(creature, 4, TOTAL).unwrap_or(0.0);
+                let strength = crate::world::creature::life::property(&mut self.game, creature, 1, TOTAL).unwrap_or(0.0);
+                let magic = crate::world::creature::life::property(&mut self.game, creature, 4, TOTAL).unwrap_or(0.0);
                 let has = |a: i32| a == COMBAT_MAGIC && has_magic;
                 let total = |p: i32| if p == 1 { strength } else { magic };
                 let (property, value) = item_requirement(d, base, material, index, Some((&has, &total)));
-                let total = self.property(creature, property, TOTAL).unwrap_or(0.0);
+                let total = crate::world::creature::life::property(&mut self.game, creature, property, TOTAL).unwrap_or(0.0);
                 if !meets_item_requirement(total, value, in_pool) {
                     return false;
                 }

@@ -123,7 +123,7 @@ impl Functions<'_> {
                 }
                 self.add_ability(o, ability, None, Acquisition::Live); // CALL 0x0071EAC0 at 0x00669BCB
                 if third != 0 && crate::game::party::membership::in_pool(self.game.world, o) {
-                    self.alert_ability_given(o, ability, kind.flatten().unwrap_or(0));
+                    crate::world::creature::alert_ability_given(&mut self.game, o, ability, kind.flatten().unwrap_or(0));
                 }
             }
             _ => {

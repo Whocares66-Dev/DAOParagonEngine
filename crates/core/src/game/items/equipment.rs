@@ -525,7 +525,7 @@ impl Functions<'_> {
         };
         let stats = stats_of(data, i.base_item, i.material);
         for (p, v) in &stats {
-            self.update_property_flagged(creature, *p, MODIFIER, *v, true); // CALL 0x0071B5AC
+            crate::world::creature::life::update_property_flagged(&mut self.game, creature, *p, MODIFIER, *v, true); // CALL 0x0071B5AC
         }
         if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
             i.applied = stats;
@@ -538,7 +538,7 @@ impl Functions<'_> {
         let applied =
             crate::game::items::inventory::item_mut(self.game.world, item).map(|i| std::mem::take(&mut i.applied));
         for (p, v) in applied.unwrap_or_default() {
-            self.update_property_flagged(creature, p, MODIFIER, -v, true); // CALL 0x0071B5AC
+            crate::world::creature::life::update_property_flagged(&mut self.game, creature, p, MODIFIER, -v, true); // CALL 0x0071B5AC
         }
     }
 

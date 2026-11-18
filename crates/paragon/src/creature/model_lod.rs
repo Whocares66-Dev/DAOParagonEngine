@@ -168,8 +168,7 @@ fn show_lod(
     }
     for object in swapped {
         world.0.with_installed_tables(|f| {
-            paragon_core::world::creature::model_loaded::on_model_loaded(
-                f,
+            paragon_core::world::creature::model_loaded::on_model_loaded(&mut f.game,
                 object,
                 paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
             )

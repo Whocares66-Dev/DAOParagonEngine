@@ -97,14 +97,14 @@ pub(crate) fn health_thirty_of_fifty(w: &mut World) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let mut f = crate::scripting::delivery::functions(w);
-    f.set_property(c, crate::game::combat::HEALTH, crate::world::properties::BASE, 50.0);
-    f.set_property(c, crate::game::combat::HEALTH, crate::world::properties::CURRENT, 30.0);
+    crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, crate::world::properties::BASE, 50.0);
+    crate::world::creature::life::set_property(&mut f.game, c, crate::game::combat::HEALTH, crate::world::properties::CURRENT, 30.0);
     c
 }
 
 /// Sets the creature's Health current as `SetCreatureProperty` does, and reads it back.
 pub(crate) fn set_health_current(w: &mut World, c: u32, value: f32) -> f32 {
-    crate::scripting::delivery::functions(w).set_property(
+    crate::world::creature::life::set_property(&mut crate::scripting::delivery::functions(w).game, 
         c,
         crate::game::combat::HEALTH,
         crate::world::properties::CURRENT,

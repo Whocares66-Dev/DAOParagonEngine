@@ -21,7 +21,7 @@ fn write_health(w: &mut World, c: u32, by: By, value: f32) {
         By::Script => set(w, c, HEALTH, CURRENT, value),
         By::Engine => {
             let delta = value - get(w, c, HEALTH, CURRENT);
-            crate::scripting::delivery::functions(w).update_property(
+            crate::world::creature::life::update_property(&mut crate::scripting::delivery::functions(w).game, 
                 c,
                 HEALTH,
                 crate::world::properties::CURRENT,
@@ -228,7 +228,7 @@ fn a_creature_saved_dead_is_dead_after_the_load() {
             ..Default::default()
         };
         give_effect(&mut w, me, death);
-        crate::world::creature::life::die_if_saved_dead(&mut crate::scripting::delivery::functions(&mut w), me);
+        crate::world::creature::life::die_if_saved_dead(&mut crate::scripting::delivery::functions(&mut w).game, me);
         assert_eq!(is_dead(&mut w, me), c.dead, "{}", c.name);
         assert_eq!(get(&mut w, me, HEALTH, CURRENT), c.health, "{}", c.name);
         assert_eq!(

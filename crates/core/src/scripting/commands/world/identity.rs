@@ -98,8 +98,7 @@ impl Functions<'_> {
         // waypoint too, and no object, -1.
         let o = m.pop_object()?;
         let v = match self.game.world.get(o).map(|o| o.kind) {
-            Some(ObjectType::Creature) => self
-                .property(o, crate::game::combat::HEALTH, crate::world::properties::TOTAL)
+            Some(ObjectType::Creature) => crate::world::creature::life::property(&mut self.game, o, crate::game::combat::HEALTH, crate::world::properties::TOTAL)
                 .map_or(0, |v| v as i32),
             Some(ObjectType::Placeable) => self
                 .game

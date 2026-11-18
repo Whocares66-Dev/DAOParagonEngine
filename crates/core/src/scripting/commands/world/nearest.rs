@@ -79,7 +79,7 @@ impl Functions<'_> {
                 .object(from)
                 .and_then(|o| self.game.world.area(from).map(|area| (area, o.position)));
             let found = source.map_or_else(Vec::new, |(area, at)| {
-                self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what) // 0x00671800
+                crate::world::creature::get_nearest_objects(&self.game, area, at, from, kind, count, living, perceived, include_self, &what) // 0x00671800
             });
             m.push(Value::array(crate::game::combat::OBJECTS, found));
             return Ok(());

@@ -262,9 +262,9 @@ fn the_model_load_draws_a_drawn_templates_weapons() {
         arm(&mut w, c, row.record, row.before.0, row.before.1, row.template);
         let mut f = crate::scripting::delivery::functions(&mut w);
         if row.at_load_end {
-            on_created(&mut f, c);
+            crate::world::creature::model_loaded::on_created(&mut f.game, c);
         } else {
-            on_model_loaded(&mut f, c, MODEL_LOADED);
+            crate::world::creature::model_loaded::on_model_loaded(&mut f.game, c, MODEL_LOADED);
         }
         assert_eq!(hands(&w, c), row.after, "{}", row.case);
         assert_eq!(

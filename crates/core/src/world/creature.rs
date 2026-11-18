@@ -83,108 +83,106 @@ pub fn state_key(name: &str) -> Option<&'static str> {
     STATE_KEYS.iter().copied().find(|k| *k == name)
 }
 
-impl Functions<'_> {
-    /// The body of script command 433 (GetNearestObject) and of 127, 434 and 435 (GetNearestObjectByHostility,
-    /// GetNearestObjectToLocation, GetNearestObjectByTag), which share its handler 0x00671510.
-    ///
-    /// The GetNearestObject* search (ScriptBackend::GetNearestObjects 0x006849C0 and its filter
-    /// 0x0067FEC0; lib-agent-2's reading, 2026-10-18, lib-agent-2-nearest.md): the objects of the
-    /// source's area, nearest first by squared 3-D distance from `at`, as many as asked (0 or
-    /// fewer is 1), each passing, in order:
-    /// - active, unless a tag is asked for (scripts find a creature they set inactive by its tag,
-    ///   bhm100tr_jowan_caught's Irving, Greagoir and Duncan);
-    /// - the type mask (OBJECT_TYPE_* bits);
-    /// - the tag, compared without case (`ECString::EqualsNoCase` in the filter 0x0067FEC0, whose body 0x004C0350 lowers A-Z);
-    /// - the group, unless -1;
-    /// - hostile to the source by IsObjectHostile's rule (0x0064B900, both creatures), when asked;
-    /// - living, when asked: the health slot (+0x120) above 0, so an item (-1) never is;
-    /// - perceived, when asked: in the source creature's perceived set (+0xC18), membership alone
-    ///   (sight and stealth decide what goes in the set, perception.rs). A source that is not a
-    ///   creature dereferences null in the exe; here it perceives nothing.
-    ///
-    /// The source itself only with `include_self`. Equal distances keep the exe's scan order, the
-    /// area's list sorted by x walked outward from the source (0x006849C0, as `World::objects_by_x` holds it).
-    pub(crate) fn get_nearest_objects(
-        &self,
-        area: u32,
-        at: Vec3,
-        from: u32,
-        kind: i32,
-        count: i32,
-        living: bool,
-        perceived: bool,
-        include_self: bool,
-        what: &Nearest,
-    ) -> Vec<Value> {
-        let seen = self
-            .game
-            .world
-            .get(from)
-            .filter(|o| o.kind == ObjectType::Creature)
-            .map(|o| o.creature.perception.perceived().collect::<Vec<_>>())
-            .unwrap_or_default();
-        let passes = |o: &crate::world::state::object::Object| {
-            (o.is_active() || !what.tag.is_empty())
-                && (kind == -1 || o.kind.bit() & kind != 0)
-                && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
-                && (what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
-                && (!what.hostile || crate::game::combat::hostile_to(self.game.world, o.id, from))
-                && (!living || crate::world::properties::health_of(self.game.world, o.id) > 0)
-                && (!perceived || seen.contains(&o.id))
-        };
-        // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02: none, no result),
-        // the source first at distance 0 with include_self when it passes the filter, then the list walked outward from the
-        // source's index. An id already held is skipped, an id the world no longer has is skipped, and an object that fails the
-        // filter is skipped without a stop test.
-        let sorted = self.game.world.objects_by_x(area);
-        let Some(start) = sorted.iter().position(|&id| id == from) else {
-            return Vec::new();
-        };
-        let wanted = count.max(1) as usize; // 0x00671510 clamps the count to at least 1 before the call
-        let mut found: Vec<(f32, u32)> = Vec::new();
-        if include_self && self.game.world.get(from).is_some_and(passes) {
-            found.insert(0, (0.0, from));
-        }
-        // The walk from the source's index (0x00684D71-0x00684DA3, one code with 0x00684DD0's: `area_index::walk_nearest`),
-        // the ends of the list at 0x00684B8F and 0x00684BB7, the stop test at 0x00684CAD, the insertion at 0x00684D2F.
-        let world = &*self.game.world;
-        let found = crate::world::area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
-            world.get(id).filter(|o| passes(o)).map(|o| o.position)
-        });
-        // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
-        found
-            .into_iter()
-            .take(wanted)
-            .map(|(_, id)| Value::Object(id))
-            .collect()
+/// The body of script command 433 (GetNearestObject) and of 127, 434 and 435 (GetNearestObjectByHostility,
+/// GetNearestObjectToLocation, GetNearestObjectByTag), which share its handler 0x00671510.
+///
+/// The GetNearestObject* search (ScriptBackend::GetNearestObjects 0x006849C0 and its filter
+/// 0x0067FEC0; lib-agent-2's reading, 2026-10-18, lib-agent-2-nearest.md): the objects of the
+/// source's area, nearest first by squared 3-D distance from `at`, as many as asked (0 or
+/// fewer is 1), each passing, in order:
+/// - active, unless a tag is asked for (scripts find a creature they set inactive by its tag,
+///   bhm100tr_jowan_caught's Irving, Greagoir and Duncan);
+/// - the type mask (OBJECT_TYPE_* bits);
+/// - the tag, compared without case (`ECString::EqualsNoCase` in the filter 0x0067FEC0, whose body 0x004C0350 lowers A-Z);
+/// - the group, unless -1;
+/// - hostile to the source by IsObjectHostile's rule (0x0064B900, both creatures), when asked;
+/// - living, when asked: the health slot (+0x120) above 0, so an item (-1) never is;
+/// - perceived, when asked: in the source creature's perceived set (+0xC18), membership alone
+///   (sight and stealth decide what goes in the set, perception.rs). A source that is not a
+///   creature dereferences null in the exe; here it perceives nothing.
+///
+/// The source itself only with `include_self`. Equal distances keep the exe's scan order, the
+/// area's list sorted by x walked outward from the source (0x006849C0, as `World::objects_by_x` holds it).
+pub(crate) fn get_nearest_objects(
+    game: &crate::game::Game<'_>,
+    area: u32,
+    at: Vec3,
+    from: u32,
+    kind: i32,
+    count: i32,
+    living: bool,
+    perceived: bool,
+    include_self: bool,
+    what: &Nearest,
+) -> Vec<Value> {
+    let seen = self
+        .game
+        .world
+        .get(from)
+        .filter(|o| o.kind == ObjectType::Creature)
+        .map(|o| o.creature.perception.perceived().collect::<Vec<_>>())
+        .unwrap_or_default();
+    let passes = |o: &crate::world::state::object::Object| {
+        (o.is_active() || !what.tag.is_empty())
+            && (kind == -1 || o.kind.bit() & kind != 0)
+            && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
+            && (what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
+            && (!what.hostile || crate::game::combat::hostile_to(game.world, o.id, from))
+            && (!living || crate::world::properties::health_of(game.world, o.id) > 0)
+            && (!perceived || seen.contains(&o.id))
+    };
+    // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02: none, no result),
+    // the source first at distance 0 with include_self when it passes the filter, then the list walked outward from the
+    // source's index. An id already held is skipped, an id the world no longer has is skipped, and an object that fails the
+    // filter is skipped without a stop test.
+    let sorted = game.world.objects_by_x(area);
+    let Some(start) = sorted.iter().position(|&id| id == from) else {
+        return Vec::new();
+    };
+    let wanted = count.max(1) as usize; // 0x00671510 clamps the count to at least 1 before the call
+    let mut found: Vec<(f32, u32)> = Vec::new();
+    if include_self && game.world.get(from).is_some_and(passes) {
+        found.insert(0, (0.0, from));
     }
+    // The walk from the source's index (0x00684D71-0x00684DA3, one code with 0x00684DD0's: `area_index::walk_nearest`),
+    // the ends of the list at 0x00684B8F and 0x00684BB7, the stop test at 0x00684CAD, the insertion at 0x00684D2F.
+    let world = &*game.world;
+    let found = crate::world::area_index::walk_nearest(&sorted, start, at, wanted, found, |id| {
+        world.get(id).filter(|o| passes(o)).map(|o| o.position)
+    });
+    // The caller (the command's handler, 0x00671828) keeps the first `count` of the list given.
+    found
+        .into_iter()
+        .take(wanted)
+        .map(|(_, id)| Value::Object(id))
+        .collect()
+}
 
-    /// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record
-    /// (`GuiAbilityRecords::Find` 0x0062C730: here an abi_base row) exists and its GUIType (+0x1B8) is not 12; the record's
-    /// name (+0x1C8, `NameStrRef`, hash 0x3273F70D, read at 0x0062CA5B) and icon (+0xD0, `Icon`) go with it. The record is an abi_base row:
-    /// `GuiAbilityRecords::Find` (0x0062C730) reads each field of it from table 1 by column hash (GUIType 0xDE32796D into
-    /// +0x1B8 at 0x0062C97D).
-    pub(crate) fn alert_ability_given(&mut self, creature: u32, ability: i32, kind: i32) {
-        let Some(d) = self.game.tables else { return };
-        let Some(ability_type) = d.m2da_int(1, "AbilityType", ability, "") else {
-            return;
-        };
-        if d.m2da_int(1, "GUIType", ability, "") == Some(GUI_TYPE_HIDDEN) {
-            return;
-        }
-        let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
-        let icon = d.m2da_string(1, "Icon", ability, "").unwrap_or_default();
-        self.game
-            .world
-            .interface
-            .alert_requests
-            .push(crate::gui::AlertRequest::UberAbility {
-                creature,
-                ability,
-                kind,
-                name,
-                icon,
-                ability_type,
-            });
+/// The banner of an ability given (`Notifications::AddUberAbilityAlert` 0x006291C0): only when the ability's GUI record
+/// (`GuiAbilityRecords::Find` 0x0062C730: here an abi_base row) exists and its GUIType (+0x1B8) is not 12; the record's
+/// name (+0x1C8, `NameStrRef`, hash 0x3273F70D, read at 0x0062CA5B) and icon (+0xD0, `Icon`) go with it. The record is an abi_base row:
+/// `GuiAbilityRecords::Find` (0x0062C730) reads each field of it from table 1 by column hash (GUIType 0xDE32796D into
+/// +0x1B8 at 0x0062C97D).
+pub(crate) fn alert_ability_given(game: &mut crate::game::Game<'_>, creature: u32, ability: i32, kind: i32) {
+    let Some(d) = game.tables else { return };
+    let Some(ability_type) = d.m2da_int(1, "AbilityType", ability, "") else {
+        return;
+    };
+    if d.m2da_int(1, "GUIType", ability, "") == Some(GUI_TYPE_HIDDEN) {
+        return;
     }
+    let name = d.m2da_int(1, "NameStrRef", ability, "").unwrap_or(0);
+    let icon = d.m2da_string(1, "Icon", ability, "").unwrap_or_default();
+    self.game
+        .world
+        .interface
+        .alert_requests
+        .push(crate::gui::AlertRequest::UberAbility {
+            creature,
+            ability,
+            kind,
+            name,
+            icon,
+            ability_type,
+        });
 }

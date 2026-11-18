@@ -273,8 +273,8 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
 
 /// The definitions read when the engine starts (`CreatureProperties::LoadDefinitions` 0x007964F0), so a host's reading of
 /// a creature's properties sees the kinds, the limits and the engine links from the first frame.
-pub fn load_property_rows(f: &mut Functions<'_>) {
-    f.read_property_tables();
+pub fn load_property_rows(game: &mut crate::game::Game<'_>) {
+    read_property_tables(game);
 }
 
 /// One element of a creature's attribute mirror, the interface's `Attributes.<id>` (a `CCreatureAttribute`: Base +0x58,
@@ -341,27 +341,25 @@ pub enum TreeOrder {
     WeaponTrees { equip: bool },
 }
 
-impl Functions<'_> {
-    /// The definitions tables read once, where the functions have them: properties.gda's and HeroicStats' rows into the
-    /// prototypes; and, once the hero is set up, HeroicPartyStats' rows into the party-wide set (the second half of
-    /// `LoadHeroicDefinitions` 0x007966D0 runs for the hero alone: `isHero != 1` returns before it, the `JNZ` at
-    /// 0x00796811). Tables that give no rows leave the definitions of a world with no tables.
-    pub(crate) fn read_property_tables(&mut self) {
-        let Some(data) = self.game.tables else { return };
-        if !self.game.world.property_tables_read {
-            self.game.world.property_tables_read = true;
-            let rows = definitions::read_creature_rows(data);
-            if !rows.is_empty() {
-                self.game
-                    .world
-                    .install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
-            }
+/// The definitions tables read once, where the functions have them: properties.gda's and HeroicStats' rows into the
+/// prototypes; and, once the hero is set up, HeroicPartyStats' rows into the party-wide set (the second half of
+/// `LoadHeroicDefinitions` 0x007966D0 runs for the hero alone: `isHero != 1` returns before it, the `JNZ` at
+/// 0x00796811). Tables that give no rows leave the definitions of a world with no tables.
+pub(crate) fn read_property_tables(game: &mut crate::game::Game<'_>) {
+    let Some(data) = game.tables else { return };
+    if !game.world.property_tables_read {
+        game.world.property_tables_read = true;
+        let rows = definitions::read_creature_rows(data);
+        if !rows.is_empty() {
+            self.game
+                .world
+                .install_property_definitions(Arc::new(Definitions::from_rows(&rows)));
         }
-        let hero_set_up = self.game.world.is_hero(self.game.world.hero());
-        if self.game.world.property_definitions.tables_read() && !self.game.world.party_rows_loaded && hero_set_up {
-            self.game.world.party_properties = definitions::party_list(&definitions::read_party_rows(data));
-            self.game.world.party_rows_loaded = true;
-        }
+    }
+    let hero_set_up = game.world.is_hero(game.world.hero());
+    if game.world.property_definitions.tables_read() && !game.world.party_rows_loaded && hero_set_up {
+        game.world.party_properties = definitions::party_list(&definitions::read_party_rows(data));
+        game.world.party_rows_loaded = true;
     }
 }
 

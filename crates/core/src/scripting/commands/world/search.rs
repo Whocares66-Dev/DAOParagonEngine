@@ -38,7 +38,7 @@ impl Functions<'_> {
             .map(|f| f.position)
             .zip(self.game.world.area(from));
         let found = source.and_then(|(at, area)| {
-            let nearest = self.get_nearest_objects(area, at, from, -1, 1, false, false, include_self, &what); // CALL GetNearestObjects 0x0066DC0A
+            let nearest = crate::world::creature::get_nearest_objects(&self.game, area, at, from, -1, 1, false, false, include_self, &what); // CALL GetNearestObjects 0x0066DC0A
             match nearest[..] {
                 [Value::Object(id), ..] => Some(id),
                 _ => None,

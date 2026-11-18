@@ -793,7 +793,7 @@ fn make_area_contents(
         // 0x006C04C0 in its first mode: a template with WeaponsDrawn raises the draws of both hands at once, with no clip, and
         // the statue byte is given again to SetIsStatue) and a restored body's interactive effect.
         crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
-            paragon_core::world::creature::model_loaded::on_created(f, object)
+            paragon_core::world::creature::model_loaded::on_created(&mut f.game, object)
         });
         if let (Some(d), Some((entity, built))) = (d.as_deref_mut(), drawn_as) {
             d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));

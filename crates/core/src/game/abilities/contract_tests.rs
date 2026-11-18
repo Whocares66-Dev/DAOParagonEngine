@@ -230,22 +230,22 @@ pub(super) fn item(w: &mut World, tag: &str, base: i32) -> u32 {
 /// Health at `current` of a maximum of `max`, as a script's SetCreatureProperty writes them.
 pub(super) fn health(w: &mut World, c: u32, max: f32, current: f32) {
     rule(w, |f| {
-        f.set_property(c, HEALTH, BASE, max);
-        f.set_property(c, HEALTH, CURRENT, current);
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, BASE, max);
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, current);
     });
 }
 
 /// Mana or stamina at `current` of a maximum of `max`, as a script's SetCreatureProperty writes them.
 pub(super) fn mana(w: &mut World, c: u32, max: f32, current: f32) {
     rule(w, |f| {
-        f.set_property(c, MANA_STAMINA, BASE, max);
-        f.set_property(c, MANA_STAMINA, CURRENT, current);
+        crate::world::creature::life::set_property(&mut f.game, c, MANA_STAMINA, BASE, max);
+        crate::world::creature::life::set_property(&mut f.game, c, MANA_STAMINA, CURRENT, current);
     });
 }
 
 /// `amount` added to property `p`'s modifier, as an effect's apply adds it (`AddModifier` 0x0071B2D0).
 pub(super) fn add_modifier(w: &mut World, c: u32, p: i32, amount: f32) {
-    rule(w, |f| f.update_property(c, p, MODIFIER, amount));
+    rule(w, |f| crate::world::creature::life::update_property(&mut f.game, c, p, MODIFIER, amount));
 }
 
 /// An item of base `base` put in `slot` of `c`, then the equip handler's call (`ReapplyPassivesForCondition`
