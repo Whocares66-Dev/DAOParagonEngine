@@ -1,12 +1,96 @@
-//! The commands' contract (the commands page's part 5), a property a test, at the boundary a script, a player or a save
-//! observes: a command made and queued by the script commands, the world's update of the owner (`AIMaster::UpdateObjects`
-//! 0x0064B010, whose last call for each object is `CCObject::StepCommands` 0x0073D320), and the events the owner's script
-//! is given. Each property is exact (an order, a result number, a whole step) unless its test says otherwise.
+//! The command chain's requirements (the commands as the exe has them, GOG 1.05), each the description of the one test
+//! that checks it, a file a mechanism under `contract_tests/`: the queue and its clears (`queueing`), the owner's step,
+//! a command's end and its COMMAND_COMPLETE (`step`), what each command's start and sub-actions do (`starts`, `walks`,
+//! `animations`), the script commands that make and read a command (`command_data`), the locations, facings and event
+//! structures the same script commands handle (`places`), and a save of the queue and the command under way (`saves`).
+//! A test changes the owner as a script does (the script commands), as the world's update does (the owner's step,
+//! [`Stage::frame`]), as the player does (a player's command) or as a load does, and reads what a script reads, an
+//! event a script hears or a save writes.
+//!
+//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
+//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
+//! returns), `at the next update` (the owner's next step), `within N updates` or `within N ms`, `for`, `until`,
+//! `before`, `after`, `never`, `in this order`; a continuous value carries its tolerance. Several cases of one
+//! requirement are one test with a named case table. Timings over updates are asserted with
+//! [`crate::test_support::trace`].
 //!
 //! The owner's body is the bare one of the command step's own tests ([`Bare`]: no level), and an attack's carrier is run
 //! as the app's performer runs it ([`Stage::frame`]): those two calls are the steps the app holds. A creature the test
 //! animates ([`Stage::animate`]) walks as a drawn one: the client pass updates its movement controller with the stage's
 //! movement clips ([`StageClips`]: a stop clip whose root motion carries it) and places it, as the app's walk does.
+//!
+//! # Open list
+//!
+//! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
+//! none of them is a test until it is settled.
+//!
+//! The queue and its clears:
+//! 1. `World::add_command`, Paragon's engine path beside `queue_command`, runs a player's command's
+//!    PLAYER_COMMAND_ADDED and applies no add behaviour; the exe has the one path `CCObject::QueueCommand` 0x0073CD10.
+//!    Only the event is asked of it until the two paths are one.
+//! 2. `World::clear_all_commands` (callers in `cast/use_ability.rs`, `combat/ability.rs`) drops static commands where
+//!    the exe's `ForScript_ClearAllCommands(1, 0)` keeps them (0x0073C930: 0x0073C985, 0x0073C9BE); its callers'
+//!    requirements are the abilities' and combat's.
+//!
+//! The step and the end:
+//! 3. For a step's end, COMMAND_COMPLETE runs before the creature's stop, ring release and record resets (0x00743EFA
+//!    before 0x00746A0C); the requirement asks the event inside the end and the resets done when it returns, not their
+//!    order: no script command reads the ring's claim or the records inside the event.
+//! 4. The time a creature's first step is told after it was inactive: `CCCreature::Update` 0x006BE4B0 returns at
+//!    0x006BE4D9 before the timer's step at 0x006BE58D, as for a dialogue's participant; asked for the participant
+//!    alone until `ObjectTimer::Update` 0x006FA1D0 is read against `SetActive` 0x006B5D90.
+//!
+//! The script commands of a command:
+//! 5. `CommandMoveToMultiLocations` (0x00673280) leaves int 1 at 0; Paragon puts the first place there too, so
+//!    GetCommandInt(c, 1) and a save's int 1 hold it.
+//! 6. A location with the empty orientation: `CommandMoveToLocation` (0x0066F1D2), `CommandFly` (0x0066F6DF) and
+//!    `CommandJumpToLocation` (0x0067010E) write vector 1 as it is; `CommandData::to_saved` drops a (0, 0, 0) vector 1,
+//!    the mark of a click's move.
+//! 7. A use of an ability's record: `to_saved` writes two objects and one float whatever SetCommandObject or
+//!    SetCommandFloat grew; `Command::Write` 0x007439C0 writes the block whole.
+//! 8. SetCommandFloat on a wait or an animation: the exe keeps the float (`CDataArrays::SetFloat` 0x00A5B7D0) and
+//!    GetCommandFloat reads it; Paragon drops it.
+//! 9. SetCommandFloat and SetCommandObject with an index below -1: the exe asks its vector for index + 1 unsigned
+//!    (0x00A5B84B, 0x00A5B9CB); Paragon clears the list as for -1. Open until the exe's failure path is read to its
+//!    end.
+//!
+//! The starts and sub-actions:
+//! 10. A play whose lead reaches past its first clip (an engine-made or loaded PlayAnimation): Paragon's set-up falls
+//!     through and asks only the next clip; the exe's set-up plays the first clip in the flag-0 branch of 0x007A4390
+//!     before the next clip's play at 0x007A47CB. The same for a loop asked 0 times.
+//! 11. A pose changed while an interaction's Enter plays: Paragon plays the pose phase twice after Enter (the asked
+//!     pose, then again as a changed pose); the exe compares the bag's ints with the creature's +0xC74/+0xC78 only in
+//!     the pose phase (0x007A6EA0), and which clip its first pose run plays is not settled.
+//! 12. An interaction's walk to its spot and turn, and a talk's walk to its spot and turn to the target
+//!     (`Commands::InteractStart` 0x00743690; `StartConversationStart` 0x007452A0, 0x00745512..0x007455A9), are asked
+//!     as the start's choice, not walked at the stage.
+//! 13. The use's line of sight is the host's ray (`Combat::LineOfSight` 0x0067C750); its requirement takes it as given.
+//! 14. The draw a weapon-set switch adds with weapons drawn is uninterruptible (`SwitchWeaponSetsStart` 0x00743570,
+//!     0x0074364B); no requirement clears softly between the switch and the draw's end.
+//! 15. A hard stop from outside the command (`MovementController::HardStop` 0x00A63AF0) keeps the walker's path in the
+//!     exe; Paragon drops it and the walk searches afresh. The requirement asks what both share: the walker arrives
+//!     with success.
+//! 16. A dead owner's steps other than its wait, its draw or sheathe and its swing answer 0 in Paragon
+//!     (`run_sub_action`, carry_out/step.rs), so a dead owner's jump to a location stays under way where
+//!     `JumpToLocation` 0x007A4100 fails it with -1 at 0x007A41A0.
+//! 17. The deathblow's end beyond the controller's count (`DeathblowEnd` 0x00747360: the time scale, the camera's
+//!     follow, the safe place) is not asked.
+//!
+//! Saves:
+//! 18. A use of an ability saved under way and loaded is not asked; the exe resumes the list exactly
+//!     (`CurrentActionQueue::Read` 0x00747100); settled by a requirement that saves a use mid-conjure and loads it.
+//! 19. A wait loaded under way: the step at which it answers 1 is not pinned, until the loaded owner's first timer step
+//!     (`ObjectTimer::Update` 0x006FA1D0) is read.
+//! 20. Some walks' requirements read the owner's sub-action list (the walk's goal, band and countdown, the walk through
+//!     places' mode), which is what a save writes (`SubAction::Write` 0x00743C70), not what a script reads; they go
+//!     through a save and a load once the saves' requirements take every walk whole.
+//!
+//! Where the tests belong:
+//! 21. `places`: the locations, facings, event structures and listeners are scripting's and the world objects'
+//!     (`CCObject::SetLocation`, `CCCreature::SetLocation`, `RemoveFromArea`); they are here because their code is in
+//!     `commands/script_commands.rs`, and move with it.
+//! 22. Eight tests in `commands/queue.rs` (`SetCooldown`, `ApplyEffect` type 2, `PlayMissEvadeReaction`) are the
+//!     abilities', effects' and combat's: left in place while those areas are reworked, to move to them after.
 
 use crate::ai::movement::frame_step::{Frame, StopClip};
 use crate::ai::movement::frame_update::MovementAnimation;
@@ -22,18 +106,17 @@ use crate::game::combat::attack::tests_support::pending_turn_recorder;
 use crate::game::commands::queue::{TABLE_COMMANDS, queue_player_command};
 use crate::game::commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EQUIP_ITEM, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION,
-    MOVE_TO_OBJECT, PLAY_ANIMATION, PLAYER_COMMAND_ADDED, SHEATHING, START_CONVERSATION, SUBACTION_WAIT, SUCCESSFUL,
+    MOVE_TO_OBJECT, PLAY_ANIMATION, PLAYER_COMMAND_ADDED, SHEATHING, START_CONVERSATION, SUCCESSFUL,
     SWITCH_WEAPON_SETS, TURN, USE_ABILITY, WAIT,
 };
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_ATTACK, COMMAND_EQUIP_ITEM,
-    COMMAND_JUMP_TO_LOCATION, COMMAND_MOVE_TO_LOCATION, COMMAND_MOVE_TO_OBJECT, COMMAND_PLAY_ANIMATION,
-    COMMAND_START_CONVERSATION, COMMAND_SWITCH_WEAPON_SET, COMMAND_TURN, COMMAND_UNSHEATHE_WEAPONS, COMMAND_WAIT,
-    GET_COMMAND_BY_INDEX, GET_COMMAND_QUEUE_SIZE, GET_COMMAND_TYPE, GET_CURRENT_COMMAND, GET_CURRENT_EVENT,
-    GET_EVENT_INTEGER, GET_EVENT_TYPE, GET_LOCAL_INT, GET_PREVIOUS_COMMAND, INT_TO_STRING, REMOVE_COMMAND,
-    SET_LOCAL_INT,
+    COMMAND_JUMP_TO_LOCATION, COMMAND_MOVE_TO_LOCATION, COMMAND_MOVE_TO_OBJECT, COMMAND_PLAY_ANIMATION, COMMAND_TURN,
+    COMMAND_UNSHEATHE_WEAPONS, COMMAND_WAIT, GET_COMMAND_BY_INDEX, GET_COMMAND_QUEUE_SIZE, GET_COMMAND_TYPE,
+    GET_CURRENT_COMMAND, GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, GET_LOCAL_INT, GET_PREVIOUS_COMMAND,
+    INT_TO_STRING, REMOVE_COMMAND, SET_LOCAL_INT,
 };
 use crate::scripting::events::{EventData, Scripts};
 use crate::scripting::machine::{Machine, Op, Pair, Script};
@@ -854,921 +937,11 @@ const BEHAVIOURS: Tables = Tables {
 /// The add behaviour a script passes to take the table's (`CMP [ESP+0x30], -1` in `CCObject::QueueCommand` 0x0073CD10).
 const FROM_TABLE: i32 = -1;
 
-/// Property 1 (`CCObject::QueueCommand` 0x0073CD10: `param_3 == 1` pushes at the front, any other value at the back;
-/// `ScriptCommand::ADDCOMMAND` 0x0066E0E0 hands the script's int on raw): a command lands at the front only for a front
-/// of exactly 1.
-#[test]
-fn p1_a_command_lands_at_the_front_only_for_a_front_of_exactly_one() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 1.0);
-    let turn = s.cmd(c, COMMAND_TURN, &[F(30.0)]).remove(0);
-    let play = s.cmd(c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
-    s.add(c, &wait, 0, 0, 0);
-    s.add(c, &turn, 1, 0, 0);
-    s.add(c, &play, 2, 0, 0);
-    assert_eq!(s.waiting(c), [TURN, WAIT, PLAY_ANIMATION]);
-}
-
-/// Property 1 (`CCObject::QueueCommand` 0x0073CD10 with `CCObject::GetCurrentCommandType` 0x0073C600): with the add
-/// behaviour -1 the type's row of commands.gda decides, its AddBehaviorSelf only when the command under way has the
-/// type; a command of the type that only waits in the queue does not count.
-#[test]
-fn p1_the_tables_self_column_counts_only_for_the_command_under_way() {
-    let (mut s, c) = alone();
-    s.data = Some(&BEHAVIOURS);
-    let first = s.wait(c, 5.0);
-    s.add(c, &first, 0, 0, FROM_TABLE);
-    // A Wait waits in the queue, none is under way: AddBehavior (0), nothing cleared.
-    let second = s.wait(c, 5.0);
-    s.add(c, &second, 0, 0, FROM_TABLE);
-    assert_eq!(s.waiting(c), [WAIT, WAIT]);
-    // The first is under way: AddBehaviorSelf (2), the hard clear.
-    s.frame(FRAME_MS);
-    assert_eq!((s.current(c), s.waiting(c)), (WAIT, vec![WAIT]));
-    let third = s.wait(c, 5.0);
-    s.add(c, &third, 0, 0, FROM_TABLE);
-    assert_eq!((s.current(c), s.waiting(c)), (0, vec![WAIT]));
-    assert_eq!(s.completes(c), [(WAIT, CLEARED)]);
-}
-
-/// Property 1 (`CCObject::QueueCommand` 0x0073CD10, the event built at 0x0073CD94 and run by `RunEventScript` at
-/// 0x0073CDD1; `CCObject::QueuePlayerCommand` 0x0073D060): a player's command runs PLAYER_COMMAND_ADDED (94) on the
-/// owner's script, creator and object 0 the owner and int 0 the type, before the add behaviour's clear and before the
-/// command is in the queue.
-#[test]
-fn p1_a_players_command_runs_player_command_added_before_the_clear_and_the_queueing() {
-    let (mut s, c) = alone();
-    s.data = Some(&BEHAVIOURS);
-    s.listen(c, Vec::new());
-    let (first, second) = (s.wait(c, 5.0), s.wait(c, 5.0));
-    s.give(c, &first);
-    s.give(c, &second);
-    s.frame(FRAME_MS);
-    let target = s.creature(Vec3::new(20.0, 0.0, 0.0));
-    let order = CommandData {
-        kind: ATTACK,
-        ints: vec![0],
-        objects: vec![target],
-        ..CommandData::default()
-    };
-    assert!(queue_player_command(&mut s.functions(), c, order, false));
-    assert_eq!(s.ran(c, PLAYER_COMMAND_ADDED), 1, "run before the call returned");
-    assert_eq!(s.seen(c, "kind"), PLAYER_COMMAND_ADDED);
-    assert_eq!(s.seen(c, "i0"), ATTACK);
-    let o = s.w.get(c).unwrap();
-    assert_eq!(o.locals.objects.get("o0").copied(), Some(c));
-    assert_eq!(o.locals.objects.get("creator").copied(), Some(c));
-    // As the event ran: the Wait still under way, the other Wait alone in the queue.
-    assert_eq!((s.seen(c, "cur"), s.seen(c, "queued")), (WAIT, 1));
-    // After: the table's hard clear done, the order alone in the queue.
-    assert_eq!((s.current(c), s.waiting(c)), (0, vec![ATTACK]));
-}
-
-/// Property 1 (`CCObject::QueueCommand` 0x0073CD10, 0x0073CE39..0x0073CE56): the add behaviour 3 clears hard when the
-/// new command's object 0 is not the creature's attack target, and softly when it is.
-#[test]
-fn p1_add_behaviour_three_is_hard_only_for_another_target_than_the_attack_target() {
-    for (same, ends) in [(true, false), (false, true)] {
-        let (mut s, c) = alone();
-        let target = s.creature(Vec3::new(20.0, 0.0, 0.0));
-        let other = s.creature(Vec3::new(0.0, 20.0, 0.0));
-        // The creature's attack target (its combat record's +4), as an attack's start leaves it (0x00742FD0).
-        s.w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(target));
-        s.drawing(c);
-        let at = if same { target } else { other };
-        let attack = s.cmd(c, COMMAND_ATTACK, &[O(at), I(0)]).remove(0);
-        s.add(c, &attack, 0, 0, 3);
-        assert_eq!(s.current(c) == 0, ends, "same target {same}");
-        assert_eq!(s.waiting(c), [ATTACK]);
-    }
-}
-
-/// Property 1 (`CCObject::QueueCommand` 0x0073CD10: the chain of tests on the behaviour ends at `JNZ 0x0073ce90` for any
-/// value but 1, 2 and 3): any other add behaviour clears nothing.
-#[test]
-fn p1_an_add_behaviour_other_than_one_two_or_three_clears_nothing() {
-    for behaviour in [0, 4, 7, -5] {
-        let (mut s, c) = alone();
-        let (first, second, third) = (s.wait(c, 5.0), s.wait(c, 5.0), s.wait(c, 5.0));
-        s.give(c, &first);
-        s.give(c, &second);
-        s.frame(FRAME_MS);
-        s.add(c, &third, 0, 0, behaviour);
-        assert_eq!((s.current(c), s.waiting(c)), (WAIT, vec![WAIT, WAIT]), "{behaviour}");
-        assert!(s.queued().is_empty(), "{behaviour}");
-    }
-}
-
-/// Property 2 (`CCObject::ForScript_ClearAllCommands` 0x0073C930: each queued command whose static word is 0 is taken
-/// out and released, with no call of the end): a soft clear keeps the queued static commands and drops the others
-/// with no event, and a dropped one never becomes the previous command.
-#[test]
-fn p2_a_clear_drops_the_queued_commands_not_static_with_no_event() {
-    for hard in [false, true] {
-        let (mut s, c) = alone();
-        let wait = s.wait(c, 5.0);
-        let turn = s.cmd(c, COMMAND_TURN, &[F(30.0)]).remove(0);
-        s.add(c, &wait, 0, 0, 0);
-        s.add(c, &turn, 0, 1, 0);
-        s.add(c, &wait, 0, 0, 0);
-        s.clear(c, hard);
-        assert_eq!(s.waiting(c), [TURN], "hard {hard}");
-        assert!(s.queued().is_empty(), "hard {hard}");
-        assert_eq!(s.previous(c), 0, "hard {hard}");
-    }
-}
-
-/// Property 2 with property 6's second half (`CCObject::ClearCurrentCommand` 0x0073C730 called with (-2, 0, hard,
-/// andStatic); `Commands::SendCommandComplete` 0x00743DD0 queues the event when the end is not immediate, 0x00743F2C):
-/// a soft clear ends a command whose first sub-action is interruptible (a wait's, added with byte 0 at 0x00742950) with
-/// -2; the command is the previous command when the clear returns, and its COMMAND_COMPLETE is queued, not run.
-#[test]
-fn p2_a_soft_clear_ends_a_wait_with_minus_two_and_queues_its_event() {
-    let (mut s, c) = alone();
-    s.listen(c, Vec::new());
-    let wait = s.wait(c, 5.0);
-    s.give(c, &wait);
-    s.frame(FRAME_MS);
-    s.clear(c, false);
-    assert_eq!((s.current(c), s.previous(c)), (0, WAIT));
-    assert_eq!(s.ran(c, COMMAND_COMPLETE), 0, "queued, not run inside the clear");
-    s.drain();
-    assert_eq!(s.ran(c, COMMAND_COMPLETE), 1);
-    assert_eq!((s.seen(c, "i0"), s.seen(c, "i1")), (WAIT, CLEARED));
-}
-
-/// Property 2 (`CCObject::ClearCurrentCommand` 0x0073C730: the front sub-action's byte +4, or `hard == 1`;
-/// `Commands::SheathingStart` 0x007429F0 adds the draw with the byte 1): a soft clear leaves a command whose front
-/// sub-action is uninterruptible under way, and a hard clear ends it with -2.
-#[test]
-fn p2_a_soft_clear_leaves_an_uninterruptible_sub_action_and_a_hard_clear_ends_it() {
-    let (mut s, c) = alone();
-    s.drawing(c);
-    s.clear(c, false);
-    assert_eq!(s.current(c), SHEATHING, "the soft clear leaves the draw");
-    assert!(s.queued().is_empty());
-    s.clear(c, true);
-    assert_eq!((s.current(c), s.previous(c)), (0, SHEATHING));
-    assert_eq!(s.completes(c), [(SHEATHING, CLEARED)]);
-}
-
-/// Property 2 (`CCObject::ClearCurrentCommand` 0x0073C730: a command whose static word is 1 is ended only when the end is
-/// immediate, the step's own, or the clear asks for static ones; `ForScript_ClearAllCommands` 0x0073C930 passes its
-/// second argument on, which the script command gives as 0; `ForScript_RemoveCommand` 0x0073C9E0 calls (-2, 0, 1, 0)):
-/// a static command under way survives a hard ClearAllCommands, ClearCurrentCommand and RemoveCommand, and ends by its
-/// own finish with success.
-#[test]
-fn p2_a_static_command_under_way_survives_every_script_clear_and_ends_by_its_own_finish() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 0.1);
-    s.add(c, &wait, 0, 1, 0);
-    s.frame(FRAME_MS);
-    assert_eq!(s.current(c), WAIT);
-    s.clear(c, true);
-    assert_eq!(s.current(c), WAIT, "ClearAllCommands, hard");
-    s.cmd(c, CLEAR_CURRENT_COMMAND, &[O(c)]);
-    assert_eq!(s.current(c), WAIT, "ClearCurrentCommand");
-    let under_way = s.cmd(c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
-    s.cmd(c, REMOVE_COMMAND, &[O(c), under_way]);
-    assert_eq!(s.current(c), WAIT, "RemoveCommand");
-    assert!(s.queued().is_empty());
-    s.frames(4);
-    assert_eq!(s.completes(c), [(WAIT, SUCCESSFUL)]);
-}
-
-/// Property 2 (`CCObject::ClearCurrentCommand` 0x0073C730 reads the byte +4 of the list's first sub-action, whatever
-/// the command's type; each start adds its first sub-action with the byte 0: an attack's approach at 0x007431E3, a
-/// turn's at 0x00742254): a soft clear ends an attack still approaching and a turn still turning with -2.
-#[test]
-fn p2_a_soft_clear_ends_any_command_whose_front_sub_action_is_interruptible() {
-    // An attack walking to a target out of reach.
-    let (mut s, c, target) = duel();
-    let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
-    s.give(c, &attack);
-    s.frames(2);
-    assert_eq!(s.current(c), ATTACK, "still approaching");
-    s.clear(c, false);
-    assert_eq!(s.current(c), 0, "the approach gives way");
-    assert_eq!(s.completes(c), [(ATTACK, CLEARED)]);
-    // A turn under way.
-    let (mut s, c) = alone();
-    let turn = s.cmd(c, COMMAND_TURN, &[F(135.0)]).remove(0);
-    s.give(c, &turn);
-    s.frame(FRAME_MS);
-    assert_eq!(s.current(c), TURN);
-    assert!(!s.w.finished(c), "still turning");
-    s.clear(c, false);
-    assert_eq!(s.current(c), 0, "the turn gives way");
-    assert_eq!(s.completes(c), [(TURN, CLEARED)]);
-}
-
-/// Property 2 (`CCObject::ForScript_RemoveCommand` 0x0073C9E0): a queued command of the sequence number is taken out
-/// with no event, static or not; the one under way is ended as a hard clear ends it, with -2.
-#[test]
-fn p2_remove_command_takes_a_queued_command_silently_and_ends_the_one_under_way_hard() {
-    let (mut s, c) = alone();
-    s.drawing(c);
-    let wait = s.wait(c, 5.0);
-    s.add(c, &wait, 0, 1, 0);
-    let queued = s.cmd(c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]).remove(0);
-    s.cmd(c, REMOVE_COMMAND, &[O(c), queued]);
-    assert!(s.waiting(c).is_empty(), "the queued static command is gone");
-    assert!(s.queued().is_empty(), "with no event");
-    let under_way = s.cmd(c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
-    s.cmd(c, REMOVE_COMMAND, &[O(c), under_way]);
-    assert_eq!((s.current(c), s.previous(c)), (0, SHEATHING));
-    assert_eq!(s.completes(c), [(SHEATHING, CLEARED)]);
-}
-
-/// Property 3 (`CCObject::QueueCommand` 0x0073CD10 pushes on the queue at +0x2CC; the current slot is written only by
-/// `CSCommandHandler::Start` 0x00742DA0, from `CCObject::StartNextCommand` 0x0073C7D0 in the owner's step): a command
-/// queued on an idle owner is not the current command until the owner's next step.
-#[test]
-fn p3_a_queued_command_is_not_current_until_the_owners_next_step() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 5.0);
-    s.give(c, &wait);
-    assert_eq!((s.current(c), s.waiting(c)), (0, vec![WAIT]));
-    assert_eq!(crate::game::commands::current_command_type(&s.w, c), 0);
-    s.frame(FRAME_MS);
-    assert_eq!((s.current(c), s.waiting(c)), (WAIT, vec![]));
-    assert_eq!(crate::game::commands::current_command_type(&s.w, c), WAIT);
-}
-
-/// Property 3 after a clear (`CurrentActionQueue::ReleaseSubActions` 0x00745B10 empties the list in the clear;
-/// `CCObject::StepCommands` 0x0073D320 then finds no command under way and starts the queue's head): the command behind
-/// a cleared attack is started at the owner's next step.
-#[test]
-fn p3_the_command_behind_a_cleared_attack_starts_at_the_owners_next_step() {
-    let (mut s, c, target) = duel();
-    let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
-    s.give(c, &attack);
-    s.frames(2);
-    assert_eq!(s.current(c), ATTACK);
-    s.cmd(c, CLEAR_CURRENT_COMMAND, &[O(c)]);
-    let wait = s.wait(c, 5.0);
-    s.give(c, &wait);
-    s.frame(FRAME_MS);
-    assert_eq!(s.current(c), WAIT);
-}
-
-/// Property 3 (`CCObject::StepCommands` 0x0073D320 does nothing for an object whose active byte is 0, 0x0073D34D;
-/// `CCCreature::Update` 0x006BE4B0 returns at its head for one, 0x006BE4D9): an inactive owner starts nothing and ends
-/// nothing while that lasts.
-#[test]
-fn p3_an_inactive_owner_starts_and_ends_nothing() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 0.1);
-    s.give(c, &wait);
-    s.w.get_mut(c).unwrap().active = false;
-    s.frames(3);
-    assert_eq!((s.current(c), s.waiting(c)), (0, vec![WAIT]), "nothing starts");
-    s.w.get_mut(c).unwrap().active = true;
-    s.frames(3);
-    // The wait is over and the command only waits for the next step's head.
-    assert_eq!(s.current(c), WAIT);
-    s.w.get_mut(c).unwrap().active = false;
-    s.frames(3);
-    assert_eq!(s.current(c), WAIT, "nothing ends");
-    assert!(s.completes(c).is_empty());
-    s.w.get_mut(c).unwrap().active = true;
-    s.frame(FRAME_MS);
-    assert_eq!(s.completes(c), [(WAIT, SUCCESSFUL)]);
-}
-
-/// Property 3 (`CCCreature::Update` 0x006BE4B0 returns at its head for a creature that takes part in the dialogue under
-/// way, 0x006BE515, before its timer is stepped at 0x006BE58D): while it lasts nothing of the creature's starts or
-/// ends, and its first step after is told the whole time, so a wait shorter than the dialogue is over at that step.
-#[test]
-fn p3_a_dialogues_participant_starts_and_ends_nothing_and_is_told_the_whole_time_after() {
-    let (mut s, c) = alone();
-    let (first, second) = (s.wait(c, 0.3), s.wait(c, 5.0));
-    s.give(c, &first);
-    s.give(c, &second);
-    s.frame(100.0);
-    assert_eq!(s.current(c), WAIT);
-    s.w.frozen.insert(c);
-    for _ in 0..5 {
-        s.frame(100.0);
-    }
-    assert_eq!((s.current(c), s.waiting(c)), (WAIT, vec![WAIT]));
-    assert!(s.completes(c).is_empty(), "nothing ends while it takes part");
-    s.w.frozen.remove(&c);
-    // The first step after: its timer's step is the dialogue's whole time, past the wait's 300 ms.
-    s.frame(100.0);
-    assert!(
-        s.completes(c).is_empty(),
-        "the wait's last sub-action answers 1 in this step"
-    );
-    s.frame(100.0);
-    assert_eq!(s.completes(c), [(WAIT, SUCCESSFUL)]);
-}
-
-/// Property 3 (`CCObject::StepCommands` 0x0073D320: the head ends a current command whose list is empty with
-/// `ClearCurrentCommand(1, 1, 1, 0)`, 0x0073D360; `Commands::MoveToObjectStart` 0x00746F00 adds nothing for a target id
-/// that names no object, and the equip's start is the stub answering 1, 0x007421D0): a command whose start adds no
-/// sub-action is current for one step and ends with result 1 at the owner's next step.
-#[test]
-fn p3_a_start_that_adds_no_sub_action_is_current_one_step_and_ends_with_success() {
-    let (mut s, c) = alone();
-    let gone = s.creature(Vec3::new(5.0, 0.0, 0.0));
-    let walk = s
-        .cmd(c, COMMAND_MOVE_TO_OBJECT, &[O(gone), I(1), F(1.0), I(0), F(3.0)])
-        .remove(0);
-    let item = s.w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
-    let equip = s.cmd(c, COMMAND_EQUIP_ITEM, &[O(item), I(0), I(-1)]).remove(0);
-    s.w.destroy(gone);
-    for (command, kind) in [(walk, MOVE_TO_OBJECT), (equip, EQUIP_ITEM)] {
-        s.give(c, &command);
-        s.frame(FRAME_MS);
-        assert_eq!(s.current(c), kind, "current for one step");
-        assert!(s.completes(c).is_empty());
-        s.frame(FRAME_MS);
-        assert_eq!(s.current(c), 0);
-        assert_eq!(s.completes(c), [(kind, SUCCESSFUL)]);
-    }
-}
-
-/// Property 3 for an object that is no creature (`CCPlaceable::Update` 0x0074DA40 ends with `StepCommands`;
-/// `Commands::MoveToLocationStart` 0x00745630 adds its sub-actions only through the owner's creature cast): a
-/// placeable's move is started at its step, is current for that step, and ends with result 1 at the next.
-#[test]
-fn p3_a_move_by_an_object_that_is_no_creature_ends_with_success_at_its_next_step() {
-    let mut s = Stage::new();
-    let chest = s.w.add(ObjectType::Placeable, "chest", "chest", s.area, Vec3::ZERO);
-    s.w.get_mut(chest).unwrap().active = true;
-    let here = crate::test_support::location_cell(&mut s.w);
-    let walk = s.cmd(chest, COMMAND_MOVE_TO_LOCATION, &[here, I(1), I(0)]).remove(0);
-    s.give(chest, &walk);
-    s.frame(FRAME_MS);
-    assert_eq!(s.current(chest), MOVE_TO_LOCATION, "started at its own step");
-    assert!(s.completes(chest).is_empty());
-    s.frame(FRAME_MS);
-    assert_eq!((s.current(chest), s.previous(chest)), (0, MOVE_TO_LOCATION));
-    assert_eq!(s.completes(chest), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
-}
-
-/// Property 4 (`CCObject::RunCurrentCommand` 0x0073CB60 never ends the command; `CCObject::StepCommands` 0x0073D320
-/// ends one with an empty list at its head): the step in which the last sub-action answers 1 leaves the command current
-/// and sends nothing; the next step ends it with result 1.
-#[test]
-fn p4_a_finished_command_stays_current_until_the_head_of_the_next_step() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 0.1);
-    s.give(c, &wait);
-    s.frame(100.0);
-    s.frame(100.0);
-    assert_eq!(
-        s.current(c),
-        WAIT,
-        "the wait's time is out and the command still current"
-    );
-    assert!(s.completes(c).is_empty());
-    s.frame(100.0);
-    assert_eq!((s.current(c), s.previous(c)), (0, WAIT));
-    assert_eq!(s.completes(c), [(WAIT, SUCCESSFUL)]);
-}
-
-/// Property 4 (`CCObject::ClearCurrentCommand` 0x0073C730 ends a command whose list is empty, hard or soft): a clear
-/// that arrives between the step that finished a command and the next step ends it with -2 instead, once.
-#[test]
-fn p4_a_clear_before_the_next_step_ends_a_finished_command_as_cleared() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 0.1);
-    s.give(c, &wait);
-    s.frame(100.0);
-    s.frame(100.0);
-    s.clear(c, false);
-    assert_eq!(s.current(c), 0);
-    s.frames(2);
-    assert_eq!(s.completes(c), [(WAIT, CLEARED)]);
-}
-
-/// Property 4 (`CCObject::StepCommands` 0x0073D320: an answer of `RunCurrentCommand` other than 0 and 1 is handed to
-/// `ClearCurrentCommand(answer, 1, 1, 0)` in the same call, 0x0073D436): a sub-action's failure ends the command in
-/// that step with the answer as its result. The failure here is an attack's approach finding its target gone
-/// (`CSSubActionHandler::ApproachMelee` 0x007AA560, -7).
-#[test]
-fn p4_a_failing_sub_action_ends_the_command_in_that_step_with_its_answer() {
-    let (mut s, c, target) = duel();
-    let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
-    s.give(c, &attack);
-    s.frames(2);
-    assert_eq!(s.current(c), ATTACK);
-    s.w.destroy(target);
-    s.frame(FRAME_MS);
-    assert_eq!(
-        (s.current(c), s.previous(c)),
-        (0, ATTACK),
-        "ended in the step that failed"
-    );
-    assert_eq!(
-        s.completes(c),
-        [(ATTACK, crate::game::combat::attack::TARGET_DESTROYED)]
-    );
-}
-
-/// Property 4 with the wait's handler (`CSSubActionHandler::Wait` 0x007A20C0 answers -1 for an owner
-/// `ForScript_IsDead` names; `CCObject::StepCommands` 0x0073D320 and `CCCreature::Update` 0x006BE4B0 have no test of the
-/// owner's death): a dead creature's wait is started at its step and fails with -1 in that step.
-#[test]
-fn p4_a_dead_owners_wait_fails_with_minus_one_at_its_first_step() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 5.0);
-    s.give(c, &wait);
-    set_health(&mut s.w, c, 0.0);
-    s.frame(FRAME_MS);
-    assert_eq!((s.current(c), s.previous(c)), (0, WAIT));
-    assert_eq!(s.completes(c), [(WAIT, crate::game::combat::attack::FAILED)]);
-}
-
-/// Property 5 (`Commands::SendCommandComplete` 0x00743DD0): COMMAND_COMPLETE (36) carries the owner as creator and
-/// object 0, the command's object 0 as object 1 (-1 for a command with none), the type as int 0 and the result as int 1,
-/// and for a UseAbility its int 0, the ability, as int 2.
-#[test]
-fn p5_command_complete_carries_the_owner_the_commands_object_its_type_and_its_result() {
-    const ABILITY: i32 = 10_001;
-    /// The one COMMAND_COMPLETE of the command `give` queues, started by a step and then ended by ClearCurrentCommand.
-    fn ended(give: impl FnOnce(&mut Stage, u32, u32)) -> (EventData, u32, u32) {
-        let (mut s, c, target) = duel();
-        give(&mut s, c, target);
-        s.frame(FRAME_MS);
-        s.cmd(c, CLEAR_CURRENT_COMMAND, &[O(c)]);
-        let mut events = s.queued();
-        events.retain(|(_, e)| e.kind == COMMAND_COMPLETE);
-        assert_eq!(events.len(), 1);
-        let (to, e) = events.remove(0);
-        assert_eq!((to, e.creator), (c, c));
-        (e, c, target)
-    }
-    let (e, c, _) = ended(|s, c, _| {
-        let wait = s.wait(c, 5.0);
-        s.give(c, &wait);
-    });
-    assert_eq!(e.objects[..2], [c, OBJECT_INVALID]);
-    assert_eq!(e.ints[..2], [WAIT, CLEARED]);
-    let (e, c, target) = ended(|s, c, target| {
-        let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
-        s.give(c, &attack);
-    });
-    assert_eq!(e.objects[..2], [c, target]);
-    assert_eq!(e.ints[..2], [ATTACK, CLEARED]);
-    let (e, ..) = ended(|s, c, target| {
-        s.w.add_command(
-            c,
-            CommandData {
-                kind: USE_ABILITY,
-                ints: vec![ABILITY],
-                objects: vec![target],
-                ..CommandData::default()
-            },
-        );
-    });
-    assert_eq!(e.ints, [USE_ABILITY, CLEARED, ABILITY]);
-}
-
-/// Property 5 (`Commands::EndShared` 0x00746900 empties the current slot and calls `SetPreviousCommand` before
-/// `SendCommandComplete` 0x00743DD0): while COMMAND_COMPLETE's script runs, GetPreviousCommand answers the ended command
-/// and GetCurrentCommand none.
-#[test]
-fn p5_during_command_complete_the_ended_command_is_the_previous_one_and_none_is_current() {
-    let (mut s, c) = alone();
-    s.listen(c, Vec::new());
-    let (wait, turn) = (s.wait(c, 0.1), s.cmd(c, COMMAND_TURN, &[F(30.0)]).remove(0));
-    s.give(c, &wait);
-    s.give(c, &turn);
-    s.frame(100.0);
-    s.frame(100.0);
-    assert_eq!(s.ran(c, COMMAND_COMPLETE), 0);
-    s.frame(100.0);
-    assert_eq!(s.ran(c, COMMAND_COMPLETE), 1);
-    assert_eq!((s.seen(c, "i0"), s.seen(c, "i1")), (WAIT, SUCCESSFUL));
-    assert_eq!((s.seen(c, "cur"), s.seen(c, "prev")), (0, WAIT));
-    assert_eq!(s.seen(c, "queued"), 1, "the next command not yet started");
-}
-
-/// Property 5 (`Commands::EndShared` 0x00746900 calls `SendCommandComplete` only for a command whose signal word is
-/// set, 0x007469EA; `CCObject::QueueNewCommand` 0x0073D000 writes the word from its last argument): a command queued
-/// with the signal clear ends with no event, and is the previous command all the same.
-#[test]
-fn p5_a_command_queued_with_the_signal_clear_sends_no_command_complete() {
-    let (mut s, c) = alone();
-    s.w.add_command(
-        c,
-        CommandData {
-            kind: WAIT,
-            floats: vec![0.1],
-            silent: true,
-            ..CommandData::default()
-        },
-    );
-    s.frames(6);
-    assert_eq!((s.current(c), s.previous(c)), (0, WAIT));
-    assert!(s.queued().iter().all(|(_, e)| e.kind != COMMAND_COMPLETE));
-}
-
-/// Property 6 (`Commands::SendCommandComplete` 0x00743DD0 runs the event at once for an immediate end, 0x00743EFA;
-/// `CCObject::StepCommands` 0x0073D320 calls `StartNextCommand` after the head's end, 0x0073D37C): the success's
-/// COMMAND_COMPLETE runs inside the step, and a command its script queues is started in that same step.
-#[test]
-fn p6_a_command_queued_by_the_successs_command_complete_starts_in_that_step() {
-    let (mut s, c) = alone();
-    // AddCommand(OBJECT_SELF, CommandTurn(30.0), FALSE, FALSE, 0), once: for the Wait's end.
-    let queue_a_turn = vec![
-        Op::Const(I(0)),
-        Op::Const(I(0)),
-        Op::Const(I(0)),
-        Op::Const(F(30.0)),
-        Op::Action {
-            command: COMMAND_TURN,
-            args: 1,
-        },
-        Op::SelfObject,
-        Op::Action {
-            command: ADD_COMMAND,
-            args: 5,
-        },
-        // The command's answer.
-        Op::MovSp(-4),
-    ];
-    s.listen(c, on(COMMAND_COMPLETE, queue_a_turn));
-    let wait = s.wait(c, 0.1);
-    s.give(c, &wait);
-    s.frame(100.0);
-    s.frame(100.0);
-    assert_eq!((s.current(c), s.ran(c, COMMAND_COMPLETE)), (WAIT, 0));
-    s.frame(100.0);
-    assert_eq!(s.ran(c, COMMAND_COMPLETE), 1);
-    assert_eq!(s.previous(c), WAIT);
-    assert_eq!(
-        (s.current(c), s.waiting(c)),
-        (TURN, vec![]),
-        "queued by the handler, started in the same step"
-    );
-}
-
-/// Property 6 (`CCObject::StepCommands` 0x0073D320 ends a failure through `ClearCurrentCommand(answer, 1, 1, 0)`, the
-/// immediate word 1, so `Commands::SendCommandComplete` 0x00743DD0 runs the event at once, 0x00743EFA): a failure's
-/// COMMAND_COMPLETE runs on the owner's script inside the step that failed.
-#[test]
-fn p6_a_failures_command_complete_runs_inside_the_step_that_failed() {
-    let (mut s, c, target) = duel();
-    s.listen(c, Vec::new());
-    let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
-    s.give(c, &attack);
-    s.frames(2);
-    s.w.destroy(target);
-    s.frame(FRAME_MS);
-    assert_eq!(s.ran(c, COMMAND_COMPLETE), 1, "run before the step returned");
-    assert_eq!(
-        (s.seen(c, "i0"), s.seen(c, "i1")),
-        (ATTACK, crate::game::combat::attack::TARGET_DESTROYED)
-    );
-}
-
-/// Property 7 (`CCObject::RunCurrentCommand` 0x0073CB60: a sub-action that answers 1 is released and the walk goes on
-/// at the list's head in the same call; `CSSubActionHandler::Wait` 0x007A20C0 answers 1 on its first call for a length
-/// of 0; `Commands::SheathingStart` 0x007429F0 adds a wait and then the draw): a wait of 0 ms costs no step, the draw
-/// behind it beginning in the step that starts the command.
-#[test]
-fn p7_a_wait_of_zero_costs_no_step_of_what_follows_it() {
-    let (mut s, c) = alone();
-    let draw = s.cmd(c, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
-    s.give(c, &draw);
-    s.frame(FRAME_MS);
-    assert_eq!(s.bodies[&c].sheathed.len(), 1, "the draw begins in the starting step");
-}
-
-/// Property 7 (`CSSubActionHandler::Wait` 0x007A20C0 takes its length on its first call, after the runner has counted
-/// that step's time against a length of 0; `CCObject::RunCurrentCommand` 0x0073CB60 then adds each step's time, never
-/// past the length): a wait of T ms is not counted in the step that starts it, however long that step, and is over in
-/// the step at which the owner's later timer steps sum to T.
-#[test]
-fn p7_a_wait_counts_the_owners_timer_steps_from_the_step_after_its_first() {
-    /// A wait of three quarters of a second and steps of a quarter: times a binary float holds whole.
-    const WAIT_SECONDS: f32 = 0.75;
-    const STEP_MS: f32 = 250.0;
-    /// A wait started in a step of 2 s, then `steps` more steps.
-    fn waited(steps: usize) -> (Stage, u32) {
-        let (mut s, c) = alone();
-        let wait = s.wait(c, WAIT_SECONDS);
-        s.give(c, &wait);
-        // The starting step is 2 s long: none of it counts.
-        s.frame(2000.0);
-        for _ in 0..steps {
-            s.frame(STEP_MS);
-        }
-        (s, c)
-    }
-    // The third step brought the sum to 750 ms: the wait answered 1 in it, and the command ends at the next.
-    let (mut s, c) = waited(3);
-    assert_eq!(s.current(c), WAIT);
-    assert!(s.completes(c).is_empty());
-    let (mut s, c) = waited(4);
-    assert_eq!(s.completes(c), [(WAIT, SUCCESSFUL)]);
-}
-
-/// Property 7 (`Commands::SheathingStart` 0x007429F0: the wait takes the command's int 1 as its milliseconds, then the
-/// draw; `CCObject::RunCurrentCommand` 0x0073CB60 calls what follows a sub-action that answered 1 in the same step with
-/// the time it left, and none while the time used is not below the step's, `CMP EBP, EDX / JNC` at 0x0073CBEC): the draw
-/// behind a wait of 500 ms begins in the step in which the owner's timer steps pass 500 when the wait leaves some of that
-/// step, and in the step after when the wait takes all of it.
-#[test]
-fn p7_what_follows_a_wait_runs_in_the_step_the_wait_runs_out() {
-    /// The Sheathing with a wait, as the engine queues a draw with a delay (`CCCreature::EnterCombat` 0x006ABA40): int 0
-    /// the draw, int 1 the ms.
-    const WAIT_MS: i32 = 500;
-    fn drawing(step_ms: f32) -> (Stage, u32) {
-        let (mut s, c) = alone();
-        s.w.add_command(
-            c,
-            CommandData {
-                kind: SHEATHING,
-                ints: vec![1, WAIT_MS],
-                ..CommandData::default()
-            },
-        );
-        // The step that starts the command counts nothing of the wait.
-        s.frame(step_ms);
-        assert!(s.bodies[&c].sheathed.is_empty(), "not at the start");
-        (s, c)
-    }
-    // Steps of 300 ms: the wait's 500 are reached 200 ms into the third step, and the draw runs in it.
-    let (mut s, c) = drawing(300.0);
-    s.frame(300.0);
-    assert!(s.bodies[&c].sheathed.is_empty(), "not within the wait");
-    s.frame(300.0);
-    assert_eq!(s.bodies[&c].sheathed.len(), 1, "in the step the wait runs out");
-    // Steps of 250 ms: the third step's whole time goes to the wait, and the draw runs at the fourth.
-    let (mut s, c) = drawing(250.0);
-    s.frame(250.0);
-    s.frame(250.0);
-    assert!(s.bodies[&c].sheathed.is_empty(), "the wait took the whole step");
-    s.frame(250.0);
-    assert_eq!(s.bodies[&c].sheathed.len(), 1, "at the step after");
-}
-
-/// Property 7 (`CCObject::RunCurrentCommand` 0x0073CB60: a sub-action is called only while the time used is below the
-/// step's time, `param_4 <= used` passing every one by, and both start at 0): in a step of 0 ms the command is started
-/// and no sub-action is called, so a wait of 0 ms started in such a step answers only at the owner's next step and the
-/// command ends at the one after.
-#[test]
-fn p7_a_step_of_no_time_calls_no_sub_action() {
-    let (mut zero, z) = alone();
-    // A frame, then a frame of 0 ms, whose step is told a timer step of 0.
-    zero.frame(FRAME_MS);
-    let draw = zero.cmd(z, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
-    zero.give(z, &draw);
-    zero.frame(0.0);
-    assert_eq!(zero.current(z), SHEATHING, "started in the step of 0 ms");
-    assert!(zero.bodies[&z].sheathed.is_empty(), "no sub-action called in it");
-    zero.frame(FRAME_MS);
-    assert_eq!(
-        zero.bodies[&z].sheathed.len(),
-        1,
-        "the wait and the draw run at the next step"
-    );
-}
-
-/// Property 9 (`Commands::MoveToLocationStart` 0x00745630 sets the owner's byte +0x421 for the command's flag 10;
-/// `Commands::MoveToLocationEnd` 0x00746D60 reads the byte before the shared end and calls the owner's slot +0x140 with
-/// 0 after it, whatever the result): a creature's move with bDeactivateAtEnd leaves it inactive after a clear's end.
-#[test]
-fn p9_a_move_that_deactivates_at_its_end_leaves_the_owner_inactive_after_a_clear() {
-    let (mut s, c) = alone();
-    let here = crate::test_support::location_cell(&mut s.w);
-    let walk = s.cmd(c, COMMAND_MOVE_TO_LOCATION, &[here, I(1), I(1)]).remove(0);
-    s.give(c, &walk);
-    s.frame(FRAME_MS);
-    s.clear(c, true);
-    assert_eq!((s.current(c), s.previous(c)), (0, MOVE_TO_LOCATION));
-    assert!(!s.w.get(c).unwrap().active);
-    assert!(s.completes(c).iter().any(|&(kind, _)| kind == MOVE_TO_LOCATION));
-}
-
-/// Property 10 (`Command::Write` 0x007439C0 writes the type, the static word, the player-issued word and the bag;
-/// `Command::Read` 0x00744DF0 reads no sequence number and no signal word, each command made anew from the pool): a
-/// save gives the queue back in its order, with each command's type, static and player-issued words and bag, under
-/// new sequence numbers and with the signal set.
-#[test]
-fn p10_a_save_gives_the_queue_back_in_order_under_new_sequence_numbers() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 2.5);
-    let turn = s.cmd(c, COMMAND_TURN, &[F(30.0)]).remove(0);
-    s.add(c, &wait, 0, 1, 0);
-    s.add(c, &turn, 0, 0, 0);
-    assert!(queue_player_command(
-        &mut s.functions(),
-        c,
-        CommandData {
-            kind: WAIT,
-            floats: vec![7.5],
-            silent: true,
-            ..CommandData::default()
-        },
-        false,
-    ));
-    s.queued();
-    let before: Vec<CommandData> = s.w.get(c).unwrap().commands.iter().cloned().collect();
-    let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
-    assert!(current.is_none() && subs.is_none());
-    let (mut loaded, d) = alone();
-    loaded.w.load_commands(d, None, &queue, None);
-    let after: Vec<CommandData> = loaded.w.get(d).unwrap().commands.iter().cloned().collect();
-    assert_eq!(after.len(), 3);
-    for (a, b) in after.iter().zip(&before) {
-        assert_eq!(
-            (a.kind, a.is_static, a.player_issued, &a.floats, &a.ints),
-            (b.kind, b.is_static, b.player_issued, &b.floats, &b.ints)
-        );
-        assert!(!a.silent, "the signal word is 1 after a load");
-    }
-    let mut ids: Vec<u64> = after.iter().map(|a| a.id).collect();
-    ids.dedup();
-    assert_eq!(ids.len(), 3, "each has a sequence number of its own");
-    assert_eq!(loaded.waiting(d), [WAIT, TURN, WAIT]);
-    assert_eq!(loaded.current(d), 0, "no start handler runs in the load");
-}
-
-/// Property 10 (`SubAction::Write` 0x00743C70 writes the time spent and the length; `CurrentActionQueue::Read`
-/// 0x00747100 appends each saved sub-action as it was and runs no start handler): a wait saved under way comes back
-/// under way and is over once the owner's timer steps sum to what was left of it. The body says nothing of it: the list is
-/// the save's.
-#[test]
-fn p10_a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
-    let (mut s, c) = alone();
-    let wait = s.wait(c, 1.0);
-    s.give(c, &wait);
-    s.frame(100.0);
-    s.frame(300.0);
-    s.frame(300.0);
-    let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
-    let subs = subs.expect("the list of the command under way");
-    assert!(queue.is_empty());
-    assert_eq!(
-        subs.iter()
-            .map(|s| (s.kind, s.elapsed_ms, s.length_ms))
-            .collect::<Vec<_>>(),
-        [(SUBACTION_WAIT, 600, 1000)]
-    );
-    let (mut loaded, d) = alone();
-    loaded.w.load_commands(d, current.as_ref(), &queue, Some(subs));
-    assert_eq!(loaded.current(d), WAIT, "current at once, with no step");
-    // 400 ms are left: two steps of 100 and 300 ms reach them at most, and the end comes at a step after the one that
-    // reaches them.
-    loaded.frame(100.0);
-    loaded.frame(300.0);
-    assert!(loaded.completes(d).is_empty(), "not ended within two steps");
-    loaded.frame(100.0);
-    loaded.frame(100.0);
-    assert_eq!(loaded.completes(d), [(WAIT, SUCCESSFUL)]);
-}
-
-/// Property 10 (`SubAction::Write` 0x00743C70 writes every sub-action of the list; `CurrentActionQueue::Read`
-/// 0x00747100 appends them): a command saved with any sub-action list comes back as the command under way with that
-/// list. Here an attack saved on its approach, its list the approach and the command's own step (`Commands::AttackStart`
-/// 0x00742FD0).
-#[test]
-fn p10_a_command_saved_mid_way_comes_back_under_way_with_its_sub_action_list() {
-    let (mut s, c, target) = duel();
-    let attack = s.cmd(c, COMMAND_ATTACK, &[O(target), I(1)]).remove(0);
-    s.give(c, &attack);
-    s.frames(2);
-    assert_eq!(s.current(c), ATTACK);
-    let (queue, current, subs) = s.w.saved_commands(c, &|_, _| None);
-    assert!(queue.is_empty(), "the command under way is not a queued one");
-    assert_eq!(current.map(|c| i32::from(c.kind)), Some(ATTACK));
-    assert!(subs.is_some_and(|list| !list.is_empty()));
-}
-
-/// The jump (`Commands::JumpToLocationStart` 0x00742770 adds sub-action 33 with the byte 0; `CSSubActionHandler::
-/// JumpToLocation` 0x007A4100 places the owner and answers 1): the owner stands at the place in the step that starts
-/// the command, and the command ends with result 1 at the next.
-#[test]
-fn a_jump_places_its_owner_in_the_step_that_starts_it() {
-    const THERE: Vec3 = Vec3::new(4.0, 3.0, 0.0);
-    let (mut s, c) = alone();
-    s.bodies.get_mut(&c).unwrap().landing = Some(THERE);
-    let place = Location {
-        area: s.area,
-        position: THERE,
-        ..Location::empty()
-    };
-    let place = s.functions().keep_location(place);
-    let jump = s.cmd(c, COMMAND_JUMP_TO_LOCATION, &[place]).remove(0);
-    s.give(c, &jump);
-    s.frame(FRAME_MS);
-    assert_eq!(s.w.get(c).unwrap().position, THERE);
-    assert_eq!(s.current(c), JUMP_TO_LOCATION);
-    s.frame(FRAME_MS);
-    assert_eq!(s.completes(c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
-}
-
-/// The weapon switch (`Commands::SwitchWeaponSetsStart` 0x00743570 adds sub-action 22 with the byte 1, and the draw only
-/// when the weapons are drawn; `CSSubActionHandler::SwitchWeaponSet` 0x007A1ED0 switches and answers 1): the set is the
-/// new one in the step that starts the command, and with weapons sheathed the command ends with result 1 at the next.
-#[test]
-fn a_weapon_switch_changes_the_set_in_the_step_that_starts_it() {
-    let (mut s, c) = alone();
-    let switch = s.cmd(c, COMMAND_SWITCH_WEAPON_SET, &[I(1)]).remove(0);
-    s.give(c, &switch);
-    s.frame(FRAME_MS);
-    let set =
-        s.w.get(c)
-            .unwrap()
-            .state
-            .get(crate::world::state::object::WEAPON_SET)
-            .copied();
-    assert_eq!(set, Some(1));
-    assert_eq!(s.current(c), SWITCH_WEAPON_SETS);
-    assert!(s.bodies[&c].sheathed.is_empty(), "sheathed: no draw follows");
-    s.frame(FRAME_MS);
-    assert_eq!(s.completes(c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
-}
-
-/// The talk (`Commands::StartConversationStart` 0x007452A0 adds the approach and sub-action 12; `CSSubActionHandler::
-/// Talk` 0x007A3700 answers 0 on its first call, and on its next runs the dialogue event, type 18, at once on the
-/// target's script with the speaker its creator and answers 1): a speaker in reach waits one step, the target is given
-/// the event in the next, and the command ends with result 1 at the one after.
-#[test]
-fn a_talk_waits_one_step_then_gives_the_target_the_dialogue_event() {
-    const DIALOGUE: i32 = crate::game::carry_out::EVENT_TYPE_DIALOGUE;
-    let (mut s, c) = alone();
-    let target = s.creature(Vec3::new(1.0, 0.0, 0.0));
-    let talk = s
-        .cmd(c, COMMAND_START_CONVERSATION, &[O(target), Value::Resource("d".into())])
-        .remove(0);
-    s.give(c, &talk);
-    s.frame(FRAME_MS);
-    assert_eq!(s.current(c), START_CONVERSATION);
-    assert!(s.queued().iter().all(|(_, e)| e.kind != DIALOGUE), "one step's wait");
-    s.frame(FRAME_MS);
-    let said: Vec<(u32, u32)> = s
-        .queued()
-        .into_iter()
-        .filter(|(_, e)| e.kind == DIALOGUE)
-        .map(|(to, e)| (to, e.creator))
-        .collect();
-    assert_eq!(said, [(target, c)]);
-    assert_eq!(
-        s.current(c),
-        START_CONVERSATION,
-        "its last sub-action answered 1 in this step"
-    );
-    s.frame(FRAME_MS);
-    assert_eq!(s.completes(c), [(START_CONVERSATION, SUCCESSFUL)]);
-}
-
-/// The talk's failure (`CSSubActionHandler::Talk` 0x007A3700 answers -1 for a target gone or dead, on any call): a
-/// target that dies in the talk's one step of waiting is given no event, and the command fails with -1.
-#[test]
-fn a_talk_to_a_target_that_died_in_its_step_of_waiting_fails_with_minus_one() {
-    const DIALOGUE: i32 = crate::game::carry_out::EVENT_TYPE_DIALOGUE;
-    let (mut s, c) = alone();
-    let target = s.creature(Vec3::new(1.0, 0.0, 0.0));
-    let talk = s
-        .cmd(c, COMMAND_START_CONVERSATION, &[O(target), Value::Resource("d".into())])
-        .remove(0);
-    s.give(c, &talk);
-    s.frame(FRAME_MS);
-    set_health(&mut s.w, target, 0.0);
-    s.frame(FRAME_MS);
-    let events = s.queued();
-    assert!(events.iter().all(|(_, e)| e.kind != DIALOGUE));
-    let ends: Vec<(i32, i32)> = events
-        .iter()
-        .filter(|(to, e)| *to == c && e.kind == COMMAND_COMPLETE)
-        .map(|(_, e)| (e.ints[0], e.ints[1]))
-        .collect();
-    assert_eq!(ends, [(START_CONVERSATION, crate::game::combat::attack::FAILED)]);
-}
-
-/// A scripted animation (`Commands::PlayAnimationStart` 0x00744870 adds sub-action 37 with the byte +4 set unless the
-/// command's flag 7 is, 0x0074497B, and no script constructor sets the flag): a soft clear leaves it under way, a hard
-/// clear ends it with -2.
-#[test]
-fn a_scripts_animation_gives_way_to_a_hard_clear_only() {
-    /// A row the animation table names, and the seconds of the creature's clip for it.
-    const ROW: i32 = 640;
-    const CLIP_SECONDS: f32 = 5.0;
-    let (mut s, c) = alone();
-    let table = crate::test_support::TableRows::default().text(
-        crate::game::commands::animation::TABLE_ANIMATIONS,
-        "AnimName",
-        ROW,
-        "wave",
-    );
-    let table: &'static crate::test_support::TableRows = Box::leak(Box::new(table));
-    s.data = Some(table);
-    s.bodies.get_mut(&c).unwrap().clips.insert(ROW, CLIP_SECONDS);
-    let play = s.cmd(c, COMMAND_PLAY_ANIMATION, &[I(ROW), I(1), I(0), I(1)]).remove(0);
-    s.give(c, &play);
-    s.frame(FRAME_MS);
-    assert_eq!(s.current(c), PLAY_ANIMATION);
-    assert!(!s.w.finished(c), "the clip is under way");
-    s.clear(c, false);
-    assert_eq!(s.current(c), PLAY_ANIMATION);
-    s.clear(c, true);
-    assert_eq!(s.current(c), 0);
-    assert_eq!(s.completes(c), [(PLAY_ANIMATION, CLEARED)]);
-}
+mod animations;
+mod command_data;
+mod places;
+mod queueing;
+mod saves;
+mod starts;
+mod step;
+mod walks;
