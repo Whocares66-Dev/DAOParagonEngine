@@ -114,11 +114,6 @@ impl World {
         // Registered under its tag as it is made (`CGameObjectArray::AddObject`), and in the lists of the area it is made in.
         self.register(id);
         self.join_lists(id, area);
-        if kind == ObjectType::Placeable
-            && let Some(p) = self.objects.get_mut(&id)
-        {
-            crate::world::objects::placeables::init_fields(p);
-        }
         // `AIMaster::SetAILevel(this, 0)` as each is made (`CCPlaceable::InitFields` at 0x0074EF7A, `CCTrigger::CCTrigger` at
         // 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085): on list 0 from now, behind those listed
         // before it (`LevelList::AddUnique` 0x0064B2B0).
@@ -373,8 +368,10 @@ impl World {
         if o.kind == ObjectType::Creature
             && self.get(bag).is_some_and(|b| {
                 b.kind == ObjectType::Placeable
-                    && b.state
-                        .get(crate::world::objects::placeables::IS_BODY_BAG)
+                    && b.placeable
+                        .as_ref()
+                        .map(|h| h.container.is_body_bag)
+                        .as_ref()
                         .is_some_and(|&f| f != 0)
             })
         {

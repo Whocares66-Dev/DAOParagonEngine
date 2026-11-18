@@ -33,8 +33,8 @@ pub(crate) mod contract_support;
 mod contract_tests;
 
 /// The run-time words of a placeable (`CCPlaceable`): its state and what follows it. Only a placeable holds one
-/// ([`Object::placeable`]); its template's fields (the lock's, the trap's difficulties, the container's) are the object's
-/// state.
+/// ([`Object::placeable`]), with its template's fields as its records (its lock, trap, container, durability, rooms and
+/// labels).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Placeable {
     /// The row of its state table it is in (+0x658), what GetPlaceableState answers.
@@ -61,6 +61,302 @@ pub struct Placeable {
     /// The darkness of the room it stands in as last given to its model (+0x65C, a float): 0.0 as made (FLDZ stored at
     /// 0x0074EE12), kept by `AIUpdate` (0x0074D8C0) on a change.
     pub(crate) room_darkness: f32,
+    /// Its lock and key.
+    pub lock: Lock,
+    /// Its trap.
+    pub trap: Trap,
+    /// What it holds as a container.
+    pub container: Container,
+    /// Its health.
+    pub durability: Durability,
+    /// The rooms it stands between.
+    pub rooms: Rooms,
+    /// What its pointer and popup show.
+    pub labels: Labels,
+    /// Its BaseType (+0x638, a byte: 0 as made, 0x0074ED29), as the host read it at its template's load; none where the
+    /// host gave none, when GetPlaceableBaseType reads the table itself.
+    pub base_type: Option<i32>,
+}
+
+// `CCPlaceable`'s records, each a concern of the fields `CCPlaceable::InitFields` (0x0074EA90) makes: EBX is 0 and EBP -1 there.
+
+/// A placeable's lock (`CCPlaceable`): how hard it is to pick and whether a key opens it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lock {
+    /// PickLock (+0x5E0): 10 as made (0x0074ECC8).
+    pub pick_lock: i32,
+    /// KeyRequired (+0x5E4), the word as stored (GetPlaceableKeyRequired answers it whole), a key needed where it is not 0:
+    /// 0 as made (0x0074ECD2).
+    pub key_required: i32,
+    /// The key that opens it.
+    pub key: Key,
+}
+
+impl Default for Lock {
+    fn default() -> Self {
+        Self {
+            pick_lock: PICK_LOCK_MADE,
+            key_required: 0,
+            key: Key::placeable(),
+        }
+    }
+}
+
+/// The AutoRemoveKey a placeable is made with (`MOV EAX, 0x1` at 0x0074EC77, stored at 0x0074EC82).
+const AUTO_REMOVE_MADE: i32 = 1;
+
+/// The lock a placeable is made with (`MOV dword ptr [ESI + 0x5e0], 0xa` at 0x0074ECC8).
+const PICK_LOCK_MADE: i32 = 10;
+
+crate::record! { Lock {
+    pick_lock: Int;
+    key_required: Int;
+    key: Record;
+} }
+
+/// The key that opens a lock: its tag and whether a use takes it from the user. The placeable's and the trigger's
+/// (`CCTrigger` +0x460, +0x47C) are the same pair, each made by its own class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    /// KeyName (`CCPlaceable` +0x574): empty as made.
+    pub name: String,
+    /// AutoRemoveKey (`CCPlaceable` +0x5E8), the word as stored (GetPlaceableAutoRemoveKey answers it whole), the key taken
+    /// where it is not 0.
+    pub auto_remove: i32,
+}
+
+impl Key {
+    /// A placeable's key as `CCPlaceable::InitFields` (0x0074EA90) makes it: no tag, removed on use (`MOV EAX, 0x1` at
+    /// 0x0074EC77, stored at 0x0074EC82).
+    pub fn placeable() -> Self {
+        Self {
+            name: String::new(),
+            auto_remove: AUTO_REMOVE_MADE,
+        }
+    }
+}
+
+crate::record! { Key {
+    name: Text;
+    auto_remove: Int;
+} }
+
+/// A placeable's trap (`CCPlaceable`): whether it is trapped and how hard the trap is to find and to disarm.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Trap {
+    /// TrapFlag (+0x628), the byte as read; a use of a placeable holding 1 springs the trap: 0 as made (0x0074EE99).
+    pub flag: i32,
+    /// Its checks.
+    pub checks: TrapChecks,
+}
+
+crate::record! { Trap {
+    flag: Int;
+    checks: Record;
+} }
+
+/// A trap's difficulties, the placeable's and the trap trigger's alike (`CCPlaceable` +0x644, +0x648; `CCTriggerTrap`
+/// +0x518, +0x51C).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrapChecks {
+    /// TrapDetection (+0x644): 0 as made (0x0074EE93).
+    pub detection: i32,
+    /// TrapDisarm (+0x648): 0 as made (0x0074EE9F).
+    pub disarm: i32,
+}
+
+crate::record! { TrapChecks {
+    detection: Int;
+    disarm: Int;
+} }
+
+/// What a placeable holds as a container (`CCPlaceable`): whether it is a body bag and whose, whether it may be added to
+/// or goes when emptied, and the treasure its loot is rolled by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Container {
+    /// IsBodyBag (+0x600), the dword `SetIsBodyBag` stores as given (0x0074BD8C), a body bag where it is not 0: 0 as made
+    /// (0x0074ECF0).
+    pub is_body_bag: i32,
+    /// DieWhenEmpty (+0x614): off as made (0x0074ECFC).
+    pub die_when_empty: bool,
+    /// Whether nothing may be put in it (+0x618): on as made (0x0074EC94), so a container emptied before it is ever opened
+    /// so is made not interactive (`HandleEmptiedContainer` 0x0074E710); only `OpenInventory` clears it, and the save does
+    /// not keep it (`SaveToStruct` 0x0074D600 writes no +0x618).
+    pub cannot_add_items: bool,
+    /// The creature whose body bag it is (+0x664): OBJECT_INVALID as made (0x0074EED0), none.
+    pub lootable_object: Option<u32>,
+    /// The body bag's appearance as `GetBodyBagModelName` cached it (+0x668, a word): 0 as made (0x0074EED6), none cached.
+    pub body_bag_appearance: i32,
+    /// Rank (+0x6BC), the treasure's rank: 0 as made (0x0074EF94).
+    pub treasure_rank: i32,
+    /// TreasureCategory (+0x6C0): 0 as made (0x0074EF9A).
+    pub treasure_category: i32,
+}
+
+impl Default for Container {
+    fn default() -> Self {
+        Self {
+            is_body_bag: 0,
+            die_when_empty: false,
+            cannot_add_items: true,
+            lootable_object: None,
+            body_bag_appearance: 0,
+            treasure_rank: 0,
+            treasure_category: 0,
+        }
+    }
+}
+
+crate::record! { Container {
+    is_body_bag: Int;
+    die_when_empty: Flag;
+    cannot_add_items: Flag;
+    lootable_object: Object;
+    body_bag_appearance: Int;
+    treasure_rank: Int;
+    treasure_category: Int;
+} }
+
+/// A placeable's health (`CCPlaceable`), which a placeable keeps itself where a creature has its Health property.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Durability {
+    /// Its health (+0x66C), `SetCurrentHealth`'s: 0 as made (0x0074EEC4).
+    pub health: i32,
+    /// MaxHealth (+0x670): 0 as made (0x0074EECA).
+    pub max_health: i32,
+}
+
+crate::record! { Durability {
+    health: Int;
+    max_health: Int;
+} }
+
+/// The rooms a placeable stands between and how the party has seen them (`CCPlaceable`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rooms {
+    /// The first of its RoomIDs (+0x6A8): -1 as made (0x0074EEFD), none.
+    pub room_1: i32,
+    /// The second (+0x6AC): -1 as made (0x0074EF03).
+    pub room_2: i32,
+    /// Its rooms' state as its last update stored it (+0x6E4, `SetRoomSeenState` 0x0074BDE0), worked out again each update
+    /// and kept nowhere else: never seen before its first.
+    pub seen: crate::world::rooms::RoomSeen,
+}
+
+impl Default for Rooms {
+    fn default() -> Self {
+        Self {
+            room_1: NO_ROOM,
+            room_2: NO_ROOM,
+            seen: crate::world::rooms::RoomSeen::NeverSeen,
+        }
+    }
+}
+
+/// A RoomIDs entry that names no room (the EBP of `InitFields`, -1).
+pub const NO_ROOM: i32 = -1;
+
+crate::record! { Rooms {
+    room_1: Int;
+    room_2: Int;
+} }
+
+/// What a placeable's pointer and popup show (`CCPlaceable`): its popup text and its two action labels, each a
+/// talk-table string.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Labels {
+    /// LocPopupText (+0x5B8).
+    pub popup: crate::world::state::object::TlkString,
+    /// The primary action's label (+0x488).
+    pub primary_action: crate::world::state::object::TlkString,
+    /// The secondary action's label (+0x4BC).
+    pub secondary_action: crate::world::state::object::TlkString,
+}
+
+crate::record! { Labels {
+    popup: Tlk;
+    primary_action: Tlk;
+    secondary_action: Tlk;
+} }
+
+impl Placeable {
+    /// The placeable's records, each by its name and as its fields' view.
+    pub fn records(&self) -> Vec<(&'static str, crate::world::state::record::Value)> {
+        use crate::world::state::record::{Value, view};
+        vec![
+            ("lock", Value::Record(view(&self.lock))),
+            ("trap", Value::Record(view(&self.trap))),
+            ("container", Value::Record(view(&self.container))),
+            ("durability", Value::Record(view(&self.durability))),
+            ("rooms", Value::Record(view(&self.rooms))),
+            ("labels", Value::Record(view(&self.labels))),
+            ("base_type", Value::MaybeInt(self.base_type)),
+        ]
+    }
+
+    /// One field of the placeable's records stored by its path (`lock.pick_lock`), as [`crate::world::state::record::set`]
+    /// stores one; false for a path no record of the placeable has.
+    pub fn set_field(&mut self, path: &str, value: crate::world::state::record::Value) -> bool {
+        use crate::world::state::record::{Value, set};
+        let (name, rest) = path.split_once('.').unwrap_or((path, ""));
+        match name {
+            "lock" => set(&mut self.lock, rest, value),
+            "trap" => set(&mut self.trap, rest, value),
+            "container" => set(&mut self.container, rest, value),
+            "durability" => set(&mut self.durability, rest, value),
+            "rooms" => set(&mut self.rooms, rest, value),
+            "labels" => set(&mut self.labels, rest, value),
+            "base_type" => match value {
+                Value::Int(v) | Value::MaybeInt(Some(v)) => {
+                    self.base_type = Some(v);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The value of a field of the placeable's records by its path, as [`Self::set_field`] names it.
+    pub fn field(&self, path: &str) -> Option<crate::world::state::record::Value> {
+        use crate::world::state::record::get;
+        let (name, rest) = path.split_once('.').unwrap_or((path, ""));
+        match name {
+            "lock" => get(&self.lock, rest),
+            "trap" => get(&self.trap, rest),
+            "container" => get(&self.container, rest),
+            "durability" => get(&self.durability, rest),
+            "rooms" => get(&self.rooms, rest),
+            "labels" => get(&self.labels, rest),
+            "base_type" => Some(crate::world::state::record::Value::MaybeInt(self.base_type)),
+            _ => None,
+        }
+    }
+
+    /// Whether a key by name is one a record of the placeable owns: a field's name in any of its records, or a record's
+    /// name (see `Object::insert_state`).
+    pub fn owns(key: &str) -> Option<(&'static str, &'static str)> {
+        use crate::world::state::record::Record;
+        fn find<R: Record>(record: &'static str, key: &str) -> Option<(&'static str, &'static str)> {
+            let field = key
+                .strip_prefix(record)
+                .and_then(|k| k.strip_prefix('.'))
+                .unwrap_or(key);
+            if key == record {
+                return Some((record, ""));
+            }
+            R::FIELDS.iter().find(|f| f.name == field).map(|f| (record, f.name))
+        }
+        find::<Lock>("lock", key)
+            .or_else(|| find::<Key>("key", key))
+            .or_else(|| find::<Trap>("trap", key))
+            .or_else(|| find::<TrapChecks>("checks", key))
+            .or_else(|| find::<Container>("container", key))
+            .or_else(|| find::<Durability>("durability", key))
+            .or_else(|| find::<Rooms>("rooms", key))
+            .or_else(|| find::<Labels>("labels", key))
+            .or_else(|| (key == "base_type").then_some(("base_type", "")))
+    }
 }
 
 /// What a state change asks of the placeable's model (`ForScript_SetPlaceableState` 0x0074F9D0, the play calls at 0x0074FA3E
@@ -351,7 +647,7 @@ impl Functions<'_> {
         let named_room = |p: &crate::world::state::object::Object| {
             [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2]
                 .iter()
-                .any(|k| p.state.get(k).copied().unwrap_or(-1) != -1)
+                .any(|k| p.word(k).unwrap_or(-1) != -1)
         };
         if let Some(area) = self.game.world.get(o).filter(|p| named_room(p)).map(|p| p.area) {
             self.game.world.mark_rooms_changed(area);

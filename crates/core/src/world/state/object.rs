@@ -437,7 +437,7 @@ impl Object {
     /// The object's records, each by its name and as its fields' view ([`record::view`]): what the remote control prints.
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {
         use record::{Value::Record as R, view};
-        vec![
+        [
             ("allegiance", R(view(&self.allegiance))),
             ("protection", R(view(&self.protection))),
             ("removal", R(view(&self.removal))),
@@ -448,6 +448,13 @@ impl Object {
             ("scene", R(view(&self.scene))),
             ("name", record::Value::Tlk(self.name.clone())),
         ]
+        .into_iter()
+        .chain(
+            self.placeable
+                .as_ref()
+                .map(|p| ("placeable", record::Value::Record(p.records()))),
+        )
+        .collect()
     }
 
     /// One field of the object's records stored by its path, `record.field` ([`record::set`]): the remote control's
@@ -467,6 +474,8 @@ impl Object {
             "placement" => record::set(&mut self.placement, rest, value),
             "scene" => record::set(&mut self.scene, rest, value),
             "name" => self.name.set(rest, value),
+            // A placeable's records: nothing for an object that is not one, as `GetPlaceableById` answers for it.
+            "placeable" => self.placeable.as_mut().is_some_and(|p| p.set_field(rest, value)),
             _ => false,
         }
     }
@@ -485,6 +494,7 @@ impl Object {
             "placement" => record::get(&self.placement, rest),
             "scene" => record::get(&self.scene, rest),
             "name" => self.name.get(rest),
+            "placeable" => self.placeable.as_ref()?.field(rest),
             _ => None,
         }
     }
@@ -492,7 +502,9 @@ impl Object {
     /// One entry of a list that names an object's state by a string (a template's, an area instance's, a save's, a
     /// host's) stored: in the record that has the path ([`Self::set_field`]), else in the state kept by name.
     pub fn set_word(&mut self, key: &'static str, value: i32) {
-        if !self.set_field(key, record::Value::Int(value)) {
+        // A record's path (`placeable.lock.pick_lock`) that the object's class lacks stores nothing, as that class's own
+        // getter answers for another class; only a bare name is kept by name.
+        if !self.set_field(key, record::Value::Int(value)) && !key.contains('.') {
             self.insert_state(key, value);
         }
     }
@@ -549,7 +561,14 @@ impl Object {
 
     /// Whether a write of `key` by name is refused (see [`Self::insert_state`]).
     fn refuse(&mut self, key: &'static str) -> bool {
-        let Some((record, field)) = Self::record_owning(key) else {
+        // A placeable's own records own their fields' names on a placeable alone (another class may keep a key of that
+        // name until its own records come).
+        let placeable = key
+            .strip_prefix("placeable.")
+            .or((self.kind == ObjectType::Placeable).then_some(key));
+        let owner =
+            Self::record_owning(key).or_else(|| placeable.and_then(crate::world::objects::placeable::Placeable::owns));
+        let Some((record, field)) = owner else {
             return false;
         };
         if cfg!(debug_assertions) {
@@ -557,6 +576,14 @@ impl Object {
         }
         self.refused.push(key);
         true
+    }
+
+    /// One text entry of a list by name (a template's KeyName) stored: in the record that has the path
+    /// ([`Self::set_field`]), else in the text kept by name.
+    pub fn set_text(&mut self, key: &'static str, text: String) {
+        if !self.set_field(key, record::Value::Text(text.clone())) && !key.contains('.') {
+            self.insert_string(key, text);
+        }
     }
 
     /// An entry of a list as [`Self::set_word`] stores it: a record's field as its word ([`record::Value::word`]), else the
