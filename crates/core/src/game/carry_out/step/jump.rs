@@ -141,7 +141,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     // The safe spot found (GetSafeLocation answered 1: 0x007A3F40 in JumpToObject 0x007A3C80, 0x007A42A1 in JumpToLocation
     // 0x007A4100), the creature's sync effects end before it is placed (`EffectsHolder::RemoveSyncEffects` 0x007A0DC0, called at
     // 0x007A3F48 and 0x007A42AD on its holder +0x70).
-    cx.f.remove_sync_effects(object);
+    crate::game::effects::sync_pair::remove_sync_effects(&mut cx.f.game, object);
     // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` (0x007A3F5B, 0x007A42C0) and `StopPartnerRate` (0x007A3F62,
     // 0x007A42C7), on the safe spot found (JumpToLocation's 0x007A42A4).
     crate::animation::sync_align::set_rate(cx.f.game.world, object, 0.0); // CALL 0x007C1690 at 0x007A42C0, 0x007A3F5B

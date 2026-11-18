@@ -205,7 +205,7 @@ pub fn deathblow_start(
         .victim
         .and_then(|v| appearance_of(f.game.world, v, host.target_look));
     if let Some(victim) = choice.victim {
-        f.deathblow_death(attacker, victim, choice.row, choice.placement);
+        crate::game::effects::death::deathblow_death(&mut f.game, attacker, victim, choice.row, choice.placement);
         let tree = target_apr.and_then(|row| crate::game::effects::sync_pair::sync_tree_name(f.game.tables?, row));
         if let Some(tree) = tree {
             f.game

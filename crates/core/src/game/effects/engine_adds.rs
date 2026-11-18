@@ -4,12 +4,11 @@
 
 use super::visuals::HELD;
 use super::{Arguments, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT, put};
-use crate::scripting::commands::Functions;
 
 /// A visual effect the engine applies itself to an object, its own creator: a type-4 effect of the duration type and
 /// milliseconds given, its script int 0 the visual's row (`SetObjectActive`'s, 0x006618B0 at 0x00661B7A to 0x00661BCB).
 pub fn apply_visual_effect(
-    functions: &mut Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     target: u32,
     row: i32,
     duration_type: i32,
@@ -28,7 +27,7 @@ pub fn apply_visual_effect(
         },
         ..EffectData::default()
     };
-    functions.apply_effect_on_object(target, e);
+    crate::game::effects::life::apply_effect_on_object(game, target, e);
 }
 
 /// A use's conjure effect as its builder adds it (`Commands::UseAbilityStart` 0x00743F50, 0x007446DA..0x0074479A): for
@@ -38,11 +37,17 @@ pub fn apply_visual_effect(
 /// its int 0 the row, and its visual held (flag and int [`HELD`] of its engine arguments 1); added to the caster's effects
 /// at once (`SEffectsHolder::AddEffect`, the call at 0x0074479A), so the scripts see it from the command's start, before
 /// the approach and COMMAND_PENDING. Answers its id, which the use's sub-action 50 keeps as its int 3, 0 for none.
-pub fn add_conjure_effect(f: &mut Functions<'_>, caster: u32, row: i32, ability: i32, duration_ms: i32) -> i32 {
+pub fn add_conjure_effect(
+    game: &mut crate::game::Game<'_>,
+    caster: u32,
+    row: i32,
+    ability: i32,
+    duration_ms: i32,
+) -> i32 {
     if row <= 0 {
         return 0;
     }
-    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, caster);
+    let mut e = crate::game::effects::record::new_effect(game, TYPE_VISUAL_EFFECT, caster);
     e.duration_type = DURATION_TEMPORARY;
     e.duration_ms = duration_ms;
     e.ability = ability;
@@ -50,7 +55,7 @@ pub fn add_conjure_effect(f: &mut Functions<'_>, caster: u32, row: i32, ability:
     put(&mut e.engine.flags, HELD, 0, 1);
     put(&mut e.engine.ints, HELD, 0, 1);
     let id = e.id;
-    f.apply_effect_on_object(caster, e);
+    crate::game::effects::life::apply_effect_on_object(game, caster, e);
     id
 }
 
@@ -63,9 +68,8 @@ pub(crate) const DEATHBLOW_BLOOD_EFFECT: i32 = 0x3F7;
 /// creator, added to its effects holder (`SEffectsHolder::AddEffect`). The row is [`DEATHBLOW_BLOOD_EFFECT`] unless the
 /// event's string (an event given, 0x006A633B) parses (`ForScript_StringToInt`, `wcstol` base 0) to a non-zero one
 /// (0x006A635D). The effect is instant, so it goes to the host to play once ([`visuals::Order::PlayOnce`]).
-pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: &str) {
-    let Some(appearance) = f
-        .game
+pub fn on_anim_event_deathblow_damage(game: &mut crate::game::Game<'_>, object: u32, text: &str) {
+    let Some(appearance) = game
         .world
         .get(object)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -73,7 +77,7 @@ pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: 
     else {
         return;
     };
-    if f.game
+    if game
         .tables
         .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
     {
@@ -84,10 +88,10 @@ pub fn on_anim_event_deathblow_damage(f: &mut Functions<'_>, object: u32, text: 
         0 => DEATHBLOW_BLOOD_EFFECT,
         parsed => parsed,
     };
-    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, object);
+    let mut e = crate::game::effects::record::new_effect(game, TYPE_VISUAL_EFFECT, object);
     e.duration_type = DURATION_INSTANT;
     e.script.ints = vec![row];
-    f.apply_effect_on_object(object, e);
+    crate::game::effects::life::apply_effect_on_object(game, object, e);
 }
 
 /// The visual effects row of a decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10: `MOV dword ptr [ESP + 0xc], 0x402` at
@@ -98,9 +102,8 @@ pub const DECAPITATE_BLOOD_VFX: i32 = 0x402;
 /// at 0x006C0C8D): a creature that can bleed (`CanBleed`, CALL 0x006A5C37, `JZ` at 0x006A5C3E) has the blood
 /// [`DECAPITATE_BLOOD_VFX`] placed on it (`VfxManager::Get`, CALL 0x006A5C79, then `Place`, CALL 0x006A5C80), no effect behind
 /// it; one that cannot bleed, nothing. Not for a thing that is not a creature.
-pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
-    let Some(appearance) = f
-        .game
+pub fn on_anim_event_decapitate_vfx(game: &mut crate::game::Game<'_>, object: u32) {
+    let Some(appearance) = game
         .world
         .get(object)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
@@ -108,13 +111,13 @@ pub fn on_anim_event_decapitate_vfx(f: &mut Functions<'_>, object: u32) {
     else {
         return;
     };
-    if f.game
+    if game
         .tables
         .is_some_and(|d| !crate::world::creature::effect_queries::can_bleed(d, appearance))
     {
         return;
     }
-    f.game.world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
+    game.world.vfx_places.push((object, DECAPITATE_BLOOD_VFX));
 }
 
 /// The engine integer `EffectMatcher::VfxIs` (0x00742D10) reads: `PUSH 0x2` before `CDataArrays::GetInteger` (0x00742D14).
@@ -124,8 +127,8 @@ const VFX_IS_INT: usize = 2;
 /// effect with it, interrupted or not (0x00746BA0, whose matchers are the effect type, the ability and `EffectMatcher::VfxIs`
 /// 0x00742D10: `CDataArrays::GetInteger(2)` on the effect's engine arguments (+0x54, `00742d16 ADD ECX,0x54`), compared with the row at `00742d20 CMP EAX,[ESP+8]`: the engine int 2 the native visual's start wrote its row in
 /// (`start_visual`, 0x007A00A0), 0 for an array without one)).
-pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i32, ability: i32) {
-    functions.remove_effects_where(target, |e| {
+pub fn remove_visual_effects(game: &mut crate::game::Game<'_>, target: u32, row: i32, ability: i32) {
+    crate::game::effects::life::remove_effects_where(game, target, |e| {
         e.kind == TYPE_VISUAL_EFFECT
             && e.ability == ability
             && e.engine.ints.get(VFX_IS_INT).copied().unwrap_or(0) == row

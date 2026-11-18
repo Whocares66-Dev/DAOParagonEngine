@@ -16,7 +16,7 @@ use crate::world::state::object::ObjectType;
 impl Functions<'_> {
     pub(crate) fn engine_apply_effect_on_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let duration_type = m.pop_int()?;
-        let e = self.pop_effect_or_null(m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
         let target = m.pop_object()?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
@@ -45,7 +45,7 @@ impl Functions<'_> {
             crate::world::creature::immortal::set_immortal(self.game.world, target, 0);
         }
         prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
-        self.apply_effect_on_object(target, e); // CALL 0x007A1A20 at 0x0065CB5C
+        crate::game::effects::life::apply_effect_on_object(&mut self.game, target, e); // CALL 0x007A1A20 at 0x0065CB5C
         Ok(())
     }
 
@@ -56,7 +56,7 @@ impl Functions<'_> {
         // in it, else the effect is dropped. An area of effect made there is the world's (aoe.rs); a visual
         // effect is kept on the area for the host to draw.
         let duration_type = m.pop_int()?;
-        let e = self.pop_effect_or_null(m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
         let l = self.pop_location(m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
@@ -80,7 +80,7 @@ impl Functions<'_> {
         // The location's two vectors as they are: its position (+0x0, `SetVector(0)` at 0x0065C986) and its orientation
         // (+0x10, `SetVector(1)` at 0x0065C9AF), (0, 0, 0) for a location whose orientation was never set.
         e.script.vectors = vec![l.position, l.vector()];
-        self.hold_effect(l.area, e);
+        crate::game::effects::life::hold_effect(&mut self.game, l.area, e);
         Ok(())
     }
 
@@ -93,12 +93,12 @@ impl Functions<'_> {
         // `removable`. So an equipped item's effect (4) stays, as when effect_death_h's
         // Effects_RemoveAllEffects (core_h) walks GetEffects and removes each at death (#305).
         let target = m.pop_object()?;
-        if let Some(e) = self.pop_effect_or_null(m)?
+        if let Some(e) = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?
             && e.duration_type != DURATION_INNATE
             && e.duration_type != DURATION_DEATH
         {
             let id = e.id;
-            self.remove_effects_where(target, |held| held.id == id);
+            crate::game::effects::life::remove_effects_where(&mut self.game, target, |held| held.id == id);
         }
         Ok(())
     }
@@ -111,7 +111,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let creator = m.pop_object()?;
         // CMP EAX,-1 / JZ at 0x00673A5C: only -1 omits CreatorIs, and OBJECT_INVALID is -1.
-        self.remove_effects_where(target, |e| {
+        crate::game::effects::life::remove_effects_where(&mut self.game, target, |e| {
             (kind == 0 || e.kind == kind)
                 && (ability <= 0 || e.ability == ability)
                 && (creator == CREATOR_ANY || e.creator == creator)
@@ -131,7 +131,7 @@ impl Functions<'_> {
         let death = m.pop_int()? != 0;
         let data = self.game.tables;
         let ignores_death = |kind: i32| data.and_then(|d| d.m2da_int(136, "IgnoreDeath", kind, "")).unwrap_or(0) != 0;
-        self.remove_effects_where(target, |e| {
+        crate::game::effects::life::remove_effects_where(&mut self.game, target, |e| {
             !(ignore_injuries && (500_001..=500_099).contains(&e.ability)) && !(death && ignores_death(e.kind))
         });
         Ok(())
@@ -158,7 +158,9 @@ impl Functions<'_> {
         // the holders' removals, and the REMOVE_EFFECT events they raise, come in that order.
         let here = self.game.world.objects_by_x(area);
         for id in here {
-            self.remove_effects_where(id, |e| e.creator == creator && (ability == 0 || e.ability == ability));
+            crate::game::effects::life::remove_effects_where(&mut self.game, id, |e| {
+                e.creator == creator && (ability == 0 || e.ability == ability)
+            });
         }
         Ok(())
     }
@@ -194,10 +196,13 @@ impl Functions<'_> {
         holders.extend(area);
         let found: Vec<EffectData> = holders
             .into_iter()
-            .flat_map(|id| self.effects_on(id, kind, 0, creator))
+            .flat_map(|id| crate::game::effects::queries::effects_on(&self.game, id, kind, 0, creator))
             .filter(|e| !e.invalid && (ability == 0 || e.ability == ability))
             .collect();
-        let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
+        let handles = found
+            .into_iter()
+            .map(|e| crate::game::effects::script_commands::keep_effect(&mut self.game, e))
+            .collect();
         m.push(Value::array(0x53, handles));
         Ok(())
     }
@@ -250,13 +255,14 @@ impl Functions<'_> {
         let duration_type = i32::from(m.pop_int()? as u8);
         let duration = m.pop_float()?;
         let ability = m.pop_int()?;
-        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator_of(self.game.world, creator));
+        let creator = creator_of(self.game.world, creator);
+        let mut e = crate::game::effects::record::new_effect(&mut self.game, TYPE_VISUAL_EFFECT, creator);
         e.duration_type = duration_type;
         e.duration_ms = crate::ai::ai_slice::ms_of(duration) as i32;
         e.ability = ability;
         e.script.ints = vec![vfx];
         if self.game.world.get(target).is_some_and(|o| o.kind.is_object()) {
-            self.hold_effect(target, e);
+            crate::game::effects::life::hold_effect(&mut self.game, target, e);
         }
         Ok(())
     }
@@ -266,7 +272,7 @@ impl Functions<'_> {
         // On OBJECT_SELF, the creature whose effect script runs, not the effect's target;
         // any other effect, or an OBJECT_SELF not a creature, is ignored (0x0066B3C0,
         // effect_access.md). Validity is not checked; twice applied is twice added.
-        let e = self.pop_effect(m)?;
+        let e = crate::game::effects::script_commands::pop_effect(&mut self.game, m)?;
         let creature = self
             .game
             .world
@@ -278,7 +284,7 @@ impl Functions<'_> {
             } else {
                 1.0
             };
-            self.modify_properties(m.caller, &e, sign);
+            crate::game::effects::modify_property::modify_properties(&mut self.game, m.caller, &e, sign);
         }
         Ok(())
     }
@@ -288,7 +294,7 @@ impl Functions<'_> {
         // copy (one id for all) to each member of the active party, the creator left out
         // if asked; the pool outside the party gets none. No dead or area test.
         let duration_type = m.pop_int()?;
-        let e = self.pop_effect_or_null(m)?;
+        let e = crate::game::effects::script_commands::pop_effect_or_null(&mut self.game, m)?;
         let duration = m.pop_float()?;
         let creator = m.pop_object()?;
         let ability = m.pop_int()?;
@@ -299,7 +305,7 @@ impl Functions<'_> {
         prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
         for member in crate::game::party::membership::members(self.game.world) {
             if self.game.world.get(member).is_some() && !(exclude_creator && member == creator) {
-                self.apply_effect_on_object(member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
+                crate::game::effects::life::apply_effect_on_object(&mut self.game, member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
             }
         }
         Ok(())
@@ -362,7 +368,10 @@ impl Functions<'_> {
                 .collect()
         });
         if command == GET_EFFECTS {
-            let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
+            let handles = found
+                .into_iter()
+                .map(|e| crate::game::effects::script_commands::keep_effect(&mut self.game, e))
+                .collect();
             m.push(Value::array(0x53, handles));
         } else {
             m.push(Value::Int((!found.is_empty()).into()));

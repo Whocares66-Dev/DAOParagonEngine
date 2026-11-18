@@ -26,7 +26,7 @@ impl Functions<'_> {
             OBJECT_INVALID
         };
         let slot = usize::try_from(m.pop_int()?).ok();
-        if let (Some(slot), true) = (slot, self.item(item).is_some()) {
+        if let (Some(slot), true) = (slot, crate::game::items::inventory::item(&self.game, item).is_some()) {
             if command == ADD_ITEM_SUB_ITEM {
                 crate::game::items::runes::attach_rune(self, item, rune, slot);
             } else {
@@ -40,8 +40,7 @@ impl Functions<'_> {
         // GetItemSubItems (0x00670BE0, DAOLib dev/script_commands/items.md): the item's rune vector as it is,
         // an empty slot included; an empty object[] for no item.
         let item = m.pop_object()?;
-        let runes = self
-            .item(item)
+        let runes = crate::game::items::inventory::item(&self.game, item)
             .map_or_else(Vec::new, |i| i.runes.iter().map(|&r| Value::Object(r)).collect());
         m.push(Value::array(0x43, runes));
         Ok(())
@@ -50,7 +49,7 @@ impl Functions<'_> {
     pub(crate) fn add_item_visual_effect_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let vfx = m.pop_int()?;
-        self.add_item_visual_effect(item, vfx);
+        crate::game::effects::property_vfx::add_item_visual_effect(&mut self.game, item, vfx);
         Ok(())
     }
 
@@ -62,7 +61,7 @@ impl Functions<'_> {
         } else {
             None
         };
-        self.remove_item_visual_effects(item, id);
+        crate::game::effects::property_vfx::remove_item_visual_effects(&mut self.game, item, id);
         Ok(())
     }
 
@@ -77,7 +76,7 @@ impl Functions<'_> {
             // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
             // dev/script_commands/items.md): for an item that stacks its StackSize or its
             // stack, else 1 (runes, made ammunition); 0 for no item.
-            match self.item(item) {
+            match crate::game::items::inventory::item(&self.game, item) {
                 None => 0,
                 Some(_) if !self.stacks(item) => 1,
                 Some(i) if command == GET_ITEM_STACK_SIZE => i.stack,
@@ -85,12 +84,12 @@ impl Functions<'_> {
             }
         // GetItemEquipSlot 0x00665410 (the wearer's Equipment, active slots then every weapon set; 255 when not worn).
         } else if command == GET_ITEM_EQUIP_SLOT {
-            let o = self.item(item).map(|i| i.owner);
+            let o = crate::game::items::inventory::item(&self.game, item).map(|i| i.owner);
             o.and_then(|o| self.game.world.get(o))
                 .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
                 .unwrap_or(SLOT_INVALID)
         } else {
-            self.item(item).map_or(0, |i| match command {
+            crate::game::items::inventory::item(&self.game, item).map_or(0, |i| match command {
                 // GetBaseItemType 0x0065E2C0: handler (DAOLib dev/script_commands)
                 GET_BASE_ITEM_TYPE => i.base_item,
                 // IsItemIndestructible 0x0066BDE0: handler (DAOLib dev/script_commands)
@@ -128,8 +127,7 @@ impl Functions<'_> {
         if command == SET_ITEM_MATERIAL_TYPE {
             // SetItemMaterialType's handler does nothing while any rune slot is filled (0x0066A013-0x0066A048,
             // DAOLib dev/script_commands/items.md).
-            if self
-                .item(item)
+            if crate::game::items::inventory::item(&self.game, item)
                 .is_some_and(|i| i.runes.iter().all(|r| *r == OBJECT_INVALID))
             {
                 self.set_material(item, v);
@@ -143,8 +141,8 @@ impl Functions<'_> {
                 let size = v.clamp(0, most);
                 // `CMP size,[+0x5F0] / JZ` at 0x0066A94B: a size equal to the item's own sets and destroys nothing
                 // (an item at 0 asked for 0 stays); 0x0066A95A then tests the clamped size, not the asked one.
-                if self.item(item).is_some_and(|i| i.stack != size) {
-                    if let Some(i) = self.item_mut(item) {
+                if crate::game::items::inventory::item(&self.game, item).is_some_and(|i| i.stack != size) {
+                    if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
                         i.stack = size;
                     }
                     if size <= 0 {
@@ -165,7 +163,7 @@ impl Functions<'_> {
             // the item's holder (+0x448, `GetCreatureById` at 0x0065D834), not its wearer (+0x4A8): an item held in the
             // backpack writes its slot's heraldry too.
             let heraldry = v & 0xFF;
-            let holder = self.item_mut(item).map(|i| {
+            let holder = crate::game::items::inventory::item_mut(&mut self.game, item).map(|i| {
                 i.heraldry = heraldry; // 0x0065D820
                 i.owner // 0x0065D826
             });
@@ -183,8 +181,8 @@ impl Functions<'_> {
             }
         } else {
             // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).
-            let worn = self.wearer(item).is_some();
-            if let Some(i) = self.item_mut(item) {
+            let worn = crate::game::items::item_props::wearer(&self.game, item).is_some();
+            if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
                 match command {
                     SET_ITEM_DROPPABLE => i.droppable = v != 0,
                     // SetItemIrremovable 0x006654B0 (ForScript_SetItemIrremovable 0x00752BF0: the attribute set, the holder told)
@@ -215,7 +213,7 @@ impl Functions<'_> {
         // (0x005BDCF0), is a bare ret (items.md).
         let item = m.pop_object()?;
         let ability = m.pop_int()?;
-        if let Some(i) = self.item_mut(item) {
+        if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
             i.ability = ability;
             // The holder's slot 0x28 with the item (`CALL EAX` at 0x00752DAE): a list location re-adds it.
             self.notify_holder(item); // CALL EAX at 0x00752DAE
@@ -235,7 +233,7 @@ impl Functions<'_> {
         // GetItemAttackRating (0x0065E230, items.md): bitm_base's CombatRating at the base
         // item's row, no material or properties; 0.0 for no item.
         let item = m.pop_object()?;
-        let base = self.item(item).map(|i| i.base_item);
+        let base = crate::game::items::inventory::item(&self.game, item).map(|i| i.base_item);
         let v = base.and_then(|b| self.game.tables?.m2da_float(BITM_BASE, "CombatRating", b, ""));
         m.push(Value::Float(v.unwrap_or(0.0)));
         Ok(())

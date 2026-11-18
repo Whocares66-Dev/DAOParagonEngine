@@ -751,7 +751,7 @@ mod tests {
         {
             let mut w = app.world_mut().resource_mut::<ScriptWorld>();
             paragon_core::game::effects::projectiles::update_projectile(
-                &mut paragon_core::scripting::delivery::functions(&mut w.0),
+                &mut paragon_core::scripting::delivery::functions(&mut w.0).game,
                 &mut paragon_core::game::effects::projectiles::NoLevel,
                 id,
             );

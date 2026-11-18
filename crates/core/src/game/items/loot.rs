@@ -96,7 +96,9 @@ pub fn create_items_in(f: &mut Functions<'_>, owner: u32, resref: &str, count: i
 ///
 /// The "Click" (row [`ACQUIRE_ITEM_CLICK`], 0x006A7164) plays whenever the item exists, before the move; no item, no sound.
 pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
-    let sound_row = f.item(item).is_some().then_some(ACQUIRE_ITEM_CLICK);
+    let sound_row = crate::game::items::inventory::item(&f.game, item)
+        .is_some()
+        .then_some(ACQUIRE_ITEM_CLICK);
     let mut loot = f.with_flags(CREATURE_TAKE, |f| take_one(f, receiver, item));
     loot.sound_row = sound_row;
     loot
@@ -120,7 +122,7 @@ pub fn close_container(f: &mut Functions<'_>, container: u32) {
 
 fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
     let mut loot = Loot::default();
-    if !f.possessor(to) || f.item(item).is_none() {
+    if !f.possessor(to) || crate::game::items::inventory::item(&f.game, item).is_none() {
         return loot;
     }
     if f.move_into(item, to) {
@@ -165,7 +167,8 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
         f.destroy_made_ammo(creature, set);
     }
     let Some(c) = f.game.world.get(creature) else { return };
-    let droppable = |f: &Functions<'_>, i: &u32| f.item(*i).is_some_and(|i| i.droppable);
+    let droppable =
+        |f: &Functions<'_>, i: &u32| crate::game::items::inventory::item(&f.game, *i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here). The
     // Inventory's iterator (`ItemIteratorHandle` 0x007641D0, CALL 0x006B9696; `Inventory::CreateIterator` 0x00740530) is a
     // copy of the Backpack's items then the PlotItems' (0x00740566, 0x00740582), so the moves do not disturb it. A copper item
@@ -226,8 +229,8 @@ impl Functions<'_> {
     /// coin bag its link to the bag (+0x790) set to -1, then, where it may decay (`CanCorpseDecay` 0x006A3AD0),
     /// `SetDecayDelay(0)` (0x0069F360).
     fn handle_emptied_body_bag(&mut self, creature: u32, coin_bag: bool) {
-        self.remove_markers(creature);
-        self.set_object_interactive(creature, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
+        crate::game::effects::shimmer::remove_markers(&mut self.game, creature);
+        crate::game::effects::shimmer::set_object_interactive(&mut self.game, creature, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         if coin_bag && let Some(c) = self.game.world.get_mut(creature) {
             c.state.remove("body_bag");
         }
@@ -255,7 +258,7 @@ impl Functions<'_> {
         // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:
         // `RemoveInnateType2Effects`, 0x0074E81C the count test).
         if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 {
-            self.remove_markers(container);
+            crate::game::effects::shimmer::remove_markers(&mut self.game, container);
             return;
         }
         // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
@@ -271,13 +274,13 @@ impl Functions<'_> {
             return;
         };
         let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
-        self.set_object_interactive(container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
+        crate::game::effects::shimmer::set_object_interactive(&mut self.game, container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         if let Some(creature) = creature.filter(|&c| self.game.world.get(c).is_some()) {
             self.handle_emptied_body_bag(creature, coin_bag);
         }
         // The final empty check (0x0074E81E) runs after the destroy call on a container the exe still holds; the world's destroy
         // removes it at once, so the effects are removed first.
-        self.remove_markers(container);
+        crate::game::effects::shimmer::remove_markers(&mut self.game, container);
         if destroy {
             self.game.world.destroy(container);
         }

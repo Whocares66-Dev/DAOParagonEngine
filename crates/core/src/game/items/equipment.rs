@@ -114,7 +114,7 @@ pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
             && crate::animation::trees::AppearanceTrees::of(data, o.appearance).is_combat_humanoid()
     });
     if humanoid {
-        crate::game::effects::reapply_hand_item_effects(f, creature);
+        crate::game::effects::hand_items::reapply_hand_item_effects(&mut f.game, creature);
     }
     let Some(original) = f
         .game
@@ -126,7 +126,7 @@ pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
         return;
     };
     crate::world::creature::set_sound_set::rebuild_sound_set(f.game.world, f.game.tables, creature, original); // 0x006BE00E to 0x006BE08F
-    crate::game::effects::build_model_effects(f, creature);
+    crate::game::effects::hand_items::build_model_effects(&mut f.game, creature);
     crate::game::combat::melee_ring::create_melee_rings(f, creature); // CALL 0x006AC2A0 at 0x006BE1E6
     f.recompute_weapon_style(creature); // CALL 0x006B8D40 at 0x006BE1F8
 }
@@ -201,50 +201,6 @@ impl Functions<'_> {
         (row > 0).then_some(row)
     }
 
-    /// The effect row attached to a weapon's projectile (+0x4AC): the ammunition item's local `ITEM_CRUST` (well-known
-    /// variable 10), 0 for none.
-    pub(crate) fn weapon_projectile_crust(&self, creature: u32) -> i32 {
-        in_slot(
-            self.game.world,
-            creature,
-            SLOT_RANGEDAMMO,
-            active_set(self.game.world, creature),
-        )
-        .and_then(|ammo| self.game.world.get(ammo))
-        .and_then(|o| o.locals.ints.get("ITEM_CRUST").copied())
-        .unwrap_or(0)
-    }
-
-    /// The base item of the ammunition in `creature`'s ranged slot of its active set (the slot 2 item's +0x464, which
-    /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60 stores in its projectile's +0x4B0 at 0x006B709A); 0 with none, the
-    /// constructor's.
-    pub(crate) fn ammunition_base_item(&self, creature: u32) -> i32 {
-        in_slot(
-            self.game.world,
-            creature,
-            SLOT_RANGEDAMMO,
-            active_set(self.game.world, creature),
-        )
-        .and_then(|ammo| self.item(ammo))
-        .map_or(0, |i| i.base_item)
-    }
-
-    /// How far along its hold node's z an attack's projectile is held (+0x4F0, read by `CProjectile::AttachToHoldNode`
-    /// 0x007E6F70 at 0x007E7006): bitm_base's `ProjectileOffset` (column 0xFA66B18D, DAOLib dev/gda_schema.csv) of the base
-    /// item of the main hand's item of the active set (`CRules::GetFloat` on table 6, the column pushed at 0x006B6FE4, in
-    /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60); 0 with no item there or no such cell, the 0.0 the local is
-    /// given first (0x006B6F99).
-    pub(crate) fn weapon_projectile_offset(&self, creature: u32) -> f32 {
-        in_slot(
-            self.game.world,
-            creature,
-            SLOT_MAIN,
-            active_set(self.game.world, creature),
-        )
-        .and_then(|main| self.base_float(main, "ProjectileOffset"))
-        .unwrap_or(0.0)
-    }
-
     /// The projectile row of an ability's launch: a weapon's (an archer's shot, `abi_base` `Flags` bit 0,
     /// `0x006B71B8`) or the ability's own `Projectile` (`ability.projectile`), 0 for none.
     pub(crate) fn ability_projectile(&self, caster: u32, ability: &crate::game::combat::ability::AbilityRow) -> i32 {
@@ -280,7 +236,7 @@ impl Functions<'_> {
         let ammo = self.base_column(item, "Ammo").unwrap_or(0);
         if ammo != 0
             && in_slot(self.game.world, creature, SLOT_RANGEDAMMO, set)
-                .and_then(|a| self.item(a))
+                .and_then(|a| crate::game::items::inventory::item(&self.game, a))
                 .is_none_or(|a| a.base_item != ammo)
         {
             self.make_ammunition(ammo, item, creature, set);
@@ -332,7 +288,7 @@ impl Functions<'_> {
             }
             id
         });
-        let launcher_row = self.item(launcher).map_or(0, |i| i.variation);
+        let launcher_row = crate::game::items::inventory::item(&self.game, launcher).map_or(0, |i| i.variation);
         // A worksheet that names no table leaves the item's variation as it was made (`FindTable` null, the jump at
         // 0x006A088D); a table without the cell gives 1 (the default set at 0x006A08AA).
         let variation = self.base_column(launcher, "Variation_Worksheet").and_then(|sheet| {
@@ -343,7 +299,7 @@ impl Functions<'_> {
                     .unwrap_or(1),
             )
         });
-        if let Some(i) = self.item_mut(id) {
+        if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, id) {
             i.made = true;
             i.droppable = false;
             if let Some(v) = variation {
@@ -355,7 +311,7 @@ impl Functions<'_> {
 
     /// Whether an item is the engine's made ammunition.
     pub(crate) fn is_made(&self, item: u32) -> bool {
-        self.item(item).is_some_and(|i| i.made)
+        crate::game::items::inventory::item(&self.game, item).is_some_and(|i| i.made)
     }
 
     /// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only), `CCCreature::ConsumeAmmunition` (0x006A6740): only a real (not made, `+0x5D0` 0x006A6761)
@@ -528,7 +484,7 @@ impl Functions<'_> {
             let Some(item) = in_slot(self.game.world, creature, slot, -1) else {
                 continue;
             };
-            let progression = self.item(item).map_or(0, |i| i.material_progress);
+            let progression = crate::game::items::inventory::item(&self.game, item).map_or(0, |i| i.material_progress);
             // `CCItem::GetShowMaterial` (0x00752C80): the item's +0x6E4, bitm_base's `ShowMaterial`.
             if self.base_column(item, "ShowMaterial").unwrap_or(0) == 0 || progression == 0 {
                 continue;
@@ -544,7 +500,7 @@ impl Functions<'_> {
 
     /// `GetItemStat` of an item; 0 for no item or no tables.
     pub(crate) fn item_stat(&self, item: u32, stat: i32) -> f32 {
-        match (self.game.tables, self.item(item)) {
+        match (self.game.tables, crate::game::items::inventory::item(&self.game, item)) {
             (Some(data), Some(i)) => stat_of(data, i.base_item, i.material, stat),
             _ => 0.0,
         }
@@ -554,14 +510,14 @@ impl Functions<'_> {
     /// added to its wearer's property modifier by `AddModifier` (0x0071B2D0) with the flag 1 (`PUSH 0x1` at 0x0071B582), in
     /// itemstatdefines' order; what it added kept on the item.
     pub(super) fn add_stat_modifiers(&mut self, creature: u32, item: u32) {
-        let (Some(data), Some(i)) = (self.game.tables, self.item(item)) else {
+        let (Some(data), Some(i)) = (self.game.tables, crate::game::items::inventory::item(&self.game, item)) else {
             return;
         };
         let stats = stats_of(data, i.base_item, i.material);
         for (p, v) in &stats {
             self.update_property_flagged(creature, *p, MODIFIER, *v, true); // CALL 0x0071B5AC
         }
-        if let Some(i) = self.item_mut(item) {
+        if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
             i.applied = stats;
         }
     }
@@ -569,7 +525,8 @@ impl Functions<'_> {
     /// `CCCreatureStats::ApplyItemStats` (0x0071B3C0) with the scale -1: takes off what [`Self::add_stat_modifiers`] put on,
     /// each by `AddModifier` (0x0071B2D0) with the flag 1, in the same order.
     pub(super) fn remove_stat_modifiers(&mut self, creature: u32, item: u32) {
-        let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
+        let applied =
+            crate::game::items::inventory::item_mut(&mut self.game, item).map(|i| std::mem::take(&mut i.applied));
         for (p, v) in applied.unwrap_or_default() {
             self.update_property_flagged(creature, p, MODIFIER, -v, true); // CALL 0x0071B5AC
         }
@@ -623,14 +580,15 @@ impl Functions<'_> {
         // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
         // The appearance's slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1801) and cleared
         // on an unequip (`ClearInventorySlot` 0x007489C0), the latter in the same skipped block as the rebuild.
-        let (base_item, variation, heraldry, material) = self.item(item).map_or((0, 0, 0, 0), |i| {
-            (i.base_item as u16, i.variation as u8, i.heraldry as u8, i.material)
-        });
+        let (base_item, variation, heraldry, material) = crate::game::items::inventory::item(&self.game, item)
+            .map_or((0, 0, 0, 0), |i| {
+                (i.base_item as u16, i.variation as u8, i.heraldry as u8, i.material)
+            });
         if kind == EVENT_UNEQUIP {
             // The item's holder slot 0x18, `SEffectsHolder::RemoveAllEffects` 0x007A1710 (`CALL EDX` at 0x006C1A6B, after the
             // item's stats come off): its effects' remove handlers run and they stay on its record, the visuals stopped, for the
             // next equip's apply to make again ([`Self::replay_item_effects`]).
-            self.remove_all_effects_keep(item); // CALL EDX at 0x006C1A6B
+            crate::game::effects::suspend::remove_all_effects_keep(&mut self.game, item); // CALL EDX at 0x006C1A6B
         }
         if kind == EVENT_EQUIP {
             if let Some(o) = self.game.world.get_mut(creature) {
@@ -672,9 +630,9 @@ impl Functions<'_> {
             // and ghost treatments of a hand item (0x006C1881, 0x006C1893). Neither is inside the +0xC58 test that keeps a
             // loading creature's item stats off, so a load's on-equip does both.
             if WEAPON_SLOTS.contains(&slot) {
-                self.hand_item_equipped(creature, item);
+                crate::game::effects::hand_items::hand_item_equipped(&mut self.game, creature, item);
             } else {
-                self.replay_item_effects(item); // CALL EDX at 0x006C1864
+                crate::game::effects::suspend::replay_item_effects(&mut self.game, item); // CALL EDX at 0x006C1864
             }
         }
         self.reapply_passives_for_weapons(creature); // CALL 0x006C18A8
@@ -722,7 +680,10 @@ impl Functions<'_> {
     ) {
         use crate::animation::trees::{APPLY, AppearanceTrees, REMOVE, WieldModel, apply_wield_model_trees};
         use crate::world::properties::TreeOrder;
-        let (Some(data), Some(base)) = (self.game.tables, self.item(item).map(|i| i.base_item)) else {
+        let (Some(data), Some(base)) = (
+            self.game.tables,
+            crate::game::items::inventory::item(&self.game, item).map(|i| i.base_item),
+        ) else {
             return;
         };
         let Some(o) = self.game.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
@@ -792,7 +753,7 @@ impl Functions<'_> {
                 .world
                 .get(creature)
                 .and_then(|o| o.equipped.get(&slot))
-                .and_then(|&i| f.item(i))
+                .and_then(|&i| crate::game::items::inventory::item(&f.game, i))
                 .is_some_and(|i| i.irremovable)
         };
         if irremovable(self, slot) || (self.two_handed(item) && irremovable(self, SLOT_OFFHAND)) {
@@ -834,7 +795,7 @@ impl Functions<'_> {
         let mut slot = 0;
         while slot < EQUIPMENT_SLOTS {
             match in_slot(self.game.world, creature, slot, set) {
-                Some(held) if self.item(held).is_some_and(|i| i.irremovable) => {
+                Some(held) if crate::game::items::inventory::item(&self.game, held).is_some_and(|i| i.irremovable) => {
                     if slot == SLOT_MAIN && self.two_handed(held) {
                         slot = SLOT_RANGEDAMMO;
                         continue;
@@ -960,7 +921,7 @@ impl Functions<'_> {
             .world
             .get(creature)
             .is_none_or(|o| o.kind != ObjectType::Creature)
-            || self.item(item).is_none()
+            || crate::game::items::inventory::item(&self.game, item).is_none()
         {
             return false;
         }
@@ -970,7 +931,7 @@ impl Functions<'_> {
             if f.base_column(item, "Type") == Some(TYPE_AMMO) && !f.is_made(item) {
                 f.destroy_made_ammo(creature, set);
                 if let Some(main) = in_slot(f.game.world, creature, SLOT_MAIN, set) {
-                    let base = f.item(item).map_or(0, |i| i.base_item);
+                    let base = crate::game::items::inventory::item(&f.game, item).map_or(0, |i| i.base_item);
                     let shoots = f.base_column(main, "Ammo").unwrap_or(0);
                     if shoots == 0 || shoots != base {
                         let off = in_slot(f.game.world, creature, SLOT_OFFHAND, set);
@@ -1136,12 +1097,12 @@ impl Functions<'_> {
             .world
             .get(creature)
             .is_none_or(|o| o.kind != ObjectType::Creature)
-            || self.item(item).is_none()
+            || crate::game::items::inventory::item(&self.game, item).is_none()
         {
             return false;
         }
         self.with_flags(NO_EVENTS | NO_NEW_MARK, |f| {
-            let owner = f.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+            let owner = crate::game::items::inventory::item(&f.game, item).map_or(OBJECT_INVALID, |i| i.owner);
             let slot = f
                 .game
                 .world
@@ -1262,4 +1223,37 @@ impl Functions<'_> {
             .filter(|i| self.game.world.get(*i).is_some() && !self.is_made(*i))
             .unwrap_or(OBJECT_INVALID)
     }
+}
+
+/// The effect row attached to a weapon's projectile (+0x4AC): the ammunition item's local `ITEM_CRUST` (well-known
+/// variable 10), 0 for none.
+pub(crate) fn weapon_projectile_crust(game: &crate::game::Game<'_>, creature: u32) -> i32 {
+    in_slot(game.world, creature, SLOT_RANGEDAMMO, active_set(game.world, creature))
+        .and_then(|ammo| game.world.get(ammo))
+        .and_then(|o| o.locals.ints.get("ITEM_CRUST").copied())
+        .unwrap_or(0)
+}
+
+/// The base item of the ammunition in `creature`'s ranged slot of its active set (the slot 2 item's +0x464, which
+/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60 stores in its projectile's +0x4B0 at 0x006B709A); 0 with none, the
+/// constructor's.
+pub(crate) fn ammunition_base_item(game: &crate::game::Game<'_>, creature: u32) -> i32 {
+    in_slot(game.world, creature, SLOT_RANGEDAMMO, active_set(game.world, creature))
+        .and_then(|ammo| crate::game::items::inventory::item(game, ammo))
+        .map_or(0, |i| i.base_item)
+}
+
+/// How far along its hold node's z an attack's projectile is held (+0x4F0, read by `CProjectile::AttachToHoldNode`
+/// 0x007E6F70 at 0x007E7006): bitm_base's `ProjectileOffset` (column 0xFA66B18D, DAOLib dev/gda_schema.csv) of the base
+/// item of the main hand's item of the active set (`CRules::GetFloat` on table 6, the column pushed at 0x006B6FE4, in
+/// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60); 0 with no item there or no such cell, the 0.0 the local is
+/// given first (0x006B6F99).
+pub(crate) fn weapon_projectile_offset(game: &crate::game::Game<'_>, creature: u32) -> f32 {
+    in_slot(game.world, creature, SLOT_MAIN, active_set(game.world, creature))
+        .and_then(|main| crate::game::items::inventory::item(game, main))
+        .and_then(|main| {
+            game.tables?
+                .m2da_float(crate::game::items::BITM_BASE, "ProjectileOffset", main.base_item, "")
+        })
+        .unwrap_or(0.0)
 }

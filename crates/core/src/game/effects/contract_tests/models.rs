@@ -2,7 +2,7 @@
 //! whole model's (`CCCreature::BuildModel` 0x006BDC70), and the effects they suspend and resume.
 
 use super::*;
-use crate::game::effects::hand_items::{GHOST_ABILITY, GHOST_VFX, reapply_hand_item_effects};
+use crate::game::effects::hand_items::{GHOST_ABILITY, GHOST_VFX};
 use crate::gui::GameMode;
 
 /// A world whose hero wears an item in each hand slot (main hand, off hand, ranged ammunition), each with the ghost
@@ -17,7 +17,9 @@ fn three_hand_items() -> (World, u32, [u32; 3]) {
     equipped.insert(crate::game::items::SLOT_RANGEDAMMO, ammo);
     let items = [main, off, ammo];
     for item in items {
-        rule(&mut w, None, |f| f.apply_ghost_vfx_to_item(item));
+        rule(&mut w, None, |f| {
+            crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item)
+        });
     }
     (w, creature, items)
 }
@@ -33,13 +35,15 @@ fn a_weapon_model_rebuild_suspends_the_hand_items_and_resumes_an_active_creature
         let worn = w.add(ObjectType::Item, "c", "c", area, Vec3::ZERO);
         w.get_mut(creature).unwrap().equipped.insert(5, worn);
         rule(&mut w, None, |f| {
-            f.apply_ghost_vfx_to_item(worn);
-            f.apply_ghost_vfx_to_item(creature);
+            crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, worn);
+            crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, creature);
         });
         w.get_mut(creature).unwrap().active = active;
         w.visuals.forget_shown();
         w.visuals.forget_stops();
-        rule(&mut w, None, |f| reapply_hand_item_effects(f, creature));
+        rule(&mut w, None, |f| {
+            crate::game::effects::hand_items::reapply_hand_item_effects(&mut f.game, creature)
+        });
         let mark = |w: &World, item| valid_ids(w, item)[0];
         let at_once: Vec<_> = items.iter().map(|&item| (item, mark(&w, item), true)).collect();
         assert_eq!(w.visuals.stops(), at_once, "{case}: each hand item's, at once");
@@ -144,7 +148,9 @@ fn a_model_build_resumes_a_combat_humanoids_hand_items_unless_its_model_type_is_
     for Case { case, row, resumed } in cases {
         let (mut w, creature, item) = armed();
         w.get_mut(creature).unwrap().appearance = row;
-        rule(&mut w, Some(&rows), |f| f.apply_ghost_vfx_to_item(item));
+        rule(&mut w, Some(&rows), |f| {
+            crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item)
+        });
         w.visuals.forget_shown();
         rule(&mut w, Some(&rows), |f| {
             crate::game::items::equipment::build_model(f, creature, false)

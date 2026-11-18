@@ -1100,7 +1100,10 @@ fn an_item_put_on_shows_the_visual_of_its_last_on_hit_property() {
         let (_, item) = hand_item(&mut b, LONGSWORD, props);
         let rune = with_properties(&mut b, RUNE_BASE, &[(11, 5)]);
         b.data(item).runes = vec![rune];
-        assert!(b.with(|f| f.apply_last_on_hit_property_vfx(item, item)), "{case}");
+        assert!(
+            b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, item, item)),
+            "{case}"
+        );
         assert_eq!(shown(&b, item), want, "{case}");
         assert_eq!(current(&mut b, item), held, "{case}");
         assert_eq!(b.data(rune).property_vfx.effects, [-1], "{case}: the rune untouched");
@@ -1118,7 +1121,7 @@ fn an_item_with_no_on_hit_property_shows_its_first_runes_that_has_one() {
     let second = with_properties(&mut b, RUNE_BASE, &[(10, 9)]);
     b.data(first).runes = vec![inner];
     b.data(item).runes = vec![ABSENT_ID, first, second];
-    assert!(b.with(|f| f.apply_last_on_hit_property_vfx(item, item)));
+    assert!(b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, item, item)));
     assert_eq!(shown(&b, item), [11], "the visual is on the outer item");
     let id = b.w.get(item).unwrap().effects[0].id;
     assert_eq!(
@@ -1131,7 +1134,7 @@ fn an_item_with_no_on_hit_property_shows_its_first_runes_that_has_one() {
     let (_, bare) = hand_item(&mut b, LONGSWORD, &[(12, 1)]);
     let passive_rune = with_properties(&mut b, RUNE_BASE, &[(12, 1)]);
     b.data(bare).runes = vec![passive_rune];
-    assert!(!b.with(|f| f.apply_last_on_hit_property_vfx(bare, bare)));
+    assert!(!b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, bare, bare)));
     assert!(shown(&b, bare).is_empty());
 }
 
@@ -1142,15 +1145,15 @@ fn an_item_with_no_on_hit_property_shows_its_first_runes_that_has_one() {
 fn stealth_hides_the_on_hit_visual_until_it_ends() {
     let mut b = property_bench();
     let (_, plain) = hand_item(&mut b, SUPPRESSING, &[(10, 3)]);
-    assert!(b.with(|f| f.apply_last_on_hit_property_vfx(plain, plain)));
+    assert!(b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, plain, plain)));
     assert!(shown(&b, plain).is_empty());
     let (hero, item) = hand_item(&mut b, LONGSWORD, &[(13, 1), (10, 3)]);
     b.w.get_mut(hero).unwrap().state.insert("stealth", 1);
     crate::game::creature_update::refresh_party_byte(&mut b.w, hero);
-    assert!(b.with(|f| f.apply_last_on_hit_property_vfx(item, item)));
+    assert!(b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, item, item)));
     assert!(shown(&b, item).is_empty(), "the hero is in the party and in stealth");
     b.w.get_mut(hero).unwrap().state.insert("stealth", 0);
-    b.with(|f| f.apply_last_on_hit_property_vfx(item, item));
+    b.with(|f| crate::game::effects::property_vfx::apply_last_on_hit_property_vfx(&mut f.game, item, item));
     assert_eq!(shown(&b, item), [10]);
 }
 
@@ -1164,9 +1167,9 @@ fn a_ghosts_hand_item_wears_the_ghost_visual_beside_what_it_holds() {
     const GHOST_VFX: i32 = 3007;
     let mut b = bench();
     let (hero, item) = hand_item(&mut b, LONGSWORD, &[]);
-    b.with(|f| f.apply_ghost_vfx_to_item(item));
+    b.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item));
     b.w.visuals.forget_shown();
-    b.with(|f| f.apply_ghost_vfx_to_item(item));
+    b.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, item));
     let effects = b.w.get(item).unwrap().effects.clone();
     assert_eq!(effects.len(), 2, "beside what the item holds");
     for e in &effects {

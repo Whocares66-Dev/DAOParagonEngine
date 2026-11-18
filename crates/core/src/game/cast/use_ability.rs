@@ -333,7 +333,7 @@ pub fn take_failed_uses(f: &mut Functions<'_>) {
             .and_then(|d| crate::game::combat::ability::AbilityRow::read(d, ability))
             .map_or(0, |r| r.conjure_vfx);
         if row != 0 {
-            crate::game::effects::engine_adds::remove_visual_effects(f, object, row, ability);
+            crate::game::effects::engine_adds::remove_visual_effects(&mut f.game, object, row, ability);
         }
     }
 }
@@ -467,7 +467,8 @@ impl Casting {
                 )
             });
             // The conjure's loop clip counts only where it loops on the caster (`IsAnimationLooping`, 0x0074462A).
-            let looping = loop_anim.is_some_and(|r| f.animation_loops(object, r));
+            let looping =
+                loop_anim.is_some_and(|r| crate::game::effects::animation::animation_loops(&f.game, object, r));
             let moves = crate::game::combat::ability::use_moves(f.game.world, f.game.tables, object, target);
             Ok((row, item, reach, loops, loop_anim, flight, stance, looping, moves))
         })();
@@ -509,7 +510,13 @@ impl Casting {
             let seconds = crate::game::combat::ability::conjure_seconds(start, looped, loops, command_time);
             let speed = crate::game::combat::ability::conjure_speed(start, looped, seconds);
             let ms = crate::game::combat::ability::conjure_effect_ms(seconds, speed);
-            let effect = crate::game::effects::engine_adds::add_conjure_effect(f, object, row.conjure_vfx, ability, ms);
+            let effect = crate::game::effects::engine_adds::add_conjure_effect(
+                &mut f.game,
+                object,
+                row.conjure_vfx,
+                ability,
+                ms,
+            );
             (seconds, effect, speed)
         } else {
             // No ConjureAnim: the builder's conjure block is skipped whole, whatever the command's time.

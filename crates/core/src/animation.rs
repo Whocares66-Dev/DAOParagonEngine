@@ -387,7 +387,7 @@ mod tests {
             let d = rows(model);
             let mut f = crate::scripting::delivery::functions(&mut world);
             f.game.tables = Some(&d);
-            f.animation_loops(c, row)
+            crate::game::effects::animation::animation_loops(&f.game, c, row)
         };
         assert!(loops(Some(None), LOOP_ROW));
         assert!(!loops(Some(None), ONCE_ROW));

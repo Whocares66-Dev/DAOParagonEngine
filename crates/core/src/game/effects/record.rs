@@ -19,7 +19,6 @@
 //! (0x00A64880) and the counter `s_nextEffectId` (0x00C1CF10).
 
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 
 use super::visuals::Visual;
@@ -246,41 +245,38 @@ fn following(last: i32) -> i32 {
     }
 }
 
-impl Functions<'_> {
-    /// A new effect of a type (`CGameEffect::CGameEffect` 0x00A652A0): its id the next of the game's (0 for type 0), and,
-    /// for a type above the engine's own, its row of effects.gda read (`ReadEffectRow` 0x00A650C0, the CALL at
-    /// 0x00A6533E; `JL` at 0x00A650E2 skips the native types, 0 to 11): `Priority` into +0x38 (0x00A650F5), `Animation`
-    /// into +0x34 and `Flags` into +0x3C, a cell the row lacks left at 0. A native type keeps the constructor's 0s and its
-    /// handler sets what it sets (the paralysis's 0xFF and 998, the death's animation and 999), so `GetEffectsFlags` and
-    /// the engine's own refusals see the row's of a scripted effect only, the scripts' EffectStun as the native paralysis.
-    pub(crate) fn new_effect(&mut self, kind: i32, creator: u32) -> EffectData {
-        let id = if kind == 0 {
-            0
-        } else {
-            let running = &mut self.game.world.effect_events;
-            running.last_id = following(running.last_id);
-            running.last_id
-        };
-        let row = |column: &str| {
-            self.game
-                .tables
-                .and_then(|d| d.m2da_int(TABLE_EFFECTS, column, kind, ""))
-                .unwrap_or(0)
-        };
-        let (flags, animation, priority) = if kind <= LAST_NATIVE {
-            (0, 0, 0)
-        } else {
-            (row("Flags"), row("Animation"), row("Priority"))
-        };
-        EffectData {
-            id,
-            kind,
-            creator,
-            flags,
-            animation,
-            priority,
-            ..EffectData::default()
-        }
+/// A new effect of a type (`CGameEffect::CGameEffect` 0x00A652A0): its id the next of the game's (0 for type 0), and,
+/// for a type above the engine's own, its row of effects.gda read (`ReadEffectRow` 0x00A650C0, the CALL at
+/// 0x00A6533E; `JL` at 0x00A650E2 skips the native types, 0 to 11): `Priority` into +0x38 (0x00A650F5), `Animation`
+/// into +0x34 and `Flags` into +0x3C, a cell the row lacks left at 0. A native type keeps the constructor's 0s and its
+/// handler sets what it sets (the paralysis's 0xFF and 998, the death's animation and 999), so `GetEffectsFlags` and
+/// the engine's own refusals see the row's of a scripted effect only, the scripts' EffectStun as the native paralysis.
+pub(crate) fn new_effect(game: &mut crate::game::Game<'_>, kind: i32, creator: u32) -> EffectData {
+    let id = if kind == 0 {
+        0
+    } else {
+        let running = &mut game.world.effect_events;
+        running.last_id = following(running.last_id);
+        running.last_id
+    };
+    let row = |column: &str| {
+        game.tables
+            .and_then(|d| d.m2da_int(TABLE_EFFECTS, column, kind, ""))
+            .unwrap_or(0)
+    };
+    let (flags, animation, priority) = if kind <= LAST_NATIVE {
+        (0, 0, 0)
+    } else {
+        (row("Flags"), row("Animation"), row("Priority"))
+    };
+    EffectData {
+        id,
+        kind,
+        creator,
+        flags,
+        animation,
+        priority,
+        ..EffectData::default()
     }
 }
 

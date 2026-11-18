@@ -140,7 +140,7 @@ impl Functions<'_> {
     /// SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80), `SEffectsHolder_OnDeath` (0x006B3620 at 0x006BC561).
     fn die(&mut self, o: u32, flag: bool) {
         if flag && crate::world::creature::immortal::is_immortal(self.game.world, o) == 0 {
-            self.apply_death_effect(o);
+            crate::game::effects::death::apply_death_effect(&mut self.game, o);
         }
         self.clear_perception_list(o);
         if crate::game::party::membership::in_party(self.game.world, o) {
@@ -174,7 +174,7 @@ impl Functions<'_> {
         {
             x.locals.set_int(crate::game::effects::death::SPAWN_DEAD, 0);
         }
-        self.remove_markers(o);
+        crate::game::effects::shimmer::remove_markers(&mut self.game, o);
         if !self.simulates_death(o) {
             crate::game::effects::death::on_revive(self.game.world, o);
         }
@@ -224,7 +224,7 @@ impl Functions<'_> {
             })
             .unwrap_or_default();
         for id in ids {
-            self.remove_effect(o, id);
+            crate::game::effects::life::remove_effect(&mut self.game, o, id);
         }
     }
 }

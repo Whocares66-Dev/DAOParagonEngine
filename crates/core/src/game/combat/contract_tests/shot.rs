@@ -47,9 +47,13 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
 
 /// The clip's "Projectile Load": the arrow made, flown with [`FLOWN`].
 fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
-    let id = crate::scripting::delivery::functions(w)
-        .load_attack_projectile(shooter, target, ROW)
-        .expect("an arrow");
+    let id = crate::game::effects::projectiles::load_attack_projectile(
+        &mut crate::scripting::delivery::functions(w).game,
+        shooter,
+        target,
+        ROW,
+    )
+    .expect("an arrow");
     w.get_mut(id).unwrap().projectile.as_mut().unwrap().flight = Some(FLOWN);
     id
 }
@@ -58,7 +62,7 @@ fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
 fn fire(w: &mut World, shooter: u32) {
     let mut f = crate::scripting::delivery::functions(w);
     if let Some(id) = crate::game::combat::ability::projectile_launched(&mut f, shooter, None) {
-        f.launch_projectile(id);
+        crate::game::effects::projectiles::launch_projectile(&mut f.game, id);
     }
 }
 

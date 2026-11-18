@@ -4,10 +4,9 @@
 
 use super::*;
 use crate::game::effects::EFFECT as EFFECT_KIND;
-use crate::game::effects::life::{Notify, remove_effect_by_id};
+use crate::game::effects::life::Notify;
 use crate::game::effects::manager::{Callback, EffectFilter, Test};
 use crate::game::effects::modify_property::{ALL_ATTRIBUTES, VALUE_BASE, VALUE_MODIFIER, VALUE_TOTAL};
-use crate::game::effects::suspend::apply_all_effects;
 use crate::game::effects::{DURATION_EQUIPPED, TYPE_AOE, TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_VISUAL_EFFECT};
 use crate::scripting::commands::names::{
     APPLY_EFFECT_MODIFY_PROPERTY, EFFECT_AREA_OF_EFFECT, EFFECT_DAMAGE, EFFECT_IMPACT, EFFECT_MODIFY_PROPERTY,
@@ -399,7 +398,10 @@ fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
     ];
     for Case { case, kind, read } in cases {
         let mut w = World::default();
-        let e = rule(&mut w, Some(&EffectRows), |f| f.new_effect(kind, 0)).0;
+        let e = rule(&mut w, Some(&EffectRows), |f| {
+            crate::game::effects::record::new_effect(&mut f.game, kind, 0)
+        })
+        .0;
         assert_eq!((e.priority, e.animation, e.flags), read, "{case}");
     }
 }
@@ -512,7 +514,7 @@ fn the_deaths_apply_handler_runs_apply_effect() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     let log = rule(&mut w, None, |f| {
-        f.hold_effect(c, held(TYPE_DEATH, DURATION_PERMANENT, 0, c, 1))
+        crate::game::effects::life::hold_effect(&mut f.game, c, held(TYPE_DEATH, DURATION_PERMANENT, 0, c, 1))
     })
     .1;
     assert_eq!(log.first().map(String::as_str), Some(APPLY_EFFECT), "handed: {log:?}");
@@ -528,7 +530,10 @@ fn the_deaths_remove_handler_runs_remove_effect() {
         .unwrap()
         .effects
         .push(held(TYPE_DEATH, DURATION_DEATH, 0, c, 1));
-    let log = rule(&mut w, None, |f| f.remove_effect(c, 1)).1;
+    let log = rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, c, 1)
+    })
+    .1;
     assert_eq!(
         log.first().map(String::as_str),
         Some(REMOVE_EFFECT_EVENT),
@@ -677,7 +682,10 @@ fn every_effect_handed_is_listed_valid_only_if_its_apply_holds_it() {
         }
         let kind = handed.kind;
         let queued_before = animation_queued(&w, c);
-        let log = rule(&mut w, None, |f| f.hold_effect(c, handed)).1;
+        let log = rule(&mut w, None, |f| {
+            crate::game::effects::life::hold_effect(&mut f.game, c, handed)
+        })
+        .1;
         assert_eq!(
             ids_valid(&w, c).last(),
             Some(&(1, stands)),
@@ -722,7 +730,9 @@ fn an_effect_handed_marks_the_holders_effects_changed_refused_or_not() {
             w.get_mut(c).unwrap().effects = vec![fx(9, BARE, DURATION_DEATH)].into();
         }
         w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
-        rule(&mut w, None, |f| f.hold_effect(c, fx(1, BARE, duration_type)));
+        rule(&mut w, None, |f| {
+            crate::game::effects::life::hold_effect(&mut f.game, c, fx(1, BARE, duration_type))
+        });
         assert_eq!(ids_valid(&w, c).last(), Some(&(1, stands)), "{case}");
         assert!(object_of(&w, c).creature.timers.effects_dirty, "{case}");
     }
@@ -737,7 +747,9 @@ fn a_temporary_shake_is_handed_to_the_camera_with_its_holder() {
     let mut shake = fx(2, TYPE_CAMERA_SHAKE, DURATION_TEMPORARY);
     shake.duration_ms = 1500;
     shake.script.floats = vec![1.0, 2.0, 0.5, 0.25];
-    rule(&mut w, None, |f| f.hold_effect(c, shake));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, c, shake)
+    });
     let (shaken, handed) = &w.camera_shakes[0];
     assert_eq!(
         (*shaken, handed.id, handed.duration_ms),
@@ -1157,13 +1169,15 @@ fn a_type_1_effect_is_held_and_removed_with_nothing_done() {
     let c = drawn(&mut w, "keeper");
     w.visuals.forget_shown();
     rule(&mut w, None, |f| {
-        f.hold_effect(c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1))
+        crate::game::effects::life::hold_effect(&mut f.game, c, held(TYPE_ONE, DURATION_PERMANENT, 0, c, 1))
     });
     let o = object_of(&w, c);
     assert!(!o.effects[0].invalid, "listed valid");
     assert!(o.current.is_none() && o.commands.is_empty(), "no command");
     assert!(w.visuals.shown().is_empty(), "no visual");
-    rule(&mut w, None, |f| f.remove_effect(c, 1));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, c, 1)
+    });
     assert!(effect_on(&w, c).is_empty(), "removed");
     assert!(w.visuals.stops().is_empty(), "no visual to stop");
 }
@@ -1196,11 +1210,11 @@ fn a_camera_follow_types_holder_is_appended_to_the_follow_list() {
     let other = drawn(&mut w, "keeper");
     w.interface.camera_followed.push(other);
     rule(&mut w, Some(&FOLLOW_ROWS), |f| {
-        f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 1))
+        crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 1))
     });
     assert_eq!(w.interface.camera_followed, [other, c], "after those listed");
     rule(&mut w, Some(&FOLLOW_ROWS), |f| {
-        f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 2))
+        crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 2))
     });
     assert_eq!(
         w.interface.camera_followed,
@@ -1208,7 +1222,7 @@ fn a_camera_follow_types_holder_is_appended_to_the_follow_list() {
         "an id followed twice is listed twice"
     );
     rule(&mut w, None, |f| {
-        f.hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 3))
+        crate::game::effects::life::hold_effect(&mut f.game, c, held(1014, DURATION_PERMANENT, 0, c, 3))
     });
     assert_eq!(w.interface.camera_followed.len(), 3, "no table: no follow");
 }
@@ -1223,12 +1237,27 @@ type Followed = fn(u32, u32, u32) -> Vec<u32>;
 /// flag 3 at 0x007A0928; `ListRemoveValue` 0x00745230 at 0x007EED1C]
 #[test]
 fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
-    let by_id: Remove = |w, c| rule(w, None, |f| f.remove_effect(c, 1)).0;
+    let by_id: Remove = |w, c| {
+        rule(w, None, |f| {
+            crate::game::effects::life::remove_effect(&mut f.game, c, 1)
+        })
+        .0
+    };
     let by_script: Remove = |w, c| {
         remove_kind(w, c, TYPE_DAMAGE);
     };
-    let kept: Remove = |w, c| rule(w, None, |f| f.remove_all_effects_keep(c)).0;
-    let any: Remove = |w, c| rule(w, None, |f| f.remove_effects_where(c, |_| true)).0;
+    let kept: Remove = |w, c| {
+        rule(w, None, |f| {
+            crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c)
+        })
+        .0
+    };
+    let any: Remove = |w, c| {
+        rule(w, None, |f| {
+            crate::game::effects::life::remove_effects_where(&mut f.game, c, |_| true)
+        })
+        .0
+    };
     struct Case {
         case: &'static str,
         before: Followed,
@@ -1306,7 +1335,9 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     let mut w = World::default();
     let rejecter = drawn(&mut w, "rejecter");
     w.get_mut(rejecter).unwrap().effects.push(with_cost(rejecter, 2, -30.0));
-    rule(&mut w, None, |f| f.hold_effect(rejecter, with_cost(rejecter, 1, -20.0)));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, rejecter, with_cost(rejecter, 1, -20.0))
+    });
     let o = object_of(&w, rejecter);
     assert!(o.effects.iter().find(|e| e.id == 1).unwrap().invalid);
     assert_eq!(
@@ -1315,7 +1346,9 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     );
     let quiet = drawn(&mut w, "keeper");
     w.get_mut(quiet).unwrap().effects.push(with_cost(quiet, 3, -20.0));
-    rule(&mut w, None, |f| apply_all_effects(f, quiet, Notify::Quiet));
+    rule(&mut w, None, |f| {
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, quiet, Notify::Quiet)
+    });
     assert_eq!(upkeep_of(&w, quiet), -20.0, "applied again, counted once");
 
     // A sync upkeep effect refused under a stronger top effect never reaches the sum (0x007A1103).
@@ -1332,7 +1365,10 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
         ability: 90133,
         ..with_cost(c, 2, -20.0)
     };
-    let log = rule(&mut w, Some(&SYNC_ROWS), |f| f.hold_effect(c, e)).1;
+    let log = rule(&mut w, Some(&SYNC_ROWS), |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, c, e)
+    })
+    .1;
     assert!(log.iter().all(|l| l != APPLY_EFFECT), "{log:?}");
     let o = object_of(&w, c);
     assert!(o.effects.iter().find(|e| e.id == 2).unwrap().invalid);
@@ -1374,10 +1410,12 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
     let moves = |w: &World| crate::ai::movement::get_speed(w, c, RUN);
     let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
     assert!(near(moves(&w), RUN), "no effect: the table speed");
-    rule(&mut w, None, |f| f.hold_effect(c, rate(TYPE_MOVEMENT_RATE, 1, 1.5)));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, c, rate(TYPE_MOVEMENT_RATE, 1, 1.5))
+    });
     assert!(near(moves(&w), RUN * 1.5), "a haste: {}", moves(&w));
     rule(&mut w, None, |f| {
-        f.hold_effect(c, rate(TYPE_MOVEMENT_RATE_DEBUFF, 2, 0.5))
+        crate::game::effects::life::hold_effect(&mut f.game, c, rate(TYPE_MOVEMENT_RATE_DEBUFF, 2, 0.5))
     });
     assert!(near(moves(&w), RUN * 1.5 * 0.5), "a haste and a slow: {}", moves(&w));
     w.party_state.catch_up.insert(c, CATCH_UP);
@@ -1387,9 +1425,13 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
         moves(&w)
     );
     w.party_state.catch_up.remove(&c);
-    rule(&mut w, None, |f| f.remove_effect(c, 1));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, c, 1)
+    });
     assert!(near(moves(&w), RUN * 0.5), "the haste removed: {}", moves(&w));
-    rule(&mut w, None, |f| f.remove_effect(c, 2));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, c, 2)
+    });
     assert!(near(moves(&w), RUN), "none left: {}", moves(&w));
 }
 
@@ -1460,7 +1502,9 @@ fn alpha_effects_multiply_the_holders_fade() {
             creature(&mut w, area, 0, Vec3::ZERO)
         };
         w.get_mut(o).unwrap().effects = held_effects.into();
-        rule(&mut w, None, |f| f.hold_effect(o, handed));
+        rule(&mut w, None, |f| {
+            crate::game::effects::life::hold_effect(&mut f.game, o, handed)
+        });
         assert_eq!(fade_of(&w, o), fade, "{case}");
         assert_eq!(speed_of(&w, o), None, "{case}: the speed left alone");
     }
@@ -1487,12 +1531,16 @@ fn a_placeables_movement_rate_effects_change_nothing() {
         ("a negative debuff", rate(3, TYPE_MOVEMENT_RATE_DEBUFF, -3.0)),
     ];
     for (case, e) in cases {
-        rule(&mut w, None, |f| f.hold_effect(p, e));
+        rule(&mut w, None, |f| {
+            crate::game::effects::life::hold_effect(&mut f.game, p, e)
+        });
         let o = object_of(&w, p);
         assert_eq!((o.creature.speed_multiplier, o.fade_scale), (None, fade), "{case}");
     }
     assert!(list_of(&w, p).iter().all(|e| !e.invalid), "held all the same");
-    rule(&mut w, None, |f| f.remove_effect(p, 1));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, p, 1)
+    });
     assert_eq!(speed_of(&w, p), None, "removed");
 }
 
@@ -1710,7 +1758,7 @@ fn update_after(w: &mut World, c: u32, seconds: f64, data: Option<&dyn Data>) {
 fn an_effect_whose_visual_has_not_begun_waits() {
     let (mut w, c) = updated_creature();
     let id = rule(&mut w, None, |f| {
-        crate::game::effects::engine_adds::add_conjure_effect(f, c, 12, 7, 2000)
+        crate::game::effects::engine_adds::add_conjure_effect(&mut f.game, c, 12, 7, 2000)
     })
     .0;
     update_after(&mut w, c, 5.0, None);
@@ -1748,7 +1796,9 @@ fn an_effect_whose_visual_has_not_begun_waits() {
         creator: c,
         ..fx(1, TYPE_VISUAL_EFFECT, DURATION_INSTANT)
     };
-    rule(&mut w, None, |f| f.hold_effect(c, instant));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, c, instant)
+    });
     update(&mut w, None, c);
     assert_eq!(
         started_and_elapsed(&w, c, 1),
@@ -1818,7 +1868,10 @@ fn a_removal_by_id_ends_the_valid_effect_of_that_id() {
     {
         let (mut w, c) = holder("keeper");
         w.get_mut(c).unwrap().effects = held_effects.into();
-        let log = rule(&mut w, None, |f| remove_effect_by_id(f, c, ASKED)).1;
+        let log = rule(&mut w, None, |f| {
+            crate::game::effects::life::remove_effect_by_id(&mut f.game, c, ASKED)
+        })
+        .1;
         assert_eq!(ids_valid(&w, c), after, "{name}");
         let expected: &[&str] = if told { &[REMOVE_EFFECT_EVENT] } else { &[] };
         assert_eq!(events(&log), expected, "{name}: the script");
@@ -1879,7 +1932,7 @@ fn a_filtered_removal_ends_each_valid_effect_every_test_passes() {
         let list: Vec<EffectData> = held_effects.iter().map(|&(id, kind, dt)| fx(id, kind, dt)).collect();
         w.get_mut(c).unwrap().effects = list.into();
         rule(&mut w, None, |f| {
-            f.remove_matching_effects(c, filter(), include_protected)
+            crate::game::effects::life::remove_matching_effects(&mut f.game, c, filter(), include_protected)
         });
         let after: Vec<(i32, bool)> = held_effects
             .iter()
@@ -1938,7 +1991,7 @@ fn the_walk_drops_each_match_its_step_is_done_with() {
     {
         let (mut w, c) = alphas(validity);
         rule(&mut w, None, |f| {
-            f.for_each_matching_effect(c, &filter(), step, Notify::Told)
+            crate::game::effects::manager::for_each_matching_effect(&mut f.game, c, &filter(), step, Notify::Told)
         });
         let o = object_of(&w, c);
         assert_eq!(ids_valid(&w, c), after, "{case}");
@@ -1976,7 +2029,13 @@ fn the_walk_tests_each_effect_when_it_reaches_it() {
     let stopped = |e: &EffectData| e.kind == TYPE_DEATH || !e.visual.is_made();
     let filter = EffectFilter::default().require(Test::When(&stopped));
     rule(&mut w, None, |f| {
-        f.for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, Notify::Quiet)
+        crate::game::effects::manager::for_each_matching_effect(
+            &mut f.game,
+            c,
+            &filter,
+            Callback::RemoveAndDrop,
+            Notify::Quiet,
+        )
     });
     assert_eq!(w.visuals.shown(), [(c, 1, VISUAL)], "the death's end showed the crust");
     assert_eq!(ids_valid(&w, c), [(1, true)], "so the crust no longer passed: it stays");
@@ -2003,14 +2062,19 @@ fn a_quiet_drop_empties_the_holder() {
         for (e, dt) in w.get_mut(c).unwrap().effects.iter_mut().zip(protected) {
             e.duration_type = dt;
         }
-        rule(&mut w, None, |f| f.remove_all_effects_and_drop_quiet(c));
+        rule(&mut w, None, |f| {
+            crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c)
+        });
         assert!(ids_valid(&w, c).is_empty(), "{case}");
         assert_eq!(fade_of(&w, c), fade, "{case}");
     }
     let (mut w, c) = holder("keeper");
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
-    let log = rule(&mut w, None, |f| f.remove_all_effects_and_drop_quiet(c)).1;
+    let log = rule(&mut w, None, |f| {
+        crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c)
+    })
+    .1;
     assert!(log.is_empty(), "no REMOVE_EFFECT: {log:?}");
     assert!(list_of(&w, c).is_empty(), "an innate one too");
 }

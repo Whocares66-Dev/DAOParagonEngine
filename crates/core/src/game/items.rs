@@ -742,7 +742,7 @@ pub fn destroy_item(f: &mut Functions<'_>, item: u32) {
 /// cannot refuse for an item that exists: `CanRemoveChecked` passes any non-null item (`ItemLocation::CanRemove`
 /// answers `item != 0`), and `ForScript_RemoveItem` (0x00762100) answers success for one with no holder.
 pub fn drop_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
-    if f.item(item).is_none() {
+    if crate::game::items::inventory::item(&f.game, item).is_none() {
         return GuiItemMove::default();
     }
     destroy_item(f, item);

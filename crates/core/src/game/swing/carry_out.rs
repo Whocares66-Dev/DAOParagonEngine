@@ -456,18 +456,20 @@ fn swinging(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, targe
         // "Projectile Load" (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60): the arrow made and held at the hand, the
         // main hand's record moved into it.
         if shot.projectile.is_none() && shot.load_at.is_some_and(|t| now >= t) {
-            shot.projectile = f.load_attack_projectile(object, target, shot.row);
+            shot.projectile =
+                crate::game::effects::projectiles::load_attack_projectile(&mut f.game, object, target, shot.row);
         }
         // "Projectile Fire" (`CCCreature::RaiseProjectileLaunched` 0x006AFA40): the oldest loaded projectile loosed. A shot
         // whose clips the host gave no load event (a clip file it failed to open) makes its arrow as it fires, so the arrow
         // still flies and lands the blow.
         if now >= shot.launch_at {
             if shot.projectile.is_none() {
-                shot.projectile = f.load_attack_projectile(object, target, shot.row);
+                shot.projectile =
+                    crate::game::effects::projectiles::load_attack_projectile(&mut f.game, object, target, shot.row);
             }
             let shot = s.shot.take();
             if let Some(id) = crate::game::combat::ability::projectile_launched(f, object, None) {
-                f.launch_projectile(id);
+                crate::game::effects::projectiles::launch_projectile(&mut f.game, id);
             }
             let at = |id: u32| f.game.world.get(id).map(|o| o.position + Vec3::Z * PROJECTILE_HEIGHT);
             if let (Some(shot), Some(from), Some(to)) = (shot, at(object), at(target)) {

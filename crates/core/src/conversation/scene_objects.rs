@@ -174,10 +174,10 @@ impl crate::scripting::commands::Functions<'_> {
         // counts from the release, not from before it was held.
         self.game.world.slice.object_timer_update(creature);
         self.game.world.update_object_timer(creature); // the same call, for the timer its effects count by
-        let play_pause = self.spawn_dead(creature);
+        let play_pause = crate::game::effects::death::spawn_dead(&mut self.game, creature);
         let shown = ReleaseShown {
             pause: !ambient,
-            replay: self.replay_effect_animation(creature, play_pause),
+            replay: crate::game::effects::animation::replay_effect_animation(&self.game, creature, play_pause),
         };
         // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and 0x00696566), which
         // lets go of the pair; the clip is the host's.

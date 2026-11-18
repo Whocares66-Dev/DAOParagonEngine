@@ -59,7 +59,7 @@ pub(super) fn run<N>(
         };
     });
     if let Some(launched) = launched {
-        let projectile = cx.f.launch_ability_projectile(&launched);
+        let projectile = crate::game::effects::projectiles::launch_ability_projectile(&mut cx.f.game, &launched);
         host.launched(projectile, &launched);
     }
     if let Some(o) = cx.f.game.world.get_mut(object) {

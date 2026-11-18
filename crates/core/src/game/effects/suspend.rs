@@ -38,41 +38,51 @@ use crate::world::state::effects_holder::HolderEffects;
 
 /// Runs `walk` with the holder's immediate byte (+5) set to 1, then 0 (not what it was): `SEffectsHolder::RemoveAllEffects`
 /// (0x007A171F, 0x007A1730) and the item visual removals (0x006748B1 and 0x006748BE, 0x00674953 and 0x00674978).
-pub(super) fn keeping(f: &mut Functions<'_>, holder: u32, walk: impl FnOnce(&mut Functions<'_>)) {
-    f.game.world.effect_events.keeping.push(holder);
-    walk(f);
-    f.game.world.effect_events.keeping.retain(|&h| h != holder);
+pub(super) fn keeping(game: &mut crate::game::Game<'_>, holder: u32, walk: impl FnOnce(&mut Functions<'_>)) {
+    game.world.effect_events.keeping.push(holder);
+    crate::scripting::delivery::through_functions(game, walk);
+    game.world.effect_events.keeping.retain(|&h| h != holder);
 }
 
-impl Functions<'_> {
-    /// Suspends a holder's effects: step 1 of the module's head (`SEffectsHolder::RemoveAllEffects` 0x007A1710, through
-    /// `RemoveAllEffectsKeep` 0x007A15E0). With the immediate byte set, a visual it stops goes at once, its cessation not
-    /// played (`RemoveVisualEffect` 0x007A0150). Its callers: a creature's or item's effects hidden ([`set_effects_active`],
-    /// [`set_equipped_items_effects_active`]) and a hand item's before its weapon model is rebuilt (`CallVisualSlot6`,
-    /// `reapply_hand_item_effects`).
-    pub(crate) fn remove_all_effects_keep(&mut self, holder: u32) {
-        keeping(self, holder, |f| {
-            f.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, Notify::Quiet);
-        });
-    }
+/// Suspends a holder's effects: step 1 of the module's head (`SEffectsHolder::RemoveAllEffects` 0x007A1710, through
+/// `RemoveAllEffectsKeep` 0x007A15E0). With the immediate byte set, a visual it stops goes at once, its cessation not
+/// played (`RemoveVisualEffect` 0x007A0150). Its callers: a creature's or item's effects hidden ([`set_effects_active`],
+/// [`set_equipped_items_effects_active`]) and a hand item's before its weapon model is rebuilt (`CallVisualSlot6`,
+/// `reapply_hand_item_effects`).
+pub(crate) fn remove_all_effects_keep(game: &mut crate::game::Game<'_>, holder: u32) {
+    keeping(game, holder, |f| {
+        crate::game::effects::manager::for_each_matching_effect(
+            &mut f.game,
+            holder,
+            &EffectFilter::default(),
+            Callback::RemoveKeep,
+            Notify::Quiet,
+        );
+    });
+}
 
-    /// Empties a holder: step 3 of the module's head (`SEffectsHolder::RemoveAllEffectsAndDropQuiet` 0x007A16F0, from
-    /// `CCObject`'s destructor; `RemoveEffectAndDrop` 0x007A0C20 by `RemoveAllEffectsAndDrop` 0x007A1570 with the empty
-    /// filter): each effect not yet ended ends with its engine type's removal and no REMOVE_EFFECT, and the list is left
-    /// empty. `World::destroy`, which holds no `Functions`, ends the one effect whose removal reaches outside its holder
-    /// (an area of effect's object) itself.
-    #[cfg(test)]
-    pub(crate) fn remove_all_effects_and_drop_quiet(&mut self, holder: u32) {
-        self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveAndDrop, Notify::Quiet);
-    }
+/// Empties a holder: step 3 of the module's head (`SEffectsHolder::RemoveAllEffectsAndDropQuiet` 0x007A16F0, from
+/// `CCObject`'s destructor; `RemoveEffectAndDrop` 0x007A0C20 by `RemoveAllEffectsAndDrop` 0x007A1570 with the empty
+/// filter): each effect not yet ended ends with its engine type's removal and no REMOVE_EFFECT, and the list is left
+/// empty. `World::destroy`, which holds no `Functions`, ends the one effect whose removal reaches outside its holder
+/// (an area of effect's object) itself.
+#[cfg(test)]
+pub(crate) fn remove_all_effects_and_drop_quiet(game: &mut crate::game::Game<'_>, holder: u32) {
+    crate::game::effects::manager::for_each_matching_effect(
+        game,
+        holder,
+        &EffectFilter::default(),
+        Callback::RemoveAndDrop,
+        Notify::Quiet,
+    );
+}
 
-    /// The item holder's resume, which the on-equip (0x006C16E0, at 0x006C1859-0x006C1864) calls for a slot other than the
-    /// weapons' 0, 1 and 2, after the owner, the appearance and the wield and before the stats' recompute and EQUIP: every
-    /// effect of the item applied again, the item its holder, so a visual effect's visual is made again. The on-unequip's
-    /// suspension (0x007A1710) is the host's: it draws an item's effects only while it is drawn on its wearer.
-    pub(crate) fn replay_item_effects(&mut self, item: u32) {
-        apply_all_effects(self, item, Notify::Quiet);
-    }
+/// The item holder's resume, which the on-equip (0x006C16E0, at 0x006C1859-0x006C1864) calls for a slot other than the
+/// weapons' 0, 1 and 2, after the owner, the appearance and the wield and before the stats' recompute and EQUIP: every
+/// effect of the item applied again, the item its holder, so a visual effect's visual is made again. The on-unequip's
+/// suspension (0x007A1710) is the host's: it draws an item's effects only while it is drawn on its wearer.
+pub(crate) fn replay_item_effects(game: &mut crate::game::Game<'_>, item: u32) {
+    apply_all_effects(game, item, Notify::Quiet);
 }
 
 /// Resumes a holder's effects: step 2 of the module's head (`SEffectsHolder::ApplyAllEffects` 0x007A17D0, holder slot
@@ -89,26 +99,32 @@ impl Functions<'_> {
 /// hand item's weapon model rebuilt (`reapply_hand_item_effects`, CALL at 0x006B1BA2); an object whose location is set in
 /// another area (`set_location`, CALL at 0x00697057), whose equipped items follow
 /// ([`set_equipped_items_effects_active`]); a cutscene actor shown ([`set_effects_active`]); a loaded object's placement.
-pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, notify: Notify) {
-    f.for_each_matching_effect(holder, &EffectFilter::default(), Callback::Apply, notify);
-    crate::game::creature_update::mark_effects_dirty(f.game.world, holder); // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
+pub(crate) fn apply_all_effects(game: &mut crate::game::Game<'_>, holder: u32, notify: Notify) {
+    crate::game::effects::manager::for_each_matching_effect(
+        game,
+        holder,
+        &EffectFilter::default(),
+        Callback::Apply,
+        notify,
+    );
+    crate::game::creature_update::mark_effects_dirty(game.world, holder); // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
 }
 
 /// The resume's callback (`EffectsManager::ApplyEffect` 0x007A0E30 on an effect the list holds): an effect already
 /// invalid (+0x48, 0x007A0E58) is left as it is; any other is applied as it was ([`Applying::Again`]), and what the apply
 /// made of it written back where it is listed. The answer is never a drop (1 is a null effect's).
-pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, at: usize, notify: Notify) {
-    let Some(mut e) = super::manager::place_of(f.game.world, holder, id, at)
-        .and_then(|p| f.game.world.get(holder).map(|o| o.effects.list[p].clone()))
+pub(super) fn apply_listed_effect(game: &mut crate::game::Game<'_>, holder: u32, id: i32, at: usize, notify: Notify) {
+    let Some(mut e) = super::manager::place_of(game.world, holder, id, at)
+        .and_then(|p| game.world.get(holder).map(|o| o.effects.list[p].clone()))
     else {
         return;
     };
     if e.invalid {
         return;
     }
-    f.apply_effect(holder, &mut e, notify, Applying::Again);
-    if let Some(p) = super::manager::place_of(f.game.world, holder, id, at)
-        && let Some(o) = f.game.world.get_mut(holder)
+    crate::game::effects::life::apply_effect(game, holder, &mut e, notify, Applying::Again);
+    if let Some(p) = super::manager::place_of(game.world, holder, id, at)
+        && let Some(o) = game.world.get_mut(holder)
     {
         o.effects.list[p] = e;
     }
@@ -118,12 +134,12 @@ pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, a
 /// ([`apply_all_effects`], `CALL EDX` at 0x006978FE), then its top effect's animation played again
 /// (`ReplayEffectAnimation(0)`, CALL at 0x00697904: the row handed to the host in [`World::effect_animation_replays`]), then
 /// its top effect, valid or not, queued as the execute-effect command (0x00697909 to 0x0069791F).
-fn resume_effects(f: &mut Functions<'_>, object: u32) {
-    apply_all_effects(f, object, Notify::Quiet);
-    if let Some(row) = f.replay_effect_animation(object, false) {
-        f.game.world.effect_animation_replays.push((object, row));
+fn resume_effects(game: &mut crate::game::Game<'_>, object: u32) {
+    apply_all_effects(game, object, Notify::Quiet);
+    if let Some(row) = crate::game::effects::animation::replay_effect_animation(game, object, false) {
+        game.world.effect_animation_replays.push((object, row));
     }
-    super::animation::queue_top_execute_effect(f.game.world, object);
+    super::animation::queue_top_execute_effect(game.world, object);
 }
 
 /// Asks an object's resume of the host ([`resume_effects`]). Its callers: `CCObject::SetActive`'s activation (0x00698E22,
@@ -180,12 +196,12 @@ pub(crate) fn request_equipped_items_effects_active(world: &mut World, creature:
 
 /// [`request_equipped_items_effects_active`] done at once, for a caller that holds the functions (the script's
 /// SetLocation, `CCCreature::SetLocation` 0x006B6BC0 at 0x006B6DEC, and its `RemoveFromArea` 0x006B6E60 at 0x006B6F44).
-pub(crate) fn set_equipped_items_effects_active(f: &mut Functions<'_>, creature: u32, active: bool) {
-    for item in equipped_items(f.game.world, creature) {
+pub(crate) fn set_equipped_items_effects_active(game: &mut crate::game::Game<'_>, creature: u32, active: bool) {
+    for item in equipped_items(game.world, creature) {
         if active {
-            apply_all_effects(f, item, Notify::Quiet);
+            apply_all_effects(game, item, Notify::Quiet);
         } else {
-            f.remove_all_effects_keep(item);
+            remove_all_effects_keep(game, item);
         }
     }
 }
@@ -193,13 +209,13 @@ pub(crate) fn set_equipped_items_effects_active(f: &mut Functions<'_>, creature:
 /// The requests filed since the host last drained them ([`World::effects_requests`]), in the order asked: a holder
 /// resumed ([`apply_all_effects`]), suspended ([`Functions::remove_all_effects_keep`]), an object resumed
 /// ([`resume_effects`]) or a deactivated holder's sync effects ended.
-pub fn apply_requested_effects(f: &mut Functions<'_>) {
-    for (holder, what) in std::mem::take(&mut f.game.world.effects_requests) {
+pub fn apply_requested_effects(game: &mut crate::game::Game<'_>) {
+    for (holder, what) in std::mem::take(&mut game.world.effects_requests) {
         match what {
-            HolderEffects::Apply => apply_all_effects(f, holder, Notify::Quiet),
-            HolderEffects::Remove => f.remove_all_effects_keep(holder),
-            HolderEffects::Resume => resume_effects(f, holder),
-            HolderEffects::RemoveSync => f.remove_sync_effects(holder),
+            HolderEffects::Apply => apply_all_effects(game, holder, Notify::Quiet),
+            HolderEffects::Remove => remove_all_effects_keep(game, holder),
+            HolderEffects::Resume => resume_effects(game, holder),
+            HolderEffects::RemoveSync => crate::game::effects::sync_pair::remove_sync_effects(game, holder),
         }
     }
 }

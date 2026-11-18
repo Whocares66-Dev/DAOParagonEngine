@@ -80,13 +80,24 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        f.apply_property_vfx(item, item, 0, 10, 3);
+        crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 0, 10, 3);
         assert!(!f.remove_item_property(item, 11));
-        assert_eq!(f.item_properties(item), [(10, 3), (12, 1)]);
-        assert_eq!(f.item(item).unwrap().props.property_effects, [100, 101]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(10, 3), (12, 1)]
+        );
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [100, 101]
+        );
         assert_eq!(on_hero(f.game.world, hero), [100, 101]);
         assert_eq!(shown(f.game.world, item), [10]);
-        assert!(f.is_current_vfx_property(item, 10));
+        assert!(crate::game::effects::property_vfx::is_current_vfx_property(
+            &f.game, item, 10
+        ));
     }
 
     /// `RemovePropertyEffects` (0x00757CF0) takes the effect kept at the property's index off the wearer, by its id
@@ -100,7 +111,13 @@ mod tests {
         f.game.tables = Some(&data);
         assert!(f.remove_item_property(item, 12));
         assert_eq!(on_hero(f.game.world, hero), [100]);
-        assert_eq!(f.item(item).unwrap().props.property_effects, [100]);
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [100]
+        );
     }
 
     /// The property's own visual (+0x6CC at its index) comes off the item (0x00757E08); the shown on-hit one stays.
@@ -111,18 +128,20 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        f.apply_passive_property_vfx(item, item, 0, 12);
-        f.apply_property_vfx(item, item, 1, 10, 3);
+        crate::game::effects::property_vfx::apply_passive_property_vfx(&mut f.game, item, item, 0, 12);
+        crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 1, 10, 3);
         assert_eq!(shown(f.game.world, item), [12, 10]);
-        let kept = f.property_vfx_id(item, 1);
+        let kept = crate::game::effects::property_vfx::property_vfx_id(&f.game, item, 1);
         assert!(f.remove_item_property(item, 12));
         assert_eq!(shown(f.game.world, item), [10]);
         assert_eq!(
-            f.property_vfx_id(item, 0),
+            crate::game::effects::property_vfx::property_vfx_id(&f.game, item, 0),
             kept,
             "the shown one's id moves up with its entry"
         );
-        assert!(f.is_current_vfx_property(item, 10));
+        assert!(crate::game::effects::property_vfx::is_current_vfx_property(
+            &f.game, item, 10
+        ));
     }
 
     /// `RemoveProperty` (0x007562E0) takes the first entry with the id: the later ones move up, and a second entry of the
@@ -135,8 +154,17 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         assert!(f.remove_item_property(item, 13));
-        assert_eq!(f.item_properties(item), [(12, 2), (13, 3)]);
-        assert_eq!(f.item(item).unwrap().props.property_effects, [101, 102]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(12, 2), (13, 3)]
+        );
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [101, 102]
+        );
         assert_eq!(on_hero(f.game.world, hero), [101, 102]);
     }
 
@@ -149,12 +177,14 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        f.apply_property_vfx(item, item, 0, 10, 3);
+        crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 0, 10, 3);
         assert_eq!(shown(f.game.world, item), [10]);
         assert!(f.remove_item_property(item, 10));
         assert_eq!(shown(f.game.world, item), [11]);
-        assert!(f.is_current_vfx_property(item, 11));
-        assert!(f.property_vfx_id(item, 0) > 0);
+        assert!(crate::game::effects::property_vfx::is_current_vfx_property(
+            &f.game, item, 11
+        ));
+        assert!(crate::game::effects::property_vfx::property_vfx_id(&f.game, item, 0) > 0);
     }
 
     /// A property that was not the shown one: the shown visual stays and no other is put on (the JZ at 0x006B35E0).
@@ -165,13 +195,22 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        f.apply_property_vfx(item, item, 1, 10, 3);
-        let kept = f.property_vfx_id(item, 1);
+        crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 1, 10, 3);
+        let kept = crate::game::effects::property_vfx::property_vfx_id(&f.game, item, 1);
         assert!(f.remove_item_property(item, 13));
         assert_eq!(shown(f.game.world, item), [10]);
-        assert!(f.is_current_vfx_property(item, 10));
-        assert_eq!(f.property_vfx_id(item, 1), kept);
-        assert_eq!(f.property_vfx_id(item, 0), -1, "property 11 is given no visual");
+        assert!(crate::game::effects::property_vfx::is_current_vfx_property(
+            &f.game, item, 10
+        ));
+        assert_eq!(
+            crate::game::effects::property_vfx::property_vfx_id(&f.game, item, 1),
+            kept
+        );
+        assert_eq!(
+            crate::game::effects::property_vfx::property_vfx_id(&f.game, item, 0),
+            -1,
+            "property 11 is given no visual"
+        );
     }
 
     /// The script's `AddItemProperty(oItem, nProperty, nPower)`: the command pops the object, then the id, then the power
@@ -194,7 +233,10 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         add(&mut f, item, 14, 5);
-        assert_eq!(f.item_properties(item), [(12, 1), (14, 5)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(12, 1), (14, 5)]
+        );
         assert_eq!(f.item_property_power(item, 14, false), 5);
     }
 
@@ -209,7 +251,13 @@ mod tests {
         f.game.tables = Some(&data);
         add(&mut f, item, 14, 5);
         assert!(f.game.world.get(hero).unwrap().effects.is_empty());
-        assert_eq!(f.item(item).unwrap().props.property_effects, [-1]);
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [-1]
+        );
     }
 
     /// A worn item: `ForScript_AddItemProperty` (0x006AC9A0) adds and applies the new last entry to the wearer, created by
@@ -222,11 +270,20 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         add(&mut f, item, 14, 5);
-        assert_eq!(f.item_properties(item), [(12, 1), (13, 2), (14, 5)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(12, 1), (13, 2), (14, 5)]
+        );
         let made = made_by(f.game.world, hero, item);
         assert_eq!(made.len(), 3, "{made:?}");
         assert_eq!(made[..2], [100, 101]);
-        assert_eq!(f.item(item).unwrap().props.property_effects, [100, 101, made[2]]);
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [100, 101, made[2]]
+        );
         let e = f
             .game
             .world
@@ -250,7 +307,10 @@ mod tests {
         f.game.tables = Some(&data);
         add(&mut f, item, 0, 5);
         add(&mut f, item, -14, 5);
-        assert_eq!(f.item_properties(item), [(12, 1)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(12, 1)]
+        );
         assert_eq!(on_hero(f.game.world, hero), [100]);
     }
 
@@ -264,7 +324,10 @@ mod tests {
         f.game.tables = Some(&data);
         add(&mut f, item, 14, 0);
         add(&mut f, item, 14, -1);
-        assert_eq!(f.item_properties(item), [(12, 1)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(12, 1)]
+        );
         assert_eq!(on_hero(f.game.world, hero), [100]);
     }
 
@@ -278,9 +341,18 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         add(&mut f, item, 14, 9);
-        assert_eq!(f.item_properties(item), [(14, 2)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(14, 2)]
+        );
         assert_eq!(on_hero(f.game.world, hero), [100]);
-        assert_eq!(f.item(item).unwrap().props.property_effects, [100]);
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [100]
+        );
     }
 
     /// An object that is not an item (`GetItemById` null, the JZ at 0x00665306) changes nothing: the hero given in its place
@@ -293,9 +365,12 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         add(&mut f, hero, 14, 5);
-        assert!(f.item(hero).is_none());
+        assert!(crate::game::items::inventory::item(&f.game, hero).is_none());
         assert_eq!(on_hero(f.game.world, hero), [100]);
-        assert_eq!(f.item_properties(item), [(12, 1)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(12, 1)]
+        );
     }
 
     /// The script's `RemoveItemProperty(oItem, nProperty)`: the command pops the object, then the id (0x0066538E,
@@ -317,10 +392,22 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         remove(&mut f, item, 13);
-        assert_eq!(f.item_properties(item), [(12, 2), (13, 3), (14, 4)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(12, 2), (13, 3), (14, 4)]
+        );
         remove(&mut f, item, 12);
-        assert_eq!(f.item_properties(item), [(13, 3), (14, 4)]);
-        assert_eq!(f.item(item).unwrap().props.property_effects, [102, 103]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(13, 3), (14, 4)]
+        );
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [102, 103]
+        );
     }
 
     /// With no wearer (the JZ at 0x006653E0) neither `RemovePropertyEffects` nor `ApplyLastOnHitPropertyVfx` runs: the
@@ -332,13 +419,16 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        f.apply_passive_property_vfx(item, item, 0, 12);
-        f.apply_property_vfx(item, item, 1, 10, 3);
+        crate::game::effects::property_vfx::apply_passive_property_vfx(&mut f.game, item, item, 0, 12);
+        crate::game::effects::property_vfx::apply_property_vfx(&mut f.game, item, item, 1, 10, 3);
         assert_eq!(shown(f.game.world, item), [12, 10]);
         f.game.world.get_mut(hero).unwrap().equipped.clear();
         remove(&mut f, item, 12);
         remove(&mut f, item, 10);
-        assert_eq!(f.item_properties(item), [(11, 2)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(11, 2)]
+        );
         assert_eq!(shown(f.game.world, item), [12, 10]);
         assert_eq!(
             on_hero(f.game.world, hero),
@@ -356,10 +446,13 @@ mod tests {
         let data = Tables;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
-        f.apply_passive_property_vfx(item, item, 1, 12);
+        crate::game::effects::property_vfx::apply_passive_property_vfx(&mut f.game, item, item, 1, 12);
         assert_eq!(shown(f.game.world, item), [12]);
         remove(&mut f, item, 12);
-        assert_eq!(f.item_properties(item), [(13, 1), (14, 3)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(13, 1), (14, 3)]
+        );
         assert_eq!(on_hero(f.game.world, hero), [100, 102]);
         assert!(shown(f.game.world, item).is_empty());
     }
@@ -375,7 +468,10 @@ mod tests {
         f.game.tables = Some(&data);
         remove(&mut f, hero, 12);
         assert_eq!(on_hero(f.game.world, hero), [100]);
-        assert_eq!(f.item_properties(item), [(12, 1)]);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(12, 1)]
+        );
     }
 
     /// `CCCreature::ForScript_AddItemProperty` 0x006AC9A0: `AddProperty` (0x006AC9B8) appends the entry with no effect or
@@ -388,9 +484,21 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         assert!(f.add_item_property(item, 13, 4));
-        assert_eq!(f.item_properties(item), [(14, 2), (13, 4)]);
-        assert_eq!(f.item(item).unwrap().props.property_effects, [100, -1]);
-        assert_eq!(f.property_vfx_id(item, 1), -1);
+        assert_eq!(
+            crate::game::items::item_props::item_properties(&f.game, item),
+            [(14, 2), (13, 4)]
+        );
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [100, -1]
+        );
+        assert_eq!(
+            crate::game::effects::property_vfx::property_vfx_id(&f.game, item, 1),
+            -1
+        );
     }
 
     /// Only the new last entry is applied (`ApplyProperty` 0x00759190 at count - 1, 0x006AC9F1): an earlier entry whose
@@ -406,8 +514,14 @@ mod tests {
         assert!(f.add_item_property(item, 12, 1));
         assert!(f.game.world.get(hero).unwrap().effects.is_empty());
         assert_eq!(shown(f.game.world, item), [12]);
-        assert!(f.property_vfx_id(item, 1) > 0);
-        assert_eq!(f.item(item).unwrap().props.property_effects, [100, -1]);
+        assert!(crate::game::effects::property_vfx::property_vfx_id(&f.game, item, 1) > 0);
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [100, -1]
+        );
     }
 
     /// The item is the outer item (`PUSH ESI` at 0x006AC9F5): the effect on the wearer is created by the item, kept while
@@ -425,7 +539,13 @@ mod tests {
         assert_eq!(effects[0].creator, item);
         assert_eq!(effects[0].duration_type, DURATION_EQUIPPED);
         let id = effects[0].id;
-        assert_eq!(f.item(item).unwrap().props.property_effects, [id]);
+        assert_eq!(
+            crate::game::items::inventory::item(&f.game, item)
+                .unwrap()
+                .props
+                .property_effects,
+            [id]
+        );
     }
 
     /// `ScriptBackend::ForScript_GetItemPropertyPower` 0x007556D0: every entry with the id adds its power (the loop goes on

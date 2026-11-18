@@ -363,7 +363,7 @@ fn a_uses_end_ends_its_own_visual_effects_of_its_row() {
             .map(|&(id, a, engine, script)| visual(id, a, engine, script));
         let (mut w, c) = holding(held_visuals.collect());
         rule(&mut w, None, |f| {
-            crate::game::effects::engine_adds::remove_visual_effects(f, c, row, ability)
+            crate::game::effects::engine_adds::remove_visual_effects(&mut f.game, c, row, ability)
         });
         assert_eq!(valid_ids(&w, c), left, "{case}");
     }
@@ -431,7 +431,11 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
         let mut w = World::default();
         let item = item_holding_visuals(&mut w, &[FIRST_ID, SECOND_ID]);
         rule(&mut w, None, |f| {
-            f.hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3))
+            crate::game::effects::life::hold_effect(
+                &mut f.game,
+                item,
+                held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3),
+            )
         });
         w.visuals.forget_stops();
         cmd(
@@ -490,7 +494,11 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
     let mut w = World::default();
     let item = item_holding_visuals(&mut w, &[FIRST_ID, SECOND_ID, 7]);
     rule(&mut w, None, |f| {
-        f.hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3))
+        crate::game::effects::life::hold_effect(
+            &mut f.game,
+            item,
+            held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3),
+        )
     });
     for (id, duration) in [(4, DURATION_EQUIPPED), (5, DURATION_INNATE), (6, DURATION_DEATH)] {
         w.get_mut(item)
@@ -608,10 +616,14 @@ fn visual(id: i32, ability: i32, engine_row: i32, script_row: i32) -> EffectData
 fn an_items_visual_removal_stops_at_once() {
     let mut w = World::default();
     let item = item_holding_visuals(&mut w, &[1, 2]);
-    rule(&mut w, None, |f| f.remove_item_visual_effects(item, Some(1)));
+    rule(&mut w, None, |f| {
+        crate::game::effects::property_vfx::remove_item_visual_effects(&mut f.game, item, Some(1))
+    });
     assert_eq!(w.visuals.stops(), [(item, 1, true)], "an item's by its id");
     w.visuals.forget_stops();
-    rule(&mut w, None, |f| f.remove_item_visual_effects(item, None));
+    rule(&mut w, None, |f| {
+        crate::game::effects::property_vfx::remove_item_visual_effects(&mut f.game, item, None)
+    });
     assert_eq!(w.visuals.stops(), [(item, 2, true)], "all an item's");
 }
 
@@ -621,8 +633,12 @@ fn an_items_visual_removal_stops_at_once() {
 fn after_an_items_visual_removal_a_stop_fades_again() {
     let mut w = World::default();
     let item = item_holding_visuals(&mut w, &[1, 2]);
-    rule(&mut w, None, |f| f.remove_item_visual_effects(item, Some(1)));
+    rule(&mut w, None, |f| {
+        crate::game::effects::property_vfx::remove_item_visual_effects(&mut f.game, item, Some(1))
+    });
     w.visuals.forget_stops();
-    rule(&mut w, None, |f| f.remove_effect(item, 2));
+    rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, item, 2)
+    });
     assert_eq!(w.visuals.stops(), [(item, 2, false)], "an item's later removal");
 }

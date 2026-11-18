@@ -88,7 +88,16 @@ impl Functions<'_> {
         let crust = m.pop_int()?;
         let wide_angle = command == FIRE_PROJECTILE && m.pop_int()? != 0;
         let event_target = m.pop_object()?;
-        let id = self.fire_projectile(kind, source, point, target, crust, wide_angle, event_target);
+        let id = crate::game::effects::projectiles::fire_projectile(
+            &mut self.game,
+            kind,
+            source,
+            point,
+            target,
+            crust,
+            wide_angle,
+            event_target,
+        );
         m.push(Value::Object(id));
         Ok(())
     }
@@ -112,7 +121,13 @@ mod tests {
         use std::sync::Arc;
 
         fn projectile(w: &mut World, area: u32) -> u32 {
-            crate::scripting::delivery::functions(w).add_projectile(1, area, Vec3::ZERO, |_| {})
+            crate::game::effects::projectiles::add_projectile(
+                &mut crate::scripting::delivery::functions(w).game,
+                1,
+                area,
+                Vec3::ZERO,
+                |_| {},
+            )
         }
 
         fn event(w: &mut World, e: EventData) -> Value {

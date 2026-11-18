@@ -19,7 +19,6 @@
 
 use super::EffectData;
 use crate::game::effects::life::Notify;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// One test of an effect, the exe's `EffectMatcher::*` (the function `0x00651810` and its kin).
@@ -102,127 +101,129 @@ pub(crate) enum Callback {
     Age,
 }
 
-impl Functions<'_> {
-    /// `EffectsManager::ForEachMatchingEffect` (0x0079F5D0): the callback for each effect of the holder that matches, over the
-    /// list as it stood when the walk began (the copy at 0x0079F623; an effect an earlier callback took away is not given).
-    /// Each effect is tested when the walk reaches it (`MatchesAll`, CALL 0x0079F659), so it is judged as earlier callbacks
-    /// left it. A callback answering [`Walked::Drop`] has the effect taken off the list; then the holder's slot 0x34 runs
-    /// once, after the walk, if any was (0x0079F688..0x0079F694, `CCCreature::MarkEffectsDirty` 0x0069EB30: the host's,
-    /// which reads the list afresh).
-    ///
-    /// Not ported, having nothing here to stand for: a holder with no `EffectList` (JZ 0x0079F60F; every object's effects
-    /// are its `Vec`, and a missing object walks nothing) and a null pointer in the list (JZ 0x0079F652; the list holds only
-    /// effects that were added).
-    ///
-    /// [`Notify`] is the holder's events byte (+4): quiet, no REMOVE_EFFECT is raised (`RaiseRemoveEffect` 0x007A0840
-    /// tests it).
-    pub(crate) fn for_each_matching_effect(
-        &mut self,
-        holder: u32,
-        filter: &EffectFilter<'_>,
-        callback: Callback,
-        notify: Notify,
-    ) {
-        let ids: Vec<i32> = self
-            .game
+/// `EffectsManager::ForEachMatchingEffect` (0x0079F5D0): the callback for each effect of the holder that matches, over the
+/// list as it stood when the walk began (the copy at 0x0079F623; an effect an earlier callback took away is not given).
+/// Each effect is tested when the walk reaches it (`MatchesAll`, CALL 0x0079F659), so it is judged as earlier callbacks
+/// left it. A callback answering [`Walked::Drop`] has the effect taken off the list; then the holder's slot 0x34 runs
+/// once, after the walk, if any was (0x0079F688..0x0079F694, `CCCreature::MarkEffectsDirty` 0x0069EB30: the host's,
+/// which reads the list afresh).
+///
+/// Not ported, having nothing here to stand for: a holder with no `EffectList` (JZ 0x0079F60F; every object's effects
+/// are its `Vec`, and a missing object walks nothing) and a null pointer in the list (JZ 0x0079F652; the list holds only
+/// effects that were added).
+///
+/// [`Notify`] is the holder's events byte (+4): quiet, no REMOVE_EFFECT is raised (`RaiseRemoveEffect` 0x007A0840
+/// tests it).
+pub(crate) fn for_each_matching_effect(
+    game: &mut crate::game::Game<'_>,
+    holder: u32,
+    filter: &EffectFilter<'_>,
+    callback: Callback,
+    notify: Notify,
+) {
+    let ids: Vec<i32> = game
+        .world
+        .get(holder)
+        .map_or_else(Vec::new, |o| o.effects.list.iter().map(|e| e.id).collect());
+    let mut dropped = false;
+    // The ids this walk took off the list: an id can be listed twice (an effect ended and waiting for the holder's
+    // update, and a copy of it applied since: a copy keeps the id), and the exe's copy of the list holds each entry
+    // once, so an entry is found by its place among those of its id.
+    let mut dropped_ids: Vec<i32> = Vec::new();
+    for (n, &id) in ids.iter().enumerate() {
+        let before = ids[..n].iter().filter(|&&x| x == id).count();
+        let nth = before.saturating_sub(dropped_ids.iter().filter(|&&x| x == id).count());
+        let place = |world: &World| {
+            world.get(holder).and_then(|o| {
+                o.effects
+                    .list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.id == id)
+                    .nth(nth)
+                    .map(|(at, _)| at)
+            })
+        };
+        // An effect gone from the list is the exe's dangling pointer, which its walk is not safe against: not given.
+        // One still listed is tested as it stands now (0x0079F659).
+        let Some(at) = place(game.world) else { continue };
+        if !game
             .world
             .get(holder)
-            .map_or_else(Vec::new, |o| o.effects.list.iter().map(|e| e.id).collect());
-        let mut dropped = false;
-        // The ids this walk took off the list: an id can be listed twice (an effect ended and waiting for the holder's
-        // update, and a copy of it applied since: a copy keeps the id), and the exe's copy of the list holds each entry
-        // once, so an entry is found by its place among those of its id.
-        let mut dropped_ids: Vec<i32> = Vec::new();
-        for (n, &id) in ids.iter().enumerate() {
-            let before = ids[..n].iter().filter(|&&x| x == id).count();
-            let nth = before.saturating_sub(dropped_ids.iter().filter(|&&x| x == id).count());
-            let place = |world: &World| {
-                world.get(holder).and_then(|o| {
-                    o.effects
-                        .list
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| e.id == id)
-                        .nth(nth)
-                        .map(|(at, _)| at)
-                })
-            };
-            // An effect gone from the list is the exe's dangling pointer, which its walk is not safe against: not given.
-            // One still listed is tested as it stands now (0x0079F659).
-            let Some(at) = place(self.game.world) else { continue };
-            if !self
-                .game
-                .world
-                .get(holder)
-                .is_some_and(|o| filter.matches_all(&o.effects.list[at]))
-            {
-                continue;
-            }
-            if self.run_callback(holder, id, at, callback, notify) != Walked::Drop {
-                continue; // JNZ 0x0079F673
-            }
-            // The answer alone sets the mark (MOV BL, 0x1 at 0x0079F681).
-            dropped = true;
-            dropped_ids.push(id);
-            if let Some(p) = place(self.game.world)
-                && let Some(o) = self.game.world.get_mut(holder)
-            {
-                // An effect dropped with a picture still made has it stopped; a started instant one its age drops has none
-                // held (its picture is the host's to play once).
-                let aged_instant = callback == Callback::Age && !o.effects.list[p].invalid;
-                let pictured = o.effects.list[p].visual.is_made() && !aged_instant;
-                super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
-                if pictured {
-                    super::visuals::stop_picture(self.game.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
-                }
-            }
+            .is_some_and(|o| filter.matches_all(&o.effects.list[at]))
+        {
+            continue;
         }
-        if dropped {
-            crate::game::creature_update::mark_effects_dirty(self.game.world, holder); // the holder's slot 0x34 (0x0069EB30), CALL 0x0079F694
+        if run_callback(game, holder, id, at, callback, notify) != Walked::Drop {
+            continue; // JNZ 0x0079F673
+        }
+        // The answer alone sets the mark (MOV BL, 0x1 at 0x0079F681).
+        dropped = true;
+        dropped_ids.push(id);
+        if let Some(p) = place(game.world)
+            && let Some(o) = game.world.get_mut(holder)
+        {
+            // An effect dropped with a picture still made has it stopped; a started instant one its age drops has none
+            // held (its picture is the host's to play once).
+            let aged_instant = callback == Callback::Age && !o.effects.list[p].invalid;
+            let pictured = o.effects.list[p].visual.is_made() && !aged_instant;
+            super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
+            if pictured {
+                super::visuals::stop_picture(game.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
+            }
         }
     }
+    if dropped {
+        crate::game::creature_update::mark_effects_dirty(game.world, holder); // the holder's slot 0x34 (0x0069EB30), CALL 0x0079F694
+    }
+}
 
-    /// The walk's callback on the entry at `at`, the holder's effect `id`.
-    fn run_callback(&mut self, holder: u32, id: i32, at: usize, callback: Callback, notify: Notify) -> Walked {
-        let Some(invalid) = self
-            .game
-            .world
-            .get(holder)
-            .and_then(|o| o.effects.list.get(at))
-            .filter(|e| e.id == id)
-            .map(|e| e.invalid)
-        else {
-            return Walked::Keep;
-        };
-        match callback {
-            // `EndEffect` (0x007A0A90) does nothing to an effect already invalid and answers 3 (0x007A0A9E); for a valid
-            // one its answer is 1 (drop) only on a holder whose immediate byte (+5) is set (0x007A0AC1; the item visual
-            // removals and `RemoveAllEffects` set it), else the effect stays listed, invalid, until the holder's update.
-            Callback::End if invalid => Walked::Keep,
-            Callback::End => self.end_effect(holder, id, notify),
-            #[cfg(test)]
-            Callback::RemoveAndDrop => {
-                // `RemoveEffectAndDrop` (0x007A0C20): `EndEffect`, then the answer 1 whatever it answered.
-                if !invalid {
-                    self.end_effect(holder, id, notify);
-                }
-                Walked::Drop
+/// The walk's callback on the entry at `at`, the holder's effect `id`.
+fn run_callback(
+    game: &mut crate::game::Game<'_>,
+    holder: u32,
+    id: i32,
+    at: usize,
+    callback: Callback,
+    notify: Notify,
+) -> Walked {
+    let Some(invalid) = game
+        .world
+        .get(holder)
+        .and_then(|o| o.effects.list.get(at))
+        .filter(|e| e.id == id)
+        .map(|e| e.invalid)
+    else {
+        return Walked::Keep;
+    };
+    match callback {
+        // `EndEffect` (0x007A0A90) does nothing to an effect already invalid and answers 3 (0x007A0A9E); for a valid
+        // one its answer is 1 (drop) only on a holder whose immediate byte (+5) is set (0x007A0AC1; the item visual
+        // removals and `RemoveAllEffects` set it), else the effect stays listed, invalid, until the holder's update.
+        Callback::End if invalid => Walked::Keep,
+        Callback::End => crate::game::effects::life::end_effect(game, holder, id, notify),
+        #[cfg(test)]
+        Callback::RemoveAndDrop => {
+            // `RemoveEffectAndDrop` (0x007A0C20): `EndEffect`, then the answer 1 whatever it answered.
+            if !invalid {
+                crate::game::effects::life::end_effect(game, holder, id, notify);
             }
-            Callback::Age => super::age::age_one(self, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
-            Callback::Apply => {
-                // The callback `ApplyAllEffects` pushes for the walk.
-                super::suspend::apply_listed_effect(self, holder, id, at, notify); // PUSH 0x7A0E30 at 0x007A1699
-                Walked::Keep
-            }
-            Callback::RemoveKeep => {
-                // 0x007A0C50: the removal alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
-                self.remove(holder, id, at, notify);
-                // `RemoveEffect` answers 1 on every path a listed effect takes (its native path at 0x007A0A6E; each handler
-                // of the table, 0x007A0150, 0x007A05F0, 0x007A0520, 0x007A0690, 0x0079FA30, 0x007A1410, answers 1), so
-                // the holder's slot 0x34 runs (CMP at 0x007A0C64, CALL EDX at 0x007A0C70) before the answer 3.
-                crate::game::creature_update::mark_effects_dirty(self.game.world, holder);
-                Walked::Keep
-            }
+            Walked::Drop
+        }
+        Callback::Age => crate::game::effects::age::age_one(game, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
+        Callback::Apply => {
+            // The callback `ApplyAllEffects` pushes for the walk.
+            crate::game::effects::suspend::apply_listed_effect(game, holder, id, at, notify); // PUSH 0x7A0E30 at 0x007A1699
+            Walked::Keep
+        }
+        Callback::RemoveKeep => {
+            // 0x007A0C50: the removal alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
+            crate::game::effects::life::remove(game, holder, id, at, notify);
+            // `RemoveEffect` answers 1 on every path a listed effect takes (its native path at 0x007A0A6E; each handler
+            // of the table, 0x007A0150, 0x007A05F0, 0x007A0520, 0x007A0690, 0x0079FA30, 0x007A1410, answers 1), so
+            // the holder's slot 0x34 runs (CMP at 0x007A0C64, CALL EDX at 0x007A0C70) before the answer 3.
+            crate::game::creature_update::mark_effects_dirty(game.world, holder);
+            Walked::Keep
         }
     }
 }

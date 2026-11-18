@@ -37,7 +37,7 @@ const LEAST_AMMUNITION_COST: i32 = 1;
 impl Functions<'_> {
     /// An item's cost counted again from its base cost, material, properties and runes; nothing where there are no tables.
     pub(crate) fn recalculate_cost(&mut self, item: u32) {
-        let (Some(data), Some(i)) = (self.game.tables, self.item(item)) else {
+        let (Some(data), Some(i)) = (self.game.tables, crate::game::items::inventory::item(&self.game, item)) else {
             return;
         };
         let rule = data
@@ -61,11 +61,11 @@ impl Functions<'_> {
         let runes = i
             .runes
             .iter()
-            .filter_map(|&rune| self.item(rune))
+            .filter_map(|&rune| crate::game::items::inventory::item(&self.game, rune))
             .map(|rune| rune.value)
             .fold(0, i32::saturating_add);
         let value = cost_of(i.base_cost, multiplier, properties.as_deref(), ammunition).saturating_add(runes);
-        if let Some(i) = self.item_mut(item) {
+        if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
             i.value = value;
         }
     }

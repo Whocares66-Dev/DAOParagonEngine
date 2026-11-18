@@ -867,7 +867,10 @@ fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
     assert!(b.equip(c, bow, MAIN, ACTIVE));
     let ammo = b.slot(c, AMMO).unwrap();
     b.w.get_mut(ammo).unwrap().locals.ints.insert(ITEM_CRUST.into(), CRUST);
-    assert_eq!(b.with(|f| f.weapon_projectile_crust(c)), CRUST);
+    assert_eq!(
+        b.with(|f| crate::game::items::equipment::weapon_projectile_crust(&f.game, c)),
+        CRUST
+    );
     b.w.get_mut(bow)
         .unwrap()
         .locals

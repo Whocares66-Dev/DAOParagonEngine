@@ -176,7 +176,7 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
         innate(3, crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER + 1, false),
     ]
     .into();
-    crate::scripting::delivery::functions(&mut w).remove_markers(c);
+    crate::game::effects::shimmer::remove_markers(&mut crate::scripting::delivery::functions(&mut w).game, c);
     // The ended one is listed invalid until the holder's update, beside the one that was invalid before.
     let valid: Vec<i32> = w
         .get(c)

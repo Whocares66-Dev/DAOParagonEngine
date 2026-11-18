@@ -27,7 +27,6 @@
 
 use super::visuals::{self, VisualApplied};
 use super::{DURATION_INNATE, EffectData, put};
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -42,58 +41,54 @@ pub(crate) const SHIMMER_ROW: i32 = 0x47B;
 /// both reads it there (`GetInteger(0)` at 0x007A00EA).
 const VISUAL_ROW_INT: usize = 0;
 
-impl Functions<'_> {
-    /// Sets whether an object is interactive, and gives it or takes from it the marker that goes with that
-    /// (`CCObject::SetObjectInteractive` 0x0069BA70). Being interactive does not by itself mean a marker: the object's
-    /// class decides ([`Self::shows_marker`]), asked after the new state is stored.
-    pub(crate) fn set_object_interactive(&mut self, object: u32, on: bool) {
-        let Some(o) = self.game.world.get_mut(object) else {
-            return;
-        };
-        o.state.insert("interactive", i32::from(on));
-        if self.shows_marker(object) {
-            self.add_marker(object);
-        } else {
-            self.remove_markers(object);
-        }
+/// Sets whether an object is interactive, and gives it or takes from it the marker that goes with that
+/// (`CCObject::SetObjectInteractive` 0x0069BA70). Being interactive does not by itself mean a marker: the object's
+/// class decides ([`Self::shows_marker`]), asked after the new state is stored.
+pub(crate) fn set_object_interactive(game: &mut crate::game::Game<'_>, object: u32, on: bool) {
+    let Some(o) = game.world.get_mut(object) else {
+        return;
+    };
+    o.state.insert("interactive", i32::from(on));
+    if shows_marker(game, object) {
+        add_marker(game, object);
+    } else {
+        remove_markers(game, object);
     }
+}
 
-    /// Whether an object should glitter now, which is its class's to say (the object's slot 0x94): a placeable by its
-    /// state's primary action (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940), a creature when it is a corpse with
-    /// loot (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840), anything else never (`CCObject`'s `ReturnFalse`
-    /// 0x005C5E80).
-    pub(super) fn shows_marker(&self, object: u32) -> bool {
-        match self.game.world.get(object).map(|o| o.kind) {
-            Some(ObjectType::Placeable) => crate::world::objects::placeables::placeable_should_show_interactive_effect(
-                self.game.world,
-                self.game.tables,
-                object,
-            ),
-            Some(ObjectType::Creature) => {
-                crate::world::creature::effect_queries::creature_should_show_interactive_effect(self.game.world, object)
-            }
-            _ => false,
+/// Whether an object should glitter now, which is its class's to say (the object's slot 0x94): a placeable by its
+/// state's primary action (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940), a creature when it is a corpse with
+/// loot (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840), anything else never (`CCObject`'s `ReturnFalse`
+/// 0x005C5E80).
+pub(super) fn shows_marker(game: &crate::game::Game<'_>, object: u32) -> bool {
+    match game.world.get(object).map(|o| o.kind) {
+        Some(ObjectType::Placeable) => {
+            crate::world::objects::placeables::placeable_should_show_interactive_effect(game.world, game.tables, object)
         }
+        Some(ObjectType::Creature) => {
+            crate::world::creature::effect_queries::creature_should_show_interactive_effect(game.world, object)
+        }
+        _ => false,
     }
+}
 
-    /// Gives an object its marker, if it should glitter and has none yet (`CCObject::AddInteractiveEffect` 0x0069B900):
-    /// a new innate effect of the marker's type, the object its own creator, applied to it at once, which starts the
-    /// shimmer ([`apply_marker`]). Asking twice makes one marker.
-    pub(crate) fn add_marker(&mut self, object: u32) {
-        if !self.shows_marker(object) || !innate_markers(self.game.world, object).is_empty() {
-            return;
-        }
-        let mut marker = self.new_effect(TYPE_INTERACTIVE_MARKER, object);
-        marker.duration_type = DURATION_INNATE;
-        self.hold_effect(object, marker);
+/// Gives an object its marker, if it should glitter and has none yet (`CCObject::AddInteractiveEffect` 0x0069B900):
+/// a new innate effect of the marker's type, the object its own creator, applied to it at once, which starts the
+/// shimmer ([`apply_marker`]). Asking twice makes one marker.
+pub(crate) fn add_marker(game: &mut crate::game::Game<'_>, object: u32) {
+    if !shows_marker(game, object) || !innate_markers(game.world, object).is_empty() {
+        return;
     }
+    let mut marker = crate::game::effects::record::new_effect(game, TYPE_INTERACTIVE_MARKER, object);
+    marker.duration_type = DURATION_INNATE;
+    crate::game::effects::life::hold_effect(game, object, marker);
+}
 
-    /// Takes an object's markers off it, each ended as any effect is (`CCObject::RemoveInnateType2Effects` 0x0069B830):
-    /// when it stops being interactive, when its loot is taken, when a corpse is revived.
-    pub(crate) fn remove_markers(&mut self, object: u32) {
-        for id in innate_markers(self.game.world, object) {
-            self.remove_effect(object, id);
-        }
+/// Takes an object's markers off it, each ended as any effect is (`CCObject::RemoveInnateType2Effects` 0x0069B830):
+/// when it stops being interactive, when its loot is taken, when a corpse is revived.
+pub(crate) fn remove_markers(game: &mut crate::game::Game<'_>, object: u32) {
+    for id in innate_markers(game.world, object) {
+        crate::game::effects::life::remove_effect(game, object, id);
     }
 }
 

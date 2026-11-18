@@ -162,13 +162,12 @@ impl Functions<'_> {
             return;
         }
         // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
-        let mut e = self.new_effect(
-            crate::game::effects::TYPE_VISUAL_EFFECT,
-            crate::game::effects::creator_of(self.game.world, object),
-        );
+        let creator = crate::game::effects::creator_of(self.game.world, object);
+        let mut e =
+            crate::game::effects::record::new_effect(&mut self.game, crate::game::effects::TYPE_VISUAL_EFFECT, creator);
         e.duration_type = crate::game::effects::DURATION_INSTANT;
         e.script.ints = vec![row];
-        self.apply_effect_on_object(object, e);
+        crate::game::effects::life::apply_effect_on_object(&mut self.game, object, e);
     }
 
     /// The object's `SetActive` (slot 0x140) from where the effects' tables are at hand: [`World::set_active`], its
@@ -348,7 +347,7 @@ impl World {
             if data.is_some() {
                 let mut f = crate::scripting::delivery::functions(self);
                 f.game.tables = data;
-                f.remove_sync_effects(o);
+                crate::game::effects::sync_pair::remove_sync_effects(&mut f.game, o);
             } else {
                 self.effects_requests
                     .push((o, crate::world::state::effects_holder::HolderEffects::RemoveSync));

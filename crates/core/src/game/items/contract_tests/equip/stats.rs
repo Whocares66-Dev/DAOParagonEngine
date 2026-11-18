@@ -213,12 +213,18 @@ fn a_worn_item_has_its_wearer_and_its_stats_until_it_comes_off() {
     b.data(shield).material = LEATHER;
     assert!(b.equip(c, shield, OFF_HAND, ACTIVE));
     assert_eq!(
-        (b.with(|f| f.wearer(shield)), modifier(&b, c, DEFENCE)),
+        (
+            b.with(|f| crate::game::items::item_props::wearer(&f.game, shield)),
+            modifier(&b, c, DEFENCE)
+        ),
         (Some(c), Some(SHIELD_DEFENCE))
     );
     assert!(b.unequip(c, shield));
     assert_eq!(
-        (b.with(|f| f.wearer(shield)), modifier(&b, c, DEFENCE)),
+        (
+            b.with(|f| crate::game::items::item_props::wearer(&f.game, shield)),
+            modifier(&b, c, DEFENCE)
+        ),
         (None, Some(0.0))
     );
 }
@@ -232,7 +238,10 @@ fn only_an_item_of_the_active_set_has_a_wearer() {
     let [active, stowed] = [b.item("sword"), b.item("sword")];
     assert!(b.equip(c, active, MAIN, super::SET_0) && b.equip(c, stowed, MAIN, SET_1));
     assert_eq!(
-        (b.with(|f| f.wearer(active)), b.with(|f| f.wearer(stowed))),
+        (
+            b.with(|f| crate::game::items::item_props::wearer(&f.game, active)),
+            b.with(|f| crate::game::items::item_props::wearer(&f.game, stowed))
+        ),
         (Some(c), None)
     );
 }

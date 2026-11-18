@@ -115,7 +115,7 @@ pub(crate) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
     };
     // `CCObject::AddInteractiveEffect` on the creature (0x006A92F2), first: its slot 0x94 decides (a dead, interactive creature
     // with something to loot shows the marker).
-    f.add_marker(creature);
+    crate::game::effects::shimmer::add_marker(&mut f.game, creature);
     let world = &mut *f.game.world;
     if let Some(o) = world.get_mut(creature) {
         o.state.insert("body_bag", bag as i32);
@@ -136,7 +136,7 @@ pub(crate) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
     }
     // `CCObject::SetObjectInteractive(1)` on the bag (0x0069BA70, CALL at 0x006A9353): the byte, then its marker by its slot
     // 0x94 (an empty bag shows none).
-    f.set_object_interactive(bag, true);
+    crate::game::effects::shimmer::set_object_interactive(&mut f.game, bag, true);
     // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
     // it after the corpse has decayed.
     let (text, strref) = name;

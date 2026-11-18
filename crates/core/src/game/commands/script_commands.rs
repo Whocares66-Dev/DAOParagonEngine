@@ -187,7 +187,7 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
             // (`remove_from_area`), then those taken off (`SetEquippedItemsEffectsActive(false)`, CALL at 0x006B6F44)
             // before `CCObject::RemoveFromArea` queues the EXIT.
             remove_from_area(f, object);
-            crate::game::effects::suspend::set_equipped_items_effects_active(f, object, false);
+            crate::game::effects::suspend::set_equipped_items_effects_active(&mut f.game, object, false);
         }
         // `CCObject::RemoveFromArea` (0x00697060): out of its area, the controlled creature's EXIT queued to it. So
         // `AddObject` below puts it back at the end of the list, even into the same area (mode 1), and with no area given
@@ -235,7 +235,7 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
         f.game.world.place(object);
         // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`;
         // CALL EAX at 0x00697057), whenever the area is given, taken out or not.
-        crate::game::effects::suspend::apply_all_effects(f, object, Notify::Quiet);
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, object, Notify::Quiet);
     }
     if creature {
         creature_set_location_tail(f, object, area, position, to_area);
@@ -291,7 +291,7 @@ fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, pos
     // The selection ring placed again (`SetSelectionVfx(+0xA0C, 1)`, 0x006B6DE3) and the equipped items' effects made
     // active (`SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC).
     f.game.world.located.push(object);
-    crate::game::effects::suspend::set_equipped_items_effects_active(f, object, true);
+    crate::game::effects::suspend::set_equipped_items_effects_active(&mut f.game, object, true);
     // With the area given and a pool reference (+0xB60, 0x006B6DF7), the creature joins the area's pool of it
     // (`CCArea::AddPooledObject` 0x00687360, CALL 0x006B6E26).
     if to_area {

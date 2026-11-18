@@ -804,7 +804,7 @@ impl Functions<'_> {
                 o.destroy_pending = false;
             }
             if self.game.world.get(owner).is_some() {
-                crate::game::effects::life::remove_effect_by_id(self, owner, effect); // CALL 0x007E4A91
+                crate::game::effects::life::remove_effect_by_id(&mut self.game, owner, effect); // CALL 0x007E4A91
                 return;
             }
             // Neither an area nor an object (JZ at 0x007E4AAA): on to CCObject::EventHandler (0x007E4AD8).

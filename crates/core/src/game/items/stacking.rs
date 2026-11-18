@@ -153,7 +153,10 @@ impl Functions<'_> {
         if !self.records().can_stack(arriving, stack) {
             return Merge::Refused;
         }
-        let (Some(there), Some(coming)) = (self.item(stack), self.item(arriving)) else {
+        let (Some(there), Some(coming)) = (
+            crate::game::items::inventory::item(&self.game, stack),
+            crate::game::items::inventory::item(&self.game, arriving),
+        ) else {
             return Merge::Refused;
         };
         if there.props.infinite {
@@ -161,13 +164,13 @@ impl Functions<'_> {
         }
         let most = self.max_stack(stack);
         let sum = there.stack + coming.stack;
-        if let Some(s) = self.item_mut(stack) {
+        if let Some(s) = crate::game::items::inventory::item_mut(&mut self.game, stack) {
             s.stack = sum.min(most);
         }
         if sum <= most {
             return Merge::Whole;
         }
-        if let Some(a) = self.item_mut(arriving) {
+        if let Some(a) = crate::game::items::inventory::item_mut(&mut self.game, arriving) {
             a.stack = sum - most;
         }
         Merge::Part
@@ -199,16 +202,16 @@ impl Functions<'_> {
     /// by `n`, unless it is infinite (+0x650), which keeps its count and gives any `n`, neither clamped to StackSize nor cut
     /// into stacks. None for a count that is no part of the stack ([`Removal::of`]): the caller takes the whole item.
     pub(crate) fn split_off(&mut self, item: u32, n: i32) -> Option<u32> {
-        let data = self.item(item)?;
+        let data = crate::game::items::inventory::item(&self.game, item)?;
         let (infinite, stack, holder) = (data.props.infinite, data.stack, data.owner);
         if Removal::of(stack, infinite, n) == Removal::Whole {
             return None;
         }
         let id = self.copy_from(item)?; // 0x007597AE, 0x00759825
-        if let Some(c) = self.item_mut(id) {
+        if let Some(c) = crate::game::items::inventory::item_mut(&mut self.game, id) {
             c.stack = n;
         }
-        if !infinite && let Some(i) = self.item_mut(item) {
+        if !infinite && let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
             i.stack -= n;
         }
         if self.game.world.get(holder).is_some() {

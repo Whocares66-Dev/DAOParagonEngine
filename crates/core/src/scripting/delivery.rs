@@ -90,6 +90,19 @@ pub(crate) fn nested<T>(
     answer
 }
 
+/// A rule of an area not yet given the `Game` (still a method of `Functions`, or taking one), called from a rule that is:
+/// run over the same world, tables and scripts, handling no event, what it prints following in order. Each call goes
+/// when the callee's area takes its turn of family 1; their count is that turn's work list.
+pub(crate) fn through_functions<T>(game: &mut Game<'_>, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
+    nested(game, None, run)
+}
+
+/// An event run at once on an object's script by a rule given the `Game` (`CCObject::RunEventScript` 0x00698960, as
+/// [`Functions::run_on_object`] runs it): the run nested in the game's.
+pub(crate) fn run_on_object(game: &mut Game<'_>, object: u32, event: EventData) -> Result<(), String> {
+    nested(game, None, |f| f.run_on_object(object, event))
+}
+
 /// The events due delivered at once by a call that holds a game, as `AIMaster::Update(0)` does after a delivery the
 /// caller waits for (the unbudgeted drain, [`crate::scripting::events::dispatch`]): nothing in a game with no scripts;
 /// what the delivered scripts printed follows what the call had printed.

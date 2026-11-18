@@ -13,7 +13,6 @@ use super::*;
 use crate::game::effects::animation::{DEATH_PRIORITY, TYPE_PARALYZE};
 use crate::game::effects::life::Notify;
 use crate::game::effects::shimmer::{SHIMMER_ROW, TYPE_INTERACTIVE_MARKER};
-use crate::game::effects::suspend::apply_all_effects;
 use crate::game::effects::visuals::{
     Clips as VisualClips, HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, make_loaded,
     start_held_visual_effect, stop,
@@ -108,7 +107,7 @@ fn with_visual_held(mut e: EffectData) -> EffectData {
 
 /// The effect added to the holder, its event script heard.
 fn add(w: &mut World, c: u32, e: EffectData) {
-    rule(w, None, |f| f.hold_effect(c, e));
+    rule(w, None, |f| crate::game::effects::life::hold_effect(&mut f.game, c, e));
 }
 
 /// The row the effect's engine integer 2 names (what `EffectMatcher::VfxIs` and a save read), 0 for none.
@@ -244,7 +243,7 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
     // A conjure's visual effect, its engine flag 5 set by the use.
     let (mut w, c) = standing(Stands::Near, "");
     let id = rule(&mut w, None, |f| {
-        crate::game::effects::engine_adds::add_conjure_effect(f, c, ROW, 0, DURATION_MS)
+        crate::game::effects::engine_adds::add_conjure_effect(&mut f.game, c, ROW, 0, DURATION_MS)
     })
     .0;
     assert_eq!(told(&w), Told::Nothing, "the conjure's visual is held");
@@ -917,7 +916,9 @@ fn a_visual_made_again_is_fitted_again_at_the_next_update() {
     update(&mut w, Some(&files), c);
     assert_eq!(added(&w, c).duration_ms, FADED_MS);
     stop_all_effect_visuals(&mut w, c);
-    rule(&mut w, None, |f| apply_all_effects(f, c, Notify::Quiet));
+    rule(&mut w, None, |f| {
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
+    });
     update(&mut w, Some(&files), c);
     assert_eq!(
         added(&w, c).duration_ms,
@@ -976,7 +977,10 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     hold_started_visual(&mut w, c, SCRIPTED_TYPE, ID);
-    let log = rule(&mut w, None, |f| f.remove_effect(c, ID)).1;
+    let log = rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, c, ID)
+    })
+    .1;
     assert_eq!(log.first().map(String::as_str), Some(REMOVE_EFFECT_EVENT), "by its id");
     assert_eq!(w.visuals.stops(), [(c, ID, false)], "by its id");
     assert!(effect_on(&w, c).is_empty(), "by its id: ended");
@@ -991,7 +995,10 @@ fn a_removed_effect_without_a_visual_stops_nothing() {
     let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, ID);
     e.engine.ints = vec![0, 0, 0];
     w.get_mut(c).unwrap().effects.push(e);
-    let log = rule(&mut w, None, |f| f.remove_effect(c, ID)).1;
+    let log = rule(&mut w, None, |f| {
+        crate::game::effects::life::remove_effect(&mut f.game, c, ID)
+    })
+    .1;
     assert_eq!(log.first().map(String::as_str), Some(REMOVE_EFFECT_EVENT));
     assert!(w.visuals.stops().is_empty());
 }

@@ -580,7 +580,7 @@ fn a_deathblow_with_no_victim_kills_lends_and_binds_nothing() {
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&KIT);
-    f.deathblow_death(a, t, 0, 0);
+    crate::game::effects::death::deathblow_death(&mut f.game, a, t, 0, 0);
     let (choice, ..) = begun(start(&mut w, a, t, 0, BLADE));
     assert_eq!(choice.victim, None, "a target already dying");
     assert_eq!(deaths(&w, t).len(), 1, "killed no more");

@@ -316,11 +316,9 @@ fn apply_requested_effects(mut world: ResMut<ScriptWorld>, install: Option<Res<c
     }
     // No install, no tables: the asks wait.
     let Some(install) = install else { return };
-    install_data::with_install_data(
-        &mut world.0,
-        &install.0,
-        paragon_core::game::effects::suspend::apply_requested_effects,
-    );
+    install_data::with_install_data(&mut world.0, &install.0, |f| {
+        paragon_core::game::effects::suspend::apply_requested_effects(&mut f.game)
+    });
 }
 
 /// The client options the scripts read into the script world: the graphics detail (`GetGraphicsDetailLevel`, 0x00654CE0),
@@ -1017,7 +1015,7 @@ pub(crate) fn run_scripts(
     // CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead).
     for object in std::mem::take(&mut world.0.spawn_dead_pending) {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-            f.spawn_dead(object)
+            paragon_core::game::effects::death::spawn_dead(&mut f.game, object)
         });
     }
     let mut scripts = InstallScripts {

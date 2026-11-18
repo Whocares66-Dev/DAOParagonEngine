@@ -172,7 +172,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     if let Some(bag) = bag {
         crate::game::items::loot::fill_body_bag(f, bag);
         init_body_bag_from_creature(f, bag, creature);
-        f.add_marker(bag); // CALL 0x006B995B
+        crate::game::effects::shimmer::add_marker(&mut f.game, bag); // CALL 0x006B995B
     }
 }
 

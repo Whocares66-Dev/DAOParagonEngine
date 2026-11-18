@@ -489,7 +489,7 @@ fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
     w.get_mut(c).unwrap().effects = vec![knock].into();
     w.now = 4.0;
     rule(&mut w, Some(&clips), |f| {
-        crate::game::effects::suspend::apply_all_effects(f, c, Notify::Quiet)
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
     });
     let e = &list_of(&w, c)[0];
     assert_eq!((e.duration_ms, e.elapsed_ms), (2500, 300), "applied again");
@@ -831,9 +831,9 @@ fn an_instant_effects_execute_effect_carries_its_animation_rank_and_creator() {
     apply_by(&mut w, Some(&rows), c, c, STUN, DURATION_TEMPORARY, 4.0);
     w.start_next(c, None);
     rule(&mut w, Some(&rows), |f| {
-        let mut knock = f.new_effect(KNOCKDOWN, 77);
+        let mut knock = crate::game::effects::record::new_effect(&mut f.game, KNOCKDOWN, 77);
         knock.duration_type = DURATION_INSTANT;
-        f.execute_effect(c, &knock);
+        crate::game::effects::animation::execute_effect(&mut f.game, c, &knock);
     });
     let o = object_of(&w, c);
     assert_eq!(
@@ -1301,7 +1301,10 @@ impl Data for ChainRows {
 /// What the replay plays on a creature listing `effects`, with `data`.
 fn replay(effects: Vec<EffectData>, data: &dyn Data, play_pause: bool) -> Option<i32> {
     let (mut w, c) = listing(effects);
-    rule(&mut w, Some(data), |f| f.replay_effect_animation(c, play_pause)).0
+    rule(&mut w, Some(data), |f| {
+        crate::game::effects::animation::replay_effect_animation(&f.game, c, play_pause)
+    })
+    .0
 }
 
 /// One case of a replay: the effects listed, what the tree says of every clip, and the row played.
@@ -1521,7 +1524,10 @@ fn a_paralysis_stands_with_no_apply_effect() {
         duration_ms: 5000,
         ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, c, FIRST_ID)
     };
-    let told = rule(&mut w, None, |f| f.hold_effect(c, e)).1;
+    let told = rule(&mut w, None, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, c, e)
+    })
+    .1;
     assert!(!told.contains(&EVENT_APPLY.to_string()), "{told:?}");
     let listed = &list_of(&w, c)[0];
     assert!(!listed.invalid);
@@ -1824,7 +1830,9 @@ fn hand_over(held: Held, apart: f32, to_victim: bool) -> HandedOver {
         (ogre, attackers_half, victim, VICTIMS)
     };
     let id = handed.id;
-    let told = events_told(&mut w, |f| f.hold_effect(holder, handed));
+    let told = events_told(&mut w, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, holder, handed)
+    });
     HandedOver {
         stands: holds(&w, holder, id),
         listed: list_of(&w, holder).with_invalid().iter().any(|e| e.id == id),
@@ -1851,7 +1859,7 @@ fn applied_again_outranking_itself() -> (World, u32, u32, Vec<String>) {
         ..held(TYPE_OVERWHELMED, DURATION_PERMANENT, OVERWHELM, spider, 1)
     });
     let log = rule(&mut w, Some(&SYNC_ROWS), |f| {
-        crate::game::effects::suspend::apply_all_effects(f, prey, Notify::Told)
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, prey, Notify::Told)
     })
     .1;
     (w, spider, prey, log)
@@ -1898,12 +1906,14 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
     for (case, handed) in never {
         let id = handed.id;
         w.get_mut(victim).unwrap().effects = Vec::new().into();
-        events_told(&mut w, |f| f.hold_effect(victim, handed));
+        events_told(&mut w, |f| {
+            crate::game::effects::life::hold_effect(&mut f.game, victim, handed)
+        });
         assert!(holds(&w, victim, id), "never too far: {case}");
     }
     w.get_mut(victim).unwrap().effects = Vec::new().into();
     rule(&mut w, None, |f| {
-        f.hold_effect(victim, half(5, TYPE_GRABBED, ogre, GRAB, victim))
+        crate::game::effects::life::hold_effect(&mut f.game, victim, half(5, TYPE_GRABBED, ogre, GRAB, victim))
     });
     assert!(holds(&w, victim, 5), "never too far: no tables");
     // Through a script: the overwhelmed on a prey knocked down, within reach, then too far (3.2 m against 2.1 + 1.0).
@@ -2125,7 +2135,7 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
         }
         let notify = if told { Notify::Told } else { Notify::Quiet };
         rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(f, holder, &mut e, notify)
+            crate::game::effects::sync_pair::start(&mut f.game, holder, &mut e, notify)
         });
         assert_eq!(e.took(Taken::Clip), started, "{case}");
     }
@@ -2136,7 +2146,7 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
     let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
     let mut e = half(VICTIMS, TYPE_GRABBED, ogre, GRAB, door);
     rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(f, door, &mut e, Notify::Told)
+        crate::game::effects::sync_pair::start(&mut f.game, door, &mut e, Notify::Told)
     });
     assert_eq!(taken(&e), (false, false, false), "a placeable holder");
     assert!(w.sync_requests.is_empty(), "a placeable holder");
@@ -2213,7 +2223,7 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
             ..half(VICTIMS, TYPE_GRABBED, creator, GRAB, other)
         };
         rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(f, holder, &mut e, Notify::Told)
+            crate::game::effects::sync_pair::start(&mut f.game, holder, &mut e, Notify::Told)
         });
         assert_eq!(taken(&e), marks, "{case}");
         if marks.2 {
@@ -2240,7 +2250,7 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     w.get_mut(other).unwrap().creature.root_motion.run_without_clip();
     let mut grabbed = half(1, TYPE_GRABBED, other, GRAB, holder);
     rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(f, holder, &mut grabbed, Notify::Told)
+        crate::game::effects::sync_pair::start(&mut f.game, holder, &mut grabbed, Notify::Told)
     });
     assert!(
         !object_of(&w, holder).creature.root_motion.is_lunging(),
@@ -2257,7 +2267,7 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     );
     let mut grabbing = half(2, TYPE_GRABBING, other, GRAB, holder);
     rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(f, other, &mut grabbing, Notify::Told)
+        crate::game::effects::sync_pair::start(&mut f.game, other, &mut grabbing, Notify::Told)
     });
     w.sync_requests.push(SyncRequest::RebaseRootMotion(holder));
     w.root_motion_replaced(holder);
@@ -2316,7 +2326,7 @@ fn a_makers_unplaced_half_sets_its_dwarf_offset() {
             ..half(1, TYPE_GRABBING, maker, GRAB, other)
         };
         rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(f, holder, &mut e, Notify::Told)
+            crate::game::effects::sync_pair::start(&mut f.game, holder, &mut e, Notify::Told)
         });
         let offset = w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         assert_eq!(offset, Some(after), "{case}");
@@ -2495,7 +2505,9 @@ fn only_the_removal_of_a_scripted_type_gives_back() {
     {
         let mut w = World::default();
         let holder = holder_of_a_started_effect(&mut w, kind);
-        rule(&mut w, None, |f| f.end_effect(holder, VICTIMS, Notify::Quiet));
+        rule(&mut w, None, |f| {
+            crate::game::effects::life::end_effect(&mut f.game, holder, VICTIMS, Notify::Quiet)
+        });
         assert_eq!(w.sync_effects_removed, pause_released(holder, given), "{case}");
         assert_eq!(controller_counts(&w, holder), Some(controller), "{case}");
     }
@@ -2507,7 +2519,9 @@ fn only_the_removal_of_a_scripted_type_gives_back() {
 fn a_suspended_holders_half_is_given_back_once() {
     let mut w = World::default();
     let holder = holder_of_a_started_effect(&mut w, TYPE_GRABBED);
-    rule(&mut w, None, |f| f.remove_all_effects_keep(holder));
+    rule(&mut w, None, |f| {
+        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder)
+    });
     assert_eq!(
         taken(&list_of(&w, holder)[0]),
         (false, false, false),
@@ -2515,7 +2529,9 @@ fn a_suspended_holders_half_is_given_back_once() {
     );
     assert_eq!(w.sync_effects_removed.len(), 1, "the first suspension");
     w.sync_effects_removed.clear();
-    rule(&mut w, None, |f| f.remove_all_effects_keep(holder));
+    rule(&mut w, None, |f| {
+        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder)
+    });
     assert!(w.sync_effects_removed.is_empty(), "the second suspension");
 }
 
@@ -2545,7 +2561,7 @@ fn the_execute_effect_takes_over_what_the_start_took() {
         taken_over_by_its_command(&mut w, holder, TYPE_GRABBED, looping);
         assert!(!list_of(&w, holder)[0].took(Taken::Tree), "{case}: the tree");
         rule(&mut w, Some(&PAIR_ROWS), |f| {
-            f.end_effect(holder, VICTIMS, Notify::Quiet)
+            crate::game::effects::life::end_effect(&mut f.game, holder, VICTIMS, Notify::Quiet)
         });
         assert_eq!(
             w.sync_effects_removed,
@@ -2608,7 +2624,9 @@ fn a_holder_moved_elsewhere_loses_its_sync_effects() {
         let mut w = World::default();
         let c = pair_creature(&mut w, Vec3::ZERO);
         w.get_mut(c).unwrap().effects = effects.into();
-        rule(&mut w, Some(&PAIR_ROWS), |f| f.remove_sync_effects(c));
+        rule(&mut w, Some(&PAIR_ROWS), |f| {
+            crate::game::effects::sync_pair::remove_sync_effects(&mut f.game, c)
+        });
         let valid: Vec<i32> = list_of(&w, c).valid().map(|e| e.id).collect();
         assert_eq!(valid, kept, "{case}");
     }
@@ -2740,7 +2758,9 @@ fn execute_effects(world: &World, object: u32) -> usize {
 fn held_paralysis(e: EffectData) -> (World, u32) {
     let mut world = World::default();
     let c = drawn(&mut world, "");
-    rule(&mut world, None, |f| f.hold_effect(c, e));
+    rule(&mut world, None, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, c, e)
+    });
     (world, c)
 }
 
@@ -2764,5 +2784,7 @@ fn execute_effect_command() -> crate::game::commands::CommandData {
 
 /// The holder's slot 0x1C (`QueueEffectAnimation` 0x006977C0) for `e` on `object`.
 fn queue_effect_animation(world: &mut World, object: u32, e: &EffectData) {
-    rule(world, None, |f| f.execute_effect(object, e));
+    rule(world, None, |f| {
+        crate::game::effects::animation::execute_effect(&mut f.game, object, e)
+    });
 }

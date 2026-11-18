@@ -228,7 +228,9 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
     let faker = drawn(&mut w, "");
     let spawn_dead = crate::game::effects::death::SPAWN_DEAD;
     w.get_mut(faker).unwrap().locals.ints.insert(spawn_dead.into(), 2);
-    rule(&mut w, None, |f| f.spawn_dead(faker));
+    rule(&mut w, None, |f| {
+        crate::game::effects::death::spawn_dead(&mut f.game, faker)
+    });
     let e = &list_of(&w, faker)[0];
     assert_eq!((e.kind, e.engine.flags.get(4).copied()), (TYPE_SIMULATE_DEATH, Some(1)));
     assert_eq!(flags(&mut w, None, faker), 0, "the spawned-dead mark is no flag");

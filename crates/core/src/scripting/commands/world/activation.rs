@@ -90,7 +90,7 @@ impl Functions<'_> {
                 if let Some(x) = self.game.world.get_mut(o) {
                     x.deactivating = true;
                 }
-                self.set_object_interactive(o, false); // SetObjectInteractive(0), 0x0069BA70
+                crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, false); // SetObjectInteractive(0), 0x0069BA70
             } else {
                 // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
                 // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
@@ -107,7 +107,7 @@ impl Functions<'_> {
             && let Some(ms) = length_ms
         {
             // Duration type 2, 0x00661B99 in 0x006618B0, the effect type 4 made at 0x00661B7A.
-            crate::game::effects::engine_adds::apply_visual_effect(self, o, vfx, 2, ms, 0); // 0x006618B0: 0x00661B7A
+            crate::game::effects::engine_adds::apply_visual_effect(&mut self.game, o, vfx, 2, ms, 0); // 0x006618B0: 0x00661B7A
         }
         Ok(())
     }

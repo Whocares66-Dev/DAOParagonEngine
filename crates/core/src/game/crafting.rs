@@ -148,7 +148,7 @@ impl Functions<'_> {
             .filter(|&i| self.game.world.get(i).is_some_and(|o| o.tag == tag))
             .map(|i| {
                 if self.stacks(i) {
-                    self.item(i).map_or(0, |d| d.stack)
+                    crate::game::items::inventory::item(&self.game, i).map_or(0, |d| d.stack)
                 } else {
                     1
                 }
@@ -198,7 +198,7 @@ impl Functions<'_> {
                 break;
             };
             if self.stacks(item) {
-                let n = left.min(self.item(item).map_or(0, |d| d.stack));
+                let n = left.min(crate::game::items::inventory::item(&self.game, item).map_or(0, |d| d.stack));
                 left -= n;
                 self.remove_item(item, n);
             } else {

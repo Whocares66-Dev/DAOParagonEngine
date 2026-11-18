@@ -49,7 +49,7 @@ impl Functions<'_> {
                 Some(Some(spot)) => {
                     p = spot;
                     // RemoveSyncEffects (0x00655643, 0x007A0DC0) first.
-                    self.remove_sync_effects(o);
+                    crate::game::effects::sync_pair::remove_sync_effects(&mut self.game, o);
                     // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and `StopPartnerRate`
                     // at 0x0065565D, before `RootMotion::Reset`.
                     crate::animation::sync_align::set_rate(self.game.world, o, 0.0); // CALL 0x007C1690 at 0x00655656

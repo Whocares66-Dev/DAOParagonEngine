@@ -189,11 +189,15 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
                 assert_eq!(e.script.objects, [OBJECT_INVALID], "{ending:?}: object 0 none");
             }
             Ending::RemoveEffect => {
-                crate::scripting::delivery::functions(&mut w).remove_effect(plate, id);
+                crate::game::effects::life::remove_effect(
+                    &mut crate::scripting::delivery::functions(&mut w).game,
+                    plate,
+                    id,
+                );
             }
             Ending::RemoveEffectById => {
                 crate::game::effects::life::remove_effect_by_id(
-                    &mut crate::scripting::delivery::functions(&mut w),
+                    &mut crate::scripting::delivery::functions(&mut w).game,
                     plate,
                     id,
                 );
@@ -254,7 +258,10 @@ fn a_kept_effect_applied_again_makes_a_new_area_effect() {
     w.get_mut(plate).unwrap().state.insert("health", 1);
     apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
     let first = the_aoe(&w).unwrap();
-    crate::scripting::delivery::functions(&mut w).remove_all_effects_keep(plate);
+    crate::game::effects::suspend::remove_all_effects_keep(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        plate,
+    );
     let mut kept = w.get(plate).unwrap().effects[0].clone();
     assert_eq!(kept.script.objects, [OBJECT_INVALID]);
     frame(&mut w, 16);

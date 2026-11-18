@@ -298,7 +298,7 @@ impl Functions<'_> {
     pub(super) fn set_placeable_current_health(&mut self, o: u32, health: i32) {
         let Some(p) = self.game.world.get(o) else { return };
         if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
-            self.set_object_interactive(o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
+            crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
         self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
         if let Some(p) = self.game.world.get_mut(o) {
@@ -312,7 +312,7 @@ impl Functions<'_> {
     /// it holds something, and shows the marker where its state offers the opening. Nothing for any other possessor.
     pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
         if self.game.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
-            self.set_object_interactive(to, true);
+            crate::game::effects::shimmer::set_object_interactive(&mut self.game, to, true);
         }
     }
 }
@@ -343,7 +343,7 @@ impl Functions<'_> {
             .get(item)
             .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
             .unwrap_or(0);
-        let base_item = self.item(item).map_or(0, |i| i.base_item);
+        let base_item = crate::game::items::inventory::item(&self.game, item).map_or(0, |i| i.base_item);
         // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
         let area = self
             .game
@@ -353,7 +353,7 @@ impl Functions<'_> {
         // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
         // (`AttachToHoldNode` 0x007E6F70, the host's).
         let source = crate::game::effects::projectiles::CONSTRUCTED_SOURCE;
-        let id = self.add_projectile(kind, area, source, |p| {
+        let id = crate::game::effects::projectiles::add_projectile(&mut self.game, kind, area, source, |p| {
             p.owner = o;
             p.base_item = base_item;
             p.crust = crust;

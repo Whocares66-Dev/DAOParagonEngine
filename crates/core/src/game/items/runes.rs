@@ -60,7 +60,9 @@ impl Functions<'_> {
     /// The rune slots sized to the count, as the material's setter does (0x00756540): the runes past it destroyed.
     pub(crate) fn fit_runes(&mut self, item: u32) {
         let n = self.rune_slot_count(item);
-        let Some(i) = self.item_mut(item) else { return };
+        let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) else {
+            return;
+        };
         if i.runes.len() == n {
             return;
         }
@@ -80,7 +82,7 @@ impl Functions<'_> {
     /// A save's runes (`ItemSubitemsResRefs`, 0x00758340): the slots grown to the list's length, each named rune made
     /// from its template into its slot.
     pub(crate) fn restore_runes(&mut self, item: u32, resrefs: &[String]) {
-        if let Some(i) = self.item_mut(item)
+        if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item)
             && i.runes.len() < resrefs.len()
         {
             i.runes.resize(resrefs.len(), OBJECT_INVALID);
@@ -90,7 +92,7 @@ impl Functions<'_> {
                 continue;
             }
             if let Some(rune) = self.make_item(resref)
-                && let Some(i) = self.item_mut(item)
+                && let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item)
             {
                 i.runes[slot] = rune;
             }
@@ -99,11 +101,11 @@ impl Functions<'_> {
 
     /// A rune's change on an item: the wearer's effects of it off, the slot set, the properties on again.
     fn set_rune(&mut self, item: u32, slot: usize, rune: u32) {
-        let wearer = self.wearer(item);
+        let wearer = crate::game::items::item_props::wearer(&self.game, item);
         if let Some(w) = wearer {
             self.unapply_item_properties(w, item);
         }
-        if let Some(i) = self.item_mut(item) {
+        if let Some(i) = crate::game::items::inventory::item_mut(&mut self.game, item) {
             i.runes[slot] = rune;
         }
         if let Some(w) = wearer {
@@ -116,14 +118,13 @@ impl Functions<'_> {
 
 /// `<item>.AttachRuneToItem <rune> <slot>` (0x00759B00): the rune out of the backpack into an empty slot. Whether it was.
 pub fn attach_rune(f: &mut Functions<'_>, item: u32, rune: u32, slot: usize) -> bool {
-    let empty = f
-        .item(item)
+    let empty = crate::game::items::inventory::item(&f.game, item)
         .and_then(|i| i.runes.get(slot))
         .is_some_and(|r| *r == OBJECT_INVALID);
     // The exe has no `rune != item` test (0x00759B00..0x00759BC0): a rune that is the item itself goes through the same
     // removal. The slot is empty (0x00759B72 `CMP [..], -1`) and the rune an item (`GetItemById` non-null, else
     // `ForScript_RemoveItem` 0x00762100 leaves its result byte 0).
-    if !empty || f.item(rune).is_none() {
+    if !empty || crate::game::items::inventory::item(&f.game, rune).is_none() {
         return false;
     }
     // ForScript_RemoveItem(rune, -1): out of its holder, the holder told. The attach goes on only where its result byte is 1
@@ -136,12 +137,18 @@ pub fn attach_rune(f: &mut Functions<'_>, item: u32, rune: u32, slot: usize) -> 
 
 /// `<item>.DetachRuneFromItem <slot>` (0x00759C60): a slot's rune back into the party's inventory. Whether it was.
 pub fn detach_rune(f: &mut Functions<'_>, item: u32, slot: usize) -> bool {
-    let Some(rune) = f.item(item).and_then(|i| i.runes.get(slot)).copied() else {
+    let Some(rune) = crate::game::items::inventory::item(&f.game, item)
+        .and_then(|i| i.runes.get(slot))
+        .copied()
+    else {
         return false;
     };
     let party = f.game.world.party();
     // The slot's id must resolve to an item (`GetItemById` 0x00759D17, null for any other object, 0x00759D1E `JZ`).
-    if rune == OBJECT_INVALID || f.item(rune).is_none() || f.game.world.get(party).is_none() {
+    if rune == OBJECT_INVALID
+        || crate::game::items::inventory::item(&f.game, rune).is_none()
+        || f.game.world.get(party).is_none()
+    {
         return false;
     }
     // The add (0x00762B90: the flags |= 8 around 0x00762010 into the party's Inventory, party +0x20C) under the flags

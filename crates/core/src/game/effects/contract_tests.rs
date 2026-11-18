@@ -244,7 +244,9 @@ fn held(kind: i32, duration_type: i32, ability: i32, creator: u32, id: i32) -> E
 fn hold_visual(world: &mut World, holder: u32, id: i32) {
     let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, id);
     vfx.script.ints = vec![VISUAL];
-    rule(world, None, |f| f.hold_effect(holder, vfx));
+    rule(world, None, |f| {
+        crate::game::effects::life::hold_effect(&mut f.game, holder, vfx)
+    });
 }
 
 /// Lists on `holder` a permanent effect of `kind` whose visual `StartEffectVisual` made of [`START_ROW`] (engine int 2).
@@ -501,7 +503,7 @@ fn rule_with<R>(
 /// What the host runs of the holders' requests (the suspensions and resumes of a holder made inactive or active, hidden
 /// or shown, placed: the host's drain, open item 4): what the scripts printed.
 fn requested(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
-    rule(w, data, super::suspend::apply_requested_effects).1
+    rule(w, data, |f| super::suspend::apply_requested_effects(&mut f.game)).1
 }
 
 /// The creature's health written to `value` by a writer that tells it (`CCCreatureStats::SetCurrent` 0x0071B320 into
@@ -520,7 +522,7 @@ fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
 
 /// The holder's update: what the scripts printed.
 fn update(w: &mut World, data: Option<&dyn Data>, holder: u32) -> Vec<String> {
-    rule(w, data, |f| super::age::age_effects(f, holder)).1
+    rule(w, data, |f| crate::game::effects::age::age_effects(&mut f.game, holder)).1
 }
 
 /// The frame's pass: what the scripts printed.

@@ -246,8 +246,8 @@ fn a_changed_rebuild_applies_the_items_effects_again_except_while_loading() {
         let (c, sword) = built(&mut g);
         g.w.get_mut(c).unwrap().appearance = DRAGON;
         g.with(|f| {
-            f.apply_ghost_vfx_to_item(sword);
-            f.remove_all_effects_keep(sword);
+            crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, sword);
+            crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, sword);
         });
         g.w.visuals.forget_shown();
         mode.enter(&mut g);
@@ -358,7 +358,7 @@ fn a_heraldry_change_applies_the_hand_items_effects_again() {
     let (c, sword) = built(&mut g);
     // The row 0's model kind has its hand items left alone: the wearer has another humanoid row.
     g.w.get_mut(c).unwrap().appearance = OTHER_HUMANOID;
-    g.with(|f| f.apply_ghost_vfx_to_item(sword));
+    g.with(|f| crate::game::effects::hand_items::apply_ghost_vfx_to_item(&mut f.game, sword));
     g.w.visuals.forget_shown();
     make_change(&mut g, c, sword, Change::WornHeraldry);
     let shown: Vec<u32> = g.w.visuals.shown().iter().map(|shown| shown.0).collect();

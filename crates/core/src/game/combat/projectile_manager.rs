@@ -24,7 +24,7 @@ pub fn update_projectiles(
         .collect();
     ids.sort_unstable();
     for id in ids {
-        crate::game::effects::projectiles::update_projectile(f, host, id);
+        crate::game::effects::projectiles::update_projectile(&mut f.game, host, id);
     }
 }
 

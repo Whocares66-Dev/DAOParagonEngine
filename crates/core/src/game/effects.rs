@@ -26,7 +26,7 @@ pub mod age;
 pub mod animation;
 pub mod death;
 pub mod engine_adds;
-mod hand_items;
+pub(crate) mod hand_items;
 pub mod holder;
 pub(crate) mod life;
 pub(crate) mod manager;
@@ -43,11 +43,9 @@ pub mod sync_pair;
 pub(crate) mod totals;
 pub mod visuals;
 
+pub(crate) use hand_items::set_stealth_enabled;
 #[cfg(test)]
 pub(crate) use hand_items::{GHOST_ABILITY, STEALTH_ABILITY};
-pub(crate) use hand_items::{
-    build_model_effects, reapply_hand_item_effects, refresh_hand_item_stealth, set_stealth_enabled,
-};
 pub use record::{
     Arguments, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EFFECT, EffectData, EffectList,
     FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,

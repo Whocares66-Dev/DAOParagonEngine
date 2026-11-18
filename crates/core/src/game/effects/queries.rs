@@ -12,7 +12,6 @@
 
 use super::{EffectData, EffectList, TABLE_EFFECTS};
 use crate::TABLE_APPEARANCE;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -72,19 +71,23 @@ pub fn saved_effects(effects: &EffectList) -> impl Iterator<Item = &EffectData> 
     effects.valid()
 }
 
-impl Functions<'_> {
-    /// The effects on an object a script's filter takes (GetEffects and its kin: a type of 0, an ability of 0 or below and
-    /// an invalid creator each take any), the invalid ones too.
-    pub(crate) fn effects_on(&self, object: u32, kind: i32, ability: i32, creator: u32) -> Vec<EffectData> {
-        self.game.world.get(object).map_or(Vec::new(), |o| {
-            o.effects
-                .with_invalid()
-                .iter()
-                .filter(|e| kind == 0 || e.kind == kind)
-                .filter(|e| ability <= 0 || e.ability == ability)
-                .filter(|e| creator == OBJECT_INVALID || e.creator == creator)
-                .cloned()
-                .collect()
-        })
-    }
+/// The effects on an object a script's filter takes (GetEffects and its kin: a type of 0, an ability of 0 or below and
+/// an invalid creator each take any), the invalid ones too.
+pub(crate) fn effects_on(
+    game: &crate::game::Game<'_>,
+    object: u32,
+    kind: i32,
+    ability: i32,
+    creator: u32,
+) -> Vec<EffectData> {
+    game.world.get(object).map_or(Vec::new(), |o| {
+        o.effects
+            .with_invalid()
+            .iter()
+            .filter(|e| kind == 0 || e.kind == kind)
+            .filter(|e| ability <= 0 || e.ability == ability)
+            .filter(|e| creator == OBJECT_INVALID || e.creator == creator)
+            .cloned()
+            .collect()
+    })
 }

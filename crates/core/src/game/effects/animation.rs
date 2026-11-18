@@ -28,7 +28,6 @@
 
 use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LAST_NATIVE};
 use crate::game::commands::EXECUTE_EFFECT;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -167,113 +166,106 @@ pub fn object_animation_loops(
     crate::animation::is_animation_looping(data, row, model)
 }
 
-impl Functions<'_> {
-    /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the creature's
-    /// `AnimBase::IsAnimationLooping` ([`crate::animation::is_animation_looping`]) over what its model says of the clip; an
-    /// object with no animation base (0x006953A6) takes the table's `Type` bit alone, as that function does with no model.
-    pub fn animation_loops(&self, creature: u32, row: i32) -> bool {
-        let Some(data) = self.game.tables else { return false };
-        object_animation_loops(self.game.world, data, creature, row)
-    }
+/// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the creature's
+/// `AnimBase::IsAnimationLooping` ([`crate::animation::is_animation_looping`]) over what its model says of the clip; an
+/// object with no animation base (0x006953A6) takes the table's `Type` bit alone, as that function does with no model.
+pub fn animation_loops(game: &crate::game::Game<'_>, creature: u32, row: i32) -> bool {
+    let Some(data) = game.tables else { return false };
+    object_animation_loops(game.world, data, creature, row)
+}
 
-    /// `CCObject::ReplayEffectAnimation(playPause)` (0x006964D0), as a conversation's or a cut's release runs it (0x007F2B22):
-    /// the row it plays on the creature at once (`vfunction45(row, 1.0, -1.0)` then `SetNextAnimation`; blend -1.0 is the
-    /// weight set at once, DAOLib dev/ANIMATION.md), if any. The top effect's animation (`EffectsHolder::GetTopEffectAnimation`
-    /// 0x0079F240, its +0x34) followed along TransitionTo (`GdaTables::GetAnimTransitionTo`) until a looping row
-    /// ([`Self::animation_loops`], 0x00695390), at most five steps, and played only if it ends on one; with no top effect
-    /// animation, the pause (1) where `play_pause` is set, else nothing.
-    pub(crate) fn replay_effect_animation(&self, creature: u32, play_pause: bool) -> Option<i32> {
-        let o = self.game.world.get(creature)?;
-        let mut row = top_animation_effect(o).map_or(0, |e| e.animation);
-        if row == 0 {
-            return play_pause.then_some(crate::game::performing::PAUSE_ROW);
-        }
-        let transition = |r: i32| {
-            self.game
-                .tables
-                .map_or(0, |d| crate::game::performing::row_transition(d, r))
-        };
-        let mut loops = self.animation_loops(creature, row);
-        for _ in 0..5 {
-            if loops {
-                break;
-            }
-            row = transition(row);
-            loops = self.animation_loops(creature, row);
-        }
-        (row != 0 && loops).then_some(row)
+/// `CCObject::ReplayEffectAnimation(playPause)` (0x006964D0), as a conversation's or a cut's release runs it (0x007F2B22):
+/// the row it plays on the creature at once (`vfunction45(row, 1.0, -1.0)` then `SetNextAnimation`; blend -1.0 is the
+/// weight set at once, DAOLib dev/ANIMATION.md), if any. The top effect's animation (`EffectsHolder::GetTopEffectAnimation`
+/// 0x0079F240, its +0x34) followed along TransitionTo (`GdaTables::GetAnimTransitionTo`) until a looping row
+/// ([`Self::animation_loops`], 0x00695390), at most five steps, and played only if it ends on one; with no top effect
+/// animation, the pause (1) where `play_pause` is set, else nothing.
+pub(crate) fn replay_effect_animation(game: &crate::game::Game<'_>, creature: u32, play_pause: bool) -> Option<i32> {
+    let o = game.world.get(creature)?;
+    let mut row = top_animation_effect(o).map_or(0, |e| e.animation);
+    if row == 0 {
+        return play_pause.then_some(crate::game::performing::PAUSE_ROW);
     }
+    let transition = |r: i32| game.tables.map_or(0, |d| crate::game::performing::row_transition(d, r));
+    let mut loops = animation_loops(game, creature, row);
+    for _ in 0..5 {
+        if loops {
+            break;
+        }
+        row = transition(row);
+        loops = animation_loops(game, creature, row);
+    }
+    (row != 0 && loops).then_some(row)
+}
 
-    /// The holder's slot 0x1C, `CCObject::QueueEffectAnimation` (0x006977C0): an effect whose animation priority
-    /// ([`animation_priority`]) is above 0 queues ExecuteEffect (`CCObject::QueueExecuteEffect` 0x00695F20) where the creature
-    /// has none current or queued (0x0073C650(0x20)), or where the effect is INSTANT (+0x28 == 1) and ranks with or above the
-    /// creature's top effect (creature +0x158 through 0x004621C0, compared at 0x006977E9-0x006977FA). An object with no
-    /// effects list at +0xE8 of the holder (the object's +0x158, 0x006977C3) queues nothing, but every CCObject makes one
-    /// (`CCObject::CCObject` 0x00699A13), so any object queues one, a placeable too. QueueExecuteEffect fills the
-    /// command's data only for an INSTANT effect (0x00695F71): int 1 its animation (0x00A53690), int 2 its priority, object 1
-    /// its creator (+0x40). It queues by `QueueNewCommand(0x20, data, 1, 1, 0, -1, 1)` (0x0073D000): at the front, static,
-    /// not the player's, by commands.gda's add behaviour (2), so `ClearAllCommands(1, 0)` first: the queued commands not
-    /// static dropped silently, the one under way ended CLEARED unless static (DAOLib dev/COMBAT.md, "Queuing it clears the
-    /// queue"). So an Overwhelm's caster, whose impact applies EFFECT_TYPE_OVERWHELMING to itself, ends its UseAbility
-    /// COMMAND_FAILED_COMMAND_CLEARED, as vanilla's does.
-    pub(super) fn execute_effect(&mut self, target: u32, e: &EffectData) {
-        let priority = animation_priority(e);
-        if priority <= 0 {
-            return;
-        }
-        // Every `CCObject` has the effects list (made in `CCObject::CCObject`, 0x00699A13), so a placeable queues the command too.
-        let Some(o) = self.game.world.get(target) else { return };
-        let outranks = e.duration_type == DURATION_INSTANT
-            && top_animation_effect(o).is_some_and(|top| priority >= animation_priority(top));
-        if has_execute_effect(o) && !outranks {
-            return;
-        }
-        queue_execute_effect(self.game.world, target, e);
+/// The holder's slot 0x1C, `CCObject::QueueEffectAnimation` (0x006977C0): an effect whose animation priority
+/// ([`animation_priority`]) is above 0 queues ExecuteEffect (`CCObject::QueueExecuteEffect` 0x00695F20) where the creature
+/// has none current or queued (0x0073C650(0x20)), or where the effect is INSTANT (+0x28 == 1) and ranks with or above the
+/// creature's top effect (creature +0x158 through 0x004621C0, compared at 0x006977E9-0x006977FA). An object with no
+/// effects list at +0xE8 of the holder (the object's +0x158, 0x006977C3) queues nothing, but every CCObject makes one
+/// (`CCObject::CCObject` 0x00699A13), so any object queues one, a placeable too. QueueExecuteEffect fills the
+/// command's data only for an INSTANT effect (0x00695F71): int 1 its animation (0x00A53690), int 2 its priority, object 1
+/// its creator (+0x40). It queues by `QueueNewCommand(0x20, data, 1, 1, 0, -1, 1)` (0x0073D000): at the front, static,
+/// not the player's, by commands.gda's add behaviour (2), so `ClearAllCommands(1, 0)` first: the queued commands not
+/// static dropped silently, the one under way ended CLEARED unless static (DAOLib dev/COMBAT.md, "Queuing it clears the
+/// queue"). So an Overwhelm's caster, whose impact applies EFFECT_TYPE_OVERWHELMING to itself, ends its UseAbility
+/// COMMAND_FAILED_COMMAND_CLEARED, as vanilla's does.
+pub(super) fn execute_effect(game: &mut crate::game::Game<'_>, target: u32, e: &EffectData) {
+    let priority = animation_priority(e);
+    if priority <= 0 {
+        return;
     }
+    // Every `CCObject` has the effects list (made in `CCObject::CCObject`, 0x00699A13), so a placeable queues the command too.
+    let Some(o) = game.world.get(target) else { return };
+    let outranks = e.duration_type == DURATION_INSTANT
+        && top_animation_effect(o).is_some_and(|top| priority >= animation_priority(top));
+    if has_execute_effect(o) && !outranks {
+        return;
+    }
+    queue_execute_effect(game.world, target, e);
+}
 
-    /// What the apply (0x007A0E30, at 0x007A11DC..0x007A1225, after the APPLY_EFFECT script has run; DAOLib dev/COMBAT.md, "An
-    /// instant effect with an animation becomes temporary") does to an effect of a creature that shows an animation (its row's
-    /// priority above 0): an INSTANT one becomes TEMPORARY, its duration the animation's clip in the target's own tree (the
-    /// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
-    /// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
-    /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the test is [`Self::animation_loops`], 0x00695390; DAOLib
-    /// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0. An effect applied again, on the list
-    /// already, is lengthened again: the manager adds the clip to the duration (+0x2C, 0x007A1203) and leaves the elapsed
-    /// time, so its end moves by the clip.
-    pub(super) fn animate_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
-        let Some(o) = self.game.world.get(target) else {
-            return true;
-        };
-        if o.kind != ObjectType::Creature || e.animation <= 0 {
-            return true;
-        }
-        let priority = animation_priority(e); // 0x007A11DE
-        if priority <= 0 {
-            return true;
-        }
-        let instant = e.duration_type == DURATION_INSTANT;
-        let lengthened = e.duration_type == DURATION_TEMPORARY && !self.animation_loops(target, e.animation);
-        if !instant && !lengthened {
-            return true;
-        }
-        if instant && super::queries::has_effect_of_type(&o.effects, e.kind) {
-            return false;
-        }
-        let gender = o.state.get("gender").copied().unwrap_or(1);
-        // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) answers it.
-        let clip_ms = self
-            .game
-            .tables
-            .and_then(|d| d.animation_length(o.appearance, gender, e.animation))
-            .map_or(0, |seconds| crate::ai::ai_slice::ms_of(seconds) as i32);
-        if instant {
-            e.duration_type = DURATION_TEMPORARY;
-            e.duration_ms = clip_ms;
-        } else {
-            e.duration_ms += clip_ms;
-        }
-        true
+/// What the apply (0x007A0E30, at 0x007A11DC..0x007A1225, after the APPLY_EFFECT script has run; DAOLib dev/COMBAT.md, "An
+/// instant effect with an animation becomes temporary") does to an effect of a creature that shows an animation (its row's
+/// priority above 0): an INSTANT one becomes TEMPORARY, its duration the animation's clip in the target's own tree (the
+/// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
+/// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
+/// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the test is [`Self::animation_loops`], 0x00695390; DAOLib
+/// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0. An effect applied again, on the list
+/// already, is lengthened again: the manager adds the clip to the duration (+0x2C, 0x007A1203) and leaves the elapsed
+/// time, so its end moves by the clip.
+pub(super) fn animate_effect(game: &mut crate::game::Game<'_>, target: u32, e: &mut EffectData) -> bool {
+    let Some(o) = game.world.get(target) else {
+        return true;
+    };
+    if o.kind != ObjectType::Creature || e.animation <= 0 {
+        return true;
     }
+    let priority = animation_priority(e); // 0x007A11DE
+    if priority <= 0 {
+        return true;
+    }
+    let instant = e.duration_type == DURATION_INSTANT;
+    let lengthened = e.duration_type == DURATION_TEMPORARY && !animation_loops(game, target, e.animation);
+    if !instant && !lengthened {
+        return true;
+    }
+    if instant && super::queries::has_effect_of_type(&o.effects, e.kind) {
+        return false;
+    }
+    let gender = o.state.get("gender").copied().unwrap_or(1);
+    // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) answers it.
+    let clip_ms = game
+        .tables
+        .and_then(|d| d.animation_length(o.appearance, gender, e.animation))
+        .map_or(0, |seconds| crate::ai::ai_slice::ms_of(seconds) as i32);
+    if instant {
+        e.duration_type = DURATION_TEMPORARY;
+        e.duration_ms = clip_ms;
+    } else {
+        e.duration_ms += clip_ms;
+    }
+    true
 }
 
 /// The native paralysis (EFFECT_TYPE_PARALYZE 8): priority 998 from its handler (`0x007A05B0`), no clip, the animation paused.
@@ -451,7 +443,7 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game:
     };
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(data);
-    if !f.animation_loops(object, row) {
+    if !animation_loops(&f.game, object, row) {
         return false;
     }
     f.set_property(

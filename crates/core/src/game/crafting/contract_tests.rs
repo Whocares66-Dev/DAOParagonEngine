@@ -108,7 +108,9 @@ impl Data for NoTrigger {
 /// An item of `resref` with the stack given put in the party's backpack.
 fn give(f: &mut Functions<'_>, resref: &str, stack: i32) -> u32 {
     let item = f.make_item(resref).unwrap();
-    f.item_mut(item).unwrap().stack = stack;
+    crate::game::items::inventory::item_mut(&mut f.game, item)
+        .unwrap()
+        .stack = stack;
     let party = f.game.world.party();
     f.put_in(party, item);
     item
@@ -255,7 +257,11 @@ fn a_craft_takes_each_ingredients_count_from_the_first_items_of_its_tag() {
                 f.game.world.get(made[0]).is_none(),
                 "{case}: the first stack is taken whole"
             );
-            assert_eq!(f.item(made[1]).map(|d| d.stack), Some(4), "{case}");
+            assert_eq!(
+                crate::game::items::inventory::item(&f.game, made[1]).map(|d| d.stack),
+                Some(4),
+                "{case}"
+            );
         }
     }
     let (mut world, hero) = learnt(vec![1]);

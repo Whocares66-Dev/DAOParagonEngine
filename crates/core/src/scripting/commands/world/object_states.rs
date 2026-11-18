@@ -89,7 +89,7 @@ impl Functions<'_> {
         let (o, on) = Self::pop_object_property_value(m, args)?;
         let on = on != 0;
         if self.game.world.object(o).is_some() {
-            self.set_object_interactive(o, on);
+            crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, on);
         }
         Ok(())
     }
@@ -434,7 +434,7 @@ impl Functions<'_> {
         let changed = x.state.get("ghost").copied().unwrap_or(0) != v;
         x.state.insert("ghost", v);
         if changed {
-            self.ghost_changed(o, v != 0);
+            crate::game::effects::hand_items::ghost_changed(&mut self.game, o, v != 0);
         }
         Ok(())
     }

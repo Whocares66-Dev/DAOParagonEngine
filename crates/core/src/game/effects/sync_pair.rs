@@ -57,7 +57,6 @@ use super::{EffectData, TYPE_DEATH, put};
 use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::effects::life::Notify;
 use crate::game::sync::TABLE_SYNC_ABILITIES;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -149,19 +148,19 @@ fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Optio
 /// `AbilityIs` and `CreatorIs`, at 0x007A0FCC and 0x007A10E4): each valid effect of the ability by the effect's
 /// creator on the other creature is ended, its holder's script told, and an equipped, innate or death one spared.
 /// Without the tables nothing is sync, and nothing is refused.
-pub(super) fn refused(f: &mut Functions<'_>, holder: u32, e: &EffectData) -> bool {
-    let Some(data) = f.game.tables else { return false };
-    let Some(why) = refusal(f.game.world, data, holder, e) else {
+pub(super) fn refused(game: &mut crate::game::Game<'_>, holder: u32, e: &EffectData) -> bool {
+    let Some(data) = game.tables else { return false };
+    let Some(why) = refusal(game.world, data, holder, e) else {
         return false;
     };
-    f.game.print(format!(
+    game.print(format!(
         "effect {} of ability {} on {holder} refused: {}",
         e.kind,
         e.ability,
         why.reason()
     ));
     let (creator, ability) = (e.creator, e.ability);
-    f.remove_effects_where(why.other_half_on(holder, e), |x| {
+    crate::game::effects::life::remove_effects_where(game, why.other_half_on(holder, e), |x| {
         x.ability == ability && x.creator == creator
     });
     true
@@ -202,10 +201,10 @@ impl EffectData {
 /// Starts the holder's part of the shared animation for a sync effect that stands: step 3 of the module's head (the
 /// end of `ApplyEffect` 0x007A0E30, from 0x007A12A0). `events` is the holder's notify byte (+4, read at 0x007A12AE):
 /// off, while the holder's effects are applied again quietly, nothing is started.
-pub(super) fn start(f: &mut Functions<'_>, holder: u32, e: &mut EffectData, notify: Notify) {
-    let Some(data) = f.game.tables else { return };
-    if may_start(f.game.world, data, holder, e) && notify == Notify::Told {
-        take_holder(f.game.world, data, holder, e);
+pub(super) fn start(game: &mut crate::game::Game<'_>, holder: u32, e: &mut EffectData, notify: Notify) {
+    let Some(data) = game.tables else { return };
+    if may_start(game.world, data, holder, e) && notify == Notify::Told {
+        take_holder(game.world, data, holder, e);
     }
 }
 
@@ -374,15 +373,13 @@ pub(super) fn release(world: &mut World, data: Option<&dyn Data>, holder: u32, e
     }
 }
 
-impl Functions<'_> {
-    /// Ends every sync effect a holder holds: step 6 of the module's head (`EffectsHolder::RemoveSyncEffects`
-    /// 0x007A0DC0: `RemoveMatchingEffects` with the one matcher `IsSync`, the protected durations spared, so a sync
-    /// death, an innate or an equipped effect stays). The exe calls it as an object is deactivated
-    /// (`CCObject::SetActive` at 0x00698E3A), before a safe SetPosition moves a creature (0x00655643), and as a jump
-    /// finds its safe spot (`JumpToObject` at 0x007A3F48, `JumpToLocation` at 0x007A42AD). Without the tables
-    /// nothing is sync.
-    pub fn remove_sync_effects(&mut self, holder: u32) {
-        let Some(data) = self.game.tables else { return };
-        self.remove_effects_where(holder, |e| is_sync(data, e));
-    }
+/// Ends every sync effect a holder holds: step 6 of the module's head (`EffectsHolder::RemoveSyncEffects`
+/// 0x007A0DC0: `RemoveMatchingEffects` with the one matcher `IsSync`, the protected durations spared, so a sync
+/// death, an innate or an equipped effect stays). The exe calls it as an object is deactivated
+/// (`CCObject::SetActive` at 0x00698E3A), before a safe SetPosition moves a creature (0x00655643), and as a jump
+/// finds its safe spot (`JumpToObject` at 0x007A3F48, `JumpToLocation` at 0x007A42AD). Without the tables
+/// nothing is sync.
+pub fn remove_sync_effects(game: &mut crate::game::Game<'_>, holder: u32) {
+    let Some(data) = game.tables else { return };
+    crate::game::effects::life::remove_effects_where(game, holder, |e| is_sync(data, e));
 }

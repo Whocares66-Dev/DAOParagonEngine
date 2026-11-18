@@ -362,7 +362,7 @@ impl Functions<'_> {
             self.game.world.apply_walk_patch(o, stored, PatchWrite::Stamp);
         }
         if state_row(self.game.world, self.game.tables, o, None).is_some_and(|row| !row.offers_an_action()) {
-            self.set_object_interactive(o, false);
+            crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, false);
         }
         self.refresh_action_labels(o, true);
     }

@@ -85,7 +85,7 @@ impl Functions<'_> {
                     if ignore_plot {
                         // The Inventory's Backpack (+0x8) alone, iterated by itself (0x00672676).
                         listed.retain(|&i| {
-                            self.item(i)
+                            crate::game::items::inventory::item(&self.game, i)
                                 .is_none_or(|d| InventoryList::of(d) == InventoryList::Backpack)
                         });
                     }
@@ -200,7 +200,7 @@ impl Functions<'_> {
         // A placeable's or a store's one list is all Backpack here.
         let inventory = self.game.world.is_inventory(o);
         let list_of = |f: &Self, i: u32| {
-            let kind = f.item(i).map(InventoryList::of);
+            let kind = crate::game::items::inventory::item(&f.game, i).map(InventoryList::of);
             if inventory {
                 kind
             } else {
@@ -216,7 +216,7 @@ impl Functions<'_> {
         let in_backpack: i32 = backpack
             .iter()
             .filter(|&&i| !self.is_made(i))
-            .map(|&i| self.item(i).map_or(0, |i| i.stack))
+            .map(|&i| crate::game::items::inventory::item(&self.game, i).map_or(0, |i| i.stack))
             .sum();
         let short = !all && in_backpack < n;
         // The move the command is handed and destroys (0x007621E0 at 0x006661AF), its items taken from their
@@ -243,7 +243,9 @@ impl Functions<'_> {
                 if left <= 0 {
                     break; // 0x00761BFD
                 }
-                let Some((stack, infinite)) = self.item(item).map(|i| (i.stack, i.props.infinite)) else {
+                let Some((stack, infinite)) =
+                    crate::game::items::inventory::item(&self.game, item).map(|i| (i.stack, i.props.infinite))
+                else {
                     continue;
                 };
                 // `ItemLocation::Remove` 0x007619E0: an infinite item counts as 0x7FFFFFFF (0x00761A88); a count
@@ -322,7 +324,7 @@ impl Functions<'_> {
         let backpack = if self.game.world.is_inventory(o) {
             let mut listed = self.backpack_then_plot(backpack);
             listed.retain(|&i| {
-                self.item(i)
+                crate::game::items::inventory::item(&self.game, i)
                     .is_none_or(|i| InventoryList::of(i) != InventoryList::Money)
             });
             listed
@@ -345,7 +347,8 @@ impl Functions<'_> {
         let from = m.pop_object()?;
         let to = m.pop_object()?;
         let item = m.pop_object()?;
-        if self.possessor(from) && self.possessor(to) && self.item(item).is_some() {
+        if self.possessor(from) && self.possessor(to) && crate::game::items::inventory::item(&self.game, item).is_some()
+        {
             // g_inventoryFlags (0x00C371B4) is OR'd with 0x10 (NO_CAN_ADD) around ForScript_MoveItem and restored (0x00665FCF); the move is `ForScript_MoveItem`'s call at 0x00665FE4, whose `MoveItemToSlot` is called at 0x00763462.
             self.with_flags(NO_CAN_ADD, |f| f.move_into(item, to)); // MoveItemToSlot's call, 0x00763462
         }
@@ -366,7 +369,7 @@ impl Functions<'_> {
         let party = self.game.world.party();
         let mut items: Vec<u32> = self.held(party, OPTION_BACKPACK);
         items.retain(|&i| {
-            self.item(i)
+            crate::game::items::inventory::item(&self.game, i)
                 .is_some_and(|d| InventoryList::of(d) == InventoryList::Backpack)
         });
         // Every item the Backpack's iterator yields is noted first (0x00638D86..0x00638E0E), all before any moves.
@@ -387,7 +390,7 @@ impl Functions<'_> {
                 f.move_into(item, chest);
             }
         });
-        self.set_object_interactive(chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
+        crate::game::effects::shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
         Ok(())
     }
 
@@ -429,7 +432,7 @@ impl Functions<'_> {
             );
             self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
         }
-        self.set_object_interactive(chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70
+        crate::game::effects::shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70
         Ok(())
     }
 
