@@ -271,6 +271,603 @@ pub(crate) fn under(w: &World, p: u32) -> (u8, u8) {
     (g.kind(r, c), g.placeable_count(r, c))
 }
 
+// The placeables' set-ups beyond the door install: a placeable as made, one standing in its area, the reads of its
+// words, and the installs the requirements give (each named for what it holds).
+
+pub(crate) use crate::math::{Vec2, Vec3};
+pub(crate) use crate::world::state::object::Object;
+
+/// A call into the game with no rules loaded (`g_rules` null): no tables and no scripts.
+pub(crate) fn no_rules(w: &mut World) -> Functions<'_> {
+    crate::scripting::delivery::functions(w)
+}
+
+/// Script command `command` run by `caller` with `args` and the tables `data`; what it left on the stack.
+pub(crate) fn call_with(w: &mut World, data: &dyn Data, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+    run_command(&mut functions(w, data, None), caller, command, args)
+}
+
+/// Script command `command` run by `caller` with `args` and no rules loaded; what it left on the stack.
+pub(crate) fn call_bare(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+    run_command(&mut no_rules(w), caller, command, args)
+}
+
+/// The object `o`, to set a test's situation on it.
+pub(crate) fn object(w: &mut World, o: u32) -> &mut Object {
+    w.get_mut(o).unwrap()
+}
+
+/// The object `o`, as a reader finds it.
+pub(crate) fn seen(w: &World, o: u32) -> &Object {
+    w.get(o).unwrap()
+}
+
+/// The placeable's own words (`CCPlaceable`'s run-time state), to set a test's situation on them.
+pub(crate) fn words(w: &mut World, p: u32) -> &mut super::Placeable {
+    w.get_mut(p).unwrap().placeable.as_mut().unwrap()
+}
+
+/// An area of the module of `w`.
+pub(crate) fn area_of(w: &mut World) -> u32 {
+    w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO)
+}
+
+/// A placeable as made (`InitFields` 0x0074EA90's values, no template read), at the origin of `area`.
+pub(crate) fn made_in(w: &mut World, area: u32) -> u32 {
+    w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO)
+}
+
+/// A placeable as made, at the origin of an area of its own: (world, placeable).
+pub(crate) fn made() -> (World, u32) {
+    let mut w = World::default();
+    let area = area_of(&mut w);
+    let p = made_in(&mut w, area);
+    (w, p)
+}
+
+/// A placeable as made with `appearance`, in an area of its own: (world, placeable).
+pub(crate) fn made_of(appearance: i32) -> (World, u32) {
+    let (mut w, p) = made();
+    object(&mut w, p).appearance = appearance;
+    (w, p)
+}
+
+/// A placeable of `appearance` in `state`, active and alive (health 5), at the origin of an area of its own.
+pub(crate) fn standing(w: &mut World, appearance: i32, state: i32) -> u32 {
+    let area = area_of(w);
+    let p = made_in(w, area);
+    let o = object(w, p);
+    o.appearance = appearance;
+    o.active = true;
+    o.state.insert("health", 5);
+    o.placeable.as_mut().unwrap().load(state);
+    p
+}
+
+/// What `o` holds of a placeable's state (0 for what holds none).
+pub(crate) fn stored(w: &World, o: u32) -> i32 {
+    seen(w, o).placeable.as_ref().map_or(0, |p| p.state())
+}
+
+/// The action in use `o` holds (0 for what holds none).
+pub(crate) fn in_use(w: &World, o: u32) -> i32 {
+    seen(w, o).placeable.as_ref().map_or(0, |p| p.action_in_use())
+}
+
+/// Whether `o`'s non-looping transition is playing (+0x6CC).
+pub(crate) fn transition_playing(w: &World, o: u32) -> bool {
+    seen(w, o).placeable.as_ref().is_some_and(|p| p.transition_playing())
+}
+
+/// What `IsUsableNow` (0x00750F90) answers of `p`.
+pub(crate) fn usable_now(w: &World, p: u32) -> bool {
+    super::is_usable_now(seen(w, p))
+}
+
+/// The interactive byte as last written (`None`: never written, the object's 1).
+pub(crate) fn interactive_byte(w: &World, o: u32) -> Option<i32> {
+    seen(w, o).state.get("interactive").copied()
+}
+
+/// The two action labels the pointer shows (`None`: never written).
+pub(crate) fn labels(w: &World, p: u32) -> (Option<String>, Option<String>) {
+    let o = seen(w, p);
+    (
+        o.strings.get("action_label").cloned(),
+        o.strings.get("action_label_2").cloned(),
+    )
+}
+
+/// When `o`'s destroy falls due, if one is queued.
+pub(crate) fn destroy_due(w: &World, o: u32) -> Option<f64> {
+    crate::world::destroy::due_at(w, o)
+}
+
+/// Whether `o` has a destroy pending (+0x2BD).
+pub(crate) fn destroy_pending(w: &World, o: u32) -> bool {
+    seen(w, o).destroy_pending
+}
+
+/// What GetPlaceableAction(o) answers, with no rules.
+pub(crate) fn action_asked(w: &mut World, o: u32) -> Vec<Value> {
+    use crate::scripting::commands::names::GET_PLACEABLE_ACTION;
+    call_bare(w, OBJECT_INVALID, GET_PLACEABLE_ACTION, &[Value::Object(o)])
+}
+
+/// A placeable's state rows by appearance and state, for the tables of a test.
+pub(crate) fn rows() -> crate::test_support::Placeables {
+    crate::test_support::Placeables::default()
+}
+
+/// statecnt_door's rows for appearance 1: Closed_Unlocked (0) OPEN to 2 or 4, Closed_Locked (1) UNLOCK to 0, Open (2)
+/// and Open_2 (4) CLOSE to 0, Dead (3) no action.
+pub(crate) fn door_rows() -> crate::test_support::Placeables {
+    use crate::test_support::ANY;
+    rows()
+        .state(1, 0, [1, 2, 4, 0, 0, 0, 1])
+        .state(1, 1, [3, 0, 0, 0, 0, 0, 1])
+        .state(1, 2, [2, 0, 0, 0, 0, 0, 0])
+        .state(1, 4, [2, 0, 0, 0, 0, 0, 0])
+        .state(1, ANY, [0; 7])
+}
+
+/// placeable_types' RemoveWhenDead: set for row `removed`, clear for every other.
+pub(crate) fn removed_when_dead(removed: i32) -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default()
+        .int(93, "RemoveWhenDead", removed, 1)
+        .int(93, "RemoveWhenDead", crate::test_support::ANY, 0)
+}
+
+/// The install of the state change's requirements: appearances 1 (kept when dead) and 5 (removed when dead) have a
+/// controller of four states, 0 offering Action0 1, 1 offering Action1 2, 2 offering nothing and 3 offering Action0 4
+/// (Destroy); appearance 9 has none. The transitions [0][1] and [0][3] do not loop, [1][0] loops, the rest are none.
+/// placeable_interactions (100): a row's StrRef is 10 times it, its DisabledStrRef 100 times it; a string's text is "s"
+/// and its id.
+pub(crate) struct FourStates;
+
+impl Data for FourStates {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column) {
+            (93, "RemoveWhenDead") => Some(i32::from(row == 5)),
+            (100, "StrRef") => Some(row * 10),
+            (100, "DisabledStrRef") => Some(row * 100),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        // Every animation row has a name, so a model's tree decides (`AnimBase::IsAnimationLooping` 0x00A5E966).
+        (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        Some(format!("s{id}"))
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        if appearance != 1 && appearance != 5 {
+            return None;
+        }
+        match state {
+            0 => Some([1, 0, 0, 0, 0, 0, 0]),
+            1 => Some([0, 0, 0, 2, 0, 0, 0]),
+            2 => Some([0; 7]),
+            3 => Some([4, 0, 0, 0, 0, 0, 0]),
+            _ => None,
+        }
+    }
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        (appearance == 1 || appearance == 5).then_some(4)
+    }
+    fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<PlaceableTransition> {
+        self.placeable_state_count(appearance)?;
+        let loops = match (from, to) {
+            (0, 1) | (0, 3) => false,
+            (1, 0) => true,
+            _ => return None,
+        };
+        Some(PlaceableTransition {
+            animation: 30,
+            tree_loops: Some(Some(loops)),
+        })
+    }
+}
+
+/// The install of how a transition's loop is decided: a controller of three states for appearance 1 (each offering
+/// Action0 1); [0][1] row 20 whose tree node does not loop, [1][2] row 21 with no tree (the animation table's Type has
+/// bit 0), [2][0] row 22 whose tree has no node (named, Type bit 0), [2][1] row 23 whose node loops (no AnimName).
+/// placeable_types' RemoveWhenDead is set for row 5; apr_base's PerSpace is 0.5 at row 7.
+pub(crate) struct Looping;
+
+impl Data for Looping {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column) {
+            (93, "RemoveWhenDead") => Some(i32::from(row == 5)),
+            (0, "Type") => Some(i32::from(matches!(row, 21..=23))),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        (table == 2 && column == "PerSpace" && row == 7).then_some(0.5)
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        (table == 0 && column == "AnimName" && row == 22).then(|| "named".to_owned())
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        (appearance == 1 && (0..3).contains(&state)).then_some([1, 0, 0, 0, 0, 0, 0])
+    }
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        (appearance == 1).then_some(3)
+    }
+    fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<PlaceableTransition> {
+        (appearance == 1).then_some(())?;
+        let (animation, tree_loops) = match (from, to) {
+            (0, 1) => (20, Some(Some(false))),
+            (1, 2) => (21, None),
+            (2, 0) => (22, Some(None)),
+            (2, 1) => (23, Some(Some(true))),
+            _ => return None,
+        };
+        Some(PlaceableTransition { animation, tree_loops })
+    }
+}
+
+/// Where the model of [`Arrival`]'s appearance 1 has its two use-point nodes, in its own frame and order.
+pub(crate) const MODEL_USE_POINTS: [Vec3; 2] = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.5)];
+
+/// The install of a model's arrival (`OnModelReady` 0x00751FB0): appearances 1 and 5 have a controller of three states,
+/// 0 and 1 offering Action0 1 and 2 none; RemoveWhenDead is set for row 5 alone; placeable_interactions' row 1 is
+/// labelled "Use" with no StrRef; every transition of appearance 1 into state 1 does not loop; appearance 1's model has
+/// [`MODEL_USE_POINTS`].
+pub(crate) struct Arrival;
+
+impl Data for Arrival {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 93 && column == "RemoveWhenDead").then_some(i32::from(row == 5))
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        (table == 100 && column == "Label" && row == 1).then(|| "Use".to_owned())
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        if !matches!(appearance, 1 | 5) {
+            return None;
+        }
+        match state {
+            0 | 1 => Some([1, 0, 0, 0, 0, 0, 0]),
+            2 => Some([0; 7]),
+            _ => None,
+        }
+    }
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        matches!(appearance, 1 | 5).then_some(3)
+    }
+    fn placeable_transition(&self, appearance: i32, _: i32, to: i32) -> Option<PlaceableTransition> {
+        (appearance == 1 && to == 1).then_some(PlaceableTransition {
+            animation: 20,
+            tree_loops: Some(Some(false)),
+        })
+    }
+    fn use_points(&self, appearance: i32) -> Vec<Vec3> {
+        if appearance == 1 {
+            MODEL_USE_POINTS.to_vec()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// The model of `p` arrived (or failed to), with [`Arrival`]'s install.
+pub(crate) fn arrive(w: &mut World, p: u32, failed: bool) {
+    functions(w, &Arrival, None).on_model_ready(p, failed);
+}
+
+/// The install of the labels: appearance `a0 * 10 + a1` offers Action0 `a0` and Action1 `a1` in its one state.
+/// placeable_interactions (100): row 1 has StrRef 11 and DisabledStrRef 12; row 2 has string references of 0 and its
+/// label cells are the column's name and the row; row 3 has no cells; row 4 (Destroy) has StrRef 44. A string's text is
+/// "s" and its id.
+pub(crate) struct Interactions;
+
+impl Data for Interactions {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        if table != 100 {
+            return None;
+        }
+        match (row, column) {
+            (1, "StrRef") => Some(11),
+            (1, "DisabledStrRef") => Some(12),
+            (2, _) => Some(0),
+            (4, "StrRef") => Some(44),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        (table == 100 && row != 3).then(|| format!("{column}{row}"))
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        Some(format!("s{id}"))
+    }
+    fn placeable_state(&self, appearance: i32, _: i32) -> Option<[i32; 7]> {
+        Some([appearance / 10, 0, 0, appearance % 10, 0, 0, 0])
+    }
+    fn placeable_state_count(&self, _: i32) -> Option<i32> {
+        Some(1)
+    }
+}
+
+/// The install of the interactive marker's answer: appearance `a0 * 100 + a1` offers Action0 `a0 + state` and Action1
+/// `a1`, in four states.
+pub(crate) struct Offers;
+
+impl Data for Offers {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        Some([appearance / 100 + state, 0, 0, appearance % 100, 0, 0, 0])
+    }
+    fn placeable_state_count(&self, _: i32) -> Option<i32> {
+        Some(4)
+    }
+}
+
+/// The install of the unlock's labels: every state offers Unlock as Action0 and nothing as Action1; placeable_interactions
+/// has no StrRef, so a label is "?" and the name of the column read.
+pub(crate) struct UnlockLabels;
+
+impl Data for UnlockLabels {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, column: &str, _: i32, _: &str) -> Option<String> {
+        Some(column.to_owned())
+    }
+    fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+        Some([UNLOCK, 0, 0, 0, 0, 0, 0])
+    }
+    fn placeable_state_count(&self, _: i32) -> Option<i32> {
+        Some(1)
+    }
+}
+
+/// The install of a chest that is given items: [`Offers`]' states (appearance 300 offers Unlock, 100 Open) and the item
+/// template `sword` (base item 1, a stack of 1).
+pub(crate) struct Chest;
+
+impl Data for Chest {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        Offers.placeable_state(appearance, state)
+    }
+    fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+        Offers.placeable_state_count(appearance)
+    }
+    fn item_template(&self, resref: &str) -> Option<crate::game::items::ItemTemplate> {
+        (resref == "sword").then(|| crate::game::items::ItemTemplate {
+            base_item: 1,
+            stack: 1,
+            ..Default::default()
+        })
+    }
+}
+
+/// The object's valid innate effects of type 2, the interactive marker (`AddInteractiveEffect` 0x0069B900 adds one,
+/// `RemoveInnateType2Effects` 0x0069B830 ends them).
+pub(crate) fn markers(w: &World, o: u32) -> usize {
+    use crate::game::effects::{DURATION_INNATE, shimmer::TYPE_INTERACTIVE_MARKER};
+    let listed = &seen(w, o).effects;
+    listed
+        .iter()
+        .filter(|e| e.kind == TYPE_INTERACTIVE_MARKER && e.duration_type == DURATION_INNATE && !e.invalid)
+        .count()
+}
+
+/// A stale interactive marker put on `o`: an innate effect of type 2 listed with no visual made.
+pub(crate) fn stale_marker(w: &mut World, o: u32) {
+    let marker = crate::game::effects::EffectData {
+        id: 9001,
+        kind: crate::game::effects::shimmer::TYPE_INTERACTIVE_MARKER,
+        duration_type: crate::game::effects::DURATION_INNATE,
+        ..Default::default()
+    };
+    object(w, o).effects = vec![marker].into();
+}
+
+/// The patches of the cover's requirements, by appearance, for state 0 alone: 1 a row of 9 one-metre cells along x,
+/// based at (5, 0) with a padding of 0.25; 2 the same as a column; 3 a patch of no rows; 4 one of no columns.
+pub(crate) struct Patches;
+
+impl Data for Patches {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn walk_patch(&self, appearance: i32, state: i32) -> Option<crate::ai::pathfinding::placeable_patch::WalkPatch> {
+        if state != 0 {
+            return None;
+        }
+        let (columns, rows) = match appearance {
+            1 => (9, 1),
+            2 => (1, 9),
+            3 => (9, 0),
+            4 => (0, 9),
+            _ => return None,
+        };
+        Some(crate::ai::pathfinding::placeable_patch::WalkPatch {
+            columns,
+            rows,
+            cell: 1.0,
+            base: Vec2::new(5.0, 0.0),
+            padding: 0.25,
+            cells: vec![0; (columns * rows).max(0) as usize],
+        })
+    }
+}
+
+/// The install of a model's groups mask and its type removed when dead.
+pub(crate) struct Masked {
+    pub(crate) mask: Option<u32>,
+    pub(crate) removed_when_dead: bool,
+}
+
+impl Data for Masked {
+    fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+        (column == "RemoveWhenDead").then_some(i32::from(self.removed_when_dead))
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn placeable_groups_mask(&self, _: i32) -> Option<u32> {
+        self.mask
+    }
+}
+
+/// The walk-grid kinds of the patch requirements: a shut placeable's, an open one's, and the level's own under them
+/// before any stamp.
+pub(crate) const LEVEL_KIND: u8 = 0;
+
+/// Where the patched placeables stand: over cell (4, 4) of a ten by ten grid of half-metre cells, their patch one cell.
+pub(crate) const PATCHED_AT: Vec3 = Vec3::new(2.0, 2.0, 0.0);
+
+/// A placeable type with a shut patch (state 0) and an open one (state 1), a door or not, removed when dead or not.
+pub(crate) fn patched_types(
+    door: bool,
+    removed_when_dead: bool,
+) -> crate::world::objects::walk_patch::test_types::OneType {
+    use crate::ai::pathfinding::placeable_patch::WalkPatch;
+    let one = |kind: u8| WalkPatch {
+        columns: 1,
+        rows: 1,
+        cell: 0.5,
+        base: Vec2::ZERO,
+        padding: 0.25,
+        cells: vec![kind],
+    };
+    crate::world::objects::walk_patch::test_types::OneType {
+        patches: vec![one(SHUT_KIND), one(OPEN_KIND)],
+        door,
+        removed_when_dead,
+    }
+}
+
+/// An open ten by ten walk grid of half-metre cells.
+pub(crate) fn open_grid() -> crate::ai::pathfinding::grid::WalkGrid {
+    crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; 100], 10)
+}
+
+/// An area with an [`open_grid`] whose placeables are of [`patched_types`]: (world, area).
+pub(crate) fn patched_area(door: bool, removed_when_dead: bool) -> (World, u32) {
+    let mut w = World::default();
+    let types = patched_types(door, removed_when_dead);
+    let area = crate::world::objects::walk_patch::test_types::area_with_grid(&mut w, open_grid(), types);
+    (w, area)
+}
+
+/// A living placeable of appearance 1 in `state` at [`PATCHED_AT`], made in no area.
+pub(crate) fn unplaced(w: &mut World, state: i32) -> u32 {
+    let p = w.add(ObjectType::Placeable, "p", "p", OBJECT_INVALID, PATCHED_AT);
+    let o = object(w, p);
+    o.appearance = 1;
+    o.state.insert("health", 5);
+    o.placeable.as_mut().unwrap().load(state);
+    p
+}
+
+/// The kind and the placeable counter of `area`'s grid cell under [`PATCHED_AT`].
+pub(crate) fn cell_under(w: &World, area: u32) -> (u8, u8) {
+    let g = w.walk_grid(area).unwrap();
+    let (r, c) = g.point_cell(PATCHED_AT.xy() + Vec2::new(0.25, 0.25));
+    (g.kind(r, c), g.placeable_count(r, c))
+}
+
+/// The class SetLocation as the script's command passes it (mode 0), to (1, 2, 0) in `area`.
+pub(crate) fn place(w: &mut World, p: u32, area: u32) {
+    crate::game::commands::script_commands::set_location(
+        &mut crate::scripting::delivery::functions(w),
+        p,
+        area,
+        Vec3::new(1.0, 2.0, 0.0),
+        crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
+    );
+}
+
+/// The SPAWN events queued, each as (creator, target).
+pub(crate) fn spawns(w: &World) -> Vec<(u32, u32)> {
+    w.pending_events()
+        .iter()
+        .filter(|(_, q)| q.event.kind == 3)
+        .map(|(_, q)| (q.event.creator, q.event.target))
+        .collect()
+}
+
+/// An item of `base` and stack 1 with no ability (200000, the shipped items' none), held by no one.
+pub(crate) fn loose_item(w: &mut World, base: i32) -> u32 {
+    let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+    let t = crate::game::items::ItemTemplate {
+        base_item: base,
+        stack: 1,
+        ability: -1,
+        ..Default::default()
+    };
+    let mut data = crate::game::items::ItemData::of(&t);
+    data.ability = 200_000;
+    object(w, id).item = Some(data);
+    id
+}
+
+/// An item of `base` put at the end of `holder`'s inventory.
+pub(crate) fn held_item(w: &mut World, holder: u32, base: i32) -> u32 {
+    let id = loose_item(w, base);
+    object(w, holder).inventory.push(id);
+    id
+}
+
+/// An item tagged `tag` put in `holder`'s inventory.
+pub(crate) fn tagged_item(w: &mut World, holder: u32, tag: &str) {
+    let item = w.add(ObjectType::Item, tag, "item", w.module(), Vec3::ZERO);
+    object(w, holder).inventory.push(item);
+}
+
+/// placeable_types' TurnRate of every row (`ReadFields` 0x00750370 reads it by hash 0x5F75A070).
+pub(crate) fn turn_rate(rate: f32) -> crate::test_support::TableRows {
+    crate::test_support::TableRows::default().float(93, "TurnRate", crate::test_support::ANY, rate)
+}
+
+/// Whether `p` is turning toward its target facing (`CCPlaceable` +0x6E0, the state `turning`).
+pub(crate) fn turning(w: &World, p: u32) -> bool {
+    seen(w, p).state.get("turning").copied().unwrap_or(0) != 0
+}
+
 // The plots: the install's plot types and talk table, the game's plots entered as a new game enters them, two plot
 // scripts that print what they hear.
 
