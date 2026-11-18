@@ -468,12 +468,8 @@ fn doing(world: &World, o: u32) -> Option<&CommandData> {
     world.get(o).and_then(|o| o.current.as_ref().or(o.commands.front()))
 }
 
-fn combat_state(world: &World, o: u32) -> i32 {
-    world
-        .get(o)
-        .and_then(|o| o.state.get("combat_state"))
-        .copied()
-        .unwrap_or(0)
+fn combat_state(world: &World, o: u32) -> crate::game::combat::combat_data::CombatState {
+    world.get(o).map(|o| o.creature.combat.state()).unwrap_or_default()
 }
 
 /// `PartyFollow::LeaderPerceives` (0x00760940): whether `leader` perceives `follower`, the follower's id in the leader's
@@ -522,8 +518,8 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     // SetHero branch), and the followers outside the party are not IsInParty's.
     if o.area == l.area
         && !world.creature_dead(follower)
-        && combat_state(world, follower) == 0
-        && o.creature.attack_target.is_none()
+        && combat_state(world, follower).is_out()
+        && o.creature.combat.attack_target().is_none()
     {
         match doing(world, follower) {
             None => return true,
@@ -540,8 +536,8 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
             _ => {}
         }
     }
-    combat_state(world, leader) != 1
-        && combat_state(world, follower) != 1
+    !combat_state(world, leader).is_in_combat()
+        && !combat_state(world, follower).is_in_combat()
         && !world.creature_dead(follower)
         && !leader_perceives(world, leader, follower)
 }
@@ -567,7 +563,7 @@ pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
     let (Some(l), Some(o)) = (world.get(leader), world.get(follower)) else {
         return;
     };
-    if combat_state(world, follower) != 0 {
+    if !combat_state(world, follower).is_out() {
         return;
     }
     // The difference in single precision (`SUBPS`, 0x00760491), its squares summed on the x87 stack unrounded, x² + y²
@@ -1080,7 +1076,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
         .and_then(|&m| f.world.get(m))
         .map_or(0.0, |o| ground_off(o.position));
     let extra = if leader_off > last_off { STAGGER_MS } else { 0 };
-    let fighting = combat_state(f.world, leader) == 1;
+    let fighting = combat_state(f.world, leader).is_in_combat();
     for member in movers {
         if member == leader {
             continue;
@@ -1849,7 +1845,7 @@ mod tests {
     fn set_catch_up_0x00760460_takes_a_follower_without_combat_data_as_out_of_combat() {
         let (mut w, f) = party(1, Vec3::new(0.0, -7.0, 0.0));
         let hero = w.hero();
-        assert!(!w.get(f[0]).unwrap().state.contains_key("combat_state"));
+        assert!(w.get(f[0]).unwrap().creature.combat.state().is_out());
         set_catch_up(&mut w, hero, f[0]);
         assert_eq!(w.party_state.catch_up.get(&f[0]), Some(&2.0));
     }
@@ -2081,7 +2077,11 @@ mod tests {
         for state in [1, 2, -1] {
             let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
             let hero = w.hero();
-            w.get_mut(f[0]).unwrap().state.insert("combat_state", state);
+            w.get_mut(f[0])
+                .unwrap()
+                .creature
+                .combat
+                .set_state(crate::game::combat::combat_data::CombatState::from_script(state));
             set_catch_up(&mut w, hero, f[0]);
             assert!(w.party_state.catch_up.is_empty(), "combat state {state}");
         }
@@ -2135,7 +2135,11 @@ mod tests {
         let hero = w.hero();
         w.party_state.on_screen.insert(f[0]);
         w.get_mut(f[1]).unwrap().position = Vec3::new(0.0, -1.0, 0.0);
-        w.get_mut(f[2]).unwrap().state.insert("combat_state", 1);
+        w.get_mut(f[2])
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         for &o in &f {
             w.party_state.catch_up.insert(o, 7.0);
             set_catch_up(&mut w, hero, o);
@@ -2149,7 +2153,11 @@ mod tests {
     fn set_catch_up_0x00760460_writes_only_the_followers_catch_up() {
         let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         w.party_state.catch_up.insert(hero, 3.0);
         set_catch_up(&mut w, hero, f[0]);
         assert_eq!(w.party_state.catch_up[&hero], 3.0);
@@ -2913,7 +2921,11 @@ mod tests {
     fn should_move_0x00760980_a_follower_with_combat_data_set_moves_only_far_behind() {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        w.get_mut(f[0]).unwrap().state.insert("combat_state", 2);
+        w.get_mut(f[0])
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
         assert!(!moves(&mut w, f[0]));
         w.get_mut(hero).unwrap().creature.perception.forget_all();
         assert!(moves(&mut w, f[0]));
@@ -2931,12 +2943,28 @@ mod tests {
             ..CommandData::default()
         });
         assert!(moves(&mut w, f[0]));
-        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert!(!moves(&mut w, f[0]), "the leader in combat");
-        w.get_mut(hero).unwrap().state.insert("combat_state", 0);
-        w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::Out);
+        w.get_mut(f[0])
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert!(!moves(&mut w, f[0]), "the follower in combat");
-        w.get_mut(f[0]).unwrap().state.insert("combat_state", 0);
+        w.get_mut(f[0])
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::Out);
         w.set_dead_for_test(f[0], true);
         assert!(!moves(&mut w, f[0]), "the follower dead");
     }
@@ -3155,7 +3183,11 @@ mod tests {
         assert_eq!(goal(&w, f[0]), None);
         // Fighting (combat state), or on a player's order, it is left alone while perceived.
         let (mut w, f) = party(1, far);
-        w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
+        w.get_mut(f[0])
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
         let (mut w, f) = party(1, far);
@@ -3179,7 +3211,11 @@ mod tests {
         // Out of perception and fighting: not jumped either.
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         w.get_mut(w.hero()).unwrap().creature.perception.forget_all();
-        w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
+        w.get_mut(f[0])
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
     }
@@ -3501,7 +3537,11 @@ mod tests {
     #[test]
     fn follow_update_0x00760dc0_gives_nothing_to_a_follower_that_should_not_move() {
         let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
+        w.get_mut(f[0])
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let hero = w.hero();
         assert!(!should_move(&commands(&mut w), f[0], hero, 0));
         follow_update(&mut commands(&mut w), None);
@@ -3613,7 +3653,11 @@ mod tests {
         crate::game::party::selection::select_all(&mut w);
         // The members nearer the point than the controlled creature: 300 ms more each; in a fight
         // a fifth of it.
-        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
         let delay = |w: &World, o: u32| w.get(o).unwrap().commands.front().unwrap().ints[MOVE_DELAY];
         assert_eq!((delay(&w, f[0]), delay(&w, f[1])), (120, 180));
@@ -3849,13 +3893,21 @@ mod tests {
     #[test]
     fn move_group_to_0x006389f0_waits_a_fifth_while_the_controlled_creature_fights() {
         let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
+        w.get_mut(f[0])
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
         assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS));
 
         let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
         assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS / 5));
     }

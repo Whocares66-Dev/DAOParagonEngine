@@ -8,7 +8,7 @@
 //! attack's carrier as the app's performer runs it ([`Stage::frame`]).
 
 use crate::game::carrier::recorded::Recorded;
-use crate::game::combat::attack::combat_data::Hand;
+use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::attack::swing::FLAG_SWING_DISABLED;
 use crate::game::combat::attack::tests_support::{KIT, armed, command_result, impact};
 use crate::game::combat::attack::{ATTACK_IMPACT, COMMAND_PENDING, FAILED, RESULT_DEATHBLOW, RESULT_MISS};
@@ -582,11 +582,11 @@ fn p5_a_commands_end_resets_both_hands_records_so_a_later_impact_raises_nothing(
     attack(&mut s, a, t, 0);
     until_swing(&mut s, a);
     assert_eq!(hands(&s, a).map(|h| h.result), [HIT, HIT]);
-    assert!(s.w.get(a).unwrap().creature.attack.duration.is_some());
+    assert!(s.w.get(a).unwrap().creature.combat.attack_duration_ms() > 0);
     s.cmd(a, CLEAR_ALL_COMMANDS, &[O(a), I(1)]);
     assert_eq!(hands(&s, a), [Hand::RESET, Hand::RESET]);
-    let record = &s.w.get(a).unwrap().creature.attack;
-    assert_eq!((record.duration, record.aim_loop), (None, None));
+    let combat = &s.w.get(a).unwrap().creature.combat;
+    assert_eq!((combat.attack_duration_ms(), combat.aim_loop_ms()), (0, 0));
     assert_eq!(result_heard(&mut s, a), CLEARED);
     s.frames((CLIP / (FRAME_MS / 1000.0)) as usize);
     assert!(impacts(&mut s).is_empty());

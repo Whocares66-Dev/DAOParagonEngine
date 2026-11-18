@@ -4977,7 +4977,7 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         let t = creature(&mut w, area);
-        let attack_target = |w: &World| w.get(c).unwrap().creature.attack_target;
+        let attack_target = |w: &World| w.get(c).unwrap().creature.combat.attack_target();
         w.ability_target_written(c, t);
         assert_eq!(attack_target(&w), Some(t));
         w.ability_target_written(c, c);

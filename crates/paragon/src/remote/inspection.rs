@@ -89,6 +89,12 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         let mut script = world.resource_mut::<ScriptWorld>();
         if let Some(o) = script.0.get_mut(id) {
             for (name, value) in states {
+                // The combat record's words (combat_state, drawn_main, ...) are its own, written as given.
+                if let Some(v) = value.as_i64()
+                    && o.creature.combat.set_word(name, v as i32)
+                {
+                    continue;
+                }
                 if let (Some(key), Some(v)) = (
                     o.state
                         .keys()
@@ -137,7 +143,18 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "appearance": o.appearance,
         "active": o.active,
         "script": o.script,
-        "state": o.state,
+        // The object's state and a creature's combat record's words, one map as before.
+        "state": o
+            .state
+            .iter()
+            .map(|(k, v)| (*k, *v))
+            .chain(
+                (o.kind == paragon_core::world::state::object::ObjectType::Creature)
+                    .then(|| o.creature.combat.words())
+                    .into_iter()
+                    .flatten(),
+            )
+            .collect::<std::collections::BTreeMap<_, _>>(),
         "ints": o.locals.ints.iter().collect::<std::collections::BTreeMap<_, _>>(),
         "strings": o.locals.strings.iter().collect::<std::collections::BTreeMap<_, _>>(),
         "resources": o.locals.resources.iter().collect::<std::collections::BTreeMap<_, _>>(),
@@ -146,7 +163,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         // sf-objects: its perception list and modal abilities on (paragon-core's combat.rs).
         "perceived": o.creature.perception.perceived().collect::<Vec<_>>(),
         // Its threat table, [enemy, value] in the order the AI reads it (GetThreatEnemy, GetThreatValueByObjectID).
-        "threat": o.creature.threat.entries().iter().map(|e| json!([e.enemy(), e.hatred()])).collect::<Vec<_>>(),
+        "threat": o.creature.combat.threat().entries().iter().map(|e| json!([e.enemy(), e.hatred()])).collect::<Vec<_>>(),
         "modal": o.creature.modal,
         // The command queue (kind, id) behind the current one, and whether the current one is finished.
         "queue": o.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>(),
@@ -322,8 +339,8 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "dead": script.is_dead(o.id),
                 "active": o.is_active(),
                 "group": o.state.get("group").copied().unwrap_or(-1),
-                "combatState": o.state.get("combat_state").copied().unwrap_or(0),
-                "attackTarget": o.creature.attack_target.map_or(Value::Null, key_of),
+                "combatState": o.creature.combat.state().script_value(),
+                "attackTarget": o.creature.combat.attack_target().map_or(Value::Null, key_of),
                 "command": o.current.as_ref().map(|c| c.kind),
                 "effects": effects,
             }),

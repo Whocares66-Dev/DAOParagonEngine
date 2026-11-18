@@ -175,7 +175,7 @@ fn a_commands_end_resets_the_cast_and_attack_records() {
         let o = w.get_mut(c).unwrap();
         o.creature.cast.ability = 9;
         o.creature.attack.hands[0].result = 1;
-        o.creature.attack.aim_loop = Some(1.0);
+        o.creature.combat.set_aim_loop_duration(1.0);
         if cleared {
             w.clear_all_commands(c);
         } else {
@@ -187,9 +187,9 @@ fn a_commands_end_resets_the_cast_and_attack_records() {
         assert_eq!(o.creature.cast, crate::game::combat::CastRecord::RESET);
         assert_eq!(
             o.creature.attack.hands,
-            [crate::game::combat::attack::combat_data::Hand::RESET; 2]
+            [crate::game::combat::attack::attack_record::Hand::RESET; 2]
         );
-        assert_eq!(o.creature.attack.aim_loop, None);
+        assert_eq!(o.creature.combat.aim_loop_ms(), 0);
     }
 }
 
@@ -3850,7 +3850,7 @@ fn add_behaviour_3_clears_hard_only_off_the_attack_target() {
     let c = creature(&mut w);
     let foe = creature(&mut w);
     let other = creature(&mut w);
-    w.get_mut(c).unwrap().creature.attack_target = Some(foe);
+    w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(foe));
     let at = |target| CommandData {
         kind: ATTACK,
         objects: vec![target],

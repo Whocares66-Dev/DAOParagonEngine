@@ -2232,7 +2232,7 @@ fn get_threat_table_size_0x0066cba0_answers_0_for_anything_not_a_creature() {
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().creature.threat = ThreatTable::from_rows(&[(c, 5.0, 0.0)]);
+    *w.get_mut(p).unwrap().creature.combat.threat_mut() = ThreatTable::from_rows(&[(c, 5.0, 0.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(p)]), [I(0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(OBJECT_INVALID)]), [I(0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(p + 1000)]), [I(0)]);
@@ -3338,13 +3338,17 @@ fn threat_decays_and_nears_each_frame() {
     // Out of combat: nothing.
     run(&mut w, 1000.0);
     assert_eq!(
-        w.get(c).unwrap().creature.threat.rows(),
+        w.get(c).unwrap().creature.combat.threat().rows(),
         [(far, 20.0, 0.0), (near, 10.0, 0.0)]
     );
-    w.get_mut(c).unwrap().state.insert("combat_state", 2);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
     run(&mut w, 2000.0);
     // Decayed 1.0; the flat distance 30 gives 50; the near one now leads.
-    let t = w.get(c).unwrap().creature.threat.rows();
+    let t = w.get(c).unwrap().creature.combat.threat().rows();
     assert_eq!(t, [(near, 9.0, 50.0), (far, 19.0, 0.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(near)]);
     assert_eq!(
@@ -3354,11 +3358,11 @@ fn threat_decays_and_nears_each_frame() {
     // A non-combatant is left alone.
     w.get_mut(c).unwrap().state.insert("combatant", 1);
     run(&mut w, 2000.0);
-    assert_eq!(w.get(c).unwrap().creature.threat.rows(), t);
+    assert_eq!(w.get(c).unwrap().creature.combat.threat().rows(), t);
     w.get_mut(c).unwrap().state.insert("combatant", 0);
     // Never below 0, and an entry at 0 stays.
     run(&mut w, 100000.0);
-    let t = w.get(c).unwrap().creature.threat.rows();
+    let t = w.get(c).unwrap().creature.combat.threat().rows();
     assert_eq!((t[0].1, t[1].1, t.len()), (0.0, 0.0, 2));
 }
 
@@ -3386,8 +3390,8 @@ fn update_threat_table_pops_the_creature_the_enemy_then_the_change() {
     let c = creature(&mut w);
     let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
-    assert_eq!(w.get(c).unwrap().creature.threat.rows(), [(a, 5.0, 0.0)]);
-    assert!(w.get(a).unwrap().creature.threat.is_empty());
+    assert_eq!(w.get(c).unwrap().creature.combat.threat().rows(), [(a, 5.0, 0.0)]);
+    assert!(w.get(a).unwrap().creature.combat.threat().is_empty());
 }
 
 /// A failed pop (0x00659EFC, 0x00659F23, 0x00659F3D) answers -639 (0x00659EFE): the script fails and no table changes.
@@ -3411,7 +3415,7 @@ fn update_threat_table_with_a_failed_pop_aborts_and_changes_nothing() {
         let mut machine = Machine::default();
         machine.caller = c;
         assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
-        assert!(w.get(c).unwrap().creature.threat.is_empty());
+        assert!(w.get(c).unwrap().creature.combat.threat().is_empty());
     }
 }
 
@@ -3425,9 +3429,15 @@ fn update_threat_table_raises_an_entry_and_sorts_the_table() {
     let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(3.0)]);
-    assert_eq!(w.get(c).unwrap().creature.threat.rows(), [(a, 5.0, 0.0), (b, 3.0, 0.0)]);
+    assert_eq!(
+        w.get(c).unwrap().creature.combat.threat().rows(),
+        [(a, 5.0, 0.0), (b, 3.0, 0.0)]
+    );
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(4.0)]);
-    assert_eq!(w.get(c).unwrap().creature.threat.rows(), [(b, 7.0, 0.0), (a, 5.0, 0.0)]);
+    assert_eq!(
+        w.get(c).unwrap().creature.combat.threat().rows(),
+        [(b, 7.0, 0.0), (a, 5.0, 0.0)]
+    );
 }
 
 /// The enemy is handed on unchecked (0x00659F5E): OBJECT_INVALID is an entry like any other.
@@ -3436,7 +3446,10 @@ fn update_threat_table_takes_an_invalid_enemy_as_an_entry() {
     let mut w = World::default();
     let c = creature(&mut w);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(OBJECT_INVALID), F(2.0)]);
-    assert_eq!(w.get(c).unwrap().creature.threat.rows(), [(OBJECT_INVALID, 2.0, 0.0)]);
+    assert_eq!(
+        w.get(c).unwrap().creature.combat.threat().rows(),
+        [(OBJECT_INVALID, 2.0, 0.0)]
+    );
 }
 
 /// `GetCreatureById` (0x005D58C0 at 0x00659F49) finds no creature for a placeable or no object: the update is skipped
@@ -3447,9 +3460,9 @@ fn update_threat_table_on_anything_not_a_creature_changes_nothing() {
     let c = creature(&mut w);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
     assert!(call(&mut w, c, UPDATE_THREAT_TABLE, &[O(p), O(c), F(2.0)]).is_empty());
-    assert!(w.get(p).unwrap().creature.threat.is_empty());
+    assert!(w.get(p).unwrap().creature.combat.threat().is_empty());
     assert!(call(&mut w, c, UPDATE_THREAT_TABLE, &[O(OBJECT_INVALID), O(c), F(2.0)]).is_empty());
-    assert!(w.get(c).unwrap().creature.threat.is_empty());
+    assert!(w.get(c).unwrap().creature.combat.threat().is_empty());
 }
 
 /// The handler pushes nothing (it returns 0 at 0x00659F6D with no StackPush), whether or not the creature is found.
@@ -3483,8 +3496,11 @@ fn clear_enemy_threat_pops_the_creature_then_the_enemy() {
     let (c, a, b, d) = three_threats(&mut w);
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(b), O(c), F(1.0)]);
     call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(b)]);
-    assert_eq!(w.get(c).unwrap().creature.threat.rows(), [(a, 5.0, 0.0), (d, 3.0, 0.0)]);
-    assert_eq!(w.get(b).unwrap().creature.threat.rows(), [(c, 1.0, 0.0)]);
+    assert_eq!(
+        w.get(c).unwrap().creature.combat.threat().rows(),
+        [(a, 5.0, 0.0), (d, 3.0, 0.0)]
+    );
+    assert_eq!(w.get(b).unwrap().creature.combat.threat().rows(), [(c, 1.0, 0.0)]);
 }
 
 /// A failed pop (0x00659F9C, 0x00659FC3) answers -639 (0x00659F9E): the script fails and the table is kept.
@@ -3492,7 +3508,7 @@ fn clear_enemy_threat_pops_the_creature_then_the_enemy() {
 fn clear_enemy_threat_with_a_failed_pop_aborts_and_changes_nothing() {
     let mut w = World::default();
     let (c, a, b, d) = three_threats(&mut w);
-    let before = w.get(c).unwrap().creature.threat.rows();
+    let before = w.get(c).unwrap().creature.combat.threat().rows();
     for args in [vec![O(c), I(1)], vec![I(1), O(a)]] {
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
@@ -3504,7 +3520,7 @@ fn clear_enemy_threat_with_a_failed_pop_aborts_and_changes_nothing() {
         let mut machine = Machine::default();
         machine.caller = c;
         assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
-        assert_eq!(w.get(c).unwrap().creature.threat.rows(), before);
+        assert_eq!(w.get(c).unwrap().creature.combat.threat().rows(), before);
     }
     assert_eq!(before, [(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)]);
 }
@@ -3516,7 +3532,10 @@ fn clear_enemy_threat_erases_the_entry_and_keeps_the_order() {
     let mut w = World::default();
     let (c, a, b, d) = three_threats(&mut w);
     call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(a)]);
-    assert_eq!(w.get(c).unwrap().creature.threat.rows(), [(b, 4.0, 0.0), (d, 3.0, 0.0)]);
+    assert_eq!(
+        w.get(c).unwrap().creature.combat.threat().rows(),
+        [(b, 4.0, 0.0), (d, 3.0, 0.0)]
+    );
     assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(b)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(0.0)]);
 }
@@ -3530,7 +3549,7 @@ fn clear_enemy_threat_of_an_enemy_with_no_entry_changes_nothing() {
     call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(e)]);
     call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(OBJECT_INVALID)]);
     assert_eq!(
-        w.get(c).unwrap().creature.threat.rows(),
+        w.get(c).unwrap().creature.combat.threat().rows(),
         [(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)]
     );
 }
@@ -3543,7 +3562,7 @@ fn clear_enemy_threat_erases_an_invalid_enemys_entry() {
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(OBJECT_INVALID), F(1.0)]);
     call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(OBJECT_INVALID)]);
     assert_eq!(
-        w.get(c).unwrap().creature.threat.rows(),
+        w.get(c).unwrap().creature.combat.threat().rows(),
         [(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)]
     );
 }
@@ -3555,12 +3574,12 @@ fn clear_enemy_threat_on_anything_not_a_creature_changes_nothing() {
     let mut w = World::default();
     let (c, a, b, d) = three_threats(&mut w);
     let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    w.get_mut(p).unwrap().creature.threat = ThreatTable::from_rows(&[(a, 1.0, 0.0)]);
+    *w.get_mut(p).unwrap().creature.combat.threat_mut() = ThreatTable::from_rows(&[(a, 1.0, 0.0)]);
     assert!(call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(p), O(a)]).is_empty());
-    assert_eq!(w.get(p).unwrap().creature.threat.rows(), [(a, 1.0, 0.0)]);
+    assert_eq!(w.get(p).unwrap().creature.combat.threat().rows(), [(a, 1.0, 0.0)]);
     assert!(call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(OBJECT_INVALID), O(a)]).is_empty());
     assert_eq!(
-        w.get(c).unwrap().creature.threat.rows(),
+        w.get(c).unwrap().creature.combat.threat().rows(),
         [(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)]
     );
 }
@@ -3713,7 +3732,8 @@ fn get_threat_value_by_index_answers_the_stored_threat_plus_proximity() {
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(0)]), [F(5.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]), [F(4.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(2)]), [F(3.0)]);
-    w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(&[(a, 5.0, 2.5), (b, 4.0, 0.25), (d, 0.0, 3.0)]);
+    *w.get_mut(c).unwrap().creature.combat.threat_mut() =
+        ThreatTable::from_rows(&[(a, 5.0, 2.5), (b, 4.0, 0.25), (d, 0.0, 3.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(0)]), [F(7.5)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]), [F(4.25)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(2)]), [F(3.0)]);
@@ -3813,7 +3833,8 @@ fn get_threat_value_by_object_id_answers_the_stored_threat_plus_proximity() {
     let (c, a, b, d) = three_threats(&mut w);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(5.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(d)]), [F(3.0)]);
-    w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(&[(a, 5.0, 2.5), (b, 4.0, 0.25), (d, 0.0, 3.0)]);
+    *w.get_mut(c).unwrap().creature.combat.threat_mut() =
+        ThreatTable::from_rows(&[(a, 5.0, 2.5), (b, 4.0, 0.25), (d, 0.0, 3.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(7.5)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(b)]), [F(4.25)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(d)]), [F(3.0)]);
@@ -3843,9 +3864,11 @@ fn get_threat_value_by_object_id_of_an_enemy_with_no_entry_answers_zero() {
 fn get_threat_value_by_object_id_0x00740fa0_answers_the_last_entry_of_an_enemy_listed_twice() {
     let mut w = World::default();
     let (c, a, b, _) = three_threats(&mut w);
-    w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(&[(a, 10.0, 1.0), (b, 4.0, 0.0), (a, 2.0, 0.5)]);
+    *w.get_mut(c).unwrap().creature.combat.threat_mut() =
+        ThreatTable::from_rows(&[(a, 10.0, 1.0), (b, 4.0, 0.0), (a, 2.0, 0.5)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(2.5)]);
-    w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(&[(a, 2.0, 0.5), (b, 4.0, 0.0), (a, 10.0, 1.0)]);
+    *w.get_mut(c).unwrap().creature.combat.threat_mut() =
+        ThreatTable::from_rows(&[(a, 2.0, 0.5), (b, 4.0, 0.0), (a, 10.0, 1.0)]);
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(11.0)]);
 }
 
@@ -3857,7 +3880,7 @@ fn get_threat_value_by_object_id_0x00740fa0_finds_the_entry_of_an_object_gone() 
     let (c, a, _, _) = three_threats(&mut w);
     let gone = 0x7777;
     assert!(w.get(gone).is_none(), "fixture");
-    w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(&[(a, 5.0, 0.0), (gone, 3.0, 0.25)]);
+    *w.get_mut(c).unwrap().creature.combat.threat_mut() = ThreatTable::from_rows(&[(a, 5.0, 0.0), (gone, 3.0, 0.25)]);
     assert_eq!(
         call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(gone)]),
         [F(3.25)]
@@ -4502,14 +4525,20 @@ fn is_conjuring_pops_one_object_and_pushes_one_int() {
 fn the_combat_state_is_stored_raw_and_only_one_enters() {
     let mut w = World::default();
     let c = creature(&mut w);
-    let state = |w: &World| w.get(c).unwrap().state.get("combat_state").copied().unwrap_or(0);
+    let state = |w: &World| w.get(c).unwrap().creature.combat.state().script_value();
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    w.get_mut(c).unwrap().creature.attack_target = Some(7);
+    w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(7));
     // Held: nothing happens, the target stays.
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    assert_eq!((state(&w), w.get(c).unwrap().creature.attack_target), (1, Some(7)));
+    assert_eq!(
+        (state(&w), w.get(c).unwrap().creature.combat.attack_target()),
+        (1, Some(7))
+    );
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(2)]);
-    assert_eq!((state(&w), w.get(c).unwrap().creature.attack_target), (2, None));
+    assert_eq!(
+        (state(&w), w.get(c).unwrap().creature.combat.attack_target()),
+        (2, None)
+    );
     assert_eq!(call(&mut w, c, GET_COMBAT_STATE, &[O(c)]), [I(2)]);
 }
 
@@ -4613,11 +4642,11 @@ fn set_combat_state_0x006ae0a0_queues_no_draw_with_a_command_under_way_or_drawn_
     );
     let d = creature(&mut w);
     w.get_mut(d).unwrap().state.insert("humanoid", 1);
-    crate::world::creature::drawn_weapons::set_weapons_drawn(
-        w.get_mut(d).unwrap(),
-        true,
-        crate::world::creature::drawn_weapons::DrawnHand::Both,
-    );
+    w.get_mut(d)
+        .unwrap()
+        .creature
+        .combat
+        .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
     call(&mut w, d, SET_COMBAT_STATE, &[O(d), I(1)]);
     assert!(w.get(d).unwrap().commands.is_empty());
 }
@@ -8089,7 +8118,7 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
 fn clear_threat_table_0x00673030_pops_one_object_and_pushes_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(&[(c, 1.0, 0.0)]);
+    *w.get_mut(c).unwrap().creature.combat.threat_mut() = ThreatTable::from_rows(&[(c, 1.0, 0.0)]);
     for o in [c, OBJECT_INVALID] {
         let ops = vec![
             Op::Const(I(7)),
@@ -8116,12 +8145,12 @@ fn clear_threat_table_0x00673030_leaves_anything_not_a_creature() {
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().creature.threat = ThreatTable::from_rows(&[(c, 2.0, 1.0)]);
-    w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(&[(p, 3.0, 0.0)]);
+    *w.get_mut(p).unwrap().creature.combat.threat_mut() = ThreatTable::from_rows(&[(c, 2.0, 1.0)]);
+    *w.get_mut(c).unwrap().creature.combat.threat_mut() = ThreatTable::from_rows(&[(p, 3.0, 0.0)]);
     call(&mut w, c, CLEAR_THREAT_TABLE, &[O(p)]);
     call(&mut w, c, CLEAR_THREAT_TABLE, &[O(OBJECT_INVALID)]);
-    assert_eq!(w.get(p).unwrap().creature.threat.rows(), [(c, 2.0, 1.0)]);
-    assert_eq!(w.get(c).unwrap().creature.threat.rows(), [(p, 3.0, 0.0)]);
+    assert_eq!(w.get(p).unwrap().creature.combat.threat().rows(), [(c, 2.0, 1.0)]);
+    assert_eq!(w.get(c).unwrap().creature.combat.threat().rows(), [(p, 3.0, 0.0)]);
 }
 
 /// Only the popped creature's table (its +0xC60, 0x00673068) is resized: the calling script's owner and another creature

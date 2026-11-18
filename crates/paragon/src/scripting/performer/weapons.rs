@@ -40,12 +40,10 @@ pub(in crate::scripting) fn sheathing(
     command: &CommandData,
     now: f32,
 ) -> Option<f32> {
-    let (was, combat_state) = world.get(object).map_or((false, 0), |o| {
-        (
-            paragon_core::world::creature::drawn_weapons::weapons_drawn(o),
-            o.state.get("combat_state").copied().unwrap_or(0),
-        )
-    });
+    let (was, combat_state) = world.get(object).map_or(
+        (false, paragon_core::game::combat::combat_data::CombatState::Out),
+        |o| (o.creature.combat.weapons_drawn(), o.creature.combat.state()),
+    );
     // 0x007A273A: flag 0 of its data and the combat state 1 end it at once.
     let flag0 = command.flags.first().copied().unwrap_or(false);
     let skipped = paragon_core::game::performing::stance_skipped(flag0, combat_state); // `IsInCombat`, CALL 0x007A2733
@@ -71,7 +69,7 @@ pub(in crate::scripting) fn play_stance(
     transitions: &mut ClipSet,
     object: u32,
     drawn: bool,
-    combat_state: i32,
+    combat_state: paragon_core::game::combat::combat_data::CombatState,
     now: f32,
 ) -> Option<f32> {
     // `HasAnimation` (0x00694E70, 0x007A2893 and 0x007A2944): the clip cache holds a clip for each row the creature has.
@@ -100,11 +98,9 @@ pub(in crate::scripting) fn play_stance(
         paragon_core::game::performing::StanceStep::Hands { unarmed } => {
             // 0x007A28E8: both hands' bytes change at once, and no weapon is moved (`SetWeaponsDrawn(.., 0)`).
             if let Some(o) = world.get_mut(object) {
-                paragon_core::world::creature::drawn_weapons::set_weapons_drawn(
-                    o,
-                    drawn,
-                    paragon_core::world::creature::drawn_weapons::DrawnHand::Both,
-                );
+                o.creature
+                    .combat
+                    .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
             }
             match unarmed {
                 Some(row) => play(performer, player, transitions, row).map(|(seconds, _)| seconds),
@@ -139,11 +135,11 @@ pub(crate) fn set_weapon_state(
     let Some(o) = world.get(object) else {
         return;
     };
-    if paragon_core::world::creature::drawn_weapons::weapons_drawn(o) != wanted {
+    if o.creature.combat.weapons_drawn() != wanted {
         // The overlay path: the clip of row 108 or 109 where the creature has one (`HasAnimation`, 0x007A5002), played over the legs
         // unless `PlayOverlayAnimation` declines (`play_overlay`); the combat trees by `overlay_path_trees` (0x007A5002,
         // 0x007A502E, 0x007A5036). A declined overlay changes nothing.
-        let in_combat = o.state.get("combat_state").copied().unwrap_or(0) == 1;
+        let in_combat = o.creature.combat.is_in_combat();
         let has_clip = performer
             .clips
             .contains_key(&paragon_core::game::performing::overlay_row(wanted));
@@ -156,13 +152,8 @@ pub(crate) fn set_weapon_state(
         }
         return;
     }
-    // 0x007A4F90: `CCCombatData::s_weaponSetNone` is a record of -1 (0x00AD2F73's initialiser).
-    let has_weapon_set = o
-        .state
-        .get(paragon_core::world::creature::drawn_weapons::WEAPON_RECORD)
-        .copied()
-        .unwrap_or(-1)
-        != -1;
+    // 0x007A4F90: the record is not `CCCombatData::s_weaponSetNone` (0x00AD2F73's initialiser).
+    let has_weapon_set = o.creature.combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None;
     if let Some(on) = paragon_core::game::performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set) {
         performer.stance_wanted = on;
     }
@@ -195,12 +186,10 @@ pub(in crate::scripting) fn move_weapons(
         // The moving draw's or sheathe's overlay over: `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0) turns the combat
         // trees off for the sheathe's 109 alone, out of combat with the weapons sheathed.
         if performer.drawing.is_none() {
-            let (state, unsheathed) = world.0.get(object).map_or((0, false), |o| {
-                (
-                    o.state.get("combat_state").copied().unwrap_or(0),
-                    paragon_core::world::creature::drawn_weapons::weapons_drawn(o),
-                )
-            });
+            let (state, unsheathed) = world.0.get(object).map_or(
+                (paragon_core::game::combat::combat_data::CombatState::Out, false),
+                |o| (o.creature.combat.state(), o.creature.combat.weapons_drawn()),
+            );
             if paragon_core::game::performing::finished_animation_ends_stance(row, state, unsheathed) {
                 performer.stance_wanted = false;
             }
@@ -226,10 +215,7 @@ pub(in crate::scripting) fn hang_weapons(
 ) {
     for (entity, &ScriptObject(object), mut performer, acting) in &mut creatures {
         let Some(o) = world.0.get(object) else { continue };
-        let drawn = (
-            paragon_core::world::creature::drawn_weapons::hand_drawn(o, true),
-            paragon_core::world::creature::drawn_weapons::hand_drawn(o, false),
-        );
+        let drawn = (o.creature.combat.main_hand_drawn(), o.creature.combat.off_hand_drawn());
         if drawn == performer.hung {
             continue;
         }
@@ -426,10 +412,14 @@ mod figure_tests {
             hands(&mut app, id, false);
             app.update();
             let main_hand = |app: &App| {
-                paragon_core::world::creature::drawn_weapons::hand_drawn(
-                    app.world().resource::<ScriptWorld>().0.get(id).unwrap(),
-                    true,
-                )
+                app.world()
+                    .resource::<ScriptWorld>()
+                    .0
+                    .get(id)
+                    .unwrap()
+                    .creature
+                    .combat
+                    .main_hand_drawn()
             };
             app.world_mut().resource_scope(|world, mut script: Mut<ScriptWorld>| {
                 let mut performer = std::mem::replace(
@@ -508,12 +498,7 @@ mod figure_tests {
                 sheathed: (drawn.bones[1], Transform::IDENTITY),
                 drawn: Some((drawn.bones[0], Transform::IDENTITY)),
             });
-        set(
-            &mut app,
-            id,
-            paragon_core::world::creature::drawn_weapons::WEAPON_RECORD,
-            1,
-        );
+        set(&mut app, id, "weapon_record", 1);
         {
             let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
             performer.clips.insert(100, (AnimationNodeIndex::new(2), 1.133));
@@ -528,7 +513,7 @@ mod figure_tests {
         };
         let counted = |app: &App| {
             let w = &app.world().resource::<ScriptWorld>().0;
-            paragon_core::world::creature::drawn_weapons::weapons_drawn(w.get(id).unwrap())
+            w.get(id).unwrap().creature.combat.weapons_drawn()
         };
         app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.4);
         app.update();
@@ -541,9 +526,9 @@ mod figure_tests {
     }
 
     /// One hand's drawn byte, the other's left as it is.
-    fn hand(app: &mut App, id: u32, which: paragon_core::world::creature::drawn_weapons::DrawnHand, drawn: bool) {
+    fn hand(app: &mut App, id: u32, which: paragon_core::game::combat::combat_data::DrawnHand, drawn: bool) {
         let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-        paragon_core::world::creature::drawn_weapons::set_weapons_drawn(w.get_mut(id).unwrap(), drawn, which);
+        w.get_mut(id).unwrap().creature.combat.set_weapons_drawn(drawn, which);
     }
 
     /// An app that only hangs the weapons, and a creature in it.
@@ -618,7 +603,7 @@ mod figure_tests {
         hand(
             &mut app,
             id,
-            paragon_core::world::creature::drawn_weapons::DrawnHand::Main,
+            paragon_core::game::combat::combat_data::DrawnHand::Main,
             true,
         );
         app.update();
@@ -626,7 +611,7 @@ mod figure_tests {
         hand(
             &mut app,
             id,
-            paragon_core::world::creature::drawn_weapons::DrawnHand::Off,
+            paragon_core::game::combat::combat_data::DrawnHand::Off,
             true,
         );
         app.update();
@@ -634,7 +619,7 @@ mod figure_tests {
         hand(
             &mut app,
             id,
-            paragon_core::world::creature::drawn_weapons::DrawnHand::Main,
+            paragon_core::game::combat::combat_data::DrawnHand::Main,
             false,
         );
         app.update();

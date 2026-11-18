@@ -16,7 +16,6 @@
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::value::Value;
-use crate::world::creature::drawn_weapons::DRAWN_MAIN;
 use crate::world::creature::nearest::Nearest;
 use crate::world::state::object::ObjectType;
 
@@ -49,7 +48,6 @@ const STATE_KEYS: &[&str] = &[
     "weapon_set",
     "group",
     "team",
-    "combat_state",
     "interactive",
     "rank",
     "ai_level",
@@ -62,7 +60,6 @@ const STATE_KEYS: &[&str] = &[
     "immortal",
     "humanoid",
     "stealth",
-    DRAWN_MAIN,
     "treasure_category",
     "statue",
     "ghost",
@@ -1726,9 +1723,9 @@ mod tests {
         call(&mut w, hero, SET_COMBAT_STATE, &[O(p), I(1)]);
         call(&mut w, hero, SET_COMBAT_STATE, &[O(area), I(1)]);
         let x = w.get(p).unwrap();
-        assert!(!x.state.contains_key("combat_state"));
+        assert!(x.creature.combat.state().is_out());
         assert_eq!(x.state.get("ai_level"), Some(&3));
-        assert!(w.get(area).is_some_and(|a| !a.state.contains_key("combat_state")));
+        assert!(w.get(area).is_some_and(|a| a.creature.combat.state().is_out()));
         assert!(w.combat_body.is_empty());
     }
 
@@ -1911,7 +1908,7 @@ mod hands {
     #[test]
     fn combat_data_0x007c37a0_starts_with_no_attack_target() {
         let (w, c) = made();
-        assert_eq!(w.get(c).unwrap().creature.attack_target, None);
+        assert_eq!(w.get(c).unwrap().creature.combat.attack_target(), None);
     }
 
     /// `CCCombatData::CCCombatData` (0x007C37A0): the template WeaponsDrawn byte +0xA is 0 (0x007C3808), so out of combat
@@ -1927,9 +1924,9 @@ mod hands {
     #[test]
     fn combat_data_0x007c37a0_starts_with_no_attack_or_aim_time() {
         let (w, c) = made();
-        let a = &w.get(c).unwrap().creature.attack;
-        assert_eq!((a.duration, a.aim_loop), (None, None));
-        let t = crate::game::combat::attack::swing::swing_timing(a.duration, Some(1.0), 1.5);
+        let a = &w.get(c).unwrap().creature.combat;
+        assert_eq!((a.attack_duration_ms(), a.aim_loop_ms()), (0, 0));
+        let t = crate::game::combat::attack::swing::swing_timing(a.attack_duration_ms(), Some(1.0), 1.5);
         assert_eq!(t.speed, 1.0);
     }
 
@@ -1937,7 +1934,7 @@ mod hands {
     #[test]
     fn combat_data_0x007c37a0_keeps_no_impact_effects() {
         let (w, c) = made();
-        assert!(w.get(c).unwrap().creature.attack.effects.is_empty());
+        assert_eq!(w.get(c).unwrap().creature.combat.impact_effects().count(), 0);
     }
 }
 

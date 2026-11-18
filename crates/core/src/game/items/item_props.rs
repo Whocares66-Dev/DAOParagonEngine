@@ -335,7 +335,7 @@ pub fn landed_blow(
     f: &mut Functions<'_>,
     attacker: u32,
     target: u32,
-    swing: &crate::game::combat::attack::combat_data::Swing,
+    swing: &crate::game::combat::attack::attack_record::Swing,
     ranged: bool,
 ) {
     for (hand, h) in swing.hands.iter().enumerate() {

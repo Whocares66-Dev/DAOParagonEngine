@@ -1164,10 +1164,10 @@ mod tests {
         let mut attacker = creature(Some(SWORD), 0, 0xFF);
         let m = set_sound_materials(&t, &attacker);
         for target in [
-            crate::game::combat::attack::combat_data::Hand::RESET.target,
+            crate::game::combat::attack::attack_record::Hand::RESET.target,
             victim + 100,
         ] {
-            attacker.creature.attack.hands[0] = crate::game::combat::attack::combat_data::Hand {
+            attacker.creature.attack.hands[0] = crate::game::combat::attack::attack_record::Hand {
                 result: 1,
                 target,
                 effect: -1,

@@ -713,8 +713,7 @@ fn make_area_contents(
             // 0x006C0AE5); its model's load (`OnModelLoaded` 0x006C04C0) then draws its weapons at once with no clip
             // (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check (`scripting::idle_twitch`).
             if placed.weapons_drawn {
-                o.state
-                    .insert(paragon_core::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+                o.creature.combat.set_keeps_weapons_drawn(true);
             }
         }
         // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`), before its items: each

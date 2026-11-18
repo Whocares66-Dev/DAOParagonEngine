@@ -4,7 +4,6 @@ use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::creature::drawn_weapons::weapons_drawn;
 use crate::world::creature::immortal::{HEALTH_NO_REGEN, is_immortal, set_immortal};
 use crate::world::creature::setters::{set_gender, set_is_statue};
 use crate::world::state::object::ObjectType;
@@ -50,7 +49,7 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|x| x.kind == ObjectType::Creature)
-            .map_or(0, |x| i32::from(weapons_drawn(x)));
+            .map_or(0, |x| i32::from(x.creature.combat.weapons_drawn()));
         m.push(Value::Int(v));
         Ok(())
     }
@@ -191,7 +190,12 @@ impl Functions<'_> {
     /// first word of its +0xC60), 0 for anything `GetCreatureById` finds no creature for.
     pub(crate) fn get_combat_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        m.push(Value::Int(self.creature_state(o, "combat_state", 0)));
+        let state = self
+            .world
+            .get(o)
+            .filter(|x| x.kind == ObjectType::Creature)
+            .map_or(0, |x| x.creature.combat.state().script_value());
+        m.push(Value::Int(state));
         Ok(())
     }
 
@@ -1691,8 +1695,12 @@ mod tests {
         let hero = w.hero();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         call(&mut w, hero, SET_COMBAT_STATE, &[O(p), I(1)]);
-        assert!(!w.get(p).unwrap().state.contains_key("combat_state"));
-        w.get_mut(p).unwrap().state.insert("combat_state", 1);
+        assert!(w.get(p).unwrap().creature.combat.state().is_out());
+        w.get_mut(p)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
@@ -1708,12 +1716,12 @@ mod tests {
         let hero = w.hero();
         let c = creature_elsewhere(&mut w);
         w.get_mut(c).unwrap().state.insert("ai_level", 3);
-        w.get_mut(c).unwrap().creature.attack_target = Some(7);
+        w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(7));
         // The state a creature starts with is 0.
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(0)]);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(0)]);
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), 3);
-        assert_eq!(w.get(c).unwrap().creature.attack_target, Some(7));
+        assert_eq!(w.get(c).unwrap().creature.combat.attack_target(), Some(7));
         assert!(w.combat_body.is_empty());
     }
 
@@ -1764,8 +1772,16 @@ mod tests {
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert("combat_state", 1);
-        w.get_mut(area).unwrap().state.insert("combat_state", 1);
+        w.get_mut(p)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+        w.get_mut(area)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(area)]), [I(0)]);
     }

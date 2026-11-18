@@ -142,16 +142,12 @@ pub fn movement_mode(fighting: bool, template_drawn: bool) -> i32 {
 }
 
 /// [`movement_mode`] of a creature as it stands: whether it is in combat, and its template's `WeaponsDrawn`
-/// ([`crate::world::creature::drawn_weapons::TEMPLATE_DRAWN`]). The starts of the listed types ask it (`Commands::DriveStart` 0x00745870,
+/// ([`crate::game::combat::combat_data::CombatData::keeps_weapons_drawn`]). The starts of the listed types ask it (`Commands::DriveStart` 0x00745870,
 /// `Commands::MoveToPointsStart` 0x007457C0) and store it as their sub-action's integer 2.
 pub fn creature_movement_mode(world: &World, object: u32) -> i32 {
-    let template = world.get(object).is_some_and(|o| {
-        o.state
-            .get(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN)
-            .copied()
-            .unwrap_or(0)
-            != 0
-    });
+    let template = world
+        .get(object)
+        .is_some_and(|o| o.creature.combat.keeps_weapons_drawn());
     movement_mode(crate::game::approach::is_in_combat(world, object), template)
 }
 
@@ -451,10 +447,12 @@ mod tests {
             let a = creature(&mut world);
             let o = world.get_mut(a).unwrap();
             if combat {
-                o.state.insert("combat_state", 1);
+                o.creature
+                    .combat
+                    .set_state(crate::game::combat::combat_data::CombatState::InCombat);
             }
             if drawn {
-                o.state.insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+                o.creature.combat.set_keeps_weapons_drawn(true);
             }
             assert_eq!(movement_mode(combat, drawn), mode);
             steer_drive(&mut world, a, 0.0, steer(0.0, false));
@@ -480,17 +478,32 @@ mod tests {
         let a = creature(&mut world);
         steer_drive(&mut world, a, 0.0, steer(0.0, false));
         started(&mut world, a);
-        world.get_mut(a).unwrap().state.insert("combat_state", 1);
+        world
+            .get_mut(a)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut f = Functions::new(&mut world);
         let first = drive(&mut f, a, Mover::Idle).unwrap();
         assert_eq!(first.weapon_mode, Some(2), "begun out of combat: sheathe");
 
         let mut world = World::default();
         let a = creature(&mut world);
-        world.get_mut(a).unwrap().state.insert("combat_state", 1);
+        world
+            .get_mut(a)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         steer_drive(&mut world, a, 0.0, steer(0.0, false));
         started(&mut world, a);
-        world.get_mut(a).unwrap().state.remove("combat_state");
+        world
+            .get_mut(a)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::Out);
         let mut f = Functions::new(&mut world);
         assert_eq!(
             drive(&mut f, a, Mover::Idle).unwrap().weapon_mode,
@@ -819,10 +832,7 @@ mod tests {
     fn drive_0x007a8c20_takes_the_weapon_state_on_the_first_run_alone() {
         let mut w = World::default();
         let c = controlled_member(&mut w);
-        w.get_mut(c)
-            .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         steer_drive(&mut w, c, 0.0, steer(0.0, false));
         started(&mut w, c);
         let mut f = Functions::new(&mut w);

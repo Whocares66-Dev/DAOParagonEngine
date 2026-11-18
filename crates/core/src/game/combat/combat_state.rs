@@ -27,9 +27,10 @@
 //!
 //! [`World::combat_body`]: crate::world::World::combat_body
 
+use crate::game::combat::combat_data::CombatState;
 use crate::game::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
 use crate::scripting::commands::Functions;
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::ObjectType;
 
 /// anim_combat 100 `enter`, the start of combat of a creature that is no humanoid (`EnterCombat`'s `SetInteger(0, 100)`).
 pub const ENTER: i32 = 100;
@@ -50,9 +51,6 @@ pub const WEAPON_SHEATHE_DELAY_MIN_MS: i32 = 1000;
 /// 0x00C021F8).
 pub const WEAPON_SHEATHE_DELAY_MAX_MS: i32 = 3000;
 
-/// The combat state that is "in combat" (`IsInCombat` 0x006A2580); any other value, 0 the creature's first, is not.
-pub const IN_COMBAT: i32 = 1;
-
 /// What a change of combat state asks of the creature's body, in the order asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyChange {
@@ -64,22 +62,19 @@ pub enum BodyChange {
     Trees(bool),
 }
 
-/// A creature's combat state, 0 for one never set.
-pub fn combat_state(o: &Object) -> i32 {
-    o.state.get("combat_state").copied().unwrap_or(0)
-}
-
 /// `CCCreature::SetCombatState` (0x006AE0A0) on the creature `o`, as the script command 0x0065DD60 calls it for an object
-/// that is a creature. The `InCombat` attribute's notification at the end (its slot +0x54) has no reader in Paragon.
+/// that is a creature, `value` the script's int. The `InCombat` attribute's notification at the end (its slot +0x54) has no
+/// reader in Paragon.
 pub fn set_combat_state(f: &mut Functions<'_>, o: u32, value: i32) {
     let Some(x) = f.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
         return;
     };
-    if combat_state(x) == value {
+    let state = CombatState::from_script(value);
+    if x.creature.combat.state() == state {
         return;
     }
-    x.state.insert("combat_state", value);
-    if value == IN_COMBAT {
+    x.creature.combat.set_state(state);
+    if state.is_in_combat() {
         enter(f, o);
     } else {
         leave(f, o);
@@ -111,14 +106,8 @@ impl Readiness {
         };
         Readiness {
             humanoid,
-            weapons_drawn: x.is_some_and(crate::world::creature::drawn_weapons::weapons_drawn),
-            keeps_weapons_drawn: x.is_some_and(|x| {
-                x.state
-                    .get(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN)
-                    .copied()
-                    .unwrap_or(0)
-                    != 0
-            }),
+            weapons_drawn: x.is_some_and(|o| o.creature.combat.weapons_drawn()),
+            keeps_weapons_drawn: x.is_some_and(|x| x.creature.combat.keeps_weapons_drawn()),
             busy: crate::game::commands::current_command_type(f.world, o) != 0,
             moving: x.is_some_and(|x| x.creature.movement_state != 0),
         }
@@ -154,7 +143,7 @@ fn enter(f: &mut Functions<'_>, o: u32) {
 /// `CCCreature::LeaveCombat` (0x006ABBF0).
 fn leave(f: &mut Functions<'_>, o: u32) {
     if let Some(x) = f.world.get_mut(o) {
-        x.creature.attack_target = None;
+        x.creature.combat.set_attack_target(None);
     }
     let me = Readiness::of(f, o);
     if !me.humanoid {
@@ -236,8 +225,8 @@ fn weapon_delay(min: i32, max: i32, mut rand: impl FnMut() -> u32) -> i32 {
 /// Whether a creature is loaded with the trees of combat: its combat state is 1 (the load, 0x006BDC70, calls
 /// `SetCombatTrees(state == 1)`), or its template keeps its weapons drawn and they are (a WeaponsDrawn instance's load,
 /// 0x006C04C0 to 0x006A8580(1, 0), calls `SetCombatTrees(1)`).
-pub fn combat_trees_at_load(combat_state: i32, keeps_weapons_drawn: bool, weapons_drawn: bool) -> bool {
-    combat_state == IN_COMBAT || (keeps_weapons_drawn && weapons_drawn)
+pub fn combat_trees_at_load(combat_state: CombatState, keeps_weapons_drawn: bool, weapons_drawn: bool) -> bool {
+    combat_state.is_in_combat() || (keeps_weapons_drawn && weapons_drawn)
 }
 
 #[cfg(test)]
@@ -248,7 +237,6 @@ mod tests {
     use crate::scripting::commands::names::SET_COMBAT_STATE;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::world::World;
-    use crate::world::creature::drawn_weapons::{DRAWN_MAIN, TEMPLATE_DRAWN};
 
     /// A creature as a change finds it.
     #[derive(Clone, Copy, Default)]
@@ -275,12 +263,14 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let x = w.get_mut(c).unwrap();
-        x.state.insert("combat_state", from);
+        x.creature.combat.set_state(CombatState::from_script(from));
         x.state.insert("humanoid", i32::from(before.humanoid));
-        x.state.insert(DRAWN_MAIN, i32::from(before.drawn));
-        x.state.insert(TEMPLATE_DRAWN, i32::from(before.keeps_drawn));
+        x.creature
+            .combat
+            .set_weapons_drawn(before.drawn, crate::game::combat::combat_data::DrawnHand::Main);
+        x.creature.combat.set_keeps_weapons_drawn(before.keeps_drawn);
         x.creature.movement_state = u8::from(before.moving);
-        x.creature.attack_target = Some(7);
+        x.creature.combat.set_attack_target(Some(7));
         if before.busy {
             x.current = Some(CommandData {
                 kind: WAIT,
@@ -305,7 +295,7 @@ mod tests {
                 .map(|c| (c.kind, c.ints.first().copied().unwrap_or(0)))
                 .collect(),
             body: w.combat_body.iter().filter(|(o, _)| *o == c).map(|(_, b)| *b).collect(),
-            target_kept: x.creature.attack_target == Some(7),
+            target_kept: x.creature.combat.attack_target() == Some(7),
         }
     }
 
@@ -536,9 +526,9 @@ mod tests {
     /// while they are.
     #[test]
     fn a_creature_is_loaded_with_the_trees_of_combat_while_in_combat_or_kept_armed() {
-        assert!(combat_trees_at_load(1, false, false));
-        assert!(!combat_trees_at_load(2, false, true));
-        assert!(combat_trees_at_load(0, true, true));
-        assert!(!combat_trees_at_load(0, true, false));
+        assert!(combat_trees_at_load(CombatState::InCombat, false, false));
+        assert!(!combat_trees_at_load(CombatState::from_script(2), false, true));
+        assert!(combat_trees_at_load(CombatState::Out, true, true));
+        assert!(!combat_trees_at_load(CombatState::Out, true, false));
     }
 }

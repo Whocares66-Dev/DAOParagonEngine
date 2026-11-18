@@ -48,10 +48,7 @@ const REPATH_EPSILON: f32 = 1e-6;
 /// argument, [`crate::game::performing::runs`]); the standing limit adds the byte ([`quick_stall`]), and the steering tests of
 /// `GetMovementMode` and the creatures in the way are `IsInCombat` ([`is_in_combat`], the state equal to 1).
 pub fn fighting(world: &World, object: u32) -> bool {
-    world
-        .get(object)
-        .and_then(|o| o.state.get("combat_state"))
-        .is_some_and(|s| *s != 0)
+    world.get(object).is_some_and(|o| !o.creature.combat.state().is_out())
 }
 
 /// The approach's standing limit's `quick` (`MoveUpdate` 0x007A9812-0x007A9830): the combat state non-zero ([`fighting`]) and
@@ -64,10 +61,7 @@ pub fn quick_stall(world: &World, object: u32) -> bool {
 /// `CCCreature::IsInCombat` (0x006A2580, `[[creature+0xC60]] == 1`): the combat state equal to 1, not merely set. What
 /// `GetMovementMode` (0x00745250) and the creatures-in-the-way tests (0x007A9130's walk part, `IsInCombat` at 0x006A2580) ask.
 pub fn is_in_combat(world: &World, object: u32) -> bool {
-    world
-        .get(object)
-        .and_then(|o| o.state.get("combat_state"))
-        .is_some_and(|s| *s == 1)
+    world.get(object).is_some_and(|o| o.creature.combat.is_in_combat())
 }
 
 /// `CSSubActionHandler::ApproachGoalMoved` (0x007A50F0, read whole), the re-goal test of `ApproachRanged` (0x007AA200, each
@@ -1750,14 +1744,24 @@ mod approach_tests {
         assert!(!fighting(&w, c) && !is_in_combat(&w, c) && !quick_stall(&w, c));
         /// Fixture: a combat state other than 1, set for the run and the limit, and no `IsInCombat`.
         const OTHER_COMBAT_STATE: i32 = 2;
-        w.get_mut(c).unwrap().state.insert("combat_state", OTHER_COMBAT_STATE);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::from_script(
+                OTHER_COMBAT_STATE,
+            ));
         assert!(fighting(&w, c));
         assert!(!is_in_combat(&w, c));
         assert!(
             quick_stall(&w, c),
             "before the host has said, every creature is flagged"
         );
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert!(is_in_combat(&w, c));
         // The limit needs the byte +0xCFC as well: a creature the host did not flag has the doubled limit.
         w.slice.set_flagged([]);
@@ -1772,7 +1776,11 @@ mod approach_tests {
         use crate::game::approach::is_in_combat;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert!(is_in_combat(&w, c));
     }
 
@@ -1782,10 +1790,18 @@ mod approach_tests {
         use crate::game::approach::is_in_combat;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.remove("combat_state");
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::Out);
         assert!(!is_in_combat(&w, c), "no state is 0");
         for state in [0, 2, 3, -1] {
-            w.get_mut(c).unwrap().state.insert("combat_state", state);
+            w.get_mut(c)
+                .unwrap()
+                .creature
+                .combat
+                .set_state(crate::game::combat::combat_data::CombatState::from_script(state));
             assert!(!is_in_combat(&w, c), "state {state}");
         }
     }
@@ -1797,9 +1813,13 @@ mod approach_tests {
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         for state in [0, 1, 2] {
-            w.get_mut(c).unwrap().state.insert("combat_state", state);
+            w.get_mut(c)
+                .unwrap()
+                .creature
+                .combat
+                .set_state(crate::game::combat::combat_data::CombatState::from_script(state));
             let first = is_in_combat(&w, c);
-            assert_eq!(w.get(c).unwrap().state.get("combat_state"), Some(&state));
+            assert_eq!(w.get(c).unwrap().creature.combat.state().script_value(), state);
             assert_eq!(is_in_combat(&w, c), first);
         }
     }

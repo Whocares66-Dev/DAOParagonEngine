@@ -137,7 +137,7 @@ pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
     distance < FIGHT_SHOW_DISTANCE
         && world
             .get(o)
-            .and_then(|c| c.creature.attack_target)
+            .and_then(|c| c.creature.combat.attack_target())
             .is_some_and(|target| members(world).contains(&target))
 }
 
@@ -845,9 +845,9 @@ mod tests {
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(in_scene(&w, c));
         // Under 60 m and fighting a party member, it is shown at any detail; with no target, not.
-        w.get_mut(c).unwrap().creature.attack_target = Some(hero);
+        w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(hero));
         assert!(shown_at(&w, c, 59.0) && !shown_at(&w, c, 61.0));
-        w.get_mut(c).unwrap().creature.attack_target = None;
+        w.get_mut(c).unwrap().creature.combat.set_attack_target(None);
         assert!(!shown_at(&w, c, 59.0));
         // One bound to the conversation running is the pass's to leave as it was; not while its conversation is being
         // deleted (`Conversation::HasParticipant` answers false then).
@@ -891,11 +891,11 @@ mod tests {
         let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", here, Vec3::ZERO);
         w.interface.creature_show_distance = creature_show_distance(0);
-        w.get_mut(a).unwrap().creature.attack_target = Some(b);
-        w.get_mut(b).unwrap().creature.attack_target = Some(a);
+        w.get_mut(a).unwrap().creature.combat.set_attack_target(Some(b));
+        w.get_mut(b).unwrap().creature.combat.set_attack_target(Some(a));
         assert!(!shown_at(&w, a, 40.0) && !shown_at(&w, b, 40.0));
         // The same distance against the party keeps it in.
-        w.get_mut(a).unwrap().creature.attack_target = Some(hero);
+        w.get_mut(a).unwrap().creature.combat.set_attack_target(Some(hero));
         assert!(shown_at(&w, a, 40.0));
         // Hidden, it is out of the scene once the fade is over and counts the time away.
         let shown = shown_at(&w, b, 40.0);

@@ -22,7 +22,7 @@
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
 use crate::game::combat::attack::RESULT_MISS;
-use crate::game::combat::attack::combat_data::{Hand, Swing};
+use crate::game::combat::attack::attack_record::{Hand, Swing};
 use crate::game::combat::projectile::{Flying, RESULT_BLOCKED, Struck};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;

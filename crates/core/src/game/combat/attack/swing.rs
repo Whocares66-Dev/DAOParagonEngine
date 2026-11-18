@@ -5,8 +5,8 @@ use crate::game::combat::attack::COMMAND_PENDING;
 use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::RESULT_DEATHBLOW;
 use crate::game::combat::attack::TARGET_DESTROYED;
-use crate::game::combat::attack::combat_data::Hand;
-use crate::game::combat::attack::combat_data::Swing;
+use crate::game::combat::attack::attack_record::Hand;
+use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::line_of_sight::attack_sight_ray;
 use crate::game::combat::attack::reach::in_striking_reach;
 use crate::math::Vec3;
@@ -50,8 +50,6 @@ pub fn on_anim_event_attack_impact(f: &mut Functions<'_>, attacker: u32, event_t
     }
     let mut blow = Swing {
         hands: [Hand::default(); 2],
-        duration: None,
-        aim_loop: None,
         left: !swing_is_main_hand(event_text),
     };
     blow.hands[hand] = record;
@@ -126,8 +124,6 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
     let swing_now = |world: &World| {
         world.get(attacker).map(|o| Swing {
             hands: o.creature.attack.hands,
-            duration: o.creature.attack.duration,
-            aim_loop: o.creature.attack.aim_loop,
             left: false,
         })
     };
@@ -159,7 +155,13 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
         return Ok(swing);
     }
     // Swing 0x007A8961 `TEST AL, AL; JNZ 0x007a898c`, else 0x007A8965 `OR EAX, 0xffffffff`.
-    if swing_results(swing.hands[0].result, swing.hands[1].result, 0).is_none() {
+    if swing_results(
+        swing.hands[0].result,
+        swing.hands[1].result,
+        crate::game::combat::combat_data::WeaponStyle::None,
+    )
+    .is_none()
+    {
         return Err(FAILED);
     }
     Ok(swing)
@@ -230,7 +232,11 @@ pub fn merge_attack_results(a: i32, b: i32) -> i32 {
 /// The branches: 0x006A40F1-0x006A40F7 both 0 to 0x006A418A (`XOR AL, AL`); 0x006A40FD/0x006A4106 `CMP ESI|EDI, 0x4; JZ
 /// 0x006a418a`; 0x006A410B/0x006A4115 the folds of 2; 0x006A4125 the mask 3, and 0x006A4130 `CMP EAX, 0x2` (the weapon style)
 /// for the per-hand bits of 9, 3, 1 (0x006A4135-0x006A4171); 0x006A4177 `CALL MergeAttackResults`.
-pub fn swing_results(main: i32, off: i32, weapon_style: i32) -> Option<(i32, u8)> {
+pub fn swing_results(
+    main: i32,
+    off: i32,
+    weapon_style: crate::game::combat::combat_data::WeaponStyle,
+) -> Option<(i32, u8)> {
     if (main == 0 && off == 0) || main == RESULT_DEATHBLOW || off == RESULT_DEATHBLOW {
         return None;
     }
@@ -243,7 +249,7 @@ pub fn swing_results(main: i32, off: i32, weapon_style: i32) -> Option<(i32, u8)
 /// The key the swing's animation is picked by (`CSSubActionHandler::Swing` 0x007A87C0, 0x007A8980-0x007A89EA): the forced result
 /// over every hand (mask 3) where the command forces one, else [`swing_results`] of its hands. A result of 0 plays no clip and
 /// the swing is over at once, with no impact.
-pub fn swing_key(swing: &Swing, forced: i32, weapon_style: i32) -> (i32, u8) {
+pub fn swing_key(swing: &Swing, forced: i32, weapon_style: crate::game::combat::combat_data::WeaponStyle) -> (i32, u8) {
     if forced != 0 {
         // `CSSubActionHandler::Swing` 0x007A87C0: 0x007A8984 `MOV dword ptr [ESP + 0x2c], 0x3`.
         return (forced, 3);
@@ -283,7 +289,7 @@ pub fn swing_lunge(
     // 0x007A8AA5 `TEST EBX, EBX; JZ 0x007a8bac` (no creature target: no lunge); 0x007A8AAD-0x007A8AD2: the target's combat data
     // (+0xC60) with +4 the attacker (`CMP EAX, [ECX + 0x4]; JNZ`) and `IsRootMotionLunging` true (`JNZ 0x007a8bac`) skips it.
     if t.kind != crate::world::state::object::ObjectType::Creature
-        || (t.creature.attack_target == Some(attacker) && t.creature.lunging)
+        || (t.creature.combat.attack_target() == Some(attacker) && t.creature.lunging)
     {
         return Ok(None);
     }
@@ -408,17 +414,17 @@ pub fn blend_length_ms(ms: i32) -> i32 {
     crate::game::performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH)
 }
 
-/// [`SwingTiming`] for a clip of `length` seconds (none: the creature has none to play) and the scripts' `duration` (none
-/// or not above 0: not set). The times are the exe's whole milliseconds: the scripts' `SetAttackDuration` stores
-/// `trunc(seconds x 1000.0)` (0x00659D30, DAOLib dev/script_commands/objects.md) and the clip's length is its node's in
-/// milliseconds (`AnimationLength`, `ftol`), both [`crate::ai::ai_slice::ms_of`]. `PlayAttackAnimationRow` (0x006A41A0, read
+/// [`SwingTiming`] for a clip of `length` seconds (none: the creature has none to play) and the scripts' attack time in
+/// whole milliseconds (not above 0: not set; `SetAttackDuration` stores `trunc(seconds x 1000.0)`, 0x00659D30, kept by
+/// [`crate::game::combat::combat_data::CombatData`]). The clip's length is its node's in milliseconds (`AnimationLength`,
+/// `ftol`, [`crate::ai::ai_slice::ms_of`]). `PlayAttackAnimationRow` (0x006A41A0, read
 /// 2026-11-06) gates the scripts' time by its value alone (`[+0xC60]+0x64 > 0`), whatever the creature: with it the fade is
 /// `BlendLength(D)`, the speed `(L - BlendLength(D)) / D` and the swing lasts `D`; without it the fade is `BlendLength(L)`,
 /// the speed 1 and the swing lasts `L - BlendLength(L)` ([`blend_length_ms`]).
-pub fn swing_timing(duration: Option<f32>, length: Option<f32>, fallback: f32) -> SwingTiming {
+pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>, fallback: f32) -> SwingTiming {
     let whole = |seconds: f32| crate::ai::ai_slice::ms_of(seconds) as i32;
     let secs = crate::ai::movement::ms_seconds;
-    let asked = duration.map(whole).filter(|d| *d > 0);
+    let asked = Some(attack_duration_ms).filter(|d| *d > 0);
     match (asked, length.map(whole)) {
         (Some(d), Some(l)) => {
             let blend = blend_length_ms(d);
@@ -479,7 +485,7 @@ mod tests {
     use super::*;
     use crate::TABLE_APPEARANCE;
     use crate::game::combat::attack::RESULT_MISS;
-    use crate::game::combat::attack::combat_data::Hand;
+    use crate::game::combat::attack::attack_record::Hand;
     use crate::game::combat::attack::tests_support::Table;
     use crate::game::combat::attack::tests_support::command_result;
     use crate::game::combat::attack::tests_support::fight;
@@ -521,7 +527,7 @@ mod tests {
                 effect: -1
             }
         );
-        assert_eq!(swing.duration, Some(1.25));
+        assert_eq!(world.get(attacker).unwrap().creature.combat.attack_duration_ms(), 1250);
         assert!(!swing.missed());
         // GetAttackImpactDamageEffect(attacker, kept_id) is the main hand's impact, 5 damage.
         let stack = crate::game::combat::tests::call(
@@ -567,9 +573,22 @@ mod tests {
     fn get_attack_impact_damage_effect_0x007c3770_takes_the_effect_out() {
         let (mut world, _, attacker, _) = fight(1, 0);
         let e = kept_effect(7, 5.0);
-        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, e.clone())];
+        world
+            .get_mut(attacker)
+            .unwrap()
+            .creature
+            .combat
+            .store_impact_effect(e.clone());
         assert_eq!(impact_effect(&mut world, attacker, 7), e);
-        assert!(world.get(attacker).unwrap().creature.attack.effects.is_empty());
+        assert!(
+            world
+                .get(attacker)
+                .unwrap()
+                .creature
+                .combat
+                .impact_effects()
+                .all(|k| k.id != 7)
+        );
         assert_eq!(impact_effect(&mut world, attacker, 7), EffectData::default());
     }
 
@@ -669,7 +688,12 @@ mod tests {
         let (mut world, _, attacker, target) = fight(1, 0);
         world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
         world.get_mut(attacker).unwrap().set_facing(-90.0);
-        world.get_mut(target).unwrap().creature.attack_target = Some(attacker);
+        world
+            .get_mut(target)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(attacker));
         world.get_mut(target).unwrap().creature.lunging = true;
         assert_eq!(
             swing_lunge(
@@ -680,7 +704,7 @@ mod tests {
             ),
             Ok(None)
         );
-        world.get_mut(target).unwrap().creature.attack_target = None;
+        world.get_mut(target).unwrap().creature.combat.set_attack_target(None);
         assert!(
             swing_lunge(
                 &mut Functions::new(&mut world),
@@ -717,7 +741,7 @@ mod tests {
     fn a_humanoids_swing_lasts_the_scripts_time_and_the_clip_is_fitted_to_it() {
         // Alistair: a clip of 2.4 s fitted to 1.9 s: the speed takes the fade's fifth off the clip.
         // The times are whole milliseconds (0x00659D30's trunc): 1.5 s and 2.5 s are exact.
-        let t = swing_timing(Some(1.5), Some(2.5), 1.5);
+        let t = swing_timing(1500, Some(2.5), 1.5);
         assert!((t.seconds - 1.5).abs() < 1e-6 && (t.fade.unwrap() - 0.3).abs() < 1e-6);
         assert!((t.speed - (2.5 - 0.3) / 1.5).abs() < 1e-6);
         // BlendLength (0x00694FE0) truncates the fifth: 1999 ms gives 399, not 399.8.
@@ -728,24 +752,24 @@ mod tests {
     /// creature is (the gate is the time's value alone).
     #[test]
     fn a_swing_without_the_scripts_time_is_the_clips_less_a_fifth() {
-        let t = swing_timing(None, Some(2.0), 1.5);
+        let t = swing_timing(0, Some(2.0), 1.5);
         assert!((t.seconds - 1.6).abs() < 1e-6 && t.speed == 1.0 && (t.fade.unwrap() - 0.4).abs() < 1e-6);
-        assert_eq!(swing_timing(Some(1.0), Some(2.0), 1.5).seconds, 1.0);
+        assert_eq!(swing_timing(1000, Some(2.0), 1.5).seconds, 1.0);
         // No clip at all: the time asked for, else the fallback, and no fade.
-        assert_eq!(swing_timing(Some(1.0), None, 1.5).seconds, 1.0);
-        assert_eq!(swing_timing(None, None, 1.5).seconds, 1.5);
-        assert_eq!(swing_timing(Some(0.0), None, 1.5).seconds, 1.5);
-        assert_eq!(swing_timing(None, None, 1.5).fade, None);
+        assert_eq!(swing_timing(1000, None, 1.5).seconds, 1.0);
+        assert_eq!(swing_timing(0, None, 1.5).seconds, 1.5);
+        assert_eq!(swing_timing(0, None, 1.5).seconds, 1.5);
+        assert_eq!(swing_timing(0, None, 1.5).fade, None);
     }
 
     /// The gate is the duration's value alone (0x006A41FE `JLE`): 0 or below is no duration, the clip's own timing.
     #[test]
     fn a_duration_not_above_zero_is_no_duration() {
-        let none = swing_timing(None, Some(2.0), SWING_SECONDS);
-        assert_eq!(swing_timing(Some(0.0), Some(2.0), SWING_SECONDS), none);
-        assert_eq!(swing_timing(Some(-1.0), Some(2.0), SWING_SECONDS), none);
+        let none = swing_timing(0, Some(2.0), SWING_SECONDS);
+        assert_eq!(swing_timing(0, Some(2.0), SWING_SECONDS), none);
+        assert_eq!(swing_timing(-1000, Some(2.0), SWING_SECONDS), none);
         // A thousandth is a whole millisecond above 0: taken.
-        let d = swing_timing(Some(0.001), Some(2.0), SWING_SECONDS);
+        let d = swing_timing(1, Some(2.0), SWING_SECONDS);
         assert!((d.seconds - 0.001).abs() < 1e-6, "{d:?}");
     }
 
@@ -753,12 +777,12 @@ mod tests {
     /// milliseconds; a clip of 4 ms has a blend of 0 ms, an instant fade.
     #[test]
     fn a_swings_fade_lasts_the_blends_milliseconds() {
-        let t = swing_timing(None, Some(1.0), SWING_SECONDS);
+        let t = swing_timing(0, Some(1.0), SWING_SECONDS);
         assert!(
             (t.fade.unwrap() - blend_length_ms(1000) as f32 / 1000.0).abs() < 1e-6,
             "{t:?}"
         );
-        let tiny = swing_timing(None, Some(0.004), SWING_SECONDS);
+        let tiny = swing_timing(0, Some(0.004), SWING_SECONDS);
         assert_eq!(blend_length_ms(4), 0);
         assert_eq!(tiny.fade, Some(0.0));
         assert!((tiny.seconds - 0.004).abs() < 1e-6, "{tiny:?}");
@@ -770,10 +794,10 @@ mod tests {
     fn a_swings_fifth_truncates_in_whole_milliseconds() {
         assert_eq!(blend_length_ms(1999), 399);
         assert_eq!(blend_length_ms(2000), 400);
-        let odd = swing_timing(None, Some(1.9995), SWING_SECONDS);
+        let odd = swing_timing(0, Some(1.9995), SWING_SECONDS);
         assert!((odd.fade.unwrap() - 0.399).abs() < 1e-6, "{odd:?}");
         assert!((odd.seconds - 1.6).abs() < 1e-6, "{odd:?}");
-        let even = swing_timing(None, Some(2.0), SWING_SECONDS);
+        let even = swing_timing(0, Some(2.0), SWING_SECONDS);
         assert!((even.seconds - 1.6).abs() < 1e-6, "{even:?}");
     }
 
@@ -796,18 +820,41 @@ mod tests {
         assert_eq!(merge_attack_results(5, 1), 0);
         // The swing fails with no result or a deathblow in either hand (GetSwingResults 0x006A40D0); a dual wielder's mask
         // names the hands that attacked, any other creature's is 3.
-        assert_eq!(swing_results(0, 0, 0), None);
-        assert_eq!(swing_results(1, RESULT_DEATHBLOW, 2), None);
-        assert_eq!(swing_results(9, 0, 1), Some((9, 3)));
-        assert_eq!(swing_results(0, 2, 2), Some((1, 2)));
-        assert_eq!(swing_results(5, 0, 2), Some((5, 0)));
+        assert_eq!(
+            swing_results(0, 0, crate::game::combat::combat_data::WeaponStyle::None),
+            None
+        );
+        assert_eq!(
+            swing_results(
+                1,
+                RESULT_DEATHBLOW,
+                crate::game::combat::combat_data::WeaponStyle::of_number(2)
+            ),
+            None
+        );
+        assert_eq!(
+            swing_results(9, 0, crate::game::combat::combat_data::WeaponStyle::of_number(1)),
+            Some((9, 3))
+        );
+        assert_eq!(
+            swing_results(0, 2, crate::game::combat::combat_data::WeaponStyle::of_number(2)),
+            Some((1, 2))
+        );
+        assert_eq!(
+            swing_results(5, 0, crate::game::combat::combat_data::WeaponStyle::of_number(2)),
+            Some((5, 0))
+        );
     }
 
     /// 0x006A40F1-0x006A40F7: both hands 0 answer false (0x006A418A `XOR AL, AL`), whatever the weapon style.
     #[test]
     fn get_swing_results_0x006a40d0_fails_with_both_hands_empty() {
         for style in [0, 1, 2, 3] {
-            assert_eq!(swing_results(0, 0, style), None, "style {style}");
+            assert_eq!(
+                swing_results(0, 0, crate::game::combat::combat_data::WeaponStyle::of_number(style)),
+                None,
+                "style {style}"
+            );
         }
     }
 
@@ -817,12 +864,20 @@ mod tests {
         for other in [0, 1, 2, RESULT_MISS, RESULT_DEATHBLOW, RESULT_BLOCKED, 9] {
             for style in [0, 2] {
                 assert_eq!(
-                    swing_results(RESULT_DEATHBLOW, other, style),
+                    swing_results(
+                        RESULT_DEATHBLOW,
+                        other,
+                        crate::game::combat::combat_data::WeaponStyle::of_number(style)
+                    ),
                     None,
                     "main 4, off {other}"
                 );
                 assert_eq!(
-                    swing_results(other, RESULT_DEATHBLOW, style),
+                    swing_results(
+                        other,
+                        RESULT_DEATHBLOW,
+                        crate::game::combat::combat_data::WeaponStyle::of_number(style)
+                    ),
                     None,
                     "main {other}, off 4"
                 );
@@ -845,15 +900,25 @@ mod tests {
             (RESULT_BLOCKED, 0),
         ] {
             assert_eq!(
-                swing_results(main, off, 0).map(|(result, _)| result),
+                swing_results(main, off, crate::game::combat::combat_data::WeaponStyle::None).map(|(result, _)| result),
                 Some(merge_attack_results(main, off)),
                 "{main} {off}"
             );
         }
-        assert_eq!(swing_results(9, 0, 0), Some((9, 3)));
-        assert_eq!(swing_results(RESULT_MISS, RESULT_MISS, 0), Some((RESULT_MISS, 3)));
         assert_eq!(
-            swing_results(1, 9, 0),
+            swing_results(9, 0, crate::game::combat::combat_data::WeaponStyle::None),
+            Some((9, 3))
+        );
+        assert_eq!(
+            swing_results(
+                RESULT_MISS,
+                RESULT_MISS,
+                crate::game::combat::combat_data::WeaponStyle::None
+            ),
+            Some((RESULT_MISS, 3))
+        );
+        assert_eq!(
+            swing_results(1, 9, crate::game::combat::combat_data::WeaponStyle::None),
             Some((0, 3)),
             "a hit beside a backstab merges to 0"
         );
@@ -862,11 +927,24 @@ mod tests {
     /// 0x006A410B and 0x006A4115: a 2 (a critical) counts as 1 before the merge and the hand bits.
     #[test]
     fn get_swing_results_0x006a40d0_counts_a_critical_as_a_hit() {
-        assert_eq!(swing_results(2, 0, 0), Some((1, 3)));
-        assert_eq!(swing_results(2, RESULT_MISS, 0), swing_results(1, RESULT_MISS, 0));
-        assert_eq!(swing_results(2, 2, 2), Some((1, 3)));
         assert_eq!(
-            swing_results(RESULT_BLOCKED, 2, 2),
+            swing_results(2, 0, crate::game::combat::combat_data::WeaponStyle::None),
+            Some((1, 3))
+        );
+        assert_eq!(
+            swing_results(2, RESULT_MISS, crate::game::combat::combat_data::WeaponStyle::None),
+            swing_results(1, RESULT_MISS, crate::game::combat::combat_data::WeaponStyle::None)
+        );
+        assert_eq!(
+            swing_results(2, 2, crate::game::combat::combat_data::WeaponStyle::of_number(2)),
+            Some((1, 3))
+        );
+        assert_eq!(
+            swing_results(
+                RESULT_BLOCKED,
+                2,
+                crate::game::combat::combat_data::WeaponStyle::of_number(2)
+            ),
             Some((0, 2)),
             "the off hand's 2 sets bit 1"
         );
@@ -879,7 +957,12 @@ mod tests {
         for style in [0, 1, 3, 4] {
             for (main, off) in [(1, 0), (0, 1), (RESULT_BLOCKED, 0), (0, RESULT_BLOCKED), (9, 9)] {
                 assert_eq!(
-                    swing_results(main, off, style).map(|(_, mask)| mask),
+                    swing_results(
+                        main,
+                        off,
+                        crate::game::combat::combat_data::WeaponStyle::of_number(style)
+                    )
+                    .map(|(_, mask)| mask),
                     Some(3),
                     "style {style}: {main} {off}"
                 );
@@ -894,25 +977,21 @@ mod tests {
         let (mut world, _, attacker, _) = fight(1, 0);
         // A main hand's hit with the off hand idle: the merge is 1 (0x0069F555), only the mask follows the style.
         let swing = swing_of(1);
-        let key = |world: &World| {
-            swing_key(
-                &swing,
-                0,
-                crate::world::creature::drawn_weapons::weapon_style(world.get(attacker).unwrap()),
-            )
-        };
+        let key = |world: &World| swing_key(&swing, 0, world.get(attacker).unwrap().creature.combat.weapon_style());
         assert_eq!(key(&world), (1, 3));
         world
             .get_mut(attacker)
             .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::WEAPON_STYLE, 2);
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::DualWield);
         assert_eq!(key(&world), (1, 1));
         world
             .get_mut(attacker)
             .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::WEAPON_STYLE, 3);
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::TwoHanded);
         assert_eq!(key(&world), (1, 3));
     }
 
@@ -922,11 +1001,20 @@ mod tests {
     fn get_swing_results_0x006a40d0_a_failure_leaves_the_key_empty() {
         let mut swing = swing_of(RESULT_DEATHBLOW);
         swing.hands[1].result = 1;
-        assert_eq!(swing_key(&swing, 0, 2), (0, 3));
+        assert_eq!(
+            swing_key(&swing, 0, crate::game::combat::combat_data::WeaponStyle::of_number(2)),
+            (0, 3)
+        );
         let mut empty = swing_of(0);
         empty.hands[1].result = 0;
-        assert_eq!(swing_key(&empty, 0, 2), (0, 3));
-        assert_eq!(swing_key(&empty, 0, 0), (0, 3));
+        assert_eq!(
+            swing_key(&empty, 0, crate::game::combat::combat_data::WeaponStyle::of_number(2)),
+            (0, 3)
+        );
+        assert_eq!(
+            swing_key(&empty, 0, crate::game::combat::combat_data::WeaponStyle::None),
+            (0, 3)
+        );
     }
 
     /// A forced result (CommandAttack's nForcedResult) plays that result and runs no COMMAND_PENDING, so no roll is made and the
@@ -940,8 +1028,19 @@ mod tests {
             let mut f = Functions::new(&mut world);
             f.scripts = Some(&mut scripts);
             let swing = attack_pending(&mut f, attacker, target, ranged).unwrap();
-            assert_eq!(swing.duration, None, "the scripts did not run");
-            assert_eq!(swing_key(&swing, forced_result(&world, attacker), 0), (RESULT_MISS, 3));
+            assert_eq!(
+                f.world.get(attacker).unwrap().creature.combat.attack_duration_ms(),
+                0,
+                "the scripts did not run"
+            );
+            assert_eq!(
+                swing_key(
+                    &swing,
+                    forced_result(&world, attacker),
+                    crate::game::combat::combat_data::WeaponStyle::None
+                ),
+                (RESULT_MISS, 3)
+            );
             let main = world.get(attacker).unwrap().creature.attack.hands[0].result;
             assert_eq!(main, if ranged { RESULT_MISS } else { 0 }, "ranged {ranged}");
         }
@@ -1232,7 +1331,11 @@ mod tests {
         world.get_mut(attacker).unwrap().current.as_mut().unwrap().ints = vec![RESULT_MISS];
         world.get_mut(attacker).unwrap().command_result = 0;
         let swing = shot(&mut world, &mut scripts, attacker, target).unwrap();
-        assert_eq!(swing.duration, None, "the scripts did not run");
+        assert_eq!(
+            world.get(attacker).unwrap().creature.combat.attack_duration_ms(),
+            0,
+            "the scripts did not run"
+        );
         assert_eq!(swing.hands[0].result, RESULT_MISS);
         assert_eq!(
             world.get(attacker).unwrap().creature.attack.hands[0].result,
@@ -1568,7 +1671,7 @@ mod combat_tests {
     use crate::game::combat::attack::ATTACK_IMPACT;
     use crate::game::combat::attack::FAILED;
     use crate::game::combat::attack::RESULT_MISS;
-    use crate::game::combat::attack::combat_data::Hand;
+    use crate::game::combat::attack::attack_record::Hand;
     use crate::game::combat::attack::swing::LEFT_SWING;
     use crate::game::combat::attack::swing::attack_end;
     use crate::game::combat::attack::swing::impact_hand;

@@ -46,7 +46,7 @@ pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
     if o == controlled(world) {
         return AI_CONTROLLED;
     }
-    if c.state.get("combat_state").is_some_and(|s| *s != 0) {
+    if !c.creature.combat.state().is_out() {
         return banded(world, o, 2);
     }
     if in_party(world, o) {
@@ -642,7 +642,11 @@ mod tests {
         let c = banded_creature(&mut w);
         w.set_dead_for_test(c, dead);
         if in_combat {
-            w.get_mut(c).unwrap().state.insert("combat_state", 1);
+            w.get_mut(c)
+                .unwrap()
+                .creature
+                .combat
+                .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         }
         if band.is_none() {
             w.get_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;

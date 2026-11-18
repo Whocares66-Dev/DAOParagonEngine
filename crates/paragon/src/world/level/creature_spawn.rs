@@ -53,8 +53,8 @@ pub(super) struct Creature {
     /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads (`paragon_core::game_modes::staging::EYE_NODES`), by name in
     /// lower case.
     pub(super) bind: bevy::platform::collections::HashMap<String, Vec3>,
-    /// The weapon set record its weapons make (`CCCombatData` +0x1C, `weapon_record`): -1 none, 0 OW, 1 WS, 2 TW, 3 DW.
-    pub(super) record: i32,
+    /// The weapon set record its weapons make (`CCCombatData` +0x1C, `weapon_record`).
+    pub(super) record: paragon_core::game::combat::combat_data::WeaponSet,
     /// The trees of its animation set as its model is built (`paragon_core::animation::trees::built_trees`), then the
     /// arrangements a draw, a sheathe and the combat trees put the list in (`arrangements`): the clips of the figure are made for
     /// each.
@@ -100,9 +100,13 @@ fn base_item_of(install: &Index, equipment: &[daolib_sys::LookItem], slot: i32) 
 /// The weapon set record a creature's equipment makes (`CCCombatData::ChooseWeaponSetRecord` 0x007C3500, from
 /// `RefreshWeaponStyleTrees` 0x006B8D40; lib-agent-2, wstyle.md): only a creature whose apr_base CombatModelTree is
 /// `combat_humanoid` has one, chosen by the base items of its main and off hand (bitm_base's Type and whether its
-/// EquippableSlots is 1, two-handed): `paragon_core::animation::trees::choose_weapon_set_record`. -1 is none: a staff, bow or
-/// crossbow has no record, its trees are the item's own WieldModel (`WieldTrees`).
-fn weapon_record(install: &Index, appearance: Option<i32>, equipment: &[daolib_sys::LookItem]) -> i32 {
+/// EquippableSlots is 1, two-handed): `paragon_core::game::combat::combat_data::WeaponSet::choose`. A staff, bow or crossbow makes the none
+/// record, its trees the item's own WieldModel (`WieldTrees`).
+fn weapon_record(
+    install: &Index,
+    appearance: Option<i32>,
+    equipment: &[daolib_sys::LookItem],
+) -> paragon_core::game::combat::combat_data::WeaponSet {
     const MAIN: i32 = 0;
     const OFFHAND: i32 = 1;
     let humanoid = appearance
@@ -112,7 +116,7 @@ fn weapon_record(install: &Index, appearance: Option<i32>, equipment: &[daolib_s
                 .is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid"))
         });
     if !humanoid {
-        return -1;
+        return paragon_core::game::combat::combat_data::WeaponSet::None;
     }
     let number = |row: i32, column: &str| {
         install
@@ -127,7 +131,7 @@ fn weapon_record(install: &Index, appearance: Option<i32>, equipment: &[daolib_s
             number(base, "EquippableSlots") == Some(1),
         ))
     };
-    paragon_core::animation::trees::choose_weapon_set_record(hand(MAIN), hand(OFFHAND))
+    paragon_core::game::combat::combat_data::WeaponSet::choose(hand(MAIN), hand(OFFHAND))
 }
 
 /// The trees of a creature's animation set as `BuildModel` builds it (`paragon_core::animation::trees::built_trees`), for its
@@ -138,7 +142,7 @@ fn built_arrangements(
     appearance: Option<i32>,
     gender: i32,
     equipment: &[daolib_sys::LookItem],
-    record: i32,
+    record: paragon_core::game::combat::combat_data::WeaponSet,
 ) -> Vec<paragon_core::animation::trees::TreeSet> {
     use paragon_core::animation::trees::{AppearanceTrees, WieldModel, WieldTrees, built_trees};
     let data = crate::scripting::install_data::InstallData::new(install, None);
@@ -693,7 +697,7 @@ pub(super) fn spawn_creature(
     let record = weapon_record(install, appearance, &equipment);
     let arrangements = built_arrangements(install, appearance, gender, &equipment, record);
     if !wielded.is_empty() {
-        info!("{file}: fights in the weapon set record {record}");
+        info!("{file}: fights in the weapon set record {record:?}");
     }
     if !wielded.is_empty() {
         commands.entity(body_node).insert(Weapons(wielded));

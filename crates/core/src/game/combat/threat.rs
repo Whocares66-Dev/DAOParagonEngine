@@ -188,10 +188,7 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     let world = &mut *f.world;
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get(id) else { return };
-    if o.kind != ObjectType::Creature
-        || o.creature.threat.is_empty()
-        || o.state.get("combat_state").copied().unwrap_or(0) == 0
-    {
+    if o.kind != ObjectType::Creature || o.creature.combat.threat().is_empty() || o.creature.combat.state().is_out() {
         return;
     }
     // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
@@ -201,7 +198,8 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     // gets 0.
     let proximities: Vec<f32> = o
         .creature
-        .threat
+        .combat
+        .threat()
         .entries
         .iter()
         .map(|e| {
@@ -212,7 +210,7 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
         })
         .collect();
     if let Some(o) = world.get_mut(id) {
-        o.creature.threat.cool_and_sort(by, proximities);
+        o.creature.combat.threat_mut().cool_and_sort(by, proximities);
     }
 }
 
@@ -508,9 +506,11 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let e = w.add(ObjectType::Creature, "e", "e", area, Vec3::new(90.0, 0.0, 0.0));
         let o = w.get_mut(c).unwrap();
-        o.state.insert("combat_state", 1);
+        o.creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         o.properties.insert((THREAT_DECREASE_RATE, BASE), rate);
-        o.creature.threat = ThreatTable::from_rows(&[(e, 20.0, 0.0)]);
+        *o.creature.combat.threat_mut() = ThreatTable::from_rows(&[(e, 20.0, 0.0)]);
         (c, e)
     }
 
@@ -519,11 +519,11 @@ mod tests {
     }
 
     fn table(w: &World, c: u32) -> Entries {
-        w.get(c).unwrap().creature.threat.rows()
+        w.get(c).unwrap().creature.combat.threat().rows()
     }
 
     fn set(w: &mut World, c: u32, rows: &[(u32, f32, f32)]) {
-        w.get_mut(c).unwrap().creature.threat = ThreatTable::from_rows(rows);
+        *w.get_mut(c).unwrap().creature.combat.threat_mut() = ThreatTable::from_rows(rows);
     }
 
     /// An enemy creature at `at` in `c`'s area.
@@ -546,7 +546,11 @@ mod tests {
         let near = enemy(&mut w, c, Vec3::ZERO);
         let before = [(e, 20.0, 7.0), (near, 1.0, 0.0)];
         set(&mut w, c, &before);
-        w.get_mut(c).unwrap().state.insert("combat_state", 0);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::Out);
         update(&mut w, c, 1000.0);
         assert_eq!(table(&w, c), before);
 
@@ -735,6 +739,6 @@ mod tests {
         assert_eq!(table(&w, c), [(near, 10.0, 50.0), (far, 20.0, 0.0), (tie, 20.0, 0.0)]);
         set(&mut w, c, &[]);
         update(&mut w, c, 1000.0);
-        assert!(w.get(c).unwrap().creature.threat.is_empty());
+        assert!(w.get(c).unwrap().creature.combat.threat().is_empty());
     }
 }

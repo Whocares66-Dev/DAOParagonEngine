@@ -126,7 +126,7 @@ pub fn creature_can_glow(
         || crate::gui::explore_actions::is_hostile(world, creature)
         || crate::game::party::membership::in_party(world, creature)
         || world.game_mode_controller.mode() != crate::gui::GameMode::Combat
-        || o.state.get("combat_state").copied().unwrap_or(0) != 0
+        || !o.creature.combat.state().is_out()
 }
 
 /// `GameModeExplore::UpdateHoverObject` (0x0070D170), from the explore (and combat) mode's update: the hover object after
@@ -374,7 +374,9 @@ mod tests {
         crate::game::party::membership::set_follower_state(w, c, crate::game::party::membership::ACTIVE);
         let o = w.get_mut(c).unwrap();
         o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
-        o.state.insert("combat_state", 1);
+        o.creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
     }
 
@@ -671,7 +673,11 @@ mod tests {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
         for (word, glows) in [(0, false), (1, true), (2, true), (-1, true)] {
-            w.get_mut(c).unwrap().state.insert("combat_state", word);
+            w.get_mut(c)
+                .unwrap()
+                .creature
+                .combat
+                .set_state(crate::game::combat::combat_data::CombatState::from_script(word));
             assert_eq!(creature_can_glow(&w, None, c), glows, "{word}");
         }
     }

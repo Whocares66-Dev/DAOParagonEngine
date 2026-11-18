@@ -752,7 +752,7 @@ pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
         .and_then(|p| p.projectile.as_ref());
     match projectile {
         None => AttackSlot {
-            slot: o.creature.attack_target,
+            slot: o.creature.combat.attack_target(),
             aim: AimInfo::default(),
         },
         Some(p) if p.target != crate::scripting::value::OBJECT_INVALID => AttackSlot {
@@ -3575,7 +3575,12 @@ mod tests {
         let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(attack_slot(&world, archer), AttackSlot::default());
-        world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
+        world
+            .get_mut(archer)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(foe));
         assert_eq!(attack_slot(&world, archer).slot, Some(foe));
         let arrow = world.add(
             ObjectType::Projectile,
@@ -4697,7 +4702,12 @@ mod look_at_tests {
         let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(attack_slot(&world, archer).slot, None);
-        world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
+        world
+            .get_mut(archer)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(foe));
         assert_eq!(attack_slot(&world, archer).slot, Some(foe));
         let arrow = world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, Vec3::ZERO);
         let shot = |target| Projectile {
@@ -4766,7 +4776,12 @@ mod look_at_tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
-        world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
+        world
+            .get_mut(archer)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(foe));
         (world, archer, foe)
     }
 

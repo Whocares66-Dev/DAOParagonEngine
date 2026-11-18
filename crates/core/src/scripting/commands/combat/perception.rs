@@ -134,7 +134,7 @@ impl Functions<'_> {
     // none (OBJECT_INVALID).
     pub(crate) fn get_attack_target(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let target = self.creature_only_mut(o).and_then(|c| c.attack_target);
+        let target = self.creature_only_mut(o).and_then(|c| c.combat.attack_target());
         m.push(Value::Object(target.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }

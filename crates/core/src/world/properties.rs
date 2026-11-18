@@ -1030,7 +1030,7 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     }
     // In combat is the combat state equal to 1, not merely set: CCCreature::Update hands
     // UpdateRegeneration `[[creature+0xC60]] == 1` (0x006BE80A..0x006BE81A, CMP dword [EAX],1; SETZ).
-    let in_combat = o.state.get("combat_state").copied().unwrap_or(0) == 1;
+    let in_combat = o.creature.combat.is_in_combat();
     let every = if in_combat {
         REGENERATE_EVERY_IN_COMBAT
     } else {
@@ -3758,12 +3758,20 @@ mod tests {
         regenerate(&mut w, 0.2);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
         // In combat: each 2 s, by the combat rate.
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         regenerate(&mut w, 4.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 16.0);
         // Only a combat state of exactly 1 is in combat (0x006BE810 CMP [[+0xC60]],1): another value
         // regenerates as out of combat, each 3 s by the explore rate.
-        w.get_mut(c).unwrap().state.insert("combat_state", 2);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
         regenerate(&mut w, 3.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 20.0);
         // The dead do not.
@@ -6770,7 +6778,11 @@ mod tests {
         assert_eq!(accumulated(&w, c), 500.0);
 
         let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         update_regeneration(&mut w, c, 2.5);
         assert_eq!(health(&w, c), 11.0, "2500 ms is a step in combat");
         assert_eq!(accumulated(&w, c), 500.0);
@@ -6791,7 +6803,11 @@ mod tests {
         assert_eq!(accumulated(&w, c), 250.0);
 
         let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         update_regeneration(&mut w, c, 2.0);
         assert_eq!(health(&w, c), 10.0, "exactly 2000 ms in combat is not a step");
         assert_eq!(accumulated(&w, c), 2000.0);
@@ -6872,7 +6888,11 @@ mod tests {
         let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
         update_regeneration(&mut w, c, 3.5);
         assert_eq!((health(&w, c), mana(&w, c)), (11.0, 52.0));
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         update_regeneration(&mut w, c, 2.0);
         assert_eq!((health(&w, c), mana(&w, c)), (16.0, 59.0));
     }
@@ -6896,7 +6916,11 @@ mod tests {
         let rows = update_regeneration_rows();
         let rates = [(HEALTH_REGEN, 40.0), (HEALTH_REGEN_COMBAT, 3.0)];
         let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         update_regeneration(&mut w, c, 2.5);
         assert_eq!(health(&w, c), 13.0);
     }
@@ -6919,7 +6943,11 @@ mod tests {
         let rows = update_regeneration_rows();
         let rates = [(HEALTH_REGEN, 2.0), (HEALTH_REGEN_COMBAT, 9.0)];
         let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         update_regeneration(&mut w, c, 2.5);
         assert_eq!(health(&w, c), 19.0);
     }

@@ -116,17 +116,12 @@ pub(super) fn stance(
         }
         if !performer.stance_known {
             // The creature's load.
-            let keeps_drawn = o
-                .state
-                .get(paragon_core::world::creature::drawn_weapons::TEMPLATE_DRAWN)
-                .copied()
-                .unwrap_or(0)
-                != 0;
+            let keeps_drawn = o.creature.combat.keeps_weapons_drawn();
             performer.stance_known = true;
             performer.stance_wanted = combat_state::combat_trees_at_load(
-                combat_state::combat_state(o),
+                o.creature.combat.state(),
                 keeps_drawn,
-                paragon_core::world::creature::drawn_weapons::weapons_drawn(o),
+                o.creature.combat.weapons_drawn(),
             );
         }
         for change in asked {

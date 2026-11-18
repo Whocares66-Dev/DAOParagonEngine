@@ -373,7 +373,7 @@ mod tests {
             .add_systems(Update, track_pending_target);
         let set = |app: &mut App, target: Option<u32>| {
             let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-            w.get_mut(hero).unwrap().creature.attack_target = target;
+            w.get_mut(hero).unwrap().creature.combat.set_attack_target(target);
         };
         app.update();
         assert_eq!(app.world().resource::<PendingTarget>().0, None);

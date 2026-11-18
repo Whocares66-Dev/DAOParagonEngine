@@ -195,7 +195,7 @@ pub(super) fn update_camera(
         } else {
             collected
                 .iter()
-                .filter_map(|&(member, _)| world.get(member)?.creature.attack_target)
+                .filter_map(|&(member, _)| world.get(member)?.creature.combat.attack_target())
                 .collect::<bevy::platform::collections::HashSet<_>>()
                 .into_iter()
                 .filter(|&t| paragon_core::game::combat::hostile_to(world, controlled, t))

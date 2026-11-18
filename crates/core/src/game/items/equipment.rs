@@ -27,8 +27,6 @@ const WEAPON_SET_COUNT: i32 = 2;
 use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::creature::drawn_weapons::WEAPON_RECORD;
-use crate::world::creature::drawn_weapons::WEAPON_STYLE;
 use crate::world::properties::MODIFIER;
 use crate::world::state::object::ObjectType;
 
@@ -649,12 +647,12 @@ impl Functions<'_> {
         }
     }
 
-    /// The weapon set record the creature's combat data holds (`CCCombatData` +0x1C): -1 none.
-    fn weapon_record(&self, creature: u32) -> i32 {
+    /// The weapon set record the creature's combat data holds (`CCCombatData` +0x1C).
+    fn weapon_record(&self, creature: u32) -> crate::game::combat::combat_data::WeaponSet {
         self.world
             .get(creature)
-            .and_then(|o| o.state.get(WEAPON_RECORD).copied())
-            .unwrap_or(-1)
+            .map(|o| o.creature.combat.weapon_set())
+            .unwrap_or_default()
     }
 
     /// The animation trees an item's equip or unequip asks of its wearer's animation set, as the handlers make the calls
@@ -663,7 +661,13 @@ impl Functions<'_> {
     /// with kind 0 at an equip and 2 at an unequip. They queue as `ApplyAnimationTree` orders for the host that has the figure
     /// (the host of a creature drawn later builds its set from the equipment, `built_trees`); the body overlay's ask for an item
     /// with EquippableSlots bit 0x10 is left for it too.
-    fn apply_equip_trees(&mut self, kind: i32, creature: u32, item: u32, stored: i32) {
+    fn apply_equip_trees(
+        &mut self,
+        kind: i32,
+        creature: u32,
+        item: u32,
+        stored: crate::game::combat::combat_data::WeaponSet,
+    ) {
         use crate::animation::trees::{APPLY, AppearanceTrees, REMOVE, WieldModel, apply_wield_model_trees};
         use crate::world::properties::TreeOrder;
         let (Some(data), Some(base)) = (self.data, self.item(item).map(|i| i.base_item)) else {
@@ -820,7 +824,7 @@ impl Functions<'_> {
         let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
             return 0;
         };
-        o.state.get(WEAPON_STYLE).copied().unwrap_or(0)
+        o.creature.combat.weapon_style().number()
     }
 
     /// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three
@@ -841,9 +845,9 @@ impl Functions<'_> {
         }
         // `ChooseWeaponSetRecord` (0x007C3500): the record's id, and the style `SetWeaponSetRecord` (0x007C3600) makes of it.
         let (main, off) = self.hands(creature);
-        let record = crate::animation::trees::choose_weapon_set_record(main, off);
+        let record = crate::game::combat::combat_data::WeaponSet::choose(main, off);
         if let Some(o) = self.world.get_mut(creature) {
-            crate::world::creature::drawn_weapons::set_weapon_set_record(o, record);
+            o.creature.combat.set_weapon_set(record);
         }
     }
 

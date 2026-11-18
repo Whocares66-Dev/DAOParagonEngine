@@ -701,8 +701,10 @@ pub(super) mod tests {
         let before = s.w.get(c).unwrap().orientation;
         assert!(before.y.abs() < EAST_WITHIN, "fixture: facing its way east: {before:?}");
         let o = s.w.get_mut(c).unwrap();
-        o.creature.attack_target = Some(foe);
-        o.state.insert("combat_state", 1);
+        o.creature.combat.set_attack_target(Some(foe));
+        o.creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         // Its move's next run: the next frame that moves it (a creature's runs come at its turn of the slice).
         let was = s.w.get(c).unwrap().position;
         for _ in 0..MOST_FRAMES {

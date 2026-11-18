@@ -13,7 +13,7 @@ pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
     if world.is_dead(creature) {
         None
     } else {
-        world.get(creature).and_then(|o| o.creature.attack_target)
+        world.get(creature).and_then(|o| o.creature.combat.attack_target())
     }
 }
 
@@ -77,25 +77,25 @@ mod party_tests {
             None,
             "nobody attacks"
         );
-        w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
+        w.get_mut(hero).unwrap().creature.combat.set_attack_target(Some(foe));
         assert_eq!(
             crate::gui::explore_target_marker::common_attack_target(&w, None),
             None,
             "the other member has none"
         );
-        w.get_mut(m).unwrap().creature.attack_target = Some(foe);
+        w.get_mut(m).unwrap().creature.combat.set_attack_target(Some(foe));
         assert_eq!(
             crate::gui::explore_target_marker::common_attack_target(&w, None),
             Some(foe)
         );
-        w.get_mut(m).unwrap().creature.attack_target = Some(other);
+        w.get_mut(m).unwrap().creature.combat.set_attack_target(Some(other));
         assert_eq!(
             crate::gui::explore_target_marker::common_attack_target(&w, None),
             None,
             "they differ"
         );
         // A dead member's target is none, so it breaks the agreement it would have made.
-        w.get_mut(m).unwrap().creature.attack_target = Some(foe);
+        w.get_mut(m).unwrap().creature.combat.set_attack_target(Some(foe));
         crate::test_support::set_health(&mut w, m, 0.0);
         assert_eq!(crate::gui::explore_target_marker::attack_target(&w, m), None);
         assert_eq!(crate::gui::explore_target_marker::common_attack_target(&w, None), None);
@@ -122,7 +122,11 @@ mod tests {
     }
 
     fn attack(w: &mut World, member: u32, target: u32) {
-        w.get_mut(member).unwrap().creature.attack_target = Some(target);
+        w.get_mut(member)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(target));
     }
 
     fn marked(w: &World, c: u32) -> bool {
@@ -269,7 +273,11 @@ mod tests {
         let foe = w.add(ObjectType::Creature, "f", "", area, Vec3::ZERO);
         w.set_dead_for_test(attacker, false);
         w.set_dead_for_test(foe, false);
-        w.get_mut(attacker).unwrap().creature.attack_target = Some(foe);
+        w.get_mut(attacker)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(foe));
         (w, attacker, foe)
     }
 
@@ -303,7 +311,7 @@ mod tests {
     #[test]
     fn attack_target_by_id_0x0070c970_answers_none_with_no_attack_target() {
         let (mut w, attacker, _) = attacker_and_foe();
-        w.get_mut(attacker).unwrap().creature.attack_target = None;
+        w.get_mut(attacker).unwrap().creature.combat.set_attack_target(None);
         assert_eq!(attack_target(&w, attacker), None);
     }
 
@@ -313,7 +321,7 @@ mod tests {
     fn attack_target_0x0070b980_answers_a_living_creatures_combat_target() {
         let (mut w, attacker, foe) = attacker_and_foe();
         assert_eq!(attack_target(&w, attacker), Some(foe));
-        w.get_mut(attacker).unwrap().creature.attack_target = None;
+        w.get_mut(attacker).unwrap().creature.combat.set_attack_target(None);
         assert_eq!(attack_target(&w, attacker), None);
     }
 

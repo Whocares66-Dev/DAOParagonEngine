@@ -124,24 +124,22 @@ pub fn event_time_ms(events: impl IntoIterator<Item = (u32, f64)>, id: u32) -> O
     events.into_iter().find(|e| e.0 == id).map(|e| (e.1 * 1000.0) as i32)
 }
 
-/// `CCCreature::GetDeathblowAttackAnimationId` (0x006A9140): the row of a creature's deathblow attack, from the id of its
-/// weapon-set record (`CCCombatData` +0x1C, [`crate::world::creature::drawn_weapons::WEAPON_RECORD`], read by 0x00616C20): one weapon with or
-/// without a shield (ids 0 and 1, the records 0x00C38C40 and 0x00C38C7C) 0x150, two-handed (2, 0x00C38CB8) 0x151, dual (3,
-/// 0x00C38CF4) 0x152; any other record, none, 0.
-pub fn get_deathblow_attack_animation_id(record: i32) -> i32 {
+/// `CCCreature::GetDeathblowAttackAnimationId` (0x006A9140): the row of a creature's deathblow attack, from its weapon set
+/// (`CCCombatData` +0x1C, read by 0x00616C20): one weapon with or without a shield (the records 0x00C38C40 and 0x00C38C7C)
+/// 0x150, two-handed (0x00C38CB8, set by 0x00AD3100) 0x151, dual (0x00C38CF4, set by 0x00AD31A0) 0x152; none, 0.
+pub fn get_deathblow_attack_animation_id(record: crate::game::combat::combat_data::WeaponSet) -> i32 {
+    use crate::game::combat::combat_data::WeaponSet;
     match record {
-        0 | 1 => 0x150,
-        // The two-handed record's id 2 (set by 0x00AD3100) and the dual's 3 (0x00AD31A0), whose rows are 0x151 and 0x152.
-        2 => 0x151,
-        // The dual record's id 3 (0x00AD31A0).
-        3 => 0x152,
-        _ => 0,
+        WeaponSet::OneWeapon | WeaponSet::WeaponAndShield => 0x150,
+        WeaponSet::TwoHanded => 0x151,
+        WeaponSet::DualWield => 0x152,
+        WeaponSet::None => 0,
     }
 }
 
 /// `CCCreature::GetKillerDeathAnimation` (0x006BF8A0) for a killer with this weapon-set record: 0x16C, 0x16D or 0x16E as
 /// [`deathblow_attack_row`]'s 0x150 to 0x152; 0 for any other record (the exe's EDI cleared at 0x006BF8D2).
-pub fn get_killer_death_animation(record: i32) -> i32 {
+pub fn get_killer_death_animation(record: crate::game::combat::combat_data::WeaponSet) -> i32 {
     match get_deathblow_attack_animation_id(record) {
         0 => 0,
         row => row + 0x1C,
@@ -947,8 +945,16 @@ mod animation_tests {
     fn victim_and_killer(w: &mut World, area: u32, victim_record: i32, killer_record: i32) -> (u32, u32) {
         let victim = creature(w, area, 0, Vec3::ZERO);
         let killer = creature(w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(victim).unwrap().state.insert("weapon_record", victim_record);
-        w.get_mut(killer).unwrap().state.insert("weapon_record", killer_record);
+        w.get_mut(victim)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(victim_record));
+        w.get_mut(killer)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(killer_record));
         w.get_mut(victim).unwrap().effects = vec![EffectData {
             kind: 7,
             creator: killer,
@@ -1018,10 +1024,18 @@ mod animation_tests {
             crate::game::effects::death::killer_rows(&w, victim),
             Some((0x150, 0x16C))
         );
-        w.get_mut(killer).unwrap().state.insert("weapon_record", -1);
+        w.get_mut(killer)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(-1));
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
         // 0x006BF931: no invalid-word filter, so an invalid death effect's creator still gives the row.
-        w.get_mut(killer).unwrap().state.insert("weapon_record", 1);
+        w.get_mut(killer)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(1));
         for e in w.get_mut(victim).unwrap().effects.iter_mut() {
             e.invalid = true;
         }
@@ -1041,28 +1055,46 @@ mod animation_tests {
     /// 0x006A916B and 0x006A9173 to 0x006A9193: one weapon, with a shield (id 1) or without (id 0), is the deathblow attack row 0x150.
     #[test]
     fn get_deathblow_attack_animation_id_of_one_weapon_is_0x150() {
-        assert_eq!(get_deathblow_attack_animation_id(0), 0x150);
-        assert_eq!(get_deathblow_attack_animation_id(1), 0x150);
+        assert_eq!(
+            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(0)),
+            0x150
+        );
+        assert_eq!(
+            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(1)),
+            0x150
+        );
     }
 
     /// 0x006A917D: the two-handed record (id 2) is the row 0x151.
     #[test]
     fn get_deathblow_attack_animation_id_of_two_handed_is_0x151() {
-        assert_eq!(get_deathblow_attack_animation_id(2), 0x151);
+        assert_eq!(
+            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(2)),
+            0x151
+        );
     }
 
     /// 0x006A918C: the dual record (id 3) is the row 0x152.
     #[test]
     fn get_deathblow_attack_animation_id_of_dual_weapons_is_0x152() {
-        assert_eq!(get_deathblow_attack_animation_id(3), 0x152);
+        assert_eq!(
+            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(3)),
+            0x152
+        );
     }
 
     /// 0x006A915A: any other record leaves the row 0, none (-1) too; a creature made with no record adds the row 0 as its own
     /// deathblow row to `AnimationStepLength` (0x006957EC), as it reads the creature's own record and not its killer's.
     #[test]
     fn get_deathblow_attack_animation_id_of_any_other_record_is_0() {
-        assert_eq!(get_deathblow_attack_animation_id(-1), 0);
-        assert_eq!(get_deathblow_attack_animation_id(4), 0);
+        assert_eq!(
+            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(-1)),
+            0
+        );
+        assert_eq!(
+            get_deathblow_attack_animation_id(crate::game::combat::combat_data::WeaponSet::of_id(4)),
+            0
+        );
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 2, 3);
         assert_eq!(
@@ -1071,8 +1103,9 @@ mod animation_tests {
         );
         w.get_mut(victim)
             .unwrap()
-            .state
-            .remove(crate::world::creature::drawn_weapons::WEAPON_RECORD);
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
         assert_eq!(
             crate::game::effects::death::killer_rows(&w, victim).map(|r| r.0),
             Some(0)
@@ -1086,8 +1119,14 @@ mod animation_tests {
     /// 0x006BF98C to 0x006BF99A and 0x006BF9BA: a killer with one weapon, with a shield (id 1) or without (id 0), gives the death row 0x16C.
     #[test]
     fn get_killer_death_animation_of_one_weapon_is_0x16c() {
-        assert_eq!(get_killer_death_animation(0), 0x16C);
-        assert_eq!(get_killer_death_animation(1), 0x16C);
+        assert_eq!(
+            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(0)),
+            0x16C
+        );
+        assert_eq!(
+            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(1)),
+            0x16C
+        );
         let (mut w, area) = world();
         let (victim, _) = victim_and_killer(&mut w, area, -1, 0);
         assert_eq!(
@@ -1099,27 +1138,40 @@ mod animation_tests {
     /// 0x006BF99C to 0x006BF9A4: a killer with the two-handed record (id 2) gives 0x16D.
     #[test]
     fn get_killer_death_animation_of_two_handed_is_0x16d() {
-        assert_eq!(get_killer_death_animation(2), 0x16D);
+        assert_eq!(
+            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(2)),
+            0x16D
+        );
     }
 
     /// 0x006BF9AB to 0x006BF9B3: a killer with the dual record (id 3) gives 0x16E.
     #[test]
     fn get_killer_death_animation_of_dual_weapons_is_0x16e() {
-        assert_eq!(get_killer_death_animation(3), 0x16E);
+        assert_eq!(
+            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(3)),
+            0x16E
+        );
     }
 
     /// 0x006BF8D2 and 0x006BF9B1: any other record, or none, leaves the row 0, not 0x1C past it. A killer created with no
     /// record gives 0 too.
     #[test]
     fn get_killer_death_animation_of_any_other_record_is_0() {
-        assert_eq!(get_killer_death_animation(-1), 0);
-        assert_eq!(get_killer_death_animation(4), 0);
+        assert_eq!(
+            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(-1)),
+            0
+        );
+        assert_eq!(
+            get_killer_death_animation(crate::game::combat::combat_data::WeaponSet::of_id(4)),
+            0
+        );
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 0, 2);
         w.get_mut(killer)
             .unwrap()
-            .state
-            .remove(crate::world::creature::drawn_weapons::WEAPON_RECORD);
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
     }
 
@@ -1133,8 +1185,9 @@ mod animation_tests {
         let other = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         w.get_mut(other)
             .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 2);
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(2));
         let effects = &mut w.get_mut(victim).unwrap().effects;
         effects.insert(
             0,
@@ -1169,8 +1222,9 @@ mod animation_tests {
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         w.get_mut(door)
             .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 2);
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(2));
         let effects = &mut w.get_mut(victim).unwrap().effects;
         effects.insert(
             0,

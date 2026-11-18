@@ -2302,11 +2302,8 @@ mod items_tests {
             "a bolt made again once the real one is spent"
         );
         let o = r.w.get(c).unwrap();
-        assert!(
-            crate::world::creature::drawn_weapons::hand_drawn(o, true),
-            "the main hand stays drawn"
-        );
-        assert!(crate::world::creature::drawn_weapons::weapons_drawn(o));
+        assert!(o.creature.combat.main_hand_drawn(), "the main hand stays drawn");
+        assert!(o.creature.combat.weapons_drawn());
     }
 
     /// `CCItem::CanStack` (0x00755CB0) through `ItemLocation::Add` (0x00762240): items alike merge into one stack in the

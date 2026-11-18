@@ -136,11 +136,9 @@ impl Caster<'_> {
             _ => {
                 // No performer to play it: the bytes change at once, as the clipless change does (0x007A28E8).
                 if let Some(o) = world.get_mut(object) {
-                    paragon_core::world::creature::drawn_weapons::set_weapons_drawn(
-                        o,
-                        drawn,
-                        paragon_core::world::creature::drawn_weapons::DrawnHand::Both,
-                    );
+                    o.creature
+                        .combat
+                        .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
                 }
             }
         }
@@ -152,18 +150,17 @@ impl Caster<'_> {
     /// state (0x007A509F, once `WeaponsDrawn` agrees with the wanted state, 0x007A4FDD) and the weapon set record is none (0x007A5099,
     /// 0x007A50CC, [`paragon_core::game::performing::as_asked_trees`]).
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
-        let (was, combat_state, has_weapon_set) = world.get(object).map_or((drawn, 0, false), |o| {
-            (
-                paragon_core::world::creature::drawn_weapons::weapons_drawn(o),
-                o.state.get("combat_state").copied().unwrap_or(0),
-                // 0x007A50CC: the weapon set record (`CCCombatData` +0x1C) is not `s_weaponSetNone`, a record of -1.
-                o.state
-                    .get(paragon_core::world::creature::drawn_weapons::WEAPON_RECORD)
-                    .copied()
-                    .unwrap_or(-1)
-                    != -1,
-            )
-        });
+        let (was, combat_state, has_weapon_set) = world.get(object).map_or(
+            (drawn, paragon_core::game::combat::combat_data::CombatState::Out, false),
+            |o| {
+                (
+                    o.creature.combat.weapons_drawn(),
+                    o.creature.combat.state(),
+                    // 0x007A50CC: the weapon set record (`CCCombatData` +0x1C) is not `s_weaponSetNone`.
+                    o.creature.combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None,
+                )
+            },
+        );
         if was == drawn {
             // 0x007A509F, 0x007A50CC: weapons as asked leave the trees alone where the combat flag already is (`stance_wanted`) or
             // the creature has a weapon set record, else the combat trees follow.
@@ -190,11 +187,9 @@ impl Caster<'_> {
             return play_stance(world, performer, player, transitions, object, drawn, combat_state, now);
         }
         if let Some(o) = world.get_mut(object) {
-            paragon_core::world::creature::drawn_weapons::set_weapons_drawn(
-                o,
-                drawn,
-                paragon_core::world::creature::drawn_weapons::DrawnHand::Both,
-            );
+            o.creature
+                .combat
+                .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
         }
         None
     }

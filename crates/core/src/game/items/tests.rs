@@ -2820,7 +2820,7 @@ fn the_weapon_style_and_the_weapons_columns() {
     // greatsword two-handed; a bow none; an off-hand sword alone none.
     assert_eq!(style(&mut w), [I(0)]);
     // The record behind it (`ChooseWeaponSetRecord`), which `WeaponsDrawn` reads: OW 0, WS 1, DW 3, none -1.
-    let record = |w: &World| w.get(c).unwrap().state.get("weapon_record").copied();
+    let record = |w: &World| Some(w.get(c).unwrap().creature.combat.weapon_set().id());
     let sword = make(&mut w, "sword");
     equip(&mut w, sword, 0);
     assert_eq!(style(&mut w), [I(1)]);
@@ -2846,7 +2846,7 @@ fn the_weapon_style_and_the_weapons_columns() {
     assert_eq!(style(&mut w), [I(2)]);
     assert_eq!(record(&w), Some(3));
     // The swing's hand mask follows that live style (`GetSwingResults`): an off-hand-only blow asks for the off hand's rows.
-    let live = w.get(c).unwrap().state.get("weapon_style").copied().unwrap_or(0);
+    let live = w.get(c).unwrap().creature.combat.weapon_style();
     assert_eq!(crate::game::performing::swing_hand_mask(live, [false, true]), 2);
     call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(sword)]);
     assert_eq!(style(&mut w), [I(0)]);
@@ -4696,19 +4696,10 @@ fn set_item_material_type_0x00756540_rechecks_the_weapons_drawn_for_an_appearanc
     let data = Tables::new();
     let mut w = World::default();
     let (c, sword) = built(&mut w, &data);
-    w.get_mut(c)
-        .unwrap()
-        .state
-        .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
-    assert!(!crate::world::creature::drawn_weapons::hand_drawn(
-        w.get(c).unwrap(),
-        true
-    ));
+    w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
+    assert!(!w.get(c).unwrap().creature.combat.main_hand_drawn());
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
-    assert!(crate::world::creature::drawn_weapons::hand_drawn(
-        w.get(c).unwrap(),
-        true
-    ));
+    assert!(w.get(c).unwrap().creature.combat.main_hand_drawn());
 }
 
 /// An inventory slot `SlotOfInventorySlot` (0x007480D0) maps to no appearance slot (3) fails the `JNC` at 0x0075660A: no
@@ -4721,18 +4712,12 @@ fn set_item_material_type_0x00756540_a_slot_with_no_appearance_slot_leaves_the_a
     let worn = made(&mut w, 2);
     w.get_mut(worn).unwrap().item.as_mut().unwrap().owner = c;
     w.get_mut(c).unwrap().equipped.insert(3, worn);
-    w.get_mut(c)
-        .unwrap()
-        .state
-        .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+    w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
     let looks = w.get(c).unwrap().creature.slot_looks;
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(worn), I(5)]);
     assert_eq!(material_of(&mut w, &data, c, worn), 5);
     assert_eq!(w.get(c).unwrap().creature.slot_looks, looks);
-    assert!(!crate::world::creature::drawn_weapons::hand_drawn(
-        w.get(c).unwrap(),
-        true
-    ));
+    assert!(!w.get(c).unwrap().creature.combat.main_hand_drawn());
 }
 
 /// The rune slots are resized to `GetRuneSlotCount` (0x00753D90) for the new material (0x007566B3): slots added are empty
@@ -5779,18 +5764,14 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     // The sword has no on-hit property yet: AddItemProperty(sword, 4001, 3) gives it one (a worn item's passives
     // are not touched).
     call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(sword), I(4001), I(3)]);
-    let hand = |result| crate::game::combat::attack::combat_data::Hand {
+    let hand = |result| crate::game::combat::attack::attack_record::Hand {
         result,
         target: d,
         effect: 1,
     };
-    let swing =
-        |hands: [crate::game::combat::attack::combat_data::Hand; 2]| crate::game::combat::attack::combat_data::Swing {
-            hands,
-            duration: None,
-            aim_loop: None,
-            left: false,
-        };
+    let swing = |hands: [crate::game::combat::attack::attack_record::Hand; 2]| {
+        crate::game::combat::attack::attack_record::Swing { hands, left: false }
+    };
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     // A miss raises nothing (the inventory events of the setup are drained first).
@@ -5859,18 +5840,16 @@ fn held_item(w: &mut World, data: &Tables, who: u32, resref: &str, slot: i32, po
 }
 
 /// One hand's blow of `result` at `target`, damage effect 7, the main hand's (or the off hand's swing where `left`).
-fn one_blow(result: i32, target: u32, left: bool) -> crate::game::combat::attack::combat_data::Swing {
-    crate::game::combat::attack::combat_data::Swing {
+fn one_blow(result: i32, target: u32, left: bool) -> crate::game::combat::attack::attack_record::Swing {
+    crate::game::combat::attack::attack_record::Swing {
         hands: [
-            crate::game::combat::attack::combat_data::Hand {
+            crate::game::combat::attack::attack_record::Hand {
                 result,
                 target,
                 effect: 7,
             },
-            crate::game::combat::attack::combat_data::Hand::default(),
+            crate::game::combat::attack::attack_record::Hand::default(),
         ],
-        duration: None,
-        aim_loop: None,
         left,
     }
 }
@@ -5882,7 +5861,7 @@ fn struck(
     data: &Tables,
     c: u32,
     d: u32,
-    blow: &crate::game::combat::attack::combat_data::Swing,
+    blow: &crate::game::combat::attack::attack_record::Swing,
 ) -> Vec<(u32, crate::scripting::events::EventData)> {
     let mut f = Functions::new(w);
     f.data = Some(data);
@@ -6035,17 +6014,15 @@ fn a_landed_shot_raises_the_on_hit_events_of_the_ammunition_only() {
     w.get_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
     let robe = made(&mut w, d, "wise_robe.uti");
     call(&mut w, &data, d, EQUIP_ITEM, &[O(d), O(robe), I(4), I(-1)]);
-    let shot = |result| crate::game::combat::attack::combat_data::Swing {
+    let shot = |result| crate::game::combat::attack::attack_record::Swing {
         hands: [
-            crate::game::combat::attack::combat_data::Hand {
+            crate::game::combat::attack::attack_record::Hand {
                 result,
                 target: d,
                 effect: 1,
             },
-            crate::game::combat::attack::combat_data::Hand::default(),
+            crate::game::combat::attack::attack_record::Hand::default(),
         ],
-        duration: None,
-        aim_loop: None,
         left: false,
     };
     let mut f = Functions::new(&mut w);
@@ -7401,7 +7378,7 @@ fn on_item_unequipped_0x006c19f0_refreshes_the_wielded_weapons_unless_a_lootable
     draw(f.world);
     assert!(f.unequip(c, sword));
     let o = f.world.get(c).unwrap();
-    assert!(!crate::world::creature::drawn_weapons::hand_drawn(o, true));
+    assert!(!o.creature.combat.main_hand_drawn());
     assert!(
         o.creature
             .tree_orders
@@ -7416,7 +7393,7 @@ fn on_item_unequipped_0x006c19f0_refreshes_the_wielded_weapons_unless_a_lootable
     f.put_in(bag, loot);
     assert!(f.unequip(c, sword));
     let o = f.world.get(c).unwrap();
-    assert!(crate::world::creature::drawn_weapons::hand_drawn(o, true));
+    assert!(o.creature.combat.main_hand_drawn());
     assert!(o.creature.tree_orders.is_empty());
 }
 
@@ -7877,7 +7854,7 @@ fn build_model_0x006bdc70_only_a_changed_appearance_works_the_style_out_again() 
         assert!(f.equip(c, sword, SLOT_MAIN, -1));
         assert_eq!(f.weapon_style(c), 0);
     }
-    let style = |w: &mut World| w.get(c).unwrap().state.get("weapon_style").copied().unwrap_or(0);
+    let style = |w: &mut World| w.get(c).unwrap().creature.combat.weapon_style().number();
     // SetAppearanceType (178) to a humanoid row.
     call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(1), I(0)]);
     assert_eq!(style(&mut w), 1);
@@ -7886,11 +7863,19 @@ fn build_model_0x006bdc70_only_a_changed_appearance_works_the_style_out_again() 
     call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(1)]);
     assert_eq!(style(&mut w), 1);
     w.get_mut(c).unwrap().appearance = 0;
-    w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
     call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
     assert_eq!(style(&mut w), 1);
     // Race (270) keeps the row and the gender: the rebuild is unchanged and the style stays.
-    w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
     call(&mut w, &data, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
     assert_eq!(style(&mut w), 0);
     // SetItemMaterialType (137) and SetItemHeraldry (172) of a worn item: unchanged rebuilds too.
@@ -7903,7 +7888,11 @@ fn build_model_0x006bdc70_only_a_changed_appearance_works_the_style_out_again() 
     assert_eq!(w.get(c).unwrap().creature.slot_looks.material[3], 2);
     // An unworn item's does not.
     let spare = made(&mut w, 2);
-    w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
     call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(spare), I(3)]);
     assert_eq!(style(&mut w), 0);
 }
@@ -11583,20 +11572,17 @@ fn rebuild(w: &mut World, data: &Tables, c: u32, changed: bool) {
 fn record_and_style(w: &World, c: u32) -> (Option<i32>, Option<i32>) {
     let o = w.get(c).unwrap();
     (
-        o.state
-            .get(crate::world::creature::drawn_weapons::WEAPON_RECORD)
-            .copied(),
-        o.state
-            .get(crate::world::creature::drawn_weapons::WEAPON_STYLE)
-            .copied(),
+        Some(o.creature.combat.weapon_set().id()),
+        Some(o.creature.combat.weapon_style().number()),
     )
 }
 
 /// A stale record and style (none), for a rebuild to choose again or leave.
 fn stale(w: &mut World, c: u32) {
     let o = w.get_mut(c).unwrap();
-    o.state.insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, -1);
-    o.state.insert(crate::world::creature::drawn_weapons::WEAPON_STYLE, 0);
+    o.creature
+        .combat
+        .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
 }
 
 fn default_sound_set(w: &World, c: u32) -> Option<String> {

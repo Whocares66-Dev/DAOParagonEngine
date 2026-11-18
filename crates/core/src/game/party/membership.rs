@@ -2022,7 +2022,11 @@ mod tests {
     fn remove_non_party_follower_0x00631e00_chooses_the_ai_level_again() {
         let (mut w, hero, dogs) = non_party_followers(1);
         let dog = dogs[0];
-        w.get_mut(dog).unwrap().state.insert("combat_state", 1);
+        w.get_mut(dog)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let held = ai_level(&w, dog);
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dog)]);
         let chosen = chosen_ai_level(&w, dog);
@@ -2054,7 +2058,9 @@ mod tests {
                 let c = w.get_mut(o).unwrap();
                 c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
                 c.unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
-                c.state.insert("combat_state", 1);
+                c.creature
+                    .combat
+                    .set_state(crate::game::combat::combat_data::CombatState::InCombat);
             }
             let held = ai_level(&w, o);
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]);

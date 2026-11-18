@@ -225,10 +225,7 @@ pub(super) fn drive_weapons(
             return true;
         }
         let hands = world.0.get(*object).map_or((false, false), |o| {
-            (
-                paragon_core::world::creature::drawn_weapons::hand_drawn(o, true),
-                paragon_core::world::creature::drawn_weapons::hand_drawn(o, false),
-            )
+            (o.creature.combat.main_hand_drawn(), o.creature.combat.off_hand_drawn())
         });
         for w in weapons.of(*entity).iter().flat_map(|w| &w.0) {
             hang(&mut commands, w, w.of_hands(hands));

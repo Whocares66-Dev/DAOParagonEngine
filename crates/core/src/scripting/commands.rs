@@ -758,7 +758,7 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "f", "", a, Vec3::ZERO);
         assert_eq!(call(&mut world, a, GET_ATTACK_TARGET, &[O(c)]), [O(OBJECT_INVALID)]);
-        world.get_mut(c).unwrap().creature.attack_target = Some(foe);
+        world.get_mut(c).unwrap().creature.combat.set_attack_target(Some(foe));
         assert_eq!(call(&mut world, a, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
         // The target is read as it is kept: the area's id is not asked of it (0x0065506D).
         assert_eq!(call(&mut world, foe, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
@@ -775,7 +775,7 @@ mod tests {
         let chest = world.add(ObjectType::Placeable, "p", "", a, Vec3::ZERO);
         let item = world.add(ObjectType::Item, "i", "", a, Vec3::ZERO);
         for o in [chest, item, a] {
-            world.get_mut(o).unwrap().creature.attack_target = Some(foe);
+            world.get_mut(o).unwrap().creature.combat.set_attack_target(Some(foe));
             assert_eq!(
                 call(&mut world, a, GET_ATTACK_TARGET, &[O(o)]),
                 [O(OBJECT_INVALID)],

@@ -301,8 +301,8 @@ pub const UNARMED_SHEATHE_ANIMATION: i32 = 111;
 
 /// Sub-action 48's skip (`DrawOrSheathe` 0x007A26E0, at 0x007A273A): flag 0 of its data set and the combat state 1
 /// (`IsInCombat`, 0x006A2580) end it at once.
-pub fn stance_skipped(flag0: bool, combat_state: i32) -> bool {
-    flag0 && combat_state == 1
+pub fn stance_skipped(flag0: bool, combat_state: crate::game::combat::combat_data::CombatState) -> bool {
+    flag0 && combat_state.is_in_combat()
 }
 
 /// What sub-action 48 does for a change of stance once it is not done at once.
@@ -321,9 +321,13 @@ pub enum StanceStep {
 /// 101), `combat_state` the creature's (`[[+0xC60]]`, whatever it is but 0 makes the quick rows: 0x007A2815), `has_row`
 /// `CCCreature::HasAnimation` (0x00694E70). The unarmed row is only for rows 100 and 101 (0x007A28F2, 0x007A28F4: `EBX` is 0 for 177 and 178; a
 /// row 0 is not an animation the trees have, so the creature has none).
-pub fn draw_or_sheathe_step(drawn: bool, combat_state: i32, has_row: impl Fn(i32) -> bool) -> StanceStep {
+pub fn draw_or_sheathe_step(
+    drawn: bool,
+    combat_state: crate::game::combat::combat_data::CombatState,
+    has_row: impl Fn(i32) -> bool,
+) -> StanceStep {
     let base = if drawn { DRAW_ANIMATION } else { SHEATHE_ANIMATION };
-    let row = match (combat_state != 0, drawn) {
+    let row = match (!combat_state.is_out(), drawn) {
         (true, true) => QUICK_DRAW_ANIMATION,
         (true, false) => QUICK_SHEATHE_ANIMATION,
         (false, _) => base,
@@ -408,8 +412,8 @@ pub fn events_due(events: &[(f32, i32)], fired: usize, seen: f32) -> &[(f32, i32
 /// Which hands a swing's row must fit (`CCCreature::GetSwingResults` 0x006A40D0): for a creature whose weapon style is 2 (dual
 /// weapons, `GetWeaponStyle` now, whatever it was drawn with) bit 0 if the main hand's blow landed and bit 1 if the off hand's; 3
 /// (any row) for every other style.
-pub fn swing_hand_mask(weapon_style: i32, landed: [bool; 2]) -> u8 {
-    if weapon_style == 2 {
+pub fn swing_hand_mask(weapon_style: crate::game::combat::combat_data::WeaponStyle, landed: [bool; 2]) -> u8 {
+    if weapon_style == crate::game::combat::combat_data::WeaponStyle::DualWield {
         u8::from(landed[0]) | (u8::from(landed[1]) << 1)
     } else {
         3
@@ -435,8 +439,12 @@ pub const UNEQUIP_ROW: i32 = 109;
 /// 0x6D on `AnimationEvent::GetAnimationId`) on a creature not in combat (`IsInCombat` 0x006A2580: the combat state 1) whose
 /// weapons are not drawn (`CCCombatData::WeaponsDrawn`) turns the combat trees off (`SetCombatTrees(0)` 0x006A7F30). Any other
 /// row's end, the draw's 108 `equip` among them, leaves the trees as they are.
-pub fn finished_animation_ends_stance(row: i32, combat_state: i32, unsheathed: bool) -> bool {
-    row == UNEQUIP_ROW && combat_state != 1 && !unsheathed
+pub fn finished_animation_ends_stance(
+    row: i32,
+    combat_state: crate::game::combat::combat_data::CombatState,
+    unsheathed: bool,
+) -> bool {
+    row == UNEQUIP_ROW && !combat_state.is_in_combat() && !unsheathed
 }
 
 /// The weight a finished row is left at: the 0.0 `CCObject::FadeOutFinishedAnimation` hands `SetWeightById` (the `FLDZ` at
@@ -1493,14 +1501,14 @@ mod tests {
     /// The target's attack at `at` with its blow set up as the front step of its list, its two hands' results as given:
     /// the swing itself (sub-action 1) or, with `is_swing` false, the side turn attack (sub-action 13).
     fn swinging_at(w: &mut World, target: u32, at: u32, is_swing: bool, results: [i32; 2]) {
-        let hand = |result| crate::game::combat::attack::combat_data::Hand {
+        let hand = |result| crate::game::combat::attack::attack_record::Hand {
             result,
-            ..crate::game::combat::attack::combat_data::Hand::RESET
+            ..crate::game::combat::attack::attack_record::Hand::RESET
         };
         let swing = crate::game::swing::SwingState {
-            swing: crate::game::combat::attack::combat_data::Swing {
+            swing: crate::game::combat::attack::attack_record::Swing {
                 hands: [hand(results[0]), hand(results[1])],
-                ..crate::game::combat::attack::combat_data::Swing::default()
+                ..crate::game::combat::attack::attack_record::Swing::default()
             },
             is_swing,
             melee: true,
@@ -2340,11 +2348,35 @@ mod tests {
     /// (`GetSwingResults` 0x006A40D0), so an off-hand-only hit asks for the off hand's rows, and any other style takes any row.
     #[test]
     fn dual_weapons_swing_the_hand_that_landed() {
-        assert_eq!(swing_hand_mask(2, [false, true]), 2);
-        assert_eq!(swing_hand_mask(2, [true, false]), 1);
-        assert_eq!(swing_hand_mask(2, [true, true]), 3);
+        assert_eq!(
+            swing_hand_mask(
+                crate::game::combat::combat_data::WeaponStyle::of_number(2),
+                [false, true]
+            ),
+            2
+        );
+        assert_eq!(
+            swing_hand_mask(
+                crate::game::combat::combat_data::WeaponStyle::of_number(2),
+                [true, false]
+            ),
+            1
+        );
+        assert_eq!(
+            swing_hand_mask(
+                crate::game::combat::combat_data::WeaponStyle::of_number(2),
+                [true, true]
+            ),
+            3
+        );
         for style in [0, 1, 3] {
-            assert_eq!(swing_hand_mask(style, [false, true]), 3);
+            assert_eq!(
+                swing_hand_mask(
+                    crate::game::combat::combat_data::WeaponStyle::of_number(style),
+                    [false, true]
+                ),
+                3
+            );
         }
     }
 
@@ -2607,9 +2639,18 @@ mod tests {
     /// `DrawOrSheathe` 0x007A26E0: flag 0 and the combat state 1 end it (0x007A273A); a state that is set but not 1 does not.
     #[test]
     fn draw_or_sheathe_skips_on_flag_in_combat() {
-        assert!(stance_skipped(true, 1));
-        assert!(!stance_skipped(true, 2));
-        assert!(!stance_skipped(false, 1));
+        assert!(stance_skipped(
+            true,
+            crate::game::combat::combat_data::CombatState::InCombat
+        ));
+        assert!(!stance_skipped(
+            true,
+            crate::game::combat::combat_data::CombatState::from_script(2)
+        ));
+        assert!(!stance_skipped(
+            false,
+            crate::game::combat::combat_data::CombatState::InCombat
+        ));
     }
 
     /// `DrawOrSheathe` 0x007A26E0: any combat state but 0 makes the quick rows (0x007A2815), not only 1.
@@ -2617,23 +2658,37 @@ mod tests {
     fn draw_or_sheathe_quick_rows_on_a_nonzero_state() {
         let has = |_| true;
         assert_eq!(
-            draw_or_sheathe_step(true, 2, has),
+            draw_or_sheathe_step(true, crate::game::combat::combat_data::CombatState::from_script(2), has),
             StanceStep::Clip(QUICK_DRAW_ANIMATION)
         );
         assert_eq!(
-            draw_or_sheathe_step(false, 3, has),
+            draw_or_sheathe_step(
+                false,
+                crate::game::combat::combat_data::CombatState::from_script(3),
+                has
+            ),
             StanceStep::Clip(QUICK_SHEATHE_ANIMATION)
         );
         assert_eq!(
-            draw_or_sheathe_step(true, 1, has),
+            draw_or_sheathe_step(true, crate::game::combat::combat_data::CombatState::InCombat, has),
             StanceStep::Clip(QUICK_DRAW_ANIMATION)
         );
         assert_eq!(
-            draw_or_sheathe_step(true, -1, has),
+            draw_or_sheathe_step(
+                true,
+                crate::game::combat::combat_data::CombatState::from_script(-1),
+                has
+            ),
             StanceStep::Clip(QUICK_DRAW_ANIMATION)
         );
-        assert_eq!(draw_or_sheathe_step(true, 0, has), StanceStep::Clip(DRAW_ANIMATION));
-        assert_eq!(draw_or_sheathe_step(false, 0, has), StanceStep::Clip(SHEATHE_ANIMATION));
+        assert_eq!(
+            draw_or_sheathe_step(true, crate::game::combat::combat_data::CombatState::Out, has),
+            StanceStep::Clip(DRAW_ANIMATION)
+        );
+        assert_eq!(
+            draw_or_sheathe_step(false, crate::game::combat::combat_data::CombatState::Out, has),
+            StanceStep::Clip(SHEATHE_ANIMATION)
+        );
     }
 
     /// `DrawOrSheathe` 0x007A26E0: int 0 of 0 sheathes, 1 draws, any other toggles the drawn state (0x007A2745..0x007A2773).
@@ -2679,8 +2734,14 @@ mod tests {
     #[test]
     fn draw_or_sheathe_plays_the_rows_clip_for_its_length_less_a_fifth() {
         let has = |r| r == DRAW_ANIMATION || r == SHEATHE_ANIMATION;
-        assert_eq!(draw_or_sheathe_step(true, 0, has), StanceStep::Clip(DRAW_ANIMATION));
-        assert_eq!(draw_or_sheathe_step(false, 0, has), StanceStep::Clip(SHEATHE_ANIMATION));
+        assert_eq!(
+            draw_or_sheathe_step(true, crate::game::combat::combat_data::CombatState::Out, has),
+            StanceStep::Clip(DRAW_ANIMATION)
+        );
+        assert_eq!(
+            draw_or_sheathe_step(false, crate::game::combat::combat_data::CombatState::Out, has),
+            StanceStep::Clip(SHEATHE_ANIMATION)
+        );
         assert!((stance_step(1.5) - 1.2).abs() < 1e-6);
         assert!((stance_step(0.0101) - 0.008).abs() < 1e-6);
     }
@@ -2699,11 +2760,15 @@ mod tests {
             .contains(&r)
         };
         assert_eq!(
-            draw_or_sheathe_step(true, 1, plain),
+            draw_or_sheathe_step(true, crate::game::combat::combat_data::CombatState::InCombat, plain),
             StanceStep::Hands { unarmed: None }
         );
         assert_eq!(
-            draw_or_sheathe_step(false, 2, plain),
+            draw_or_sheathe_step(
+                false,
+                crate::game::combat::combat_data::CombatState::from_script(2),
+                plain
+            ),
             StanceStep::Hands { unarmed: None }
         );
     }
@@ -2724,23 +2789,27 @@ mod tests {
     fn draw_or_sheathe_unarmed_rows() {
         let only_unarmed = |r| r == UNARMED_DRAW_ANIMATION || r == UNARMED_SHEATHE_ANIMATION;
         assert_eq!(
-            draw_or_sheathe_step(true, 0, only_unarmed),
+            draw_or_sheathe_step(true, crate::game::combat::combat_data::CombatState::Out, only_unarmed),
             StanceStep::Hands {
                 unarmed: Some(UNARMED_DRAW_ANIMATION)
             }
         );
         assert_eq!(
-            draw_or_sheathe_step(false, 0, only_unarmed),
+            draw_or_sheathe_step(false, crate::game::combat::combat_data::CombatState::Out, only_unarmed),
             StanceStep::Hands {
                 unarmed: Some(UNARMED_SHEATHE_ANIMATION)
             }
         );
         assert_eq!(
-            draw_or_sheathe_step(true, 1, only_unarmed),
+            draw_or_sheathe_step(
+                true,
+                crate::game::combat::combat_data::CombatState::InCombat,
+                only_unarmed
+            ),
             StanceStep::Hands { unarmed: None }
         );
         assert_eq!(
-            draw_or_sheathe_step(true, 0, |_| false),
+            draw_or_sheathe_step(true, crate::game::combat::combat_data::CombatState::Out, |_| false),
             StanceStep::Hands { unarmed: None }
         );
     }
@@ -3258,7 +3327,11 @@ mod tests {
     /// sheathed turns the combat trees off (`SetCombatTrees(0)` at 0x006AA922).
     #[test]
     fn fade_out_finished_animation_ends_the_trees_for_a_sheathe_out_of_combat() {
-        assert!(finished_animation_ends_stance(UNEQUIP_ROW, 0, false));
+        assert!(finished_animation_ends_stance(
+            UNEQUIP_ROW,
+            crate::game::combat::combat_data::CombatState::Out,
+            false
+        ));
     }
 
     /// 0x006AA902: any other row's end, the draw's 108 `equip` among them, leaves the trees, whatever the combat state and the
@@ -3269,7 +3342,11 @@ mod tests {
             for state in [0, 1, 2] {
                 for drawn in [false, true] {
                     assert!(
-                        !finished_animation_ends_stance(row, state, drawn),
+                        !finished_animation_ends_stance(
+                            row,
+                            crate::game::combat::combat_data::CombatState::from_script(state),
+                            drawn
+                        ),
                         "row {row}, state {state}, drawn {drawn}"
                     );
                 }
@@ -3281,10 +3358,18 @@ mod tests {
     /// other state is out of combat.
     #[test]
     fn fade_out_finished_animation_keeps_the_trees_in_combat_state_1_only() {
-        assert!(!finished_animation_ends_stance(UNEQUIP_ROW, 1, false));
+        assert!(!finished_animation_ends_stance(
+            UNEQUIP_ROW,
+            crate::game::combat::combat_data::CombatState::InCombat,
+            false
+        ));
         for state in [0, 2, -1] {
             assert!(
-                finished_animation_ends_stance(UNEQUIP_ROW, state, false),
+                finished_animation_ends_stance(
+                    UNEQUIP_ROW,
+                    crate::game::combat::combat_data::CombatState::from_script(state),
+                    false
+                ),
                 "state {state}"
             );
         }
@@ -3293,7 +3378,11 @@ mod tests {
     /// 0x006AA91C: with the weapons still drawn (`WeaponsDrawn` 0x007C34C0), the sheathe's end leaves the trees.
     #[test]
     fn fade_out_finished_animation_keeps_the_trees_with_the_weapons_drawn() {
-        assert!(!finished_animation_ends_stance(UNEQUIP_ROW, 0, true));
+        assert!(!finished_animation_ends_stance(
+            UNEQUIP_ROW,
+            crate::game::combat::combat_data::CombatState::Out,
+            true
+        ));
     }
 
     /// The weapons' test is `WeaponsDrawn` 0x007C34C0 by the weapon-set record: a weapon and shield (record 1) with only the
@@ -3311,22 +3400,24 @@ mod tests {
             Vec3::ZERO,
         );
         let o = w.get_mut(c).unwrap();
-        crate::world::creature::drawn_weapons::set_weapons_drawn(
-            o,
-            true,
-            crate::world::creature::drawn_weapons::DrawnHand::Main,
-        );
-        o.state.insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 1);
+        o.creature
+            .combat
+            .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
+        o.creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(1));
         assert!(finished_animation_ends_stance(
             UNEQUIP_ROW,
-            0,
-            crate::world::creature::drawn_weapons::weapons_drawn(o)
+            crate::game::combat::combat_data::CombatState::Out,
+            o.creature.combat.weapons_drawn()
         ));
-        o.state.insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 0);
+        o.creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(0));
         assert!(!finished_animation_ends_stance(
             UNEQUIP_ROW,
-            0,
-            crate::world::creature::drawn_weapons::weapons_drawn(o)
+            crate::game::combat::combat_data::CombatState::Out,
+            o.creature.combat.weapons_drawn()
         ));
     }
 
@@ -3472,14 +3563,16 @@ mod tests {
     fn a_creature_without_the_draws_rows_is_given_no_row_that_asks_the_trees() {
         for drawn in [true, false] {
             assert_eq!(
-                draw_or_sheathe_step(drawn, 0, |_| false),
+                draw_or_sheathe_step(drawn, crate::game::combat::combat_data::CombatState::Out, |_| false),
                 StanceStep::Hands { unarmed: None }
             );
         }
         // With only the unarmed rows, those are what is played, and they ask the trees as the drawn state goes.
         let unarmed = |r: i32| r == UNARMED_DRAW_ANIMATION || r == UNARMED_SHEATHE_ANIMATION;
         for drawn in [true, false] {
-            let StanceStep::Hands { unarmed: Some(row) } = draw_or_sheathe_step(drawn, 0, unarmed) else {
+            let StanceStep::Hands { unarmed: Some(row) } =
+                draw_or_sheathe_step(drawn, crate::game::combat::combat_data::CombatState::Out, unarmed)
+            else {
                 panic!("the unarmed row is played");
             };
             assert_eq!(combat_trees_asked_by(row), Some(drawn));

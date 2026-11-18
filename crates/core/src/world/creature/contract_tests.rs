@@ -801,7 +801,7 @@ fn a_combat_state_change_enters_or_leaves_inside_the_call() {
     );
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     assert_eq!(w.get(c).unwrap().commands.len(), 1, "the same value: nothing");
-    w.get_mut(c).unwrap().creature.attack_target = Some(c);
+    w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(c));
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(0)]);
     assert_eq!(int(&mut w, c, GET_COMBAT_STATE, &[O(c)]), 0);
     assert_eq!(call(&mut w, c, GET_ATTACK_TARGET, &[O(c)]), [O(OBJECT_INVALID)]);
@@ -816,8 +816,9 @@ fn the_leave_queues_its_sheathe_inside_the_call() {
     w.get_mut(c).unwrap().state.insert("humanoid", 1);
     w.get_mut(c)
         .unwrap()
-        .state
-        .insert(crate::world::creature::drawn_weapons::DRAWN_MAIN, 1);
+        .creature
+        .combat
+        .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     w.get_mut(c).unwrap().commands.clear();
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(0)]);

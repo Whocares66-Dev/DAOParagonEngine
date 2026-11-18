@@ -120,7 +120,7 @@ pub(crate) fn selection_rings(
             // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.
             // A group not given is the constructor's -1 (0x00699670). Core keeps the byte (`cache_hostility`).
             hostile: paragon_core::gui::explore_actions::is_hostile(w, object.0),
-            in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
+            in_combat: o.creature.combat.is_in_combat(),
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
             // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on the one before.
             targeted: o.creature.cursor_targeted,

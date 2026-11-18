@@ -15,7 +15,7 @@ impl Functions<'_> {
         let n = self
             .creature_data(o)
             .filter(|_| self.is_creature(o))
-            .map_or(0, |c| c.threat.len());
+            .map_or(0, |c| c.combat.threat().len());
         m.push(Value::Int(n as i32));
         Ok(())
     }
@@ -28,7 +28,7 @@ impl Functions<'_> {
         // exe's data: no object, 0.0 (DAOLib dev/script_commands/threatsystem.md).
         let o = m.pop_object()?;
         let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
-        let entry = self.creature_data(o).and_then(|c| c.threat.at(i)).copied();
+        let entry = self.creature_data(o).and_then(|c| c.combat.threat().at(i)).copied();
         m.push(match command {
             GET_THREAT_ENEMY => Value::Object(entry.map_or(OBJECT_INVALID, |e| e.enemy())),
             _ => Value::Float(entry.map_or(0.0, |e| e.hatred())),
@@ -42,7 +42,9 @@ impl Functions<'_> {
         let enemy = m.pop_object()?;
         // `ThreatTable::FindEntryIndex` (0x00740D70, called at 0x00740FB0) walks the whole table and answers the
         // last match: of two entries for one enemy, the later's value.
-        let v = self.creature_data(o).map_or(0.0, |c| c.threat.hatred_of(enemy));
+        let v = self
+            .creature_data(o)
+            .map_or(0.0, |c| c.combat.threat().hatred_of(enemy));
         m.push(Value::Float(v));
         Ok(())
     }
@@ -55,7 +57,7 @@ impl Functions<'_> {
         let enemy = m.pop_object()?;
         let change = m.pop_float()?;
         if let Some(c) = self.creature_only_mut(o) {
-            c.threat.change(enemy, change);
+            c.combat.threat_mut().change(enemy, change);
         }
         Ok(())
     }
@@ -64,7 +66,7 @@ impl Functions<'_> {
         // ClearThreatTable (0x00673030): emptied (`ThreatTable::Resize` 0x00670BA0 to 0), no event.
         let o = m.pop_object()?;
         if let Some(c) = self.creature_only_mut(o) {
-            c.threat.clear();
+            c.combat.threat_mut().clear();
         }
         Ok(())
     }
@@ -75,7 +77,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let enemy = m.pop_object()?;
         if let Some(c) = self.creature_only_mut(o) {
-            c.threat.clear_enemy(enemy);
+            c.combat.threat_mut().clear_enemy(enemy);
         }
         Ok(())
     }

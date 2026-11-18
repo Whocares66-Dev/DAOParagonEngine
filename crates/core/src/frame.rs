@@ -629,7 +629,7 @@ mod tests {
         let a = creature(&mut w, "a", 4);
         let b = creature(&mut w, "b", 3);
         let c = creature(&mut w, "c", 1);
-        w.get_mut(b).unwrap().creature.attack_target = Some(c);
+        w.get_mut(b).unwrap().creature.combat.set_attack_target(Some(c));
         let mut stepped = Vec::new();
         let mut f = Functions::new(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
@@ -643,7 +643,7 @@ mod tests {
         });
         assert_eq!(stepped, [a, b], "the dead creature's step does not run");
         assert_eq!(
-            w.get(b).unwrap().creature.attack_target,
+            w.get(b).unwrap().creature.combat.attack_target(),
             None,
             "B saw C dead in the same frame"
         );

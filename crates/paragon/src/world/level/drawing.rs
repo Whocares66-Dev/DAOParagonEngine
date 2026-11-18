@@ -456,10 +456,10 @@ impl Drawing<'_, '_, '_, '_> {
         performer.kinds = kinds;
         performer.events = draw_events;
         performer.cast_events = cast_events;
-        performer.dual_wield = built.record == 3;
+        performer.dual_wield = built.record == paragon_core::game::combat::combat_data::WeaponSet::DualWield;
         performer.wield = match built.record {
-            3 => 2,
-            2 => 3,
+            paragon_core::game::combat::combat_data::WeaponSet::DualWield => 2,
+            paragon_core::game::combat::combat_data::WeaponSet::TwoHanded => 3,
             _ => 1,
         };
         for (row, stamp, at) in other_rows {

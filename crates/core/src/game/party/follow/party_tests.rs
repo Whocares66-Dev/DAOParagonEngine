@@ -97,7 +97,7 @@ fn party_follow_should_move_0x00760980_holds_a_follower_with_an_attack_target() 
         should_move(&Functions::new(&mut w), m, hero, 0),
         "idle and far: it follows"
     );
-    w.get_mut(m).unwrap().creature.attack_target = Some(foe);
+    w.get_mut(m).unwrap().creature.combat.set_attack_target(Some(foe));
     assert!(
         !should_move(&Functions::new(&mut w), m, hero, 0),
         "its target kept, idle"

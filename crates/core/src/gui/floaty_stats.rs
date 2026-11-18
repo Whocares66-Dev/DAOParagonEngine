@@ -176,7 +176,7 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
         flags: stats_flags(StatsFlagInputs {
             hostile: crate::gui::explore_actions::is_hostile(world, owner),
             in_party,
-            in_combat: o.state.get("combat_state").copied() == Some(1),
+            in_combat: o.creature.combat.is_in_combat(),
             class_has_mana,
             dead: world.creature_dead(owner),
         }),
@@ -469,7 +469,9 @@ mod tests {
         let o = world.get_mut(id).unwrap();
         o.state.insert("rank", 4);
         o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
-        o.state.insert("combat_state", 1);
+        o.creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let n = stats_floaty_numbers(&world, id, false, true);
         assert_eq!(n.rank, 4);
         assert_eq!(n.flags, STATS_NAME_AND_HEALTH + STATS_MANA + STATS_HOSTILE);

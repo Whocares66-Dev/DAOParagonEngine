@@ -46,15 +46,19 @@ pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
         );
         return;
     }
-    w.get_mut(id).unwrap().state.insert(key, value);
+    // The combat record's other words as they are named, written as they are.
+    let o = w.get_mut(id).unwrap();
+    if !o.creature.combat.set_word(key, value) {
+        o.state.insert(key, value);
+    }
 }
 
 /// Both hands' drawn bytes, as a clip's two events leave them.
 pub(super) fn hands(app: &mut App, id: u32, drawn: bool) {
     let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-    paragon_core::world::creature::drawn_weapons::set_weapons_drawn(
-        w.get_mut(id).unwrap(),
-        drawn,
-        paragon_core::world::creature::drawn_weapons::DrawnHand::Both,
-    );
+    w.get_mut(id)
+        .unwrap()
+        .creature
+        .combat
+        .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
 }

@@ -16,7 +16,7 @@
 //!
 //! The fields the kinds read (2026-11-06): a creature's +0x4E8 is its cached IsHostile ([`is_hostile`]); a placeable's +0x42C
 //! is SetObjectInteractive's byte (`0069ba79 MOV byte ptr [ESI+0x42c],AL`, [`interactive`]); the combat word +0xC60[0] is
-//! GetCombatState's (`0065de0e MOV EDX,[EAX+0xc60] / MOV ESI,[EDX]`, the state "combat_state"); a creature's +0x7F0 is its
+//! GetCombatState's (`0065de0e MOV EDX,[EAX+0xc60] / MOV ESI,[EDX]`, the combat record's state); a creature's +0x7F0 is its
 //! stealth flag (the state "stealth"), tested by the primary kind alone; a placeable's +0x2C4 is its Plot byte
 //! (`placeable_action`). `PerformActionOnTarget` also sends the online
 //! telemetry of a talk (`SendOnlineTelemetry`, 0x00712AB6, after the party picker name match) and calls the explore camera
@@ -258,7 +258,7 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
             Which::Secondary => KIND_INVALID,
             // A member talks only while the controlled creature's combat word is 0: the click swaps control to it.
             Which::Primary => match world.get(controlled) {
-                Some(c) if c.state.get("combat_state").copied().unwrap_or(0) == 0 => KIND_TALK,
+                Some(c) if c.creature.combat.state().is_out() => KIND_TALK,
                 _ => KIND_INVALID,
             },
         };
@@ -316,7 +316,7 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
                 attack_order(f, member, target);
                 // The member's combat data's attack target (+0xC60's +4), written after the order (0x00712A60).
                 if let Some(m) = f.world.get_mut(member).filter(|m| m.kind == ObjectType::Creature) {
-                    m.creature.attack_target = Some(target);
+                    m.creature.combat.set_attack_target(Some(target));
                 }
             }
         }
@@ -585,7 +585,7 @@ pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost,
             perform_primary_action(f, host, cursor_object);
         }
         if let Some(m) = f.world.get_mut(member).filter(|m| m.kind == ObjectType::Creature) {
-            m.creature.attack_target = Some(cursor_object);
+            m.creature.combat.set_attack_target(Some(cursor_object));
         }
     }
 }
@@ -705,7 +705,11 @@ mod tests {
         let h = host();
         assert_eq!(get_primary_action_kind(&w, &h, member), KIND_TALK);
         assert_eq!(get_secondary_action_kind(&w, &h, member), KIND_INVALID);
-        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert_eq!(get_primary_action_kind(&w, &h, member), KIND_INVALID);
     }
 
@@ -724,7 +728,7 @@ mod tests {
                 o.commands.back().map(|c| (c.kind, c.objects.clone())),
                 Some((ATTACK, vec![foe]))
             );
-            assert_eq!(o.creature.attack_target, Some(foe));
+            assert_eq!(o.creature.combat.attack_target(), Some(foe));
         }
     }
 
@@ -907,7 +911,7 @@ mod tests {
         let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
         select_hostile(&mut w, foe);
         for m in [hero, second] {
-            assert_eq!(w.get(m).unwrap().creature.attack_target, Some(foe));
+            assert_eq!(w.get(m).unwrap().creature.combat.attack_target(), Some(foe));
         }
     }
 
@@ -924,8 +928,8 @@ mod tests {
                 ..crate::game::effects::EffectData::default()
             });
         select_hostile(&mut w, foe);
-        assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(foe));
-        assert_eq!(w.get(second).unwrap().creature.attack_target, None);
+        assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), Some(foe));
+        assert_eq!(w.get(second).unwrap().creature.combat.attack_target(), None);
     }
 
     /// 0x00712E8E: with the controlled creature going for no hostile, no primary action is sent: nothing is queued.
@@ -948,7 +952,7 @@ mod tests {
         select_hostile(&mut w, foe);
         for m in [hero, second] {
             assert!(ordered_to_attack(&w, m, foe), "member {m} ordered to attack");
-            assert_eq!(w.get(m).unwrap().creature.attack_target, Some(foe));
+            assert_eq!(w.get(m).unwrap().creature.combat.attack_target(), Some(foe));
         }
     }
 
@@ -961,7 +965,7 @@ mod tests {
         select_hostile(&mut w, foe);
         for m in [hero, second] {
             assert!(w.get(m).unwrap().commands.is_empty());
-            assert_eq!(w.get(m).unwrap().creature.attack_target, Some(foe));
+            assert_eq!(w.get(m).unwrap().creature.combat.attack_target(), Some(foe));
         }
     }
 
@@ -974,7 +978,7 @@ mod tests {
         w.party_state.selection.put(&[]);
         select_hostile(&mut w, foe);
         assert!(w.get(hero).unwrap().commands.is_empty());
-        assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+        assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
     }
 
     /// After a talk (0x00712B42) and after a use (0x00712D0F) the explore camera controller's slot 0x28 is `Stub::NoOp_8`
@@ -1554,9 +1558,17 @@ mod explore_mode_tests {
         w.set_dead_for_test(member, true);
         let host = Cursors { talkers: vec![member] };
         let hero = w.hero();
-        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert_eq!(get_primary_action_kind(&w, &host, member), KIND_INVALID);
-        w.get_mut(hero).unwrap().state.insert("combat_state", 0);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::Out);
         w.party_state.selection.put(&[]);
         assert_eq!(get_primary_action_kind(&w, &host, member), KIND_INVALID);
     }
@@ -1706,7 +1718,11 @@ mod explore_mode_tests {
         let host = Cursors { talkers: vec![member] };
         assert_eq!(get_secondary_action_kind(&w, &host, member), KIND_INVALID);
         let hero = w.hero();
-        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        w.get_mut(hero)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert_eq!(get_secondary_action_kind(&w, &host, member), KIND_INVALID);
         let fighter = foe(&mut w, area);
         set_follower_state(&mut w, fighter, 1);
@@ -2471,7 +2487,7 @@ mod explore_mode_tests {
                 .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
             "the hero is ordered to attack"
         );
-        assert_eq!(o.creature.attack_target, Some(foe));
+        assert_eq!(o.creature.combat.attack_target(), Some(foe));
     }
 
     /// 0x007132D5 `PUSH 0x0`: the primary click uses a placeable by its Action0, not its Action1.
@@ -2495,7 +2511,7 @@ mod explore_mode_tests {
         for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0001] {
             primary(&mut w, id);
             assert!(w.get(hero).unwrap().commands.is_empty());
-            assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+            assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
             assert_eq!(w.party_state.selection.ids(), [hero]);
         }
     }
@@ -2507,7 +2523,7 @@ mod explore_mode_tests {
         let hero = w.hero();
         primary(&mut w, hero);
         assert!(w.get(hero).unwrap().commands.is_empty());
-        assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+        assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
         assert_eq!(w.party_state.selection.ids(), [hero]);
     }
 
@@ -2527,7 +2543,7 @@ mod explore_mode_tests {
                 .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
             "the hero is ordered to attack"
         );
-        assert_eq!(o.creature.attack_target, Some(foe));
+        assert_eq!(o.creature.combat.attack_target(), Some(foe));
     }
 
     /// 0x00713374 `PUSH 0x0`: the default action uses a placeable by its Action0, not its Action1.
@@ -2553,7 +2569,7 @@ mod explore_mode_tests {
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         primary(&mut w, foe);
         assert!(w.get(hero).unwrap().commands.is_empty());
-        assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+        assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
     }
 
     /// 0x00713367 / 0x00713369: no object under the selected id (-1, or one not in the world), nothing is done.
@@ -2564,7 +2580,7 @@ mod explore_mode_tests {
         for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0003] {
             primary(&mut w, id);
             assert!(w.get(hero).unwrap().commands.is_empty());
-            assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+            assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
             assert_eq!(w.party_state.selection.ids(), [hero]);
         }
     }
@@ -2576,7 +2592,7 @@ mod explore_mode_tests {
         let hero = w.hero();
         primary(&mut w, hero);
         assert!(w.get(hero).unwrap().commands.is_empty());
-        assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+        assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
         assert_eq!(w.party_state.selection.ids(), [hero]);
     }
 
@@ -2603,7 +2619,7 @@ mod explore_mode_tests {
                 .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
             "the hero is ordered to attack"
         );
-        assert_eq!(o.creature.attack_target, Some(foe));
+        assert_eq!(o.creature.combat.attack_target(), Some(foe));
     }
 
     /// 0x00713325 `PUSH 0x1`: the secondary click uses a placeable by its Action1, not its Action0.
@@ -2638,7 +2654,7 @@ mod explore_mode_tests {
             !o.commands.iter().any(|c| c.kind == crate::game::commands::USE_OBJECT),
             "no use"
         );
-        assert_eq!(o.creature.attack_target, Some(barrel));
+        assert_eq!(o.creature.combat.attack_target(), Some(barrel));
     }
 
     /// 0x00713318 / 0x0071331A: no object under the id (-1, or one not in the world), nothing is done.
@@ -2649,7 +2665,7 @@ mod explore_mode_tests {
         for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0001] {
             secondary(&mut w, &Cursors::default(), id);
             assert!(w.get(hero).unwrap().commands.is_empty());
-            assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+            assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
             assert_eq!(w.party_state.selection.ids(), [hero]);
         }
     }
@@ -2669,8 +2685,8 @@ mod explore_mode_tests {
         for target in [member, hero] {
             secondary(&mut w, &host, target);
             assert_eq!((queued(&w, hero), queued(&w, member)), before, "{target}");
-            assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
-            assert_eq!(w.get(member).unwrap().creature.attack_target, None);
+            assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
+            assert_eq!(w.get(member).unwrap().creature.combat.attack_target(), None);
             assert_eq!(w.party_state.selection.ids(), selection);
         }
     }
@@ -2691,7 +2707,7 @@ mod explore_mode_tests {
                 .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
             "the hero is ordered to attack"
         );
-        assert_eq!(o.creature.attack_target, Some(foe));
+        assert_eq!(o.creature.combat.attack_target(), Some(foe));
     }
 
     /// 0x007133B4 `PUSH 0x1`: the secondary action on the target uses a placeable by its Action1, not its Action0.
@@ -2727,7 +2743,7 @@ mod explore_mode_tests {
                 .iter()
                 .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe])
         );
-        assert_eq!(o.creature.attack_target, Some(foe));
+        assert_eq!(o.creature.combat.attack_target(), Some(foe));
     }
 
     /// 0x007133A7 / 0x007133A9: no object under the selected id (-1, or one not in the world), nothing is done.
@@ -2738,7 +2754,7 @@ mod explore_mode_tests {
         for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0004] {
             secondary(&mut w, &Cursors::default(), id);
             assert!(w.get(hero).unwrap().commands.is_empty());
-            assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
+            assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), None);
             assert_eq!(w.party_state.selection.ids(), [hero]);
         }
     }
@@ -2758,7 +2774,7 @@ mod explore_mode_tests {
         for target in [member, hero] {
             secondary(&mut w, &host, target);
             assert_eq!((queued(&w, hero), queued(&w, member)), before, "{target}");
-            assert_eq!(w.get(member).unwrap().creature.attack_target, None);
+            assert_eq!(w.get(member).unwrap().creature.combat.attack_target(), None);
             assert_eq!(w.party_state.selection.ids(), selection);
         }
     }
@@ -2881,7 +2897,7 @@ mod explore_mode_tests {
         let enemy = foe(&mut w, area);
         perform(&mut w, gda(), enemy, crate::gui::explore_actions::KIND_ATTACK, false);
         for m in [hero, second] {
-            assert_eq!(w.get(m).unwrap().creature.attack_target, Some(enemy));
+            assert_eq!(w.get(m).unwrap().creature.combat.attack_target(), Some(enemy));
         }
     }
 
@@ -2893,9 +2909,9 @@ mod explore_mode_tests {
         let enemy = foe(&mut w, area);
         bar_orders(&mut w, second);
         perform(&mut w, gda(), enemy, crate::gui::explore_actions::KIND_ATTACK, false);
-        assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(enemy));
+        assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), Some(enemy));
         assert!(w.get(second).unwrap().commands.is_empty());
-        assert_eq!(w.get(second).unwrap().creature.attack_target, None);
+        assert_eq!(w.get(second).unwrap().creature.combat.attack_target(), None);
     }
 
     /// 0x00712D1E..0x00712D45: kind 5 selects the target alone (`CCParty::Select(target, 0)`).
@@ -3034,7 +3050,7 @@ mod explore_mode_tests {
                 perform(&mut w, &host, target, kind, false);
                 for m in [hero, second] {
                     assert!(w.get(m).unwrap().commands.is_empty(), "kind {kind}");
-                    assert_eq!(w.get(m).unwrap().creature.attack_target, None);
+                    assert_eq!(w.get(m).unwrap().creature.combat.attack_target(), None);
                 }
                 assert_eq!(w.party_state.selection.ids(), [hero, second]);
             }

@@ -101,20 +101,14 @@ mod tests {
     fn on_model_loaded_answers_a_creature_alone() {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        w.get_mut(p)
-            .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+        w.get_mut(p).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(p).unwrap().state.insert("statue", 1);
         for mode in [super::MODEL_LOADED, super::MODEL_LEVEL_SWAPPED] {
             super::on_model_loaded(&mut w, p, mode);
             super::on_model_loaded(&mut w, 999_999, mode);
         }
         let o = w.get(p).unwrap();
-        assert!(
-            !crate::world::creature::drawn_weapons::hand_drawn(o, true)
-                && !crate::world::creature::drawn_weapons::hand_drawn(o, false)
-        );
+        assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
         assert!(!o.creature.timers.stealth_dirty);
         assert!(w.statues.is_empty());
     }
@@ -211,15 +205,12 @@ mod tests {
     #[test]
     fn on_model_loaded_leaves_weapons_already_as_the_template_says() {
         let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(c)
             .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
-        crate::world::creature::drawn_weapons::set_weapons_drawn(
-            w.get_mut(c).unwrap(),
-            true,
-            crate::world::creature::drawn_weapons::DrawnHand::Both,
-        );
+            .creature
+            .combat
+            .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
         super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
         assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
     }
@@ -229,15 +220,15 @@ mod tests {
     #[test]
     fn on_model_loaded_raises_no_draw_for_a_template_not_drawn() {
         let (mut w, c) = loaded_creature();
-        crate::world::creature::drawn_weapons::set_weapons_drawn(
-            w.get_mut(c).unwrap(),
-            true,
-            crate::world::creature::drawn_weapons::DrawnHand::Both,
-        );
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
         super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
         let o = w.get(c).unwrap();
         assert!(o.creature.tree_orders.is_empty());
-        assert!(crate::world::creature::drawn_weapons::weapons_drawn(o));
+        assert!(o.creature.combat.weapons_drawn());
     }
 
     /// Mode 0 gives the statue byte (+0xC94, 0x006C0621) to `SetIsStatue` (0x0069F4A0, 0x006C062B): a statue's commands go in the
@@ -265,14 +256,11 @@ mod tests {
     #[test]
     fn on_model_loaded_draws_then_makes_the_statue() {
         let (mut w, c) = loaded_creature();
-        w.get_mut(c)
-            .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(c).unwrap().state.insert("statue", 1);
         super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
         let o = w.get(c).unwrap();
-        assert!(crate::world::creature::drawn_weapons::weapons_drawn(o) && o.commands.is_empty());
+        assert!(o.creature.combat.weapons_drawn() && o.commands.is_empty());
         assert_eq!(w.statues, [(c, true)]);
     }
 
@@ -322,14 +310,11 @@ mod tests {
     #[test]
     fn on_model_loaded_modes_do_only_their_own_steps() {
         let (mut w, c) = loaded_creature();
-        w.get_mut(c)
-            .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(c).unwrap().state.insert("statue", 1);
         super::on_model_loaded(&mut w, c, super::MODEL_LEVEL_SWAPPED);
         let o = w.get(c).unwrap();
-        assert!(!crate::world::creature::drawn_weapons::weapons_drawn(o) && o.commands.len() == 1);
+        assert!(!o.creature.combat.weapons_drawn() && o.commands.len() == 1);
         assert!(w.statues.is_empty());
         let (mut w, c) = loaded_creature();
         super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
@@ -340,14 +325,11 @@ mod tests {
     #[test]
     fn on_model_loaded_ignores_any_other_mode() {
         let (mut w, c) = loaded_creature();
-        w.get_mut(c)
-            .unwrap()
-            .state
-            .insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(c).unwrap().state.insert("statue", 1);
         super::on_model_loaded(&mut w, c, 2);
         let o = w.get(c).unwrap();
-        assert!(!crate::world::creature::drawn_weapons::weapons_drawn(o) && o.commands.len() == 1);
+        assert!(!o.creature.combat.weapons_drawn() && o.commands.len() == 1);
         assert!(!o.creature.timers.stealth_dirty && w.statues.is_empty());
     }
 }

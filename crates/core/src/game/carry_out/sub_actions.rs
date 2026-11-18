@@ -621,7 +621,7 @@ impl SubActionList {
 
     /// The target and the hands' records of the melee swing the front step plays (sub-action 1 set up, `IsConjuring` 1
     /// as `PlayMissEvadeReaction` 0x006AAE20 asks it at 0x006AAEE4), none in any other step.
-    pub fn swinging(&self) -> Option<(u32, &crate::game::combat::attack::combat_data::Swing)> {
+    pub fn swinging(&self) -> Option<(u32, &crate::game::combat::attack::attack_record::Swing)> {
         match &self.entries.first()?.action {
             SubAction::Strike(strike) if strike.kind == StrikeKind::Swing => {
                 strike.swing.as_ref().map(|s| (strike.order.target, &s.swing))
@@ -757,9 +757,7 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
     /// (`ForScript_SwitchWeaponSet`'s -1).
     const NEXT_WEAPON_SET: i32 = -1;
     let set = command.ints.first().copied().unwrap_or(NEXT_WEAPON_SET);
-    let drawn = world
-        .get(object)
-        .is_some_and(crate::world::creature::drawn_weapons::weapons_drawn);
+    let drawn = world.get(object).is_some_and(|o| o.creature.combat.weapons_drawn());
     let mut steps = vec![Entry::new(SubAction::SwitchWeaponSet { set }, true)];
     if drawn {
         steps.push(Entry::new(
@@ -1199,11 +1197,9 @@ mod tests {
         let hero = world.hero();
         let o = world.get_mut(hero).expect("the hero");
         o.kind = ObjectType::Creature;
-        crate::world::creature::drawn_weapons::set_weapons_drawn(
-            o,
-            true,
-            crate::world::creature::drawn_weapons::DrawnHand::Both,
-        );
+        o.creature
+            .combat
+            .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
         let command = CommandData {
             kind: SWITCH_WEAPON_SETS,
             ints: vec![1],

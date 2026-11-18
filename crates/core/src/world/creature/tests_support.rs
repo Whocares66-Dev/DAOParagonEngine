@@ -218,8 +218,9 @@ pub(crate) fn loaded_creature() -> (World, u32) {
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     w.get_mut(c)
         .unwrap()
-        .state
-        .insert(crate::world::creature::drawn_weapons::WEAPON_RECORD, 0);
+        .creature
+        .combat
+        .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(0));
     w.add_command(
         c,
         crate::game::commands::CommandData {

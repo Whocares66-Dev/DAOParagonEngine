@@ -1,8 +1,8 @@
 //! Fixtures the attack's tests share.
 
 use crate::TABLE_APPEARANCE;
-use crate::game::combat::attack::combat_data::Hand;
-use crate::game::combat::attack::combat_data::Swing;
+use crate::game::combat::attack::attack_record::Hand;
+use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::swing::attack_pending;
 use crate::game::combat::attack::turn_toward::PendingTurn;
 use crate::game::combat::attack::turn_toward::attack_pending_turn;

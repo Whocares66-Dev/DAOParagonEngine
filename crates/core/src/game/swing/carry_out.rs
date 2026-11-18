@@ -34,16 +34,12 @@ use crate::game::approach::{Approach, Ranged};
 use crate::game::carrier::{Blend, CarrierHost, turn_to_face};
 use crate::game::carry_out::sub_actions::{Answer, DrawOn, Entry, SubAction};
 use crate::game::cast::PROJECTILE_HEIGHT;
-use crate::game::combat::attack::combat_data::Swing;
+use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::turn_toward::TurnRun;
 use crate::game::sync::Placement;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::world::World;
-
-/// The weapon style of a creature with a weapon in each hand, the one `CCCreature::GetSwingResults` (0x006A40D0, the
-/// compare at 0x006A4130) takes each hand's own bit of the swing's mask for ([`crate::game::combat::attack::swing::swing_key`]).
-const STYLE_DUAL_WEAPONS: i32 = 2;
 
 /// What an attack asks of its host beside what every carrier asks ([`CarrierHost`]): the attacker's body as the
 /// sub-action handler drives it, its swings' clips, and the scene its arrows are shown and heard in.
@@ -297,10 +293,7 @@ pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32
         return fail(f, host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
     let mut steps = Vec::new();
-    let drawn = f
-        .world
-        .get(object)
-        .is_some_and(crate::world::creature::drawn_weapons::weapons_drawn);
+    let drawn = f.world.get(object).is_some_and(|o| o.creature.combat.weapons_drawn());
     if drawn {
         // As asked: only the combat trees follow, under the guards at 0x007A509F and 0x007A50CC.
         host.full_stance(f.world, object, true);
@@ -497,8 +490,6 @@ fn pending_turn(
     let turn = crate::game::combat::attack::turn_toward::attack_pending_turn(f, object, target)?;
     let swing = f.world.get(object).map_or_else(Swing::default, |o| Swing {
         hands: o.creature.attack.hands,
-        duration: o.creature.attack.duration,
-        aim_loop: o.creature.attack.aim_loop,
         left: false,
     });
     if host.clip(turn.clip).is_none() {
@@ -552,15 +543,18 @@ fn melee_swing(
     // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30), not the one its figure
     // was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with nothing
     // equipped in the world, is taken in the style it was built in.
-    let style = f.world.get(object).map_or(0, |o| {
-        if !o.equipped.is_empty() {
-            crate::world::creature::drawn_weapons::weapon_style(o)
-        } else if host.built_dual_wield() {
-            STYLE_DUAL_WEAPONS
-        } else {
-            0
-        }
-    });
+    let style = f
+        .world
+        .get(object)
+        .map_or(crate::game::combat::combat_data::WeaponStyle::None, |o| {
+            if !o.equipped.is_empty() {
+                o.creature.combat.weapon_style()
+            } else if host.built_dual_wield() {
+                crate::game::combat::combat_data::WeaponStyle::DualWield
+            } else {
+                crate::game::combat::combat_data::WeaponStyle::None
+            }
+        });
     let forced = crate::game::combat::attack::swing::forced_result(f.world, object);
     let (result, mask) = crate::game::combat::attack::swing::swing_key(&swing, forced, style);
     if result == 0 {
@@ -579,7 +573,11 @@ fn melee_swing(
     let clip = host.clip(row);
     // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0,
     // [`crate::game::combat::attack::swing::swing_timing`]).
-    let timing = crate::game::combat::attack::swing::swing_timing(swing.duration, clip, SWING_SECONDS);
+    let duration = f
+        .world
+        .get(object)
+        .map_or(0, |o| o.creature.combat.attack_duration_ms());
+    let timing = crate::game::combat::attack::swing::swing_timing(duration, clip, SWING_SECONDS);
     let (seconds, speed) = (timing.seconds, timing.speed);
     match clip {
         Some(_) => host.play_at(row, speed, timing.fade),
@@ -644,6 +642,10 @@ fn shoot(
     }
     // A cast or shot clip's events as the host has them: the projectile's load (9) second, its launch (10) third.
     let (load, launch) = (1, 2);
+    // The scripts' times as the combat record holds them after COMMAND_PENDING (+0x64, +0x60).
+    let (attack_duration_ms, aim_loop_ms) = f.world.get(object).map_or((0, 0), |o| {
+        (o.creature.combat.attack_duration_ms(), o.creature.combat.aim_loop_ms())
+    });
     let ShotPlan {
         aim_seconds,
         aim_speed,
@@ -655,8 +657,8 @@ fn shoot(
         steps,
     } = plan_shot(
         now,
-        swing.duration,
-        swing.aim_loop,
+        attack_duration_ms,
+        aim_loop_ms,
         &ShotClips {
             aim: host.clip(AIM),
             aim_loop: host.clip(AIM_LOOP).is_some(),
@@ -1550,14 +1552,14 @@ mod tests {
     }
 
     /// The attacker's two hands' records as the scripts left them: a hit (1) for the main hand, a critical (2) for the off.
-    fn records(target: u32) -> [crate::game::combat::attack::combat_data::Hand; 2] {
+    fn records(target: u32) -> [crate::game::combat::attack::attack_record::Hand; 2] {
         [
-            crate::game::combat::attack::combat_data::Hand {
+            crate::game::combat::attack::attack_record::Hand {
                 result: 1,
                 target,
                 effect: 4,
             },
-            crate::game::combat::attack::combat_data::Hand {
+            crate::game::combat::attack::attack_record::Hand {
                 result: 2,
                 target,
                 effect: 5,
@@ -1583,7 +1585,7 @@ mod tests {
         );
         step(&mut f, &mut host, attacker, 1.2);
         let hands = f.world.get(attacker).unwrap().creature.attack.hands;
-        assert_eq!(hands[0], crate::game::combat::attack::combat_data::Hand::RESET);
+        assert_eq!(hands[0], crate::game::combat::attack::attack_record::Hand::RESET);
         assert_eq!(
             (hands[0].result, hands[0].target, hands[0].effect),
             (0, crate::scripting::value::OBJECT_INVALID, -1)

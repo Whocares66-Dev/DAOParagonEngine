@@ -2,7 +2,7 @@
 
 use crate::game::combat::ability::Flight;
 use crate::game::combat::attack::RESULT_MISS;
-use crate::game::combat::attack::combat_data::Swing;
+use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::reach::per_space;
 use crate::math::Quat;
 use crate::math::Vec3;
@@ -1876,7 +1876,7 @@ mod tests {
     /// swing L less that fade.
     #[test]
     fn a_swing_without_a_duration_plays_at_speed_one_for_the_clip_less_its_fifth() {
-        let t = swing_timing(None, Some(2.5), SWING_SECONDS);
+        let t = swing_timing(0, Some(2.5), SWING_SECONDS);
         assert_eq!(t.speed, 1.0);
         assert!((t.fade.unwrap() - 0.5).abs() < 1e-6, "{t:?}");
         assert!((t.seconds - 2.0).abs() < 1e-6, "{t:?}");
@@ -1886,11 +1886,11 @@ mod tests {
     /// swing lasts D whatever the clip's length, a clip shorter than D slowed to fit.
     #[test]
     fn a_swing_with_a_duration_lasts_it_and_fits_the_clip_to_it() {
-        let t = swing_timing(Some(1.5), Some(0.5), SWING_SECONDS);
+        let t = swing_timing(1500, Some(0.5), SWING_SECONDS);
         assert!((t.seconds - 1.5).abs() < 1e-6, "{t:?}");
         assert!((t.fade.unwrap() - 0.3).abs() < 1e-6, "{t:?}");
         assert!((t.speed - 200.0 / 1500.0).abs() < 1e-6, "{t:?}");
-        let long = swing_timing(Some(1.5), Some(4.0), SWING_SECONDS);
+        let long = swing_timing(1500, Some(4.0), SWING_SECONDS);
         assert!((long.seconds - 1.5).abs() < 1e-6, "{long:?}");
         assert!((long.speed - 3700.0 / 1500.0).abs() < 1e-6, "{long:?}");
     }
@@ -1899,7 +1899,9 @@ mod tests {
     /// result sets no bit, and the mask can be 0.
     #[test]
     fn get_swing_results_0x006a40d0_dual_weapons_mask_names_the_hands_that_landed() {
-        let mask = |main: i32, off: i32| swing_results(main, off, 2).map(|(_, mask)| mask);
+        let mask = |main: i32, off: i32| {
+            swing_results(main, off, crate::game::combat::combat_data::WeaponStyle::of_number(2)).map(|(_, mask)| mask)
+        };
         for landed in [1, 2, RESULT_MISS, 9] {
             assert_eq!(mask(landed, 0), Some(1), "main {landed}");
             assert_eq!(mask(0, landed), Some(2), "off {landed}");

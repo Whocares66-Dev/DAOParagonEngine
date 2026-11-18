@@ -1,76 +1,7 @@
-//! `CCCombatData`'s drawn weapons and weapon-set record, and `CCCreature`'s weapon trees.
+//! `CCCreature`'s weapon trees and its re-check of the drawn weapons: the creature's side of drawing and sheathing. The bytes
+//! themselves are its combat record's ([`crate::game::combat::combat_data::CombatData`]).
 
-pub const DRAWN_MAIN: &str = "drawn_main";
-pub const DRAWN_OFF: &str = "drawn_off";
-/// A creature's weapon style: the combat block's `+0x5C` (`GetWeaponStyle` 0x006A3C30), 0 none, 1 one weapon (with or without a
-/// shield), 2 dual weapons, 3 two-handed; `SetWeaponSetRecord` (0x007C3600) writes it with the record.
-pub const WEAPON_STYLE: &str = "weapon_style";
-/// A creature's weapon style as it is now.
-pub fn weapon_style(o: &crate::world::state::object::Object) -> i32 {
-    o.state.get(WEAPON_STYLE).copied().unwrap_or(0)
-}
-/// The id of the weapon-set record the creature's weapons make (`CCCombatData` +0x1C, `SetWeaponSetRecord` 0x007C3600 from
-/// `RefreshWeaponStyleTrees` 0x006B8D40): -1 none (the made default), 0 OW, 1 WS, 2 TW, 3 DW. `WeaponsDrawn` asks for both hands
-/// of 1 and 3.
-pub const WEAPON_RECORD: &str = "weapon_record";
-
-/// `CCCombatData::SetWeaponSetRecord` (0x007C3600): the record's id kept as the creature's weapon-set record (+0x1C,
-/// 0x007C3611), and the weapon style made of it (+0x5C): OW (0) and WS (1) 1 (0x007C3666), DW (3) 2 (0x007C3641), TW (2)
-/// 3, any other (the none record, -1) 0 (the `SETNZ`/`SUB 1`/`AND 3` at 0x007C364E..0x007C365E). The record's tree names
-/// it copies (+0x20, +0x3C) are the id's ([`crate::animation::trees::weapon_set_trees`]).
-pub fn set_weapon_set_record(o: &mut crate::world::state::object::Object, record: i32) {
-    let style = match record {
-        0 | 1 => 1,
-        3 => 2,
-        2 => 3,
-        _ => 0,
-    };
-    o.state.insert(WEAPON_STYLE, style);
-    o.state.insert(WEAPON_RECORD, record);
-}
-/// The instance's or template's `WeaponsDrawn` (`CCCombatData` +0x0A), the state the idle re-check brings the hands back to.
-pub const TEMPLATE_DRAWN: &str = "weapons_drawn";
-
-/// Which hands `CCCombatData::SetWeaponsDrawn` (0x007C33D0) sets: 0 both, 1 the main hand, 2 the off hand.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DrawnHand {
-    Both,
-    Main,
-    Off,
-}
-
-/// `CCCombatData::SetWeaponsDrawn` (0x007C33D0): the drawn byte of the hand (of both) set to `drawn`. Its callers are
-/// `CCCreature::UpdateWeaponTrees` (0x006A56B0: [`equip_animation_event`], [`refresh_wielded_weapons`]) and the
-/// Sheathing sub-action's change with no clip (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0, at 0x007A28E8).
-pub fn set_weapons_drawn(o: &mut crate::world::state::object::Object, drawn: bool, which: DrawnHand) {
-    let drawn = i32::from(drawn);
-    if matches!(which, DrawnHand::Both | DrawnHand::Main) {
-        o.state.insert(DRAWN_MAIN, drawn);
-    }
-    if matches!(which, DrawnHand::Both | DrawnHand::Off) {
-        o.state.insert(DRAWN_OFF, drawn);
-    }
-}
-
-/// Whether a hand's weapon is drawn (its byte).
-pub fn hand_drawn(o: &crate::world::state::object::Object, right: bool) -> bool {
-    o.state
-        .get(if right { DRAWN_MAIN } else { DRAWN_OFF })
-        .copied()
-        .unwrap_or(0)
-        != 0
-}
-
-/// `CCCombatData::WeaponsDrawn` (0x007C34C0), and so GetWeaponsUnsheathedStatus (160): by the weapon-set record, none (-1),
-/// OW (0) and TW (2) are drawn with the main hand, WS (1) and DW (3) when both hands are, and anything else never.
-pub fn weapons_drawn(o: &crate::world::state::object::Object) -> bool {
-    let (main, off) = (hand_drawn(o, true), hand_drawn(o, false));
-    match o.state.get(WEAPON_RECORD).copied().unwrap_or(-1) {
-        -1 | 0 | 2 => main,
-        1 | 3 => main && off,
-        _ => false,
-    }
-}
+use crate::game::combat::combat_data::DrawnHand;
 
 /// The hands an animation event 3 to 6 moves (`CCCreature::UpdateWeaponTrees` 0x006A56B0): EquipR and UnequipR the main
 /// hand, EquipL and UnequipL the off hand; any other id (the refresh passes 0) both.
@@ -99,7 +30,7 @@ pub fn equip_animation_event(o: &mut crate::world::state::object::Object, id: i3
 /// which the host that has the set does in its turn, in order with the creature's other tree orders
 /// ([`crate::world::properties::TreeOrder::WeaponTrees`]); a creature with no figure has nothing to move (0x006A591E).
 pub fn update_weapon_trees(o: &mut crate::world::state::object::Object, equip: bool, which: DrawnHand) {
-    set_weapons_drawn(o, equip, which);
+    o.creature.combat.set_weapons_drawn(equip, which);
     o.creature
         .tree_orders
         .push(crate::world::properties::TreeOrder::WeaponTrees { equip });
@@ -110,7 +41,7 @@ pub fn update_weapon_trees(o: &mut crate::world::state::object::Object, equip: b
 /// but the weapon hands' (0 and 1), where the events 3 and 4 are raised again to hang them; otherwise both hands go to
 /// sheathed (`UpdateWeaponTrees(0, 0)`).
 pub fn refresh_wielded_weapons(o: &mut crate::world::state::object::Object, slot: i32) {
-    if weapons_drawn(o) && !matches!(slot, 0 | 1) {
+    if o.creature.combat.weapons_drawn() && !matches!(slot, 0 | 1) {
         equip_animation_event(o, 3);
         equip_animation_event(o, 4);
     } else {
@@ -137,8 +68,8 @@ pub enum Recheck {
 /// template's byte (+0x0A), or `force`, the events 3 and 4 at once for a template that is drawn (the creature's load, 0x006C04C0
 /// at 0x006C061C; a look change, `SetItemMaterialType` 0x00756540); nothing for one that is not.
 pub fn recheck_instant(o: &mut crate::world::state::object::Object, force: bool) -> Recheck {
-    let template = o.state.get(TEMPLATE_DRAWN).copied().unwrap_or(0) != 0;
-    if weapons_drawn(o) == template && !force {
+    let template = o.creature.combat.keeps_weapons_drawn();
+    if o.creature.combat.weapons_drawn() == template && !force {
         return Recheck::Same;
     }
     if template {
@@ -157,8 +88,8 @@ pub fn recheck_weapons_drawn(world: &mut crate::world::World, creature: u32, for
     let Some(o) = world.get(creature) else {
         return Recheck::Same;
     };
-    let template = o.state.get(TEMPLATE_DRAWN).copied().unwrap_or(0) != 0;
-    if weapons_drawn(o) == template && !force {
+    let template = o.creature.combat.keeps_weapons_drawn();
+    if o.creature.combat.weapons_drawn() == template && !force {
         return Recheck::Same;
     }
     world.add_command(
@@ -185,73 +116,22 @@ mod tests {
     use crate::world::creature::tests_support::loaded_creature;
     use crate::world::state::object::ObjectType;
 
-    /// A creature in a new world, for `SetWeaponSetRecord`'s tests: its record and style after `record` is set.
-    fn record_and_style(record: i32) -> (Option<i32>, i32) {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let o = w.get_mut(c).unwrap();
-        super::set_weapon_set_record(o, record);
-        (o.state.get(super::WEAPON_RECORD).copied(), super::weapon_style(o))
-    }
-
-    /// `SetWeaponSetRecord` (0x007C3600): the record's id is kept as the creature's weapon-set record (+0x1C, 0x007C3611),
-    /// each of OW 0, WS 1, TW 2, DW 3 and the none record -1, and a later record replaces it.
-    #[test]
-    fn set_weapon_set_record_0x007c3600_keeps_the_records_id() {
-        for record in [0, 1, 2, 3, -1] {
-            assert_eq!(record_and_style(record).0, Some(record), "{record}");
-        }
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let o = w.get_mut(c).unwrap();
-        super::set_weapon_set_record(o, 2);
-        super::set_weapon_set_record(o, -1);
-        assert_eq!(o.state.get(super::WEAPON_RECORD), Some(&-1));
-        assert_eq!(super::weapon_style(o), 0);
-    }
-
-    /// `SetWeaponSetRecord` (0x007C3600): an OW (0) or WS (1) record sets the weapon style to 1 (the compares at 0x007C3628
-    /// and 0x007C3630 to 0x007C3666).
-    #[test]
-    fn set_weapon_set_record_0x007c3600_ow_and_ws_are_style_1() {
-        assert_eq!(record_and_style(0).1, 1);
-        assert_eq!(record_and_style(1).1, 1);
-    }
-
-    /// `SetWeaponSetRecord` (0x007C3600): a DW record (3) sets the weapon style to 2 (0x007C3638, 0x007C3641).
-    #[test]
-    fn set_weapon_set_record_0x007c3600_dw_is_style_2() {
-        assert_eq!(record_and_style(3).1, 2);
-    }
-
-    /// `SetWeaponSetRecord` (0x007C3600): a TW record (2) sets the weapon style to 3 (`(0 - 1) & 3`, 0x007C364E..0x007C365E).
-    #[test]
-    fn set_weapon_set_record_0x007c3600_tw_is_style_3() {
-        assert_eq!(record_and_style(2).1, 3);
-    }
-
-    /// `SetWeaponSetRecord` (0x007C3600): any other record, the none record -1 among them, sets the weapon style to 0
-    /// (`(1 - 1) & 3`, 0x007C364E..0x007C365E).
-    #[test]
-    fn set_weapon_set_record_0x007c3600_any_other_record_is_style_0() {
-        for record in [-1, 4, 7, 100] {
-            assert_eq!(record_and_style(record).1, 0, "{record}");
-        }
-    }
-
-    /// `CCCreature::GetWeaponStyle` (0x006A3C30): a creature's style is its combat data's +0x5C as it was last written
-    /// (0x006A3C3A), read raw and never worked out from the hands: with no weapon equipped, a stored 3 is still 3. The
+    /// `CCCreature::GetWeaponStyle` (0x006A3C30): a creature's style is its combat data's +0x5C as `SetWeaponSetRecord`
+    /// last wrote it (0x006A3C3A), never worked out from the hands: with no weapon equipped, a TW record's 3 is still 3. The
     /// script command (GetObjectProperty 0x00668A20) answers the same.
     #[test]
     fn get_weapon_style_reads_the_stored_style() {
+        use crate::game::combat::combat_data::WeaponSet;
         use crate::scripting::commands::names::GET_WEAPON_STYLE;
-        use crate::world::creature::drawn_weapons::WEAPON_STYLE;
-        use crate::world::creature::drawn_weapons::weapon_style;
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        for style in [1, 2, 3] {
-            w.get_mut(c).unwrap().state.insert(WEAPON_STYLE, style);
-            assert_eq!(weapon_style(w.get(c).unwrap()), style);
+        for (set, style) in [
+            (WeaponSet::OneWeapon, 1),
+            (WeaponSet::DualWield, 2),
+            (WeaponSet::TwoHanded, 3),
+        ] {
+            w.get_mut(c).unwrap().creature.combat.set_weapon_set(set);
+            assert_eq!(w.get(c).unwrap().creature.combat.weapon_style().number(), style);
             assert_eq!(call(&mut w, c, GET_WEAPON_STYLE, &[O(c)]), [I(style)]);
         }
     }
@@ -262,13 +142,15 @@ mod tests {
     #[test]
     fn get_weapon_style_without_one_is_zero() {
         use crate::scripting::commands::names::GET_WEAPON_STYLE;
-        use crate::world::creature::drawn_weapons::WEAPON_STYLE;
-        use crate::world::creature::drawn_weapons::weapon_style;
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert(WEAPON_STYLE, 2);
-        assert_eq!(weapon_style(w.get(c).unwrap()), 0);
+        w.get_mut(p)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::DualWield);
+        assert_eq!(w.get(c).unwrap().creature.combat.weapon_style().number(), 0);
         assert_eq!(call(&mut w, c, GET_WEAPON_STYLE, &[O(c)]), [I(0)]);
         assert_eq!(call(&mut w, c, GET_WEAPON_STYLE, &[O(p)]), [I(0)]);
     }
@@ -278,8 +160,12 @@ mod tests {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
-        super::set_weapons_drawn(o, main, super::DrawnHand::Main);
-        super::set_weapons_drawn(o, off, super::DrawnHand::Off);
+        o.creature
+            .combat
+            .set_weapons_drawn(main, crate::game::combat::combat_data::DrawnHand::Main);
+        o.creature
+            .combat
+            .set_weapons_drawn(off, crate::game::combat::combat_data::DrawnHand::Off);
         (w, c)
     }
 
@@ -287,13 +173,21 @@ mod tests {
     #[test]
     fn set_weapons_drawn_both_sets_both_hands() {
         let (mut w, c) = creature_drawn(false, true);
-        super::set_weapons_drawn(w.get_mut(c).unwrap(), true, super::DrawnHand::Both);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
         let o = w.get(c).unwrap();
-        assert!(super::hand_drawn(o, true) && super::hand_drawn(o, false));
+        assert!(o.creature.combat.main_hand_drawn() && o.creature.combat.off_hand_drawn());
         let (mut w, c) = creature_drawn(true, false);
-        super::set_weapons_drawn(w.get_mut(c).unwrap(), false, super::DrawnHand::Both);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapons_drawn(false, crate::game::combat::combat_data::DrawnHand::Both);
         let o = w.get(c).unwrap();
-        assert!(!super::hand_drawn(o, true) && !super::hand_drawn(o, false));
+        assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
     }
 
     /// `which` 1 (0x007C33ED) writes only the main hand's byte (+0x08); the off hand's keeps its value.
@@ -301,15 +195,23 @@ mod tests {
     fn set_weapons_drawn_main_sets_only_the_main_hand() {
         for off in [false, true] {
             let (mut w, c) = creature_drawn(!off, off);
-            super::set_weapons_drawn(w.get_mut(c).unwrap(), off, super::DrawnHand::Main);
+            w.get_mut(c)
+                .unwrap()
+                .creature
+                .combat
+                .set_weapons_drawn(off, crate::game::combat::combat_data::DrawnHand::Main);
             let o = w.get(c).unwrap();
-            assert_eq!(super::hand_drawn(o, true), off);
-            assert_eq!(super::hand_drawn(o, false), off, "the off hand keeps its byte");
+            assert_eq!(o.creature.combat.main_hand_drawn(), off);
+            assert_eq!(o.creature.combat.off_hand_drawn(), off, "the off hand keeps its byte");
             let (mut w, c) = creature_drawn(off, off);
-            super::set_weapons_drawn(w.get_mut(c).unwrap(), !off, super::DrawnHand::Main);
+            w.get_mut(c)
+                .unwrap()
+                .creature
+                .combat
+                .set_weapons_drawn(!off, crate::game::combat::combat_data::DrawnHand::Main);
             let o = w.get(c).unwrap();
-            assert_eq!(super::hand_drawn(o, true), !off);
-            assert_eq!(super::hand_drawn(o, false), off, "the off hand keeps its byte");
+            assert_eq!(o.creature.combat.main_hand_drawn(), !off);
+            assert_eq!(o.creature.combat.off_hand_drawn(), off, "the off hand keeps its byte");
         }
     }
 
@@ -318,10 +220,18 @@ mod tests {
     fn set_weapons_drawn_off_sets_only_the_off_hand() {
         for main in [false, true] {
             let (mut w, c) = creature_drawn(main, main);
-            super::set_weapons_drawn(w.get_mut(c).unwrap(), !main, super::DrawnHand::Off);
+            w.get_mut(c)
+                .unwrap()
+                .creature
+                .combat
+                .set_weapons_drawn(!main, crate::game::combat::combat_data::DrawnHand::Off);
             let o = w.get(c).unwrap();
-            assert_eq!(super::hand_drawn(o, false), !main);
-            assert_eq!(super::hand_drawn(o, true), main, "the main hand keeps its byte");
+            assert_eq!(o.creature.combat.off_hand_drawn(), !main);
+            assert_eq!(
+                o.creature.combat.main_hand_drawn(),
+                main,
+                "the main hand keeps its byte"
+            );
         }
     }
 
@@ -330,14 +240,18 @@ mod tests {
     #[test]
     fn on_model_loaded_draws_a_drawn_templates_weapons_at_once() {
         let (mut w, c) = loaded_creature();
-        w.get_mut(c).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         crate::world::creature::model_loaded::on_model_loaded(
             &mut w,
             c,
             crate::world::creature::model_loaded::MODEL_LOADED,
         );
         let o = w.get(c).unwrap();
-        assert!(super::hand_drawn(o, true) && super::hand_drawn(o, false) && super::weapons_drawn(o));
+        assert!(
+            o.creature.combat.main_hand_drawn()
+                && o.creature.combat.off_hand_drawn()
+                && o.creature.combat.weapons_drawn()
+        );
         assert_eq!(
             o.creature.tree_orders.len(),
             2,
@@ -350,10 +264,10 @@ mod tests {
     #[test]
     fn on_created_0x006c2010_runs_the_model_loaded_mode() {
         let (mut w, c) = loaded_creature();
-        w.get_mut(c).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         created(&mut w, c);
         let o = w.get(c).unwrap();
-        assert!(super::hand_drawn(o, true) && super::hand_drawn(o, false));
+        assert!(o.creature.combat.main_hand_drawn() && o.creature.combat.off_hand_drawn());
         assert_eq!(o.creature.tree_orders.len(), 2, "the events 3 and 4 once each");
     }
 }
@@ -373,7 +287,11 @@ mod hands {
     fn creature(record: i32) -> (World, u32) {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert(WEAPON_RECORD, record);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(record));
         (w, c)
     }
 
@@ -383,8 +301,8 @@ mod hands {
     fn combat_data_0x007c37a0_starts_with_both_hands_sheathed() {
         let (mut w, c) = made();
         let o = w.get(c).unwrap();
-        assert!(!hand_drawn(o, true) && !hand_drawn(o, false));
-        assert!(!weapons_drawn(o));
+        assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
+        assert!(!o.creature.combat.weapons_drawn());
         assert_eq!(call(&mut w, c, GET_WEAPONS_UNSHEATHED_STATUS, &[O(c)]), [I(0)]);
     }
 
@@ -395,14 +313,16 @@ mod hands {
     fn combat_data_0x007c37a0_starts_with_the_none_weapon_set_record() {
         let (mut w, c) = made();
         let o = w.get_mut(c).unwrap();
-        set_weapons_drawn(o, true, DrawnHand::Main);
-        assert!(weapons_drawn(o));
+        o.creature.combat.set_weapons_drawn(true, DrawnHand::Main);
+        assert!(o.creature.combat.weapons_drawn());
         for both in [1, 3] {
             let (mut w, c) = made();
             let o = w.get_mut(c).unwrap();
-            set_weapon_set_record(o, both);
-            set_weapons_drawn(o, true, DrawnHand::Main);
-            assert!(!weapons_drawn(o), "{both}");
+            o.creature
+                .combat
+                .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(both));
+            o.creature.combat.set_weapons_drawn(true, DrawnHand::Main);
+            assert!(!o.creature.combat.weapons_drawn(), "{both}");
         }
     }
 
@@ -410,7 +330,7 @@ mod hands {
     #[test]
     fn combat_data_0x007c37a0_starts_with_no_weapon_style() {
         let (mut w, c) = made();
-        assert_eq!(weapon_style(w.get(c).unwrap()), 0);
+        assert_eq!(w.get(c).unwrap().creature.combat.weapon_style().number(), 0);
         assert_eq!(
             call(&mut w, c, crate::scripting::commands::names::GET_WEAPON_STYLE, &[O(c)]),
             [I(0)]
@@ -443,22 +363,30 @@ mod hands {
     #[test]
     fn a_sheathe_event_moves_its_own_hand_alone() {
         let (mut w, c) = creature(1);
-        set_weapons_drawn(w.get_mut(c).unwrap(), true, DrawnHand::Both);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapons_drawn(true, DrawnHand::Both);
         equip_animation_event(w.get_mut(c).unwrap(), 5);
         let o = w.get(c).unwrap();
         assert!(
-            !hand_drawn(o, true) && hand_drawn(o, false),
+            !o.creature.combat.main_hand_drawn() && o.creature.combat.off_hand_drawn(),
             "only the main hand sheathed"
         );
-        assert!(!weapons_drawn(o));
+        assert!(!o.creature.combat.weapons_drawn());
         equip_animation_event(w.get_mut(c).unwrap(), 6);
-        assert!(!hand_drawn(w.get(c).unwrap(), false));
+        assert!(!w.get(c).unwrap().creature.combat.off_hand_drawn());
 
         let (mut w, staff) = creature(-1);
-        set_weapons_drawn(w.get_mut(staff).unwrap(), true, DrawnHand::Both);
+        w.get_mut(staff)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapons_drawn(true, DrawnHand::Both);
         equip_animation_event(w.get_mut(staff).unwrap(), 6);
         assert!(
-            weapons_drawn(w.get(staff).unwrap()),
+            w.get(staff).unwrap().creature.combat.weapons_drawn(),
             "UnequipL does not sheathe a main-hand staff"
         );
     }
@@ -466,7 +394,7 @@ mod hands {
     /// The drawn bytes (main, off) of a creature, read back.
     fn bytes(w: &World, c: u32) -> (bool, bool) {
         let o = w.get(c).unwrap();
-        (hand_drawn(o, true), hand_drawn(o, false))
+        (o.creature.combat.main_hand_drawn(), o.creature.combat.off_hand_drawn())
     }
 
     /// `HandleEquipAnimationEvent` (0x006A64B0) on each hand's other byte: the event's own hand takes `drawn`, the other
@@ -475,8 +403,12 @@ mod hands {
         for other in [false, true] {
             let (mut w, c) = creature(-1);
             let o = w.get_mut(c).unwrap();
-            set_weapons_drawn(o, !drawn, if main { DrawnHand::Main } else { DrawnHand::Off });
-            set_weapons_drawn(o, other, if main { DrawnHand::Off } else { DrawnHand::Main });
+            o.creature
+                .combat
+                .set_weapons_drawn(!drawn, if main { DrawnHand::Main } else { DrawnHand::Off });
+            o.creature
+                .combat
+                .set_weapons_drawn(other, if main { DrawnHand::Off } else { DrawnHand::Main });
             equip_animation_event(w.get_mut(c).unwrap(), event);
             let want = if main { (drawn, other) } else { (other, drawn) };
             assert_eq!(bytes(&w, c), want, "event {event}, other hand {other}");
@@ -547,11 +479,11 @@ mod hands {
         equip_animation_event(w.get_mut(c).unwrap(), 4);
         equip_animation_event(w.get_mut(c).unwrap(), 3);
         assert_eq!(bytes(&w, c), (true, true));
-        assert!(weapons_drawn(w.get(c).unwrap()));
+        assert!(w.get(c).unwrap().creature.combat.weapons_drawn());
         equip_animation_event(w.get_mut(c).unwrap(), 5);
         equip_animation_event(w.get_mut(c).unwrap(), 6);
         assert_eq!(bytes(&w, c), (false, false));
-        assert!(!weapons_drawn(w.get(c).unwrap()));
+        assert!(!w.get(c).unwrap().creature.combat.weapons_drawn());
     }
 
     /// `CCCreature::OnAnimationEvent` (0x006C0BF0) hands only events 3 to 6 to `OnEquipAnimationEvent` (0x006AAC00), so any
@@ -559,7 +491,11 @@ mod hands {
     #[test]
     fn handle_equip_animation_event_0x006a64b0_other_events_do_nothing() {
         let (mut w, c) = creature(1);
-        set_weapons_drawn(w.get_mut(c).unwrap(), true, DrawnHand::Both);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapons_drawn(true, DrawnHand::Both);
         w.get_mut(c).unwrap().creature.tree_orders.clear();
         for id in [0, 1, 2, 7, 8, 11] {
             equip_animation_event(w.get_mut(c).unwrap(), id);
@@ -573,12 +509,16 @@ mod hands {
     #[test]
     fn equipping_a_weapon_sheathes_and_other_gear_does_not() {
         let (mut w, c) = creature(1);
-        set_weapons_drawn(w.get_mut(c).unwrap(), true, DrawnHand::Both);
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapons_drawn(true, DrawnHand::Both);
         refresh_wielded_weapons(w.get_mut(c).unwrap(), 2);
-        assert!(weapons_drawn(w.get(c).unwrap()));
+        assert!(w.get(c).unwrap().creature.combat.weapons_drawn());
         refresh_wielded_weapons(w.get_mut(c).unwrap(), 1);
         let o = w.get(c).unwrap();
-        assert!(!hand_drawn(o, true) && !hand_drawn(o, false));
+        assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
     }
 
     /// A creature whose template has WeaponsDrawn is brought to both hands drawn at its load, after its equipment (which
@@ -587,19 +527,23 @@ mod hands {
     #[test]
     fn the_load_restores_both_hands_for_a_template_that_is_drawn() {
         let (mut w, c) = creature(3);
-        w.get_mut(c).unwrap().state.insert(TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         refresh_wielded_weapons(w.get_mut(c).unwrap(), 0);
         assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Drawn);
         let o = w.get(c).unwrap();
-        assert!(hand_drawn(o, true) && hand_drawn(o, false) && weapons_drawn(o));
+        assert!(
+            o.creature.combat.main_hand_drawn()
+                && o.creature.combat.off_hand_drawn()
+                && o.creature.combat.weapons_drawn()
+        );
         assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Same);
 
         let (mut w, plain) = creature(0);
         assert_eq!(recheck_instant(w.get_mut(plain).unwrap(), false), Recheck::Same);
-        assert!(!weapons_drawn(w.get(plain).unwrap()));
+        assert!(!w.get(plain).unwrap().creature.combat.weapons_drawn());
 
         let (mut w, c) = creature(0);
-        w.get_mut(c).unwrap().state.insert(TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         assert_eq!(recheck_weapons_drawn(&mut w, c, false), Recheck::Queued);
         assert_eq!(
             w.get(c).unwrap().commands.back().map(|q| q.ints.clone()),
@@ -612,8 +556,8 @@ mod hands {
     fn rechecked(drawn: bool, template: bool) -> (World, u32) {
         let (mut w, c) = creature(3);
         let o = w.get_mut(c).unwrap();
-        set_weapons_drawn(o, drawn, DrawnHand::Both);
-        o.state.insert(TEMPLATE_DRAWN, i32::from(template));
+        o.creature.combat.set_weapons_drawn(drawn, DrawnHand::Both);
+        o.creature.combat.set_keeps_weapons_drawn(template);
         o.creature.tree_orders.clear();
         (w, c)
     }
@@ -703,7 +647,7 @@ mod hands {
         assert_eq!(recheck_instant(w.get_mut(c).unwrap(), false), Recheck::Drawn);
         let o = w.get(c).unwrap();
         assert_eq!(bytes(&w, c), (true, true));
-        assert!(weapons_drawn(o));
+        assert!(o.creature.combat.weapons_drawn());
         assert_eq!(
             o.creature.tree_orders,
             [WeaponTrees { equip: true }, WeaponTrees { equip: true }]
@@ -740,8 +684,8 @@ mod hands {
     fn recheck_weapons_drawn_0x006a8580_compares_weapons_drawn_not_one_hand() {
         let (mut w, c) = creature(1);
         let o = w.get_mut(c).unwrap();
-        set_weapons_drawn(o, true, DrawnHand::Main);
-        o.state.insert(TEMPLATE_DRAWN, 1);
+        o.creature.combat.set_weapons_drawn(true, DrawnHand::Main);
+        o.creature.combat.set_keeps_weapons_drawn(true);
         assert_eq!(recheck_weapons_drawn(&mut w, c, false), Recheck::Queued);
         assert_eq!(w.get(c).unwrap().commands.back().map(|q| q.ints[0]), Some(1));
     }

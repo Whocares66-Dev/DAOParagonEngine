@@ -262,12 +262,7 @@ pub fn death_placement(
 /// where it holds none or the creator is no creature). The exe asks the object's slot 0x10 (0x0069584B, `CALL EDX` from `[vftable + 0x10]`) for the creature and takes the step
 /// as it is where that is none, so this is `None` for anything but a creature.
 pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
-    let record = |o: &crate::world::state::object::Object| {
-        o.state
-            .get(crate::world::creature::drawn_weapons::WEAPON_RECORD)
-            .copied()
-            .unwrap_or(-1)
-    };
+    let record = |o: &crate::world::state::object::Object| o.creature.combat.weapon_set();
     let own = world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
     let killer = own
         .effects

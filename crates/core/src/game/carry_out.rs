@@ -3029,11 +3029,11 @@ pub(crate) mod tests {
     /// `armed_switch` with the creature's weapons drawn (both hands) or sheathed.
     fn armed_switch_drawn(set: i32, drawn: bool) -> (World, u32, u32, u32) {
         let (mut w, c, first, second) = armed_switch(set);
-        crate::world::creature::drawn_weapons::set_weapons_drawn(
-            w.get_mut(c).unwrap(),
-            drawn,
-            crate::world::creature::drawn_weapons::DrawnHand::Both,
-        );
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_weapons_drawn(drawn, crate::game::combat::combat_data::DrawnHand::Both);
         (w, c, first, second)
     }
 
@@ -3076,7 +3076,7 @@ pub(crate) mod tests {
         assert_eq!(active(&w, c), 1);
         assert_eq!(main_hand(&w, c), Some(second));
         assert!(host.sheathed.is_empty(), "no draw");
-        assert!(!crate::world::creature::drawn_weapons::weapons_drawn(w.get(c).unwrap()));
+        assert!(!w.get(c).unwrap().creature.combat.weapons_drawn());
         assert!(w.finished(c));
         w.advance_step();
         assert_eq!(ends(&mut w, c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
@@ -3117,7 +3117,7 @@ pub(crate) mod tests {
         assert!(draw.flags.is_empty() && draw.strings.is_empty() && draw.floats.is_empty());
         assert!(!crate::game::performing::stance_skipped(
             draw.flags.first().copied().unwrap_or(false),
-            1
+            crate::game::combat::combat_data::CombatState::InCombat
         ));
         assert!(crate::game::performing::sheathing_drawn(draw, false), "a draw");
     }
@@ -3642,7 +3642,11 @@ pub(crate) mod tests {
         for (combat, mode) in [(false, 2), (true, 1)] {
             let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
             if combat {
-                w.get_mut(c).unwrap().state.insert("combat_state", 1);
+                w.get_mut(c)
+                    .unwrap()
+                    .creature
+                    .combat
+                    .set_state(crate::game::combat::combat_data::CombatState::InCombat);
             }
             let mut host = Bare {
                 spot: Some(Vec2::new(2.0, 0.0)),
@@ -3843,8 +3847,12 @@ pub(crate) mod tests {
         let (mut w, c, _) = using(ObjectType::Waypoint, at);
         let area = w.get(c).unwrap().area;
         let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(0.0, 1.0, 0.0));
-        w.get_mut(c).unwrap().creature.attack_target = Some(foe);
-        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(foe));
+        w.get_mut(c)
+            .unwrap()
+            .creature
+            .combat
+            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut grid = open_ground();
         let mut host = Bare {
             strafes: true,
@@ -4601,7 +4609,11 @@ pub(crate) mod tests {
         for (combat, mode) in [(false, 2), (true, 1)] {
             let (mut w, c) = mover(move_to(Vec3::new(3.0, 0.0, 0.0), &[]));
             if combat {
-                w.get_mut(c).unwrap().state.insert("combat_state", 1);
+                w.get_mut(c)
+                    .unwrap()
+                    .creature
+                    .combat
+                    .set_state(crate::game::combat::combat_data::CombatState::InCombat);
             }
             let mut host = Bare::default();
             step(&mut w, &mut host, c, 0.0);
@@ -4643,7 +4655,11 @@ pub(crate) mod tests {
                 }
                 quiet &= host.weapon_modes.is_empty() && cancelled(w, c).is_empty();
                 // In combat by the time the delay is out: the mode is still the start's.
-                w.get_mut(c).unwrap().state.insert("combat_state", 1);
+                w.get_mut(c)
+                    .unwrap()
+                    .creature
+                    .combat
+                    .set_state(crate::game::combat::combat_data::CombatState::InCombat);
                 step_with(w, host, c, 10.0 + 0.05 * (i + 1) as f32, None, &data);
             }
             panic!("the delay never ran out");
@@ -4799,10 +4815,12 @@ pub(crate) mod tests {
             let (mut w, c) = mover(through_points());
             let o = w.get_mut(c).unwrap();
             if let Some(s) = combat {
-                o.state.insert("combat_state", s);
+                o.creature
+                    .combat
+                    .set_state(crate::game::combat::combat_data::CombatState::from_script(s));
             }
             if drawn {
-                o.state.insert(crate::world::creature::drawn_weapons::TEMPLATE_DRAWN, 1);
+                o.creature.combat.set_keeps_weapons_drawn(true);
             }
             points_started(&mut w, c);
             let walk = points_walk(&w, c).expect("the walk under way");

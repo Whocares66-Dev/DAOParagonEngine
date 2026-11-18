@@ -1320,7 +1320,11 @@ mod tests {
             Order::Use(t) if t == placeable
         ));
         // The selection is not taken: the aim begins, though AutoTarget is set and the caster has a valid attack target.
-        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        w.get_mut(caster)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(friend));
         assert!(matches!(
             order_off_caster(&w, caster, Some(placeable), true, TARGET_SELF),
             Order::Begin
@@ -2328,7 +2332,11 @@ mod tests {
     #[test]
     fn perform_ability_message_0x00711b50_self_alone_is_used_on_the_caster() {
         let (mut w, caster, friend, placeable) = order_world();
-        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        w.get_mut(caster)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(friend));
         assert_eq!(
             used_on(&order(&mut w, (TARGET_SELF, 0, 1), caster, false, Some(placeable))),
             Some(caster)
@@ -2402,7 +2410,11 @@ mod tests {
     #[test]
     fn perform_ability_message_0x00711b50_a_selected_target_is_used_or_begins_the_aim() {
         let (mut w, caster, friend, placeable) = order_world();
-        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        w.get_mut(caster)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(friend));
         assert_eq!(
             used_on(&order(
                 &mut w,
@@ -2426,7 +2438,11 @@ mod tests {
     #[test]
     fn perform_ability_message_0x00711b50_no_auto_target_begins_the_aim() {
         let (mut w, caster, friend, _) = order_world();
-        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        w.get_mut(caster)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(friend));
         assert!(begun(&order(&mut w, (TARGET_FRIENDLY, 0, 0), caster, false, None)));
     }
 
@@ -2436,7 +2452,11 @@ mod tests {
     fn perform_ability_message_0x00711b50_auto_target_uses_a_valid_attack_target() {
         let (mut w, caster, friend, _) = order_world();
         assert!(begun(&order(&mut w, (TARGET_FRIENDLY, 0, 1), caster, false, None)));
-        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        w.get_mut(caster)
+            .unwrap()
+            .creature
+            .combat
+            .set_attack_target(Some(friend));
         assert_eq!(
             used_on(&order(&mut w, (TARGET_FRIENDLY, 0, 1), caster, false, None)),
             Some(friend)
