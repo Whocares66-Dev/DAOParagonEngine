@@ -41,9 +41,9 @@ fn pose_clip(
 
 /// `RootMotion::Start` (0x00A65BD0) replaces the clip held: a play that succeeds (`AnimBase::PlayAnimationById` 0x00A5E670, from
 /// `CCCreature::Play` 0x006AA7E0) holds the new clip if it has a gob track and clears the old one otherwise (the rule is
-/// `paragon_core::game::end_shared::RootHold::start`). This is called by [`start_motion`], the effects' play, and by nothing else: a pose begun
-/// that plays no clip (the native paralysis) leaves the held clip's root motion running, as the exe does (movement batch,
-/// section 1); the Fade portal's teleport is ended by SETPOSITION's safe branch (`RootMotion::Reset` 0x00A65CF0 at
+/// `paragon_core::ai::movement::root_motion::RootMotion::start`). This is called by [`start_motion`], the effects' play, and by nothing
+/// else: a pose begun that plays no clip (the native paralysis) leaves the held clip's root motion held, its clock stopped with
+/// the animation's (`AnimBase::SetAnimationPaused` 0x00A5D820, creature/root_motion.rs); the Fade portal's teleport is ended by SETPOSITION's safe branch (`RootMotion::Reset` 0x00A65CF0 at
 /// 0x00655671, `World::root_motion_resets`, movement/command_end.rs), the only SetPosition that resets it.
 pub(in crate::scripting) fn end_replaced_motion(commands: &mut Commands, entity: Entity) {
     commands.entity(entity).remove::<RootMotion>();

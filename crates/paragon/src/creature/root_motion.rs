@@ -263,7 +263,7 @@ fn apply(
                     SyncRequest::ClearRootMotionFlags(id) if *id == o.0 => motion.clear_flags(),
                     SyncRequest::RebaseRootMotion(id) if *id == o.0 => motion.rebase(transform.translation.core()),
                     // `ResetRootMotion` (0x006A2150 -> `RootMotion::Reset` 0x00A65CF0): a clip held is let go with the clock,
-                    // the end time and the flags, and a root motion with none runs nothing (`RootHold::runs`), so the
+                    // the end time and the flags, and a root motion with none runs nothing (`RootMotion::runs`), so the
                     // component goes; with no clip held (a lunge) the reset does nothing.
                     SyncRequest::ResetRootMotion(id) if *id == o.0 && motion.is_root_motion_clip_held() => {
                         commands.entity(entity).remove::<RootMotion>();
@@ -287,6 +287,10 @@ fn apply(
         // applied before it ends (the time held at `GetLengthMs` 0x00A38ED0), so the clip's whole travel is made. A lunge holds
         // no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time never held): it ends with its flags, at its command's end
         // (`clear_flags`).
+        // The animation's time scale is the root motion's second rate (`AnimBase::SetAnimationPaused` 0x00A5D820 writes both):
+        // a paused creature's clip and its root motion stand still together.
+        let paused = object.is_some_and(|o| script.0.get(o.0).is_some_and(|c| c.creature.animation_paused));
+        motion.set_paused(paused);
         let Some(pose) = motion.update(controller_ms(dt)) else {
             continue;
         };

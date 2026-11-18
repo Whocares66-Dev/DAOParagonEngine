@@ -103,6 +103,10 @@ pub struct CreatureData {
     /// (`DisableControllerCollision` 0x006A0DF0 at 0x006A0DFB, `crate::ai::movement::disable_controller_collision`), cleared by every command's end (`EndShared`,
     /// the animation's +0xE8..+0xEA). The host eases the place (creature/root_motion.rs).
     pub lunging: bool,
+    /// Its animation is paused (`AnimBase::SetAnimationPaused` 0x00A5D820: the time scale +0xEC 0, written to the model's
+    /// clock and to the root motion's second rate, +0x6C of the record at +0x80): its clips and their root motion stand
+    /// still together. Written by [`crate::world::creature::setters::set_animation_paused`].
+    pub animation_paused: bool,
     /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
     /// object's queue at +0x158 (end_shared.rs).
     pub loaded: crate::game::end_shared::LoadedShots,

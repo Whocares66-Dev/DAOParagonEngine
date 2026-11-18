@@ -37,11 +37,15 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
 }
 
 /// `CCCreature::SetAnimationPaused` (0x0069F590, the creature's slot 0x4C): the object's pause first (`CCObject::
-/// SetAnimationPaused` 0x00695380, at 0x0069F599: the animation object's pause, which is the host's clips), then the
+/// SetAnimationPaused` 0x00695380, at 0x0069F599: the animation's time scale, `AnimBase::SetAnimationPaused` 0x00A5D820,
+/// held as [`crate::game::combat::CreatureData::animation_paused`], which the host's clips and root motion read), then the
 /// creature's look-at: disabled when it pauses (`LookAt::Disable` 0x006C9E60 at 0x0069F5AC), enabled when it resumes
 /// (`LookAt::Enable` 0x006CAB00 at 0x0069F5B6). The look-at is the host's: each is queued for it in the order of the calls
 /// ([`crate::world::World::look_at_switches`]), so a pause and a resume of one frame end as the later one.
 pub fn set_animation_paused(world: &mut crate::world::World, o: u32, paused: bool) {
+    if let Some(c) = world.get_mut(o) {
+        c.creature.animation_paused = paused;
+    }
     world.look_at_switches.push((o, !paused));
 }
 

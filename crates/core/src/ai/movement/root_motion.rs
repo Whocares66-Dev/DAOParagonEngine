@@ -6,7 +6,8 @@
 //! with what the yaw scale adds to the clip's end turn, `SetYawScale` 0x00A65D10), the play rate (+0x30), the translation and
 //! yaw scales (+0x34, +0x38), the clip's time in whole milliseconds (+0x3C), the clip (+0x40), a placement's target place and
 //! yaw (+0x50, +0x60) with its end time (+0x64) and the three flags +0x68 (ease the place), +0x69 (ease the yaw) and +0x6A (run
-//! with no clip, a lunge's). `RootMotion::Update` (0x00A65ED0) answers the creature's place and orientation vector; the app
+//! with no clip, a lunge's), and the second rate +0x6C, the animation's time scale (0 while the animation is paused,
+//! `AnimBase::SetAnimationPaused` 0x00A5D820). `RootMotion::Update` (0x00A65ED0) answers the creature's place and orientation vector; the app
 //! steps the place through the creature's capsule (`ApplyRootMotion` 0x006A3150, vtable +0x11C) and turns the drawn model.
 
 use super::{lerp_toward, lerp_yaw, ms_seconds, root_motion_update, rotation_turns};
@@ -71,6 +72,10 @@ pub fn applied_orientation(orientation: Vec3) -> Vec3 {
     Vec3::new(orientation.x, orientation.y, 0.0).normalized()
 }
 
+/// The second rate of an animation that runs, and of one paused (`AnimBase::SetAnimationPaused` 0x00A5D820: 1.0 or 0.0).
+const RUNNING: f32 = 1.0;
+const PAUSED: f32 = 0.0;
+
 /// What one update of the root motion gives the creature.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
@@ -102,8 +107,11 @@ pub struct RootMotion<C> {
     /// The turn the clip's translation is expressed in (+0x20): the base with the yaw scale's share of the clip's end turn
     /// (`SetYawScale` 0x00A65D10).
     frame: Quat,
-    /// The play rate (+0x30, times the second rate +0x6C).
+    /// The play rate (+0x30).
     rate: f32,
+    /// The second rate (+0x6C, the animation's +0xEC): 1 while the animation runs, 0 while it is paused
+    /// (`AnimBase::SetAnimationPaused` 0x00A5D820 writes both), so a paused clip's root motion stands with its clip.
+    time_scale: f32,
     /// The translation scale (+0x34) and the yaw scale (+0x38).
     translation_scale: f32,
     yaw_scale: f32,
@@ -138,6 +146,7 @@ impl<C: GobClip> RootMotion<C> {
             base,
             frame: base,
             rate,
+            time_scale: RUNNING,
             translation_scale,
             yaw_scale: 1.0,
             time_ms: 0,
@@ -205,6 +214,7 @@ impl<C> RootMotion<C> {
             base,
             frame: base,
             rate,
+            time_scale: RUNNING,
             translation_scale: 1.0,
             yaw_scale: 1.0,
             time_ms: 0,
@@ -256,7 +266,7 @@ impl<C> RootMotion<C> {
 
     /// `EndShared`'s `animation +0xE8..+0xEA = 0` (0x00746AE8 region): the flags +0x68..+0x6A off, so the place and the yaw stop
     /// easing to the target and a lunge's update stops; the clip held, its time and the place reached stay
-    /// (`paragon_core::RootHold::end_shared`).
+    /// (the app's movement/command_end.rs runs it at a command's end).
     pub fn clear_flags(&mut self) {
         self.target = None;
         self.target_yaw = None;
@@ -270,6 +280,11 @@ impl<C> RootMotion<C> {
     pub fn clear_root_motion_flags(&mut self) {
         self.clear_flags();
         self.end_ms = 0;
+    }
+
+    /// `AnimBase::SetAnimationPaused` (0x00A5D820), the record's half: the second rate (+0x6C) 0 while `paused`, else 1.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.time_scale = if paused { PAUSED } else { RUNNING };
     }
 
     /// The controller's turn this frame in degrees (`UpdateMovement` 0x006BBA83: where the clip has no turn of its own, the
@@ -305,7 +320,7 @@ impl<C: GobClip> RootMotion<C> {
         if !self.turns && turn != 0.0 {
             self.add_rotation(Quat::from_yaw_pitch_roll(turn, 0.0, 0.0));
         }
-        let step = root_motion_update(ms, self.rate)?;
+        let step = root_motion_update(ms, self.rate * self.time_scale)?;
         self.time_ms += step.step_ms;
         if !self.runs() {
             return Some(Pose {

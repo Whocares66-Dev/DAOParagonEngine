@@ -72,7 +72,7 @@ fn along_from(to: Vec3, from: Vec3, k: f32) -> Vec3 {
 
 /// The end time of the root motion's lerp in milliseconds (`ApplyAnimationPlacement` 0x007A3370): `ftol(percentage x the
 /// clip's length in ms)`, at least 101 (0x65), which it hands to `CCCreature::SetRootMotionEndTime` (0x00695780: the animation's +0xE4,
-/// the root motion's end time +0x64, [`crate::game::end_shared::RootHold::end_ms`]).
+/// the root motion's end time +0x64, [`crate::ai::movement::root_motion::RootMotion::end_ms`]).
 pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
     ((percentage * clip_ms as f32) as i32).max(101)
 }
