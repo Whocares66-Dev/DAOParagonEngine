@@ -56,7 +56,8 @@ fn a_change_of_hostility_is_announced_again_before_the_lost() {
         .filter(|e| e.1 == other)
         .map(|e| (e.0, e.2))
         .collect();
-    assert_eq!(kinds, [(APPEAR, vec![1, 0, 1, 0]), (DISAPPEAR, vec![1])]);
+    // DISAPPEAR carries no int: its hostility is its flag 0 (0x006B8BD4).
+    assert_eq!(kinds, [(APPEAR, vec![1, 0, 1, 0]), (DISAPPEAR, vec![])]);
 }
 
 /// When a script gives a perceived creature a new group, perception shall tell it and each perceiver of its area the

@@ -233,6 +233,9 @@ pub trait Slot: Copy {
 /// An integer's place: what `GetInteger` (0x00A5A220) reads, 0 past the end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Int(usize);
+/// A flag's place: what `GetFlag` (0x00A5A280) reads, clear past the end; a word set to 0 or 1 here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flag(usize);
 /// An object's place: what `GetObject` (0x00A5A2B0) reads, -1 past the end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Object(usize);
@@ -244,6 +247,11 @@ pub struct Vector(usize);
 pub struct ObjectsFrom(usize);
 
 impl Int {
+    pub(crate) const fn at(index: usize) -> Self {
+        Self(index)
+    }
+}
+impl Flag {
     pub(crate) const fn at(index: usize) -> Self {
         Self(index)
     }
@@ -271,6 +279,16 @@ impl Slot for Int {
     }
     fn set(self, block: &mut DataArrays, value: i32) {
         put(&mut block.ints, self.0, 0, value);
+    }
+}
+
+impl Slot for Flag {
+    type Value = bool;
+    fn get(self, block: &DataArrays) -> bool {
+        block.is_flag_set(self.0)
+    }
+    fn set(self, block: &mut DataArrays, value: bool) {
+        put(&mut block.flags, self.0, 0, i32::from(value));
     }
 }
 

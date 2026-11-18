@@ -5,6 +5,7 @@
 use super::*;
 use crate::gui::GameMode;
 use crate::scripting::commands::names::{IS_PARTY_PERCEIVING_HOSTILES, TRIGGER_PERCEPTION};
+use crate::scripting::event_types::perception;
 
 /// One frame of 16 ms.
 const FRAME: [f32; 1] = [16.0];
@@ -217,21 +218,21 @@ fn put_21_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
 }
 
 /// When a creature's update finds one it perceives changed as the row says, perception shall immediately let it go with
-/// DISAPPEAR (26), its int 0 the hostility then, or keep it and queue nothing. [UpdatePerception 0x006B89B0: the walk
-/// 0x006B8AE1, DISAPPEAR 0x006B8BCA, 0x006B8BEA; IsStillPerceived 0x006A8D60: 60.0 on the ground (0x00ADEF18,
+/// DISAPPEAR (26), its flag 0 the hostility then and no int, or keep it and queue nothing. [UpdatePerception 0x006B89B0:
+/// the walk 0x006B8AE1, DISAPPEAR 0x006B8BB8, its flag 0x006B8BCA..0x006B8BD4 and no SetInteger, 0x006B8BEA; IsStillPerceived 0x006A8D60: 60.0 on the ground (0x00ADEF18,
 /// Distance2D 0x0067A000), no range and no segment asked (0x006A8E8E)]
 #[test]
 fn a_perceived_creature_is_let_go_by_the_rules_of_staying() {
-    // (case, its group, the change, DISAPPEAR's int 0 where it is let go)
-    const CASES: [(&str, i32, Change, Option<i32>); 14] = [
-        ("destroyed, a hostile", HOSTILE, destroyed, Some(0)),
-        ("in another area", HOSTILE, to_another_area, Some(1)),
-        ("in a room not seen", FRIEND, room_unseen, Some(0)),
-        ("dead", HOSTILE, killed, Some(1)),
-        ("inactive", FRIEND, made_inactive, Some(0)),
-        ("60 m away on the ground", HOSTILE, sixty_on_the_ground, Some(1)),
-        ("hostile and in stealth", FRIEND, hostile_in_stealth, Some(1)),
-        ("the perceiver put 61 m off", HOSTILE, put_61_off, Some(1)),
+    // (case, its group, the change, DISAPPEAR's flag 0 where it is let go)
+    const CASES: [(&str, i32, Change, Option<bool>); 14] = [
+        ("destroyed, a hostile", HOSTILE, destroyed, Some(false)),
+        ("in another area", HOSTILE, to_another_area, Some(true)),
+        ("in a room not seen", FRIEND, room_unseen, Some(false)),
+        ("dead", HOSTILE, killed, Some(true)),
+        ("inactive", FRIEND, made_inactive, Some(false)),
+        ("60 m away on the ground", HOSTILE, sixty_on_the_ground, Some(true)),
+        ("hostile and in stealth", FRIEND, hostile_in_stealth, Some(true)),
+        ("the perceiver put 61 m off", HOSTILE, put_61_off, Some(true)),
         ("59 m off, high above, unseen", HOSTILE, above_unseen, None),
         ("47 m off on the ground, 300 m below", HOSTILE, far_below, None),
         ("40 m off, past its own range", HOSTILE, past_own_range, None),
@@ -249,14 +250,13 @@ fn a_perceived_creature_is_let_go_by_the_rules_of_staying() {
         change(&mut w, &mut sight, me, other);
         frames(&mut w, &sight, &FRAME);
         assert_eq!(perceives(&mut w, me, other), disappear.is_none(), "{name}");
-        let lost: Vec<Vec<i32>> = told(&mut w, me)
-            .into_iter()
-            .filter(|e| e.0 == DISAPPEAR && e.1 == other)
-            .map(|e| e.2)
+        let lost: Vec<(Vec<i32>, bool)> = std::iter::from_fn(|| w.next_given_to())
+            .filter(|(to, q)| *to == me && q.event.kind == DISAPPEAR && q.event.data.get(perception::OTHER) == other)
+            .map(|(_, q)| (q.event.data.ints().to_vec(), q.event.data.get(perception::LOST_HOSTILE)))
             .collect();
         assert_eq!(
             lost,
-            disappear.map(|h| vec![h]).into_iter().collect::<Vec<_>>(),
+            disappear.map(|h| (Vec::new(), h)).into_iter().collect::<Vec<_>>(),
             "{name}"
         );
     }
@@ -481,6 +481,33 @@ fn the_party_marks_what_it_takes_in() {
         assert!(!perceives(&mut w, me, foe), "fixture: {name}");
         assert_eq!(mark(&w, foe), after, "{name}: let go");
     }
+}
+
+/// When perception queues APPEAR or DISAPPEAR, perception shall give the event no creator (-1), its target field and
+/// object 0 the other. [SendPerceptionAppear 0x006AFCF0: 0x006AFD95, 0x006AFDA3, 0x006AFDF7; UpdatePerception 0x006B89B0:
+/// 0x006B8BB8..0x006B8BC2; neither writes +0x24, which GetEventCreator 0x006582A0 reads]
+#[test]
+fn perception_events_name_no_creator() {
+    let (mut w, area) = world();
+    let (me, other) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
+    frames(&mut w, &Sight::default(), &FRAME);
+    let mut sight = Sight::default();
+    destroyed(&mut w, &mut sight, me, other);
+    frames(&mut w, &sight, &FRAME);
+    let mut kinds = Vec::new();
+    for (_, q) in std::iter::from_fn(|| w.next_given_to()).filter(|(to, _)| *to == me) {
+        if q.event.kind == APPEAR || q.event.kind == DISAPPEAR {
+            kinds.push(q.event.kind);
+            assert_eq!(q.event.creator, OBJECT_INVALID, "{}: no creator", q.event.kind);
+            assert_eq!(
+                (q.event.target, q.event.data.get(perception::OTHER)),
+                (other, other),
+                "{}",
+                q.event.kind
+            );
+        }
+    }
+    assert_eq!(kinds, [APPEAR, DISAPPEAR]);
 }
 
 /// When perception queues APPEAR or DISAPPEAR, perception shall have changed the set before the handler runs:

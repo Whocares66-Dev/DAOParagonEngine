@@ -20,7 +20,7 @@
 
 use crate::game::commands::Location;
 use crate::math::Vec3;
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -170,18 +170,15 @@ fn state(world: &World, id: u32, key: &str) -> i32 {
     world.get(id).and_then(|o| o.state.get(key).copied()).unwrap_or(0)
 }
 
-/// Queues an event through `AIMaster::AddEventDeltaTime` (0x0064ACE0) with no delay, the creature its creator and target.
-pub(crate) fn raise(world: &mut World, creature: u32, kind: i32, floats: Vec<f32>) {
+/// Queues an event to the creature through `AIMaster::AddEventDeltaTime` (0x0064ACE0) with no delay, the creature the
+/// entry's caller and its addressee; the event's creator `creator` (ROAM_DIST_EXCEEDED names none, 0x006A2DF5; HEARTBEAT2
+/// the creature, 0x006BE901) and no target field (the delivery, `CCObject::DeliverEventScript` 0x006985F0, makes it the
+/// creature).
+pub(crate) fn raise(world: &mut World, creature: u32, kind: i32, creator: u32, floats: Vec<f32>) {
     let mut event = EventData::new(kind);
-    event.creator = creature;
-    event.target = creature;
+    event.creator = creator;
     event.data.set_floats(floats);
-    let at = world.now;
-    world.queue_delayed(Queued {
-        at,
-        event,
-        script: None,
-    });
+    world.add_event_delta_time_by(creature, creature, 0, 0, event, None);
 }
 
 /// The creature's byte +0xC95 (`CCCreature::GetPartyFlag`, `InPartyByte` 0x0069F140): set in the statue block of its update
@@ -242,7 +239,13 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     }
     t.roam_ms += ms;
     if out {
-        raise(world, id, ROAM_DIST_EXCEEDED, Vec::new());
+        raise(
+            world,
+            id,
+            ROAM_DIST_EXCEEDED,
+            crate::scripting::value::OBJECT_INVALID,
+            Vec::new(),
+        );
     }
 }
 
@@ -261,7 +264,7 @@ pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
     if t.heartbeat_s > interval {
         let sum = t.heartbeat_s;
         t.heartbeat_s = 0.0;
-        raise(world, id, HEARTBEAT2, vec![sum]);
+        raise(world, id, HEARTBEAT2, id, vec![sum]);
     }
 }
 
@@ -994,8 +997,9 @@ mod tests {
         assert_eq!(w.queue_len(), 0);
     }
 
-    /// Beyond the radius with the flag clear: ROAM_DIST_EXCEEDED (0x61) queued at once (`AddEventDeltaTime(0, 0, ..)`), the
-    /// creature its creator and target, and the flag set. The distance is 3-D: a height alone takes it beyond.
+    /// Beyond the radius with the flag clear: ROAM_DIST_EXCEEDED (0x61) queued at once to the creature
+    /// (`AddEventDeltaTime(0, 0, ..)`), naming neither creator nor target (0x006A2DF5 sets the type alone), and the flag
+    /// set. The distance is 3-D: a height alone takes it beyond.
     #[test]
     fn check_roam_distance_0x006a2d30_beyond_the_radius_queues_the_event_and_sets_the_flag() {
         let (mut w, c) = roamer(5.0, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), ROAM_CHECK_MS + 1.0, false);
@@ -1005,7 +1009,11 @@ mod tests {
         assert_eq!(to, c);
         assert_eq!(
             (q.event.kind, q.event.creator, q.event.target),
-            (ROAM_DIST_EXCEEDED, c, c)
+            (
+                ROAM_DIST_EXCEEDED,
+                crate::scripting::value::OBJECT_INVALID,
+                crate::scripting::value::OBJECT_INVALID
+            )
         );
         assert_eq!(w.queue_len(), 0);
     }

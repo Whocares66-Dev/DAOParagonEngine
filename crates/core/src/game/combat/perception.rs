@@ -41,7 +41,7 @@ use crate::game::party::membership;
 use crate::game::party::selection;
 use crate::math::Vec3;
 use crate::scripting::events;
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::area::creature_tree::{RoomsSeen, creatures_near, rebuild_creature_trees};
 use crate::world::game::Data;
@@ -340,7 +340,7 @@ fn let_go_of_lost(world: &mut World, perceiver: u32, data: &dyn Data, view: &dyn
             send(
                 world,
                 perceiver,
-                crate::scripting::event_types::perception::disappear(perceiver, o, hostile),
+                crate::scripting::event_types::perception::disappear(o, hostile),
             );
         }
         if why == Lost::Stealth {
@@ -562,19 +562,11 @@ fn arm_stealth_check(world: &mut World, data: &dyn Data, perceiver: u32, other: 
     }
 }
 
-/// Queues a perception event to `perceiver` about `other`, at once (`AIMaster::AddEventDeltaTime` 0x0064ACE0 with no delay,
-/// the perceiver its creator and its addressee: 0x006B8BEA for DISAPPEAR, 0x006AFE21 for APPEAR). Its target field and
-/// object 0 are `other`. A queued event, which waits for the next drain (`AIMaster::Update` 0x0064AF00) as any other.
+/// Queues a perception event to `perceiver`, at once (`AIMaster::AddEventDeltaTime` 0x0064ACE0 with no delay, the
+/// perceiver the entry's caller and its addressee: 0x006B8BEA for DISAPPEAR, 0x006AFE21 for APPEAR). A queued event,
+/// which waits for the next drain (`AIMaster::Update` 0x0064AF00) as any other.
 fn send(world: &mut World, perceiver: u32, event: EventData) {
-    let at = world.now;
-    world.queue_delayed_to(
-        perceiver,
-        Queued {
-            at,
-            event,
-            script: None,
-        },
-    );
+    world.add_event_delta_time_by(perceiver, perceiver, 0, 0, event, None);
 }
 
 /// `CCCreature::SendPerceptionAppear` (0x006AFCF0): APPEAR raised unless the perceiver switched type 25 off or the two are
@@ -594,7 +586,7 @@ fn send_perception_appear(world: &mut World, perceiver: u32, other: u32, hostili
     send(
         world,
         perceiver,
-        crate::scripting::event_types::perception::appear(perceiver, other, seen),
+        crate::scripting::event_types::perception::appear(other, seen),
     );
 }
 

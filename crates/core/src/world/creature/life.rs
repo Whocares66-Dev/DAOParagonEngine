@@ -206,7 +206,8 @@ fn simulates_death(world: &World, o: u32) -> bool {
 
 /// `CCCreature::OnManaStaminaChanged` (0x006AFB90): the current was strictly above 0 (`TEST AH, 5; JP` at 0x006AFC21: a
 /// NaN goes no further) and is now at or below it (0x006AFC30), and the creature has MANA_STAM_DEPLETED enabled: the
-/// event is queued to it, its own creator and target, with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0).
+/// event is queued to it, its own creator (0x006AFC96) and no target field, with no delay (`AIMaster::AddEventDeltaTime`
+/// 0x0064ACE0 at 0x006AFCB6, the creature the entry's caller).
 pub(crate) fn mana_changed(world: &mut World, tables: &dyn Data, o: u32, p: i32, old: f32) {
     use std::cmp::Ordering::Greater;
     if p != MANA_STAMINA || old.partial_cmp(&0.0) != Some(Greater) || !combat::is_creature(world, o) {
@@ -218,7 +219,7 @@ pub(crate) fn mana_changed(world: &mut World, tables: &dyn Data, o: u32, p: i32,
     if matches!(now.partial_cmp(&0.0), Some(Greater) | None) || events::gated(&*world, o, MANA_STAM_DEPLETED) {
         return;
     }
-    creature_update::raise(world, o, MANA_STAM_DEPLETED, Vec::new());
+    creature_update::raise(world, o, MANA_STAM_DEPLETED, o, Vec::new());
 }
 
 /// The effects holder's `RemoveDeathEffects` (0x007A0D30, through `RemoveMatchingEffects` with the protection off): every
