@@ -286,6 +286,13 @@ impl<'g> Game<'g> {
         }
     }
 
+    /// The game's tables, as a rule reads them: the installed ones, or [`NoTables`] where none were installed (no rule
+    /// of the exe has a branch for "no tables"; the module's head says why). The answer outlives the borrow of the game,
+    /// so a rule reads the tables while it changes the world.
+    pub fn tables(&self) -> &'g dyn Data {
+        self.tables.unwrap_or(&NoTables)
+    }
+
     /// A line printed, after those printed before it.
     pub fn print(&mut self, line: String) {
         self.printed.push(line);
@@ -304,5 +311,21 @@ impl<'g> Game<'g> {
     /// Lines printed elsewhere (a nested run's, a dispatch's), after those printed here: the runner's alone.
     pub(crate) fn append_printed(&mut self, mut lines: Vec<String>) {
         self.printed.append(&mut lines);
+    }
+}
+
+/// The tables of a game with none installed: every cell absent, every other answer the trait's own. What a caller that
+/// holds no install (a test's world) reads through [`Game::tables`].
+pub struct NoTables;
+
+impl Data for NoTables {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
     }
 }
