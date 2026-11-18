@@ -761,8 +761,8 @@ fn destroying_the_party_deletes_the_pool_then_the_party() {
 }
 
 /// script.ldf's EVENT_TYPE_ENTER and EVENT_TYPE_DEATH.
-const ENTER: i32 = 8;
-const DEATH: i32 = 4;
+const ENTER: i32 = crate::scripting::event_types::enter::KIND;
+const DEATH: i32 = crate::scripting::event_types::death::KIND;
 
 /// The events waiting, as (to, kind, creator, target), front first.
 fn waiting(w: &World) -> Vec<(u32, i32, u32, u32)> {

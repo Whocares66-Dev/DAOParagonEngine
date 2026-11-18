@@ -1,10 +1,10 @@
 //! `CCParty::UpdateMemberGuiStats`: the purse's change and its event.
 
+use crate::scripting::event_types::party_money_changed;
 use crate::world::World;
 
-/// script.ldf's `EVENT_TYPE_PARTY_MONEY_CHANGED`: module_core.nss tracks the new money value (`STATS_HandleMaxMoney`,
-/// `STATS_TrackMoneySpent`) from the event's integer 0.
-pub const PARTY_MONEY_CHANGED: i32 = 99;
+/// script.ldf's `EVENT_TYPE_PARTY_MONEY_CHANGED`, declared in [`party_money_changed`].
+pub const PARTY_MONEY_CHANGED: i32 = party_money_changed::KIND;
 
 /// Takes the change byte of a member's purse (`CCParty::UpdateMemberGuiStats` 0x0062FD60 at 0x0062FE98: the Money
 /// attribute's +0x5C, tested and cleared): whether it was written since the pass last looked.
@@ -21,8 +21,6 @@ pub fn take_money_changed(world: &mut World, member: u32) -> bool {
 /// however many members have a change byte set (the once flag at 0x0062FEBB); the caller keeps that flag.
 pub fn announce_money(world: &mut World, member: u32) {
     let module = world.module();
-    let mut event = crate::scripting::events::EventData::new(PARTY_MONEY_CHANGED);
-    event.creator = module;
-    event.data.set_ints(vec![world.money(member)]);
+    let event = party_money_changed::update_member_gui_stats(module, world.money(member));
     world.add_event_delta_time_by(module, module, 0, 0, event, None);
 }

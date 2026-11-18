@@ -46,7 +46,7 @@ const SLOT_LENGTH_PAST: f32 = 5.0;
 const PAST_SLOTS_SAFE_REACH: f32 = 4.0;
 const ARRIVAL_SAFE_REACH: f32 = 5.0;
 /// script.ldf's EVENT_TYPE_INVENTORY_FULL (0x00631065).
-const EVENT_INVENTORY_FULL: i32 = 85;
+const EVENT_INVENTORY_FULL: i32 = crate::scripting::event_types::inventory_full::KIND;
 /// The sequence number the follow's ForScript_RemoveCommand is given (0x007610A4).
 const FOLLOW_REMOVED_COMMAND: u64 = 20;
 /// The distance of the follow's moves (0x00B1CE64).

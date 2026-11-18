@@ -786,15 +786,11 @@ fn inventory_full(game: &mut Game<'_>) {
     if game.world.get(module).is_none() {
         return;
     }
-    let mut e = crate::scripting::events::EventData::new(EVENT_INVENTORY_FULL);
-    e.creator = module;
+    let e = crate::scripting::event_types::inventory_full::party_update(module);
     if let Err(error) = delivery::run_on_object(game, module, e) {
         game.print(format!("INVENTORY_FULL: {error}"));
     }
 }
-
-/// script.ldf's `EVENT_TYPE_INVENTORY_FULL` (the type stored at 0x00631065).
-const EVENT_INVENTORY_FULL: i32 = 85;
 
 /// `PartyFollow::Update` (0x00760DC0), one plan of the follow: nothing for a dead controlled creature; else the catch-up
 /// reset, and in explore or combat each active member, then each non-party follower, other than the controlled creature

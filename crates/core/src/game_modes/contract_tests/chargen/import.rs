@@ -67,7 +67,10 @@ fn a_whole_import_queues_enter_then_import_hero_to_the_module() {
         .collect();
     assert_eq!(
         waiting,
-        [(module, ENTER, hero, OBJECT_INVALID), (module, IMPORT_HERO, hero, module)]
+        [
+            (module, ENTER, hero, OBJECT_INVALID),
+            (module, IMPORT_HERO, hero, module)
+        ]
     );
 
     let mut w = world();

@@ -4,6 +4,7 @@ use crate::ai::ai_level::set_current;
 use crate::ai::ai_level::update_ai_level;
 use crate::game::party::membership::is_creature;
 use crate::game::party::membership::pool;
+use crate::scripting::event_types::{death, enter};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -83,8 +84,8 @@ pub fn controlled_area(world: &World) -> u32 {
 }
 
 /// script.ldf's `EVENT_TYPE_ENTER` and `EVENT_TYPE_DEATH`.
-const ENTER: i32 = 8;
-const DEATH: i32 = 4;
+const ENTER: i32 = enter::KIND;
+const DEATH: i32 = death::KIND;
 
 /// `CCPlayer::RaiseEntryEvents` (0x0069DA70), for the hero as a game's load or a new game places it: ENTER (8) to the
 /// module, from the creature, unless the module has the event disabled (`CCModule::IsEventEnabled`), and the engine's own
@@ -100,14 +101,11 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
         return;
     };
     if !module_object.disabled_events.contains(&ENTER) {
-        let mut event = crate::scripting::events::EventData::new(ENTER);
-        event.creator = creature;
-        world.add_event_delta_time_by(PLAYER_ID, module, 0, 0, event, None);
+        world.add_event_delta_time_by(PLAYER_ID, module, 0, 0, enter::player_entry(creature), None);
     }
     if world.creature_dead(creature) && world.get(creature).is_some_and(|c| !c.disabled_events.contains(&DEATH)) {
         let to = crate::game::party::selection::controlled(world);
-        let event = crate::scripting::events::EventData::new(DEATH);
-        world.add_event_delta_time_by(OBJECT_INVALID, to, 0, 0, event, None);
+        world.add_event_delta_time_by(OBJECT_INVALID, to, 0, 0, death::entrant_dead(), None);
     }
 }
 

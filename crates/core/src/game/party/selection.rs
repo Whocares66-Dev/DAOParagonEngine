@@ -291,7 +291,7 @@ fn selectable(world: &World, o: u32) -> bool {
 }
 
 /// script.ldf's `EVENT_TYPE_ON_SELECT`.
-pub const ON_SELECT: i32 = 89;
+pub const ON_SELECT: i32 = crate::scripting::event_types::on_select::KIND;
 
 /// A click's select (`CCParty::Select` 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`), of a
 /// controllable living creature: `add` false makes it the selection, so controlled, and where that changed the selection
@@ -316,12 +316,9 @@ pub fn select(game: &mut Game<'_>, o: u32, add: bool) -> bool {
         append_to_selection(world, o); // CALL 0x006355A0 at 0x00639EF0
         return true;
     }
-    // SetSelection answering nonzero (0x00639F09 not taken) sends ON_SELECT, a new `CScriptEvent` (0x0069BAC0) with its
-    // type, creator and target set (0x00639F34-0x00639F4A) and its data arrays left empty.
+    // SetSelection answering nonzero (0x00639F09 not taken) sends ON_SELECT.
     if set_selection(world, o, true) {
-        let mut event = crate::scripting::events::EventData::new(ON_SELECT);
-        event.creator = o;
-        event.target = o;
+        let event = crate::scripting::event_types::on_select::party_select(o);
         through_functions(game, |f| f.run_event_script(o, event)); // CALL 0x00698960 at 0x00639F58
     }
     true

@@ -1,4 +1,5 @@
-//! script.ldf's `EVENT_TYPE_DEATH`: a creature's death finished, run at once on its own script.
+//! script.ldf's `EVENT_TYPE_DEATH`: a creature's death finished, run at once on its own script; or the player's hero
+//! entered the module dead, queued to the controlled creature.
 
 use crate::scripting::events::EventData;
 
@@ -12,4 +13,10 @@ pub fn finished(killer: u32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = killer;
     e
+}
+
+/// `CCPlayer::RaiseEntryEvents` (0x0069DA70, 0x0069DB68) for an entrant already dead: the type alone, no creator, no
+/// slot, no target field.
+pub fn entrant_dead() -> EventData {
+    EventData::new(KIND)
 }
