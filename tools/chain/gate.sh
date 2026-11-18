@@ -336,16 +336,20 @@ train)
         timeout 3600 bash "$d/tools/chain/gate.sh" once "$@" > "$log" 2>&1
     }
     # Nothing rewrites the queue (the overseer: a line appended while the runner rewrote it was lost): it is the record
-    # of every batch queued, in order, and $GATE_QUEUE.done counts the lines gated. The pending lines are the rest.
-    done_file="$GATE_QUEUE.done"  # the lines gated from the top; lines gated out of order (a lane) are in .done-lines
-    gated() { cat "$done_file" 2>/dev/null || echo 0; }
-    pending() { touch "$GATE_QUEUE" "$done_file-lines"; awk -v g="$(gated)" -v dl="$(tr '
-' ' ' < "$done_file-lines")" 'BEGIN {n = split(dl, a, " "); for (i = 1; i <= n; i++) d[a[i]]} NR > g && !(NR in d) {print NR, $0}' "$GATE_QUEUE"; }
-    mark() {  # <file of tried rows>: their lines gated; the top count moves past every gated line
-        cut -d' ' -f1 "$1" >> "$done_file-lines"
-        local g; g=$(gated)
-        while grep -qx "$((g + 1))" "$done_file-lines"; do g=$((g + 1)); done
-        echo "$g" > "$done_file.tmp" && mv "$done_file.tmp" "$done_file"  # only the runner writes it
+    # of every batch queued, in order. A batch is gated when its line's text is in $GATE_QUEUE.done-text; the pending
+    # lines are the rest. The record is by text, not position: a line taken out and another appended once reused the
+    # gated one's number and was never gated, silently (#538).
+    done_file="$GATE_QUEUE.done"  # the old record by position (the count from the top, .done-lines): read once below
+    done_text="$GATE_QUEUE.done-text"
+    if [ ! -f "$done_text" ]; then  # seeded once from the old record, so nothing gated before is gated again
+        touch "$GATE_QUEUE" "$done_file-lines"
+        awk -v g="$(cat "$done_file" 2>/dev/null || echo 0)" -v dl="$(tr '\n' ' ' < "$done_file-lines")" \
+            'BEGIN {n = split(dl, a, " "); for (i = 1; i <= n; i++) d[a[i]]} NR <= g || (NR in d)' "$GATE_QUEUE" \
+            > "$done_text.tmp" && mv "$done_text.tmp" "$done_text"
+    fi
+    pending() { touch "$GATE_QUEUE" "$done_text"; awk 'FILENAME == ARGV[1] {d[$0]; next} !($0 in d) {print FNR, $0}' "$done_text" "$GATE_QUEUE"; }
+    mark() {  # <file of tried rows "N text">: their texts gated (only the runner writes the record)
+        cut -d' ' -f2- "$1" >> "$done_text"
     }
     # DAOLib's pushed master, when it has moved from the pin, is a bump committed onto master and gated first (urgent).
     git -C "$GATE_WORKTREE" -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin 2>/dev/null

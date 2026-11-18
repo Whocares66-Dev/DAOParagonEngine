@@ -93,8 +93,9 @@ while :; do
     # A queue that never goes quiet (the issue run queued a batch every few minutes, and no train ran for 30 minutes,
     # 2026-11-14) gates anyway once work has waited HELD ticks.
     now=$(wc -l < "$GATE_QUEUE" 2>/dev/null || echo 0)
-    done=$(cat "$GATE_QUEUE.done" 2>/dev/null || echo 0)
-    if [ "$now" -gt "$done" ]; then held=$((held + 1)); else held=0; fi
+    # Work waits while a queued line's text is not in gate.sh's record of the batches gated (#538: by text, not count).
+    waiting=$(awk 'FILENAME == ARGV[1] {d[$0]; next} !($0 in d)' "$GATE_QUEUE.done-text" "$GATE_QUEUE" 2>/dev/null | wc -l)
+    if [ "$waiting" -gt 0 ]; then held=$((held + 1)); else held=0; fi
     if [ "$now" = "$queued" ] || [ "$held" -ge "$HELD" ]; then start_gate; held=0; fi
     queued=$now
     if running; then r=1; else r=0; fi

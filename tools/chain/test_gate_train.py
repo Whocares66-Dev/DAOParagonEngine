@@ -33,7 +33,8 @@ class GateTrain(unittest.TestCase):
             self.assertEqual(sorted(pushed), ["c1", "c2", "c3", "c4", "c6", "c7"], out)
             self.assertIn("failing batch: e", out)
             self.assertEqual(len(open(queue).read().splitlines()), 7, "the queue is kept as the record")
-            self.assertEqual(open(queue + ".done").read().strip(), "7", "every line gated")
+            self.assertEqual(sorted(open(queue + ".done-text").read().splitlines()), sorted(open(queue).read().splitlines()),
+                             "every line gated")
             self.assertLess(runs, 7, "fewer builds than one at a time")
 
     def test_what_a_passing_half_leaves_is_gated_by_itself_before_anything_queued_meanwhile(self):
@@ -52,6 +53,41 @@ class GateTrain(unittest.TestCase):
             tried = open(os.path.join(d, "tried")).read().splitlines()
             self.assertEqual(tried, ["c1 c2 bad3", "c1 c2", "bad3", "c4"], out)
             self.assertIn("failing batch: c", out)
+
+    def test_a_line_appended_after_one_was_taken_out_is_gated(self):
+        # #538: the record was by position, so a line taken out after its train and another appended reused its number
+        # and was never gated. By text, the appended line is pending.
+        with tempfile.TemporaryDirectory() as d:
+            queue = os.path.join(d, "queue.txt")
+            with open(queue, "w", newline="\n") as f:
+                f.write("a c1\nb c2\n")
+            fake = os.path.join(d, "fake.sh")
+            with open(fake, "w", newline="\n") as f:
+                f.write(FAKE)
+            env = dict(os.environ, GATE_QUEUE=queue.replace("\\", "/"), GATE_ONCE=fake.replace("\\", "/"),
+                       DAOLIB_REPO=os.path.join(d, "no-daolib"))
+            train = [shutil.which("bash"), os.path.join(HERE, "gate.sh"), "train"]
+            subprocess.run(train, env=env, capture_output=True, text=True)
+            with open(queue, "w", newline="\n") as f:  # b taken out, c appended: c now stands where b stood
+                f.write("a c1\nc c3\n")
+            out = subprocess.run(train, env=env, capture_output=True, text=True).stdout
+            self.assertEqual(open(os.path.join(d, "pushed")).read().split(), ["c1", "c2", "c3"], out)
+
+    def test_the_old_record_by_position_seeds_the_new_one_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            queue = os.path.join(d, "queue.txt")
+            with open(queue, "w", newline="\n") as f:
+                f.write("a c1\nb c2\nc c3\n")
+            with open(queue + ".done", "w", newline="\n") as f:  # the old runner had gated the first two
+                f.write("2\n")
+            fake = os.path.join(d, "fake.sh")
+            with open(fake, "w", newline="\n") as f:
+                f.write(FAKE)
+            env = dict(os.environ, GATE_QUEUE=queue.replace("\\", "/"), GATE_ONCE=fake.replace("\\", "/"),
+                       DAOLIB_REPO=os.path.join(d, "no-daolib"))
+            out = subprocess.run([shutil.which("bash"), os.path.join(HERE, "gate.sh"), "train"], env=env, capture_output=True,
+                                 text=True).stdout
+            self.assertEqual(open(os.path.join(d, "pushed")).read().split(), ["c3"], out)
 
 
 if __name__ == "__main__":
