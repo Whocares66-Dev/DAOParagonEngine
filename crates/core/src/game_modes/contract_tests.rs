@@ -1043,3 +1043,23 @@ fn the_loading_mode_runs_the_routine_of_the_load_it_took_and_drains_only_at_its_
     assert_eq!(w.loading_routine(), Some(LoadRoutine::Save));
     assert!(w.save_worker_mut().is_some());
 }
+
+/// The start menu's New Game (`GuiFSCommand::LoadModule` 0x0051B8D0 into `CClientExoApp::LoadModule` 0x005D95C0 with the
+/// from-a-save flag clear): a kind 8 request the controller takes from the pregame mode at its next update, whose routine is
+/// the game load's (`UpdateGameLoad` 0x006C76F0) with the from-a-save mark clear, so the module hears MODULE_START. Exact.
+#[test]
+fn a_new_game_is_a_load_of_the_module_taken_from_the_start_menu_with_no_save_mark() {
+    use crate::game_modes::game_mode_loading::LoadRoutine;
+    let mut w = World::default();
+    w.switch_mode_at_once(GameMode::Pregame, true);
+    w.ask_new_game();
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame, "asked, not switched");
+    w.tick(1.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Loading);
+    assert_eq!(
+        w.interface.loading_kind,
+        crate::gui::mode_effects::LoadKind::NewGame as i32
+    );
+    assert_eq!(w.loading_routine(), Some(LoadRoutine::GameLoad));
+    assert!(!w.save_marks.loaded_from_save());
+}

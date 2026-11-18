@@ -292,21 +292,62 @@ fn an_object_placed_again_in_its_own_area_is_listed_twice_in_its_team() {
     assert_eq!(team(&mut w, 7), [x, y, x]);
 }
 
-/// Rooms 1, 2 and 3, each seeing the others; 1 and 2 joined, 2 and 3 joined, and with `round`, 1 and 3 joined too.
-fn three_rooms(round: bool, seen_before: Vec<i32>) -> RoomVisibility {
+/// The layout of rooms 1, 2 and 3, each seeing the others; 1 and 2 joined, 2 and 3 joined, and with `round`, 1 and 3
+/// joined too.
+fn three_rooms(round: bool) -> RoomVisibility {
     let sees = HashMap::from([(1, vec![2, 3]), (2, vec![1, 3]), (3, vec![1, 2])]);
     let connects = if round {
         HashMap::from([(1, vec![2, 3]), (2, vec![1, 3]), (3, vec![2, 1])])
     } else {
         HashMap::from([(1, vec![2]), (2, vec![1, 3]), (3, vec![2])])
     };
-    RoomVisibility::for_level("level".into(), sees, connects, seen_before)
+    RoomVisibility::for_level("level".into(), sees, connects)
+}
+
+/// A door's state table (`placeable_states`): state 0 open, state 1 shut, which blocks sight (BlockVis, the row's last cell).
+struct Doors;
+impl crate::world::game::Data for Doors {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
+        match state {
+            OPEN => Some([0; 7]),
+            SHUT => Some([0, 0, 0, 0, 0, 0, 1]),
+            _ => None,
+        }
+    }
+    fn placeable_state_count(&self, _: i32) -> Option<i32> {
+        Some(2)
+    }
+}
+
+/// The door's open state and its shut one.
+const OPEN: i32 = 0;
+const SHUT: i32 = 1;
+
+/// A door between rooms 2 and 3 of `area`, standing in `state`, made by the area's read and entered with its placeables.
+fn door(w: &mut World, area: u32, state: i32) -> u32 {
+    let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+    let o = w.get_mut(id).unwrap();
+    o.appearance = 1;
+    o.state.insert(crate::world::rooms::ROOM_1, 2);
+    o.state.insert(crate::world::rooms::ROOM_2, 3);
+    o.placeable.as_mut().unwrap().load(state);
+    w.enter_waiting_objects(&[area], Some(&Doors));
+    id
 }
 
 /// One frame of the area's rooms (`CCArea::Update` 0x0068AF30): the seen states worked out where due, then each room's
 /// fade stepped by `dt` (`CRoom::UpdateDarkness` 0x005D2DF0). Whether the states were worked out.
-fn frame(rooms: &mut RoomVisibility, party: &[i32], doors: &[crate::world::rooms::Door], dt: f32) -> bool {
-    let worked = rooms.rooms_seen(party, doors).is_some();
+fn frame(w: &mut World, area: u32, rooms: &mut RoomVisibility, party: &[i32], dt: f32) -> bool {
+    let worked = w.update_area_rooms(area, rooms, party, false, Some(&Doors)).is_some();
     rooms.advance_fades(dt);
     worked
 }
@@ -317,19 +358,20 @@ fn frame(rooms: &mut RoomVisibility, party: &[i32], doors: &[crate::world::rooms
 /// Exact.
 #[test]
 fn rooms_are_in_view_seen_before_or_never_seen_and_a_closed_door_hides_only_what_has_no_other_way() {
-    let door = [crate::world::rooms::Door {
-        pair: (2, 3),
-        blocks: true,
-    }];
-    let mut rooms = three_rooms(false, Vec::new());
-    frame(&mut rooms, &[1], &door, 0.0);
+    let (mut w, _, a, b) = two_areas();
+    let shut = door(&mut w, a, SHUT);
+    let mut rooms = three_rooms(false);
+    frame(&mut w, a, &mut rooms, &[1], 0.0);
     let states = |r: &RoomVisibility| [1, 2, 3].map(|room| r.state_of(room));
     assert_eq!(states(&rooms), [Some(InView), Some(InView), Some(NeverSeen)]);
-    frame(&mut rooms, &[3], &[], 0.0);
-    frame(&mut rooms, &[1], &door, 0.0);
+    w.get_mut(shut).unwrap().active = false;
+    frame(&mut w, a, &mut rooms, &[3], 0.0);
+    w.get_mut(shut).unwrap().active = true;
+    frame(&mut w, a, &mut rooms, &[1], 0.0);
     assert_eq!(states(&rooms), [Some(InView), Some(InView), Some(SeenBefore)]);
-    let mut round = three_rooms(true, Vec::new());
-    frame(&mut round, &[1], &door, 0.0);
+    door(&mut w, b, SHUT);
+    let mut round = three_rooms(true);
+    frame(&mut w, b, &mut round, &[1], 0.0);
     assert_eq!(states(&round), [Some(InView), Some(InView), Some(InView)]);
     assert_eq!(
         [Some(InView), Some(SeenBefore), Some(NeverSeen)].map(crate::world::rooms::dark_target),
@@ -338,26 +380,59 @@ fn rooms_are_in_view_seen_before_or_never_seen_and_a_closed_door_hides_only_what
     assert!(!crate::world::rooms::room_shown(DARK_HIDDEN));
 }
 
-/// Property 6's timing and save (`CCArea::Update` 0x0068AF30, the area's field 0x3E92 written at 0x00683C80 and read at
-/// 0x0068B1B0): the states are worked out again only when the party's rooms change or a door is registered, and the rooms
-/// ever seen come back with a saved area. Exact.
+/// Property 6's timing (`CCArea::Update` 0x0068AF30, +0x608 set at 0x0068C190 and 0x0074FAF7): the states are worked out
+/// again only when the party's rooms change, a door is registered or a placeable naming a room has its state set; a
+/// door's state set by any other way changes nothing until one of them. Exact.
 #[test]
-fn rooms_change_only_when_the_partys_rooms_or_a_door_change_and_the_rooms_seen_are_kept_by_a_save() {
-    let mut rooms = three_rooms(false, Vec::new());
-    assert!(frame(&mut rooms, &[1], &[], 0.0));
-    assert!(!frame(&mut rooms, &[1], &[], 0.0), "the same rooms, no door");
-    let door = [crate::world::rooms::Door {
-        pair: (2, 3),
-        blocks: true,
-    }];
-    rooms.note_doors(&door);
-    assert!(frame(&mut rooms, &[1], &door, 0.0), "a door registered");
-    let restored = {
-        let mut r = three_rooms(false, vec![3]);
-        frame(&mut r, &[1], &door, 0.0);
-        r.state_of(3)
-    };
-    assert_eq!(restored, Some(SeenBefore));
+fn rooms_change_only_when_the_partys_rooms_change_a_door_is_registered_or_its_state_set() {
+    let (mut w, _, a, _) = two_areas();
+    let mut rooms = three_rooms(false);
+    assert!(frame(&mut w, a, &mut rooms, &[1], 0.0), "the area as made");
+    assert!(!frame(&mut w, a, &mut rooms, &[1], 0.0), "the same rooms, no door");
+    let shut = door(&mut w, a, SHUT);
+    assert!(frame(&mut w, a, &mut rooms, &[1], 0.0), "a door registered");
+    assert_eq!(
+        rooms.state_of(3),
+        Some(SeenBefore),
+        "seen before the door was, behind it now"
+    );
+    // Opened behind the area's back (its active byte), the door changes nothing seen.
+    w.get_mut(shut).unwrap().active = false;
+    assert!(!frame(&mut w, a, &mut rooms, &[1], 0.0));
+    assert_eq!(rooms.state_of(3), Some(SeenBefore));
+    // Its state set by the script command: the rooms are worked out again, through the door as it stands.
+    w.get_mut(shut).unwrap().active = true;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Doors);
+    f.for_script_set_placeable_state(shut, OPEN, false);
+    assert!(frame(&mut w, a, &mut rooms, &[1], 0.0), "a state set on a door");
+    assert_eq!(rooms.state_of(3), Some(InView));
+}
+
+/// Property 6's keeping (`CCArea` +0x460; written at 0x00683C80, field 0x3E92, read at 0x0068B1B0): the rooms ever seen
+/// are the area's, kept while its layout is let go and another area is shown, and given back with an area read from a
+/// save, so a room seen before is shown dimmed at once. Exact.
+#[test]
+fn the_rooms_ever_seen_are_the_areas_kept_while_another_is_shown_and_restored_with_a_saved_area() {
+    let (mut w, _, a, b) = two_areas();
+    let mut rooms = three_rooms(false);
+    frame(&mut w, a, &mut rooms, &[3], 0.0);
+    let mut other = three_rooms(false);
+    door(&mut w, b, SHUT);
+    frame(&mut w, b, &mut other, &[1], 0.0);
+    assert_eq!(w.rooms_ever_seen(a), [3, 1, 2]);
+    assert_eq!(w.rooms_ever_seen(b), [1, 2]);
+    // Shown again with the door between 2 and 3 shut: room 3, out of view, was seen before.
+    door(&mut w, a, SHUT);
+    let mut again = three_rooms(false);
+    frame(&mut w, a, &mut again, &[1], 0.0);
+    assert_eq!(again.state_of(3), Some(SeenBefore));
+    let read = w.add(ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
+    w.restore_rooms_ever_seen(read, vec![3]);
+    door(&mut w, read, SHUT);
+    let mut restored = three_rooms(false);
+    frame(&mut w, read, &mut restored, &[1], 0.0);
+    assert_eq!(restored.state_of(3), Some(SeenBefore));
 }
 
 /// Property 7 (`CCArea::BuildCreatureTree` 0x00686C10, `KDCreatureTree` 0x00685B50, `RemoveCreature` 0x0067B4F0): a sphere
@@ -523,7 +598,7 @@ fn a_lists_load_builds_every_area_and_its_placeables_then_creatures_enter_after_
         !w.area_lists(a).unwrap().statics().contains(&p_a) && w.mobile_objects(a).is_empty(),
         "made, waiting"
     );
-    w.enter_waiting_objects(&[a, b]);
+    w.enter_waiting_objects(&[a, b], None);
     assert_eq!(
         w.area_lists(a).unwrap().statics(),
         [wp_a, t_a, p_a],
@@ -538,7 +613,7 @@ fn a_lists_load_builds_every_area_and_its_placeables_then_creatures_enter_after_
 
     let mut w = list_of_two();
     let (a, _) = read_area(&mut w, "a", true);
-    w.enter_waiting_objects(&[a]);
+    w.enter_waiting_objects(&[a], None);
     let spawned = std::iter::from_fn(|| w.next_due_to()).any(|(_, q)| q.event.kind == crate::scripting::events::SPAWN);
     assert!(!spawned, "restored from a save: no SPAWN");
 }
@@ -568,7 +643,7 @@ fn a_list_left_is_destroyed_without_events_and_comes_back_under_its_ids() {
     assert_eq!(back, a, "the area under the id the save tree kept");
     let again = w.add_waiting(Some(other), ObjectType::Creature, "o", "o", back, Vec3::ZERO);
     assert_eq!(again, other);
-    w.enter_waiting_objects(&[back]);
+    w.enter_waiting_objects(&[back], None);
     assert!(
         w.pending_events()
             .iter()
