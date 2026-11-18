@@ -37,7 +37,7 @@ impl World {
         if let Some(h) = self.objects.get_mut(&self.hero) {
             h.state.insert(CHAR_TYPE, 1);
             // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
-            h.state.insert("group", 0);
+            h.allegiance.group = 0;
         }
         // Its party data, which its join to the pool (`AddToPool` 0x0063A020, CALL at 0x0063A11C) makes where it has none.
         crate::gui::quickbar::ensure_party_data(self, self.hero);
@@ -248,7 +248,7 @@ mod tests {
         let mut w = World::default();
         w.create_party();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("group", 3);
+        w.get_mut(c).unwrap().allegiance.group = 3;
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         assert_eq!(crate::game::combat::perception::group(&w, c), 0);
     }

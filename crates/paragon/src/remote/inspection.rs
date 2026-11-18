@@ -349,7 +349,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "stamina": depletable(o.id, 8),
                 "dead": script.is_dead(o.id),
                 "active": o.is_active(),
-                "group": o.state.get("group").copied().unwrap_or(-1),
+                "group": o.allegiance.group,
                 "combatState": o.creature.combat.state().script_value(),
                 "attackTarget": o.creature.combat.attack_target().map_or(Value::Null, key_of),
                 "command": o.current.as_ref().map(|c| c.kind),

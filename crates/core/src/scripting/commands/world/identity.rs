@@ -182,7 +182,7 @@ mod is_object_hostile_tests {
         w.set_hostile(5, 6, true);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert("group", 6);
+        w.get_mut(p).unwrap().allegiance.group = 6;
         let module = w.module();
         for other in [p, area, module, OBJECT_INVALID, 0x7777] {
             assert_eq!(hostile(&mut w, a, other), [Value::Int(0)], "{other:#x}");

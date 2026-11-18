@@ -1554,7 +1554,7 @@ pub(super) fn group_of(w: &World, o: u32) -> i32 {
 
 /// `o` of `group` (its GroupId).
 pub(super) fn in_group(w: &mut World, o: u32, group: i32) {
-    w.get_mut(o).expect("the object").state.insert("group", group);
+    w.get_mut(o).expect("the object").allegiance.group = group;
 }
 
 /// Whether `a` is hostile to `b`, and to the group `group`.
@@ -2198,7 +2198,7 @@ pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off
     let obj = w.get_mut(o).expect("the object");
     obj.script = script.into();
     obj.state.insert("plot", 1);
-    obj.state.insert("group", group);
+    obj.allegiance.group = group;
     obj.disabled_events.insert(off);
     obj.strings.insert("dialog", dialog.into());
 }
@@ -3219,8 +3219,8 @@ pub(super) fn health_row_only(w: &mut World) {
 /// `c`'s current team and the team it began with (`CCObject` +0x3C4, +0x3C8), as a team change leaves them.
 pub(super) fn teams(w: &mut World, c: u32, current: i32, original: i32) {
     let o = w.get_mut(c).expect("the creature");
-    o.state.insert("team", current);
-    o.state.insert("team_original", original);
+    o.allegiance.team = current;
+    o.allegiance.original_team = Some(original);
 }
 
 /// `c`'s current team.

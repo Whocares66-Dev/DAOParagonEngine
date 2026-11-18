@@ -1142,7 +1142,7 @@ mod reactivate_hostiles_tests {
     /// party's, group 2 not).
     fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("group", group);
+        w.get_mut(c).unwrap().allegiance.group = group;
         crate::game::combat::perception::cache_hostility(w, c);
         w.set_dead_for_test(c, false);
         c
@@ -1261,7 +1261,7 @@ mod deactivate_hostiles_tests {
     /// party's, group 2 not).
     fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("group", group);
+        w.get_mut(c).unwrap().allegiance.group = group;
         crate::game::combat::perception::cache_hostility(w, c);
         w.set_dead_for_test(c, false);
         c
@@ -1343,7 +1343,7 @@ mod deactivate_hostiles_tests {
         let ally = grouped(&mut w, area, 1);
         crate::game::party::membership::set_follower_state(&mut w, ally, crate::game::party::membership::ACTIVE);
         // Joining put it in the party's group; a script's SetGroupId after makes it hostile again.
-        w.get_mut(ally).unwrap().state.insert("group", 1);
+        w.get_mut(ally).unwrap().allegiance.group = 1;
         crate::game::combat::perception::cache_hostility(&mut w, ally);
         w.deactivate_hostiles();
         assert!(active(&w, ally));

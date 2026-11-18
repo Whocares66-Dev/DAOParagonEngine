@@ -455,7 +455,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
         o.state.insert("plot", p.plot.into());
         o.state.insert("plot_giver", p.plot_giver.into());
-        o.state.insert("team", p.team);
+        o.allegiance.team = p.team;
         o.state.insert("interactive", p.useable.into());
         // Its state (+0x658, read first by `LoadFromStruct` 0x0074FE30) and a trap found (+0x5EC, 16259): the glow and
         // the trap's getters follow it.

@@ -513,7 +513,7 @@ pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
     let o = w.get_mut(hero).unwrap();
     o.active = true;
     o.position = at;
-    o.state.insert("group", crate::game::party::membership::PARTY_GROUP);
+    o.allegiance.group = crate::game::party::membership::PARTY_GROUP;
     crate::ai::ai_level::store_ai_level(w, hero, 1);
     for (p, kind, v) in [(HEALTH, BASE, 100.0), (HEALTH, CURRENT, 50.0)] {
         set(w, hero, p, kind, v);

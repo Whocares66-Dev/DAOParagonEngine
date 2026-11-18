@@ -270,7 +270,7 @@ impl Functions<'_> {
                 .game
                 .world
                 .get(id)
-                .and_then(|o| o.state.get("team_original").copied())
+                .and_then(|o| o.allegiance.original_team)
                 .unwrap_or_else(|| self.game.world.team_of(id));
             self.game.world.change_team(id, original);
         }

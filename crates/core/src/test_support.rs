@@ -28,7 +28,7 @@ pub(crate) fn world() -> (World, u32) {
 /// A creature of `group` at `at` in `area`.
 pub(crate) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
-    w.get_mut(c).unwrap().state.insert("group", group);
+    w.get_mut(c).unwrap().allegiance.group = group;
     c
 }
 

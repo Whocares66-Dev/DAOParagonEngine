@@ -60,7 +60,7 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if let Some(g) = group {
         let script = &mut world.resource_mut::<ScriptWorld>().0;
         if let Some(o) = script.get_mut(id) {
-            o.state.insert("group", g as i32);
+            o.allegiance.group = g as i32;
             paragon_core::game::combat::perception::cache_hostility(script, id);
         }
     }

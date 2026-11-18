@@ -411,7 +411,7 @@ mod tests {
             let hero = w.hero();
             w.put_in_area(hero, area);
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            w.get_mut(c).unwrap().state.insert("group", 0);
+            w.get_mut(c).unwrap().allegiance.group = 0;
             c
         }
 

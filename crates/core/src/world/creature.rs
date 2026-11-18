@@ -128,7 +128,7 @@ pub(crate) fn get_nearest_objects(
         (o.is_active() || !what.tag.is_empty())
             && (kind == -1 || o.kind.bit() & kind != 0)
             && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
-            && (what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
+            && (what.group == -1 || o.allegiance.group == what.group)
             && (!what.hostile || combat::hostile_to(world, o.id, from))
             && (!living || properties::health_of(world, o.id) > 0)
             && (!perceived || seen.contains(&o.id))

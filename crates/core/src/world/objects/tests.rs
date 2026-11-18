@@ -841,7 +841,7 @@ fn create_reads_its_template_and_spawns() {
         (o.script.as_str(), o.appearance, o.active),
         ("bhm600cr_demon", 27, false)
     );
-    assert_eq!((o.state["group"], o.state["team"], o.state["rank"]), (3, 2, 3));
+    assert_eq!((o.allegiance.group, o.allegiance.team, o.state["rank"]), (3, 2, 3));
     assert!(o.abilities.holds(90081) && o.abilities.holds(90102));
     assert_eq!(o.creature.perception.range(), 30.0);
     assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
@@ -980,7 +980,7 @@ fn placeables_teams_and_plot_actions() {
         assert_eq!(got, [Value::Int(want)]);
     }
     // Hostile by groups: group 1 against the player's, 0.
-    world.get_mut(c).unwrap().state.insert("group", 1);
+    world.get_mut(c).unwrap().allegiance.group = 1;
     let hero = world.hero();
     let got = run(
         &mut world,
@@ -1105,12 +1105,12 @@ fn the_cluster_of_enemies_an_area_takes() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    world.get_mut(me).unwrap().state.insert("group", 0);
+    world.get_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state.selection.put(&[me]);
     let mut add = |at: Vec3, group: i32| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
-        world.get_mut(o).unwrap().state.insert("group", group);
+        world.get_mut(o).unwrap().allegiance.group = group;
         o
     };
     add(Vec3::new(10.0, 0.0, 0.0), 1);
@@ -1148,7 +1148,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    world.get_mut(me).unwrap().state.insert("group", 0);
+    world.get_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state.selection.put(&[me]);
     for at in [
@@ -1158,7 +1158,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
         Vec3::new(6.0, 20.5, 0.0),
     ] {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
-        world.get_mut(o).unwrap().state.insert("group", 1);
+        world.get_mut(o).unwrap().allegiance.group = 1;
     }
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = crate::scripting::delivery::functions(&mut world);
@@ -1182,12 +1182,12 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    world.get_mut(me).unwrap().state.insert("group", 0);
+    world.get_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state.selection.put(&[me]);
     let enemy = |world: &mut World, at: Vec3| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
-        world.get_mut(o).unwrap().state.insert("group", 1);
+        world.get_mut(o).unwrap().allegiance.group = 1;
         o
     };
     let cluster = |world: &mut World| {
@@ -1219,7 +1219,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-        world.get_mut(me).unwrap().state.insert("group", 0);
+        world.get_mut(me).unwrap().allegiance.group = 0;
         world.party_state.selection.put(&[me]);
         for at in [at, Vec3::new(at.x + 0.5, at.y, at.z)] {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
@@ -1260,13 +1260,13 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    world.get_mut(me).unwrap().state.insert("group", 0);
+    world.get_mut(me).unwrap().allegiance.group = 0;
     world.party_state.selection.put(&[me]);
     let ids: Vec<u32> = places
         .iter()
         .map(|&(at, group)| {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
-            world.get_mut(o).unwrap().state.insert("group", group);
+            world.get_mut(o).unwrap().allegiance.group = group;
             o
         })
         .collect();
@@ -1870,7 +1870,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     let area = area_with(&mut world);
     let creature = |world: &mut World, tag: &str, group: i32| {
         let c = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
-        world.get_mut(c).unwrap().state.insert("group", group);
+        world.get_mut(c).unwrap().allegiance.group = group;
         crate::game::combat::perception::cache_hostility(world, c);
         world.set_dead_for_test(c, false);
         c

@@ -1087,8 +1087,8 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_the_group_and_team() {
         let saved = written(|w, c| {
             let o = w.get_mut(c).unwrap();
-            o.state.insert("group", 5);
-            o.state.insert("team", 9);
+            o.allegiance.group = 5;
+            o.allegiance.team = 9;
         });
         assert_eq!((saved.group, saved.team), (5, 9));
     }

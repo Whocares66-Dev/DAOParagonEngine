@@ -224,7 +224,7 @@ mod tests {
         let mid = w.add(ObjectType::Creature, "mid", "", area, Vec3::new(2.0, 0.0, 0.0));
         let far = w.add(ObjectType::Creature, "far", "", area, Vec3::new(3.0, 0.0, 0.0));
         for (o, g) in [(me, 0), (near, 0), (mid, 4), (far, 4)] {
-            w.get_mut(o).unwrap().state.insert("group", g);
+            w.get_mut(o).unwrap().allegiance.group = g;
         }
         (w, area, me, [near, mid, far])
     }
@@ -376,7 +376,7 @@ mod tests {
     fn object_passes_search_filter_0x0067fec0_tests_the_group() {
         let (mut w, area, me, [near, mid, far]) = nearest_scene();
         let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(0.5, 0.0, 0.0));
-        w.get_mut(p).unwrap().state.insert("group", 4);
+        w.get_mut(p).unwrap().allegiance.group = 4;
         let by_group = |w: &mut World, group: i32| {
             let args = [O(me), I(group), I(-1), I(5), I(0), I(0), I(0)];
             nearest_ids(call(w, me, GET_NEAREST_OBJECT_BY_GROUP, &args))
@@ -391,7 +391,7 @@ mod tests {
     fn object_passes_search_filter_0x0067fec0_hostility_needs_two_creatures() {
         let (mut w, area, me, [_, mid, far]) = nearest_scene();
         let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(0.5, 0.0, 0.0));
-        w.get_mut(p).unwrap().state.insert("group", 4);
+        w.get_mut(p).unwrap().allegiance.group = 4;
         w.set_hostile(0, 4, true);
         let args = [O(me), I(1), I(-1), I(5), I(0), I(0), I(0)];
         assert_eq!(

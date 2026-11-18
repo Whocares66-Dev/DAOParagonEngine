@@ -63,7 +63,7 @@ pub(crate) fn in_area(w: &mut World, at: Vec3) -> u32 {
     let hero = w.hero();
     w.get_mut(hero).unwrap().area = area;
     let c = w.add(ObjectType::Creature, "c", "c", area, at);
-    w.get_mut(c).unwrap().state.insert("group", 0);
+    w.get_mut(c).unwrap().allegiance.group = 0;
     c
 }
 

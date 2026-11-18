@@ -61,7 +61,7 @@ pub const NO_TEAM: i32 = -1;
 /// An object's team (+0x3C4): what SetTeamId or its template stored, else the constructor's [`NO_TEAM`]. Every reader of
 /// the team reads it here.
 pub fn team_id(o: &crate::world::state::object::Object) -> i32 {
-    o.state.get(TEAM).copied().unwrap_or(NO_TEAM)
+    o.allegiance.team
 }
 
 /// The object state that holds an object's team (`CCObject` +0x3C4), which SetTeamId writes and the area's team lists
@@ -430,7 +430,7 @@ impl World {
         };
         self.remove_from_team(object, area);
         if let Some(o) = self.get_mut(object) {
-            o.state.insert(TEAM, team);
+            o.allegiance.team = team;
         }
         self.add_to_team(object);
     }

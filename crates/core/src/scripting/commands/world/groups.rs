@@ -24,7 +24,7 @@ impl Functions<'_> {
             return Ok(());
         }
         if let Some(x) = self.game.world.get_mut(o) {
-            x.state.insert("group", group);
+            x.allegiance.group = group;
         }
         if creature {
             crate::game::combat::perception::group_changed(self.game.world, o, old);
@@ -77,7 +77,7 @@ impl Functions<'_> {
         // perception.
         let o = m.pop_object()?;
         if let Some(o) = self.game.world.get_mut(o) {
-            o.state.remove("reaction_override");
+            o.allegiance.reaction_override = None;
         }
         Ok(())
     }
@@ -211,7 +211,7 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(9)]);
         }
-        assert_eq!(w.get(c).unwrap().state.get("group"), Some(&9));
+        assert_eq!(w.get(c).unwrap().allegiance.group, 9);
     }
 
     /// `ScriptCommand::SETGROUPID` (0x0065BB00) pops the object (0x0065BB0D), then the group (0x0065BB2C): the group goes to
@@ -223,8 +223,8 @@ mod tests {
         let named = w.add(ObjectType::Creature, "n", "n", w.module(), Vec3::ZERO);
         let left = call(&mut w, caller, SET_GROUP_ID, &[O(named), I(6)]);
         assert!(left.is_empty(), "{left:?}");
-        assert_eq!(w.get(named).unwrap().state.get("group"), Some(&6));
-        assert_eq!(w.get(caller).unwrap().state.get("group"), None);
+        assert_eq!(w.get(named).unwrap().allegiance.group, 6);
+        assert_eq!(w.get(caller).unwrap().allegiance.group, -1);
     }
 
     /// `CCCreature::ForScript_SetGroupId` (0x006B8450) stores a different group (+0x3C0, 0x006B8460), which GetGroupId reads.
@@ -316,10 +316,10 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         for id in [area, w.module(), w.party()] {
             assert!(call(&mut w, c, SET_GROUP_ID, &[O(id), I(5)]).is_empty());
-            assert_eq!(w.get(id).unwrap().state.get("group"), None, "{id}");
+            assert_eq!(w.get(id).unwrap().allegiance.group, -1, "{id}");
         }
         assert!(call(&mut w, c, SET_GROUP_ID, &[O(0x7777_7777), I(5)]).is_empty());
-        assert_eq!(w.get(c).unwrap().state.get("group"), None);
+        assert_eq!(w.get(c).unwrap().allegiance.group, -1);
     }
 
     /// `ScriptCommand::SETGROUPID` (0x0065BB00): a failed pop of the object or of the group fails the command (-0x27F,
@@ -344,7 +344,7 @@ mod tests {
                     .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                     .is_err()
             );
-            assert_eq!(w.get(c).unwrap().state.get("group"), None);
+            assert_eq!(w.get(c).unwrap().allegiance.group, -1);
         }
     }
 
@@ -357,8 +357,8 @@ mod tests {
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         let left = call(&mut w, me, RESET_REACTION, &[O(other)]);
         assert!(left.is_empty(), "{left:?}");
-        assert_eq!(w.get(other).unwrap().state.get("reaction_override"), None);
-        assert_eq!(w.get(me).unwrap().state.get("reaction_override"), Some(&1));
+        assert_eq!(w.get(other).unwrap().allegiance.reaction_override, None);
+        assert_eq!(w.get(me).unwrap().allegiance.reaction_override, Some(1));
     }
 
     /// The flag cleared (+0x3B8 = 0 at 0x0065BC12): a creature of a group not hostile, overridden hostile, is not hostile.
@@ -388,14 +388,14 @@ mod tests {
     fn resetreaction_0x0065bbe0_clears_flag_and_value() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
         call(&mut w, me, RESET_REACTION, &[O(other)]);
-        assert_eq!(w.get(other).unwrap().state.get("reaction_override"), None);
+        assert_eq!(w.get(other).unwrap().allegiance.reaction_override, None);
         assert!(!crate::game::combat::hostile_to(&w, me, other));
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         call(&mut w, me, RESET_REACTION, &[O(other)]);
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         assert!(crate::game::combat::hostile_to(&w, me, other));
         call(&mut w, me, RESET_REACTION, &[O(other)]);
-        assert_eq!(w.get(other).unwrap().state.get("reaction_override"), None);
+        assert_eq!(w.get(other).unwrap().allegiance.reaction_override, None);
     }
 
     /// Whatever `GetObjectById` finds is reset, a placeable as a creature.
@@ -406,7 +406,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_REACTION_OVERRIDE, &[O(p), I(1)]);
         call(&mut w, c, RESET_REACTION, &[O(p)]);
-        assert_eq!(w.get(p).unwrap().state.get("reaction_override"), None);
+        assert_eq!(w.get(p).unwrap().allegiance.reaction_override, None);
     }
 
     /// Nothing is called after the stores (0x0065BC1E): no one is queued and no cached IsHostile is written.
@@ -439,7 +439,7 @@ mod tests {
         for id in [area, w.module(), w.party(), 0x7777_7777] {
             assert!(call(&mut w, c, RESET_REACTION, &[O(id)]).is_empty(), "{id}");
         }
-        assert_eq!(w.get(c).unwrap().state.get("reaction_override"), Some(&1));
+        assert_eq!(w.get(c).unwrap().allegiance.reaction_override, Some(1));
     }
 
     /// `ScriptCommand::RESETREACTION` (0x0065BBE0): a failed object pop fails the command (-0x27F, 0x0065BBF4) and clears
@@ -466,6 +466,6 @@ mod tests {
                 .run(&script, &mut crate::scripting::delivery::functions(&mut w))
                 .is_err()
         );
-        assert_eq!(w.get(c).unwrap().state.get("reaction_override"), Some(&1));
+        assert_eq!(w.get(c).unwrap().allegiance.reaction_override, Some(1));
     }
 }

@@ -224,18 +224,18 @@ impl crate::world::World {
             return;
         };
         if let Some(actor) = r.last_hostile_actor {
-            o.state.insert(LAST_HOSTILE_ACTOR, actor as i32);
+            o.allegiance.last_hostile_actor = Some(actor);
         }
-        let current = o.state.get("reaction_override").copied();
+        let current = o.allegiance.reaction_override;
         let overridden = r.group_overridden.map_or(current.is_some(), |v| v != 0);
         let hostile = r.group_force_hostile.unwrap_or_else(|| current.unwrap_or(0));
         if overridden {
-            o.state.insert("reaction_override", hostile);
+            o.allegiance.reaction_override = Some(hostile);
         } else {
-            o.state.remove("reaction_override");
+            o.allegiance.reaction_override = None;
         }
         if let Some(group) = r.group_id {
-            o.state.insert("group", group as i32);
+            o.allegiance.group = group as i32;
         }
         if let Some(level) = r.ai_level {
             crate::ai::ai_level::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
@@ -1007,7 +1007,7 @@ mod tests {
             },
             ObjectType::Placeable,
         ));
-        assert_eq!(o.state.get("team"), Some(&134));
+        assert_eq!(o.allegiance.team, 134);
         assert_eq!(o.state.get("interactive"), Some(&0));
         assert_eq!(o.state.get("treasure_rank"), Some(&1));
         assert_eq!(o.state.get("pick_lock_level"), Some(&30));
@@ -1037,7 +1037,7 @@ mod tests {
         );
         w.add_to_area(p);
         let o = w.get(p).unwrap();
-        assert_eq!(o.state.get("team"), Some(&134));
+        assert_eq!(o.allegiance.team, 134);
         assert_eq!(o.state.get("pick_lock_level"), Some(&20));
         assert_eq!(o.state.get("plot"), Some(&1));
         assert!(kinds_to(&mut w, p).contains(&SPAWN));

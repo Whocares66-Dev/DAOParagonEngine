@@ -529,7 +529,7 @@ pub(crate) fn join_party_group(world: &mut World, o: u32) {
         return;
     }
     if let Some(c) = world.get_mut(o) {
-        c.state.insert("group", PARTY_GROUP);
+        c.allegiance.group = PARTY_GROUP;
     }
     perception::group_changed(world, o, old);
 }

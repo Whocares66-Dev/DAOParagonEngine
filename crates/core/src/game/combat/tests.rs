@@ -54,7 +54,7 @@ fn creature(world: &mut World) -> u32 {
     world.put_in_area(hero, area);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     // The player's group, as a template gives it (a creature with none has -1).
-    world.get_mut(c).unwrap().state.insert("group", 0);
+    world.get_mut(c).unwrap().allegiance.group = 0;
     c
 }
 
@@ -1214,7 +1214,7 @@ fn perceiving_hostiles_alone_and_as_a_party() {
     w.put_in_area(hero, area);
     let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(5.0, 0.0, 0.0));
     let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(foe).unwrap().state.insert("group", 1);
+    w.get_mut(foe).unwrap().allegiance.group = 1;
     w.set_dead_for_test(foe, true);
     w.get_mut(hero).unwrap().creature.perception.insert(foe);
     assert_eq!(call(&mut w, c, IS_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
@@ -1231,7 +1231,7 @@ fn perceiving_hostiles_alone_and_as_a_party() {
 fn of_group(w: &mut World, c: u32, group: i32, at: f32) -> u32 {
     let area = w.get(c).unwrap().area;
     let o = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(at, 0.0, 0.0));
-    w.get_mut(o).unwrap().state.insert("group", group);
+    w.get_mut(o).unwrap().allegiance.group = group;
     o
 }
 
@@ -1309,7 +1309,7 @@ fn perception_and_appearance() {
     let area = w.get(c).unwrap().area;
     let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
     let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(100.0, 0.0, 0.0));
-    w.get_mut(near).unwrap().state.insert("group", 1);
+    w.get_mut(near).unwrap().allegiance.group = 1;
     assert_eq!(call(&mut w, c, TRIGGER_PERCEPTION, &[O(c), O(far)]), [I(0)]);
     // Flat distance: 59 m away and 100 m up is still seen; 61 m is not; one inactive is not.
     let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(59.0, 0.0, 100.0));
@@ -2297,7 +2297,7 @@ fn tactics_slots_tell_the_party_when_asked() {
 /// A creature of group 5, as `IsCreatureHostileToGroup`'s tests use it.
 fn creature_of_group_5(w: &mut World) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().state.insert("group", 5);
+    w.get_mut(c).unwrap().allegiance.group = 5;
     c
 }
 
@@ -2406,7 +2406,7 @@ fn only_an_override_of_one_is_hostile() {
 /// A creature of `group`, for IsCreatureHostile's (0x0064B900) tests.
 fn creature_in_group(w: &mut World, group: i32) -> u32 {
     let c = creature(w);
-    w.get_mut(c).unwrap().state.insert("group", group);
+    w.get_mut(c).unwrap().allegiance.group = group;
     c
 }
 
@@ -2419,7 +2419,7 @@ fn is_creature_hostile_needs_two_creatures() {
     assert!(crate::game::combat::hostile_to(&w, a, b));
     let area = w.get(a).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    w.get_mut(p).unwrap().state.insert("group", 1);
+    w.get_mut(p).unwrap().allegiance.group = 1;
     assert!(!crate::game::combat::hostile_to(&w, a, p));
     assert!(!crate::game::combat::hostile_to(&w, p, a));
     assert!(!crate::game::combat::hostile_to(&w, a, b + 1000));
@@ -4279,7 +4279,7 @@ mod for_script_is_object_hostile_tests {
         w.set_hostile(5, 6, true);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert("group", 6);
+        w.get_mut(p).unwrap().allegiance.group = 6;
         set_override(&mut w, a, 1);
         let module = w.module();
         for other in [p, area, module, OBJECT_INVALID, 0x7777] {
@@ -4813,7 +4813,7 @@ fn get_perceived_creature_list_0x00670d40_filter_0_answers_the_whole_set_ascendi
     let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::new(2.0, 0.0, 0.0));
     let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(3.0, 0.0, 0.0));
     let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::new(4.0, 0.0, 0.0));
-    w.get_mut(b).unwrap().state.insert("group", 1);
+    w.get_mut(b).unwrap().allegiance.group = 1;
     let mut ids = [a, b, d];
     ids.sort_unstable();
     w.get_mut(c)
@@ -4832,11 +4832,11 @@ fn get_perceived_creature_list_0x00670d40_filter_1_answers_the_hostile_of_the_cr
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let friend = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(2.0, 0.0, 0.0));
-    w.get_mut(friend).unwrap().state.insert("group", 0);
+    w.get_mut(friend).unwrap().allegiance.group = 0;
     let foe1 = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
     let foe2 = w.add(ObjectType::Creature, "y", "y", area, Vec3::new(4.0, 0.0, 0.0));
     for f in [foe1, foe2] {
-        w.get_mut(f).unwrap().state.insert("group", 1);
+        w.get_mut(f).unwrap().allegiance.group = 1;
     }
     w.get_mut(c).unwrap().creature.perception.replace([foe2, friend, foe1]);
     let mut foes = [foe1, foe2];
@@ -4855,7 +4855,7 @@ fn get_perceived_creature_list_0x00670d40_other_filters_answer_an_empty_array() 
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
-    w.get_mut(foe).unwrap().state.insert("group", 1);
+    w.get_mut(foe).unwrap().allegiance.group = 1;
     w.get_mut(c).unwrap().creature.perception.replace([foe]);
     for filter in [2, -1, 100] {
         assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
@@ -4884,7 +4884,7 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
-    w.get_mut(foe).unwrap().state.insert("group", 1);
+    w.get_mut(foe).unwrap().allegiance.group = 1;
     assert!(w.get(c).unwrap().creature.perception.is_empty(), "fixture");
     for filter in [0, 1] {
         assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");

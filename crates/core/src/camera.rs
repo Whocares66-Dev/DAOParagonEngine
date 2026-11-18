@@ -1151,7 +1151,7 @@ mod tests {
         let mut world = World::default();
         let mut add = |kind, group: i32| {
             let o = world.add(kind, "o", "o", world.module(), Vec3::ZERO);
-            world.get_mut(o).unwrap().state.insert("group", group);
+            world.get_mut(o).unwrap().allegiance.group = group;
             o
         };
         let leader = add(ObjectType::Creature, 0);

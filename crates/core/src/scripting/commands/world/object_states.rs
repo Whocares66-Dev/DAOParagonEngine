@@ -179,7 +179,7 @@ impl Functions<'_> {
             .game
             .world
             .object(o)
-            .map_or(-1, |x| x.state.get("group").copied().unwrap_or(-1));
+            .map_or(-1, |x| x.allegiance.group);
         m.push(Value::Int(v));
         Ok(())
     }
@@ -314,7 +314,7 @@ impl Functions<'_> {
         }
         let before = self.game.world.team_of(o);
         if let Some(x) = self.game.world.get_mut(o) {
-            x.state.entry("team_original").or_insert(before);
+            x.allegiance.original_team.get_or_insert(before);
         }
         self.game.world.change_team(o, team);
         Ok(())
@@ -460,7 +460,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
         if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
-            x.state.insert("reaction_override", v);
+            x.allegiance.reaction_override = Some(v);
         }
         Ok(())
     }
@@ -576,7 +576,7 @@ mod tests {
         let party = w.party();
         w.put_in_area(party, area);
         assert!(call(&mut w, c, SET_TEAM_ID, &[O(party), I(4)]).is_empty());
-        assert_eq!(w.get(party).unwrap().state.get("team"), None);
+        assert_eq!(w.get(party).unwrap().allegiance.team, -1);
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(party)]), [I(-1)]);
     }
 
@@ -672,7 +672,7 @@ mod tests {
         let (mut w, area) = team_world();
         let inside = w.add(ObjectType::Creature, "in", "in", area, Vec3::ZERO);
         let outside = w.add(ObjectType::Creature, "out", "out", w.module(), Vec3::ZERO);
-        w.get_mut(outside).unwrap().state.insert("team", 3);
+        w.get_mut(outside).unwrap().allegiance.team = 3;
         call(&mut w, inside, SET_TEAM_ID, &[O(inside), I(7)]);
         call(&mut w, outside, SET_TEAM_ID, &[O(outside), I(7)]);
         assert_eq!(call(&mut w, inside, GET_TEAM_ID, &[O(inside)]), [I(7)]);
@@ -689,9 +689,9 @@ mod tests {
     fn get_team_id_answers_the_team_held() {
         let (mut w, area) = team_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("team", i32::MIN);
+        w.get_mut(c).unwrap().allegiance.team = i32::MIN;
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(i32::MIN)]);
-        w.get_mut(c).unwrap().state.insert("team", 0);
+        w.get_mut(c).unwrap().allegiance.team = 0;
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(0)]);
     }
 
@@ -713,7 +713,7 @@ mod tests {
         let (mut w, area) = team_world();
         let hero = w.hero();
         let gone = w.add(ObjectType::Creature, "gone", "gone", area, Vec3::ZERO);
-        w.get_mut(gone).unwrap().state.insert("team", 7);
+        w.get_mut(gone).unwrap().allegiance.team = 7;
         w.destroy(gone);
         let module = w.module();
         for id in [area, module, gone] {
@@ -727,7 +727,7 @@ mod tests {
     fn get_team_id_answers_the_current_team_not_the_original() {
         let (mut w, area) = team_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().state.insert("team", 3);
+        w.get_mut(c).unwrap().allegiance.team = 3;
         call(&mut w, c, SET_TEAM_ID, &[O(c), I(7)]);
         call(&mut w, c, SET_TEAM_ID, &[O(c), I(8)]);
         assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(8)]);
@@ -990,8 +990,8 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert("group", 4);
-        w.get_mut(i).unwrap().state.insert("group", 6);
+        w.get_mut(p).unwrap().allegiance.group = 4;
+        w.get_mut(i).unwrap().allegiance.group = 6;
         assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(p)]), [I(4)]);
         assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(i)]), [I(6)]);
     }
@@ -1025,7 +1025,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         for id in [area, w.module(), w.party()] {
-            w.get_mut(id).unwrap().state.insert("group", 5);
+            w.get_mut(id).unwrap().allegiance.group = 5;
             assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(id)]), [I(-1)], "{id}");
         }
     }

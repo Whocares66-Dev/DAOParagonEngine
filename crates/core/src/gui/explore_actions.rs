@@ -662,7 +662,7 @@ mod tests {
     fn creature(w: &mut World, tag: &str, group: i32) -> u32 {
         let area = w.module();
         let c = w.add(ObjectType::Creature, tag, tag, area, Vec3::new(5.0, 0.0, 0.0));
-        w.get_mut(c).unwrap().state.insert("group", group);
+        w.get_mut(c).unwrap().allegiance.group = group;
         c
     }
 
@@ -672,7 +672,7 @@ mod tests {
     #[test]
     fn the_primary_click_reads_the_cached_hostile_byte_as_stored() {
         let (mut w, hero) = party_of_one();
-        let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let hero_group = w.get(hero).unwrap().allegiance.group;
         let foe = creature(&mut w, "foe", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
@@ -695,7 +695,7 @@ mod tests {
     #[test]
     fn the_primary_click_attacks_a_hostile_and_talks_to_a_speaker() {
         let (mut w, hero) = party_of_one();
-        let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let hero_group = w.get(hero).unwrap().allegiance.group;
         let foe = creature(&mut w, "foe", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn a_stealthed_creature_cannot_be_clicked() {
         let (mut w, hero) = party_of_one();
-        let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let hero_group = w.get(hero).unwrap().allegiance.group;
         let foe = creature(&mut w, "foe", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
@@ -866,7 +866,7 @@ mod tests {
     #[test]
     fn a_creatures_hostile_target_is_found_in_its_commands() {
         let (mut w, hero) = party_of_one();
-        let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let hero_group = w.get(hero).unwrap().allegiance.group;
         let foe = creature(&mut w, "foe", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
@@ -891,7 +891,7 @@ mod tests {
     /// their groups set hostile and the byte cached.
     fn two_selected_and_two_foes() -> (World, u32, u32, u32, u32) {
         let (mut w, hero) = party_of_one();
-        let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let hero_group = w.get(hero).unwrap().allegiance.group;
         let second = creature(&mut w, "second", hero_group);
         crate::game::party::membership::set_follower_state(&mut w, second, 1);
         crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
@@ -1494,7 +1494,7 @@ mod explore_mode_tests {
 
     /// A living creature of the hero's group.
     fn bystander(w: &mut crate::world::World, area: u32) -> u32 {
-        let group = w.get(w.hero()).unwrap().state.get("group").copied().unwrap_or(-1);
+        let group = w.get(w.hero()).unwrap().allegiance.group;
         let c = creature(w, area, group, Vec3::new(2.0, 0.0, 0.0));
         w.set_dead_for_test(c, false);
         c
@@ -1502,7 +1502,7 @@ mod explore_mode_tests {
 
     /// A living creature of a group hostile to the hero's, its hostile byte cached.
     fn foe(w: &mut crate::world::World, area: u32) -> u32 {
-        let group = w.get(w.hero()).unwrap().state.get("group").copied().unwrap_or(-1);
+        let group = w.get(w.hero()).unwrap().allegiance.group;
         let c = creature(w, area, group + 1, Vec3::new(3.0, 0.0, 0.0));
         w.set_dead_for_test(c, false);
         w.set_hostile(group, group + 1, true);
@@ -1961,7 +1961,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let enemy = foe(&mut w, area);
-        let group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
+        let group = w.get(hero).unwrap().allegiance.group;
         w.get_mut(hero).unwrap().commands.push_back(on(ATTACK, enemy));
         w.set_hostile(group, group + 1, false);
         assert_eq!(

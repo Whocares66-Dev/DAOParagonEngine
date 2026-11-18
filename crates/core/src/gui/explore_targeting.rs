@@ -1151,8 +1151,8 @@ mod tests {
         w.party_state.selection.put(&[hero]);
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, other, 10.0);
-        w.get_mut(hero).unwrap().state.insert("group", 0);
-        w.get_mut(other).unwrap().state.insert("group", 1);
+        w.get_mut(hero).unwrap().allegiance.group = 0;
+        w.get_mut(other).unwrap().allegiance.group = 1;
         assert_eq!(crate::game::party::selection::controlled(&w), hero);
         (w, hero, other)
     }

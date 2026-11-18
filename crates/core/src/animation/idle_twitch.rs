@@ -548,12 +548,10 @@ mod idle_twitch_tests {
     fn first_roll(hostile: bool) -> (i32, Randoms, Randoms) {
         let (mut w, area) = world();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().state.insert("group", 0);
+        w.get_mut(hero).unwrap().allegiance.group = 0;
         let c = creature(&mut w, area, 1, Vec3::ZERO);
         w.get_mut(c)
-            .unwrap()
-            .state
-            .insert("reaction_override", i32::from(hostile));
+            .unwrap().allegiance.reaction_override = Some(i32::from(hostile));
         assert_eq!(crate::game::combat::hostile_to(&w, c, hero), hostile);
         let party = Party {
             controlled: hero,

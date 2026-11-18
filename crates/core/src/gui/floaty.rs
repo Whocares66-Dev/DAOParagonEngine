@@ -4165,7 +4165,7 @@ mod tests {
     #[test]
     fn signaldamage_0x00662310_the_damagers_cached_hostile_byte_decides() {
         let (mut h, target, damager) = signal_damage_host();
-        h.w.get_mut(damager).unwrap().state.insert("group", 1);
+        h.w.get_mut(damager).unwrap().allegiance.group = 1;
         set_cached_hostile(&mut h, damager, false);
         assert!(crate::game::combat::hostile_to_group(
             &h.w,
@@ -4174,9 +4174,7 @@ mod tests {
         ));
         assert!(!signal(&mut h, damager, target), "byte clear");
         h.w.get_mut(damager)
-            .unwrap()
-            .state
-            .insert("group", crate::game::party::membership::PARTY_GROUP);
+            .unwrap().allegiance.group = crate::game::party::membership::PARTY_GROUP;
         set_cached_hostile(&mut h, damager, true);
         assert!(!crate::game::combat::hostile_to_group(
             &h.w,
