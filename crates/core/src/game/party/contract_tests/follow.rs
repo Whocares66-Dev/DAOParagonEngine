@@ -1443,7 +1443,8 @@ fn a_jump_to_an_object_lands_by_its_type() {
             "a placeable: its nearest use point",
             |w, area, _| {
                 let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(2.0, 0.0, 0.0));
-                w.get_mut(p).unwrap().creature.use_points = vec![Vec3::new(2.0, 2.0, 0.0), Vec3::new(9.0, 0.0, 0.0)];
+                w.get_mut(p).unwrap().placeable.as_mut().unwrap().use_points =
+                    vec![Vec3::new(2.0, 2.0, 0.0), Vec3::new(9.0, 0.0, 0.0)];
                 (p, Vec3::new(2.0, 2.0, 0.0), Vec3::new(0.0, -1.0, 0.0))
             },
             false,

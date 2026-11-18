@@ -99,7 +99,9 @@ impl Functions<'_> {
         let nodes = self.game.tables.map(|d| d.use_points(appearance)).unwrap_or_default();
         let Some(p) = self.game.world.get_mut(o) else { return };
         let placed = Mat4::from_quaternion_translation(p.rotation, p.position);
-        p.creature.use_points.extend(
+        // The placeable's own list: `CollectNodePoints` is a `CCPlaceable` method, called only for one.
+        let Some(placeable) = p.placeable.as_mut() else { return };
+        placeable.use_points.extend(
             nodes
                 .into_iter()
                 .map(|Vec3 { x, y, z }| node_point(placed.multiply_vector4([x, y, z, 1.0]))),
@@ -590,7 +592,7 @@ pub fn node_point([x, y, z, w]: [f32; 4]) -> Vec3 {
 }
 
 /// `CCPlaceable::GetNearestPointInList` (0x0074F650): of the placeable's use points (+0x698, `CollectNodePoints` 0x00751EA0,
-/// [`crate::game::combat::CreatureData::use_points`]) the one nearest `from`; with none, the placeable's own place.
+/// [`crate::world::objects::placeable::Placeable::use_points`]) the one nearest `from`; with none, the placeable's own place.
 pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec3 {
     points
         .iter()
@@ -606,9 +608,10 @@ pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec
 /// (`Vector3::Normalized` 0x00451A30 at 0x007A3DE2), so (1, 0, 0) where the point is the place. [`crate::game::party::follow::jump_spot`] answers
 /// this for a placeable.
 pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3)> {
-    let t = world.get(target).filter(|t| t.kind == ObjectType::Placeable)?;
+    let t = world.get(target)?;
+    let placeable = t.placeable.as_ref()?;
     // `GetNearestPointInList` (0x0074F650 at 0x007A3DC0) from the placeable's own place (+0x120, 0x007A3DAF).
-    let spot = nearest_use_point(t.position, &t.creature.use_points, t.position);
+    let spot = nearest_use_point(t.position, &placeable.use_points, t.position);
     Some((spot, (t.position - spot).normalized()))
 }
 

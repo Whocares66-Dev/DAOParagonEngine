@@ -78,6 +78,11 @@ pub struct Placeable {
     pub base_type: Option<i32>,
     /// Its first entry (+0x6D0): 0 as made (0x0074ECB0).
     pub lifecycle: crate::world::state::object::Lifecycle,
+    /// Its use points (+0x698): where its model's use-point nodes stood, in the game's space, when the model was made
+    /// (`CCPlaceable::CollectNodePoints` 0x00751EA0,
+    /// [`collect_node_points`](crate::scripting::commands::Functions::collect_node_points)), in the model's order; none as
+    /// made. Nothing moves them after: a placeable moved since keeps the points of where it was made.
+    pub use_points: Vec<crate::math::Vec3>,
 }
 
 // `CCPlaceable`'s records, each a concern of the fields `CCPlaceable::InitFields` (0x0074EA90) makes: EBX is 0 and EBP -1 there.

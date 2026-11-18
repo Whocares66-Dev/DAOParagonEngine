@@ -19,7 +19,7 @@ use crate::world::objects::placeables::{
 fn a_jump_to_a_placeable_lands_at_its_nearest_use_point_facing_it() {
     let (mut w, p) = made();
     assert_eq!(jump_point_of_placeable(&w, p), Some((Vec3::ZERO, Vec3::X)));
-    object(&mut w, p).creature.use_points = vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)];
+    object(&mut w, p).placeable.as_mut().unwrap().use_points = vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)];
     assert_eq!(
         jump_point_of_placeable(&w, p),
         Some((Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, -1.0, 0.0)))
@@ -87,27 +87,30 @@ fn a_models_arrival_adds_a_use_point_for_each_node_in_order() {
     let mut w = World::default();
     let p = standing(&mut w, 1, 0);
     arrive(&mut w, p, false);
-    assert_eq!(seen(&w, p).creature.use_points, MODEL_USE_POINTS);
+    assert_eq!(seen(&w, p).placeable.as_ref().unwrap().use_points, MODEL_USE_POINTS);
     arrive(&mut w, p, false);
     assert_eq!(
-        seen(&w, p).creature.use_points,
+        seen(&w, p).placeable.as_ref().unwrap().use_points,
         [MODEL_USE_POINTS, MODEL_USE_POINTS].concat(),
         "added after the ones held"
     );
     let bare = standing(&mut w, 5, 0);
     arrive(&mut w, bare, false);
-    assert!(seen(&w, bare).creature.use_points.is_empty(), "a model with none");
+    assert!(
+        seen(&w, bare).placeable.as_ref().unwrap().use_points.is_empty(),
+        "a model with none"
+    );
     // Placed by the place and the quaternion: a quarter turn about z takes +x onto +y. Kept as made: a move after
     // keeps them, and the jump reads them.
     let p = standing(&mut w, 1, 0);
     object(&mut w, p).position = Vec3::new(10.0, 20.0, 30.0);
     object(&mut w, p).load_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
     arrive(&mut w, p, false);
-    let held = seen(&w, p).creature.use_points.clone();
+    let held = seen(&w, p).placeable.as_ref().unwrap().use_points.clone();
     assert!((held[0] - Vec3::new(10.0, 21.0, 30.0)).length() < 1e-4, "{:?}", held[0]);
     assert!((held[1] - Vec3::new(8.0, 20.0, 30.5)).length() < 1e-4, "{:?}", held[1]);
     object(&mut w, p).position = Vec3::new(8.0, 20.0, 30.0);
-    assert_eq!(seen(&w, p).creature.use_points, held);
+    assert_eq!(seen(&w, p).placeable.as_ref().unwrap().use_points, held);
     assert_eq!(jump_point_of_placeable(&w, p).map(|(spot, _)| spot), Some(held[1]));
 }
 
