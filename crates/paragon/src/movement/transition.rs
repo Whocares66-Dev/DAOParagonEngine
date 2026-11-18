@@ -29,11 +29,12 @@ use paragon_core::ai::movement::transition::Kind;
 /// called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last one event
 /// 25 named (+0x60).
 fn travel_query_row(walker: &MovementController<AnimationNodeIndex>) -> Option<i32> {
-    let (mode, playing) = match walker.held {
+    let (mode, playing) = match walker.anim.held() {
         Some(held) if held.kind == Kind::Stop => (paragon_core::ai::movement::ANIM_MODE_STOP, held.row),
         _ => (0, 0),
     };
-    let id = paragon_core::ai::movement::get_transition_clip_id(true, false, false, mode, playing, walker.stop_row);
+    let id =
+        paragon_core::ai::movement::get_transition_clip_id(true, false, false, mode, playing, walker.anim.stop_row());
     (id != 0).then_some(id)
 }
 
@@ -56,7 +57,7 @@ pub fn stop_clip_travel_left(
         let file = install.anim_clip(tree.appearance, tree.gender, row)?;
         crate::creature::root_motion::gad(install, &file)
     };
-    let clip = match (travel_query_row(walker), walker.held, in_combat) {
+    let clip = match (travel_query_row(walker), walker.anim.held().copied(), in_combat) {
         (_, _, true) => None,
         (Some(row), _, _) => gad_of(row).map(|gad| (gad, 0.0)),
         (None, Some(held), _) if walker.motion == Motion::Stopping => {
@@ -183,8 +184,12 @@ impl ClipMotions {
 mod tests {
     use super::*;
     use crate::world::level::hero::Walker;
+    use paragon_core::ai::movement::anim_controller::Mode;
     use paragon_core::ai::movement::movement_controller::MovementController;
     use paragon_core::ai::movement::transition::Held;
+
+    /// A clip outside the loop rows: its event 25 names the stop in any mode (`OnAnimEvent` 0x00A6C1CB).
+    const STOP_NAMER: i32 = 0;
 
     /// The human's clips from the install: the run stops' travel (the band's), the turns' end yaws by their side, and the
     /// event 25 names found as rows.
@@ -230,14 +235,14 @@ mod tests {
         };
         let player = AnimationPlayer::default();
         // A run stop named (row 74): its whole travel, 0.0958 m.
-        let walker = Walker {
+        let mut walker = Walker {
             controller: MovementController {
                 speed: 3.0,
-                stop_row: 74,
                 ..Default::default()
             },
             ..Default::default()
         };
+        walker.anim.on_set_transition(STOP_NAMER, 74);
         let named = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
         assert!((named - 0.0958).abs() < 0.005, "{named}");
         // None named, not stopping: 0.
@@ -247,28 +252,28 @@ mod tests {
             row: 84,
             node,
         };
-        let walker = Walker {
+        let mut walker = Walker {
             controller: MovementController {
                 speed: 3.0,
-                held: Some(held),
                 ..Default::default()
             },
             ..Default::default()
         };
+        walker.anim.set_mode(Mode::Transition(held));
         assert_eq!(
             stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player)),
             0.0
         );
         // None named, stopping: the held clip (pauserunf, 0.372 m) at its own time, less than the whole further on.
-        let walker = Walker {
+        let mut walker = Walker {
             controller: MovementController {
                 speed: 3.0,
-                held: Some(held),
                 motion: Motion::Stopping,
                 ..Default::default()
             },
             ..Default::default()
         };
+        walker.anim.set_mode(Mode::Transition(held));
         let at_start = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
         assert!((at_start - 0.372).abs() < 0.01, "{at_start}");
         let mut playing = AnimationPlayer::default();
@@ -276,14 +281,14 @@ mod tests {
         let further = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&playing));
         assert!(further < at_start && further >= 0.0, "{further} against {at_start}");
         // A named id with no clip: 0.
-        let walker = Walker {
+        let mut walker = Walker {
             controller: MovementController {
                 speed: 3.0,
-                stop_row: 99_999,
                 ..Default::default()
             },
             ..Default::default()
         };
+        walker.anim.on_set_transition(STOP_NAMER, 99_999);
         assert_eq!(
             stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player)),
             0.0

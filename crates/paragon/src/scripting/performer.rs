@@ -213,7 +213,7 @@ impl Performer {
         }
         if let Some((cycle, rate)) = self.cycle(walker.running)
             && transitions.main() != Some(cycle)
-            && walker.held.is_none()
+            && walker.anim.held().is_none()
         {
             transitions
                 .play_movement(player, cycle, MOVE_BLEND)

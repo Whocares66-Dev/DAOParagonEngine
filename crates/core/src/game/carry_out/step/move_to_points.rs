@@ -111,7 +111,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, wal
     ));
     if answer == SUCCESSFUL {
         // The movement controller goes idle (`EnterIdle` 0x00A6ABF0: the pause over the movement tree, 0x00A6AC81).
-        if host.parts().1.held.is_none() {
+        if host.parts().1.anim.held().is_none() {
             host.enter_idle();
         }
         return Answer::Done;

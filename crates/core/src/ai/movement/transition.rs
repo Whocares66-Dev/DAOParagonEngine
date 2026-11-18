@@ -53,8 +53,8 @@ pub fn stop_translation_scale(remaining: f32, travel: f32) -> f32 {
 /// and the facing (`Vector::AngleBetween`), `left` its side (the turn bit 4) and `running` the target speed at the run's
 /// (`IsRunSpeed` 0x00A69C70): under 45 degrees (0x00B59A6C) the straight start, 84 `pauserunf` or 85 `pausewalkf`; to
 /// 157.5 (0x00B59A70) the 90-degree ones, 91/92 run right/left, 93/94 walk, the clip's turn scaled by angle / 90; beyond,
-/// the 180-degree ones, 87/88 and 89/90, by angle / 180. Not ported: 86 `pausewalkb`, a start backwards (Paragon's
-/// movers do not back).
+/// the 180-degree ones, 87/88 and 89/90, by angle / 180. A start backwards is [`START_BACKWARD_ROW`]
+/// ([`super::movement_controller::MovementController::start_clip`] chooses it by the move flags first).
 pub fn start_row(angle: f32, left: bool, running: bool) -> (i32, f32) {
     let side = i32::from(left);
     let walk = 2 * i32::from(!running);
@@ -66,6 +66,11 @@ pub fn start_row(angle: f32, left: bool, running: bool) -> (i32, f32) {
         (87 + side + walk, angle / 180.0)
     }
 }
+
+/// The start of a move backwards (`EnterStart` 0x00A6AE30, the move flags' bit 2: 0x56 `pausewalkb`), its turn unscaled.
+pub const START_BACKWARD_ROW: i32 = 86;
+/// A clip's turn or travel as it is: the scale 1 `EnterStart` begins with (0x00A6AE36).
+pub const UNSCALED: f32 = 1.0;
 
 /// The most of its clip a start may have played, milliseconds, and still be begun again for a run (`UpdateMotion`
 /// 0x00A6BD80 compares the clip's time with 0xFA at 0x00A6BDC2, `JGE` past the restart).
@@ -1153,6 +1158,7 @@ mod tests {
         assert!(takes_set_transition(0x37, true, weights(0.2, 0.8, 1.0, 0.0)));
     }
 
+    use crate::ai::movement::anim_controller::Mode;
     use crate::ai::movement::movement_controller::MovementController;
     use crate::ai::movement::{Motion, MoveFlags};
 
@@ -1273,10 +1279,9 @@ mod tests {
     }
 
     fn holding(kind: Kind) -> MovementController {
-        MovementController {
-            held: Some(Held { kind, row: 1, node: () }),
-            ..Default::default()
-        }
+        let mut c = MovementController::default();
+        c.anim.set_mode(Mode::Transition(Held { kind, row: 1, node: () }));
+        c
     }
 
     /// `CCCreature::DropWalk` (0x006A2A20) sets state 0 under a stop or turn clip: the anim controller's next frame lets it
@@ -1287,29 +1292,30 @@ mod tests {
             let mut w = holding(kind);
             w.set_state(Motion::Stopping);
             w.drop_walk();
-            assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Idle, "{kind:?}");
+            assert_eq!(w.update_no_motion(&MoveFlags::NONE), NoMotion::Idle, "{kind:?}");
         }
         let mut w = holding(Kind::Start);
         w.set_state(Motion::Moving);
         w.drop_walk();
-        assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Stop);
-        w.start_locked = true;
-        assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Stay);
+        assert_eq!(w.update_no_motion(&MoveFlags::NONE), NoMotion::Stop);
+        w.anim.start_locked = true;
+        assert_eq!(w.update_no_motion(&MoveFlags::NONE), NoMotion::Stay);
     }
 
     /// A stop asked of the loops (`PlayerSteering::StopMoving` 0x00763810: state 3, no clip held) is mode 2 in state 3: the
-    /// stop is entered; idle with nothing held is the pause, which fades.
+    /// stop is entered; in the pause, the tree fades. The mode is the anim controller's own, whatever the state.
     #[test]
-    fn update_no_motion_0x00a6bcc0_the_controllers_mode_follows_its_clip_and_state() {
+    fn update_no_motion_0x00a6bcc0_reads_the_controllers_mode_and_state() {
         let mut w = MovementController::<()>::default();
-        assert_eq!(w.anim_mode(), AnimMode::Idle);
-        assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Fade);
+        assert_eq!(w.anim.mode().kind(), AnimMode::Idle);
+        assert_eq!(w.update_no_motion(&MoveFlags::NONE), NoMotion::Fade);
         w.set_state(Motion::Moving);
-        assert_eq!(w.anim_mode(), AnimMode::Motion);
+        assert_eq!(w.anim.mode().kind(), AnimMode::Idle, "the state does not move the mode");
+        w.anim.set_mode(Mode::Motion);
         w.stop_moving();
         assert_eq!(w.motion, Motion::Stopping);
-        assert_eq!(w.update_no_motion(false, &MoveFlags::NONE), NoMotion::Stop);
-        assert_eq!(holding(Kind::Turn).anim_mode(), AnimMode::Transition(Kind::Turn));
+        assert_eq!(w.update_no_motion(&MoveFlags::NONE), NoMotion::Stop);
+        assert_eq!(holding(Kind::Turn).anim.mode().kind(), AnimMode::Transition(Kind::Turn));
     }
 
     /// 0x00A6BD08: either turn bit of the flags (`MoveFlags::turning`, 4 or 8) is the turn the pause enters in state 4; the
@@ -1324,9 +1330,10 @@ mod tests {
         right.turn_right = true;
         let mut height = MoveFlags::NONE;
         height.height_changed = true;
-        assert_eq!(w.update_no_motion(false, &left), NoMotion::Turn);
-        assert_eq!(w.update_no_motion(false, &right), NoMotion::Turn);
-        assert_eq!(w.update_no_motion(false, &height), NoMotion::Fade);
-        assert_eq!(w.update_no_motion(true, &left), NoMotion::Fade);
+        assert_eq!(w.update_no_motion(&left), NoMotion::Turn);
+        assert_eq!(w.update_no_motion(&right), NoMotion::Turn);
+        assert_eq!(w.update_no_motion(&height), NoMotion::Fade);
+        w.anim.combat = true;
+        assert_eq!(w.update_no_motion(&left), NoMotion::Fade);
     }
 }

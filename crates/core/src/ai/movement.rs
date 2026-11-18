@@ -6,6 +6,7 @@
 use crate::math::Quat;
 use crate::math::Vec2;
 use crate::math::Vec3;
+pub mod anim_controller;
 pub mod controller;
 pub mod frame_step;
 pub mod frame_update;

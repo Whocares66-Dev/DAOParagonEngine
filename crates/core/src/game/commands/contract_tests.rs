@@ -313,14 +313,14 @@ impl StageClips {
 
 impl StopClip<()> for StageClips {
     fn stop_trigger_guard(&self, controller: &MovementController<()>) -> f32 {
-        if controller.stop_row == STOP_ROW {
+        if controller.anim.stop_row() == STOP_ROW {
             STOP_TRAVEL / 4.0
         } else {
             0.0
         }
     }
     fn stop_clip_travel_left(&self, controller: &MovementController<()>) -> f32 {
-        if controller.stop_row == STOP_ROW {
+        if controller.anim.stop_row() == STOP_ROW {
             STOP_TRAVEL
         } else {
             0.0
@@ -347,13 +347,13 @@ impl MovementAnimation<()> for StageClips {
     fn played_ms(&self, _: &()) -> i32 {
         self.stop.map_or(0, |s| s.played_ms)
     }
-    fn enter_start(&mut self, _: &mut MovementController<()>, _: f32, _: f32) -> bool {
-        false
+    fn enter_start(&mut self, _: &mut MovementController<()>, _: f32, _: f32) -> Option<Held<()>> {
+        None
     }
-    fn enter_stop(&mut self, controller: &mut MovementController<()>, remaining: f32) -> bool {
+    fn enter_stop(&mut self, controller: &MovementController<()>, remaining: f32) -> Option<Held<()>> {
         self.stops.push(remaining);
-        if controller.stop_row != STOP_ROW {
-            return false;
+        if controller.anim.stop_row() != STOP_ROW {
+            return None;
         }
         /// The least share of its travel a stop clip is scaled to (`EnterStop` 0x00A6AD50).
         const LEAST_SCALE: f32 = 0.25;
@@ -367,15 +367,14 @@ impl MovementAnimation<()> for StageClips {
             played_ms: 0,
             fresh: true,
         });
-        controller.held = Some(Held {
+        Some(Held {
             kind: Kind::Stop,
             row: STOP_ROW,
             node: (),
-        });
-        true
+        })
     }
-    fn enter_turn_in_place(&mut self, _: &mut MovementController<()>, _: StandingTurn) -> bool {
-        false
+    fn enter_turn_in_place(&mut self, _: &MovementController<()>, _: StandingTurn) -> Option<Held<()>> {
+        None
     }
     fn clear_transition(&mut self, _: &Held<()>) {
         if self.transition_carried() {
@@ -383,7 +382,7 @@ impl MovementAnimation<()> for StageClips {
         }
         self.stop = None;
     }
-    fn resume_loops(&mut self, _: &mut MovementController<()>) {}
+    fn resume_loops(&mut self, _: &mut crate::ai::movement::anim_controller::MovementAnimController<()>, _: bool) {}
     fn enter_idle(&mut self, _: &()) {
         self.stop = None;
     }
@@ -392,8 +391,10 @@ impl MovementAnimation<()> for StageClips {
     }
     /// The cycles name the stop clip while the controller moves on them.
     fn play_loops(&mut self, controller: &mut MovementController<()>, _: MoveInput, flags: MoveFlags, _: i32) {
+        // The stage's loops are no rows of the loop lists: their event 25 names the stop in any mode (0x00A6C1CB).
+        const STAGE_LOOP_ROW: i32 = 0;
         if flags.moves() {
-            controller.stop_row = STOP_ROW;
+            controller.anim.on_set_transition(STAGE_LOOP_ROW, STOP_ROW);
         }
     }
 }

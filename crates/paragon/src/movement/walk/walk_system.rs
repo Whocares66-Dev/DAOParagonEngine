@@ -22,6 +22,7 @@ use crate::vector::ToGlam;
 use crate::world::level::hero::StrafeClips;
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::prelude::*;
+use paragon_core::ai::movement::anim_controller::MovementAnimController;
 use paragon_core::ai::movement::frame_step::{Frame, StopClip};
 use paragon_core::ai::movement::frame_update::MovementAnimation;
 use paragon_core::ai::movement::movement_controller::{MovementController, StandingTurn};
@@ -103,7 +104,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         paragon_core::animation::animation_time_ms(played_seconds(self.player.as_deref(), *node))
     }
 
-    fn enter_start(&mut self, controller: &mut Controller, remaining: f32, target_speed: f32) -> bool {
+    fn enter_start(
+        &mut self,
+        controller: &mut Controller,
+        remaining: f32,
+        target_speed: f32,
+    ) -> Option<Held<AnimationNodeIndex>> {
         let Self {
             commands,
             entity,
@@ -130,7 +136,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         )
     }
 
-    fn enter_stop(&mut self, controller: &mut Controller, remaining: f32) -> bool {
+    fn enter_stop(&mut self, controller: &Controller, remaining: f32) -> Option<Held<AnimationNodeIndex>> {
         let stop = transition_clip(
             self.motions,
             self.install,
@@ -150,17 +156,15 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         )
     }
 
-    fn enter_turn_in_place(&mut self, controller: &mut Controller, turn: StandingTurn) -> bool {
+    fn enter_turn_in_place(&mut self, controller: &Controller, turn: StandingTurn) -> Option<Held<AnimationNodeIndex>> {
         let degrees = turn.degrees;
-        let Some(row) = turn_row(degrees, turn.left) else {
-            return false;
-        };
+        let row = turn_row(degrees, turn.left)?;
         let combat_tree = self.combat_tree();
         let clip = transition_clip(self.motions, self.install, self.performer, self.tree, row);
         let (Some((node, gad, _)), Some(player), Some(transitions)) =
             (clip, self.player.as_deref_mut(), self.transitions.as_deref_mut())
         else {
-            return false;
+            return None;
         };
         // The rate and yaw scale core's `enter_turn_in_place` gives of the clip's gob track.
         let TurnClip { rate, yaw_scale } = enter_turn_in_place(
@@ -176,12 +180,11 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         transitions
             .play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next)
             .set_speed(rate);
-        controller.held = Some(Held {
+        Some(Held {
             kind: Kind::Turn,
             row,
             node,
-        });
-        true
+        })
     }
 
     fn clear_transition(&mut self, held: &Held<AnimationNodeIndex>) {
@@ -195,15 +198,15 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         );
     }
 
-    fn resume_loops(&mut self, controller: &mut Controller) {
+    fn resume_loops(&mut self, anim: &mut MovementAnimController<AnimationNodeIndex>, running: bool) {
         // Its run takes up where a clip's MvmtSetOffset said (`StartLeafClips` 0x00A69AD0).
         if let (Some(p), Some(player), Some(transitions)) = (
             self.performer,
             self.player.as_deref_mut(),
             self.transitions.as_deref_mut(),
-        ) && let Some((cycle, rate)) = p.cycle(controller.running)
+        ) && let Some((cycle, rate)) = p.cycle(running)
         {
-            let phase = controller.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
+            let phase = anim.restart_loops_phase();
             transitions
                 .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
                 .repeat()
@@ -284,7 +287,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         let lean_clips = clips.run_lean.is_some();
         let (walk_speed, run_speed) = (controller.walk_speed, controller.run_speed);
         let heading = controller.orientation.xy();
-        let lean = &mut controller.lean;
+        let lean = controller.anim.lean_mut();
         let set = paragon_core::ai::movement::motion::update_motion_weights(
             &flags,
             combat,
@@ -304,7 +307,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             },
         );
         if set.reset_lean {
-            controller.lean.reset();
+            controller.anim.lean_mut().reset();
         }
         // In combat the tree's one run leaf takes all (blend 1) whatever the flag; a creature with a walk alone walks.
         let blended = clips.walk.is_some() && clips.run.is_some() && clips.walk != clips.run && (run || !combat);
@@ -314,14 +317,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // second, its clip playing on while it has weight. A weight not set this frame (a move not forward sets no `runf`;
         // one in combat no lean) goes on to the target it last had. A creature not walking sets none (a stop, mode 8); idle
         // with the tree faded zeroes them (`DeactivateWhenFaded` 0x00A69DF0), and the next walk begins at its targets.
-        controller.set_move_weights(walking, run_target, set.run_forward, set.run_lean);
+        controller
+            .anim
+            .set_move_weights(walking, run_target, set.run_forward, set.run_lean);
         // The weights as the tree has them now, before this frame's step: a clip is played while its weight or the one
         // it was just given is above 0.
-        let now = controller
-            .weights
-            .as_ref()
-            .map(paragon_core::ai::movement::MoveTweens::weights)
-            .unwrap_or_default();
+        let now = controller.anim.weights().unwrap_or_default();
         let (left_target, right_target) = set.run_lean.unwrap_or((0.0, 0.0));
         // The cycles' shares (they total 1 while leaning) are the tree's weights after its step, which
         // `step_move_weights` gives the clip set from what is recorded here. The clip set weighs the others relative to
@@ -344,7 +345,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                     }
                     if let Some(active) = player.animation_mut(node) {
                         active.set_speed(rate);
-                        controller.move_shares.push((node, share));
+                        controller.anim.add_share(node, share);
                     }
                 } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
                     if walking {
@@ -363,13 +364,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             if wanted {
                 if !player.is_playing_animation(node) {
                     // The loops restart together, at the phase a clip's event 26 left (`StartLeafClips` 0x00A69AD0).
-                    let at =
-                        *phase.get_or_insert_with(|| controller.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0));
+                    let at = *phase.get_or_insert_with(|| controller.anim.restart_loops_phase());
                     player.play(node).repeat().set_seek_time(at);
                 }
                 if let Some(active) = player.animation_mut(node) {
                     active.set_speed(rate);
-                    controller.move_shares.push((node, share));
+                    controller.anim.add_share(node, share);
                 }
             } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
                 if walking {
@@ -628,7 +628,7 @@ pub(super) fn walk(
                 if !walker.path.is_empty() && !walker.driven {
                     camera.rig.trail.arm();
                 }
-            } else if walker.held.is_some() {
+            } else if walker.anim.held().is_some() {
                 camera.rig.trail.clear();
             }
         }
@@ -808,14 +808,14 @@ pub fn step_move_weights(
 ) {
     let dt = step.0.max(0.0);
     for (mut walker, set) in &mut walkers {
-        let Some(tweens) = walker.weights.as_mut() else {
+        let Some(weights) = walker.anim.step_weights(dt) else {
             continue;
         };
-        let weights = tweens.update(dt);
         if let Some(mut set) = set {
             set.add_shares(
                 walker
-                    .move_shares
+                    .anim
+                    .shares()
                     .iter()
                     .map(|&(node, share)| (node, share.of(weights))),
             );
@@ -1007,7 +1007,7 @@ mod physics_tests {
 mod tree_weight_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::ai::movement::{MoveTweens, MoveWeights, WEIGHT_RATE};
+    use paragon_core::ai::movement::WEIGHT_RATE;
 
     /// Fixture: a frame of the animation clock, 50 Hz.
     const FRAME: f32 = 0.02;
@@ -1019,24 +1019,15 @@ mod tree_weight_tests {
     /// A walker whose run is fading in from a walk: the controller set `paramRun` to 1 once and has not run since (a
     /// throttled frame), its walk and run cycles weighed by the tree.
     fn fading_to_a_run() -> Walker {
-        let mut tweens = MoveTweens::at(MoveWeights {
-            run: 0.0,
-            straight: 1.0,
-            left: 0.0,
-            right: 0.0,
-        });
-        tweens.set(1.0, None, None);
-        Walker {
-            controller: paragon_core::ai::movement::movement_controller::MovementController {
-                weights: Some(tweens),
-                move_shares: vec![
-                    (AnimationNodeIndex::new(WALK), MoveShare::Walk { blended: true }),
-                    (AnimationNodeIndex::new(RUN), MoveShare::Run),
-                ],
-                ..Default::default()
-            },
-            ..Default::default()
-        }
+        let mut walker = Walker::default();
+        // A walk begun stands at its weights, then the run is asked: it fades in at 4 a second.
+        walker.anim.set_move_weights(true, 0.0, Some(1.0), Some((0.0, 0.0)));
+        walker.anim.set_move_weights(true, 1.0, None, None);
+        walker
+            .anim
+            .add_share(AnimationNodeIndex::new(WALK), MoveShare::Walk { blended: true });
+        walker.anim.add_share(AnimationNodeIndex::new(RUN), MoveShare::Run);
+        walker
     }
 
     /// One frame of the tree's step at the animation clock's `step`: the run's weight after it, and the shares the clip set
@@ -1046,7 +1037,7 @@ mod tree_weight_tests {
         world.insert_resource(crate::frame::AnimationStep(step));
         let walker = world.spawn((fading_to_a_run(), ClipSet::default())).id();
         world.run_system_once(step_move_weights).unwrap();
-        let run = world.get::<Walker>(walker).unwrap().weights.unwrap().weights().run;
+        let run = world.get::<Walker>(walker).unwrap().anim.weights().unwrap().run;
         let shares = world.get::<ClipSet>(walker).unwrap().shares().to_vec();
         (run, shares)
     }

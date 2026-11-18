@@ -207,16 +207,20 @@ mod tests {
         app.add_message::<EntryAct>()
             .add_message::<PlayRowNow>()
             .add_systems(Update, entry_acts);
-        let running = || Walker {
-            controller: paragon_core::ai::movement::movement_controller::MovementController {
-                motion: Motion::Moving,
-                speed: 1.0,
-                stop_row: 4,
-                running: true,
-                weights: Some(paragon_core::ai::movement::MoveTweens::default()),
+        let running = || {
+            let mut walker = Walker {
+                controller: paragon_core::ai::movement::movement_controller::MovementController {
+                    motion: Motion::Moving,
+                    speed: 1.0,
+                    running: true,
+                    ..Default::default()
+                },
                 ..Default::default()
-            },
-            ..Default::default()
+            };
+            // A clip outside the loop rows names its stop in any mode (0x00A6C1CB); the walk's weights stand.
+            walker.anim.on_set_transition(0, 4);
+            walker.anim.set_move_weights(true, 0.0, None, None);
+            walker
         };
         let creature = |app: &mut App, id: u32| {
             app.world_mut()
@@ -239,7 +243,7 @@ mod tests {
         app.update();
         let walker = |app: &App, e: Entity| {
             let w = app.world().get::<Walker>(e).unwrap();
-            (w.motion, w.speed, w.stop_row, w.weights.is_some())
+            (w.motion, w.speed, w.anim.stop_row(), w.anim.weights().is_some())
         };
         assert_eq!(
             walker(&app, controlled),

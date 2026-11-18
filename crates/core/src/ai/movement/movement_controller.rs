@@ -9,20 +9,20 @@
 //! ground (`Vector3::ToAngle` 0x004EE570 reads their bearing, `Vector3::FromAngle` 0x004EAE30 makes one from a bearing), not
 //! angles; the app converts to Bevy's rotation only where it writes the `Transform`.
 
+use super::anim_controller::MovementAnimController;
+#[cfg(test)]
+use super::anim_controller::{ALL_OF_RUNF, Mode, NO_LEAN};
 use super::controller::Slide;
+#[cfg(test)]
 use super::motion::Lean;
-use super::transition::{Held, fast_turn, turns_left};
-use super::{
-    DesiredFacing, LeafPhase, Motion, MoveShare, MoveTweens, MoveWeights, TURN_ANGLE, advance_waypoint,
-    set_desired_facing,
-};
+#[cfg(test)]
+use super::transition::Held;
+use super::transition::{fast_turn, turns_left};
+use super::{DesiredFacing, Motion, TURN_ANGLE, advance_waypoint, set_desired_facing};
+#[cfg(test)]
+use super::{LeafPhase, MoveTweens, MoveWeights};
 use crate::ai::pathfinding::request_path::PathSearch;
 use crate::math::{Vec2, Vec3};
-
-/// `runf`'s weight where the controller has set none: all of it, the tree's rest (the lean group's straight leaf).
-const ALL_OF_RUNF: f32 = 1.0;
-/// A lean side's weight where the controller has set none.
-const NO_LEAN: f32 = 0.0;
 
 /// The controller's state for one creature. The fields the exe has are named with their offsets; the rest are Paragon's
 /// bookkeeping of what the exe keeps elsewhere, each said where.
@@ -39,8 +39,8 @@ pub struct MovementController<N = ()> {
     /// #34: the speed it runs at (apr_base's `Game_RunSpeed`) and the speed the run cycle covers (`Anim_RunSpeed`).
     pub run_speed: f32,
     pub run_clip_speed: f32,
-    /// Its lean into a turn (core movement::motion).
-    pub lean: Lean,
+    /// Its movement animation controller (`MovementAnimController`, held at +0x70): what its body plays as it moves.
+    pub anim: MovementAnimController<N>,
     /// Whether its move now runs.
     pub running: bool,
     /// Its speed now (+0xE0).
@@ -49,12 +49,6 @@ pub struct MovementController<N = ()> {
     /// follows a way, zeroed by `SetState` 0 and 3 (0x00A63800), kept in the other frames. The anim controller's input takes
     /// it (`PushAnimInput` 0x00A63520, input +0x58).
     pub target_speed: f32,
-    /// The target speed the anim controller's input holds (`MovementAnimController` +0x138, `SetInput` 0x00A6B180 from the
-    /// input's +0x58), as of the last input pushed ([`Self::push_anim_target`]); the constructor's is 0 (0x00A6A042).
-    pub anim_target_speed: f32,
-    /// The move flags the anim controller kept from its last update (`MovementAnimController` +0x44, `Update` 0x00A6BF00 at
-    /// 0x00A6BF59; the constructor's is 0, 0x00A69F28), which the next `UpdateMotion` compares (0x00A6BD88).
-    pub kept_flags: super::MoveFlags,
     /// Its orientation vector: the creature's +0x130, which the controller's frame copies (+0x10 of the frame,
     /// `MovementController::Update` 0x00A644E0) and turns (`TurnTowardMovement` 0x00A63B20), and the creature takes back
     /// (`CCObject::SetOrientation` 0x00694CE0). On the ground and unit as the controller writes it; the constructor's is
@@ -68,14 +62,6 @@ pub struct MovementController<N = ()> {
     pub turning: Option<Vec3>,
     /// Its state (`MovementController` +0xF0).
     pub motion: Motion,
-    /// Its start, stop or turn clip under way, which its root motion places (`MovementAnimController` +0x5C while the root
-    /// motion holds it).
-    pub held: Option<Held<N>>,
-    /// The stop clip's row its clips' event 25 last named (`MovementAnimController` +0x60), 0 for none.
-    pub stop_row: i32,
-    /// Where the next restart of its walk and run loops takes them up (`MovementAnimController` +0x64, set by a clip's event
-    /// 26, `MvmtSetOffset`).
-    pub leaf_phase: LeafPhase,
     /// The slide its controller carries on ground too steep to stand on (creature+0x788).
     pub slide: Slide,
     /// Where its controller's capsule stands (its feet) when that is not where the creature is, with the creature's place
@@ -119,24 +105,6 @@ pub struct MovementController<N = ()> {
     /// at each call, so cut only while it runs in state 2 out of combat); kept in the other states, where the anim input still
     /// multiplies the speed by it (`PushAnimInput` 0x00A63520). None: not yet computed, 1.
     pub slope: Option<f32>,
-    /// The height of the position the anim controller's input holds (`MovementAnimController::SetInput` 0x00A6B180 moves it to
-    /// the kept input, +0x88, as the next one comes), which `ComputeMoveFlags` (0x00A6A0B0) compares the next frame's with for
-    /// bit 0x40. The constructor (0x00A69EC0) sets it 0 (`FLDZ`, then `FST` to +0xE8 at 0x00A69FE0), so the first input is
-    /// compared with a height of 0.
-    pub anim_z: f32,
-    /// The movement tree's weights as the animation has them ([`MoveTweens`]: each moves toward the controller's target at 4
-    /// a second, stepped by the tree every frame). Mode 8 (a stop) sets no weights, so they go on to the last targets through
-    /// it; they are zeroed once the tree has faded in idle (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0;
-    /// also `HardStop`, `SetCombat` and the constructor), and `OnEnterMotionMode` 0x00A6A830 (whose `ActivateTree` 0x00A69CC0
-    /// sets the tree's own weight) leaves them. Paragon blends by ratio, so the exe's rise from 0 shows as the mode's own
-    /// fade-in: a walk begins at its targets.
-    pub weights: Option<MoveTweens>,
-    /// The cycles the move plays and which of the tree's weights each one's share is made of ([`MoveShare`]), as the last
-    /// controller frame left them: the app weighs them by the weights each frame, after the tree has stepped them.
-    pub move_shares: Vec<(N, MoveShare)>,
-    /// The start clip is locked (`MovementAnimController` +0x6E: its event 23 `MvmtLock` until its 24 `MvmtUnlock`): the
-    /// controller stopping does not cut it.
-    pub start_locked: bool,
     /// Its path's search between RequestPath's calls (the path object at `[creature+0xA40]`, [`PathSearch`]): kept while it
     /// answers, cleared with the path ([`Self::stop_movement`]).
     pub search: Option<PathSearch>,
@@ -152,13 +120,6 @@ pub struct MovementController<N = ()> {
     /// app's stamp system (movement/creature_stamps.rs) once a frame, in the state the stop left
     /// ([`crate::ai::pathfinding::CreatureStamp::placed_again`]).
     pub obstacle_due: bool,
-    /// The anim controller's active byte (`MovementAnimController` +0x70): set by its `SetState` (0x00A69C90, at 0x00A69CAA)
-    /// for any state but 0, which the controller's `SetState` calls on each change (0x00A63820); cleared once its movement
-    /// tree has faded (`DeactivateWhenFaded` 0x00A69DF0, at 0x00A69E1F). The constructor's is 0 (0x00A69F5B). It keeps a
-    /// creature gone idle moving for [`Self::is_moving`] until its tree has faded. Paragon's tree has faded on the first
-    /// idle frame with no transition clip held ([`Self::set_move_weights`], where its weights are zeroed), not once the
-    /// tree's own weight has blended under 1e-6 (0x00A69E04): Paragon keeps no such weight.
-    pub anim_active: bool,
 }
 
 impl<N> Default for MovementController<N> {
@@ -170,19 +131,14 @@ impl<N> Default for MovementController<N> {
             clip_speed: 0.0,
             run_speed: 0.0,
             run_clip_speed: 0.0,
-            lean: Lean::default(),
+            anim: MovementAnimController::default(),
             running: false,
             speed: 0.0,
             target_speed: 0.0,
-            anim_target_speed: 0.0,
-            kept_flags: super::MoveFlags::NONE,
             // `CCObject::CCObject`'s orientation (0x006999E8).
             orientation: Vec3::Y,
             turning: None,
             motion: Motion::Idle,
-            held: None,
-            stop_row: 0,
-            leaf_phase: LeafPhase::default(),
             slide: Slide::default(),
             capsule: None,
             stop_pending: false,
@@ -193,14 +149,9 @@ impl<N> Default for MovementController<N> {
             desired_facing: Vec3::ZERO,
             followed: None,
             slope: None,
-            anim_z: 0.0,
-            weights: None,
-            move_shares: Vec::new(),
-            start_locked: false,
             search: None,
             model_lod: None,
             obstacle_due: false,
-            anim_active: false,
         }
     }
 }
@@ -218,7 +169,7 @@ impl<N> MovementController<N> {
         self.motion = to;
         // The anim controller told the state (`MovementAnimController::SetState` 0x00A69C90, called at 0x00A63820).
         if to != Motion::Idle {
-            self.anim_active = true;
+            self.anim.active = true;
         }
         match to {
             Motion::Idle => {
@@ -339,7 +290,7 @@ impl<N> MovementController<N> {
         self.desired = None;
         self.set_state(Motion::Stopping);
         self.speed = 0.0;
-        self.stop_pending = self.held.is_none();
+        self.stop_pending = self.anim.held().is_none();
     }
 
     /// `MovementPath::Clear` (0x00A62F30): the waypoints dropped and the search's record zeroed with them; the state, the
@@ -366,7 +317,7 @@ impl<N> MovementController<N> {
             Motion::Moving => {
                 self.set_state(Motion::Stopping);
                 self.speed = 0.0;
-                self.stop_pending = self.held.is_none();
+                self.stop_pending = self.anim.held().is_none();
             }
             Motion::Turning => {
                 self.set_state(Motion::Idle);
@@ -427,42 +378,7 @@ impl<N> MovementController<N> {
         self.running = false;
         self.stop_pending = false;
         self.turning = None;
-        // `EnterIdle` (0x00A6ABF0, CALL 0x00A6AC1D): the lean controller reset. An idle mode already entered has reset it.
-        self.lean.reset();
-        // `ClearTransition` (0x00A6A2B0): +0x5C, the clip held, zeroed.
-        self.held = None;
-        // `ZeroTreeWeights` (0x00A69CF0).
-        self.weights = None;
-    }
-
-    /// The controller's `SetNodeWeight`s of a frame on the movement tree's weights (`UpdateMotionWeights` 0x00A6B7A0 at
-    /// [`super::WEIGHT_RATE`], [`MoveTweens::set`]): while `walking`, `paramRun` toward `run`, `runf` toward `straight`
-    /// where the move is forward, the lean pair toward `lean` where it is set, each going on to the target it last had where
-    /// it is not set this frame. A tree with no weights (a walk begun) stands at its targets at once, all of `runf` and no
-    /// lean where they are not given: Paragon's blend is a ratio, so the exe's rise from 0 shows as the mode's own fade-in
-    /// ([`Self::weights`]). Not walking, the controller sets none (a stop, mode 8), and once idle with no transition held the
-    /// tree has faded and its weights are zeroed (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0).
-    pub fn set_move_weights(&mut self, walking: bool, run: f32, straight: Option<f32>, lean: Option<(f32, f32)>) {
-        if !walking {
-            if self.motion == Motion::Idle && self.held.is_none() {
-                self.weights = None;
-                // `DeactivateWhenFaded` clears the active byte with the weights (0x00A69E1F).
-                self.anim_active = false;
-            }
-            return;
-        }
-        match self.weights.as_mut() {
-            Some(w) => w.set(run, straight, lean),
-            None => {
-                let (left, right) = lean.unwrap_or((NO_LEAN, NO_LEAN));
-                self.weights = Some(MoveTweens::at(MoveWeights {
-                    run,
-                    straight: straight.unwrap_or(ALL_OF_RUNF),
-                    left,
-                    right,
-                }));
-            }
-        }
+        self.anim.hard_stop();
     }
 
     /// The soft flag `CCCreature::PlaceObstacle` (0x006A3BC0) gives the stamp it places: the creature's movement state (+0xB20)
@@ -493,17 +409,9 @@ impl<N> MovementController<N> {
     /// clip's event 26 may set it (0x00A6B710) and the start unlocked.
     pub fn set_off(&mut self) {
         self.set_state(Motion::Moving);
-        self.enter_start_mode();
+        self.anim.enter_start_mode();
         self.turning = None;
-        self.start_locked = false;
-    }
-
-    /// `MovementAnimController::OnEnterStartMode` (0x00A6B710), whatever mode it is entered from: the loops' phase zeroed
-    /// (+0x64, 0x00A6B719) and the stop clip named forgotten (+0x60, 0x00A6B71F), before `EnterStart` (0x00A6AE30) plays the
-    /// start.
-    pub fn enter_start_mode(&mut self) {
-        self.stop_row = 0;
-        self.leaf_phase.clear();
+        self.anim.start_locked = false;
     }
 
     /// The start clip a creature sets off with (`EnterStart` 0x00A6AE30): its row and yaw scale ([`super::transition::start_row`])
@@ -513,13 +421,23 @@ impl<N> MovementController<N> {
     /// The move direction is the one this frame's step has just left (`FollowPath` 0x00A64350 stores it at +0x80 before
     /// `UpdateAnimController` 0x00A63CE0 pushes it; the drive's is the one it gave), not a prediction of the step: the anim
     /// controller's update, which enters the start, runs after the step.
-    pub fn start_clip(&self, running: bool) -> (i32, f32) {
+    ///
+    /// The row is chosen by the move flags (`ComputeMoveFlags` 0x00A6A0B0 out of the strafe): none with no speed (no motion
+    /// bit, so `EnterStart` falls to `EndTransition` 0x00A6BF70, the loops); the backward start, row 86, where the move
+    /// direction's dot with the desired facing is not above 0 (bit 2, tested first at 0x00A6AE6C); else the forward rows.
+    pub fn start_clip(&self, running: bool) -> Option<(i32, f32)> {
         let way = self.move_dir.extend(0.0);
-        super::transition::start_row(
+        if self.speed.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return None;
+        }
+        if way.dot(self.desired_facing).partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return Some((super::transition::START_BACKWARD_ROW, super::transition::UNSCALED));
+        }
+        Some(super::transition::start_row(
             self.orientation.angle_between(way),
             turns_left(self.orientation, way),
             running,
-        )
+        ))
     }
 
     /// The standing ask ([`Self::turning`]) put to `SetDesiredFacing` (0x00A638B0, [`set_desired_facing`]) while the controller
@@ -567,8 +485,7 @@ impl<N> MovementController<N> {
     /// (`UpdateAnimController` 0x00A63CE0 is called after it in 0x00A644E0): the frame a run sets off in eases its speed up
     /// from standing, and the next takes the pace whole.
     pub fn step_speed(&mut self, moving: bool, pace: f32, ms: i32, drawn: bool) {
-        use super::transition::{AnimMode, Kind};
-        let starting = drawn && self.anim_mode() == AnimMode::Transition(Kind::Start);
+        let starting = drawn && self.anim.holds(super::transition::Kind::Start);
         if self.motion != Motion::Moving {
             self.speed = 0.0;
         } else if moving {
@@ -586,7 +503,7 @@ impl<N> MovementController<N> {
     /// `SetInput` (0x00A6B180): the one its input held is kept as last frame's (+0xD8, 0x00A6B1DB..0x00A6B1E1) and this
     /// frame's written (+0x138, 0x00A6B232..0x00A6B235). Answers last frame's.
     pub fn push_anim_target(&mut self) -> f32 {
-        std::mem::replace(&mut self.anim_target_speed, self.target_speed)
+        self.anim.push_target_speed(self.target_speed)
     }
 
     /// `MovementController::PushAnimInput` (0x00A63520): with an anim controller (`animated`, the byte +0x74 tested at
@@ -611,22 +528,11 @@ impl<N> MovementController<N> {
             facing: self.orientation,
             speed: self.speed * self.slope.unwrap_or(1.0),
             z,
-            previous_z: self.anim_z,
+            previous_z: self.anim.z,
             strafing: combat && self.move_target.is_some(),
         };
-        self.anim_z = z;
+        self.anim.z = z;
         Some(input)
-    }
-
-    /// `MovementAnimController::Update` (0x00A6BF00) with this frame's flags ([`super::anim_move_flags`]): with a motion bit
-    /// it runs `UpdateMotion` (0x00A6BD80), whose head forgets the stop clip named (+0x60) where the backward bit has changed
-    /// since the flags it kept ([`super::transition::forgets_stop_row`]); the flags are then kept (+0x44, 0x00A6BF59) whatever
-    /// it ran.
-    pub fn update_anim_flags(&mut self, flags: super::MoveFlags) {
-        if flags.moves() && super::transition::forgets_stop_row(&flags, &self.kept_flags) {
-            self.stop_row = 0;
-        }
-        self.kept_flags = flags;
     }
 
     /// `MovementController::UpdateAnimController` (0x00A63CE0): the anim input pushed ([`Self::push_anim_input`], 0x00A63CE9),
@@ -640,86 +546,23 @@ impl<N> MovementController<N> {
     pub fn update_anim_controller(&mut self, animated: bool, z: f32, combat: bool) -> Option<super::MoveInput> {
         // With no anim controller there is no active byte (+0x70 null, so `SetState` tells none, 0x00A6381D): none is kept.
         if !animated {
-            self.anim_active = false;
+            self.anim.active = false;
         }
         let input = self.push_anim_input(animated, z, combat)?;
-        self.update_anim_flags(super::anim_move_flags(self.motion, &input));
+        self.anim.update_flags(super::anim_move_flags(self.motion, &input));
         Some(input)
     }
 
-    /// The movement tree's weights `OnAnimEvent` (0x00A6BFA0) compares for event 25 (`AnimBase::GetWeight` 0x00A5EFA0), as the
-    /// tree holds them now: none with its weights zeroed ([`Self::weights`] none: `ZeroTreeWeights` 0x00A69CF0). `paramRun` is
-    /// the tween's; `paramWalk` the rest of it (`UpdateMotionWeights` 0x00A6B7A0 sets it 1 - `paramRun` at the same rate, and
-    /// Paragon's tweens begin at their targets). `paramWalkForward` and `paramWalkBackward` are 1 and 0 by the backward bit of
-    /// the flags of the anim controller's last update (+0x40, which `UpdateMotionWeights` reads at 0x00A6B933 and `Update`
-    /// 0x00A6BF00 then keeps at +0x44): Paragon carries no tween for them, so the quarter second they take to cross after the
-    /// bit flips is not.
-    pub fn loop_weights(&self) -> super::transition::LoopWeights {
-        let Some(tweens) = self.weights else {
-            return super::transition::LoopWeights::default();
-        };
-        let run = tweens.weights().run;
-        let backward = self.kept_flags.backward;
-        super::transition::LoopWeights {
-            run,
-            walk: 1.0 - run,
-            forward: if backward { 0.0 } else { 1.0 },
-            backward: if backward { 1.0 } else { 0.0 },
-        }
-    }
-
-    /// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) case 0x19, a clip's event 25 (`MvmtSetTransition`) reaching the anim
-    /// controller: `named`, the row its text names (`GetAnimId` 0x005CB780 of +0x1C, 0 for none), becomes the stop clip to play
-    /// next (+0x60, the store at 0x00A6C262) where [`super::transition::takes_set_transition`] lets the clip raising it
-    /// (`raising`, its Animations row) name it: the anim controller in its mode 2 (+0x54, the loops played: the controller
-    /// moving with no transition clip held) and the tree's weights ([`Self::loop_weights`]).
-    pub fn on_set_transition(&mut self, raising: i32, named: i32) {
-        let moving_mode = self.motion == Motion::Moving && self.held.is_none();
-        if super::transition::takes_set_transition(raising, moving_mode, self.loop_weights()) {
-            self.stop_row = named;
-        }
-    }
-
-    /// `MovementAnimController::OnAnimEvent` (0x00A6BFA0) cases 0x17 and 0x18, a clip's event 23 (`MvmtLock`) or 24
-    /// (`MvmtUnlock`) reaching the anim controller: the start's lock (+0x6E) set (0x00A6C073) or cleared (0x00A6C0B0), only
-    /// where the clip raising the event is the transition clip held: the event's clip name (+0x18, 0x00A6C060 and 0x00A6C09D)
-    /// equal to the `AnimName` of the row held (`GetAnimName` 0x005CB720 of +0x5C, and found). `raised_by` answers whether
-    /// the raising clip is a row's own. These cases load neither the event's text (+0x1C) nor the mode (+0x54): a held
-    /// stop or turn raising one sets the byte as a start does. With no clip held (+0x5C 0) none is its own.
-    pub fn on_mvmt_lock(&mut self, locked: bool, raised_by: impl FnOnce(i32) -> bool) {
-        if self.held.as_ref().is_some_and(|held| raised_by(held.row)) {
-            self.start_locked = locked;
-        }
-    }
-
-    /// The anim controller's mode (+0x54) as Paragon holds it: a start, stop or turn while its clip is held (Paragon's anim
-    /// controller is in those modes exactly while it holds their clip, [`Self::stop_over`]); else the loops (2) while the
-    /// controller moves, or stops with its stop not yet entered ([`Self::stop_pending`]: the loops' `UpdateNoMotion` enters
-    /// it), and the pause (1) while it stands or turns standing.
-    ///
-    /// Paragon keeps no mode of its own, so two of the exe's frames are not told apart from the state: the loops (2) on the
-    /// frame the state went to 0 under them (a walk dropped with no clip held) read as the pause, and the pause a stop with
-    /// no clip fell to at once (`EndTransition` 0x00A6BF70), in state 3 until the controller's tail ends the stop, reads as
-    /// the loops.
-    pub fn anim_mode(&self) -> super::transition::AnimMode {
-        use super::transition::AnimMode;
-        match (&self.held, self.motion) {
-            (Some(held), _) => AnimMode::Transition(held.kind),
-            (None, Motion::Moving | Motion::Stopping) => AnimMode::Motion,
-            (None, Motion::Idle | Motion::Turning) => AnimMode::Idle,
-        }
-    }
-
     /// `MovementAnimController::UpdateNoMotion` (0x00A6BCC0, [`super::transition::update_no_motion`]) for this controller,
-    /// by its mode ([`Self::anim_mode`]), its state, the start's lock (+0x6E), the anim controller's combat byte (+0x6C,
-    /// `combat`) and the turn bits of the frame's `flags` (+0x40).
-    pub fn update_no_motion(&self, combat: bool, flags: &super::MoveFlags) -> super::transition::NoMotion {
+    /// by its anim controller's mode, its state, the start's lock (+0x6E), the combat byte (+0x6C) and the turn bits of the
+    /// frame's `flags` (+0x40).
+    pub fn update_no_motion(&self, flags: &super::MoveFlags) -> super::transition::NoMotion {
         super::transition::update_no_motion(
-            self.anim_mode(),
+            self.anim.mode().kind(),
             self.motion,
-            combat,
+            self.anim.combat,
             flags.turning(),
-            self.start_locked,
+            self.anim.start_locked,
         )
     }
 
@@ -786,7 +629,7 @@ impl<N> MovementController<N> {
     /// Whether the stop is over (`MovementController::Update` 0x00A644E0, state 3, 0x00A64575..0x00A6458D), after the anim
     /// controller's update: in state 3 with the byte +0x74 clear (`drawn`, 0x00A64580), or the anim controller's mode (+0x54)
     /// out of its start, stop and turn ([`crate::game::end_shared::MODE_START_STOP_TURN`], `TEST [EAX+0x54], 0x1C` at 0x00A64589:
-    /// `transition_held` false, Paragon's anim controller being in those modes exactly while it holds their clip). The caller
+    /// `transition_held` false: its mode holds the clip it plays). The caller
     /// then ends it ([`Self::end_stop`]); a creature not drawn ends its stop at once, its stop clip held or not.
     pub fn stop_over(&self, drawn: bool, transition_held: bool) -> bool {
         self.motion == Motion::Stopping && (!drawn || !transition_held)
@@ -826,11 +669,11 @@ impl<N> MovementController<N> {
     /// 0x00A630E4: `enabled` false, a creature a conversation or a cutscene has bound,
     /// [`crate::world::World::movement_enabled`]). Else the state not 0 (the byte +0x76 `SetState` 0x00A63800 keeps, 0x00A6382D), or,
     /// with an anim controller (+0x70) and the byte +0x74 set (`drawn`, `CCCreature::SetVisible`), the anim controller
-    /// still active ([`Self::anim_active`], its +0x70, 0x00A630F9): a creature gone idle whose movement tree has not yet
+    /// still active ([`MovementAnimController::is_active`], its +0x70, 0x00A630F9): a creature gone idle whose movement tree has not yet
     /// faded. The two bytes ORed hold 0 or 1 alone (`SETNZ` at 0x00A6382D; 1 at 0x00A69CAA, 0 at 0x00A69E1F and
     /// 0x00A69F5B), so the answer is the 1 `SnapToGround` compares with (0x006B1840).
     pub fn is_moving(&self, enabled: bool, drawn: bool) -> bool {
-        enabled && (self.motion != Motion::Idle || (drawn && self.anim_active))
+        enabled && (self.motion != Motion::Idle || (drawn && self.anim.active))
     }
 
     /// Whether `MovementController::Update` (0x00A644E0) answers true this frame (its `local_11`: the state not 0), so that the
@@ -1543,10 +1386,11 @@ mod start_restart_tests {
     /// One frame of a mover: the speed toward `pace` (a start held from an earlier frame: at once) and the target speed
     /// pushed to the anim controller; answers whether `UpdateMotion` in mode 4 begins the start again.
     fn frame(w: &mut MovementController, pace: f32, start_held: bool) -> bool {
-        w.held = start_held.then(start);
+        w.anim
+            .set_mode(start_held.then(start).map_or(Mode::Motion, Mode::Transition));
         w.step_speed(true, pace, FRAME_MS, DRAWN);
         let previous = w.push_anim_target();
-        start_held && restarts_start(EARLY_MS, previous, w.anim_target_speed, w.run_speed)
+        start_held && restarts_start(EARLY_MS, previous, w.anim.target_speed, w.run_speed)
     }
 
     /// A run sets off from standing: in its first frame `FollowPath` (0x00A64350) steps the speed before the anim
@@ -1568,7 +1412,7 @@ mod start_restart_tests {
 
         let mut hidden = walker();
         hidden.set_off();
-        hidden.held = Some(start());
+        hidden.anim.set_mode(Mode::Transition(start()));
         hidden.step_speed(true, RUN, FRAME_MS, !DRAWN);
         assert!(hidden.speed < RUN, "not drawn: no anim mode is read");
     }
@@ -1613,11 +1457,13 @@ mod start_restart_tests {
         .step
         .expect("a distance left: the follower steps");
         w.move_dir = followed.move_dir;
-        assert_eq!(w.start_clip(true).0, ABOUT_RIGHT);
+        // The follower's desired facing along its way, which the move flags' forward bit reads.
+        w.desired_facing = followed.desired_facing.extend(0.0);
+        assert_eq!(w.start_clip(true).map(|s| s.0), Some(ABOUT_RIGHT));
         w.move_dir = NEAR.xy().normalized();
         assert_eq!(
-            w.start_clip(true).0,
-            QUARTER_RIGHT,
+            w.start_clip(true).map(|s| s.0),
+            Some(QUARTER_RIGHT),
             "the way to the near waypoint alone"
         );
     }
@@ -1630,7 +1476,7 @@ mod start_restart_tests {
         w.set_off();
         // The set-off frame (mode 1 to 4): `UpdateMotion` takes the mode-1 branch, no restart test.
         assert!(!frame(&mut w, WALK, false));
-        assert_eq!(w.anim_target_speed, WALK);
+        assert_eq!(w.anim.target_speed, WALK);
         // The run asked: +0xD8 the walk's, +0x138 the run's.
         assert!(frame(&mut w, RUN, true));
         // The frame after: both the run's.
@@ -1657,7 +1503,7 @@ mod start_restart_tests {
         frame(&mut w, RUN, false);
         w.stop_at_end();
         assert_eq!(w.push_anim_target(), RUN);
-        assert_eq!(w.anim_target_speed, 0.0);
+        assert_eq!(w.anim.target_speed, 0.0);
     }
 
     /// `OnEnterStartMode` (0x00A6B710, 0x00A6B714..0x00A6B719): the loops' phase an event 26 left is zeroed, so the loops'
@@ -1665,13 +1511,13 @@ mod start_restart_tests {
     #[test]
     fn on_enter_start_mode_0x00a6b710_zeroes_the_loops_phase() {
         let mut w = walker();
-        w.leaf_phase.set_from_text("21");
-        w.start_locked = true;
+        w.anim.leaf_phase.set_from_text("21");
+        w.anim.start_locked = true;
         w.turning = Some(Vec3::X);
-        w.enter_start_mode();
-        assert_eq!(w.leaf_phase, LeafPhase::default());
-        assert_eq!(w.leaf_phase.restart(false, 0.0, 0.0), Some(0.0));
-        assert!(w.start_locked);
+        w.anim.enter_start_mode();
+        assert_eq!(w.anim.leaf_phase, LeafPhase::default());
+        assert_eq!(w.anim.leaf_phase.restart(false, 0.0, 0.0), Some(0.0));
+        assert!(w.anim.start_locked);
         assert_eq!(w.turning, Some(Vec3::X));
     }
 
@@ -1679,10 +1525,10 @@ mod start_restart_tests {
     #[test]
     fn on_enter_start_mode_0x00a6b710_forgets_the_stop_row() {
         let mut w = walker();
-        w.stop_row = STOP_ROW;
-        w.enter_start_mode();
-        assert_eq!(w.stop_row, 0);
-        assert_eq!(crate::ai::movement::transition::stop_row(w.stop_row), None);
+        w.anim.stop_row = STOP_ROW;
+        w.anim.enter_start_mode();
+        assert_eq!(w.anim.stop_row, 0);
+        assert_eq!(crate::ai::movement::transition::stop_row(w.anim.stop_row), None);
     }
 
     /// Setting off from idle (`UpdateMotion` 0x00A6BDA2: mode 1 to 4) enters the start: the phase and the stop row go with
@@ -1690,12 +1536,12 @@ mod start_restart_tests {
     #[test]
     fn on_enter_start_mode_0x00a6b710_setting_off_from_idle_enters_it() {
         let mut w = walker();
-        w.stop_row = STOP_ROW;
-        w.leaf_phase.set_from_text("34");
+        w.anim.stop_row = STOP_ROW;
+        w.anim.leaf_phase.set_from_text("34");
         w.set_off();
         assert_eq!(w.motion, Motion::Moving);
-        assert_eq!(w.stop_row, 0);
-        assert_eq!(w.leaf_phase, LeafPhase::default());
+        assert_eq!(w.anim.stop_row, 0);
+        assert_eq!(w.anim.leaf_phase, LeafPhase::default());
     }
 
     /// A start begun again from a start (mode 4 to 4, `UpdateMotion` 0x00A6BDF5) enters it too: a phase or a stop row named
@@ -1704,12 +1550,12 @@ mod start_restart_tests {
     fn on_enter_start_mode_0x00a6b710_a_start_begun_again_clears_them_too() {
         let mut w = walker();
         w.set_off();
-        w.stop_row = STOP_ROW;
-        w.leaf_phase.set_from_text("4");
-        w.enter_start_mode();
+        w.anim.stop_row = STOP_ROW;
+        w.anim.leaf_phase.set_from_text("4");
+        w.anim.enter_start_mode();
         assert_eq!(w.motion, Motion::Moving);
-        assert_eq!(w.stop_row, 0);
-        assert_eq!(w.leaf_phase, LeafPhase::default());
+        assert_eq!(w.anim.stop_row, 0);
+        assert_eq!(w.anim.leaf_phase, LeafPhase::default());
     }
 
     /// `UpdateMotion`'s head (0x00A6BD88..0x00A6BD98): a move that turns from forward to backward forgets the stop clip
@@ -1726,24 +1572,24 @@ mod start_restart_tests {
             ..MoveFlags::NONE
         };
         let mut w = walker();
-        w.stop_row = STOP_ROW;
-        w.update_anim_flags(forward);
-        assert_eq!(w.stop_row, STOP_ROW, "no backward bit before nor now");
-        w.update_anim_flags(forward);
-        assert_eq!(w.stop_row, STOP_ROW, "the same way");
-        w.update_anim_flags(backward);
-        assert_eq!(w.stop_row, 0, "forward to backward");
+        w.anim.stop_row = STOP_ROW;
+        w.anim.update_flags(forward);
+        assert_eq!(w.anim.stop_row, STOP_ROW, "no backward bit before nor now");
+        w.anim.update_flags(forward);
+        assert_eq!(w.anim.stop_row, STOP_ROW, "the same way");
+        w.anim.update_flags(backward);
+        assert_eq!(w.anim.stop_row, 0, "forward to backward");
 
-        w.stop_row = STOP_ROW;
-        w.update_anim_flags(MoveFlags::NONE);
+        w.anim.stop_row = STOP_ROW;
+        w.anim.update_flags(MoveFlags::NONE);
         assert_eq!(
-            w.stop_row, STOP_ROW,
+            w.anim.stop_row, STOP_ROW,
             "no motion bit: `UpdateNoMotion`, nothing forgotten"
         );
-        assert_eq!(w.kept_flags, MoveFlags::NONE);
-        w.update_anim_flags(forward);
+        assert_eq!(w.anim.kept_flags, MoveFlags::NONE);
+        w.anim.update_flags(forward);
         assert_eq!(
-            w.stop_row, STOP_ROW,
+            w.anim.stop_row, STOP_ROW,
             "compared with the kept none, not the backward before it"
         );
     }
@@ -1755,11 +1601,11 @@ mod start_restart_tests {
         for from in [Motion::Stopping, Motion::Turning] {
             let mut w = walker();
             w.set_state(from);
-            w.stop_row = STOP_ROW;
+            w.anim.stop_row = STOP_ROW;
             w.set_state(Motion::Idle);
             w.set_off();
             assert_eq!(w.motion, Motion::Moving, "from {from:?}");
-            assert_eq!(w.stop_row, 0, "from {from:?}");
+            assert_eq!(w.anim.stop_row, 0, "from {from:?}");
         }
     }
 
@@ -1773,11 +1619,11 @@ mod start_restart_tests {
         };
         let mut w = walker();
         w.set_off();
-        w.stop_row = STOP_ROW;
-        w.update_anim_flags(forward);
-        w.update_anim_flags(forward);
+        w.anim.stop_row = STOP_ROW;
+        w.anim.update_flags(forward);
+        w.anim.update_flags(forward);
         assert_eq!(w.motion, Motion::Moving);
-        assert_eq!(w.stop_row, STOP_ROW);
+        assert_eq!(w.anim.stop_row, STOP_ROW);
     }
 }
 
@@ -2153,7 +1999,7 @@ mod steering_tests {
         };
         walker.stop_moving();
         assert_eq!(walker.motion, Motion::Idle);
-        assert!(!walker.anim_active);
+        assert!(!walker.anim.active);
         assert!(!walker.stop_pending);
         assert!(!walker.obstacle_due);
     }
@@ -2200,11 +2046,11 @@ mod steering_tests {
         walker.stop_moving();
         assert!(walker.stop_pending);
         let mut starting = driven_walker();
-        starting.held = Some(Held {
+        starting.anim.set_mode(Mode::Transition(Held {
             kind: crate::ai::movement::transition::Kind::Start,
             row: 3,
             node: (),
-        });
+        }));
         starting.stop_moving();
         assert_eq!(starting.motion, Motion::Stopping);
         assert!(!starting.stop_pending);
@@ -2760,14 +2606,14 @@ mod update_tests {
         assert_eq!(walker.speed, 1.0);
         walker.step_speed(true, 4.0, FRAME_MS, false);
         assert_eq!(walker.speed, super::super::update_speed(1.0, 4.0, FRAME_MS, false, 0.0));
-        walker.held = Some(Held {
+        walker.anim.set_mode(Mode::Transition(Held {
             kind: super::super::transition::Kind::Start,
             row: 0,
             node: (),
-        });
+        }));
         walker.step_speed(true, 4.0, FRAME_MS, true);
         assert_eq!(walker.speed, 4.0, "a start clip takes the speed at once");
-        walker.held = None;
+        walker.anim.set_mode(Mode::Idle);
         walker.motion = Motion::Stopping;
         walker.step_speed(true, 4.0, FRAME_MS, false);
         assert_eq!(walker.speed, 0.0);
@@ -2784,11 +2630,11 @@ mod update_tests {
         walker.step_speed(true, 4.0, FRAME_MS, false);
         assert_eq!(walker.target_speed, 4.0);
         assert!(walker.speed < 4.0);
-        walker.held = Some(Held {
+        walker.anim.set_mode(Mode::Transition(Held {
             kind: super::super::transition::Kind::Start,
             row: 0,
             node: (),
-        });
+        }));
         walker.step_speed(true, 2.5, FRAME_MS, true);
         assert_eq!(walker.target_speed, 2.5);
         assert_eq!(walker.speed, 2.5);
@@ -2963,14 +2809,17 @@ mod update_tests {
     #[test]
     fn setting_off_forgets_the_stop_named_and_the_ask() {
         let mut walker = MovementController::<()> {
-            stop_row: 74,
             turning: Some(Vec3::X),
-            start_locked: true,
             ..Default::default()
         };
+        walker.anim.stop_row = 74;
+        walker.anim.start_locked = true;
         walker.set_off();
         assert_eq!(walker.motion, Motion::Moving);
-        assert_eq!((walker.stop_row, walker.turning, walker.start_locked), (0, None, false));
+        assert_eq!(
+            (walker.anim.stop_row, walker.turning, walker.anim.start_locked),
+            (0, None, false)
+        );
     }
 
     /// `CCCreature::UpdateMovement` (0x006BB890) places the creature by its controller (`UpdateController` 0x006B6880, at
@@ -3011,9 +2860,9 @@ mod move_weight_tests {
             motion: Motion::Moving,
             ..Default::default()
         };
-        c.set_move_weights(true, 0.0, None, None);
+        c.anim.set_move_weights(true, 0.0, None, None);
         assert_eq!(
-            c.weights.map(|w| w.weights()),
+            c.anim.weights.map(|w| w.weights()),
             Some(MoveWeights {
                 run: 0.0,
                 straight: ALL_OF_RUNF,
@@ -3021,8 +2870,8 @@ mod move_weight_tests {
                 right: NO_LEAN,
             })
         );
-        c.set_move_weights(true, 1.0, None, Some(LEAN));
-        let w = c.weights.as_mut().unwrap().update(FRAME);
+        c.anim.set_move_weights(true, 1.0, None, Some(LEAN));
+        let w = c.anim.weights.as_mut().unwrap().update(FRAME);
         assert!((w.run - WEIGHT_RATE * FRAME).abs() < 1e-6, "{w:?}");
         assert!((w.left - LEAN.0).abs() < 1e-6, "{w:?}");
         assert_eq!(w.straight, ALL_OF_RUNF);
@@ -3036,12 +2885,14 @@ mod move_weight_tests {
             motion: Motion::Stopping,
             ..Default::default()
         };
-        c.set_move_weights(true, 1.0, None, None);
-        c.set_move_weights(false, 0.0, None, None);
-        assert!(c.weights.is_some(), "a stop sets none: they stand");
+        c.anim.set_mode(Mode::Motion);
+        c.anim.set_move_weights(true, 1.0, None, None);
+        c.anim.set_move_weights(false, 0.0, None, None);
+        assert!(c.anim.weights.is_some(), "a stop sets none: they stand");
         c.motion = Motion::Idle;
-        c.set_move_weights(false, 0.0, None, None);
-        assert!(c.weights.is_none());
+        c.anim.set_mode(Mode::Idle);
+        c.anim.set_move_weights(false, 0.0, None, None);
+        assert!(c.anim.weights.is_none());
     }
 }
 
@@ -3056,7 +2907,7 @@ mod hard_stop_tests {
 
     /// A controller running a path toward a move target, the keys driving it, a start clip held and its tree weighed.
     fn running() -> MovementController {
-        MovementController {
+        let mut c = MovementController {
             path: vec![Vec3::ZERO, Vec3::X],
             next: 1,
             motion: Motion::Moving,
@@ -3065,19 +2916,20 @@ mod hard_stop_tests {
             target_speed: 5.0,
             driven: true,
             move_target: Some(TARGET),
-            held: Some(Held {
-                kind: Kind::Start,
-                row: 3,
-                node: (),
-            }),
-            weights: Some(MoveTweens::at(MoveWeights {
-                run: 1.0,
-                straight: 1.0,
-                left: 0.0,
-                right: 0.0,
-            })),
             ..Default::default()
-        }
+        };
+        c.anim.set_mode(Mode::Transition(Held {
+            kind: Kind::Start,
+            row: 3,
+            node: (),
+        }));
+        c.anim.weights = Some(MoveTweens::at(MoveWeights {
+            run: 1.0,
+            straight: 1.0,
+            left: 0.0,
+            right: 0.0,
+        }));
+        c
     }
 
     /// 0x00A63AF3 to 0x00A63AFE: a controller not in state 0 is set to it, `SetState(0)` clearing the drive, the move target
@@ -3124,11 +2976,11 @@ mod hard_stop_tests {
     #[test]
     fn hard_stop_0x00a63af0_resets_the_lean() {
         let mut c = running();
-        c.lean.update(100, Vec2::X);
-        c.lean.update(100, Vec2::Y);
-        assert_ne!(c.lean, Lean::default());
+        c.anim.lean.update(100, Vec2::X);
+        c.anim.lean.update(100, Vec2::Y);
+        assert_ne!(c.anim.lean, Lean::default());
         c.hard_stop();
-        assert_eq!(c.lean, Lean::default());
+        assert_eq!(c.anim.lean, Lean::default());
     }
 
     /// 0x00A6BE1D: `SetMode(1, 0)` enters idle, whose `ClearTransition` (0x00A6A2B0) lets the held clip go, whatever its kind.
@@ -3136,9 +2988,9 @@ mod hard_stop_tests {
     fn hard_stop_0x00a63af0_lets_the_held_clip_go() {
         for kind in [Kind::Start, Kind::Stop, Kind::Turn] {
             let mut c = running();
-            c.held = Some(Held { kind, row: 3, node: () });
+            c.anim.set_mode(Mode::Transition(Held { kind, row: 3, node: () }));
             c.hard_stop();
-            assert_eq!(c.held, None, "{kind:?}");
+            assert_eq!(c.anim.held(), None, "{kind:?}");
         }
     }
 
@@ -3147,7 +2999,7 @@ mod hard_stop_tests {
     fn hard_stop_0x00a63af0_zeroes_the_tree_weights() {
         let mut c = running();
         c.hard_stop();
-        assert!(c.weights.is_none());
+        assert!(c.anim.weights.is_none());
     }
 
     /// The animation controller goes to idle mode, not the stop's mode 8: a stop asked of a walk (`stop_movement`, state 3)
@@ -3155,7 +3007,7 @@ mod hard_stop_tests {
     #[test]
     fn hard_stop_0x00a63af0_plays_no_stop() {
         let mut c = running();
-        c.held = None;
+        c.anim.set_mode(Mode::Idle);
         c.stop_movement(true);
         assert!(c.stop_pending);
         c.hard_stop();
@@ -3181,12 +3033,12 @@ mod hard_stop_tests {
     #[test]
     fn hard_stop_0x00a63af0_keeps_the_stop_row_the_lock_and_the_desired_facing() {
         let mut c = running();
-        c.stop_row = 74;
-        c.start_locked = true;
+        c.anim.stop_row = 74;
+        c.anim.start_locked = true;
         c.desired_facing = Vec3::X;
         c.hard_stop();
-        assert_eq!(c.stop_row, 74);
-        assert!(c.start_locked);
+        assert_eq!(c.anim.stop_row, 74);
+        assert!(c.anim.start_locked);
         assert_eq!(c.desired_facing, Vec3::X);
     }
 
@@ -3212,12 +3064,12 @@ mod hard_stop_tests {
         ] {
             let mut c = MovementController::<()> {
                 motion,
-                held: Some(Held { kind, row: 3, node: () }),
                 ..Default::default()
             };
+            c.anim.set_mode(Mode::Transition(Held { kind, row: 3, node: () }));
             c.hard_stop();
             assert_eq!(c.motion, Motion::Idle, "{motion:?}");
-            assert_eq!(c.held, None, "{motion:?} {kind:?}");
+            assert_eq!(c.anim.held(), None, "{motion:?} {kind:?}");
         }
     }
 
@@ -3226,32 +3078,28 @@ mod hard_stop_tests {
     /// never writes; no clip is held and the lean stays at rest.
     #[test]
     fn hard_stop_0x00a6be10_does_not_reenter_idle_when_already_idle() {
-        let mut c = MovementController::<()> {
-            anim_active: true,
-            ..Default::default()
-        };
+        let mut c = MovementController::<()>::default();
+        c.anim.active = true;
         c.hard_stop();
-        assert!(c.anim_active, "+0x70 is not written");
+        assert!(c.anim.active, "+0x70 is not written");
         assert_eq!(c.motion, Motion::Idle);
-        assert_eq!(c.held, None);
-        assert_eq!(c.lean, Lean::default());
+        assert_eq!(c.anim.held(), None);
+        assert_eq!(c.anim.lean, Lean::default());
     }
 
     /// 0x00A6BE24: `ZeroTreeWeights` (0x00A69CF0) runs whatever the mode, after the `JZ` at 0x00A6BE17 joins: an idle
     /// controller whose tree still stands has its weights zeroed too.
     #[test]
     fn hard_stop_0x00a6be10_zeroes_the_weights_even_from_idle() {
-        let mut c = MovementController::<()> {
-            weights: Some(MoveTweens::at(MoveWeights {
-                run: 1.0,
-                straight: 1.0,
-                left: 0.0,
-                right: 0.0,
-            })),
-            ..Default::default()
-        };
+        let mut c = MovementController::<()>::default();
+        c.anim.weights = Some(MoveTweens::at(MoveWeights {
+            run: 1.0,
+            straight: 1.0,
+            left: 0.0,
+            right: 0.0,
+        }));
         c.hard_stop();
-        assert!(c.weights.is_none());
+        assert!(c.anim.weights.is_none());
     }
 
     /// 0x00A6BE2C: `StopLeafClips` (0x00A69AA0) stops the walk and run loops whatever the mode. The app plays them only while
@@ -3276,11 +3124,11 @@ mod hard_stop_tests {
     #[test]
     fn hard_stop_0x00a6be10_keeps_the_leaf_phase() {
         let mut c = running();
-        c.leaf_phase.set_from_text("21");
-        let kept = c.leaf_phase;
+        c.anim.leaf_phase.set_from_text("21");
+        let kept = c.anim.leaf_phase;
         c.hard_stop();
-        assert_eq!(c.leaf_phase, kept);
-        assert_ne!(c.leaf_phase, LeafPhase::default());
+        assert_eq!(c.anim.leaf_phase, kept);
+        assert_ne!(c.anim.leaf_phase, LeafPhase::default());
     }
 }
 
@@ -3302,16 +3150,19 @@ mod on_enter_idle_mode_tests {
         };
         let mut c = MovementController {
             motion,
-            held: kind.map(|kind| Held {
+            ..Default::default()
+        };
+        c.anim.set_mode(match kind {
+            Some(kind) => Mode::Transition(Held {
                 kind,
                 row: ROW,
                 node: (),
             }),
-            ..Default::default()
-        };
-        c.lean.update(100, Vec2::X);
-        c.lean.update(100, Vec2::Y);
-        assert_ne!(c.lean, Lean::default());
+            None => Mode::Motion,
+        });
+        c.anim.lean.update(100, Vec2::X);
+        c.anim.lean.update(100, Vec2::Y);
+        assert_ne!(c.anim.lean, Lean::default());
         c
     }
 
@@ -3325,7 +3176,7 @@ mod on_enter_idle_mode_tests {
         for kind in LEFT_MODES {
             let mut c = holding(kind);
             c.hard_stop();
-            assert_eq!(c.lean, Lean::default(), "{kind:?}");
+            assert_eq!(c.anim.lean, Lean::default(), "{kind:?}");
         }
     }
 
@@ -3336,7 +3187,7 @@ mod on_enter_idle_mode_tests {
         for kind in LEFT_MODES {
             let mut c = holding(kind);
             c.hard_stop();
-            assert_eq!(c.held, None, "{kind:?}");
+            assert_eq!(c.anim.held(), None, "{kind:?}");
             assert_eq!(c.motion, Motion::Idle, "{kind:?}");
         }
     }
@@ -3346,10 +3197,10 @@ mod on_enter_idle_mode_tests {
     #[test]
     fn on_enter_idle_mode_0x00a6b6c0_with_nothing_held_clears_nothing_more() {
         let mut c = holding(None);
-        c.stop_row = 74;
+        c.anim.stop_row = 74;
         c.hard_stop();
-        assert_eq!(c.held, None);
-        assert_eq!(c.stop_row, 74);
+        assert_eq!(c.anim.held(), None);
+        assert_eq!(c.anim.stop_row, 74);
     }
 }
 
@@ -3363,16 +3214,17 @@ mod push_anim_input_tests {
 
     /// A controller running north-east, facing north, turning toward east.
     fn running() -> MovementController<()> {
-        MovementController {
+        let mut w = MovementController {
             motion: Motion::Moving,
             speed: 4.0,
             move_dir: Vec2::new(0.6, 0.8),
             desired_facing: Vec3::X,
             orientation: Vec3::Y,
             slope: Some(0.5),
-            anim_z: 1.0,
             ..Default::default()
-        }
+        };
+        w.anim.z = 1.0;
+        w
     }
 
     /// No anim controller (+0x74 clear, the `JZ` at 0x00A63530): nothing is pushed, the kept height left.
@@ -3380,7 +3232,7 @@ mod push_anim_input_tests {
     fn push_anim_input_0x00a63520_pushes_nothing_without_an_anim_controller() {
         let mut w = running();
         assert_eq!(w.push_anim_input(false, 3.0, true), None);
-        assert_eq!(w.anim_z, 1.0);
+        assert_eq!(w.anim.z, 1.0);
     }
 
     /// The move direction (+0x80), the desired facing (+0x90) and the facing (+0xA0) go into the input as they are.
@@ -3421,7 +3273,7 @@ mod push_anim_input_tests {
         assert_eq!((first.z, first.previous_z), (3.0, 1.0));
         let second = w.push_anim_input(true, 5.0, false).unwrap();
         assert_eq!((second.z, second.previous_z), (5.0, 3.0));
-        assert_eq!(w.anim_z, 5.0);
+        assert_eq!(w.anim.z, 5.0);
     }
 
     /// The strafe byte (+0x6F, 0x00A635AA..0x00A635C2): the anim controller's combat byte (+0x6C) and the move target (+0xF8),
@@ -3454,21 +3306,22 @@ mod update_anim_controller_tests {
 
     /// A controller running north-east, facing north, turning toward east, the flags it kept a backward move's.
     fn running() -> MovementController<()> {
-        MovementController {
+        let mut w = MovementController {
             motion: Motion::Moving,
             speed: 4.0,
             move_dir: Vec2::new(0.6, 0.8),
             desired_facing: Vec3::X,
             orientation: Vec3::Y,
             slope: Some(0.5),
-            anim_z: 1.0,
-            stop_row: STOP_ROW,
-            kept_flags: MoveFlags {
-                backward: true,
-                ..MoveFlags::NONE
-            },
             ..Default::default()
-        }
+        };
+        w.anim.z = 1.0;
+        w.anim.stop_row = STOP_ROW;
+        w.anim.kept_flags = MoveFlags {
+            backward: true,
+            ..MoveFlags::NONE
+        };
+        w
     }
 
     /// No anim controller (+0x74 clear: 0x00A6352C in the push, the `JZ` at 0x00A63CF2 before `Update`): nothing is pushed
@@ -3477,15 +3330,15 @@ mod update_anim_controller_tests {
     fn update_anim_controller_0x00a63ce0_does_nothing_without_an_anim_controller() {
         let mut w = running();
         assert_eq!(w.update_anim_controller(false, 3.0, false), None);
-        assert_eq!(w.anim_z, 1.0);
+        assert_eq!(w.anim.z, 1.0);
         assert_eq!(
-            w.kept_flags,
+            w.anim.kept_flags,
             MoveFlags {
                 backward: true,
                 ..MoveFlags::NONE
             }
         );
-        assert_eq!(w.stop_row, STOP_ROW);
+        assert_eq!(w.anim.stop_row, STOP_ROW);
     }
 
     /// With an anim controller the input is pushed (0x00A63CE9): the speed times the slope factor, the directions as they
@@ -3499,7 +3352,7 @@ mod update_anim_controller_tests {
         assert_eq!(input.desired_facing, Vec3::X);
         assert_eq!(input.facing, Vec3::Y);
         assert_eq!((input.z, input.previous_z), (3.0, 1.0));
-        assert_eq!(w.anim_z, 3.0);
+        assert_eq!(w.anim.z, 3.0);
     }
 
     /// `Update` (0x00A63CFB) runs after the push: the flags kept (+0x44) are this frame's input's, not the last frame's.
@@ -3507,12 +3360,12 @@ mod update_anim_controller_tests {
     fn update_anim_controller_0x00a63ce0_keeps_this_frames_flags() {
         let mut w = running();
         let first = w.update_anim_controller(true, 0.0, false).unwrap();
-        assert_eq!(w.kept_flags, compute_move_flags(&first));
+        assert_eq!(w.anim.kept_flags, compute_move_flags(&first));
         w.desired_facing = Vec3::new(-1.0, 0.0, 0.0);
         w.move_dir = Vec2::new(-0.6, 0.8);
         let second = w.update_anim_controller(true, 0.0, false).unwrap();
         assert_ne!(compute_move_flags(&first), compute_move_flags(&second));
-        assert_eq!(w.kept_flags, compute_move_flags(&second));
+        assert_eq!(w.anim.kept_flags, compute_move_flags(&second));
     }
 
     /// `Update` keeps no flags standing or stopping (states 0 and 3, 0x00A6BF22), whatever the input; moving or turning it
@@ -3523,13 +3376,13 @@ mod update_anim_controller_tests {
             let mut w = running();
             w.motion = motion;
             w.update_anim_controller(true, 0.0, false).unwrap();
-            assert_eq!(w.kept_flags, MoveFlags::NONE, "{motion:?}");
+            assert_eq!(w.anim.kept_flags, MoveFlags::NONE, "{motion:?}");
         }
         for motion in [Motion::Moving, Motion::Turning] {
             let mut w = running();
             w.motion = motion;
             let input = w.update_anim_controller(true, 0.0, false).unwrap();
-            assert_eq!(w.kept_flags, compute_move_flags(&input), "{motion:?}");
+            assert_eq!(w.anim.kept_flags, compute_move_flags(&input), "{motion:?}");
         }
     }
 
@@ -3541,12 +3394,12 @@ mod update_anim_controller_tests {
         let input = w.update_anim_controller(true, 0.0, false).unwrap();
         let flags = compute_move_flags(&input);
         assert!(flags.forward && !flags.backward, "{flags:?}");
-        assert_eq!(w.stop_row, 0);
+        assert_eq!(w.anim.stop_row, 0);
 
         let mut w = running();
         w.motion = Motion::Idle;
         w.update_anim_controller(true, 0.0, false).unwrap();
-        assert_eq!(w.stop_row, STOP_ROW);
+        assert_eq!(w.anim.stop_row, STOP_ROW);
     }
 }
 
@@ -3560,11 +3413,12 @@ mod is_moving_tests {
     const NOT_IDLE: [Motion; 3] = [Motion::Moving, Motion::Stopping, Motion::Turning];
 
     fn idle(anim_active: bool) -> MovementController {
-        MovementController {
+        let mut w = MovementController {
             motion: Motion::Idle,
-            anim_active,
             ..Default::default()
-        }
+        };
+        w.anim.active = anim_active;
+        w
     }
 
     /// 0x00A630EE: the state byte +0x76 is the answer's base, so any state but idle answers moving, drawn or not, the anim
@@ -3574,11 +3428,11 @@ mod is_moving_tests {
         for motion in NOT_IDLE {
             for anim_active in [false, true] {
                 for drawn in [false, true] {
-                    let w = MovementController::<()> {
+                    let mut w = MovementController::<()> {
                         motion,
-                        anim_active,
                         ..Default::default()
                     };
+                    w.anim.active = anim_active;
                     assert!(
                         w.is_moving(true, drawn),
                         "{motion:?}, active {anim_active}, drawn {drawn}"
@@ -3595,11 +3449,11 @@ mod is_moving_tests {
         for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
             for anim_active in [false, true] {
                 for drawn in [false, true] {
-                    let w = MovementController::<()> {
+                    let mut w = MovementController::<()> {
                         motion,
-                        anim_active,
                         ..Default::default()
                     };
+                    w.anim.active = anim_active;
                     assert!(
                         !w.is_moving(false, drawn),
                         "{motion:?}, active {anim_active}, drawn {drawn}"
@@ -3638,13 +3492,13 @@ mod is_moving_tests {
     #[test]
     fn is_moving_0x00a630e0_idle_with_the_anim_controller_faded_is_not_moving() {
         let fresh = MovementController::<()>::default();
-        assert!(!fresh.anim_active);
+        assert!(!fresh.anim.active);
         assert!(!fresh.is_moving(true, true) && !fresh.is_moving(true, false));
 
         let mut w = idle(true);
         // Not walking, idle, no transition held: the tree has faded and is deactivated.
-        w.set_move_weights(false, 0.0, None, None);
-        assert!(!w.anim_active);
+        w.anim.set_move_weights(false, 0.0, None, None);
+        assert!(!w.anim.active);
         assert!(!w.is_moving(true, true) && !w.is_moving(true, false));
     }
 
@@ -3655,9 +3509,9 @@ mod is_moving_tests {
         for motion in NOT_IDLE {
             let mut w = MovementController::<()>::default();
             w.set_state(motion);
-            assert!(w.anim_active, "{motion:?}");
+            assert!(w.anim.active, "{motion:?}");
             w.set_state(Motion::Idle);
-            assert!(w.anim_active, "{motion:?}: idle does not clear it");
+            assert!(w.anim.active, "{motion:?}: idle does not clear it");
             assert!(w.is_moving(true, true), "{motion:?}");
             assert!(!w.is_moving(true, false), "{motion:?}");
         }
@@ -3670,12 +3524,12 @@ mod is_moving_tests {
         let mut w = MovementController::<()>::default();
         w.set_state(Motion::Stopping);
         w.set_state(Motion::Idle);
-        w.held = Some(Held {
+        w.anim.set_mode(Mode::Transition(Held {
             kind: Kind::Stop,
             row: 0,
             node: (),
-        });
-        w.set_move_weights(false, 0.0, None, None);
+        }));
+        w.anim.set_move_weights(false, 0.0, None, None);
         assert!(w.is_moving(true, true));
     }
 
@@ -3830,13 +3684,14 @@ mod on_anim_event {
     fn moving(run: f32, backward: bool) -> MovementController {
         let mut c = MovementController::default();
         c.set_state(Motion::Moving);
-        c.weights = Some(MoveTweens::at(MoveWeights {
+        c.anim.set_mode(Mode::Motion);
+        c.anim.weights = Some(MoveTweens::at(MoveWeights {
             run,
             straight: 1.0,
             left: 0.0,
             right: 0.0,
         }));
-        c.kept_flags = MoveFlags {
+        c.anim.kept_flags = MoveFlags {
             backward,
             forward: !backward,
             ..MoveFlags::NONE
@@ -3848,74 +3703,74 @@ mod on_anim_event {
     #[test]
     fn on_anim_event_0x00a6bfa0_a_run_loop_stores_the_named_row() {
         let mut c = moving(0.8, false);
-        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 75);
+        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 75);
     }
 
     /// 0x00A6C143: the walk above the run keeps the row named before.
     #[test]
     fn on_anim_event_0x00a6bfa0_a_run_loop_walking_keeps_the_row_before() {
         let mut c = moving(0.2, false);
-        c.stop_row = 74;
-        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 74);
+        c.anim.stop_row = 74;
+        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 74);
     }
 
     /// 0x00A6C10C: with a transition clip held the anim controller is not in mode 2, and a loop's event stores nothing; nor
-    /// does it in any state but moving.
+    /// does it in the pause.
     #[test]
     fn on_anim_event_0x00a6bfa0_a_loop_out_of_mode_2_stores_nothing() {
         let mut c = moving(0.8, false);
-        c.held = Some(Held {
+        c.anim.set_mode(Mode::Transition(Held {
             kind: Kind::Start,
             row: 84,
             node: (),
-        });
-        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 0);
+        }));
+        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 0);
         let mut c = moving(0.8, false);
         c.set_state(Motion::Stopping);
-        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 0);
+        // A stop with no clip falls to the pause at once (`EndTransition` 0x00A6BF70): mode 1, out of the loops.
+        c.anim.set_mode(Mode::Idle);
+        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 0);
     }
 
     /// 0x00A6C1CB: a transition clip's event stores at once, held or not, moving or not.
     #[test]
     fn on_anim_event_0x00a6bfa0_a_transition_clip_stores_at_once() {
-        let mut c = MovementController {
-            held: Some(Held {
-                kind: Kind::Start,
-                row: 84,
-                node: (),
-            }),
-            ..MovementController::default()
-        };
-        c.on_set_transition(84, 97);
-        assert_eq!(c.stop_row, 97);
+        let mut c = MovementController::default();
+        c.anim.set_mode(Mode::Transition(Held {
+            kind: Kind::Start,
+            row: 84,
+            node: (),
+        }));
+        c.anim.on_set_transition(84, 97);
+        assert_eq!(c.anim.stop_row, 97);
     }
 
     /// 0x00A6C256..0x00A6C262: a text naming no row stores 0, forgetting the stop named before.
     #[test]
     fn on_anim_event_0x00a6bfa0_a_name_of_no_row_clears_the_stop() {
         let mut c = moving(0.8, false);
-        c.stop_row = 74;
-        c.on_set_transition(RUN_LOOP_ROWS[0], 0);
-        assert_eq!(c.stop_row, 0);
+        c.anim.stop_row = 74;
+        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 0);
+        assert_eq!(c.anim.stop_row, 0);
     }
 
     /// `GetWeight` (0x00A5EFA0) of a zeroed tree is 0 for every name: the compares tie, so a loop in mode 2 still stores.
     #[test]
     fn on_anim_event_0x00a6bfa0_a_zeroed_tree_ties_and_stores() {
         let mut c = moving(0.8, false);
-        c.weights = None;
+        c.anim.weights = None;
         assert_eq!(
-            c.loop_weights(),
+            c.anim.loop_weights(),
             crate::ai::movement::transition::LoopWeights::default()
         );
-        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 75);
-        c.on_set_transition(WALK_LOOP_ROWS[0], 74);
-        assert_eq!(c.stop_row, 74);
+        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 75);
+        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 74);
+        assert_eq!(c.anim.stop_row, 74);
     }
 
     /// 0x00A6C15B..0x00A6C1C1: a walk loop's event stores walking forward, not walking backward (paramWalkBackward 1 and
@@ -3923,14 +3778,14 @@ mod on_anim_event {
     #[test]
     fn on_anim_event_0x00a6bfa0_a_walk_loop_stores_only_walking_forward() {
         let mut c = moving(0.2, false);
-        c.on_set_transition(WALK_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 75);
+        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 75);
         let mut c = moving(0.2, true);
-        c.on_set_transition(WALK_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 0);
+        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 0);
         let mut c = moving(0.8, false);
-        c.on_set_transition(WALK_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 0);
+        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 0);
     }
 
     /// paramWalk is the rest of paramRun (`UpdateMotionWeights` 0x00A6B7A0 sets 1 - run): a run of a half ties and stores
@@ -3938,21 +3793,20 @@ mod on_anim_event {
     #[test]
     fn on_anim_event_0x00a6bfa0_paramwalk_is_the_rest_of_paramrun() {
         let c = moving(0.5, false);
-        let w = c.loop_weights();
+        let w = c.anim.loop_weights();
         assert_eq!((w.run, w.walk, w.forward, w.backward), (0.5, 0.5, 1.0, 0.0));
         let mut c = moving(0.5, false);
-        c.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.stop_row, 75);
-        c.on_set_transition(WALK_LOOP_ROWS[0], 74);
-        assert_eq!(c.stop_row, 74);
+        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+        assert_eq!(c.anim.stop_row, 75);
+        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 74);
+        assert_eq!(c.anim.stop_row, 74);
     }
 
     /// A controller holding a transition clip of a row.
     fn holding(kind: Kind, row: i32) -> MovementController {
-        MovementController {
-            held: Some(Held { kind, row, node: () }),
-            ..MovementController::default()
-        }
+        let mut c = MovementController::default();
+        c.anim.set_mode(Mode::Transition(Held { kind, row, node: () }));
+        c
     }
 
     /// 0x00A6C03F..0x00A6C073 and 0x00A6C07C..0x00A6C0B0: event 23 raised by the clip held sets the lock (+0x6E), event 24
@@ -3960,10 +3814,10 @@ mod on_anim_event {
     #[test]
     fn on_anim_event_0x00a6bfa0_the_held_clip_locks_and_unlocks_its_start() {
         let mut c = holding(Kind::Start, 84);
-        c.on_mvmt_lock(true, |row| row == 84);
-        assert!(c.start_locked);
-        c.on_mvmt_lock(false, |row| row == 84);
-        assert!(!c.start_locked);
+        c.anim.on_mvmt_lock(true, |row| row == 84);
+        assert!(c.anim.start_locked);
+        c.anim.on_mvmt_lock(false, |row| row == 84);
+        assert!(!c.anim.start_locked);
     }
 
     /// 0x00A6C05A, 0x00A6C06D, 0x00A6C097, 0x00A6C0AA: an event of a clip that is not the one held, or with none held,
@@ -3971,14 +3825,14 @@ mod on_anim_event {
     #[test]
     fn on_anim_event_0x00a6bfa0_another_clip_leaves_the_lock() {
         let mut c = holding(Kind::Start, 84);
-        c.on_mvmt_lock(true, |row| row == 85);
-        assert!(!c.start_locked);
-        c.start_locked = true;
-        c.on_mvmt_lock(false, |row| row == 85);
-        assert!(c.start_locked);
+        c.anim.on_mvmt_lock(true, |row| row == 85);
+        assert!(!c.anim.start_locked);
+        c.anim.start_locked = true;
+        c.anim.on_mvmt_lock(false, |row| row == 85);
+        assert!(c.anim.start_locked);
         let mut c = MovementController::<()>::default();
-        c.on_mvmt_lock(true, |_| true);
-        assert!(!c.start_locked);
+        c.anim.on_mvmt_lock(true, |_| true);
+        assert!(!c.anim.start_locked);
     }
 
     /// The lock cases test no mode (no load of +0x54 from 0x00A6C03F to 0x00A6C073): a held stop or turn raising event 23
@@ -3988,8 +3842,8 @@ mod on_anim_event {
     fn on_anim_event_0x00a6bfa0_the_lock_tests_no_mode() {
         for kind in [Kind::Stop, Kind::Turn] {
             let mut c = holding(kind, 74);
-            c.on_mvmt_lock(true, |row| row == 74);
-            assert!(c.start_locked, "{kind:?}");
+            c.anim.on_mvmt_lock(true, |row| row == 74);
+            assert!(c.anim.start_locked, "{kind:?}");
         }
     }
 }

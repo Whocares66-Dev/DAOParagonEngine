@@ -364,7 +364,7 @@ fn arrived_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk:
     host.parts().0.approach_timer = None;
     let (object, now) = (cx.object, cx.now);
     announce(host, format!("{now:.2} s: object {object} arrives"));
-    if host.parts().1.held.is_none() {
+    if host.parts().1.anim.held().is_none() {
         host.enter_idle();
     }
     Walked::Arrived
@@ -984,7 +984,7 @@ pub(super) mod tests {
             assert!(frames <= CLIP_FRAMES, "the stop never ended");
         }
         assert_eq!(s.bodies[&c].controller.motion, Motion::Idle);
-        assert!(s.bodies[&c].controller.held.is_none());
+        assert!(s.bodies[&c].controller.anim.held().is_none());
 
         let (mut s, c) = walker();
         s.hide(c);

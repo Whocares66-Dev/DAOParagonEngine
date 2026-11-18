@@ -85,9 +85,10 @@ impl Walker {
         self.run_clip_speed = figure.run_clip_speed;
         self.run_lean = figure.run_lean;
         self.strafe = figure.strafe;
-        self.lean.reset();
-        // A clip of the old graph's is dropped (its root motion runs out on its own).
-        self.held = None;
+        // A clip of the old graph's is dropped (its root motion runs out on its own): a start to the loops, a stop or a
+        // turn to the pause.
+        self.anim.let_go();
+        self.anim.lean_mut().reset();
     }
 }
 

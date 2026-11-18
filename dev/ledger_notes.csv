@@ -15066,7 +15066,7 @@ gog,decision,note
 0x00a5d7a0,replaced,"AnimBase::SetColor: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level/creature_spawn.rs spawn_creature)"
 0x00a5d7e0,replaced,"AnimBase::ForwardModel134: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level/creature_spawn.rs spawn_creature)"
 0x00a5d800,replaced,"AnimBase::GetModelStateBits: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level/creature_spawn.rs spawn_creature)"
-0x00a5d820,replaced,SetAnimationPaused: Bevy's AnimationPlayer pause
+0x00a5d820,replaced,"AnimBase::SetAnimationPaused: the time scale is core's CreatureData::animation_paused; the model's clock is Bevy's AnimationPlayer pause, the root motion's second rate RootMotion::set_paused"
 0x00a5d870,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
 0x00a5d920,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a5d980,replaced,AnimBase::RemoveFromScene: takes the creature's model out of its scene: despawning or hiding the creature entity (world/level.rs)
@@ -15247,8 +15247,6 @@ gog,decision,note
 0x00a6b180,replaced,"the controller's per-frame input (position, directions, speed, target speed, distance): the Walker's fields set in movement/walk.rs"
 0x00a6b760,replaced,"MovementAnimController::OnEnterStopMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
 0x00a6b780,replaced,"MovementAnimController::OnEnterTurnMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
-0x00a6bc40,replaced,"MovementAnimController::SetMode: Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs)"
-0x00a6be40,replaced,"Paragon has no controller object: movement/walk.rs runs the movement tree's weights and cycles each frame on the Walker (movement/transition.rs, creature/motion.rs, creature/lean.rs, core movement.rs); the combat tree is chosen where the creature has a move target (strafe), as UpdateStrafeWeights 0x00A6B9B0"
 0x00a6bf00,replaced,"the controller's frame (flags, no-motion or motion, weights): movement/walk.rs's walk system, whose parts cite UpdateMotion 0x00A6BD80, UpdateNoMotion 0x00A6BCC0, ComputeMoveFlags 0x00A6A0B0, UpdateMotionWeights 0x00A6B7A0"
 0x00a6d5a0,not-needed,"AnimModelLod::Entry::RequestResources: Model LOD slot management (pending/current LOD models, resource requests); Bevy loads assets and Paragon draws the level's models without LOD swapping."
 0x00a6d960,not-needed,"AnimModelLod::Entry::Entry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."

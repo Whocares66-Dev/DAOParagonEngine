@@ -104,25 +104,25 @@ pub(super) fn next_animation_clip(
 pub(super) fn stop_row_of(
     controller: &paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
 ) -> i32 {
-    paragon_core::ai::movement::transition::stop_row(controller.stop_row).unwrap_or(0)
+    paragon_core::ai::movement::transition::stop_row(controller.anim.stop_row()).unwrap_or(0)
 }
 
 /// The stop's clip begun (`EnterStop` 0x00A6AD50, mode 8): the clip named, its translation made the distance left (a
 /// quarter of its travel at least), at rate 1, with its root motion. With none, the stop ends at once and the pause fades
-/// in (`EndTransition`, mode 1). Whether a clip was begun. Core's update forgets the clip named after it (+0x60 zeroed).
+/// in (`EndTransition`, mode 1). The clip begun. Core's update forgets the clip named after it (+0x60 zeroed).
 pub(super) fn enter_stop(
     commands: &mut Commands,
     entity: Entity,
-    walker: &mut paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
+    walker: &paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
     at: &Transform,
     stop: Option<(TransitionClip, f32)>,
     performer: Option<&crate::scripting::performer::Performer>,
     player: Option<&mut AnimationPlayer>,
     transitions: Option<&mut ClipSet>,
-) -> bool {
+) -> Option<Held<AnimationNodeIndex>> {
     let row = stop_row_of(walker);
     let (Some(((node, gad, totals), remaining)), Some(player), Some(transitions)) = (stop, player, transitions) else {
-        return false;
+        return None;
     };
     let scale = stop_translation_scale(remaining, totals.travel);
     debug!(
@@ -134,12 +134,11 @@ pub(super) fn enter_stop(
         .insert(RootMotion::start(gad, at.translation, walker.orientation, scale, 1.0, 1.0).of_row(row));
     let next = next_animation_clip(transitions, performer);
     transitions.play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next);
-    walker.held = Some(Held {
+    Some(Held {
         kind: Kind::Stop,
         row,
         node,
-    });
-    true
+    })
 }
 
 /// How far a clip has played, seconds (`AnimBase::GetAnimationTime` 0x00A5F1E0 asks the animation for it): none for a
@@ -154,7 +153,7 @@ pub(super) fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNo
 /// where a clip's `MvmtSetOffset` said. The run's start or the walk's by `IsRunSpeed` (0x00A69C70, called at 0x00A6AEA4) of
 /// `target_speed`, the frame's target speed the anim controller's input holds (+0x138: the pace, a follower's catch-up
 /// included), not by the run flag. `remaining` is the distance to the path's end as the frame's step began (the input's
-/// +0x130, `FollowPath` 0x00A64350's `DistanceToEnd`). Whether a clip was begun.
+/// +0x130, `FollowPath` 0x00A64350's `DistanceToEnd`). The clip begun.
 pub(super) fn enter_start(
     commands: &mut Commands,
     entity: Entity,
@@ -166,10 +165,11 @@ pub(super) fn enter_start(
     performer: Option<&crate::scripting::performer::Performer>,
     player: Option<&mut AnimationPlayer>,
     transitions: Option<&mut ClipSet>,
-) -> bool {
+) -> Option<Held<AnimationNodeIndex>> {
     let running = paragon_core::ai::movement::is_run_speed(target_speed, walker.run_speed);
-    let (row, yaw_scale) = walker.start_clip(running);
-    match (clip_of(row), player, transitions) {
+    let start = walker.start_clip(running);
+    let (row, yaw_scale) = start.unwrap_or_default();
+    match (start.and_then(|_| clip_of(row)), player, transitions) {
         (Some((node, gad, totals)), Some(player), Some(transitions)) => {
             let scale = start_translation_scale(remaining, totals.travel);
             debug!(
@@ -181,25 +181,24 @@ pub(super) fn enter_start(
                 .insert(RootMotion::start(gad, at.translation, walker.orientation, scale, yaw_scale, 1.0).of_row(row));
             let next = next_animation_clip(transitions, performer);
             transitions.play_transition(player, node, crate::scripting::performer::MOVE_BLEND, next);
-            walker.held = Some(Held {
+            Some(Held {
                 kind: Kind::Start,
                 row,
                 node,
-            });
-            true
+            })
         }
         (None, Some(player), Some(transitions)) => {
             if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
-                let phase = walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
+                let phase = walker.anim.restart_loops_phase();
                 transitions
                     .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
                     .repeat()
                     .set_speed(rate)
                     .set_seek_time(phase);
             }
-            false
+            None
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -224,7 +223,7 @@ pub(super) fn set_transitions(
                 .or_insert_with(|| crate::movement::transition::raising_row(&install.0, tree, &e.clip)),
             _ => 0,
         };
-        walker.on_set_transition(raising, e.row);
+        walker.anim.on_set_transition(raising, e.row);
     }
 }
 
@@ -245,7 +244,7 @@ pub(super) fn set_locks(
         let (Ok(tree), Some(install)) = (trees.get(e.entity), install.as_deref()) else {
             continue;
         };
-        walker.on_mvmt_lock(e.locked, |row| {
+        walker.anim.on_mvmt_lock(e.locked, |row| {
             install
                 .0
                 .anim_clip(tree.appearance, tree.gender, row)
@@ -263,7 +262,7 @@ pub(super) fn set_offsets(
 ) {
     for e in reached.read() {
         if let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) {
-            walker.leaf_phase.set_from_text(&e.text);
+            walker.anim.on_set_offset(&e.text);
         }
     }
 }
@@ -329,13 +328,12 @@ mod clear_transition_tests {
         let mut world = World::new();
         let mut player = AnimationPlayer::default();
         player.start(node());
-        let walker = Walker {
-            controller: paragon_core::ai::movement::movement_controller::MovementController {
-                held,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let mut walker = Walker::default();
+        if let Some(held) = held {
+            walker
+                .anim
+                .set_mode(paragon_core::ai::movement::anim_controller::Mode::Transition(held));
+        }
         let mut spawned = world.spawn((walker, player, ClipSet::new()));
         if let Some(motion) = motion {
             spawned.insert(motion);
@@ -351,7 +349,7 @@ mod clear_transition_tests {
                     &mut ClipSet,
                 )>| {
                     let (mut walker, mut root, player, mut transitions) = walkers.get_mut(entity).unwrap();
-                    if let Some(held) = walker.held.take() {
+                    if let Some(held) = walker.anim.let_go() {
                         clear_transition(
                             &mut commands,
                             entity,
@@ -367,7 +365,7 @@ mod clear_transition_tests {
         let entity = world.entity(entity);
         Cleared {
             root_motion: entity.contains::<RootMotion>(),
-            held: entity.get::<Walker>().unwrap().held.is_some(),
+            held: entity.get::<Walker>().unwrap().anim.held().is_some(),
             fading: entity.get::<ClipSet>().unwrap().is_releasing(node()),
         }
     }
@@ -489,7 +487,7 @@ mod play_transition_tests {
                         enter_stop(
                             &mut commands,
                             entity,
-                            &mut walker,
+                            &walker,
                             &at,
                             None,
                             None,
@@ -515,8 +513,8 @@ mod play_transition_tests {
             .unwrap();
         let entity = world.entity(entity);
         Entered {
-            began,
-            held: entity.get::<Walker>().unwrap().held.is_some(),
+            began: began.is_some(),
+            held: entity.get::<Walker>().unwrap().anim.held().is_some(),
             root_motion: entity.contains::<RootMotion>(),
             main: entity.get::<ClipSet>().unwrap().main(),
         }

@@ -1064,13 +1064,7 @@ impl Aim {
     /// being 0 by then).
     pub fn reset_to_neutral(&mut self, parts: &mut Parts) {
         let was = self.mode;
-        if was != Mode::Off {
-            self.mode = Mode::Returning;
-            self.dirty = true;
-            parts.apply(self.recompute_target_rotation(), RESET_TO_NEUTRAL_DT);
-        }
-        parts.forget_turns();
-        self.mode = Mode::Off;
+        self.reset_to_neutral_no_restart(parts);
         if was == Mode::Automatic {
             self.enable(parts);
         }
