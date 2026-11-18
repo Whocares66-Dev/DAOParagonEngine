@@ -108,6 +108,24 @@ impl World {
         })
     }
 
+    /// Runs a rule that reads the game's tables, for a caller that holds only the world: `run` is called with the script
+    /// functions over this world and the installed machine's tables (none in a world with no machine), and no scripts of
+    /// its own, so an event the rule raises now is delivered by the installed machine as [`Self::deliver_now`] delivers
+    /// it. The exe's rules read their tables through `g_rules` (0x00C1D090), loaded before the first object exists, so no
+    /// caller in the game runs a rule without them. What the scripts printed is kept for the host's log.
+    pub fn with_installed_tables<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
+        self.with_script_machine(|world, _, data| {
+            let (answer, mut printed) = {
+                let mut functions = Functions::new(&mut *world);
+                functions.data = data;
+                let answer = run(&mut functions);
+                (answer, std::mem::take(&mut functions.log))
+            };
+            world.delivered_now.log.append(&mut printed);
+            answer
+        })
+    }
+
     /// Calls `run` with the installed machine's rules tables, none where no machine is installed or it does not answer:
     /// for a reader that holds the world only to read it (a save's writer).
     pub fn with_tables<T>(&self, run: impl for<'a> FnOnce(Option<&'a (dyn Data + 'a)>) -> T) -> T {
