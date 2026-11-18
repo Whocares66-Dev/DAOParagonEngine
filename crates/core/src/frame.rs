@@ -799,7 +799,7 @@ mod tests {
         w.frozen.clear();
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, before, "held: no update");
         crate::conversation::scene_objects::send_ambient_continue(
-            &mut crate::scripting::delivery::functions(&mut w),
+            &mut crate::scripting::delivery::functions(&mut w).game,
             c,
         );
         let mut stepped = Vec::new();

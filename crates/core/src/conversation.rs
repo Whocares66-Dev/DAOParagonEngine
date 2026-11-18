@@ -58,7 +58,7 @@ pub trait Scripts {
     /// A plot's flag set as the engine sets it (`SetPlotFlag` 0x0075F7E0).
     fn set_plot_flag(&mut self, world: &mut World, plot: &str, flag: i32, value: bool, owner: u32);
     /// A participant's release (`Conversation::ReleaseParticipant` 0x007F0790 to `ReleaseObjectFromScene` 0x007F2800), made
-    /// inside the call that lets it go: [`crate::scripting::commands::Functions::release_look_at`] with the install's data
+    /// inside the call that lets it go: [`scene_objects::release_look_at`] with the install's data
     /// and scripts.
     fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<scene_objects::ReleaseShown>;
     /// An event delivered at once (`AIMaster::DeliverNow` 0x0064AD80): the receiver's event script run inside the call.

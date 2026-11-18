@@ -3,6 +3,7 @@
 //! the transition byte, the interactive byte, the labels, and the dead placeable removed.
 
 use super::*;
+use crate::conversation::scene_objects;
 use crate::scripting::commands::names::SET_PLACEABLE_STATE;
 
 /// When a script runs SetPlaceableState(o, s), the script command shall immediately pop the object, then the state, and
@@ -354,8 +355,8 @@ fn a_conversations_release_snaps_a_placeable_to_the_state_it_holds() {
     let doomed = standing(&mut w, 5, 1);
     object(&mut w, doomed).state.insert("health", 0);
     let mut f = functions(&mut w, &FourStates, None);
-    assert_eq!(f.release_look_at(p, None), None);
-    assert_eq!(f.release_look_at(doomed, None), None);
+    assert_eq!(scene_objects::release_look_at(&mut f.game, p, None), None);
+    assert_eq!(scene_objects::release_look_at(&mut f.game, doomed, None), None);
     assert_eq!(
         (stored(&w, p), interactive_byte(&w, p), transition_playing(&w, p)),
         (2, Some(0), false)

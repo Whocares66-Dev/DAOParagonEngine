@@ -242,7 +242,7 @@ pub fn follower_realign(t: f32, timer: &PoseTimer, loop_begun: bool, has_look_at
     false
 }
 
-/// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800, [`crate::conversation::release_look_at`](crate::scripting::commands::Functions::release_look_at)) has the creature play, in order:
+/// The rows a release (`Conversation::ReleaseLookAt` 0x007F2800, [`crate::conversation::scene_objects::release_look_at`]) has the creature play, in order:
 /// its current row applied again at once (`ReapplyCurrentAnimation` 0x00A5FDA0: the pause where the release made it current,
 /// else the row it had, `before` where known, else `now`, the row it plays now), then the row `ReplayEffectAnimation` asks.
 pub fn release_rows(

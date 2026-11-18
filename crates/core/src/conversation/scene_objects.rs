@@ -12,6 +12,8 @@
 //! Before that, a participant a line's cut had bound with an ambient pattern has its ambient behaviour restored
 //! ([`restore_ambient`], `Conversation::ReleaseParticipant` 0x007F0790).
 
+use crate::game::Game;
+use crate::scripting::delivery::through_functions;
 use crate::world::World;
 
 /// The number of the ambient-continue event (`CScriptEvent` 0x402, EVENT_TYPE_AMBIENT_CONTINUE).
@@ -32,7 +34,7 @@ pub const AMBIENT_CONTINUE: i32 = 1026;
 ///
 /// Left out: the returns with no application or no AIMaster (0x007F2729, 0x007F2737), which a running game always has.
 /// The update is not run inside this call but at the head of the next world pass, whose hosts hold its parts.
-pub fn send_ambient_continue(f: &mut crate::scripting::commands::Functions<'_>, creature: u32) {
+pub fn send_ambient_continue(game: &mut Game<'_>, creature: u32) {
     if creature == crate::scripting::value::OBJECT_INVALID {
         return;
     }
@@ -40,8 +42,8 @@ pub fn send_ambient_continue(f: &mut crate::scripting::commands::Functions<'_>, 
     e.target = creature;
     e.creator = creature;
     e.data.set_objects(vec![creature]);
-    f.run_event_script(creature, e);
-    crate::frame::update_out_of_turn(f.game.world, creature); // CALL EDX at 0x007F27B3
+    through_functions(game, |f| f.run_event_script(creature, e));
+    crate::frame::update_out_of_turn(game.world, creature); // CALL EDX at 0x007F27B3
 }
 
 /// `AMBIENT_SYSTEM_STATE`, the engine's well-known variable 1 (`ScriptVariableNames::RegisterWellKnown` 0x004E85C0, at 0x004E85F2, registers it
@@ -84,112 +86,103 @@ pub struct ReleaseShown {
     pub replay: Option<i32>,
 }
 
-impl crate::scripting::commands::Functions<'_> {
-    /// `Conversation::ReleaseLookAt` (0x007F2800): `CCObject::RestoreLodState` (0x006952C0) for any object, then the release
-    /// of a creature (slot 0x10's cast) or a placeable (slot 0x24's, 0x007F2850); any other object has nothing more
-    /// (0x007F285C).
-    ///
-    /// A placeable (0x007F2B2E..0x007F2B57) has its `ObjectTimer` set to now (0x007F2B50) and is snapped to the state it
-    /// holds (`CCPlaceable::SnapToCurrentState` 0x0074FBC0, [`crate::vm::functions::Functions::snap_to_current_state`](crate::scripting::commands::Functions::snap_to_current_state)); it
-    /// answers none. Left to the host: its animation's slot 0x68 and its model put at its place and facing
-    /// (0x007F2A71..0x007F2A8A), which act on the drawn model.
-    ///
-    /// A creature, as far as the world holds it (the look-at, the physics controller, the light subset and the appearance's
-    /// rebuild at 0x007F2881 are the host's; a creature with no `AnimBase`, 0x007F2871, would skip the placing and the
-    /// ambient choice, and every creature the world holds has one):
-    /// - With a controlled creature's area (0x005D6B30 at 0x007F288C): a party-pool member (`CCParty::IsInPartyPool`
-    ///   0x006316F0) is put at `CCArea::GetSafeLocation(its place, 20.0 [0x00AE72FC], its mover, reachable 1, &out, snap 1,
-    ///   creatureCheck 0, 0.0)` (0x007F28B8..0x007F2902), and left where it stands when none is found (`cmp eax, 1`); any other
-    ///   is put on the ground under its own place (`CCCreature::SnapToGround` 0x006A5DE0 from its own +0x120..+0x128, whose
-    ///   guard against a far ground compares with the ground cached under that same place, `RefreshGroundCache` 0x006954C0,
-    ///   so it does not bite here; nothing for a creature in no area of its own, its slot 0xA0 `GetArea` 0x00695CD0, the JZ
-    ///   at 0x006A5E1F). Both through `SetPosition(p, 0)` (0x00695540): the run-time snap for a move over 0.05 m.
-    /// - The ambient choice (0x007F294D..0x007F2A35): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in
-    ///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
-    ///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
-    /// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
-    ///   [`crate::ai::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update in
-    ///   the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
-    /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
-    ///
-    /// What it plays is handed to the host in `World::release_shown`, with `current`, the creature's row before the release
-    /// where the caller knows it (the row `ReapplyCurrentAnimation` 0x00A5FDA0 applies again when the pause was not made
-    /// current).
-    pub fn release_look_at(&mut self, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
-        // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
-        self.game.world.restore_lod_state(creature);
-        if self.game.world.get(creature)?.kind == crate::world::state::object::ObjectType::Placeable {
-            self.game.world.slice.object_timer_update(creature); // 0x007F2B50
-            self.game.world.update_object_timer(creature); // the same call, for the timer its effects count by
-            self.snap_to_current_state(creature); // 0x007F2B57
-            return None;
-        }
-        let o = self
-            .game
-            .world
-            .get(creature)
-            .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
-        let (place, state) = (
-            o.position,
-            o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
-        );
-        let crate::math::Vec3 { x, y, z } = place;
-        let pooled = crate::game::party::membership::in_pool(self.game.world, creature);
-        let area = crate::game::party::player::controlled_area(self.game.world);
-        if self.game.world.get(area).is_some() {
-            let to = if pooled {
-                self.game
-                    .tables
-                    .and_then(|d| {
-                        d.safe_location(
-                            place,
-                            crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS,
-                            &self.safe_probe(creature, false),
-                        )
-                    })
-                    .flatten()
-            } else if self.game.world.area(creature).is_some() {
-                Some(crate::math::Vec3::new(
-                    x,
-                    y,
-                    self.game.tables.and_then(|d| d.ground_height(place)).unwrap_or(z),
-                ))
-            } else {
-                // SnapToGround leaves the place as it is for a creature in no area of its own (its slot 0xA0 `GetArea`
-                // 0x00695CD0, the JZ at 0x006A5E1F): SetPosition then finds it unmoved.
-                None
-            };
-            if let Some(to) = to {
-                self.set_position(creature, to, false);
-            }
-        }
-        let ambient = state & AMBIENT_ENABLED != 0 && !pooled;
-        if ambient {
-            send_ambient_continue(self, creature);
-        }
-        // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above: its
-        // snap still found the controller off (`MovementController::IsMoving` 0x00A630E0).
-        self.game.world.movement_off.remove(&creature);
-        // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
-        // counts from the release, not from before it was held.
-        self.game.world.slice.object_timer_update(creature);
-        self.game.world.update_object_timer(creature); // the same call, for the timer its effects count by
-        let play_pause = crate::game::effects::death::spawn_dead(&mut self.game, creature);
-        let shown = ReleaseShown {
-            pause: !ambient,
-            replay: crate::game::effects::animation::replay_effect_animation(
-                self.game.world,
-                self.game.tables,
-                creature,
-                play_pause,
-            ),
-        };
-        // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and 0x00696566), which
-        // lets go of the pair; the clip is the host's.
-        if let Some(row) = shown.replay {
-            crate::animation::sync_align::after_play(self.game.world, creature, row, true);
-        }
-        self.game.world.release_shown.push((creature, shown, current));
-        Some(shown)
+/// `Conversation::ReleaseLookAt` (0x007F2800): `CCObject::RestoreLodState` (0x006952C0) for any object, then the release
+/// of a creature (slot 0x10's cast) or a placeable (slot 0x24's, 0x007F2850); any other object has nothing more
+/// (0x007F285C).
+///
+/// A placeable (0x007F2B2E..0x007F2B57) has its `ObjectTimer` set to now (0x007F2B50) and is snapped to the state it
+/// holds (`CCPlaceable::SnapToCurrentState` 0x0074FBC0, [`crate::vm::functions::Functions::snap_to_current_state`](crate::scripting::commands::Functions::snap_to_current_state)); it
+/// answers none. Left to the host: its animation's slot 0x68 and its model put at its place and facing
+/// (0x007F2A71..0x007F2A8A), which act on the drawn model.
+///
+/// A creature, as far as the world holds it (the look-at, the physics controller, the light subset and the appearance's
+/// rebuild at 0x007F2881 are the host's; a creature with no `AnimBase`, 0x007F2871, would skip the placing and the
+/// ambient choice, and every creature the world holds has one):
+/// - With a controlled creature's area (0x005D6B30 at 0x007F288C): a party-pool member (`CCParty::IsInPartyPool`
+///   0x006316F0) is put at `CCArea::GetSafeLocation(its place, 20.0 [0x00AE72FC], its mover, reachable 1, &out, snap 1,
+///   creatureCheck 0, 0.0)` (0x007F28B8..0x007F2902), and left where it stands when none is found (`cmp eax, 1`); any other
+///   is put on the ground under its own place (`CCCreature::SnapToGround` 0x006A5DE0 from its own +0x120..+0x128, whose
+///   guard against a far ground compares with the ground cached under that same place, `RefreshGroundCache` 0x006954C0,
+///   so it does not bite here; nothing for a creature in no area of its own, its slot 0xA0 `GetArea` 0x00695CD0, the JZ
+///   at 0x006A5E1F). Both through `SetPosition(p, 0)` (0x00695540): the run-time snap for a move over 0.05 m.
+/// - The ambient choice (0x007F294D..0x007F2A35): a creature whose AMBIENT_SYSTEM_STATE has ENABLED and which is not in
+///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
+///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
+/// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
+///   [`crate::ai::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update in
+///   the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
+/// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
+///
+/// What it plays is handed to the host in `World::release_shown`, with `current`, the creature's row before the release
+/// where the caller knows it (the row `ReapplyCurrentAnimation` 0x00A5FDA0 applies again when the pause was not made
+/// current).
+pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
+    // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
+    game.world.restore_lod_state(creature);
+    if game.world.get(creature)?.kind == crate::world::state::object::ObjectType::Placeable {
+        game.world.slice.object_timer_update(creature); // 0x007F2B50
+        game.world.update_object_timer(creature); // the same call, for the timer its effects count by
+        through_functions(game, |f| f.snap_to_current_state(creature)); // 0x007F2B57
+        return None;
     }
+    let o = game
+        .world
+        .get(creature)
+        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)?;
+    let (place, state) = (
+        o.position,
+        o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
+    );
+    let crate::math::Vec3 { x, y, z } = place;
+    let pooled = crate::game::party::membership::in_pool(game.world, creature);
+    let area = crate::game::party::player::controlled_area(game.world);
+    if game.world.get(area).is_some() {
+        let to = if pooled {
+            game.tables
+                .and_then(|d| {
+                    d.safe_location(
+                        place,
+                        crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS,
+                        &through_functions(game, |f| f.safe_probe(creature, false)),
+                    )
+                })
+                .flatten()
+        } else if game.world.area(creature).is_some() {
+            Some(crate::math::Vec3::new(
+                x,
+                y,
+                game.tables.and_then(|d| d.ground_height(place)).unwrap_or(z),
+            ))
+        } else {
+            // SnapToGround leaves the place as it is for a creature in no area of its own (its slot 0xA0 `GetArea`
+            // 0x00695CD0, the JZ at 0x006A5E1F): SetPosition then finds it unmoved.
+            None
+        };
+        if let Some(to) = to {
+            through_functions(game, |f| f.set_position(creature, to, false));
+        }
+    }
+    let ambient = state & AMBIENT_ENABLED != 0 && !pooled;
+    if ambient {
+        send_ambient_continue(game, creature);
+    }
+    // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above: its
+    // snap still found the controller off (`MovementController::IsMoving` 0x00A630E0).
+    game.world.movement_off.remove(&creature);
+    // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
+    // counts from the release, not from before it was held.
+    game.world.slice.object_timer_update(creature);
+    game.world.update_object_timer(creature); // the same call, for the timer its effects count by
+    let play_pause = crate::game::effects::death::spawn_dead(game, creature);
+    let shown = ReleaseShown {
+        pause: !ambient,
+        replay: crate::game::effects::animation::replay_effect_animation(game.world, game.tables, creature, play_pause),
+    };
+    // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and 0x00696566), which
+    // lets go of the pair; the clip is the host's.
+    if let Some(row) = shown.replay {
+        crate::animation::sync_align::after_play(game.world, creature, row, true);
+    }
+    game.world.release_shown.push((creature, shown, current));
+    Some(shown)
 }

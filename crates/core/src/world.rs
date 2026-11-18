@@ -304,7 +304,7 @@ pub struct World {
     pub moving: std::collections::HashSet<u32>,
     /// Creatures whose movement controller is off: its byte +0x75 (the creature's +0xAA5) clear. The constructor sets it
     /// (0x00A63322); `Conversation::BindLookAt` clears it (0x007F25BD, [`crate::conversation::participants::bind_effects`])
-    /// and `Conversation::ReleaseLookAt` sets it again after its placing (0x007F2A9D, `Functions::release_look_at`). While
+    /// and `Conversation::ReleaseLookAt` sets it again after its placing (0x007F2A9D, `scene_objects::release_look_at`). While
     /// it is clear `MovementController::IsMoving` (0x00A630E0) answers false whatever the state. Read through
     /// [`World::movement_enabled`].
     pub movement_off: std::collections::HashSet<u32>,
@@ -329,7 +329,7 @@ pub struct World {
     pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
     /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed (after its instance is
     /// read); the host runs them before the next dispatch, so before a placed creature's SPAWN. A creature a conversation or
-    /// staged scene lets go has it read in its release (`Functions::release_look_at`).
+    /// staged scene lets go has it read in its release (`scene_objects::release_look_at`).
     pub spawn_dead_pending: Vec<u32>,
     /// Creatures whose stuck projectiles go (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00, which
     /// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes): the projectiles are the host's, which
@@ -339,7 +339,7 @@ pub struct World {
     /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the script's
     /// call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
     pub combat_body: Vec<(u32, crate::game::combat::combat_state::BodyChange)>,
-    /// What each release made (`Functions::release_look_at`, run inside the call that lets the creature go) asks the creature's
+    /// What each release made (`scene_objects::release_look_at`, run inside the call that lets the creature go) asks the creature's
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
     /// creature's entity, as `death_notices` hands its own over.
     pub release_shown: Vec<(u32, crate::conversation::scene_objects::ReleaseShown, Option<i32>)>,

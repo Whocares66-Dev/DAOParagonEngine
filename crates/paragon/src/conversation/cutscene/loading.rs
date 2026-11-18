@@ -16,6 +16,7 @@ use paragon_core::conversation::cutscene::actor::DEFAULT_HEIGHT;
 use paragon_core::conversation::cutscene::cutscene_player::loads;
 use paragon_core::conversation::cutscene::follower_ani_hack::AniHacks;
 use paragon_core::conversation::cutscene::follower_ani_hack::apply_follower_ani_hack;
+use paragon_core::conversation::scene_objects;
 use paragon_core::game_modes::game_mode_controller::FrameHost;
 
 /// A cut resource read as `CutscenePlayer::CutscenePlayer` (0x007E26E0) reads it: `Resources::Find` of `<stem>.cut`
@@ -193,7 +194,9 @@ impl FrameHost for CutsceneEnd<'_, '_, '_> {
         let (install, talks) = (self.install, self.talks);
         let cache = &mut *self.cache;
         let mut release_from_scene = |w: &mut paragon_core::world::World, object: u32, row_before: Option<i32>| {
-            crate::scripting::with_world_functions(w, install, cache, talks, |f| f.release_look_at(object, row_before));
+            crate::scripting::with_world_functions(w, install, cache, talks, |f| {
+                scene_objects::release_look_at(&mut f.game, object, row_before)
+            });
         };
         release(self.commands, playing, world, None, Some(&mut release_from_scene));
         let Some(script) = script else { return };

@@ -45,7 +45,7 @@ impl rules::Scripts for Installed<'_> {
         creature: u32,
     ) -> Option<rules::scene_objects::ReleaseShown> {
         crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
-            f.release_look_at(creature, None)
+            rules::scene_objects::release_look_at(&mut f.game, creature, None)
         })
     }
 
