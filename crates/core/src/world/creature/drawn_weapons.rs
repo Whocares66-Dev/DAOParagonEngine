@@ -242,7 +242,7 @@ mod tests {
         let (mut w, c) = loaded_creature();
         w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         crate::world::creature::model_loaded::on_model_loaded(
-            &mut w,
+            &mut crate::scripting::commands::Functions::new(&mut w),
             c,
             crate::world::creature::model_loaded::MODEL_LOADED,
         );

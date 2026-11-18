@@ -537,12 +537,11 @@ impl Casting {
         })
     }
 
-    /// The use fails with a status (a sub-action's answer other than 0 or 1): its melee place let go and the trace told;
-    /// the runner ends the command with the answer (StepCommands 0x0073D3C3-0x0073D436), and the use's end on the body
-    /// is the command's end's ([`Casting::end_on_body`]). The end handler's clearing of a party member's target
+    /// The use fails with a status (a sub-action's answer other than 0 or 1): the trace told; the runner ends the command
+    /// with the answer (StepCommands 0x0073D3C3-0x0073D436), whose shared end lets go of its melee place
+    /// ([`crate::game::combat::melee_ring::release_melee_ring_claim`]), and the use's end on the body is the command's end's ([`Casting::end_on_body`]). The end handler's clearing of a party member's target
     /// (0x00746D32) is the world's, at every end of a use (`World::command_completed`).
-    fn end(&self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32, status: i32) -> Answer {
-        f.world.melee.release(object, None);
+    fn end(&self, host: &mut dyn UseHost, object: u32, status: i32) -> Answer {
         let now = host.now();
         host.say(format!(
             "{now:.2} s: object {object} ends ability {}: {status}",
@@ -553,7 +552,7 @@ impl Casting {
 
     /// Every sub-action of the use done (the last, 8 or 37, has answered 1): the command stays current, finished, and
     /// ends in success at the creature's next step unless something clears it first (`World::complete`;
-    /// [`CastPhase::Done`]); its melee place let go and its body handed back now, with `keep` the cast-end clip still to
+    /// [`CastPhase::Done`]); its body handed back now (its melee place is let go at the command's end), with `keep` the cast-end clip still to
     /// hand to the pause ([`UseHost::hand_back`]).
     fn finish(&mut self, world: &mut World, host: &mut dyn UseHost, object: u32, keep: Option<(f32, i32)>) {
         let current = world.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
@@ -561,16 +560,14 @@ impl Casting {
             world.complete(object, SUCCESSFUL);
         }
         self.phase = CastPhase::Done { keep };
-        world.melee.release(object, None);
         host.hand_back(true, keep);
     }
 
     /// The end of a use that did not succeed on its body (`Commands::UseAbilityEnd` 0x00746BA0, run by the command's end
-    /// whatever ended it): its melee place let go, and its body handed on: to `after`, a command that has taken over and
+    /// whatever ended it): its body handed on: to `after`, a command that has taken over and
     /// plays its own clips (an attack's walk or swing, an ExecuteEffect's pose), with only its path dropped; else back to
     /// the host, its pause played ([`UseHost::hand_back`]).
-    pub fn end_on_body(world: &mut World, host: &mut dyn UseHost, object: u32, after: Option<i32>) {
-        world.melee.release(object, None);
+    pub fn end_on_body(host: &mut dyn UseHost, after: Option<i32>) {
         if after.is_some_and(|k| k == ATTACK || k == crate::game::commands::EXECUTE_EFFECT) {
             host.drop_path();
             return;
@@ -618,7 +615,7 @@ impl Casting {
     pub fn approach_run(&mut self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
         let target = self.target;
         let Some(there) = self.aim(f.world) else {
-            return self.end(f, host, object, crate::game::combat::attack::TARGET_DESTROYED);
+            return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         };
         self.seen = there;
         // The approach's sub-action takes its first step (`CSSubActionHandler::Execute` 0x007A7300 begins every
@@ -635,7 +632,7 @@ impl Casting {
         let stop_left = host.stop_left(f.world, object);
         let (arrived, goal) = if self.melee {
             let Some(place) = crate::game::combat::melee_ring::melee_place(f, object, target) else {
-                return self.end(f, host, object, NO_SPACE);
+                return self.end(host, object, NO_SPACE);
             };
             let arrived = crate::game::combat::melee_ring::on_place(here.xy(), place)
                 || (crate::game::approach::reach_asked(f.world, self.approach.begun, target)
@@ -691,7 +688,7 @@ impl Casting {
                 .get(target)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
         match host.walk(f.world, &mut self.approach, object, goal, look_ahead, stop_left, true) {
-            Some(status) => self.end(f, host, object, status),
+            Some(status) => self.end(host, object, status),
             None => Answer::GoingOn,
         }
     }
@@ -706,7 +703,7 @@ impl Casting {
     /// owner with a ranged weapon, else its strike point as seen from the owner, none failing -1.
     pub fn turn_run(&mut self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
         let Some(there) = self.aim(f.world) else {
-            return self.end(f, host, object, crate::game::combat::attack::TARGET_DESTROYED);
+            return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         };
         let ground = self.target == crate::scripting::value::OBJECT_INVALID;
         if !self.turn_begun {
@@ -718,7 +715,7 @@ impl Casting {
         } else {
             match crate::game::combat::attack::turn_toward::turn_goal(f, object, self.target) {
                 Some(goal) => goal,
-                None => return self.end(f, host, object, crate::game::combat::attack::FAILED),
+                None => return self.end(host, object, crate::game::combat::attack::FAILED),
             }
         };
         // TurnToObject makes its way unit (0x007A6AB5, [`crate::game::combat::attack::turn_toward::turn_to_object_way`]),
@@ -730,7 +727,7 @@ impl Casting {
         };
         match turn_to_face(f, host, object, way, &mut self.turning) {
             crate::game::combat::attack::turn_toward::TurnRun::Disabled => {
-                self.end(f, host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED)
+                self.end(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED)
             }
             crate::game::combat::attack::turn_toward::TurnRun::Turning => Answer::GoingOn,
             crate::game::combat::attack::turn_toward::TurnRun::Done => Answer::Done,
@@ -746,7 +743,7 @@ impl Casting {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
         if self.aim(f.world).is_none() {
-            return self.end(f, host, object, crate::game::combat::attack::TARGET_DESTROYED);
+            return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         }
         let mana = current_of(f.world, object, PROPERTY_MANA_STAMINA);
         // Sub-action 50's first step begins its progress before the handler runs (`Execute` 0x007A7300), refused or not.
@@ -756,7 +753,7 @@ impl Casting {
             host.say(format!(
                 "{now:.2} s: object {object}: COMMAND_PENDING refuses ability {ability}"
             ));
-            return self.end(f, host, object, status);
+            return self.end(host, object, status);
         }
         host.say(format!(
             "{now:.2} s: object {object}: COMMAND_PENDING allows ability {ability} (mana {mana:?})"
@@ -790,7 +787,7 @@ impl Casting {
         };
         // Every run of the conjure asks the disabling flags again (0x007A66DA).
         if crate::game::combat::ability::conjure_disabled(f.world, f.data, object, self.row.ability_type) {
-            return self.end(f, host, object, crate::game::combat::ability::DISABLED);
+            return self.end(host, object, crate::game::combat::ability::DISABLED);
         }
         if let Some((at, row)) = loop_from
             && now >= at
@@ -837,7 +834,7 @@ impl Casting {
             effect,
         );
         let conjures = match first {
-            Err(status) => return self.end(f, host, object, status),
+            Err(status) => return self.end(host, object, status),
             Ok(conjures) => conjures,
         };
         let start = host.clip(self.row.conjure_anim);
@@ -926,7 +923,7 @@ impl Casting {
                         |r| host.point_sight(r),
                     );
                     if let Some(status) = failure {
-                        return (self.end(f, host, object, status), None);
+                        return (self.end(host, object, status), None);
                     }
                 }
                 for (at, row, repeat, blend) in [
@@ -1014,7 +1011,7 @@ impl Casting {
             host.say(format!(
                 "{now:.2} s: object {object}'s ability {ability} fails before ABILITY_CAST_START ({status})"
             ));
-            return (self.end(f, host, object, status), None);
+            return (self.end(host, object, status), None);
         }
         let after = current_of(f.world, object, PROPERTY_MANA_STAMINA);
         host.say(format!(
@@ -1651,7 +1648,7 @@ mod tests {
         let (caster, _, _) = casting(&mut world, CastPhase::Approach);
         world.clear_all_commands(caster);
         let mut host = Recorded::default();
-        Casting::end_on_body(&mut world, &mut host, caster, None);
+        Casting::end_on_body(&mut host, None);
         assert_eq!(host.handed_back, Some((false, None)));
     }
 
@@ -1672,7 +1669,7 @@ mod tests {
         world.start_next(caster, None);
         let _ = state;
         let mut host = Recorded::default();
-        Casting::end_on_body(&mut world, &mut host, caster, Some(ATTACK));
+        Casting::end_on_body(&mut host, Some(ATTACK));
         assert_eq!(host.asked, ["drop_path"]);
     }
 

@@ -37,7 +37,7 @@ pub fn on_created(f: &mut Functions, creature: u32) {
     if disabled {
         crate::ai::movement::set_controller_interaction_count(f.world, creature, 0); // CALL 0x0069EBB0 at 0x006C2074
     }
-    on_model_loaded(f.world, creature, MODEL_LOADED); // LoadAppearance 0x006C1E00 at 0x006C20CD
+    on_model_loaded(f, creature, MODEL_LOADED); // LoadAppearance 0x006C1E00 at 0x006C20CD
     if f.world
         .get(creature)
         .is_some_and(|o| crate::game::effects::death::has_top_death_effect(o, false))
@@ -65,21 +65,22 @@ pub fn on_created(f: &mut Functions, creature: u32) {
 ///
 /// Either way the fade is applied to the model (`ApplyFade(1)` 0x00695080, 0x006C06C9), the host's drawing of
 /// [`crate::game::combat::decay::CorpseDecay::fade`]. Any other mode does nothing more.
-pub fn on_model_loaded(world: &mut crate::world::World, creature: u32, mode: i32) {
-    if !world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+pub fn on_model_loaded(f: &mut Functions<'_>, creature: u32, mode: i32) {
+    if !f.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
         return;
     }
     match mode {
         MODEL_LOADED => {
-            world.melee.destroy_rings(creature); // `CreateMeleeRings` 0x006AC2A0 at 0x006C058E
+            crate::game::combat::melee_ring::create_melee_rings(f, creature); // CALL 0x006AC2A0 at 0x006C058E
+            let world = &mut *f.world;
             let Some(o) = world.get_mut(creature) else { return };
             recheck_instant(o, false); // CALL 0x006A8580 at 0x006C061C
             let statue = o.state.get("statue").copied().unwrap_or(0) != 0; // MOVZX EAX, byte [ESI + 0xC94]
             set_is_statue(world, creature, statue); // CALL 0x0069F4A0 at 0x006C062B
         }
         MODEL_LEVEL_SWAPPED => {
-            crate::animation::sync_align::refresh_with_partner(world, creature); // CALL 0x007C1A60 at 0x006C06B9
-            if let Some(o) = world.get_mut(creature) {
+            crate::animation::sync_align::refresh_with_partner(f.world, creature); // CALL 0x007C1A60 at 0x006C06B9
+            if let Some(o) = f.world.get_mut(creature) {
                 o.creature.timers.stealth_dirty = true; // MOV byte [ESI + 0x7F8], 1 at 0x006C06BE
             }
         }
@@ -104,8 +105,8 @@ mod tests {
         w.get_mut(p).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(p).unwrap().state.insert("statue", 1);
         for mode in [super::MODEL_LOADED, super::MODEL_LEVEL_SWAPPED] {
-            super::on_model_loaded(&mut w, p, mode);
-            super::on_model_loaded(&mut w, 999_999, mode);
+            super::on_model_loaded(&mut crate::scripting::commands::Functions::new(&mut w), p, mode);
+            super::on_model_loaded(&mut crate::scripting::commands::Functions::new(&mut w), 999_999, mode);
         }
         let o = w.get(p).unwrap();
         assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
@@ -211,7 +212,11 @@ mod tests {
             .creature
             .combat
             .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
-        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LOADED,
+        );
         assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
     }
 
@@ -225,7 +230,11 @@ mod tests {
             .creature
             .combat
             .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
-        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LOADED,
+        );
         let o = w.get(c).unwrap();
         assert!(o.creature.tree_orders.is_empty());
         assert!(o.creature.combat.weapons_drawn());
@@ -237,7 +246,11 @@ mod tests {
     fn on_model_loaded_makes_a_statue_again() {
         let (mut w, c) = loaded_creature();
         w.get_mut(c).unwrap().state.insert("statue", 1);
-        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LOADED,
+        );
         assert!(w.get(c).unwrap().commands.is_empty());
         assert_eq!(w.statues, [(c, true)]);
     }
@@ -246,7 +259,11 @@ mod tests {
     #[test]
     fn on_model_loaded_gives_a_creature_not_a_statue_its_byte() {
         let (mut w, c) = loaded_creature();
-        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LOADED,
+        );
         assert_eq!(w.get(c).unwrap().commands.len(), 1);
         assert_eq!(w.statues, [(c, false)]);
     }
@@ -258,7 +275,11 @@ mod tests {
         let (mut w, c) = loaded_creature();
         w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(c).unwrap().state.insert("statue", 1);
-        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LOADED,
+        );
         let o = w.get(c).unwrap();
         assert!(o.creature.combat.weapons_drawn() && o.commands.is_empty());
         assert_eq!(w.statues, [(c, true)]);
@@ -270,7 +291,11 @@ mod tests {
     fn on_model_loaded_shows_each_active_mode_as_on() {
         let (mut w, c) = loaded_creature();
         w.get_mut(c).unwrap().creature.modal = vec![10, 20];
-        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LOADED,
+        );
         let o = &w.get(c).unwrap().creature;
         assert_eq!((o.ability_status(10), o.ability_status(20)), (1, 1));
         assert_eq!(o.ability_status(30), 0);
@@ -292,7 +317,11 @@ mod tests {
         assert_eq!((slot(&w, a), slot(&w, b)), (None, None));
         w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
         w.get_mut(b).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-        super::on_model_loaded(&mut w, b, super::MODEL_LEVEL_SWAPPED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            b,
+            super::MODEL_LEVEL_SWAPPED,
+        );
         assert_eq!(slot(&w, a), Some(HOOK_ID as u32), "the partner's record, bound to b");
         assert_eq!(slot(&w, b), Some(HOOK_ID as u32), "its own");
     }
@@ -301,7 +330,11 @@ mod tests {
     #[test]
     fn on_model_loaded_makes_the_hand_items_stealth_due() {
         let (mut w, c) = loaded_creature();
-        super::on_model_loaded(&mut w, c, super::MODEL_LEVEL_SWAPPED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LEVEL_SWAPPED,
+        );
         assert!(w.get(c).unwrap().creature.timers.stealth_dirty);
     }
 
@@ -312,12 +345,20 @@ mod tests {
         let (mut w, c) = loaded_creature();
         w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(c).unwrap().state.insert("statue", 1);
-        super::on_model_loaded(&mut w, c, super::MODEL_LEVEL_SWAPPED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LEVEL_SWAPPED,
+        );
         let o = w.get(c).unwrap();
         assert!(!o.creature.combat.weapons_drawn() && o.commands.len() == 1);
         assert!(w.statues.is_empty());
         let (mut w, c) = loaded_creature();
-        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        super::on_model_loaded(
+            &mut crate::scripting::commands::Functions::new(&mut w),
+            c,
+            super::MODEL_LOADED,
+        );
         assert!(!w.get(c).unwrap().creature.timers.stealth_dirty);
     }
 
@@ -327,7 +368,7 @@ mod tests {
         let (mut w, c) = loaded_creature();
         w.get_mut(c).unwrap().creature.combat.set_keeps_weapons_drawn(true);
         w.get_mut(c).unwrap().state.insert("statue", 1);
-        super::on_model_loaded(&mut w, c, 2);
+        super::on_model_loaded(&mut crate::scripting::commands::Functions::new(&mut w), c, 2);
         let o = w.get(c).unwrap();
         assert!(!o.creature.combat.weapons_drawn() && o.commands.len() == 1);
         assert!(!o.creature.timers.stealth_dirty && w.statues.is_empty());

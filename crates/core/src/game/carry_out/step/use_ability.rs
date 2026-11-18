@@ -87,9 +87,8 @@ pub(super) fn begin_again<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
 /// path let go where a command that plays its own clips has taken its place ([`Casting::end_on_body`]). A use that
 /// succeeded handed its body back as its cast was done.
 pub(super) fn use_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, after: Option<i32>) {
-    let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
-    let world = &mut *cx.f.world;
+    let (now, ms) = (cx.now, cx.update_ms);
     host.using(now, ms, &mut |caster| {
-        Casting::end_on_body(world, caster, object, after);
+        Casting::end_on_body(caster, after);
     });
 }

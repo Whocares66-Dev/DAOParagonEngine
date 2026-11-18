@@ -554,7 +554,7 @@ impl World {
             return;
         }
         if let Some(&target) = done.objects.first() {
-            self.melee.release(object, Some(target));
+            crate::game::combat::melee_ring::release_melee_ring_claim(self, object, target);
         }
         if let Some(o) = self.get_mut(object) {
             o.creature.attack.end_command();

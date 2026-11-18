@@ -110,9 +110,6 @@ pub(super) fn begin_deathblow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn Command
         return;
     }
     if let Some(victim) = choice.victim {
-        // The victim's ring places are let go with it. No call of the exe stands behind this: its rings are the
-        // creature's own and die with its model, where here they are kept by target in the world.
-        cx.f.world.melee.release(victim, None);
         face(cx, host, victim);
     }
     host.fetch_clips(cast);

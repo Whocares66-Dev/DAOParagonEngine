@@ -656,7 +656,9 @@ fn g1_an_approach_with_no_place_on_the_targets_rings_ends_with_minus_five() {
 fn g4_a_commands_end_releases_its_claim_on_the_targets_ring() {
     /// More rings than a creature has (`CCCreature::CreateMeleeRings` 0x006AC2A0: ring 0 and tables 125 to 133).
     const RINGS: usize = 10;
-    let held = |s: &Stage, t: u32, a: u32| (0..RINGS).any(|ring| s.w.melee.holders(t, ring).iter().any(|h| h.0 == a));
+    let held = |s: &Stage, t: u32, a: u32| {
+        (0..RINGS).any(|ring| crate::game::combat::melee_ring::claimants(&s.w, t, ring).contains(&a))
+    };
     let (mut s, a, t) = fight(FAR);
     attack(&mut s, a, t, HIT);
     s.frames(2);

@@ -165,25 +165,12 @@ impl Functions<'_> {
         // ring count (compared unsigned, so a negative one too). The rings are melee_ring.rs's:
         // ring 0 the creature's own, rings 1 to 9 where its appearance has meleering1 to 9 rows. The centre is
         // the ring's stored one (its +0..+8, read at 0x0066CB54..0x0066CB61), as `UpdateMeleeRingCentre`
-        // (0x006A3060) last made it: `ring_geoms` places the rings from that anchor.
-        // Left: the (0, 0, 0) of a creature whose ring vector (+0xB48) is null (the `JZ` at 0x0066CB3C). Only
-        // `CreateMeleeRings` (0x006AC2A0) fills it, at the model's build (`BuildModel` 0x006BDC70,
-        // `OnModelLoaded` 0x006C04C0); core keeps no "model built" state and `ring_geoms` gives every creature
-        // its ring 0 where it stands, so a creature in play always has one.
+        // (0x006A3060) last made it ([`crate::game::combat::melee_ring::ring_centre`]).
         // Left too: the return code (0x0066CB82) is the VM's plumbing; a failed pop is the `Err` of
         // `pop_object`/`pop_int`, and `push_vector` cannot fail.
         let o = m.pop_object()?;
         let ring = m.pop_int()?;
-        let v = self
-            .world
-            .get(o)
-            .filter(|o| o.kind == ObjectType::Creature)
-            .and_then(|_| {
-                crate::game::combat::melee_ring::ring_geoms(self, o)
-                    .get(ring as u32 as usize)
-                    .map(|g| g.centre)
-            })
-            .unwrap_or(Vec3::ZERO);
+        let v = crate::game::combat::melee_ring::ring_centre(self, o, ring).unwrap_or(Vec3::ZERO);
         m.push_vector(v);
         Ok(())
     }

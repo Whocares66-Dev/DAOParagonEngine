@@ -168,7 +168,7 @@ fn show_lod(
     }
     for object in swapped {
         paragon_core::world::creature::model_loaded::on_model_loaded(
-            &mut world.0,
+            &mut paragon_core::scripting::commands::Functions::new(&mut world.0),
             object,
             paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
         ); // CALL [+0x160] at 0x00A5D6A7

@@ -748,9 +748,6 @@ pub(super) fn abilities_frame(
         talks: talks.as_deref(),
     };
     abilities.take_failed_uses(); // 0x007421C1
-    // The melee rings: places whose holders have stopped attacking their owner are let go, and the
-    // creatures their owners perceive are recorded on the places they stand on.
-    paragon_core::game::combat::melee_ring::sweep(&mut abilities.world.0);
     // The projectile manager's update is `ClientAIMaster::Update`'s last step and only in a frame with game time (0x0064A4DB):
     // paused, in a mode that does not run the world, or with no time passed, no projectile flies, lands or is taken away.
     if abilities.world.0.projectile_update_secs(time.delta_secs()).is_none() {

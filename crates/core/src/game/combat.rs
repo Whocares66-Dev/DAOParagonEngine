@@ -119,10 +119,9 @@ pub struct CreatureData {
     /// made (`CCPlaceable::CollectNodePoints` 0x00751EA0, [`crate::world::objects::placeables::collect_node_points`]),
     /// in the model's order. Nothing moves them after: a placeable moved since keeps the points of where it was made.
     pub use_points: Vec<Vec3>,
-    /// What its rings' centres were last made from (`CCCreature::UpdateMeleeRingCentre` 0x006A3060 stores each ring's centre at
-    /// the ring's +0..+0xC): the place, orientation and crust nodes as they stood then. The rings are placed from this, not the
-    /// creature's place now ([`crate::game::combat::melee_ring`]); none until it is first made.
-    pub ring_anchor: Option<crate::game::combat::melee_ring::RingAnchor>,
+    /// Its melee rings (`CCCreature+0xB44`): the places round it its melee attackers stand on, made at its model's build
+    /// ([`crate::game::combat::melee_ring`]).
+    pub melee_rings: crate::game::combat::melee_ring::MeleeRings,
     /// The world rotation of each of [`Self::crust_nodes`] (x, y, z, w; the node's slot 0xC, as `GetModelEyePlacement` 0x006CA450
     /// reads the hook's), in the same order; empty where the host gave none (each is then no turn).
     pub crust_turns: Vec<Quat>,

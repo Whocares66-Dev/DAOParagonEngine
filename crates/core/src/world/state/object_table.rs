@@ -228,9 +228,6 @@ impl World {
         self.additive_animations.retain(|(o, ..)| !gone.contains(o));
         self.party_state.motion.retain(|o, _| !gone.contains(o));
         self.party_state.membership.forget_unloaded(&gone);
-        for id in ids {
-            self.melee.forget(*id);
-        }
     }
 
     /// Removes an object, and says so in `destroyed`. An item leaves whoever holds it (items.rs);

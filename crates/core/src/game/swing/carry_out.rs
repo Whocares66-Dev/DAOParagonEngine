@@ -165,10 +165,9 @@ pub fn attack_steps(order: AttackOrder, timeout: Option<f32>, now: f32) -> Vec<E
     ]
 }
 
-/// A step's failure with `status`: the attacker's ring place let go and the trace told; the runner ends the command with
-/// the answer (`ClearCurrentCommand(answer, 1, 1, 0)`, `StepCommands` 0x0073D436).
-fn fail(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, status: i32) -> Answer {
-    f.world.melee.release(object, None);
+/// A step's failure with `status`: the trace told; the runner ends the command with the answer
+/// (`ClearCurrentCommand(answer, 1, 1, 0)`, `StepCommands` 0x0073D436), whose shared end lets go of the attacker's ring place.
+fn fail(host: &mut dyn AttackHost, object: u32, status: i32) -> Answer {
     let now = host.now();
     host.say(format!("{now:.2} s: object {object} ends its attack: {status}"));
     Answer::Failed(status)
@@ -198,7 +197,7 @@ pub fn approach_run(
     // StopClipTravelLeft (0x00A636B0), for the approach's goal tests.
     let stop_left = host.stop_left(f.world, object);
     let Some(there) = target_place(f.world, target) else {
-        return fail(f, host, object, crate::game::combat::attack::TARGET_DESTROYED);
+        return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     };
     let here = host.here();
     // The approach's first run (flag 0 clear) that does not answer 1 at once draws on the move: `SetWeaponState(creature,
@@ -237,13 +236,13 @@ pub fn approach_run(
         // The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0 over the walk
         // grid, its own stamp lifted): none where the ring has no room.
         let Some(place) = crate::game::combat::melee_ring::melee_place(f, object, target) else {
-            return fail(f, host, object, NO_SPACE);
+            return fail(host, object, NO_SPACE);
         };
         // A later run of `ApproachMelee` (flag 0 set: `GetFlag(0)`, 0x007AA684 `JNZ 0x007aa86d`) fails -8 for a creature
         // whose effects forbid its movement (0x007AA870 `CALL GetEffectsFlags`, 0x007AA875 `TEST AL, 0x1`, 0x007AA877 `JZ`,
         // 0x007AA879 `MOV EAX, 0xfffffff8`), after the ring's place is asked (0x007AA64E); `ApproachRanged` has no such test.
         if step.approach.begun && crate::game::combat::attack::swing::movement_disabled(f, object) {
-            return fail(f, host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
+            return fail(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
         }
         // Slot 33 (InMeleeReach) is asked at the first run, and on later runs only of a target that is no creature
         // (0x007AA893); a creature's approach ends by the band of its place alone (the move update's WithinBand of the
@@ -273,7 +272,7 @@ pub fn approach_run(
             .get(target)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     match host.walk(f.world, &mut step.approach, object, goal, look_ahead, stop_left, melee) {
-        Some(status) => fail(f, host, object, status),
+        Some(status) => fail(host, object, status),
         None => Answer::GoingOn,
     }
 }
@@ -288,7 +287,7 @@ pub fn approach_run(
 pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, order: AttackOrder) -> Answer {
     let target = order.target;
     if f.world.get(target).is_none() || f.world.is_dead(target) {
-        return fail(f, host, object, crate::game::combat::attack::TARGET_DESTROYED);
+        return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
     let mut steps = Vec::new();
     let drawn = f.world.get(object).is_some_and(|o| o.creature.combat.weapons_drawn());
@@ -345,14 +344,14 @@ pub fn turn_run(
     turning: &mut bool,
 ) -> Answer {
     if target_place(f.world, order.target).is_none() {
-        return fail(f, host, object, crate::game::combat::attack::TARGET_DESTROYED);
+        return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
     let Some(goal) = crate::game::combat::attack::turn_toward::turn_goal(f, object, order.target) else {
-        return fail(f, host, object, crate::game::combat::attack::FAILED);
+        return fail(host, object, crate::game::combat::attack::FAILED);
     };
     let way = crate::game::combat::attack::turn_toward::turn_to_object_way(goal, host.here());
     match turn_to_face(f, host, object, way, turning) {
-        TurnRun::Disabled => fail(f, host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED),
+        TurnRun::Disabled => fail(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED),
         TurnRun::Turning => Answer::GoingOn,
         TurnRun::Done => Answer::Done,
     }
@@ -375,7 +374,7 @@ pub fn strike_run(
             StrikeKind::TurnAttack => pending_turn(f, host, object, target),
             StrikeKind::Swing | StrikeKind::Shot => {
                 if target_place(f.world, target).is_none() {
-                    return fail(f, host, object, crate::game::combat::attack::TARGET_DESTROYED);
+                    return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
                 }
                 // The pending step (COMMAND_PENDING asked of the scripts, or the command's forced result taken).
                 let ranged = step.kind == StrikeKind::Shot;
@@ -387,7 +386,7 @@ pub fn strike_run(
             }
         };
         return match set_up {
-            Err(status) => fail(f, host, object, status),
+            Err(status) => fail(host, object, status),
             Ok(None) => Answer::Done,
             Ok(Some(swing)) => {
                 *length_ms = ((swing.until - now) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
@@ -412,7 +411,7 @@ pub fn strike_run(
             |r| host.point_sight(r),
         );
         if let Some(status) = failure {
-            return fail(f, host, object, status);
+            return fail(host, object, status);
         }
     }
     // The swing's later runs (`CSSubActionHandler::Swing` 0x007A87C0) test the attacker first, as its first did: dead
@@ -420,7 +419,7 @@ pub fn strike_run(
     if step.kind == StrikeKind::Swing
         && let Some(status) = crate::game::combat::attack::swing::swing_run_failure(f, object)
     {
-        return fail(f, host, object, status);
+        return fail(host, object, status);
     }
     swinging(f, host, object, target, s)
 }
