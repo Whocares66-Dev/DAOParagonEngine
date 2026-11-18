@@ -64,4 +64,24 @@ pub(crate) mod tests {
             .map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
     }
+
+    /// [`run_one_argument_in`] over the tables given.
+    pub(crate) fn run_one_argument_over(
+        w: &mut crate::world::World,
+        tables: &dyn crate::world::game::Data,
+        command: u16,
+        cells: &[Value],
+    ) -> (Result<(), String>, Vec<Value>) {
+        use crate::scripting::machine::{Machine, Op, Script};
+        use std::sync::Arc;
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action { command, args: 1 });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = crate::scripting::delivery::functions(w);
+        functions.game.tables = Some(tables);
+        let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
+        (result, machine.stack().to_vec())
+    }
 }

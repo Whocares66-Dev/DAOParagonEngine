@@ -1,5 +1,6 @@
 //! The script commands' handlers that measure and search by distance (GetDistanceBetween, the GetNearestObject family), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::script_commands;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     GET_NEAREST_OBJECT, GET_NEAREST_OBJECT_BY_GROUP, GET_NEAREST_OBJECT_BY_HOSTILITY, GET_NEAREST_OBJECT_BY_TAG,
@@ -7,6 +8,7 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::area_index;
 use crate::world::creature::nearest::Nearest;
 
 impl Functions<'_> {
@@ -55,10 +57,7 @@ impl Functions<'_> {
         let mut from = crate::scripting::value::OBJECT_INVALID;
         let mut location = None;
         if command == GET_NEAREST_OBJECT_TO_LOCATION {
-            location = Some(crate::game::commands::script_commands::pop_location(
-                self.game.world,
-                m,
-            )?);
+            location = Some(script_commands::pop_location(self.game.world, m)?);
         } else {
             from = m.pop_object()?;
         }
@@ -105,7 +104,7 @@ impl Functions<'_> {
             Vec::new()
         };
         let world = &*self.game.world;
-        let found = crate::world::area_index::nearest_objects(
+        let found = area_index::nearest_objects(
             &sorted,
             l.position,
             kind as u32,

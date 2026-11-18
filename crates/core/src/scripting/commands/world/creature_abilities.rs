@@ -1,7 +1,11 @@
 //! The script commands' handlers of a creature's abilities, modal abilities, class ranks and equipped items, each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::abilities::giving;
 use crate::game::abilities::giving::{Acquisition, Removal};
 use crate::game::abilities::held::AbilityType;
+use crate::game::combat::modal;
+use crate::game::items::equipment;
+use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{ADD_ABILITY, HAS_ABILITY};
 use crate::scripting::machine::Machine;
@@ -23,7 +27,7 @@ impl Functions<'_> {
         // (`JZ` at 0x00669EEF). The first int popped is the ability, the second the switch (pushed in that order
         // before the call, 0x00669EFB..0x00669EFC).
         if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
-            crate::game::combat::modal::set_modal_ability(&mut self.game, o, ability, on, false); // call at 0x00669F0A
+            modal::set_modal_ability(&mut self.game, o, ability, on, false); // call at 0x00669F0A
         }
         Ok(())
     }
@@ -55,7 +59,7 @@ impl Functions<'_> {
         // GETITEMINEQUIPSLOT 0x00669C70: the set is popped for 3 or more arguments alone (`0x00669CB2 CMP argc,0x3`,
         // `0x00669CBB JL`), else -1.
         let set = if args >= 3 { m.pop_int()? } else { -1 };
-        m.push(Value::Object(crate::game::items::equipment::item_in_equip_slot(
+        m.push(Value::Object(equipment::item_in_equip_slot(
             self.game.world,
             creature,
             slot,
@@ -98,7 +102,7 @@ impl Functions<'_> {
     /// than 2 arguments a third int that AddAbility alone reads (its banner flag). All three do nothing for an ability
     /// not above 0, an object no creature (`GetCreatureById` 0x005D58C0) or an ability with no abi_base row
     /// (`CRules::GetInt(1, ability, AbilityType)`, the tests at 0x00669B57..0x00669B67); HasAbility then pushes 0
-    /// (0x00669C4D). With no tables at hand the row is not asked for.
+    /// (0x00669C4D).
     ///
     /// HasAbility: whether the creature holds it (`CCCreatureStats::HasAbility` 0x0071BEC0 at 0x00669C34).
     ///
@@ -114,9 +118,9 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let third = if args > 2 { m.pop_int()? } else { 0 };
         let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
-        let kind = self.game.tables.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
-        let known = ability > 0 && creature && !matches!(kind, Some(None));
-        let item_ability = matches!(kind, Some(Some(4)));
+        let kind = self.game.tables().m2da_int(1, "AbilityType", ability, "");
+        let known = ability > 0 && creature && kind.is_some();
+        let item_ability = kind == Some(4);
         match command {
             HAS_ABILITY => {
                 let has = known && self.game.world.get(o).is_some_and(|c| c.abilities.holds(ability));
@@ -126,14 +130,14 @@ impl Functions<'_> {
                 if !known || item_ability {
                     return Ok(());
                 }
-                crate::game::abilities::giving::add_ability(&mut self.game, o, ability, None, Acquisition::Live); // CALL 0x0071EAC0 at 0x00669BCB
-                if third != 0 && crate::game::party::membership::in_pool(self.game.world, o) {
+                giving::add_ability(&mut self.game, o, ability, None, Acquisition::Live); // CALL 0x0071EAC0 at 0x00669BCB
+                if third != 0 && membership::in_pool(self.game.world, o) {
                     crate::world::creature::alert_ability_given(
                         self.game.world,
                         self.game.tables(),
                         o,
                         ability,
-                        kind.flatten().unwrap_or(0),
+                        kind.unwrap_or(0),
                     );
                 }
             }
@@ -141,14 +145,7 @@ impl Functions<'_> {
                 if let Some(kind) =
                     AbilityType::of_ability(self.game.tables(), ability).filter(|_| known && !item_ability)
                 {
-                    crate::game::abilities::giving::remove_ability(
-                        &mut self.game,
-                        o,
-                        ability,
-                        kind,
-                        "",
-                        Removal::Whole,
-                    ); // CALL 0x0071EF00 at 0x00669BA2
+                    giving::remove_ability(&mut self.game, o, ability, kind, "", Removal::Whole); // CALL 0x0071EF00 at 0x00669BA2
                 }
             }
         }

@@ -1,7 +1,12 @@
 //! SetObjectActive's handler, a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::queue;
+use crate::game::effects::engine_adds;
+use crate::game::effects::shimmer;
+use crate::game::performing;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::world::creature::appearance;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -22,7 +27,7 @@ impl Functions<'_> {
         let (kind, appearance, gender, is_active, pending) = (
             object.kind,
             object.appearance,
-            crate::world::creature::appearance::gender(object),
+            appearance::gender(object),
             object.is_active(), // slot 0x6C, called at 0x00661992 (activate) and 0x00661A91 (deactivate)
             object.deactivating,
         );
@@ -34,8 +39,8 @@ impl Functions<'_> {
         // milliseconds, of the host's length in seconds (`crate::animation::animation_length`).
         let length_ms = self
             .game
-            .tables
-            .and_then(|d| d.animation_length(appearance, gender, animation))
+            .tables()
+            .animation_length(appearance, gender, animation)
             .map(|s| crate::animation::animation_length(true, animation, Some(s), false));
         if active {
             // Slot 0x6C (IsActive) true: nothing is done (0x00661996).
@@ -59,15 +64,14 @@ impl Functions<'_> {
             if animated && kind == ObjectType::Creature {
                 self.game.world.appear_clips.push((o, animation));
                 if let Some(ms) = length_ms {
-                    let wait_ms =
-                        ms - crate::game::performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
+                    let wait_ms = ms - performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
                     let wait = crate::game::commands::CommandData {
                         kind: crate::game::commands::WAIT,
                         floats: vec![wait_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND],
                         is_static: true,
                         ..crate::game::commands::CommandData::default()
                     };
-                    crate::game::commands::queue::queue_new_command(&mut self.game, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
+                    queue::queue_new_command(&mut self.game, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
                 }
             }
         } else {
@@ -86,11 +90,11 @@ impl Functions<'_> {
                     is_static: true,
                     ..crate::game::commands::CommandData::default()
                 };
-                crate::game::commands::queue::queue_new_command(&mut self.game, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
+                queue::queue_new_command(&mut self.game, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
                 if let Some(x) = self.game.world.get_mut(o) {
                     x.deactivating = true;
                 }
-                crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, false); // SetObjectInteractive(0), 0x0069BA70
+                shimmer::set_object_interactive(&mut self.game, o, false); // SetObjectInteractive(0), 0x0069BA70
             } else {
                 // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
                 // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
@@ -107,7 +111,7 @@ impl Functions<'_> {
             && let Some(ms) = length_ms
         {
             // Duration type 2, 0x00661B99 in 0x006618B0, the effect type 4 made at 0x00661B7A.
-            crate::game::effects::engine_adds::apply_visual_effect(&mut self.game, o, vfx, 2, ms, 0); // 0x006618B0: 0x00661B7A
+            engine_adds::apply_visual_effect(&mut self.game, o, vfx, 2, ms, 0); // 0x006618B0: 0x00661B7A
         }
         Ok(())
     }

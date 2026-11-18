@@ -1,5 +1,6 @@
 //! The plot script commands' handlers on an object (SetPlotGiver, the plot actions, GetPlotSummary, GetPlotGUID), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -110,7 +111,7 @@ impl Functions<'_> {
         let journal = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.journal));
         let text = journal
             .filter(|&j| j != u32::MAX)
-            .and_then(|j| self.game.tables.and_then(|d| d.string(j as i32)))
+            .and_then(|j| self.game.tables().string(j as i32))
             .unwrap_or_default();
         m.push(Value::String(Arc::from(get_plot_summary(&text)))); // 0x006640B0: the handler, which inlines the cut (the substr at 0x00664256)
         Ok(())
@@ -127,7 +128,7 @@ impl Functions<'_> {
         // Left: the party's plot manager null (+0x210, the `JZ` at 0x0065FEF3): the world's plot manager is never
         // missing. Left too: the error codes, -639 for a failed pop (0x0065FEC4), which is `pop_string`'s `Err` here,
         // and -638 for a failed push (0x0065FF6C), which `Machine::push` cannot give.
-        let guid = crate::game::party::membership::get_party(self.game.world)
+        let guid = membership::get_party(self.game.world)
             .and_then(|_| self.game.world.plots.guid_by_resref(&plot))
             .unwrap_or_default()
             .to_owned();

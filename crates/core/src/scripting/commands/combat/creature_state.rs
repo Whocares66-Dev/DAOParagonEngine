@@ -1,6 +1,11 @@
 //! The script commands' handlers of a creature's body in combat (SetAppearanceType, IsMoving, the body bag, SetDead, PlayAdditiveAnimation), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat;
+use crate::game::combat::body_bag;
 use crate::game::combat::body_bag::get_creature_body_bag;
+use crate::game::combat::decay;
+use crate::game::items::equipment;
+use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -59,12 +64,7 @@ impl Functions<'_> {
         let target = if id == -1 { original } else { row };
         // A loaded model whose kind bits do not overlap the copy's (0x00674DF6 to 0x00674E04: `(base +0x10) &
         // GetModelKind(copy)` zero) is left as it is, the creature's row too.
-        if !self
-            .game
-            .tables
-            .and_then(|d| d.model_takes_appearance(first, target))
-            .unwrap_or(true)
-        {
+        if !self.game.tables().model_takes_appearance(first, target).unwrap_or(true) {
             return Ok(());
         }
         if let Some(c) = self.game.world.get_mut(o) {
@@ -72,7 +72,7 @@ impl Functions<'_> {
         }
         // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
         // stuck projectiles' removal and the visuals stopped, then the model built again with the change.
-        crate::game::items::equipment::set_appearance(&mut self.game, o, target != before); // CALL at 0x00674E1B
+        equipment::set_appearance(&mut self.game, o, target != before); // CALL at 0x00674E1B
         Ok(())
     }
 
@@ -98,8 +98,8 @@ impl Functions<'_> {
         // pool whose template's NoPermDeath (+0xBD8, `Profile::no_permanent_death`) is 0; anything not a creature FALSE. Death is not consulted. The pool is
         // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
         let o = m.pop_object()?;
-        let can = crate::game::combat::is_creature(self.game.world, o)
-            && !crate::game::party::membership::in_pool(self.game.world, o)
+        let can = combat::is_creature(self.game.world, o)
+            && !membership::in_pool(self.game.world, o)
             && self
                 .game
                 .world
@@ -122,7 +122,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // SpawnBodyBag 672: bForce is popped only for more than 1 argument (0x0065E3D6).
         let force = (if args >= 2 { m.pop_int()? } else { 0 }) != 0;
-        crate::game::combat::body_bag::spawn_body_bag(&mut self.game, o, force);
+        body_bag::spawn_body_bag(&mut self.game, o, force);
         Ok(())
     }
 
@@ -158,9 +158,9 @@ impl Functions<'_> {
             .filter(|b| b.kind == ObjectType::Placeable)
             .filter(|b| b.placeable.as_ref().is_some_and(|h| h.container.is_body_bag != 0))
             .and_then(|b| b.placeable.as_ref().and_then(|h| h.container.lootable_object))
-            .filter(|&c| crate::game::combat::is_creature(self.game.world, c));
+            .filter(|&c| combat::is_creature(self.game.world, c));
         if let Some(creature) = creature {
-            crate::game::combat::decay::set_decay_delay(self.game.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
+            decay::set_decay_delay(self.game.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
         }
         Ok(())
     }

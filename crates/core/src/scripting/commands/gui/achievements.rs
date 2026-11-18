@@ -23,9 +23,9 @@ impl Functions<'_> {
     // UnlockAchievementByID 0x00651BE0 (0x0047DAC0): one record serves the id and the name, the table's row and its
     // `AchievementID`; a row with no name cannot unlock (`unlock_achievement_by_index`).
     pub(crate) fn unlock_achievement_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.game.world.interface;
+        let tables = self.game.tables();
         let id = m.pop_int()?;
-        unlock_achievement_by_index(ui, self.game.tables, id); // CALL 0x0047DAC0 at 0x00651CB0
+        unlock_achievement_by_index(&mut self.game.world.interface, Some(tables), id); // CALL 0x0047DAC0 at 0x00651CB0
         Ok(())
     }
 
@@ -38,42 +38,39 @@ impl Functions<'_> {
 
     // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and their targets are those the offline achievements' initialiser makes of achievements.gda (below).
     pub(crate) fn increment_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
+        let tables = self.game.tables();
         let ui = &mut self.game.world.interface;
         // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
         // the record (column 0xE43D219B; 1 where the cell is empty, -1 where it is below 0: `achievement_target`): on reaching it the count is held there and, if the
         // record was not unlocked, it is (`UnlockAchievementByIndex` 0x0047DAC0) and the command answers TRUE; else FALSE.
         // An id from 0 to the table's largest has a record (the array is sized to the largest id plus one); one with
         // no row holds the default `Achievement` (target `FIRST_ACHIEVEMENT_TARGET`, count 0, not unlocked), which counts and unlocks as the
-        // rest (the call at 0x00651E72). Ids above the largest, or negative, have none: FALSE, no state. With no tables
-        // the count is only kept.
+        // rest (the call at 0x00651E72). Ids above the largest, or negative, have none: FALSE, no state.
         let id = m.pop_int()?;
         let by = m.pop_int()?;
-        let threshold = self.game.tables.map(|d| {
-            if d.m2da_string(ACHIEVEMENTS, "AchievementID", id, "").is_some() {
-                Some(achievement_target(d, id))
-            } else {
-                largest_achievement_id(d)
-                    .filter(|&largest| (0..=largest).contains(&id))
-                    .map(|_| FIRST_ACHIEVEMENT_TARGET)
-            }
-        });
+        let threshold = if tables.m2da_string(ACHIEVEMENTS, "AchievementID", id, "").is_some() {
+            Some(achievement_target(tables, id))
+        } else {
+            largest_achievement_id(tables)
+                .filter(|&largest| (0..=largest).contains(&id))
+                .map(|_| FIRST_ACHIEVEMENT_TARGET)
+        };
         let unlocked = match threshold {
-            Some(None) => false,
-            threshold => {
+            None => false,
+            Some(t) => {
                 let count = ui.achievement_counts.entry(id).or_default();
                 *count = count.wrapping_add(by); // `ADD [EAX + 0x114], ECX` at 0x0047EB8B
-                match threshold.flatten() {
-                    Some(t) if *count >= t => {
-                        *count = t;
-                        // TRUE where the record was not unlocked before (+0x10C read at 0x0047EB79), whether or
-                        // not the unlock takes (a record with no name stays locked and answers TRUE again).
-                        let was_locked = !ui.achievements.contains(&id);
-                        if was_locked {
-                            unlock_achievement_by_index(ui, self.game.tables, id); // CALL 0x0047DAC0 at 0x0047EBDF
-                        }
-                        was_locked
+                if *count >= t {
+                    *count = t;
+                    // TRUE where the record was not unlocked before (+0x10C read at 0x0047EB79), whether or
+                    // not the unlock takes (a record with no name stays locked and answers TRUE again).
+                    let was_locked = !ui.achievements.contains(&id);
+                    if was_locked {
+                        unlock_achievement_by_index(ui, Some(tables), id); // CALL 0x0047DAC0 at 0x0047EBDF
                     }
-                    _ => false,
+                    was_locked
+                } else {
+                    false
                 }
             }
         };
@@ -82,28 +79,24 @@ impl Functions<'_> {
     }
 
     // UnlockAchievement 0x00651BE0 (0x0047D7C0): the record whose name is the string (exact), the same record
-    // `UnlockAchievementByID` unlocks; no such record, nothing. With no tables the name alone is kept.
+    // `UnlockAchievementByID` unlocks; no such record, nothing.
     pub(crate) fn unlock_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.game.world.interface;
         let name = m.pop_string()?;
-        match self.game.tables {
-            None => {
-                ui.achievement_names.insert(name.to_string());
-            }
-            Some(d) => {
-                if let Some(id) = achievement_id(d, &name) {
-                    ui.unlock_achievement(id, name.to_string());
-                }
-            }
+        if let Some(id) = achievement_id(self.game.tables(), &name) {
+            self.game.world.interface.unlock_achievement(id, name.to_string());
         }
         Ok(())
     }
 
     // GetHasAchievement 0x00651CF0: `OnlineFeatures::HasAchievementByName` 0x0047A610.
     pub(crate) fn get_has_achievement(&mut self, m: &mut Machine) -> Result<(), String> {
-        let ui = &mut self.game.world.interface;
         let name = m.pop_string()?;
-        m.push(Value::Int(ui.has_achievement_by_name(self.game.tables, &name).into()));
+        let has = self
+            .game
+            .world
+            .interface
+            .has_achievement_by_name(Some(self.game.tables()), &name);
+        m.push(Value::Int(has.into()));
         Ok(())
     }
 

@@ -1,5 +1,7 @@
 //! The script commands' handlers of groups and reactions (SetGroupId, the group hostility, ResetReaction, IsControlled), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat::perception;
+use crate::game::party::selection;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -16,10 +18,7 @@ impl Functions<'_> {
         let Some(x) = self.game.world.object(o) else {
             return Ok(());
         };
-        let (creature, old) = (
-            x.kind == ObjectType::Creature,
-            crate::game::combat::perception::group(self.game.world, o),
-        );
+        let (creature, old) = (x.kind == ObjectType::Creature, perception::group(self.game.world, o));
         if creature && old == group {
             return Ok(());
         }
@@ -27,7 +26,7 @@ impl Functions<'_> {
             x.allegiance.group = group;
         }
         if creature {
-            crate::game::combat::perception::group_changed(self.game.world, o, old);
+            perception::group_changed(self.game.world, o, old);
         }
         Ok(())
     }
@@ -37,11 +36,7 @@ impl Functions<'_> {
         // #34: IsControlled (0x006316D0): in the party's selection, the controlled
         // creature or any other the player has selected with it (party.rs).
         let o = m.pop_object()?;
-        m.push(Value::Int(
-            crate::game::party::selection::selection(self.game.world)
-                .contains(&o)
-                .into(),
-        ));
+        m.push(Value::Int(selection::selection(self.game.world).contains(&o).into()));
         Ok(())
     }
 
@@ -66,7 +61,7 @@ impl Functions<'_> {
         let value = m.pop_int()?;
         if a != b && i32::from(self.game.world.hostile(a, b)) != value {
             self.game.world.set_hostile(a, b, value == 1);
-            crate::game::combat::perception::group_hostility_changed(self.game.world, a, b);
+            perception::group_hostility_changed(self.game.world, a, b);
         }
         Ok(())
     }

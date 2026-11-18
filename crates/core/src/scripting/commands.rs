@@ -9,8 +9,11 @@
 use std::sync::Arc;
 
 use crate::game::Game;
+use crate::scripting::delivery;
+use crate::scripting::events;
 use crate::scripting::events::{EventData, run_event};
 use crate::scripting::machine::{Host, Machine};
+use crate::scripting::strings;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
@@ -141,8 +144,7 @@ impl<'a> Functions<'a> {
                 .print(format!("no script {name} for event {} of {caller}", e.kind));
             return Ok(());
         };
-        let result =
-            crate::scripting::delivery::nested(&mut self.game, None, |inner| run_event(inner, &script, caller, e));
+        let result = delivery::nested(&mut self.game, None, |inner| run_event(inner, &script, caller, e));
         result.map_err(|e| format!("in {e}"))
     }
 
@@ -172,7 +174,7 @@ impl<'a> Functions<'a> {
             let name = receiver.script.clone();
             return self.hand_on(object, e, &name);
         }
-        let name = crate::scripting::events::event_script(self.game.world, self.game.tables, object, e.kind, own);
+        let name = events::event_script(self.game.world, self.game.tables, object, e.kind, own);
         self.deliver(object, e, &name)
     }
 
@@ -206,10 +208,7 @@ impl<'a> Functions<'a> {
     /// names none; the script run; then each listener of the object's events of the type told, as
     /// `events::dispatch` tells them.
     pub(crate) fn deliver(&mut self, object: u32, mut e: EventData, name: &str) -> Result<(), String> {
-        if self.game.world.get(object).is_none()
-            || crate::scripting::events::gated(self.game.world, object, e.kind)
-            || name.is_empty()
-        {
+        if self.game.world.get(object).is_none() || events::gated(self.game.world, object, e.kind) || name.is_empty() {
             return Ok(());
         }
         if e.target == OBJECT_INVALID {
@@ -221,7 +220,7 @@ impl<'a> Functions<'a> {
         // The listeners, as `events::tell_listeners` walks them: the list read again at each pass and the object's LISTENER
         // gate asked before each one, an area or the module told through its own script with no gate and no target.
         let mut next = 0;
-        while let Some(listener) = crate::scripting::events::next_listener(self.game.world, object, kind, &mut next) {
+        while let Some(listener) = events::next_listener(self.game.world, object, kind, &mut next) {
             let mut e = EventData::new(crate::scripting::events::LISTENER);
             e.creator = object;
             heard = heard.and(match self.game.world.get(listener).map(|o| o.kind) {
@@ -235,13 +234,7 @@ impl<'a> Functions<'a> {
                     self.handle_event(listener, e, &name)
                 }
                 _ => {
-                    let name = crate::scripting::events::event_script(
-                        self.game.world,
-                        self.game.tables,
-                        listener,
-                        e.kind,
-                        None,
-                    );
+                    let name = events::event_script(self.game.world, self.game.tables, listener, e.kind, None);
                     self.deliver(listener, e, &name)
                 }
             });
@@ -503,7 +496,7 @@ fn float_to_string(f: f32, width: i32, decimals: i32) -> String {
 
 /// The int a string starts with, as `StringToInt` reads it (`wcstol` with base 0, 0x004C0950: strings.rs).
 pub(crate) fn leading_int(s: &str) -> i32 {
-    crate::scripting::strings::wcstol(s)
+    strings::wcstol(s)
 }
 
 #[cfg(test)]

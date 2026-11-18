@@ -1,10 +1,13 @@
 //! The script commands' handlers of an object's name, tag, team and hostility, each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat;
+use crate::game::party::selection;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-
+use crate::world::creature::life;
 use crate::world::objects::script_commands::{DOG_TAG, OBJECTS};
+use crate::world::state::object;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -22,9 +25,9 @@ impl Functions<'_> {
         } else {
             1 << (crate::scripting::commands::GET_TEAM_DEFAULT_TYPE - 1)
         };
-        let type_byte = crate::world::state::object::type_byte_of_bit(kind.max(0));
+        let type_byte = object::type_byte_of_bit(kind.max(0));
         // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without one.
-        let area = crate::game::party::selection::current_area(self.game.world); // CurrentArea called at 0x0066E631
+        let area = selection::current_area(self.game.world); // CurrentArea called at 0x0066E631
         let members: Vec<Value> = area
             .and_then(|a| self.game.world.area_lists(a))
             .map_or(&[][..], |a| a.team(type_byte, team))
@@ -43,7 +46,7 @@ impl Functions<'_> {
         let b = m.pop_object()?;
         let hostile = self.game.world.get(a).is_some()
             && self.game.world.get(b).is_some()
-            && crate::game::combat::hostile_to(self.game.world, a, b);
+            && combat::hostile_to(self.game.world, a, b);
         m.push(Value::Int(hostile.into()));
         Ok(())
     }
@@ -98,7 +101,7 @@ impl Functions<'_> {
         // waypoint too, and no object, -1.
         let o = m.pop_object()?;
         let v = match self.game.world.get(o).map(|o| o.kind) {
-            Some(ObjectType::Creature) => crate::world::creature::life::property(
+            Some(ObjectType::Creature) => life::property(
                 self.game.world,
                 self.game.tables(),
                 o,

@@ -1,6 +1,8 @@
 //! The local variable script commands' handlers of resources, locations, players and item properties, each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::Location;
+use crate::game::commands::script_commands;
+use crate::scripting::commands;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
@@ -38,9 +40,9 @@ impl Functions<'_> {
         // name only. The table is GetLocalResource's: the module's, an area's or a CCObject's; the party, a world map and
         // a pin have none (slot 0x18 null, the `JZ` at 0x00657C37) and are left alone, as is an id `GetGameObjectById`
         // (0x00657BFC) does not find.
-        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        let declared_first = self.game.tables().locals_declared_first();
         if let Some(o) = self.game.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
-            crate::scripting::commands::store(&mut o.locals.resources, name, r, declared_first);
+            commands::store(&mut o.locals.resources, name, r, declared_first);
         }
         Ok(())
     }
@@ -64,10 +66,7 @@ impl Functions<'_> {
             // 0x007ABD00 when FindVariable finds nothing): zero vectors, facing -90.
             Some(x) => {
                 let l = x.locals.locations.get(&*name).copied();
-                crate::game::commands::script_commands::keep_location(
-                    self.game.world,
-                    l.unwrap_or_else(Location::empty),
-                ) // 0x0070301B
+                script_commands::keep_location(self.game.world, l.unwrap_or_else(Location::empty)) // 0x0070301B
             }
         };
         m.push(v);
@@ -78,14 +77,14 @@ impl Functions<'_> {
     pub(crate) fn set_local_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(self.game.world, m)?;
         // ForScript_SetLocalLocation (0x00703EB0, called at 0x00656E97 with create 0): a declared name only, as the other
         // setters. The table is GetLocalLocation's: the module's, an area's or a CCObject's; the party, a world map and a
         // pin have none (slot 0x18 null, the `JZ` at 0x00656E56) and are left alone, as is an id `GetGameObjectById`
         // (0x00656E1B) does not find.
-        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        let declared_first = self.game.tables().locals_declared_first();
         if let Some(o) = self.game.world.get_mut(o).filter(|o| o.kind.has_script_state()) {
-            crate::scripting::commands::store(&mut o.locals.locations, name, l, declared_first);
+            commands::store(&mut o.locals.locations, name, l, declared_first);
         }
         Ok(())
     }
@@ -121,7 +120,7 @@ impl Functions<'_> {
     pub(crate) fn set_local_player(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        let declared_first = self.game.tables().locals_declared_first();
         let v = m.pop()?;
         if !matches!(v, Value::Engine(e) if e.kind == PLAYER) {
             return Err(format!("SetLocalPlayer given {v:?}"));

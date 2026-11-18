@@ -1,5 +1,6 @@
 //! The atmosphere and frame-effect script commands' handlers (SetAtmosphere, SetAtmosphereRGB, ResetAtmosphere, FB_SetEffectResource), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::party::selection;
 use crate::gui::script_commands::{CLOUD_COLOUR, CLOUD_COLOUR_FLOATS, FOG_COLOUR, SUN_COLOUR, SUN_COLOUR_FLOATS};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -16,7 +17,7 @@ impl Functions<'_> {
             *c = m.pop_float()?;
         }
         // The area test comes first (GetControlledArea's call at 0x00664DCA, JZ at 0x00664DD1): with none, any parameter returns 0.
-        let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664DCA
+        let area = selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664DCA
         if area.is_none() {
             return Ok(());
         }
@@ -66,7 +67,7 @@ impl Functions<'_> {
         let param = m.pop_int()?;
         let value = m.pop_float()?;
         // The area test comes first (GetControlledArea's call at 0x00664A52, JZ at 0x00664A59): with none, any parameter returns 0.
-        let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664A52
+        let area = selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664A52
         if area.is_none() {
             return Ok(());
         }
@@ -82,7 +83,7 @@ impl Functions<'_> {
     pub(crate) fn reset_atmosphere(&mut self) -> Result<(), String> {
         // ResetAtmosphere (0x00664E80): the live sky restored from the area's own block, undoing every set.
         // Nothing without a controlled area (GetControlledArea's call at 0x00664E8D, JZ at 0x00664E94).
-        let area = crate::game::party::selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664E8D
+        let area = selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664E8D
         if area.is_some() {
             self.game.world.interface.atmosphere.clear();
         }

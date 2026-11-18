@@ -69,6 +69,17 @@ fn run(world: &mut World, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
     (log, machine.stack().to_vec())
 }
 
+/// [`run`] over the tables given.
+fn run_over(world: &mut World, tables: &dyn crate::world::game::Data, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = Some(tables);
+    machine.run(&script, &mut functions).unwrap();
+    let log = functions.game.take_printed();
+    (log, machine.stack().to_vec())
+}
+
 fn int(i: i32) -> Op {
     Op::Const(Value::Int(i))
 }
@@ -1496,8 +1507,13 @@ fn setters_and_their_getters_agree() {
         .unwrap()
         .properties
         .store(34, crate::world::properties::BASE, 1.0);
-    let (_, stack) = run(
+    // Achievement 7, named ACH_X: the record UnlockAchievementByID and UnlockAchievement both reach.
+    let rows = crate::test_support::TableRows::default()
+        .text(crate::tables::achievements::ID, "AchievementID", 7, "ACH_X")
+        .ids(crate::tables::achievements::ID, &[7]);
+    let (_, stack) = run_over(
         &mut world,
+        &rows,
         vec![
             // SetGameMode(GM_COMBAT); GetGameMode().
             int(1),
@@ -2939,8 +2955,21 @@ fn messages_go_to_the_log_and_defaults_answer_nothing() {
     let mut world = World::default();
     world.now = 12.5;
     let hero = world.hero();
-    let (log, stack) = run(
+    // The campaign's level cap of 25: properties' experience Max (row 19) and 26 experience rows under it; and
+    // achievement 3's record, unlocked at 100, whose count is kept.
+    let levels: Vec<i32> = (0..26).collect();
+    let rows = levels.iter().fold(
+        crate::test_support::TableRows::default()
+            .text(crate::tables::achievements::ID, "AchievementID", 3, "ACH_THREE")
+            .int(crate::tables::achievements::ID, "UnlockedAt", 3, 100)
+            .ids(crate::tables::achievements::ID, &[3])
+            .float(crate::tables::properties::ID, "Max", 19, 0.0)
+            .ids(crate::tables::exptable::ID, &levels),
+        |rows, &level| rows.int(crate::tables::exptable::ID, "XP", level, 0),
+    );
+    let (log, stack) = run_over(
         &mut world,
+        &rows,
         vec![
             // DisplayFloatyMessage(hero, "Hello", FLOATY_MESSAGE, white, 0.5).
             Op::Const(Value::Float(0.5)),
@@ -3085,8 +3114,14 @@ fn the_talk_table_answers_a_string_id() {
 fn quickslots_and_counts_are_kept() {
     let mut world = World::default();
     let hero = world.hero();
-    let (log, stack) = run(
+    // Achievement 5's record, unlocked at 100.
+    let rows = crate::test_support::TableRows::default()
+        .text(crate::tables::achievements::ID, "AchievementID", 5, "ACH_FIVE")
+        .int(crate::tables::achievements::ID, "UnlockedAt", 5, 100)
+        .ids(crate::tables::achievements::ID, &[5]);
+    let (log, stack) = run_over(
         &mut world,
+        &rows,
         vec![
             // SetQuickslot(hero, 2, 10100, ""); GetQuickslot(hero, 2), (hero, 3).
             s(""),

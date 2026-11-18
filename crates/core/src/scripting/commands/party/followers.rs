@@ -1,6 +1,7 @@
 //! The follower script commands' handlers (a follower's state, sub-state, lock, approval, the non-party followers, the would-be location), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::Location;
+use crate::game::commands::script_commands;
 use crate::game::party::approval::{
     for_script_get_follower_approval, for_script_set_follower_approval_description,
     for_script_set_follower_approval_enabled, modify_follower_approval, queue_approval_notice,
@@ -186,9 +187,9 @@ impl Functions<'_> {
         // (`Data::free_formation_spot`: the cleanup the exe's `SlotLocation` makes, CALL 0x00632BB0 at 0x006666D5).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066668E
         let leader = controlled(self.game.world);
-        let data = self.game.tables;
+        let data = self.game.tables();
         // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
-        let ground = |spot: Vec3, toward: Vec3| data?.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
+        let ground = |spot: Vec3, toward: Vec3| data.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
         // CALL 0x00632640 at 0x00632BCD, which calls `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691).
         let spot = crate::game::party::follow::get_follower_would_be_location(&mut self.game, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
         // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
@@ -202,7 +203,7 @@ impl Functions<'_> {
             .with_vector(l.orientation),
             _ => Location::empty(), // CALL 0x007ABD00 at 0x006666F6
         };
-        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
+        let v = script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }

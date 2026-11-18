@@ -21,25 +21,17 @@ impl Functions<'_> {
         // CRC-32 the table's getter takes (0x004C1150); the host's column hash lowers it, the cut is here. A column
         // of only spaces and tabs, or none, makes the exe's `substr` throw: it is handed on as it was.
         let column = crate::trim(&popped, &crate::SPACE_AND_TAB).unwrap_or(&popped);
-        // No data tables (no rules loaded) is no table found: the command's own empty answer is pushed (0x0065424E,
+        // No table found (none of that number, or no rules loaded) is the command's own empty answer pushed (0x0065424E,
         // GetM2DAString's `JZ` at 0x0065400F: the lookup is skipped, not the push).
-        let data = self.game.tables;
+        let data = self.game.tables();
         m.push(match command {
-            GET_M2DA_INT => Value::Int(
-                data.and_then(|d| by_script::int(d, table, column, row, &file))
-                    .unwrap_or(0),
-            ),
-            GET_M2DA_FLOAT => Value::Float(
-                data.and_then(|d| by_script::float(d, table, column, row, &file))
-                    .unwrap_or(0.0),
-            ),
+            GET_M2DA_INT => Value::Int(by_script::int(data, table, column, row, &file).unwrap_or(0)),
+            GET_M2DA_FLOAT => Value::Float(by_script::float(data, table, column, row, &file).unwrap_or(0.0)),
             GET_M2DA_RESOURCE => Value::Resource(Arc::from(
-                data.and_then(|d| by_script::string(d, table, column, row, &file))
-                    .unwrap_or_default(),
+                by_script::string(data, table, column, row, &file).unwrap_or_default(),
             )),
             _ => Value::String(Arc::from(
-                data.and_then(|d| by_script::string(d, table, column, row, &file))
-                    .unwrap_or_default(),
+                by_script::string(data, table, column, row, &file).unwrap_or_default(),
             )),
         });
         Ok(())
@@ -49,7 +41,7 @@ impl Functions<'_> {
     // GetM2DAColumns 0x00654AE0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_m2da_columns(&mut self, m: &mut Machine) -> Result<(), String> {
         let table = m.pop_int()?;
-        let columns = self.game.tables.and_then(|d| by_script::columns(d, table));
+        let columns = by_script::columns(self.game.tables(), table);
         m.push(Value::Int(columns.unwrap_or(0)));
         Ok(())
     }
@@ -63,7 +55,7 @@ impl Functions<'_> {
         // handed the id alone (its third argument the constant 0, 0x00654C1A) and walks its tables in order without
         // reading +0x1C; the hero's gender ordered those tables (`Talks::set_female`).
         m.pop_int()?;
-        let s = self.game.tables.and_then(|d| d.string(id));
+        let s = self.game.tables().string(id);
         m.push(Value::String(Arc::from(s.unwrap_or_default())));
         Ok(())
     }

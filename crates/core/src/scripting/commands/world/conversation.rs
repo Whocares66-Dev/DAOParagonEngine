@@ -1,5 +1,7 @@
 //! The conversation script commands' handlers (BeginConversation, GetPCSpeaker, the ambient dialogs), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::conversation::asking;
+use crate::game::party::selection;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -29,7 +31,7 @@ impl Functions<'_> {
         m.push(Value::Object(if m.caller == OBJECT_INVALID {
             OBJECT_INVALID
         } else {
-            crate::game::party::selection::controlled(self.game.world)
+            selection::controlled(self.game.world)
         }));
         Ok(())
     }
@@ -46,20 +48,16 @@ impl Functions<'_> {
         } else {
             (OBJECT_INVALID, OBJECT_INVALID, String::new())
         };
-        let file = crate::conversation::asking::conversation_name(&file).to_owned();
+        let file = asking::conversation_name(&file).to_owned();
         self.game
             .print(format!("BeginConversation {initiator} {target} {file:?}"));
         // CCObject::BeginConversation (0x006976B0): the name given or the object's own; `GameModeDialogData::Create`
         // (0x0068CEE0) opens it, 0x00697750 `test eax, eax; jz` -> 0x00697790 `xor al, al` where it does not open,
         // else `SetGameMode(4, 1, data)` (0x00697765) and 0x0069777B `mov al, 1`.
-        let asked = crate::conversation::asking::begin_conversation_initiator(self.game.world, initiator, target)
-            .and_then(|i| {
-                let name = crate::conversation::asking::conversation_to_open(self.game.world, target, &file);
-                self.game
-                    .tables
-                    .is_some_and(|d| d.conversation_opens(&name))
-                    .then_some((i, name))
-            });
+        let asked = asking::begin_conversation_initiator(self.game.world, initiator, target).and_then(|i| {
+            let name = asking::conversation_to_open(self.game.world, target, &file);
+            self.game.tables().conversation_opens(&name).then_some((i, name))
+        });
         let answer = asked.is_some();
         if let Some((initiator, name)) = asked {
             // `SetGameMode(4, 1, data)` (0x00697765): the request filed in the call, `Create(target, initiator, name, 0)`

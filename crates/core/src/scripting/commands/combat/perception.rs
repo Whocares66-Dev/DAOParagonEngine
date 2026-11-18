@@ -1,7 +1,11 @@
 //! The perception script commands' handlers (IsPerceiving, TriggerPerception, the perceived list, GetAttackTarget, GetCreaturesInMeleeRing), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat;
+use crate::game::combat::melee_ring;
+use crate::game::combat::perception;
 use crate::game::combat::script_commands::{HOSTILE_ONLY_FLAG, VISUAL_RADIUS};
 use crate::game::combat::{OBJECTS, hostile_to};
+use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -18,8 +22,7 @@ impl Functions<'_> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
         let creature = |id| self.game.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
-        let yes = creature(a)
-            && crate::game::combat::creature_data(self.game.world, a).is_some_and(|c| c.perception.perceives(b));
+        let yes = creature(a) && combat::creature_data(self.game.world, a).is_some_and(|c| c.perception.perceives(b));
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -30,7 +33,7 @@ impl Functions<'_> {
         // creature.
         let (o, _, _) = Self::pop_object_property(m, args)?;
         let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        let yes = creature && crate::game::combat::perception::perceives_hostiles(self.game.world, o);
+        let yes = creature && perception::perceives_hostiles(self.game.world, o);
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -42,9 +45,9 @@ impl Functions<'_> {
         let (o, _, _) = Self::pop_object_property(m, args)?;
         let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let yes = creature
-            && crate::game::party::membership::members(self.game.world)
+            && membership::members(self.game.world)
                 .into_iter()
-                .any(|p| crate::game::combat::perception::perceives_hostiles(self.game.world, p));
+                .any(|p| perception::perceives_hostiles(self.game.world, p));
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -69,7 +72,7 @@ impl Functions<'_> {
         let creature = |id: u32| self.game.world.get(id).filter(|o| o.kind == ObjectType::Creature);
         let seen = match (creature(a), creature(b)) {
             (Some(x), Some(y)) => {
-                let d = crate::game::combat::perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
+                let d = perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
                 a != b
                     && !x.creature.perception.perceives(b)
                     // The perceiver's area, `CCObject::Area` (0x00695180) as the handler finds it (0x0065A80C)
@@ -77,8 +80,8 @@ impl Functions<'_> {
                     && self.game.world.area(a).is_some()
                     && x.area == y.area
                     && self
-                        .game.tables
-                        .and_then(|data| data.room_views(self.game.world, a, b))
+                        .game.tables()
+                        .room_views(self.game.world, a, b)
                         .unwrap_or(true)
                     && !self.game.world.creature_dead(a)
                     && y.is_active()
@@ -88,7 +91,7 @@ impl Functions<'_> {
             _ => false,
         };
         if seen {
-            crate::game::combat::perception::trigger_perception(self.game.world, a, b);
+            perception::trigger_perception(self.game.world, a, b);
         }
         m.push(Value::Int(seen.into()));
         Ok(())
@@ -104,8 +107,8 @@ impl Functions<'_> {
         // vanilla answers. The object found by `GetObjectById` (0x00670DC2) is asked for its creature (its slot
         // +0x10, null for any other object, the `JZ` at 0x00670DD8): anything not a creature, or no object,
         // keeps the empty vector made at 0x00670DAA and answers an empty array.
-        let mut list = crate::game::combat::creature_data(self.game.world, o)
-            .filter(|_| crate::game::combat::is_creature(self.game.world, o))
+        let mut list = combat::creature_data(self.game.world, o)
+            .filter(|_| combat::is_creature(self.game.world, o))
             .map_or(Vec::new(), |c| c.perception.perceived().collect());
         list.sort_unstable();
         let found = list
@@ -126,7 +129,7 @@ impl Functions<'_> {
     // ClearPerceptionList 0x0065A870: handler (DAOLib dev/script_commands)
     pub(crate) fn clear_perception_list_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        crate::game::combat::perception::clear_perception_list(self.game.world, o);
+        perception::clear_perception_list(self.game.world, o);
         Ok(())
     }
 
@@ -134,7 +137,7 @@ impl Functions<'_> {
     // none (OBJECT_INVALID).
     pub(crate) fn get_attack_target(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let target = crate::game::combat::creature_only_mut(self.game.world, o).and_then(|c| c.combat.attack_target());
+        let target = combat::creature_only_mut(self.game.world, o).and_then(|c| c.combat.attack_target());
         m.push(Value::Object(target.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }
@@ -148,11 +151,10 @@ impl Functions<'_> {
         let hostile_only = m.pop_int()? == HOSTILE_ONLY_FLAG; // StackPopInteger called at 0x0067138F
         // GetCreaturesInMeleeRing 205 (0x006712F0): the ring is popped for more than 4 arguments alone (`0x006713A1`), else 0.
         let ring = if args > 4 { m.pop_int()? } else { 0 }; // StackPopInteger called at 0x006713AE
-        let found =
-            crate::game::combat::melee_ring::creatures_in_ring(self.game.world, owner, start, end, hostile_only, ring)
-                .into_iter()
-                .map(Value::Object)
-                .collect();
+        let found = melee_ring::creatures_in_ring(self.game.world, owner, start, end, hostile_only, ring)
+            .into_iter()
+            .map(Value::Object)
+            .collect();
         m.push(Value::array(OBJECTS, found));
         Ok(())
     }

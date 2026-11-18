@@ -1,5 +1,7 @@
 //! The script commands' handlers of a creature's presentation (EnableWeaponTrail, SetPhysicsController, SetSoundSet, SetLookAtEnabled, CreatePool), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::ai::movement;
+use crate::game::party::selection;
 use crate::gui::PHYSICS_DISABLED;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -15,10 +17,10 @@ impl Functions<'_> {
         // `Data::model_takes_appearance` answers none for a row with no kind). The host switches its weapons' trails by it.
         let o = m.pop_object()?;
         let on = m.pop_int()?;
-        let data = self.game.tables;
+        let data = self.game.tables();
         if let Some(c) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
             let first = c.creature.first_appearance.unwrap_or(c.appearance);
-            let has_base = data.is_none_or(|d| d.model_takes_appearance(first, first).is_some()); // the virtual 0x60 call at 0x006A01BC
+            let has_base = data.model_takes_appearance(first, first).is_some(); // the virtual 0x60 call at 0x006A01BC
             if has_base {
                 c.creature.weapon_trail = on != 0;
             }
@@ -60,7 +62,7 @@ impl Functions<'_> {
             self.game.world.create_physics_controller(self.game.tables, o); // CALL 0x006B1ED0 at 0x0066C06D
         }
         // `SetControllerInteractionCount` (0x0069EBB0) with 1 (0x0066C076) or 0 (0x0066C091).
-        crate::ai::movement::set_controller_interaction_count(self.game.world, o, i32::from(enable));
+        movement::set_controller_interaction_count(self.game.world, o, i32::from(enable));
         Ok(())
     }
 
@@ -92,7 +94,7 @@ impl Functions<'_> {
     pub(crate) fn create_pool_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
         let size = m.pop_int()?; // StackPopInteger, 0x0065994D
-        let area = crate::game::party::selection::get_controlled_creature_area(self.game.world); // CALL 0x005D6B30 at 0x0065995C
+        let area = selection::get_controlled_creature_area(self.game.world); // CALL 0x005D6B30 at 0x0065995C
         let made = area.is_some_and(|area| self.create_pool(area, &template, size)); // CALL 0x00687410 at 0x00659981
         m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
         Ok(())
@@ -364,10 +366,28 @@ mod tests {
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
-        let result = machine
-            .run(&script, &mut crate::scripting::delivery::functions(w))
-            .map_err(|e| e.to_string());
+        let mut functions = crate::scripting::delivery::functions(w);
+        functions.game.tables = Some(&EveryModelHasAKind);
+        let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
+    }
+
+    /// A host whose every appearance row has a model kind, so every creature has an animation base.
+    struct EveryModelHasAKind;
+
+    impl crate::world::game::Data for EveryModelHasAKind {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn model_takes_appearance(&self, _: i32, _: i32) -> Option<bool> {
+            Some(true)
+        }
     }
 
     /// StackPopObject (0x0065E43D) then StackPopInteger (0x0065E45C): either failing returns -639 (0x0065E446) and the script

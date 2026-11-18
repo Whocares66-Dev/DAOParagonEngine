@@ -56,7 +56,7 @@ impl Functions<'_> {
         // handler asks for no creation (`create` 0), so a name the object's template did not declare under this
         // type, which makes FindOrCreateVariable answer null (the `JZ` at 0x00703E03 then writes nothing), is left alone (DAOLib dev/script_commands/vars.md). That holds where the host says its objects'
         // locals are declared first (`Data::locals_declared_first`); until then a set makes the name.
-        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        let declared_first = self.game.tables().locals_declared_first();
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();
         // The value's typed pop comes before the object is looked up (SETLOCALINT 0x00656120: StackPopInteger at
@@ -127,7 +127,7 @@ impl Functions<'_> {
         // a set over an event already held: CScriptEvent::operator= (0x00702650) copies the popped event's array
         // pointers, not the arrays, and the handler then frees the popped event (0x006574CA), so the exe's
         // stored event is left on freed memory; here the stored event is the value given.
-        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        let declared_first = self.game.tables().locals_declared_first();
         if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
             store(&mut o.locals.events, name, e, declared_first);
         }

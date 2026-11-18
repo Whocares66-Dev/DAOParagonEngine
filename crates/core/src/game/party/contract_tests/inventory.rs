@@ -291,18 +291,23 @@ fn an_event_delivered_at_once_runs_before_the_ability_changes() {
         }
         g.w.get_mut(hero).unwrap().script = "has_ability".into();
         g.scripts.add("has_ability", has_ability_ops());
+        // The ability's abi_base row, an item's ability, which HasAbility asks for (0x00669AB0).
+        let rows =
+            crate::test_support::TableRows::default().int(crate::tables::abi_base::ID, "AbilityType", ABILITY, 4);
         if in_pack {
-            g.with_tables(None, |f| {
+            g.with_tables(Some(&rows), |f| {
                 crate::game::items::inventory::with_flags(&mut f.game, DELIVER_NOW, |f| {
                     crate::game::items::inventory::take_item(f, potion)
                 })
             });
         } else {
-            assert!(g.with_tables(None, |f| crate::game::items::inventory::with_flags(
-                &mut f.game,
-                DELIVER_NOW,
-                |f| crate::game::items::inventory::move_into(f, potion, party)
-            )));
+            assert!(
+                g.with_tables(Some(&rows), |f| crate::game::items::inventory::with_flags(
+                    &mut f.game,
+                    DELIVER_NOW,
+                    |f| crate::game::items::inventory::move_into(f, potion, party)
+                ))
+            );
         }
         let seen: Vec<String> = g
             .printed()

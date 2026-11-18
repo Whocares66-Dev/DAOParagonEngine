@@ -1,6 +1,7 @@
 //! The machine's own script commands' handlers (Deprecated_ExecuteScript, Random, IsPackageLoaded, RequestTarget), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
+use crate::scripting::delivery;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 
@@ -71,7 +72,7 @@ impl Functions<'_> {
         let Some(script) = scripts.load(&name) else {
             return Ok(());
         };
-        let result = crate::scripting::delivery::nested(&mut self.game, None, |inner| {
+        let result = delivery::nested(&mut self.game, None, |inner| {
             let mut machine = Machine::default();
             machine.caller = target;
             machine.run(&script, inner)

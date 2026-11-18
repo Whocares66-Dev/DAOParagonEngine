@@ -1,5 +1,6 @@
 //! The item property script commands' handlers (AddItemProperty, RemoveItemProperty, GetItemPropertyPower, GetItemProperties), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::items::item_props;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -11,7 +12,7 @@ impl Functions<'_> {
     pub(crate) fn add_item_property_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let (id, power) = (m.pop_int()?, m.pop_int()?);
-        crate::game::items::item_props::add_item_property(&mut self.game, item, id, power);
+        item_props::add_item_property(&mut self.game, item, id, power);
         Ok(())
     }
 
@@ -21,7 +22,7 @@ impl Functions<'_> {
     pub(crate) fn remove_item_property_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let id = m.pop_int()?;
-        crate::game::items::item_props::remove_item_property(&mut self.game, item, id);
+        item_props::remove_item_property(&mut self.game, item, id);
         Ok(())
     }
 
@@ -32,7 +33,7 @@ impl Functions<'_> {
         let item = m.pop_object()?;
         let id = m.pop_int()?;
         let sub_items = m.pop_int()? != 0;
-        let power = crate::game::items::item_props::item_property_power(self.game.world, item, id, sub_items);
+        let power = item_props::item_property_power(self.game.world, item, id, sub_items);
         m.push(Value::Int(power));
         Ok(())
     }
@@ -42,7 +43,7 @@ impl Functions<'_> {
     pub(crate) fn get_item_properties(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let sub_items = m.pop_int()? != 0;
-        let ids = crate::game::items::item_props::item_property_ids(self.game.world, item, sub_items)
+        let ids = item_props::item_property_ids(self.game.world, item, sub_items)
             .into_iter()
             .map(Value::Int)
             .collect();

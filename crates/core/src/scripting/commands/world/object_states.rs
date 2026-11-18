@@ -1,11 +1,20 @@
 //! The script commands' handlers of an object's own states (its group, team, combat state, rank, plot and immortal flags, AI level, gender and race), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::ai::ai_level;
+use crate::game::combat::attack::deathblow_start;
+use crate::game::combat::combat_state;
+use crate::game::effects;
+use crate::game::effects::hand_items;
+use crate::game::effects::shimmer;
+use crate::game::party::names;
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::creature::appearance;
 use crate::world::creature::immortal::{is_immortal, set_immortal};
 use crate::world::creature::setters::{set_gender, set_is_statue};
+use crate::world::interact;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -21,7 +30,7 @@ impl Functions<'_> {
             .get(o)
             .is_some_and(|c| c.kind == ObjectType::Creature && !c.properties.is_empty())
         {
-            crate::game::party::names::background_defaults_index(self.game.world, o)
+            names::background_defaults_index(self.game.world, o)
         } else {
             -1
         };
@@ -65,7 +74,7 @@ impl Functions<'_> {
         // other object answers the level its `CCObject` holds at +0x2B0 (0x00659E14), a placeable's, a trigger's or an
         // area of effect's as well as a creature's (`held_ai_level`).
         let v = if self.game.world.object(o).is_some() {
-            crate::ai::ai_level::held_ai_level(self.game.world, o)
+            ai_level::held_ai_level(self.game.world, o)
         } else {
             -1
         };
@@ -78,7 +87,7 @@ impl Functions<'_> {
         let v = m.pop_int()?;
         // SETAILEVEL (0x00659E40) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x00659E80): any class but an
         // area, the module or the party, which `set_ai_level` tests.
-        crate::ai::ai_level::set_ai_level(self.game.world, o, v);
+        ai_level::set_ai_level(self.game.world, o, v);
         Ok(())
     }
 
@@ -89,7 +98,7 @@ impl Functions<'_> {
         let (o, on) = Self::pop_object_property_value(m, args)?;
         let on = on != 0;
         if self.game.world.object(o).is_some() {
-            crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, on);
+            shimmer::set_object_interactive(&mut self.game, o, on);
         }
         Ok(())
     }
@@ -116,7 +125,7 @@ impl Functions<'_> {
     pub(crate) fn get_creature_gender(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = match self.game.world.get(o) {
-            Some(o) if o.kind == ObjectType::Creature => crate::world::creature::appearance::gender(o),
+            Some(o) if o.kind == ObjectType::Creature => appearance::gender(o),
             _ => -1,
         };
         m.push(Value::Int(v));
@@ -139,24 +148,13 @@ impl Functions<'_> {
     /// IsHumanoid (`ScriptCommand::GETISHUMANOID` 0x00666450): the object popped; 1 where it is a creature whose
     /// appearance as it stands is a humanoid's (`ScriptBackend::ForScript_IsHumanoid` 0x006A25A0: apr_base's
     /// CombatModelTree contains "combat_humanoid"), so a hero whose race creation has just changed is answered for the
-    /// new look. With no tables at hand the answer is the state the host gave.
+    /// new look.
     pub(crate) fn is_humanoid(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = if self.game.tables.is_some() {
-            i32::from(
-                self.game.world.get(o).is_some()
-                    && crate::game::combat::attack::deathblow_start::combat_humanoid(
-                        self.game.world,
-                        self.game.tables(),
-                        o,
-                    ),
-            )
-        } else {
-            self.game
-                .world
-                .get(o)
-                .map_or(0, |x| x.state.get("humanoid").copied().unwrap_or(0))
-        };
+        let v = i32::from(
+            self.game.world.get(o).is_some()
+                && deathblow_start::combat_humanoid(self.game.world, self.game.tables(), o),
+        );
         m.push(Value::Int(v));
         Ok(())
     }
@@ -216,7 +214,7 @@ impl Functions<'_> {
             .game
             .world
             .object(o)
-            .map_or(0, |x| i32::from(crate::world::interact::interactive(x)));
+            .map_or(0, |x| i32::from(interact::interactive(x)));
         m.push(Value::Int(v));
         Ok(())
     }
@@ -315,7 +313,7 @@ impl Functions<'_> {
     pub(crate) fn set_combat_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        crate::game::combat::combat_state::set_combat_state(&mut self.game, o, v);
+        combat_state::set_combat_state(&mut self.game, o, v);
         Ok(())
     }
 
@@ -357,11 +355,11 @@ impl Functions<'_> {
         let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
-        let held = crate::world::creature::appearance::gender(x);
+        let held = appearance::gender(x);
         if held == v {
             return Ok(());
         }
-        let stored = crate::world::creature::appearance::set_gender(v);
+        let stored = appearance::set_gender(v);
         x.creature.identity.gender = stored;
         crate::game::items::equipment::set_appearance(&mut self.game, o, held != stored); // CALL 0x006C1400 at 0x0065A562
         set_gender(self.game.world, o); // CALL 0x006A68C0 at 0x0065A56E
@@ -401,7 +399,7 @@ impl Functions<'_> {
         let changed = loading || x.creature.concealment.stealth_mode != v;
         x.creature.concealment.stealth_mode = v;
         if changed {
-            crate::game::effects::set_stealth_enabled(self.game.world, o); // 0x006D78B2
+            effects::set_stealth_enabled(self.game.world, o); // 0x006D78B2
         }
         Ok(())
     }
@@ -427,7 +425,7 @@ impl Functions<'_> {
         let changed = x.creature.controller.ghost != v;
         x.creature.controller.ghost = v;
         if changed {
-            crate::game::effects::hand_items::ghost_changed(&mut self.game, o, v != 0);
+            hand_items::ghost_changed(&mut self.game, o, v != 0);
         }
         Ok(())
     }

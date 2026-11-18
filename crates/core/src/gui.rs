@@ -283,9 +283,6 @@ pub struct Interface {
     /// The options' `CompletedTraining` (ClientOptions +0x1C8): bit n - 1 set once session n has been begun and left. Kept in
     /// the options, not the save; the host may load and keep it.
     pub completed_training: u32,
-    /// The highest level a creature reaches (`GetMaxLevel`). The exe reads it off the module
-    /// (+0xC4); the campaign's 25 until the host gives the module's own.
-    pub max_level: i32,
     /// The party picker's `PP_GUI_STATUS_*`, 0 at first.
     pub party_picker: i32,
     /// The GUI scenes shown (the scene's shown byte, +0xBC), by `GUI_*` id: what `gui_opened` raises
@@ -674,7 +671,6 @@ impl Default for Interface {
             saving_flag: true,
             mode_entries: 0,
             completed_training: 0,
-            max_level: 25,
             party_picker: 0,
             gui_shown: HashSet::new(),
             time_scale: crate::app::time_scale::TimeScale::default(),

@@ -2,6 +2,7 @@
 
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::effects::EFFECT;
+use crate::game::effects::script_commands;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::SET_ATTACK_DURATION;
 use crate::scripting::machine::Machine;
@@ -22,9 +23,9 @@ impl Functions<'_> {
         // off hand the same at 0x0065DFAC-0x0065E008.
         let attacker = m.pop_object()?;
         let result1 = m.pop_int()?;
-        let effect1 = crate::game::effects::script_commands::pop_effect(self.game.world, m)?;
+        let effect1 = script_commands::pop_effect(self.game.world, m)?;
         let result2 = m.pop_int()?;
-        let effect2 = crate::game::effects::script_commands::pop_effect(self.game.world, m)?;
+        let effect2 = script_commands::pop_effect(self.game.world, m)?;
         let Some(o) = self.game.world.get_mut(attacker) else {
             return Ok(());
         };

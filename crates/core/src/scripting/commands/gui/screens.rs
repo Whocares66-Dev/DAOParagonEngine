@@ -1,13 +1,16 @@
 //! The script commands' handlers that open the game's screens (SetGameMode, the cutscene, the start menu, the inventory, the party picker, the store, the death screen), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::store::visit;
 use crate::gui::GameMode;
 use crate::gui::full_screen::Screen;
+use crate::gui::panels::openers;
 use crate::gui::panels::openers::ScreenAsk;
 use crate::gui::script_commands::GUIS;
 use crate::gui::script_commands::{set_death_hint, set_load_hint};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::objects::placeables;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -18,7 +21,7 @@ impl Functions<'_> {
         let table = if args >= 2 { m.pop_int()? } else { 206 }; // CALL 0x00A2F3C0 at 0x00660F52 (206 for a shorter call: `Functions::call`)
         // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
         // 0x00660FA6), the earlier hint kept.
-        if let Some(strref) = self.game.tables.and_then(|d| set_load_hint(d, table, hint)) {
+        if let Some(strref) = set_load_hint(self.game.tables(), table, hint) {
             self.game.world.interface.load_hint = Some(strref);
         }
         Ok(())
@@ -133,7 +136,7 @@ impl Functions<'_> {
             self.game.world.interface.open_container_can_add = can_add;
             // `ShowContainerGUIMessage` sent to the GUI system (0x0060C670), which shows the inventory as the
             // container's view (0x0060C530).
-            crate::gui::panels::openers::ask(self.game.world, crate::gui::panels::openers::ScreenAsk::Container);
+            openers::ask(self.game.world, crate::gui::panels::openers::ScreenAsk::Container);
             // The panel's opening plays the placeable's sound (`GUIInventory::OnShow` 0x00731280 ->
             // `CCPlaceable::PlayOpenContainerSound` 0x0074C2B0).
             let sound = self
@@ -141,7 +144,7 @@ impl Functions<'_> {
                 .world
                 .get(container)
                 .filter(|o| o.kind == ObjectType::Placeable)
-                .and_then(|o| crate::world::objects::placeables::open_container_sound(self.game.tables, o.appearance));
+                .and_then(|o| placeables::open_container_sound(self.game.tables, o.appearance));
             self.game.world.interface.open_container_sound = sound;
         }
         self.game.print("gui: inventory".to_owned());
@@ -152,7 +155,7 @@ impl Functions<'_> {
         // OpenItemUpgradeGUI (0x0065AC40, DAOLib dev/script_commands/stores.md): no arguments, no conditions:
         // `SetFullScreenGUIMessage("ItemUpgrade")` to the GUI system (0x0060B260: the scene by name, 0x25, GUI mode 3,
         // the scene opened).
-        crate::gui::panels::openers::ask(self.game.world, ScreenAsk::FullScreen(Screen::ItemUpgrade)); // Messages::Send at 0x0065AC9A
+        openers::ask(self.game.world, ScreenAsk::FullScreen(Screen::ItemUpgrade)); // Messages::Send at 0x0065AC9A
         self.game.print("gui: item upgrade".to_owned());
         Ok(())
     }
@@ -166,7 +169,7 @@ impl Functions<'_> {
         let name = m.stack_pop_resource()?; // StackPopResource, 0x0065DC7A
         let stem = name.split('.').next().unwrap_or_default().to_owned();
         self.game.print(format!("gui: slideshow {stem}"));
-        let opens = self.game.tables.is_some_and(|d| d.conversation_opens(&stem)); // `Conversation::Open` CALL 0x0068CF49
+        let opens = self.game.tables().conversation_opens(&stem); // `Conversation::Open` CALL 0x0068CF49
         if opens {
             self.game.world.interface.slideshow = Some(stem);
         }
@@ -200,7 +203,7 @@ impl Functions<'_> {
         // sent as ShowCraftingGUIMessage (0x0060B300: the crafting scene's Skill, the screen opened unless it is up).
         let skill = m.pop_int()?;
         if skill != 0 {
-            crate::gui::panels::openers::ask(self.game.world, ScreenAsk::Crafting { skill });
+            openers::ask(self.game.world, ScreenAsk::Crafting { skill });
         }
         self.game.print(format!("gui: crafting {skill}"));
         Ok(())
@@ -239,7 +242,7 @@ impl Functions<'_> {
         // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
         // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
         let table = if args >= 2 { m.pop_int()? } else { 205 }; // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call: `Functions::call`)
-        if let Some(strref) = self.game.tables.and_then(|d| set_death_hint(d, table, hint)) {
+        if let Some(strref) = set_death_hint(self.game.tables(), table, hint) {
             self.game.world.interface.death_hint = Some(strref);
         }
         Ok(())
@@ -273,8 +276,8 @@ impl Functions<'_> {
         // tree's `Store` and sends `SetFullScreenGUIMessage("Store")` (0x007EB9D0: the GUI mode, which pauses); anything
         // else nothing.
         let store = m.pop_object()?;
-        if crate::game::store::visit::open(self.game.world, store) {
-            crate::gui::panels::openers::ask(self.game.world, ScreenAsk::FullScreen(Screen::Store));
+        if visit::open(self.game.world, store) {
+            openers::ask(self.game.world, ScreenAsk::FullScreen(Screen::Store));
             self.game.print("gui: store".into());
         }
         Ok(())

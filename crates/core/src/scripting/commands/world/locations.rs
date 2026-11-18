@@ -1,5 +1,6 @@
 //! The location script commands' handlers (a location's position, facing, orientation and area, IsLocationSafe, GetSafeLocation), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::script_commands;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -14,42 +15,42 @@ impl Functions<'_> {
         // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's
         // is (0, 0, 0), a normalized one's keeps its z. A null location handle is not ported: the exe reads +0x10 of
         // the null pointer the pop copies (0x0065B7F6) and faults; `pop_location` answers the default location's.
-        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(self.game.world, m)?;
         m.push_vector(l.vector());
         Ok(())
     }
 
     // SetLocationPosition 0x0065B580: handler (DAOLib dev/script_commands)
     pub(crate) fn set_location_position(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let mut l = script_commands::pop_location(self.game.world, m)?;
         l.position = m.pop_vector()?;
-        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
+        let v = script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }
 
     // SetLocationFacing 0x0065B6F0: handler (DAOLib dev/script_commands)
     pub(crate) fn set_location_facing(&mut self, m: &mut Machine) -> Result<(), String> {
-        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(self.game.world, m)?;
         let v = set_location_facing(l, m.pop_float()?);
-        let v = crate::game::commands::script_commands::keep_location(self.game.world, v);
+        let v = script_commands::keep_location(self.game.world, v);
         m.push(v);
         Ok(())
     }
 
     // SetLocationArea 0x00651000: handler (DAOLib dev/script_commands)
     pub(crate) fn set_location_area(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let mut l = script_commands::pop_location(self.game.world, m)?;
         l.area = m.pop_object()?;
-        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
+        let v = script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }
 
     pub(crate) fn set_location_orientation(&mut self, m: &mut Machine) -> Result<(), String> {
-        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(self.game.world, m)?;
         let v = set_location_orientation(l, m.pop_vector()?);
-        let v = crate::game::commands::script_commands::keep_location(self.game.world, v);
+        let v = script_commands::keep_location(self.game.world, v);
         m.push(v);
         Ok(())
     }
@@ -58,10 +59,10 @@ impl Functions<'_> {
         // ISLOCATIONSAFE (0x0065AF40): takes no object. No area at the location's id: 0. Else CCArea::IsLocationSafe
         // (0x0073DE70) with creatureCheck 0: the walk grid's IsFree and one ray clear of the level and every creature's
         // controller (none excepted), the radius the literal 0.5. No test of creatures' positions.
-        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(self.game.world, m)?;
         let safe = self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) && {
             let probe = self.safe_probe_at(l.area, LOCATION_SAFE_RADIUS, None);
-            match self.game.tables.and_then(|d| d.location_safe(l.position, &probe)) {
+            match self.game.tables().location_safe(l.position, &probe) {
                 Some(safe) => safe,
                 None => probe.controllers_clear_of_ray(l.position),
             }
@@ -79,20 +80,20 @@ impl Functions<'_> {
         // back as they went in; a point the search stopped at (answer 0, out the point on the ground) comes back
         // with its z snapped; nothing found (answer 0, out the handler's zeroed vector) comes back (0, 0, 0). No area
         // leaves the location as it came. Where the host has no walk grid to search, nothing is searched either.
-        let mut l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let mut l = script_commands::pop_location(self.game.world, m)?;
         if self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) {
             let probe = self.safe_probe_at(l.area, LOCATION_SAFE_RADIUS, None);
             match self
                 .game
-                .tables
-                .and_then(|d| d.safe_search(l.position, GET_SAFE_LOCATION_RADIUS, &probe))
+                .tables()
+                .safe_search(l.position, GET_SAFE_LOCATION_RADIUS, &probe)
             {
                 Some(crate::world::placement::SafeSearch::Stopped(out)) => l.position = out,
                 Some(crate::world::placement::SafeSearch::Nothing) => l.position = Vec3::ZERO,
                 Some(crate::world::placement::SafeSearch::Found(_)) | None => {}
             }
         }
-        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
+        let v = script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }

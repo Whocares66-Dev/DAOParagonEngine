@@ -1,7 +1,10 @@
 //! The command queue's script commands' handlers (AddCommand, RemoveCommand, GetCurrentCommand, a command's fields), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::queue;
 use crate::game::commands::queue::queue_index;
+use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::ADD_COMMAND_FRONT;
+use crate::scripting::commands;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     GET_COMMAND_BY_INDEX, GET_COMMAND_FLOAT, GET_COMMAND_INT, SET_COMMAND_FLOAT, SET_COMMAND_OBJECT,
@@ -20,7 +23,7 @@ impl Functions<'_> {
     // Left: the -0x27E of a push out of memory (0x0066E1D4): `Machine::push` cannot fail.
     pub(crate) fn add_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let object = m.pop_object()?;
-        let mut c = crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        let mut c = script_commands::pop_command(self.game.world, m)?;
         // QueueCommand, called at 0x0066E1AF with the raw int, tests it against 1 (`0073ce93`), so 2 queues at the back.
         let front = m.pop_int()? == ADD_COMMAND_FRONT; // CALL StackPopInteger at 0x0066E143
         // The handler overwrites the command's static word with bStatic (0x0066E19B,
@@ -37,7 +40,7 @@ impl Functions<'_> {
         }; // CALL StackPopInteger at 0x0066E172
         let added = self.game.world.object(object).is_some()
             && c.kind != 0
-            && crate::game::commands::queue::queue_command(&mut self.game, object, c, behaviour, front);
+            && queue::queue_command(&mut self.game, object, c, behaviour, front);
         m.push(Value::Int(added.into()));
         Ok(())
     }
@@ -53,7 +56,7 @@ impl Functions<'_> {
         // command is released either way (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x0066EB86,
         // the drop here) and nothing is pushed (0x0066EB8B returns 0).
         let object = m.pop_object()?;
-        let c = crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(self.game.world, m)?;
         if c.id == 0 || self.game.world.object(object).is_none() {
             return Ok(());
         }
@@ -70,7 +73,7 @@ impl Functions<'_> {
         let hard = m.pop_int()? == 1;
         let exists = self.game.world.object(object).is_some();
         if exists {
-            crate::game::commands::queue::clear(&mut self.game, object, hard);
+            queue::clear(&mut self.game, object, hard);
         }
         m.push(Value::Int(exists.into()));
         Ok(())
@@ -121,14 +124,14 @@ impl Functions<'_> {
                 .object(object)
                 .and_then(|o| o.commands.get(queue_index(i)).cloned()),
         };
-        let v = crate::game::commands::script_commands::keep_command(self.game.world, c.unwrap_or_default());
+        let v = script_commands::keep_command(self.game.world, c.unwrap_or_default());
         m.push(v);
         Ok(())
     }
 
     // GetCommandType 0x0066EBA0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_command_type(&mut self, m: &mut Machine) -> Result<(), String> {
-        let c = crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(self.game.world, m)?;
         m.push(Value::Int(c.kind));
         Ok(())
     }
@@ -148,7 +151,7 @@ impl Functions<'_> {
         // a wait keeps none; a null command skips the read (`JZ` at 0x0066EE08) and pushes the 0.0 stored first
         // (0x0066EDBA), and the copy is released after the push (0x0066EE45).
         // Left: the -0x27E of a push out of memory (0x0066ECE0, 0x0066EE32): `Machine::push` cannot fail.
-        let c = crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(self.game.world, m)?;
         let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         m.push(match command {
             GET_COMMAND_INT => Value::Int(c.get_integer(index)),
@@ -175,7 +178,7 @@ impl Functions<'_> {
     pub(crate) fn set_command_int(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetCommandInt (0x0066ED10, commands.md): set on the handler's own copy, which it
         // then frees, returning nothing: it changes no command at all.
-        crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        script_commands::pop_command(self.game.world, m)?;
         m.pop_int()?;
         m.pop_int()?;
         Ok(())
@@ -196,7 +199,7 @@ impl Functions<'_> {
     // OBJECT_SELF (0x0066E1F0) makes one. SetCommandObject's index below -1 (`CommandData::clear_objects`).
     /// The handler of `SET_COMMAND_FLOAT | SET_COMMAND_OBJECT`.
     pub(crate) fn set_command_float(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut c = crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        let mut c = script_commands::pop_command(self.game.world, m)?;
         let value = m.pop()?;
         let index = m.pop_int()?;
         if c.kind != 0 {
@@ -210,7 +213,7 @@ impl Functions<'_> {
                 (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
             }
         }
-        let v = crate::game::commands::script_commands::keep_command(self.game.world, c);
+        let v = script_commands::keep_command(self.game.world, c);
         m.push(v);
         Ok(())
     }
@@ -228,7 +231,7 @@ impl Functions<'_> {
             .object(object)
             .and_then(|o| o.previous.clone())
             .unwrap_or_default();
-        let v = crate::game::commands::script_commands::keep_command(self.game.world, c);
+        let v = script_commands::keep_command(self.game.world, c);
         m.push(v);
         Ok(())
     }
@@ -268,14 +271,14 @@ impl Functions<'_> {
     // GetCommandIsPlayerIssued (0x00651090): the command's +0x10 (read at 0x006510C0), which QueuePlayerCommand sets
     // (`player_issued`), 0 for a script's own and for the null command.
     pub(crate) fn get_command_is_player_issued(&mut self, m: &mut Machine) -> Result<(), String> {
-        let c = crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(self.game.world, m)?;
         m.push(Value::Int(c.player_issued.into())); // CALL 0x006510CA
         Ok(())
     }
 
     // GetCommandPriority (0x0066EC10): always 0, nothing read.
     pub(crate) fn get_command_priority(&mut self, m: &mut Machine) -> Result<(), String> {
-        crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        script_commands::pop_command(self.game.world, m)?;
         m.push(Value::Int(0));
         Ok(())
     }
@@ -295,7 +298,7 @@ impl Functions<'_> {
             .and_then(|o| o.locals.commands.get(&*name))
             .cloned()
             .unwrap_or_default();
-        let v = crate::game::commands::script_commands::keep_command(self.game.world, c);
+        let v = script_commands::keep_command(self.game.world, c);
         m.push(v);
         Ok(())
     }
@@ -309,13 +312,13 @@ impl Functions<'_> {
         // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020).
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let c = crate::game::commands::script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(self.game.world, m)?;
         // ForScript_SetLocalCommand (0x00704020): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
         // create 0, `PUSH 0x0` at 0x0066E520), as the other setters; the command stored as a copy (`Command_copy`
         // 0x00741F30 into a new record, `CopyFrom` 0x00741FC0 over one already there).
-        let declared_first = self.game.tables.is_some_and(|d| d.locals_declared_first());
+        let declared_first = self.game.tables().locals_declared_first();
         if let Some(o) = self.game.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
-            crate::scripting::commands::store(&mut o.locals.commands, name, c, declared_first);
+            commands::store(&mut o.locals.commands, name, c, declared_first);
         }
         Ok(())
     }

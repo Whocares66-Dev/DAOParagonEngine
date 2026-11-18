@@ -1,10 +1,13 @@
 //! The creature property script commands' handlers (health, mana, stamina, attributes), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat;
 use crate::game::combat::MANA_STAMINA;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{GET_CREATURE_MANA, GET_CREATURE_STAMINA};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::creature::life;
+use crate::world::properties;
 use crate::world::properties::{BASE, CURRENT, TOTAL};
 use crate::world::state::object::ObjectType;
 
@@ -17,7 +20,7 @@ impl Functions<'_> {
         // answers 1; every other object, and no object, -1.
         // IsDead (game.rs) answers from the same slot.
         let o = m.pop_object()?;
-        crate::world::properties::read_property_tables(self.game.world, self.game.tables());
+        properties::read_property_tables(self.game.world, self.game.tables());
         m.push(Value::Int(self.game.world.health_of(o)));
         Ok(())
     }
@@ -35,8 +38,8 @@ impl Functions<'_> {
         let n = i32::from(m.pop_int()? as i16);
         match self.game.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
-                crate::world::properties::read_property_tables(self.game.world, self.game.tables());
-                crate::world::creature::life::set_health(self.game.world, o, n); // slot +0x12C, 0x0065A388
+                properties::read_property_tables(self.game.world, self.game.tables());
+                life::set_health(self.game.world, o, n); // slot +0x12C, 0x0065A388
             }
             Some(ObjectType::Placeable) => {
                 if let Some(o) = self.game.world.get_mut(o)
@@ -62,8 +65,8 @@ impl Functions<'_> {
         // `refresh_creature_attribute` reads fresh.
         let o = m.pop_object()?;
         let n = m.pop_int()? as f32; // FILD at 0x0066CEEA
-        if crate::game::combat::is_creature(self.game.world, o) {
-            crate::world::properties::read_property_tables(self.game.world, self.game.tables());
+        if combat::is_creature(self.game.world, o) {
+            properties::read_property_tables(self.game.world, self.game.tables());
             if let Some(x) = self.game.world.get_mut(o) {
                 x.properties.set(MANA_STAMINA, BASE, n);
             }
@@ -82,9 +85,8 @@ impl Functions<'_> {
         } else {
             TOTAL
         };
-        let v = if crate::game::combat::is_creature(self.game.world, o) {
-            crate::world::creature::life::property(self.game.world, self.game.tables(), o, MANA_STAMINA, kind)
-                .map_or(0, |v| v as i32)
+        let v = if combat::is_creature(self.game.world, o) {
+            life::property(self.game.world, self.game.tables(), o, MANA_STAMINA, kind).map_or(0, |v| v as i32)
         } else {
             -1
         };
@@ -102,8 +104,8 @@ impl Functions<'_> {
         // `refresh_creature_attribute` reads fresh.
         let o = m.pop_object()?;
         let n = m.pop_int()?;
-        if crate::game::combat::is_creature(self.game.world, o) {
-            crate::world::properties::read_property_tables(self.game.world, self.game.tables());
+        if combat::is_creature(self.game.world, o) {
+            properties::read_property_tables(self.game.world, self.game.tables());
             if let Some(x) = self.game.world.get_mut(o) {
                 x.properties.set(MANA_STAMINA, CURRENT, n as f32);
             }
@@ -121,9 +123,9 @@ impl Functions<'_> {
         let kind = m.pop_int()?;
         // `GetCreatureById` (0x005D58C0, called at 0x00669A30): anything not a creature is not updated.
         if let Some(kind) = crate::world::properties::PropertyValue::from_script(kind)
-            .filter(|_| crate::game::combat::is_creature(self.game.world, o))
+            .filter(|_| combat::is_creature(self.game.world, o))
         {
-            crate::world::creature::life::update_property_flagged(&mut self.game, o, p, kind, delta, true);
+            life::update_property_flagged(&mut self.game, o, p, kind, delta, true);
         }
         Ok(())
     }
@@ -138,10 +140,9 @@ impl Functions<'_> {
         let p = m.pop_int()?;
         let kind = m.pop_int()?;
         let v = match crate::world::properties::PropertyValue::from_script(kind)
-            .filter(|_| crate::game::combat::is_creature(self.game.world, o))
+            .filter(|_| combat::is_creature(self.game.world, o))
         {
-            Some(kind) => crate::world::creature::life::property(self.game.world, self.game.tables(), o, p, kind)
-                .map_or(-1, |v| v as i32),
+            Some(kind) => life::property(self.game.world, self.game.tables(), o, p, kind).map_or(-1, |v| v as i32),
             None => -1,
         };
         m.push(Value::Int(v));
@@ -155,7 +156,7 @@ impl Functions<'_> {
         // resets them (so health 1, DamageScale 1, Healing_Effect_Factor 100, not script.ldf's "all else 0").
         // The modifiers are kept, ids of 1000 and up untouched; no event, no notice. A creature alone.
         let (o, _) = Self::pop_object_property_value(m, args)?;
-        crate::world::properties::read_property_tables(self.game.world, self.game.tables());
+        properties::read_property_tables(self.game.world, self.game.tables());
         if let Some(o) = self.game.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
             o.properties.reset_to_defaults();
         }

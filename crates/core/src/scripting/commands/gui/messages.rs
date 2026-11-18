@@ -15,14 +15,12 @@ impl Functions<'_> {
         // notification whose text is the Classes (3) row's NameStrRef and whose icon its Icon; a row the table lacks
         // leaves both empty (the getter's failure skips the copy; no table, none).
         let class = m.pop_int()?;
-        let data = self.game.tables;
+        let data = self.game.tables();
         let text = data
-            .and_then(|d| d.m2da_int(CLASSES, "NameStrRef", class, ""))
-            .and_then(|r| data?.string(r))
+            .m2da_int(CLASSES, "NameStrRef", class, "")
+            .and_then(|r| data.string(r))
             .unwrap_or_default();
-        let icon = data
-            .and_then(|d| d.m2da_string(CLASSES, "Icon", class, ""))
-            .unwrap_or_default();
+        let icon = data.m2da_string(CLASSES, "Icon", class, "").unwrap_or_default();
         let kind = crate::gui::panels::approval::ALERT_SPEC_UNLOCKED;
         self.game
             .world
@@ -72,7 +70,7 @@ impl Functions<'_> {
     // GetStringByStringId 0x00650680: handler (DAOLib dev/script_commands)
     pub(crate) fn get_string_by_string_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
-        let s = self.game.tables.and_then(|d| d.string(id)).unwrap_or_default();
+        let s = self.game.tables().string(id).unwrap_or_default();
         m.push(Value::String(Arc::from(s)));
         Ok(())
     }
@@ -147,8 +145,8 @@ impl Functions<'_> {
         let default_input = if args > 4 { m.pop_int()? } else { 0 };
         let text = self
             .game
-            .tables
-            .and_then(|d| d.string(message))
+            .tables()
+            .string(message)
             .unwrap_or_else(|| message.to_string());
         self.game.print(format!("popup: {text}"));
         let ui = &mut self.game.world.interface;

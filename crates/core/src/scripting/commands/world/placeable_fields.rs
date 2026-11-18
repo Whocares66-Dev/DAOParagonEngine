@@ -6,6 +6,7 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::World;
 use crate::world::objects::placeable::Placeable;
 use crate::world::objects::script_commands::{FIELDS, TEXTS};
 use crate::world::objects::script_commands::{NOT_PLACEABLE, OBJECT_ONLY, PLACEABLE_ONLY};
@@ -25,7 +26,7 @@ impl Functions<'_> {
         if word.is_none() && field.is_none() {
             return Err(format!("script function {command} is not one of FIELDS' getters"));
         }
-        let refused = |w: &crate::world::World, o: u32| {
+        let refused = |w: &World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
         // The trap getters are `ScriptCommand::GetObjectProperty`'s (0x00668A20), which pops by the count for all its commands.
@@ -68,7 +69,7 @@ impl Functions<'_> {
         if key.is_none() && !matches!(command, SET_PLACEABLE_STATE | SET_TRAP_DETECTED) {
             return Err(format!("script function {command} is not one of FIELDS' setters"));
         }
-        let refused = |w: &crate::world::World, o: u32| {
+        let refused = |w: &World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
         let o = m.pop_object()?;
@@ -95,7 +96,7 @@ impl Functions<'_> {
         let Some(&(_, key)) = TEXTS.iter().find(|t| t.0 == command) else {
             return Err(format!("script function {command} is not one of TEXTS' getters"));
         };
-        let refused = |w: &crate::world::World, o: u32| {
+        let refused = |w: &World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
         let o = m.pop_object()?;
@@ -111,7 +112,7 @@ impl Functions<'_> {
                 // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its text, else its talk-table
                 // string taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through 0x004D1D50); a string
                 // the table lacks, or no table, is empty.
-                crate::world::state::record::Value::Tlk(t) => t.text.or_else(|| self.game.tables?.string(t.strref?)),
+                crate::world::state::record::Value::Tlk(t) => t.text.or_else(|| self.game.tables().string(t.strref?)),
                 _ => None,
             });
         m.push(Value::String(Arc::from(s.unwrap_or_default())));
@@ -121,7 +122,7 @@ impl Functions<'_> {
     // Placeables.
     // SetPlaceableActionResult 0x0065EEC0: handler (DAOLib dev/script_commands)
     pub(crate) fn set_placeable_action_result(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let refused = |w: &crate::world::World, o: u32| {
+        let refused = |w: &World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
         // SETPLACEABLEACTIONRESULT (0x0065EEC0) over `ForScript_SetPlaceableActionResult` (0x0074FC10).
@@ -140,7 +141,7 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_placeable_base_type(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let refused = |w: &crate::world::World, o: u32| {
+        let refused = |w: &World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
         // GetPlaceableBaseType (0x0065EFC0, placeables.md): placeable_types' (93) BaseType
@@ -152,8 +153,8 @@ impl Functions<'_> {
             None => 0,
             Some(p) => p.placeable.as_ref().and_then(|h| h.base_type).unwrap_or_else(|| {
                 self.game
-                    .tables
-                    .and_then(|d| d.m2da_int(93, "BaseType", p.appearance, ""))
+                    .tables()
+                    .m2da_int(93, "BaseType", p.appearance, "")
                     .map_or(0, |t| t & 0xFF)
             }),
         };

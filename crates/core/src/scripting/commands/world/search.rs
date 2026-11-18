@@ -1,10 +1,12 @@
 //! The script commands' handlers that find objects (by tag, in an area, in a shape, in sight, in a trigger), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::script_commands;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::FILTER_OBJECTS_IN_SHAPE;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::world::creature;
 use crate::world::objects::script_commands::OBJECTS;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
@@ -38,7 +40,7 @@ impl Functions<'_> {
             .map(|f| f.position)
             .zip(self.game.world.area(from));
         let found = source.and_then(|(at, area)| {
-            let nearest = crate::world::creature::get_nearest_objects(
+            let nearest = creature::get_nearest_objects(
                 self.game.world,
                 area,
                 at,
@@ -99,7 +101,7 @@ impl Functions<'_> {
         let ally_fail = m.pop_int()?;
         m.pop_int()?; // bReturnFirstMatch: popped and never read by the exe
         let l = self.cluster_center(creator, ability, size, ally_fail);
-        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
+        let v = script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }
@@ -114,7 +116,7 @@ impl Functions<'_> {
         };
         let kind = m.pop_int()?;
         let shape = m.pop_int()?;
-        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(self.game.world, m)?;
         let a = m.pop_float()?;
         let b = m.pop_float()?;
         m.pop_float()?; // fC: no shape here uses it
@@ -144,8 +146,8 @@ impl Functions<'_> {
             (Some(a), Some(b), Some(area)) if b.area == area => {
                 let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
                 self.game
-                    .tables
-                    .and_then(|d| d.line_of_sight(eye(a.position), eye(b.position)))
+                    .tables()
+                    .line_of_sight(eye(a.position), eye(b.position))
                     .unwrap_or(true)
             }
             _ => false,
@@ -165,12 +167,7 @@ impl Functions<'_> {
         let to = m.pop_vector()?;
         let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
         let in_area = self.game.world.object(m.caller).is_some() && self.game.world.area(m.caller).is_some();
-        let seen = in_area
-            && self
-                .game
-                .tables
-                .and_then(|d| d.line_of_sight(eye(from), eye(to)))
-                .unwrap_or(true);
+        let seen = in_area && self.game.tables().line_of_sight(eye(from), eye(to)).unwrap_or(true);
         m.push(Value::Int(seen.into()));
         Ok(())
     }

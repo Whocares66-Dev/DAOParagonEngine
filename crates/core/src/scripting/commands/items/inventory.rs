@@ -1,8 +1,11 @@
 //! The inventory script commands' handlers (the items a creature holds: created, moved, counted, removed, equipped, stored), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::effects::shimmer;
 use crate::game::items::inventory::InventoryList;
 use crate::game::items::script_commands::MAX_INVENTORY;
+use crate::game::items::stacking;
 use crate::game::items::{NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, active_set};
+use crate::game::party::selection;
 use crate::game::party::stored_items::StoredItem;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -17,7 +20,7 @@ impl Functions<'_> {
         // controlled the -1 it answers is no creature, and the command -1.
         let o = m.pop_object()?;
         let o = if o == OBJECT_INVALID {
-            crate::game::party::selection::controlled(self.game.world)
+            selection::controlled(self.game.world)
         } else {
             o
         };
@@ -36,7 +39,7 @@ impl Functions<'_> {
         let size = m.pop_int()?;
         let o = m.pop_object()?;
         let o = if o == OBJECT_INVALID {
-            crate::game::party::selection::controlled(self.game.world)
+            selection::controlled(self.game.world)
         } else {
             o
         };
@@ -256,7 +259,7 @@ impl Functions<'_> {
                 // below the stack splits that many off (0x00761AAE), else the whole item is taken.
                 let have = if infinite { i32::MAX } else { stack };
                 if left < have {
-                    if let Some(copy) = crate::game::items::stacking::split_off(&mut self.game, item, left) {
+                    if let Some(copy) = stacking::split_off(&mut self.game, item, left) {
                         out(self, copy);
                     }
                     left = 0;
@@ -406,7 +409,7 @@ impl Functions<'_> {
                 crate::game::items::inventory::move_into(game, item, chest);
             }
         });
-        crate::game::effects::shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
+        shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
         Ok(())
     }
 
@@ -450,7 +453,7 @@ impl Functions<'_> {
                 crate::game::items::inventory::move_into(game, item, chest)
             });
         }
-        crate::game::effects::shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70
+        shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70
         Ok(())
     }
 

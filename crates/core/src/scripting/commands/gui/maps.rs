@@ -1,5 +1,7 @@
 //! The map script commands' handlers (the area map's pins and patches, RevealCurrentMap, OpenFadeMap, SetLocName), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::party::selection;
+use crate::gui::panels::openers;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
@@ -11,7 +13,7 @@ impl Functions<'_> {
         // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF; nothing
         // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
         // `GetControlledCreatureArea` CALL 0x00665036, JZ at 0x0066503D: no area of the controlled creature, nothing.
-        if let Some(area) = crate::game::party::selection::get_controlled_creature_area(self.game.world)
+        if let Some(area) = selection::get_controlled_creature_area(self.game.world)
             && !self.game.world.interface.revealed_maps.contains(&area)
         {
             self.game.world.interface.revealed_maps.push(area);
@@ -23,7 +25,7 @@ impl Functions<'_> {
         // OpenFadeMap (0x00665010, DAOLib dev/script_commands/arrays.md): only with a module (0x005D57E0), then
         // `ForScript_OpenFadeMap` (0x007000A0): `SetFullScreenGUIMessage("FadeMap")` (scene 0x1F, GUI mode 3).
         if self.game.world.get(self.game.world.module()).is_some() {
-            crate::gui::panels::openers::ask(
+            openers::ask(
                 self.game.world,
                 crate::gui::panels::openers::ScreenAsk::FullScreen(crate::gui::full_screen::Screen::FadeMap),
             ); // ForScript_OpenFadeMap's Messages::Send at 0x00700112

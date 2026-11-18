@@ -9,6 +9,7 @@ use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
 use crate::world::state::object::ObjectType;
+use crate::world::state::timer;
 use std::sync::Arc;
 
 impl Functions<'_> {
@@ -274,8 +275,8 @@ impl Functions<'_> {
         // 0x00A35CF0, as DELAYEVENT 0x00657F30 passes them): a negative count is none, the milliseconds truncated, and exactly one day's
         // seconds is one day and no milliseconds (both loops take an equal count off).
         let (days, ms) = (
-            crate::world::state::timer::seconds_to_days(seconds),
-            crate::world::state::timer::seconds_to_day_milliseconds(seconds),
+            timer::seconds_to_days(seconds),
+            timer::seconds_to_day_milliseconds(seconds),
         );
         // An object id that is not a live game object queues nothing and the event is freed (0x00657FFA:
         // GetGameObjectById answers null, 0x00658076); the script name is not assigned either. The party is

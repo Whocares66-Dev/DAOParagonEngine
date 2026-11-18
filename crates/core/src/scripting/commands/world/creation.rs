@@ -1,8 +1,11 @@
 //! The script commands' handlers that make and destroy objects (CreateObject, DestroyObject, IsDestroyable, SetDestroyable), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::script_commands;
+use crate::game::items::inventory;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::destroy;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -30,9 +33,9 @@ impl Functions<'_> {
         // The pending flag's test and set are the base slot's (`destroy::queue`, 0x00696A60..0x00696A6F).
         let at = self.game.world.now + f64::from(delay.max(0)) / 1000.0;
         if item {
-            crate::game::items::inventory::for_script_destroy_object(&mut self.game, o, delay, at); // slot 0x198, CALL EDX at 0x00659A37
+            inventory::for_script_destroy_object(&mut self.game, o, delay, at); // slot 0x198, CALL EDX at 0x00659A37
         } else {
-            crate::world::destroy::queue(self.game.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
+            destroy::queue(self.game.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
         }
         Ok(())
     }
@@ -76,7 +79,7 @@ impl Functions<'_> {
         // That the items come before SPAWN is [I].
         let kind = m.pop_int()?;
         let template = m.stack_pop_resource()?; // StackPopResource, 0x006695CF
-        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(self.game.world, m)?;
         let script = m.pop_string()?;
         let active = m.pop_int()? != 0;
         let no_perm_death = if args > 5 { m.pop_int()? } else { 0 }; // kept as +0xBD8 by a pooled creature only (0x00669550)

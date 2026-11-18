@@ -1,7 +1,12 @@
 //! The position and orientation script commands' handlers (SetPosition, GetOrientation, SetFacingObject, GetAngleBetweenObjects), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::animation::sync_align;
+use crate::game::combat::melee_ring;
 use crate::game::commands::Location;
+use crate::game::commands::script_commands;
 use crate::game::effects::EFFECT;
+use crate::game::effects::sync_pair;
+use crate::game::party::follow;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -36,24 +41,24 @@ impl Functions<'_> {
                 return Ok(());
             }
             if safe {
-                p = crate::game::party::follow::place_near_controlled_in_formation(&mut self.game, o, p); // 0x006555F9
+                p = follow::place_near_controlled_in_formation(&mut self.game, o, p); // 0x006555F9
             }
             let found = safe
                 .then(|| {
                     self.game
-                        .tables
-                        .and_then(|d| d.safe_location(p, SAFE_POSITION_REACH, &self.safe_probe(o, true)))
+                        .tables()
+                        .safe_location(p, SAFE_POSITION_REACH, &self.safe_probe(o, true))
                 })
                 .flatten();
             match found {
                 Some(Some(spot)) => {
                     p = spot;
                     // RemoveSyncEffects (0x00655643, 0x007A0DC0) first.
-                    crate::game::effects::sync_pair::remove_sync_effects(&mut self.game, o);
+                    sync_pair::remove_sync_effects(&mut self.game, o);
                     // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and `StopPartnerRate`
                     // at 0x0065565D, before `RootMotion::Reset`.
-                    crate::animation::sync_align::set_rate(self.game.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
-                    crate::animation::sync_align::stop_partner_rate(self.game.world, o); // CALL 0x007C1EA0 at 0x0065565D
+                    sync_align::set_rate(self.game.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
+                    sync_align::stop_partner_rate(self.game.world, o); // CALL 0x007C1EA0 at 0x0065565D
                     // The safe branch resets the root motion (0x00655671): a clip held is let go; the unsafe branch and
                     // every other SetPosition do not.
                     if let Some(c) = self.game.world.get_mut(o) {
@@ -171,8 +176,7 @@ impl Functions<'_> {
         // `pop_object`/`pop_int`, and `push_vector` cannot fail.
         let o = m.pop_object()?;
         let ring = m.pop_int()?;
-        let v = crate::game::combat::melee_ring::ring_centre(self.game.world, self.game.tables(), o, ring)
-            .unwrap_or(Vec3::ZERO);
+        let v = melee_ring::ring_centre(self.game.world, self.game.tables(), o, ring).unwrap_or(Vec3::ZERO);
         m.push_vector(v);
         Ok(())
     }
@@ -209,7 +213,7 @@ impl Functions<'_> {
                 _ => none,
             },
         };
-        let v = crate::game::commands::script_commands::keep_location(self.game.world, l);
+        let v = script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
     }

@@ -1,9 +1,12 @@
 //! The level-up and character generation script commands' handlers (SetAutoLevelUp, GetMaxLevel, StartCharGen, CharGen_ClearAbilityList), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::abilities::giving;
+use crate::game_modes::chargen::gui_char_gen_base;
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::properties;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -30,25 +33,26 @@ impl Functions<'_> {
     pub(crate) fn get_max_level(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetMaxLevel (0x00662F00, inventory.md): the last row index of the experience table
         // (164) whose XP is at most properties.gda's (98) Max for experience (row 19), as the
-        // party's constructor works it out; the interface's 25 with no tables at hand.
+        // party's constructor works it out.
         // As `CCParty::CCParty` (0x0063B76E-0x0063B801) stores it at +0xC4: 0 unless both tables are found and the
         // Max cell read (0x0063B78D-0x0063B7AD); then the rows from index 0, each passed while its XP cell is read
         // (0x0063B7DD) and at most the cap truncated (`_ftol2_sse`, `JG` at 0x0063B7F2), the last passed kept.
-        let level = self.game.tables.map(|d| {
-            let (Some(cap), Some(rows)) = (d.m2da_float(98, "Max", 19, ""), d.m2da_rows(164, "")) else {
-                return 0;
-            };
-            let cap = cap as i32;
-            let mut level = 0;
-            for i in 0..rows {
-                match d.m2da_row_id(164, i, "").and_then(|id| d.m2da_int(164, "XP", id, "")) {
-                    Some(xp) if xp <= cap => level = i,
-                    _ => break,
+        let d = self.game.tables();
+        let level = match (d.m2da_float(98, "Max", 19, ""), d.m2da_rows(164, "")) {
+            (Some(cap), Some(rows)) => {
+                let cap = cap as i32;
+                let mut level = 0;
+                for i in 0..rows {
+                    match d.m2da_row_id(164, i, "").and_then(|id| d.m2da_int(164, "XP", id, "")) {
+                        Some(xp) if xp <= cap => level = i,
+                        _ => break,
+                    }
                 }
+                level
             }
-            level
-        });
-        m.push(Value::Int(level.unwrap_or(self.game.world.interface.max_level)));
+            _ => 0,
+        };
+        m.push(Value::Int(level));
         Ok(())
     }
 
@@ -76,7 +80,7 @@ impl Functions<'_> {
             for &vector in vectors {
                 // The list's first ability removed until the list is empty (the call at 0x0071F1D0).
                 while let Some(&ability) = self.game.world.get(o).and_then(|c| c.abilities.of_type(vector).first()) {
-                    crate::game::abilities::giving::remove_ability(
+                    giving::remove_ability(
                         &mut self.game,
                         o,
                         ability,
@@ -105,7 +109,7 @@ impl Functions<'_> {
         // it (`DebugOptions::LoadFromDragonAgeIni` 0x006F9F60, whose code is not at hand; Paragon keeps DebugOptions at
         // their registered values), and the first test, EclipseGame +0x250 (0x0066B173), the `capturemovie` start's,
         // which Paragon has not.
-        if mode == 0 && self.game.tables.is_some_and(|d| d.run_cutscene_launch()) {
+        if mode == 0 && self.game.tables().run_cutscene_launch() {
             return Ok(());
         }
         // No creature of that id: nothing is done (`0066b1bd` after GetCreatureById 0x005D58C0, which answers a creature
@@ -134,8 +138,7 @@ impl Functions<'_> {
                 .is_some_and(|a| *a != 0);
         if auto {
             let module = self.game.world.module();
-            let event =
-                crate::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(module, creature);
+            let event = gui_char_gen_base::handle_message_auto_level_up_message(module, creature);
             self.run_event_script(module, event); // Messages::Send, CALL 0x004D20C0 at 0x0066B22C
             return Ok(());
         }
@@ -160,7 +163,7 @@ impl Functions<'_> {
         // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
         // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
         (if args >= 2 { m.pop_int()? } else { 0 });
-        crate::world::properties::update_can_level_up(self.game.world, o);
+        properties::update_can_level_up(self.game.world, o);
         Ok(())
     }
 

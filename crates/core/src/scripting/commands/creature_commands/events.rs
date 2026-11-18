@@ -1,5 +1,6 @@
 //! The script commands' handlers of an event's script, location and listeners (HandleEvent_String, SetEventScript, RegisterEventListener), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::{LISTENABLE_TYPES_END, resource_name};
 use crate::game::commands::{Location, put};
 use crate::math::Vec3;
@@ -113,7 +114,7 @@ impl Functions<'_> {
             // GetFacingFromLocation reads back as -90 (0x00658577).
             let area = self.game.world.object(e.creator).map_or(0, |o| o.area);
             let position = e.data.vectors().get(i).copied().unwrap_or(Vec3::ZERO);
-            let v = crate::game::commands::script_commands::keep_location(
+            let v = script_commands::keep_location(
                 self.game.world,
                 Location {
                     area,
@@ -145,7 +146,7 @@ impl Functions<'_> {
         let index = m.pop_int()?;
         let i = usize::try_from(index).ok();
         if command == SET_EVENT_LOCATION {
-            let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+            let l = script_commands::pop_location(self.game.world, m)?;
             if let Some(i) = i {
                 e.data.set_vector(i, l.position);
             }

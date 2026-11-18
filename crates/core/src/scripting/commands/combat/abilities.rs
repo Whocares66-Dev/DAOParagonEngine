@@ -1,7 +1,9 @@
 //! The ability script commands' handlers (cooldowns, the ability lists, IsConjuring, SetAbilityResult), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat;
 use crate::game::combat::script_commands::{SKILLS, TALENTS};
 use crate::game::combat::{CONJURING, INTS};
+use crate::gui::quickbar;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -58,7 +60,7 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|c| c.kind == ObjectType::Creature)
-            .filter(|_| crate::gui::quickbar::has_party_data(self.game.world, o)) // GetStats called at 0x0067313D
+            .filter(|_| quickbar::has_party_data(self.game.world, o)) // GetStats called at 0x0067313D
             .map_or(Vec::new(), |c| {
                 let mut found = match kind {
                     0 => c.abilities.talents_spells_skills(),
@@ -85,9 +87,9 @@ impl Functions<'_> {
         // per-member data (stats+0x1B4, made by 0x0071CCD0 as it joins the pool; the getter 0x0069FE20).
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
-        let yes = crate::game::combat::is_creature(self.game.world, o)
-            && crate::gui::quickbar::has_party_data(self.game.world, o)
-            && crate::game::combat::ability_available(self.game.world, self.game.tables(), o, ability);
+        let yes = combat::is_creature(self.game.world, o)
+            && quickbar::has_party_data(self.game.world, o)
+            && combat::ability_available(self.game.world, self.game.tables(), o, ability);
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -98,7 +100,7 @@ impl Functions<'_> {
         // four (+0x150 to +0x180), 1 to 4 one, any other the talents (0x007199D0's fallback).
         // Anything not a creature, 0.
         let (o, kind, gui) = Self::pop_object_property(m, args)?;
-        m.push(Value::Int(crate::game::combat::count_abilities(
+        m.push(Value::Int(combat::count_abilities(
             self.game.world,
             self.game.tables(),
             o,
@@ -115,8 +117,8 @@ impl Functions<'_> {
         // is looked up with `GetAreaOfEffectObjectById` (0x005D5B90, called at 0x00673568): an id that names no
         // area of effect, a trigger or one gone, is skipped (0x0067356F).
         let o = m.pop_object()?;
-        let abilities: Vec<Value> = crate::game::combat::creature_data(self.game.world, o)
-            .filter(|_| crate::game::combat::is_creature(self.game.world, o))
+        let abilities: Vec<Value> = combat::creature_data(self.game.world, o)
+            .filter(|_| combat::is_creature(self.game.world, o))
             .map(|c| c.regions.clone())
             .unwrap_or_default()
             .into_iter()
@@ -149,7 +151,7 @@ impl Functions<'_> {
             .get(o)
             .filter(|o| o.kind == ObjectType::Creature)
             .map_or(Vec::new(), |o| o.creature.modal.to_vec());
-        modes.retain(|&a| !crate::game::combat::conditions_met(self.game.world, self.game.tables(), o, a, conditions));
+        modes.retain(|&a| !combat::conditions_met(self.game.world, self.game.tables(), o, a, conditions));
         m.push(Value::array(INTS, modes.into_iter().map(Value::Int).collect()));
         Ok(())
     }
@@ -160,7 +162,7 @@ impl Functions<'_> {
         // (`CONJURING`) as its cast enters and leaves the conjure phase; rules_core's damage test of a caster asks it.
         let o = m.pop_object()?;
         // `GetCreatureById` (0x005D58C0, called at 0x00659CEA): anything not a creature answers 0, unasked.
-        let yes = crate::game::combat::is_creature(self.game.world, o)
+        let yes = combat::is_creature(self.game.world, o)
             && self
                 .game
                 .world
@@ -176,8 +178,8 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
         let conditions = m.pop_int()?;
-        let yes = crate::game::combat::is_creature(self.game.world, o)
-            && crate::game::combat::conditions_met(self.game.world, self.game.tables(), o, ability, conditions);
+        let yes = combat::is_creature(self.game.world, o)
+            && combat::conditions_met(self.game.world, self.game.tables(), o, ability, conditions);
         m.push(Value::Int(yes.into()));
         Ok(())
     }

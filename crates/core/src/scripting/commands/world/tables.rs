@@ -14,7 +14,7 @@ impl Functions<'_> {
         let table = m.pop_int()?;
         // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
         let file = if args >= 2 { m.pop_string()? } else { Arc::from("") };
-        let rows = self.game.tables.and_then(|d| by_script::rows(d, table, &file));
+        let rows = by_script::rows(self.game.tables(), table, &file);
         m.push(Value::Int(rows.unwrap_or(0)));
         Ok(())
     }
@@ -35,7 +35,7 @@ impl Functions<'_> {
         // GETM2DAROWIDFROMROWINDEX 0x006543B0: the file name is popped for more than 2 arguments alone (`0065441f CMP
         // argc,0x2 / JLE`), else it stays the empty name (constructed at 0x0065441A).
         let file = if args > 2 { m.pop_string()? } else { Arc::from("") };
-        let id = self.game.tables.and_then(|d| by_script::row_id(d, table, index, &file));
+        let id = by_script::row_id(self.game.tables(), table, index, &file);
         m.push(Value::Int(id.unwrap_or(-1)));
         Ok(())
     }
@@ -53,11 +53,9 @@ impl Functions<'_> {
         let table = m.pop_int()?;
         let hash = m.pop_int()?;
         let row = m.pop_int()?;
-        let v = self
-            .game
-            .tables
-            .filter(|_| table != HASHED_M2DA_NO_TABLE)
-            .and_then(|d| by_script::int_hashed(d, table, hash, row));
+        let v = (table != HASHED_M2DA_NO_TABLE)
+            .then(|| by_script::int_hashed(self.game.tables(), table, hash, row))
+            .flatten();
         m.push(Value::Int(v.unwrap_or(0)));
         Ok(())
     }

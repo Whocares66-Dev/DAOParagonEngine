@@ -1,5 +1,10 @@
 //! The script commands' handlers that apply, remove and list the effects an object holds, each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::ai::ai_slice;
+use crate::game::effects::life;
+use crate::game::effects::modify_property;
+use crate::game::effects::queries;
+use crate::game::effects::record;
 use crate::game::effects::record::prepare;
 use crate::game::effects::script_commands::CREATOR_ANY;
 use crate::game::effects::{
@@ -7,6 +12,7 @@ use crate::game::effects::{
     TYPE_VISUAL_EFFECT, creator_of,
 };
 use crate::game::effects::{death::has_top_death_effect, queries::effects_flags};
+use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{GET_EFFECTS, REMOVE_EFFECT_MODIFY_PROPERTY};
 use crate::scripting::machine::Machine;
@@ -45,7 +51,7 @@ impl Functions<'_> {
             crate::world::creature::immortal::set_immortal(self.game.world, target, 0);
         }
         prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
-        crate::game::effects::life::apply_effect_on_object(&mut self.game, target, e); // CALL 0x007A1A20 at 0x0065CB5C
+        life::apply_effect_on_object(&mut self.game, target, e); // CALL 0x007A1A20 at 0x0065CB5C
         Ok(())
     }
 
@@ -80,7 +86,7 @@ impl Functions<'_> {
         // The location's two vectors as they are: its position (+0x0, `SetVector(0)` at 0x0065C986) and its orientation
         // (+0x10, `SetVector(1)` at 0x0065C9AF), (0, 0, 0) for a location whose orientation was never set.
         e.script.set_vectors(vec![l.position, l.vector()]);
-        crate::game::effects::life::hold_effect(&mut self.game, l.area, e);
+        life::hold_effect(&mut self.game, l.area, e);
         Ok(())
     }
 
@@ -98,7 +104,7 @@ impl Functions<'_> {
             && e.duration_type != DURATION_DEATH
         {
             let id = e.id;
-            crate::game::effects::life::remove_effects_where(&mut self.game, target, |held| held.id == id);
+            life::remove_effects_where(&mut self.game, target, |held| held.id == id);
         }
         Ok(())
     }
@@ -111,7 +117,7 @@ impl Functions<'_> {
         let ability = m.pop_int()?;
         let creator = m.pop_object()?;
         // CMP EAX,-1 / JZ at 0x00673A5C: only -1 omits CreatorIs, and OBJECT_INVALID is -1.
-        crate::game::effects::life::remove_effects_where(&mut self.game, target, |e| {
+        life::remove_effects_where(&mut self.game, target, |e| {
             (kind == 0 || e.kind == kind)
                 && (ability <= 0 || e.ability == ability)
                 && (creator == CREATOR_ANY || e.creator == creator)
@@ -129,9 +135,9 @@ impl Functions<'_> {
         let target = m.pop_object()?;
         let ignore_injuries = m.pop_int()? != 0;
         let death = m.pop_int()? != 0;
-        let data = self.game.tables;
-        let ignores_death = |kind: i32| data.and_then(|d| d.m2da_int(136, "IgnoreDeath", kind, "")).unwrap_or(0) != 0;
-        crate::game::effects::life::remove_effects_where(&mut self.game, target, |e| {
+        let data = self.game.tables();
+        let ignores_death = |kind: i32| data.m2da_int(136, "IgnoreDeath", kind, "").unwrap_or(0) != 0;
+        life::remove_effects_where(&mut self.game, target, |e| {
             !(ignore_injuries && (500_001..=500_099).contains(&e.ability)) && !(death && ignores_death(e.kind))
         });
         Ok(())
@@ -158,7 +164,7 @@ impl Functions<'_> {
         // the holders' removals, and the REMOVE_EFFECT events they raise, come in that order.
         let here = self.game.world.objects_by_x(area);
         for id in here {
-            crate::game::effects::life::remove_effects_where(&mut self.game, id, |e| {
+            life::remove_effects_where(&mut self.game, id, |e| {
                 e.creator == creator && (ability == 0 || e.ability == ability)
             });
         }
@@ -196,7 +202,7 @@ impl Functions<'_> {
         holders.extend(area);
         let found: Vec<EffectData> = holders
             .into_iter()
-            .flat_map(|id| crate::game::effects::queries::effects_on(self.game.world, id, kind, 0, creator))
+            .flat_map(|id| queries::effects_on(self.game.world, id, kind, 0, creator))
             .filter(|e| !e.invalid && (ability == 0 || e.ability == ability))
             .collect();
         let handles = found
@@ -256,14 +262,13 @@ impl Functions<'_> {
         let duration = m.pop_float()?;
         let ability = m.pop_int()?;
         let creator = creator_of(self.game.world, creator);
-        let mut e =
-            crate::game::effects::record::new_effect(self.game.world, self.game.tables, TYPE_VISUAL_EFFECT, creator);
+        let mut e = record::new_effect(self.game.world, self.game.tables, TYPE_VISUAL_EFFECT, creator);
         e.duration_type = duration_type;
-        e.duration_ms = crate::ai::ai_slice::ms_of(duration) as i32;
+        e.duration_ms = ai_slice::ms_of(duration) as i32;
         e.ability = ability;
         e.script.set_ints(vec![vfx]);
         if self.game.world.get(target).is_some_and(|o| o.kind.is_object()) {
-            crate::game::effects::life::hold_effect(&mut self.game, target, e);
+            life::hold_effect(&mut self.game, target, e);
         }
         Ok(())
     }
@@ -285,7 +290,7 @@ impl Functions<'_> {
             } else {
                 1.0
             };
-            crate::game::effects::modify_property::modify_properties(&mut self.game, m.caller, &e, sign);
+            modify_property::modify_properties(&mut self.game, m.caller, &e, sign);
         }
         Ok(())
     }
@@ -304,9 +309,9 @@ impl Functions<'_> {
         // 0x006722D4, past the members' walk).
         let Some(mut e) = e else { return Ok(()) };
         prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
-        for member in crate::game::party::membership::members(self.game.world) {
+        for member in membership::members(self.game.world) {
             if self.game.world.get(member).is_some() && !(exclude_creator && member == creator) {
-                crate::game::effects::life::apply_effect_on_object(&mut self.game, member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
+                life::apply_effect_on_object(&mut self.game, member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
             }
         }
         Ok(())

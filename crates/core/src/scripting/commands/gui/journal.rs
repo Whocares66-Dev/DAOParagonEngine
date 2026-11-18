@@ -1,5 +1,6 @@
 //! The journal script commands' handlers (LogStoryEvent, CloseQuestGroup, RemoveQuest, SetStoryPlot), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::party::membership;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::CLOSE_QUEST_GROUP;
 use crate::scripting::machine::Machine;
@@ -47,7 +48,7 @@ impl Functions<'_> {
         // 0x005D57C0, `JZ` at 0x00663E1A) or a journal, the module's (`GetJournal` 0x005D5810 null without a
         // module, `JZ` at 0x00663E31).
         let plot = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663DEC
-        let party = crate::game::party::membership::get_party(self.game.world); // CALL 0x005D57C0 at 0x00663E13
+        let party = membership::get_party(self.game.world); // CALL 0x005D57C0 at 0x00663E13
         let journal = self.game.world.get(self.game.world.module()).is_some(); // CALL 0x005D5810 at 0x00663E28
         if party.is_none() || !journal {
             return Ok(());

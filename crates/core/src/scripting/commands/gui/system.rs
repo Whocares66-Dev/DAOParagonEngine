@@ -80,15 +80,15 @@ impl Functions<'_> {
         let label = m.pop_string()?;
         let text = if &*heading == "OnlineOptions" {
             "Access Denied".to_owned()
-        } else if self.game.tables.is_some_and(|d| d.run_cutscene_launch())
+        } else if self.game.tables().run_cutscene_launch()
             && heading.eq_ignore_ascii_case("DebugOptions")
             && label.eq_ignore_ascii_case("SkipCharGen")
         {
             "1".to_owned()
         } else {
             self.game
-                .tables
-                .and_then(|d| d.ini_value(&heading, &label))
+                .tables()
+                .ini_value(&heading, &label)
                 // ReadIniString 0x004E1BF0 fails on a count of 0xFF (CMP at 0x004E1C66) or 0xFE (0x004E1C6E).
                 .filter(|v| !matches!(v.encode_utf16().count(), 0xFE | 0xFF) && v != "(UNASSIGNED)")
                 .unwrap_or_default()
@@ -140,7 +140,7 @@ impl Functions<'_> {
     // can't be read can't be played. "" or an unknown UID: 0.
     pub(crate) fn get_prc_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
         let uid = m.pop_string()?;
-        let whole = !uid.is_empty() && self.game.tables.is_some_and(|d| d.addin_whole(&uid));
+        let whole = !uid.is_empty() && self.game.tables().addin_whole(&uid);
         m.push(Value::Int(whole.into()));
         Ok(())
     }
@@ -203,7 +203,7 @@ impl Functions<'_> {
     // entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon makes no such
     // connection, so it lists none and only the add-ins count.
     pub(crate) fn is_prc_available(&mut self, m: &mut Machine) -> Result<(), String> {
-        let listed = self.game.tables.is_some_and(|d| d.addin_count() > 0); // the manager's list, CALL 0x0066D955
+        let listed = self.game.tables().addin_count() > 0; // the manager's list, CALL 0x0066D955
         m.push(Value::Int(listed.into())); // StackPushInteger, CALL 0x0066D9DF
         Ok(())
     }

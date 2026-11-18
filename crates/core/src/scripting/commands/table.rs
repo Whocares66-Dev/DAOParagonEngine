@@ -11,6 +11,7 @@
 //! whose handler is not ported. The caller answers both as `ExecuteCommand` answers its null slot, -642 with nothing
 //! popped.
 
+use crate::gui::script_commands;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names as n;
 use crate::scripting::machine::Machine;
@@ -431,8 +432,8 @@ pub(crate) static HANDLERS: [Option<Handler>; COMMANDS] = {
     t[n::PLAY_SOUND_SET as usize] = Some(|f, m, _, args| f.play_sound_set(m, args));
     t[n::PLAY_SOUND_OBJECT as usize] = Some(|f, m, _, _| f.play_sound_object(m));
     t[n::STOP_SOUND_OBJECT as usize] = Some(|f, m, _, _| f.stop_sound_object(m));
-    t[n::PLAY_MUSIC as usize] = Some(|_, m, _, _| crate::gui::script_commands::play_or_stop_music(m));
-    t[n::STOP_MUSIC as usize] = Some(|_, m, _, _| crate::gui::script_commands::play_or_stop_music(m));
+    t[n::PLAY_MUSIC as usize] = Some(|_, m, _, _| script_commands::play_or_stop_music(m));
+    t[n::STOP_MUSIC as usize] = Some(|_, m, _, _| script_commands::play_or_stop_music(m));
     t[n::SET_MUSIC_INTENSITY as usize] = Some(|f, m, _, _| f.set_music_intensity(m));
     t[n::ACTIVATE_SOUND_BY_TAG as usize] = Some(|f, m, _, _| f.activate_sound_by_tag(m));
     t[n::SET_MUSIC_VOLUME_STATE_BY_TAG as usize] = Some(|f, m, _, _| f.set_music_volume_state_by_tag(m));

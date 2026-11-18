@@ -1,5 +1,7 @@
 //! The projectile script commands' handlers (FireProjectile, FireHomingProjectile, the impact events), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::commands::script_commands;
+use crate::game::effects::projectiles;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE};
@@ -45,7 +47,7 @@ impl Functions<'_> {
         let caster = m.pop_object()?;
         let target = m.pop_object()?;
         let ability = m.pop_int()?;
-        let l = crate::game::commands::script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(self.game.world, m)?;
         let delay = if args > 4 { m.pop_int()? } else { 0 };
         let me = m.caller;
         let delay = delay.wrapping_add(self.random(150));
@@ -88,7 +90,7 @@ impl Functions<'_> {
         let crust = m.pop_int()?;
         let wide_angle = command == FIRE_PROJECTILE && m.pop_int()? != 0;
         let event_target = m.pop_object()?;
-        let id = crate::game::effects::projectiles::fire_projectile(
+        let id = projectiles::fire_projectile(
             self.game.world,
             self.game.tables,
             kind,

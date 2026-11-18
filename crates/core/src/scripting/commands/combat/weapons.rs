@@ -1,6 +1,9 @@
 //! The weapon script commands' handlers (GetWeaponStyle, the weapon's ratings, SwitchWeaponSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat;
 use crate::game::combat::script_commands::WEAPON_DEFAULT;
+use crate::game::items;
+use crate::game::items::equipment;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::GET_WEAPON_ARMOR_PENETRATION;
 use crate::scripting::machine::Machine;
@@ -13,10 +16,7 @@ impl Functions<'_> {
         // spells_combat.md): the style of its combat animation set, 0 for anything not a
         // creature. The set is not kept: it is taken from the weapons in hand (items.rs).
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        m.push(Value::Int(crate::game::items::equipment::weapon_style(
-            self.game.world,
-            o,
-        )));
+        m.push(Value::Int(equipment::weapon_style(self.game.world, o)));
         Ok(())
     }
 
@@ -24,11 +24,7 @@ impl Functions<'_> {
         // DEPRECATED_GetCreatureStrengthModifier (0x0066A490, spells_combat.md): computes
         // nothing; 0 for a creature (which has its stats), -1 for anything else.
         let o = m.pop_object()?;
-        m.push(Value::Int(if crate::game::combat::is_creature(self.game.world, o) {
-            0
-        } else {
-            -1
-        }));
+        m.push(Value::Int(if combat::is_creature(self.game.world, o) { 0 } else { -1 }));
         Ok(())
     }
 
@@ -47,19 +43,15 @@ impl Functions<'_> {
             None
         };
         let main_hand = m.pop_int()? == 1;
-        let valid = crate::game::combat::is_creature(self.game.world, o)
-            && target.is_none_or(|t| crate::game::combat::is_creature(self.game.world, t));
+        let valid =
+            combat::is_creature(self.game.world, o) && target.is_none_or(|t| combat::is_creature(self.game.world, t));
         m.push(match (command, valid) {
             (699, false) => Value::Int(-1),
             (_, false) => Value::Float(WEAPON_DEFAULT),
-            (699, true) => Value::Int(crate::game::items::equipment::weapon_column(
-                self.game.world,
-                self.game.tables(),
-                o,
-                main_hand,
-                command,
-            ) as i32),
-            _ => Value::Float(crate::game::items::equipment::weapon_column(
+            (699, true) => {
+                Value::Int(equipment::weapon_column(self.game.world, self.game.tables(), o, main_hand, command) as i32)
+            }
+            _ => Value::Float(equipment::weapon_column(
                 self.game.world,
                 self.game.tables(),
                 o,
@@ -90,8 +82,8 @@ impl Functions<'_> {
         // count is switched to, -1 the next after the active one, any other number nothing. Nothing is pushed.
         let o = m.pop_object()?;
         let set = m.pop_int()?;
-        if crate::game::combat::is_creature(self.game.world, o) {
-            crate::game::items::switch_weapon_set(&mut self.game, o, set);
+        if combat::is_creature(self.game.world, o) {
+            items::switch_weapon_set(&mut self.game, o, set);
         }
         Ok(())
     }

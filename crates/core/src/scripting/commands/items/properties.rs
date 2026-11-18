@@ -1,5 +1,12 @@
 //! The script commands' handlers of an item's own values (its getters and setters, sub-items, visual effects, stats), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::animation::character;
+use crate::game::effects::property_vfx;
+use crate::game::items::can_use;
+use crate::game::items::equipment;
+use crate::game::items::inventory;
+use crate::game::items::item_props;
+use crate::game::items::stacking;
 use crate::game::items::{BITM_BASE, SLOT_INVALID};
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
@@ -11,6 +18,7 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::tables::bitm_base;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -26,10 +34,7 @@ impl Functions<'_> {
             OBJECT_INVALID
         };
         let slot = usize::try_from(m.pop_int()?).ok();
-        if let (Some(slot), true) = (
-            slot,
-            crate::game::items::inventory::item(self.game.world, item).is_some(),
-        ) {
+        if let (Some(slot), true) = (slot, inventory::item(self.game.world, item).is_some()) {
             if command == ADD_ITEM_SUB_ITEM {
                 crate::game::items::runes::attach_rune(&mut self.game, item, rune, slot);
             } else {
@@ -43,7 +48,7 @@ impl Functions<'_> {
         // GetItemSubItems (0x00670BE0, DAOLib dev/script_commands/items.md): the item's rune vector as it is,
         // an empty slot included; an empty object[] for no item.
         let item = m.pop_object()?;
-        let runes = crate::game::items::inventory::item(self.game.world, item)
+        let runes = inventory::item(self.game.world, item)
             .map_or_else(Vec::new, |i| i.runes.iter().map(|&r| Value::Object(r)).collect());
         m.push(Value::array(0x43, runes));
         Ok(())
@@ -52,7 +57,7 @@ impl Functions<'_> {
     pub(crate) fn add_item_visual_effect_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let vfx = m.pop_int()?;
-        crate::game::effects::property_vfx::add_item_visual_effect(&mut self.game, item, vfx);
+        property_vfx::add_item_visual_effect(&mut self.game, item, vfx);
         Ok(())
     }
 
@@ -64,7 +69,7 @@ impl Functions<'_> {
         } else {
             None
         };
-        crate::game::effects::property_vfx::remove_item_visual_effects(&mut self.game, item, id);
+        property_vfx::remove_item_visual_effects(&mut self.game, item, id);
         Ok(())
     }
 
@@ -79,20 +84,20 @@ impl Functions<'_> {
             // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
             // dev/script_commands/items.md): for an item that stacks its StackSize or its
             // stack, else 1 (runes, made ammunition); 0 for no item.
-            match crate::game::items::inventory::item(self.game.world, item) {
+            match inventory::item(self.game.world, item) {
                 None => 0,
-                Some(_) if !crate::game::items::stacking::stacks(self.game.world, self.game.tables(), item) => 1,
+                Some(_) if !stacking::stacks(self.game.world, self.game.tables(), item) => 1,
                 Some(i) if command == GET_ITEM_STACK_SIZE => i.stack,
-                Some(_) => crate::game::items::stacking::max_stack(self.game.world, self.game.tables(), item),
+                Some(_) => stacking::max_stack(self.game.world, self.game.tables(), item),
             }
         // GetItemEquipSlot 0x00665410 (the wearer's Equipment, active slots then every weapon set; 255 when not worn).
         } else if command == GET_ITEM_EQUIP_SLOT {
-            let o = crate::game::items::inventory::item(self.game.world, item).map(|i| i.owner);
+            let o = inventory::item(self.game.world, item).map(|i| i.owner);
             o.and_then(|o| self.game.world.get(o))
                 .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
                 .unwrap_or(SLOT_INVALID)
         } else {
-            crate::game::items::inventory::item(self.game.world, item).map_or(0, |i| match command {
+            inventory::item(self.game.world, item).map_or(0, |i| match command {
                 // GetBaseItemType 0x0065E2C0: handler (DAOLib dev/script_commands)
                 GET_BASE_ITEM_TYPE => i.base_item,
                 // IsItemIndestructible 0x0066BDE0: handler (DAOLib dev/script_commands)
@@ -130,22 +135,20 @@ impl Functions<'_> {
         if command == SET_ITEM_MATERIAL_TYPE {
             // SetItemMaterialType's handler does nothing while any rune slot is filled (0x0066A013-0x0066A048,
             // DAOLib dev/script_commands/items.md).
-            if crate::game::items::inventory::item(self.game.world, item)
-                .is_some_and(|i| i.runes.iter().all(|r| *r == OBJECT_INVALID))
-            {
-                crate::game::items::inventory::set_material(&mut self.game, item, v);
+            if inventory::item(self.game.world, item).is_some_and(|i| i.runes.iter().all(|r| *r == OBJECT_INVALID)) {
+                inventory::set_material(&mut self.game, item, v);
             }
         } else if command == SET_ITEM_STACK_SIZE {
             // SetItemStackSize (0x0066A8A0, items.md): an item that stacks alone; the size
             // at most its StackSize and at least 0 (not 1, as script.ldf says); asked 0 or less,
             // the item is then destroyed, out of its holder.
-            if crate::game::items::stacking::stacks(self.game.world, self.game.tables(), item) {
-                let most = crate::game::items::stacking::max_stack(self.game.world, self.game.tables(), item);
+            if stacking::stacks(self.game.world, self.game.tables(), item) {
+                let most = stacking::max_stack(self.game.world, self.game.tables(), item);
                 let size = v.clamp(0, most);
                 // `CMP size,[+0x5F0] / JZ` at 0x0066A94B: a size equal to the item's own sets and destroys nothing
                 // (an item at 0 asked for 0 stays); 0x0066A95A then tests the clamped size, not the asked one.
-                if crate::game::items::inventory::item(self.game.world, item).is_some_and(|i| i.stack != size) {
-                    if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
+                if inventory::item(self.game.world, item).is_some_and(|i| i.stack != size) {
+                    if let Some(i) = inventory::item_mut(self.game.world, item) {
                         i.stack = size;
                     }
                     if size <= 0 {
@@ -153,7 +156,7 @@ impl Functions<'_> {
                         // `CCItem::ForScript_DestroyObject` 0x00752C90, out of its holder now, destroyed by
                         // its event 0xB.
                         let now = self.game.world.now;
-                        crate::game::items::inventory::for_script_destroy_object(&mut self.game, item, 0, now); // CALL EDX at 0x0066A96D
+                        inventory::for_script_destroy_object(&mut self.game, item, 0, now); // CALL EDX at 0x0066A96D
                     }
                 }
             }
@@ -166,7 +169,7 @@ impl Functions<'_> {
             // the item's holder (+0x448, `GetCreatureById` at 0x0065D834), not its wearer (+0x4A8): an item held in the
             // backpack writes its slot's heraldry too.
             let heraldry = v & 0xFF;
-            let holder = crate::game::items::inventory::item_mut(self.game.world, item).map(|i| {
+            let holder = inventory::item_mut(self.game.world, item).map(|i| {
                 i.heraldry = heraldry; // 0x0065D820
                 (i.owner, i.base_item) // 0x0065D826
             });
@@ -174,19 +177,19 @@ impl Functions<'_> {
             let holder =
                 holder.filter(|&(h, _)| self.game.world.get(h).is_some_and(|o| o.kind == ObjectType::Creature));
             if let Some((holder, base)) = holder {
-                let mask = crate::tables::bitm_base::equippable_slots(self.game.tables(), base) as u32;
-                let masked = crate::animation::character::mask_to_slot(mask); // call at 0x0065D854
-                let slot = crate::animation::character::slot_of_inventory_slot(i32::from(masked)); // 0x0065D85A
+                let mask = bitm_base::equippable_slots(self.game.tables(), base) as u32;
+                let masked = character::mask_to_slot(mask); // call at 0x0065D854
+                let slot = character::slot_of_inventory_slot(i32::from(masked)); // 0x0065D85A
                 if let Some(o) = self.game.world.get_mut(holder) {
                     o.creature.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
                 }
                 // `SetAppearance` with the holder's own appearance: `BuildModel` (0x006BDC70) unchanged.
-                crate::game::items::equipment::build_model(&mut self.game, holder, false);
+                equipment::build_model(&mut self.game, holder, false);
             }
         } else {
             // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).
-            let worn = crate::game::items::item_props::wearer(self.game.world, item).is_some();
-            if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
+            let worn = item_props::wearer(self.game.world, item).is_some();
+            if let Some(i) = inventory::item_mut(self.game.world, item) {
                 match command {
                     SET_ITEM_DROPPABLE => i.droppable = v != 0,
                     // SetItemIrremovable 0x006654B0 (ForScript_SetItemIrremovable 0x00752BF0: the attribute set, the holder told)
@@ -203,7 +206,7 @@ impl Functions<'_> {
             if matches!(command, SET_ITEM_IRREMOVABLE | SET_ITEM_INDESTRUCTIBLE)
                 || (command == SET_ITEM_DAMAGED && !worn)
             {
-                crate::game::items::inventory::notify_holder(&mut self.game, item); // CALL EAX at 0x00752C1E (irremovable), 0x00752C5E (indestructible)
+                inventory::notify_holder(&mut self.game, item); // CALL EAX at 0x00752C1E (irremovable), 0x00752C5E (indestructible)
             }
         }
         Ok(())
@@ -217,10 +220,10 @@ impl Functions<'_> {
         // (0x005BDCF0), is a bare ret (items.md).
         let item = m.pop_object()?;
         let ability = m.pop_int()?;
-        if let Some(i) = crate::game::items::inventory::item_mut(self.game.world, item) {
+        if let Some(i) = inventory::item_mut(self.game.world, item) {
             i.ability = ability;
             // The holder's slot 0x28 with the item (`CALL EAX` at 0x00752DAE): a list location re-adds it.
-            crate::game::items::inventory::notify_holder(&mut self.game, item); // CALL EAX at 0x00752DAE
+            inventory::notify_holder(&mut self.game, item); // CALL EAX at 0x00752DAE
         }
         Ok(())
     }
@@ -229,7 +232,7 @@ impl Functions<'_> {
     pub(crate) fn get_item_stat(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let stat = m.pop_int()?;
-        m.push(Value::Float(crate::game::items::equipment::item_stat(
+        m.push(Value::Float(equipment::item_stat(
             self.game.world,
             self.game.tables(),
             item,
@@ -242,8 +245,8 @@ impl Functions<'_> {
         // GetItemAttackRating (0x0065E230, items.md): bitm_base's CombatRating at the base
         // item's row, no material or properties; 0.0 for no item.
         let item = m.pop_object()?;
-        let base = crate::game::items::inventory::item(self.game.world, item).map(|i| i.base_item);
-        let v = base.and_then(|b| self.game.tables?.m2da_float(BITM_BASE, "CombatRating", b, ""));
+        let base = inventory::item(self.game.world, item).map(|i| i.base_item);
+        let v = base.and_then(|b| self.game.tables().m2da_float(BITM_BASE, "CombatRating", b, ""));
         m.push(Value::Float(v.unwrap_or(0.0)));
         Ok(())
     }
@@ -251,7 +254,7 @@ impl Functions<'_> {
     pub(crate) fn scale_equipped_items_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let level = m.pop_int()?;
-        crate::game::items::equipment::scale_equipped_items(&mut self.game, creature, level);
+        equipment::scale_equipped_items(&mut self.game, creature, level);
         Ok(())
     }
 
@@ -286,7 +289,7 @@ impl Functions<'_> {
     pub(crate) fn can_use_item_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let creature = m.pop_object()?;
         let item = m.pop_object()?;
-        let can = crate::game::items::can_use::can_use_item(&mut self.game, creature, item);
+        let can = can_use::can_use_item(&mut self.game, creature, item);
         m.push(Value::Int(i32::from(can)));
         Ok(())
     }

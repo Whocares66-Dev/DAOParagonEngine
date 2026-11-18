@@ -3,6 +3,8 @@
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::creature::life;
+use crate::world::properties;
 use crate::world::properties::PropertyValue;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
@@ -33,7 +35,7 @@ impl Functions<'_> {
         // The talk table's text of the name's strref, where it has one with text.
         let text = |x: &crate::world::state::object::Object| {
             let strref = x.name.strref.filter(|&id| id >= 0);
-            strref.and_then(|id| self.game.tables.and_then(|d| d.string(id)))
+            strref.and_then(|id| self.game.tables().string(id))
         };
         // The id is tried as an object (`GetObjectById` 0x005D5BE0 at 0x0066BC1D), then as an area
         // (`GetAreaById` 0x005D5960 at 0x0066BC4F), then as the module (`GetModuleById` 0x005D5910 at 0x0066BC7A);
@@ -87,7 +89,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
         // below 0; an invalid object, 0. There is no dead flag.
-        crate::world::properties::read_property_tables(self.game.world, self.game.tables());
+        properties::read_property_tables(self.game.world, self.game.tables());
         m.push(Value::Int(self.game.world.is_dead(o).into()));
         Ok(())
     }
@@ -101,10 +103,7 @@ impl Functions<'_> {
         let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         let known_kind = PropertyValue::from_script(kind); // 0x0066CF60
         let v = match known_kind.filter(|_| creature) {
-            Some(kind) => {
-                crate::world::creature::life::property(self.game.world, self.game.tables(), o, property, kind)
-                    .unwrap_or(-1.0)
-            }
+            Some(kind) => life::property(self.game.world, self.game.tables(), o, property, kind).unwrap_or(-1.0),
             None => -1.0,
         };
         m.push(Value::Float(v));
@@ -120,7 +119,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let creature = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-        crate::world::properties::read_property_tables(self.game.world, self.game.tables());
+        properties::read_property_tables(self.game.world, self.game.tables());
         let v = match self.game.world.property_kind(o, property) {
             Some(kind) if creature => kind.script_number(),
             _ => 0,
@@ -140,7 +139,7 @@ impl Functions<'_> {
         // `SetCurrent`, MODIFIER `SetModifier`. Anything else writes nothing and notifies nothing.
         let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
         if let Some(kind) = PropertyValue::from_script(kind).filter(|_| creature) {
-            crate::world::creature::life::set_property(&mut self.game, o, property, kind, value);
+            life::set_property(&mut self.game, o, property, kind, value);
         }
         Ok(())
     }
