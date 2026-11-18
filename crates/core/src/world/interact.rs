@@ -235,7 +235,10 @@ pub fn set_mouse_over(world: &World, hovered: u32, id: u32) -> bool {
         && crate::game::combat::body_bag::body_bag(world, hovered) == id
         && world.get(id).is_some_and(|b| {
             b.kind == crate::world::state::object::ObjectType::Placeable
-                && b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref()
+                && b.placeable
+                    .as_ref()
+                    .map(|h| h.container.is_body_bag)
+                    .as_ref()
                     .copied()
                     .unwrap_or(0)
                     != 0
@@ -1096,11 +1099,9 @@ mod tests {
         assert!(!set_mouse_over(&world, lone, stray));
         // A creature recorded as the bag: not a placeable.
         let not_bag = world.add(ObjectType::Creature, "n", "n", 0, Vec3::ZERO);
-        if let Some(h) = world
-            .get_mut(not_bag)
-            .unwrap().placeable.as_mut() {
-    h.container.is_body_bag = 1;
-}
+        if let Some(h) = world.get_mut(not_bag).unwrap().placeable.as_mut() {
+            h.container.is_body_bag = 1;
+        }
         world.get_mut(lone).unwrap().insert_state("body_bag", not_bag as i32);
         assert!(!set_mouse_over(&world, lone, not_bag));
         // The bag destroyed: the recorded id names nothing.

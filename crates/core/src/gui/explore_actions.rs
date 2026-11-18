@@ -2042,7 +2042,11 @@ mod explore_mode_tests {
 
     /// The placeable's first action label, none where `RefreshActionLabels` never wrote it.
     fn label(w: &crate::world::World, p: u32) -> Option<String> {
-        w.get(p).unwrap().strings.get("action_label").cloned()
+        w.get(p)
+            .unwrap()
+            .placeable
+            .as_ref()
+            .and_then(|h| h.labels.primary_action.text.clone())
     }
 
     /// 0x0070CDD2, 0x0070CDE0, 0x0070CEEB: an object that is neither a creature (6) nor a placeable (10) is "standard", and

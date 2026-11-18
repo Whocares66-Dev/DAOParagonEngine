@@ -533,8 +533,8 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
     if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+        h.durability.health = 1;
+    }
     let c = creature_at(&mut w, area, 0.0);
     assert!(
         apply_on(

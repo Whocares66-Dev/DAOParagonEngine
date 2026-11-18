@@ -337,8 +337,8 @@ fn a_dead_placeable_of_a_removed_type_applied_at_once_is_destroyed_at_once() {
         };
         let p = standing(&mut w, case.appearance, 0);
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.durability.health = case.health;
-}
+            h.durability.health = case.health;
+        }
         functions(&mut w, &FourStates, None).for_script_set_placeable_state(p, 1, case.instant);
         assert_eq!(destroy_due(&w, p), case.destroyed.then_some(7.0), "{}", case.name);
     }
@@ -356,8 +356,8 @@ fn a_conversations_release_snaps_a_placeable_to_the_state_it_holds() {
     let p = standing(&mut w, 1, 2);
     let doomed = standing(&mut w, 5, 1);
     if let Some(h) = object(&mut w, doomed).placeable.as_mut() {
-    h.durability.health = 0;
-}
+        h.durability.health = 0;
+    }
     let mut f = functions(&mut w, &FourStates, None);
     assert_eq!(scene_objects::release_look_at(&mut f.game, p, None), None);
     assert_eq!(scene_objects::release_look_at(&mut f.game, doomed, None), None);
@@ -465,8 +465,8 @@ fn a_failed_model_applies_nothing() {
     let mut w = World::default();
     let p = standing(&mut w, 5, 2);
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.durability.health = 0;
-}
+        h.durability.health = 0;
+    }
     arrive(&mut w, p, true);
     assert_eq!(
         (interactive_byte(&w, p), labels(&w, p).0, look(&w, p)),
@@ -489,8 +489,8 @@ fn a_dead_placeable_of_a_removed_type_is_destroyed_as_its_model_arrives() {
         };
         let p = standing(&mut w, appearance, 0);
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.durability.health = health;
-}
+            h.durability.health = health;
+        }
         arrive(&mut w, p, false);
         assert_eq!(destroy_due(&w, p), due, "{case}");
     }
@@ -523,8 +523,8 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
         let p = standing(&mut w, appearance, 0);
         words(&mut w, p).set_transition_playing(true);
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.durability.health = health;
-}
+            h.durability.health = health;
+        }
         w.now = ENDED_AT;
         super::super::placeable_animation_done(&mut w, Some(&Looping), p);
         assert!(!transition_playing(&w, p), "{case}");
@@ -544,8 +544,8 @@ fn an_animations_end_clears_the_transition_and_removes_a_dead_placeable_3_s_on()
     };
     let p = standing(&mut w, 404, 0);
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.durability.health = 0;
-}
+        h.durability.health = 0;
+    }
     functions(&mut w, &gate, None).set_placeable_state(p, 1);
     assert!(!destroy_pending(&w, p), "not from the state's set");
     super::super::placeable_animation_done(&mut w, Some(&gate), p);

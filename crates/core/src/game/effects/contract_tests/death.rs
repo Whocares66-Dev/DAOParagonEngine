@@ -736,8 +736,8 @@ fn placeable(w: &mut World) -> u32 {
     let o = w.get_mut(p).unwrap();
     o.script = "keeper".into();
     if let Some(h) = o.placeable.as_mut() {
-    h.durability.health = 10;
-}
+        h.durability.health = 10;
+    }
     p
 }
 
@@ -754,7 +754,7 @@ fn a_dying_holders_health_is_brought_to_0_at_each_update() {
     #[rustfmt::skip]
     const CASES: [Case; 2] = [
         Case { case: "a creature", make: |w| drawn(w, "keeper"), dead: |w, c| w.is_dead(c), heal: |w, c| w.set_dead_for_test(c, false) },
-        Case { case: "a placeable", make: placeable, dead: |w, p| w.health_of(p) == 0, heal: |w, p| _ = w.get_mut(p).unwrap().insert_state("health", 10) },
+        Case { case: "a placeable", make: placeable, dead: |w, p| w.health_of(p) == 0, heal: |w, p| if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() { h.durability.health = 10 } },
     ];
     for Case { case, make, dead, heal } in CASES {
         let mut w = World::default();

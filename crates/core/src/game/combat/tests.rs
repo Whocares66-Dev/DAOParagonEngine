@@ -800,8 +800,8 @@ fn set_max_health_0x0065a330_stores_a_placeables_maximum_and_leaves_its_health()
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 40;
-}
+        h.durability.health = 40;
+    }
     for maximum in [70, 10, 0, -4] {
         call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(maximum)]);
         assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(p)]), [I(maximum)]);
@@ -832,7 +832,13 @@ fn set_max_health_0x0065a330_does_nothing_to_an_object_that_is_no_creature_or_pl
         assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(o)]), [I(-1)], "{kind:?}");
         let o = w.get(o).unwrap();
         assert!(o.properties.is_empty(), "{kind:?}");
-        assert!(!o.placeable.as_ref().map(|h| h.durability.max_health).is_some_and(|v| v != 0), "{kind:?}");
+        assert!(
+            !o.placeable
+                .as_ref()
+                .map(|h| h.durability.max_health)
+                .is_some_and(|v| v != 0),
+            "{kind:?}"
+        );
     }
 }
 
@@ -890,8 +896,8 @@ fn is_dead_and_get_health_agree() {
     // A placeable: its health (none set, 0); a waypoint 1; an item -1; no object -1, not dead.
     assert_eq!(check(&mut w, p), 0);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 30;
-}
+        h.durability.health = 30;
+    }
     assert_eq!(check(&mut w, p), 30);
     assert_eq!(check(&mut w, wp), 1);
     assert_eq!(check(&mut w, item), -1);
@@ -949,8 +955,8 @@ fn get_health_of_other_kinds_is_their_slot() {
     call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(70)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 30;
-}
+        h.durability.health = 30;
+    }
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(30)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(wp)]), [I(1)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(item)]), [I(-1)]);
@@ -1026,12 +1032,12 @@ fn is_dead_0x0065a3a0_of_a_placeable_is_its_health_at_or_below_0() {
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 30;
-}
+        h.durability.health = 30;
+    }
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(0)]);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = -2;
-}
+        h.durability.health = -2;
+    }
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
 }
 
@@ -1693,8 +1699,14 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
     );
     assert!(b.protection.plot);
     assert!(b.interaction.interactive);
-    assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(), Some(&1));
-    assert_eq!(b.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref(), Some(&(c as i32)));
+    assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag), Some(1));
+    assert_eq!(
+        b.placeable
+            .as_ref()
+            .and_then(|h| h.container.lootable_object.map(|o| o as i32))
+            .as_ref(),
+        Some(&(c as i32))
+    );
     assert_eq!(b.name.text.as_deref(), Some("Genlock"));
 }
 
@@ -2705,10 +2717,7 @@ fn set_creature_mana_or_stamina_0x0066cd00_sets_the_current() {
     let (mut w, c) = mana_world(true);
     call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(12)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(12)]);
-    assert_eq!(
-        w.get(c).map(|o| o.properties.value(MANA_STAMINA, CURRENT)),
-        Some(12.0)
-    );
+    assert_eq!(w.get(c).map(|o| o.properties.value(MANA_STAMINA, CURRENT)), Some(12.0));
 }
 
 /// The depletable's own SetCurrent (slot +0x2C, 0x0066CDAA) holds the value within 0 and the total: above the maximum
@@ -2762,10 +2771,7 @@ fn set_creature_mana_or_stamina_0x0066cd00_leaves_anything_not_a_creature() {
     w.get_mut(p).unwrap().properties.store(MANA_STAMINA, BASE, 30.0);
     w.get_mut(p).unwrap().properties.store(MANA_STAMINA, CURRENT, 20.0);
     assert!(call(&mut w, c, SET_CREATURE_MANA, &[O(p), I(5)]).is_empty());
-    assert_eq!(
-        w.get(p).map(|o| o.properties.value(MANA_STAMINA, CURRENT)),
-        Some(20.0)
-    );
+    assert_eq!(w.get(p).map(|o| o.properties.value(MANA_STAMINA, CURRENT)), Some(20.0));
     assert!(call(&mut w, c, SET_CREATURE_STAMINA, &[O(OBJECT_INVALID), I(5)]).is_empty());
 }
 
@@ -4903,8 +4909,8 @@ fn add_body_bag_of(w: &mut World, c: u32) -> u32 {
     let area = w.get(c).unwrap().area;
     let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
     if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
-    h.container.lootable_object = Some(c);
-}
+        h.container.lootable_object = Some(c);
+    }
     crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
     bag
 }

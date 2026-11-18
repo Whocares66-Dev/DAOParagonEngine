@@ -422,7 +422,7 @@ fn the_labels_are_the_actions_texts_or_a_question_mark_and_the_label() {
     ];
     for case in cases {
         let (mut w, p) = made_of(case.offers[0] * 10 + case.offers[1]);
-        object(&mut w, p).insert_string("action_label", "old".into());
+        object(&mut w, p).placeable.as_mut().unwrap().labels.primary_action.text = Some("old".into());
         if case.plot {
             object(&mut w, p).protection.plot = true;
         }
@@ -436,7 +436,7 @@ fn the_labels_are_the_actions_texts_or_a_question_mark_and_the_label() {
         );
     }
     let (mut w, p) = made_of(11);
-    object(&mut w, p).insert_string("action_label", "old".into());
+    object(&mut w, p).placeable.as_mut().unwrap().labels.primary_action.text = Some("old".into());
     no_rules(&mut w).refresh_action_labels(p, true);
     assert_eq!(labels(&w, p), (Some("old".into()), None), "no rules: nothing written");
 }
@@ -522,13 +522,13 @@ fn an_unlock_is_enabled_by_the_rogue_on_a_light_lock_or_by_the_key() {
         let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
         let o = object(&mut w, chest);
         if let Some(h) = o.placeable.as_mut() {
-    h.lock.key_required = case.key_required;
-}
+            h.lock.key_required = case.key_required;
+        }
         if let Some(h) = o.placeable.as_mut() {
-    h.lock.pick_lock = case.lock;
-}
+            h.lock.pick_lock = case.lock;
+        }
         if let Some(tag) = case.key_tag {
-            o.insert_string("key_tag", tag.into());
+            o.placeable.as_mut().unwrap().lock.key.name = tag.into();
         }
         if case.rogue {
             object(&mut w, creature)
@@ -556,9 +556,9 @@ fn the_unlocks_answer_makes_the_labels_disabled_or_enabled() {
     let creature = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
     if let Some(h) = object(&mut w, chest).placeable.as_mut() {
-    h.lock.key_required = 1;
-}
-    object(&mut w, chest).insert_string("key_tag", "key".into());
+        h.lock.key_required = 1;
+    }
+    object(&mut w, chest).placeable.as_mut().unwrap().lock.key.name = "key".into();
     assert!(!can_perform_placeable_action(
         &mut w,
         Some(&UnlockLabels),

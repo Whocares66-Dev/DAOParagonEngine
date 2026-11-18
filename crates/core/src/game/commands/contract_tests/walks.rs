@@ -377,8 +377,8 @@ fn use_fixture(kind: ObjectType, at: Vec3, command: impl Fn(u32) -> CommandData)
     set_health(&mut w, user, 10.0);
     let target = w.add(ObjectType::Placeable, "p", "p", area, at);
     if let Some(h) = w.get_mut(target).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+        h.durability.health = 1;
+    }
     w.add_command(user, command(target));
     events(&mut w);
     (w, user, target)
@@ -826,8 +826,8 @@ fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
     let t = w.add(ObjectType::Placeable, "t", "t", area, at);
     let o = w.get_mut(t).unwrap();
     if let Some(h) = o.placeable.as_mut() {
-    h.durability.health = 10;
-}
+        h.durability.health = 10;
+    }
     o.interaction_radius = radius;
     o.orientation = orientation;
     w.add_command(
@@ -2999,8 +2999,8 @@ fn a_creatures_move_to_a_placeable_in_reach_succeeds_using_nothing() {
 fn dead_since() -> Vec<(i32, i32)> {
     let (mut w, c, p, mut host, mut grid, now) = use_walking();
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 0;
-}
+        h.durability.health = 0;
+    }
     step_on(&mut w, &mut host, c, now, &mut grid);
     ended(&mut w, c)
 }
@@ -3094,10 +3094,8 @@ fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
     let (mut w, c, p, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 0.0));
     let o = w.get_mut(p).unwrap();
     o.position = Vec3::new(0.5, 0.0, 0.0);
-    if door {
-        if let Some(h) = o.placeable.as_mut() {
-    h.base_type = Some(1);
-}
+    if door && let Some(h) = o.placeable.as_mut() {
+        h.base_type = Some(1);
     }
     use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
     host.spot = None;
@@ -3109,8 +3107,8 @@ fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
 fn placeable_without_a_spot() -> Vec<(i32, i32)> {
     let (mut w, c, p) = using(ObjectType::Placeable, Vec3::new(3.0, 0.0, 0.0));
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+        h.durability.health = 1;
+    }
     step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
     ended(&mut w, c)
 }

@@ -465,47 +465,46 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         // Its health (+0x66C, as SetPlaceableHealth and damage leave it; the save's CurrentHealth): a gate bashed down
         // stays down after a load, not its template's again (#296).
         if let Some(h) = o.placeable.as_mut() {
-    h.durability.health = p.health as i32;
-}
+            h.durability.health = p.health as i32;
+        }
         // The rest `CCPlaceable::LoadFromStruct` (0x0074FE30) reads: MaxHealth (+0x670), Rank (+0x6BC), TreasureCategory (+0x6C0)
         // and PickLock (+0x5E0), a lock changed since the template's staying so. The trap's detection and disarm difficulties
         // (+0x644, +0x648; 16260, 16261) too, where the record has them: else the template's stay.
-        if let Some(d) = p.detect_check {
-            if let Some(h) = o.placeable.as_mut() {
-    h.trap.checks.detection = d;
-}
+        if let Some(d) = p.detect_check
+            && let Some(h) = o.placeable.as_mut()
+        {
+            h.trap.checks.detection = d;
         }
-        if let Some(d) = p.disarm_check {
-            if let Some(h) = o.placeable.as_mut() {
-    h.trap.checks.disarm = d;
-}
+        if let Some(d) = p.disarm_check
+            && let Some(h) = o.placeable.as_mut()
+        {
+            h.trap.checks.disarm = d;
         }
         if let Some(h) = o.placeable.as_mut() {
-    h.durability.max_health = p.max_health as i32;
-}
+            h.durability.max_health = p.max_health as i32;
+        }
         if let Some(h) = o.placeable.as_mut() {
-    h.container.treasure_rank = p.rank;
-}
-        o.insert_state(
-            paragon_core::world::objects::placeables::TREASURE_CATEGORY,
-            p.treasure_group,
-        );
+            h.container.treasure_rank = p.rank;
+        }
         if let Some(h) = o.placeable.as_mut() {
-    h.lock.pick_lock = p.pick_lock;
-}
+            h.container.treasure_category = p.treasure_group;
+        }
+        if let Some(h) = o.placeable.as_mut() {
+            h.lock.pick_lock = p.pick_lock;
+        }
         // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
         // (+0x664 is read whatever the flag, as it is saved whatever the flag: 0x0074D600.)
-        if let Some(creature) = p.lootable_object {
-            if let Some(h) = o.placeable.as_mut() {
-    h.container.lootable_object = Some(creature);
-}
+        if let Some(creature) = p.lootable_object
+            && let Some(h) = o.placeable.as_mut()
+        {
+            h.container.lootable_object = Some(creature);
         }
         // Its corpse's appearance (+0x668, LootableCreatureAppearanceType): what names the model a decayed bag is drawn
         // and met by (`level::corpse_model_of`), kept by the save as the engine's is.
-        if let Some(appearance) = p.lootable_appearance.filter(|&a| a != 0) {
-            if let Some(h) = o.placeable.as_mut() {
-    h.container.body_bag_appearance = appearance.into();
-}
+        if let Some(appearance) = p.lootable_appearance.filter(|&a| a != 0)
+            && let Some(h) = o.placeable.as_mut()
+        {
+            h.container.body_bag_appearance = appearance.into();
         }
         set_vars(&mut o.locals, &p.vars);
         if !p.event_script.is_empty() {
@@ -877,8 +876,8 @@ mod tests {
             max_health: 50.0,
             ..Default::default()
         });
-        assert_eq!(state_of(&world, id, "health"), Some(20));
-        assert_eq!(state_of(&world, id, "max_health"), Some(50));
+        assert_eq!(state_of(&world, id, "placeable.durability.health"), Some(20));
+        assert_eq!(state_of(&world, id, "placeable.durability.max_health"), Some(50));
     }
 
     /// SetObjectInteractive with 0x3EE6 (0x0074FEEB) comes after SetCurrentHealth: a saved health of 0 on an empty placeable
@@ -924,7 +923,7 @@ mod tests {
             lootable_object: Some(7),
             ..Default::default()
         });
-        assert_eq!(state_of(&world, id, "body_bag_of"), Some(7));
+        assert_eq!(state_of(&world, id, "placeable.container.lootable_object"), Some(7));
     }
 
     /// Rank (0x3F7D), PickLock (0x3F82) and TreasureCategory (0x3F7E) replace the template's.
@@ -932,8 +931,8 @@ mod tests {
     fn load_from_struct_0x0074fe30_rank_lock_and_treasure_are_the_saves() {
         let (mut world, id) = placeable_in_world();
         if let Some(h) = world.get_mut(id).unwrap().placeable.as_mut() {
-    h.lock.pick_lock = 10;
-}
+            h.lock.pick_lock = 10;
+        }
         let saved = SavedPlaceable {
             active: true,
             rank: 3,
@@ -946,9 +945,9 @@ mod tests {
             id,
             &saved,
         );
-        assert_eq!(state_of(&world, id, "treasure_rank"), Some(3));
-        assert_eq!(state_of(&world, id, "pick_lock_level"), Some(40));
-        assert_eq!(state_of(&world, id, "placeable_treasure_category"), Some(6));
+        assert_eq!(state_of(&world, id, "placeable.container.treasure_rank"), Some(3));
+        assert_eq!(state_of(&world, id, "placeable.lock.pick_lock"), Some(40));
+        assert_eq!(state_of(&world, id, "placeable.container.treasure_category"), Some(6));
     }
 
     /// 0x0074FFCD: the lootable creature appearance (0x3F81, +0x668) is kept as saved.
@@ -993,11 +992,11 @@ mod tests {
         let (mut world, id) = placeable_in_world();
         let o = world.get_mut(id).unwrap();
         if let Some(h) = o.placeable.as_mut() {
-    h.trap.checks.detection = 5;
-}
+            h.trap.checks.detection = 5;
+        }
         if let Some(h) = o.placeable.as_mut() {
-    h.trap.checks.disarm = 6;
-}
+            h.trap.checks.disarm = 6;
+        }
         let saved = SavedPlaceable {
             active: true,
             detect_check: Some(9),
@@ -1009,8 +1008,8 @@ mod tests {
             id,
             &saved,
         );
-        assert_eq!(state_of(&world, id, "trap_detection_difficulty"), Some(9));
-        assert_eq!(state_of(&world, id, "trap_disarm_difficulty"), Some(6));
+        assert_eq!(state_of(&world, id, "placeable.trap.checks.detection"), Some(9));
+        assert_eq!(state_of(&world, id, "placeable.trap.checks.disarm"), Some(6));
     }
 
     /// The item list (0x3F5F, the item location's load at 0x007500AB) puts the saved items in the placeable, in order.
@@ -1057,8 +1056,8 @@ mod tests {
             useable: true,
             ..Default::default()
         });
-        assert_eq!(state_of(&world, id, "health"), Some(30));
-        assert_eq!(state_of(&world, id, "max_health"), Some(10));
+        assert_eq!(state_of(&world, id, "placeable.durability.health"), Some(30));
+        assert_eq!(state_of(&world, id, "placeable.durability.max_health"), Some(10));
     }
 
     /// SetCurrentHealth (slot 0x124, 0x0074E8E0) with a saved 0: a type removed when dead has its shapes take Items alone; a
@@ -1096,11 +1095,9 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074fe30_no_saved_lootable_appearance_keeps_the_one_it_had() {
         let (mut world, id) = placeable_in_world();
-        if let Some(h) = world
-            .get_mut(id)
-            .unwrap().placeable.as_mut() {
-    h.container.body_bag_appearance = 4;
-}
+        if let Some(h) = world.get_mut(id).unwrap().placeable.as_mut() {
+            h.container.body_bag_appearance = 4;
+        }
         let saved = SavedPlaceable {
             active: true,
             lootable_appearance: None,
@@ -1122,8 +1119,8 @@ mod tests {
     fn load_from_struct_0x0074fe30_no_saved_lootable_object_keeps_the_link() {
         let (mut world, id) = placeable_in_world();
         if let Some(h) = world.get_mut(id).unwrap().placeable.as_mut() {
-    h.container.lootable_object = Some(9 as u32);
-}
+            h.container.lootable_object = Some(9_u32);
+        }
         let saved = SavedPlaceable {
             active: true,
             lootable_object: None,
@@ -1134,7 +1131,7 @@ mod tests {
             id,
             &saved,
         );
-        assert_eq!(state_of(&world, id, "body_bag_of"), Some(9));
+        assert_eq!(state_of(&world, id, "placeable.container.lootable_object"), Some(9));
     }
 
     /// 0x0075003B stores the byte as +0x5EC with no `ForScript_SetTrapDetected` (0x0074FBD0): a trap saved undetected is

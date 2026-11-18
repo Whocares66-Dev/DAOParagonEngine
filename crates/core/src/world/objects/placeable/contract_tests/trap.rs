@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::game::traps::{
-    PLACEABLE_COLLISION, PlaceableCollisions, TRAP_FLAG, TRAP_TRIGGERED, TRIGGER_MARGIN,
-    raise_placeable_collision_event, raise_trap_triggered_event, trap_on_use,
+    PLACEABLE_COLLISION, PlaceableCollisions, TRAP_TRIGGERED, TRIGGER_MARGIN, raise_placeable_collision_event,
+    raise_trap_triggered_event, trap_on_use,
 };
 use crate::scripting::commands::names::SET_TRAP_DETECTED;
 use std::collections::HashSet;
@@ -32,8 +32,8 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
     assert_eq!(due, [(EVENT_TRAP_TRIGGERED, user)]);
     let (mut w, p, hero) = trap_and_hero();
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.trap.flag = 1;
-}
+        h.trap.flag = 1;
+    }
     assert!(trap_on_use(&mut w, p, hero), "the use ends");
     assert_eq!(w.waiting(), 1);
     let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
@@ -47,10 +47,10 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
     let cases = [("no flag", None, false), ("flag 0", Some(0), false), ("a user that is no creature", Some(1), true)];
     for (case, flag, other_user) in cases {
         let (mut w, p, hero) = trap_and_hero();
-        if let Some(f) = flag {
-            if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.trap.flag = f;
-}
+        if let Some(f) = flag
+            && let Some(h) = object(&mut w, p).placeable.as_mut()
+        {
+            h.trap.flag = f;
         }
         let user = if other_user {
             w.add(ObjectType::Placeable, "o", "o", 0, Vec3::ZERO)
@@ -68,8 +68,8 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
 fn a_trap_switched_off_sends_nothing_and_the_use_still_ends() {
     let (mut w, p, hero) = trap_and_hero();
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.trap.flag = 1;
-}
+        h.trap.flag = 1;
+    }
     object(&mut w, p).disabled_events.insert(TRAP_TRIGGERED);
     assert!(trap_on_use(&mut w, p, hero));
     assert_eq!(w.waiting(), 0);

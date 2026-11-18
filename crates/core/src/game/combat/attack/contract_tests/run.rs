@@ -81,8 +81,8 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
             Scene::AttackerPlaceable => {
                 a = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
                 if let Some(h) = w.get_mut(a).unwrap().placeable.as_mut() {
-    h.durability.health = 5;
-}
+                    h.durability.health = 5;
+                }
             }
             Scene::AttackerGone => a = OBJECT_INVALID,
             Scene::AttackerDisabled => hold_flags(&mut w, a, FLAG_SWING_DISABLED),
@@ -97,8 +97,8 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
             Scene::TargetPlaceableNoHealth => {
                 t = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
                 if let Some(h) = w.get_mut(t).unwrap().placeable.as_mut() {
-    h.durability.health = 0;
-}
+                    h.durability.health = 0;
+                }
             }
             Scene::TargetAt(at) => w.get_mut(t).unwrap().position = at,
             Scene::NoSight => sight = false,
@@ -218,8 +218,8 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
             Scene::AttackerPlaceable => {
                 a = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
                 if let Some(h) = w.get_mut(a).unwrap().placeable.as_mut() {
-    h.durability.health = 5;
-}
+                    h.durability.health = 5;
+                }
             }
             Scene::AttackerGone => a = OBJECT_INVALID,
             Scene::AttackerDisabled => hold_flags(&mut w, a, FLAG_SWING_DISABLED),
@@ -232,8 +232,8 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
             Scene::TargetPlaceableNoHealth => {
                 t = w.add(ObjectType::Placeable, "p", "p", area, TWO_AHEAD);
                 if let Some(h) = w.get_mut(t).unwrap().placeable.as_mut() {
-    h.durability.health = 0;
-}
+                    h.durability.health = 0;
+                }
             }
             _ => {}
         }
@@ -248,8 +248,8 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
     let area = w.get(t).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, TWO_AHEAD);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 3;
-}
+        h.durability.health = 3;
+    }
     assert!(shot(&mut w, &mut scripts, a, p).is_ok());
     assert!(pending_ran(&w, a));
     // The command result decides, not the hands: none set and the result 1 goes on, the result 0 fails -1 (0x007A65FC).

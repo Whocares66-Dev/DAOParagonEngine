@@ -477,8 +477,8 @@ mod tests {
         let here = w.get(hero).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+            h.durability.health = 1;
+        }
         call(&mut w, hero, SET_AI_LEVEL, &[O(plate), I(3)]);
         assert_eq!(held_ai_level(&w, plate), 3);
         call(&mut w, hero, SET_AI_LEVEL, &[O(plate), I(-1)]);
@@ -715,8 +715,8 @@ mod tests {
         let here = w.get(hero).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+            h.durability.health = 1;
+        }
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(w.get(plate).unwrap().ai_level.level, 1);
         w.put_in_area(plate, OTHER_AREA);
@@ -736,8 +736,8 @@ mod tests {
         let here = w.get(w.hero()).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
-    h.durability.health = 0;
-}
+            h.durability.health = 0;
+        }
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(held_ai_level(&w, plate), 0);
     }
@@ -750,8 +750,8 @@ mod tests {
         let here = w.get(w.hero()).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+            h.durability.health = 1;
+        }
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(held_ai_level(&w, plate), 1);
         w.get_mut(plate).unwrap().active = false;
@@ -790,8 +790,8 @@ mod tests {
         let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+            h.durability.health = 1;
+        }
         w.get_mut(p).unwrap().ai_level.level = 0;
         request_ai_level_update(&mut w, p);
         assert_eq!(held_ai_level(&w, p), 1);
@@ -826,8 +826,8 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+            h.durability.health = 1;
+        }
         w.get_mut(p).unwrap().ai_level.level = 0;
         w.get_mut(c).unwrap().ai_level.level = 3;
         set_current(&mut w, here);
@@ -843,8 +843,8 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+            h.durability.health = 1;
+        }
         set_current(&mut w, here);
         let once = (held_ai_level(&w, p), ai_level(&w, c), all_lists(&w));
         set_current(&mut w, here);

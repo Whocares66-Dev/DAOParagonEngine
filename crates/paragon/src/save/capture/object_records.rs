@@ -298,7 +298,8 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
 }
 
 pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlaceable {
-    let state = |k: &str| o.state.get(k).copied();
+    // The placeable's records (family 5's declarations walk them for the save); the constructor's where none is held.
+    let h = o.placeable.clone().unwrap_or_default();
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
     SavedPlaceable {
         plot_giver: o.map_marker.plot_giver,
@@ -312,15 +313,15 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         active: o.active,
         immortal: o.protection.immortal != 0,
         plot: o.protection.plot,
-        health: state("health").unwrap_or(0) as f32,
-        max_health: state("max_health").unwrap_or(0) as f32,
+        health: h.durability.health as f32,
+        max_health: h.durability.max_health as f32,
         event_script: o.script.clone(),
         items: items_of(world, &o.inventory),
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
-        treasure_group: state(paragon_core::world::objects::placeables::TREASURE_CATEGORY).unwrap_or(0),
-        rank: state(paragon_core::world::objects::placeables::TREASURE_RANK).unwrap_or(0),
+        treasure_group: h.container.treasure_category,
+        rank: h.container.treasure_rank,
         team: paragon_core::world::area_objects::team_id(o),
-        pick_lock: state("pick_lock_level").unwrap_or(0),
+        pick_lock: h.lock.pick_lock,
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
         // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer keeps its
         // low byte (0x0074D7D8 `MOV AL, byte ptr [EDI + 0x5ec]`), which scripts' 0 and 1 fill alike.
@@ -328,14 +329,14 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         // SavegameObjectDCDetectCheck / DCDisarmCheck (16260, 16261: +0x644, +0x648; DAOLib dev/SAVE_WRITER.md), written
         // wherever the struct's template has them (`CCPlaceable::SaveToStruct` 0x0074D600: `HasField` 0x004D9F90 at
         // 0x0074D7FA and 0x0074D81D), whatever value the placeable holds: 0 for one no template or save gave a trap.
-        detect_check: Some(state("trap_detection_difficulty").unwrap_or(0)),
-        disarm_check: Some(state("trap_disarm_difficulty").unwrap_or(0)),
+        detect_check: Some(h.trap.checks.detection),
+        disarm_check: Some(h.trap.checks.disarm),
         name_strref: None,
         // IsBodyBag (0x40D9) is the flag `SetIsBodyBag` stores (+0x600, `!= 0`, 0x0074D600), whatever the link; LootableObjectId
         // (0x40DA, +0x664) is the corpse the bag holds the loot of, -1 with none.
-        body_bag: state(paragon_core::world::objects::placeables::IS_BODY_BAG).unwrap_or(0) != 0,
-        lootable_object: state("body_bag_of").map(|c| c as u32),
-        lootable_appearance: state(paragon_core::world::doors::BODY_BAG_APPEARANCE)
+        body_bag: h.container.is_body_bag != 0,
+        lootable_object: h.container.lootable_object,
+        lootable_appearance: Some(h.container.body_bag_appearance)
             .filter(|&a| a != 0)
             .and_then(|a| u16::try_from(a).ok()),
         // The object's +0x3CC, written wherever the struct has the field (`HasField` tested at 0x0074D7B3, SetFloat 0x3F86 at
@@ -815,13 +816,11 @@ mod tests {
         world.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         world.get_mut(corpse).unwrap().creature.decay.dead_ms = 45_000.0;
         if let Some(h) = world.get_mut(bag).unwrap().placeable.as_mut() {
-    h.container.lootable_object = Some(corpse);
-}
-        if let Some(h) = world
-            .get_mut(bag)
-            .unwrap().placeable.as_mut() {
-    h.container.is_body_bag = 1;
-}
+            h.container.lootable_object = Some(corpse);
+        }
+        if let Some(h) = world.get_mut(bag).unwrap().placeable.as_mut() {
+            h.container.is_body_bag = 1;
+        }
         world.set_hostile(18, 0, true);
         world.set_hostile(18, 4, true);
 
@@ -863,7 +862,16 @@ mod tests {
         let c = fresh.get(corpse).unwrap();
         assert_eq!(c.state.get("body_bag"), Some(&(bag as i32)));
         assert_eq!(c.creature.decay.dead_ms, 45_000.0);
-        assert_eq!(fresh.get(bag).unwrap().placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref(), Some(&(corpse as i32)));
+        assert_eq!(
+            fresh
+                .get(bag)
+                .unwrap()
+                .placeable
+                .as_ref()
+                .and_then(|h| h.container.lootable_object.map(|o| o as i32))
+                .as_ref(),
+            Some(&(corpse as i32))
+        );
 
         let groups = world.saved_hostility_rows();
         let hostile_to = |a: i32| groups.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
@@ -892,11 +900,9 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        if let Some(h) = world
-            .get_mut(bag)
-            .unwrap().placeable.as_mut() {
-    h.container.body_bag_appearance = KEPT;
-}
+        if let Some(h) = world.get_mut(bag).unwrap().placeable.as_mut() {
+            h.container.body_bag_appearance = KEPT;
+        }
         let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
         assert_eq!(placeable.lootable_appearance, Some(3));
 
@@ -924,7 +930,10 @@ mod tests {
             fresh
                 .get(bag)
                 .unwrap()
-                .placeable.as_ref().map(|h| h.container.body_bag_appearance).as_ref(),
+                .placeable
+                .as_ref()
+                .map(|h| h.container.body_bag_appearance)
+                .as_ref(),
             Some(&KEPT)
         );
     }
@@ -1289,20 +1298,20 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         const KEPT: [(&str, i32); 6] = [
-            ("trap_detection_difficulty", 30),
-            ("trap_disarm_difficulty", 35),
-            ("max_health", 40),
-            ("treasure_rank", 2),
-            ("placeable_treasure_category", 7),
-            ("pick_lock_level", 25),
+            ("placeable.trap.checks.detection", 30),
+            ("placeable.trap.checks.disarm", 35),
+            ("placeable.durability.max_health", 40),
+            ("placeable.container.treasure_rank", 2),
+            ("placeable.container.treasure_category", 7),
+            ("placeable.lock.pick_lock", 25),
         ];
         let chest_o = world.get_mut(chest).unwrap();
         for (key, v) in KEPT {
-            chest_o.insert_state(key, v);
+            chest_o.set_word(key, v);
         }
         if let Some(h) = chest_o.placeable.as_mut() {
-    h.durability.health = 10;
-}
+            h.durability.health = 10;
+        }
         let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
 
         let mut fresh = World::default();
@@ -1322,16 +1331,16 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         if let Some(h) = fresh.get_mut(chest).unwrap().placeable.as_mut() {
-    h.lock.pick_lock = 10_000;
-}
+            h.lock.pick_lock = 10_000;
+        }
         {
             let mut f = paragon_core::scripting::delivery::functions(&mut fresh);
             savegame::saved_objects::apply_placeable(&mut f, chest, &placeable);
         }
-        let state = &fresh.get(chest).unwrap().state;
+        let kept = fresh.get(chest).unwrap();
         for (key, value) in KEPT {
-            assert_eq!(state.get(key), Some(&value), "{key}");
+            assert_eq!(kept.word(key), Some(value), "{key}");
         }
-        assert_eq!(state.get("health"), Some(&10));
+        assert_eq!(kept.word("placeable.durability.health"), Some(10));
     }
 }

@@ -80,7 +80,7 @@ pub fn no_patch_radius(personal_space: f32) -> f32 {
 
 /// A body bag's keys in its `Object.state`: the appearance of the creature it holds (`CCPlaceable` +0x668, cached by
 /// `CacheBodyBagAppearanceType` 0x0074CB30).
-pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
+pub const BODY_BAG_APPEARANCE: &str = "placeable.container.body_bag_appearance";
 
 /// `CCPlaceable::CacheBodyBagAppearanceType` (0x0074CB30): the first time it is asked (the cache, +0x668, at 0), the appearance row of
 /// a creature is kept, its word (+0x58 of its +0x7B0 record, 0x0074CB5B): the one the asker passes (the decay step's
@@ -89,19 +89,29 @@ pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
 /// model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius (`GetBodyBagPersonalSpace` 0x0074CC30).
 pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32, creature: Option<u32>) {
     let Some(b) = world.get(bag) else { return };
-    if b.placeable.as_ref().map(|h| h.container.body_bag_appearance).unwrap_or(0) != 0 {
+    if b.placeable
+        .as_ref()
+        .map(|h| h.container.body_bag_appearance)
+        .unwrap_or(0)
+        != 0
+    {
         return;
     }
     let appearance = creature
-        .or_else(|| b.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).map(|id| id as u32))
+        .or_else(|| {
+            b.placeable
+                .as_ref()
+                .and_then(|h| h.container.lootable_object.map(|o| o as i32))
+                .map(|id| id as u32)
+        })
         .and_then(|id| world.get(id))
         .filter(|c| c.kind == crate::world::state::object::ObjectType::Creature)
         // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
         .map_or(0, |c| i32::from(c.appearance as u16));
-    if let Some(b) = world.get_mut(bag) {
-        if let Some(h) = b.placeable.as_mut() {
-    h.container.body_bag_appearance = appearance;
-}
+    if let Some(b) = world.get_mut(bag)
+        && let Some(h) = b.placeable.as_mut()
+    {
+        h.container.body_bag_appearance = appearance;
     }
 }
 
@@ -153,9 +163,18 @@ pub fn use_circle_radius(
     target: &crate::world::state::object::Object,
     personal_space: f32,
 ) -> f32 {
-    match target.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref() {
+    match target
+        .placeable
+        .as_ref()
+        .and_then(|h| h.container.lootable_object.map(|o| o as i32))
+        .as_ref()
+    {
         Some(_) => {
-            let appearance = target.placeable.as_ref().map(|h| h.container.body_bag_appearance).unwrap_or(0);
+            let appearance = target
+                .placeable
+                .as_ref()
+                .map(|h| h.container.body_bag_appearance)
+                .unwrap_or(0);
             body_bag_radius(get_body_bag_personal_space(data, appearance), personal_space)
         }
         None => no_patch_radius(personal_space),

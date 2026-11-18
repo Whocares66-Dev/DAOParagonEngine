@@ -277,9 +277,9 @@ pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str
     let own = |read_by: bool, value: Option<i32>| value.filter(|_| read_by);
     [
         (category, f.treasure_category),
-        ("pick_lock_level", own(placeable, f.pick_lock)),
-        ("trap_detection_difficulty", own(placeable, f.trap_detection)),
-        ("trap_disarm_difficulty", own(placeable, f.trap_disarm)),
+        ("placeable.lock.pick_lock", own(placeable, f.pick_lock)),
+        ("placeable.trap.checks.detection", own(placeable, f.trap_detection)),
+        ("placeable.trap.checks.disarm", own(placeable, f.trap_disarm)),
         ("interaction.interactive", own(creature, f.is_selectable.map(i32::from))),
         ("can_be_tracked", own(creature, f.trackable)),
         ("interaction.interactive", own(placeable, f.useable.map(i32::from))),
@@ -1015,8 +1015,8 @@ mod tests {
         // The template's.
         for (key, v) in [
             ("allegiance.team", -1),
-            ("treasure_rank", 1),
-            ("pick_lock_level", 30),
+            ("placeable.container.treasure_rank", 1),
+            ("placeable.lock.pick_lock", 30),
             ("interaction.interactive", 1),
         ] {
             o.set_word(key, v);
@@ -1034,7 +1034,7 @@ mod tests {
         }
         assert_eq!(o.allegiance.team, 134);
         assert!(!o.interaction.interactive);
-        assert_eq!(o.state.get("treasure_rank"), Some(&1));
+        assert_eq!(o.placeable.as_ref().map(|h| h.container.treasure_rank), Some(1));
         assert_eq!(o.placeable.as_ref().map(|h| h.lock.pick_lock).as_ref(), Some(&30));
     }
 

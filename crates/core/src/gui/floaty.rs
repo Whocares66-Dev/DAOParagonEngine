@@ -782,7 +782,7 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
     }
     let rooms = crate::world::rooms::gather_member_rooms(f.members(), |m| f.room_of(m));
     let ids = f.world().get(placeable).map_or([None, None], |o| {
-        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2].map(|k| o.state.get(k).copied())
+        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2].map(|k| o.word(k))
     });
     std::iter::once(f.room_of(placeable))
         .chain(ids)
@@ -4268,7 +4268,6 @@ mod tests {
     /// RoomID1 (+0x6A8) or RoomID2 (+0x6AC) among the members' rooms is in range, its own room none of theirs or none.
     #[test]
     fn is_within_camera_range_0x0074ca20_either_room_id_among_the_members() {
-        use crate::world::rooms::{ROOM_1, ROOM_2};
         let (mut h, p, a, _) = placeable_host();
         h.room_level = true;
         h.members = vec![a];
@@ -4276,11 +4275,11 @@ mod tests {
         let set = |h: &mut Host, one: i32, two: i32| {
             let o = h.w.get_mut(p).unwrap();
             if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_1 = one;
-}
+                h.rooms.room_1 = one;
+            }
             if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_2 = two;
-}
+                h.rooms.room_2 = two;
+            }
         };
         set(&mut h, 7, 3);
         assert!(is_within_camera_range(&h, p), "RoomID1");
@@ -4296,18 +4295,17 @@ mod tests {
     /// `GatherMemberRooms` (0x00635FD0) holds no -1, so a RoomID of -1 matches none, though a member stands in no room.
     #[test]
     fn is_within_camera_range_0x0074ca20_a_room_id_of_minus_one_matches_none() {
-        use crate::world::rooms::{ROOM_1, ROOM_2};
         let (mut h, p, a, b) = placeable_host();
         h.room_level = true;
         h.members = vec![a, b];
         h.rooms = HashMap::from([(a, 7)]);
         let o = h.w.get_mut(p).unwrap();
         if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_1 = -1;
-}
+            h.rooms.room_1 = -1;
+        }
         if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_2 = -1;
-}
+            h.rooms.room_2 = -1;
+        }
         assert!(!is_within_camera_range(&h, p));
     }
 
@@ -4419,17 +4417,16 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_a_door_has_none() {
         let (mut h, p) = placeable_marker_host();
-        if let Some(h) = h.w.get_mut(p)
-            .unwrap().placeable.as_mut() {
-    h.base_type = Some(crate::gui::floaty_stats::DOOR_BASE_TYPE);
-}
+        if let Some(h) = h.w.get_mut(p).unwrap().placeable.as_mut() {
+            h.base_type = Some(crate::gui::floaty_stats::DOOR_BASE_TYPE);
+        }
         assert!(
             !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "a door"
         );
         if let Some(h) = h.w.get_mut(p).unwrap().placeable.as_mut() {
-    h.base_type = Some(2);
-}
+            h.base_type = Some(2);
+        }
         assert!(
             marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "another BaseType"

@@ -2430,10 +2430,8 @@ mod tests {
     fn for_script_get_local_string_0x00702ef0_is_what_has_los_mask_reads() {
         let mut w = World::default();
         let door = w.add(ObjectType::Placeable, "d", "d", w.module(), Vec3::ZERO);
-        w.get_mut(door).unwrap().insert_state(
-            "base_type",
-            crate::game::combat::attack::line_of_sight::SIGHT_BLOCKING_DOOR,
-        );
+        w.get_mut(door).unwrap().placeable.as_mut().unwrap().base_type =
+            Some(crate::game::combat::attack::line_of_sight::SIGHT_BLOCKING_DOOR);
         assert!(
             !crate::game::combat::attack::line_of_sight::has_los_mask(w.get(door).unwrap()),
             "no local: the empty string"

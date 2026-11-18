@@ -293,7 +293,7 @@ fn an_instance_gives_only_the_fields_it_has() {
     assert_eq!(
         instance_values(&values, ObjectType::Placeable),
         [
-            ("pick_lock_level", 30),
+            ("placeable.lock.pick_lock", 30),
             ("interaction.interactive", 0),
             ("allegiance.team", 4),
             ("allegiance.original_team", 4)

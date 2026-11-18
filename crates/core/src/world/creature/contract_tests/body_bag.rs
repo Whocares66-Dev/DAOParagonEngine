@@ -5,7 +5,6 @@ use super::*;
 use crate::game::combat::decay::decay_corpses;
 use crate::game::effects::shimmer::has_marker;
 use crate::scripting::commands::names::{GET_CREATURE_BODY_BAG, IS_PLOT, SPAWN_BODY_BAG};
-use crate::world::objects::placeables::IS_BODY_BAG;
 
 /// The death the execute-effect command has run: a death effect on top with its engine flag 3 set, as it is once DEATH
 /// was raised (`SEffectsHolder::HasTopDeathEffect(true)` 0x0079F4A0), so the corpse may decay.
@@ -84,7 +83,11 @@ fn a_new_body_bag_is_a_hidden_plot_interactive_empty_placeable() {
     let bag = bag_of(&mut w, c);
     let b = w.get(bag).expect("a bag");
     assert_eq!((b.kind, b.position), (ObjectType::Placeable, at));
-    assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(), Some(&1), "hidden: the corpse is drawn");
+    assert_eq!(
+        b.placeable.as_ref().map(|h| h.container.is_body_bag),
+        Some(1),
+        "hidden: the corpse is drawn"
+    );
     assert!(b.interaction.interactive);
     assert!(w.backpack(bag).is_empty(), "nothing moved in yet");
     assert_eq!(int(&mut w, c, IS_PLOT, &[O(bag)]), 1);
@@ -124,7 +127,11 @@ fn an_unlooted_corpse_decays_into_its_shown_bag() {
     );
     assert!(w.backpack(bag).contains(&loot), "the loot in the bag");
     let b = w.get(bag).unwrap();
-    assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag).unwrap_or(0), 0, "shown");
+    assert_eq!(
+        b.placeable.as_ref().map(|h| h.container.is_body_bag).unwrap_or(0),
+        0,
+        "shown"
+    );
     assert_eq!((b.position.x, b.position.y), (at.x, at.y));
 }
 

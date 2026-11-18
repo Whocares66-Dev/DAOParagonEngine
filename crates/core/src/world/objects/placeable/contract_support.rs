@@ -178,8 +178,8 @@ pub(crate) fn placeable(w: &mut World, area: u32, appearance: i32, state: i32) -
     let o = w.get_mut(p).unwrap();
     o.appearance = appearance;
     if let Some(h) = o.placeable.as_mut() {
-    h.durability.health = 1;
-}
+        h.durability.health = 1;
+    }
     o.placeable.as_mut().unwrap().load(state);
     p
 }
@@ -357,8 +357,8 @@ pub(crate) fn standing(w: &mut World, appearance: i32, state: i32) -> u32 {
     o.appearance = appearance;
     o.active = true;
     if let Some(h) = o.placeable.as_mut() {
-    h.durability.health = 5;
-}
+        h.durability.health = 5;
+    }
     o.placeable.as_mut().unwrap().load(state);
     p
 }
@@ -392,8 +392,10 @@ pub(crate) fn interactive_byte(w: &World, o: u32) -> Option<i32> {
 pub(crate) fn labels(w: &World, p: u32) -> (Option<String>, Option<String>) {
     let o = seen(w, p);
     (
-        o.strings.get("action_label").cloned(),
-        o.strings.get("action_label_2").cloned(),
+        o.placeable.as_ref().and_then(|h| h.labels.primary_action.text.clone()),
+        o.placeable
+            .as_ref()
+            .and_then(|h| h.labels.secondary_action.text.clone()),
     )
 }
 
@@ -818,8 +820,8 @@ pub(crate) fn unplaced(w: &mut World, state: i32) -> u32 {
     let o = object(w, p);
     o.appearance = 1;
     if let Some(h) = o.placeable.as_mut() {
-    h.durability.health = 5;
-}
+        h.durability.health = 5;
+    }
     o.placeable.as_mut().unwrap().load(state);
     p
 }

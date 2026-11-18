@@ -38,9 +38,9 @@ impl Functions<'_> {
             ("DisabledStrRef", "DisabledLabel")
         };
         let texts = (label(first, s0, l0), label(second, "StrRef", "Label"));
-        if let Some(p) = self.game.world.get_mut(o) {
-            p.insert_string("action_label", texts.0);
-            p.insert_string("action_label_2", texts.1);
+        if let Some(p) = self.game.world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
+            p.labels.primary_action.text = Some(texts.0);
+            p.labels.secondary_action.text = Some(texts.1);
         }
     }
 
@@ -149,13 +149,17 @@ fn placeable_action_enabled(world: &World, creature: u32, placeable: u32, action
     let (Some(p), Some(c)) = (world.get(placeable), world.get(creature)) else {
         return false;
     };
-    let state = |k: &str| p.state.get(k).copied().unwrap_or(0);
-    if state("key_required") == 0 && state("pick_lock_level") < PICK_LOCK_LIMIT && c.abilities.holds(HIDDEN_ROGUE) {
+    // The lock's fields; anything not a placeable reads as one made with no key required and an easy lock, as before.
+    let open = p
+        .placeable
+        .as_ref()
+        .is_none_or(|h| h.lock.key_required == 0 && h.lock.pick_lock < PICK_LOCK_LIMIT);
+    if open && c.abilities.holds(HIDDEN_ROGUE) {
         return true;
     }
     // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter. Each item's tag (+0xB8) is
     // compared exactly, with case (`std::operator==` 0x004C0DE0 at 0x00761408, a `wstring::compare`).
-    let key = p.strings.get("key_tag").map_or("", |k| k.as_str());
+    let key = p.placeable.as_ref().map_or("", |h| h.lock.key.name.as_str());
     world
         .backpack(creature)
         .iter()
@@ -189,28 +193,6 @@ pub(crate) fn anim_type_has_flag(data: &dyn Data, row: i32, mask: i32) -> bool {
 /// absent interactive flag reads as interactive.
 pub fn is_pickable(o: &crate::world::state::object::Object) -> bool {
     crate::world::interact::interactive(o) && crate::world::rooms::placeable_room_in_view(o)
-}
-
-/// The constructor's defaults a placeable's state starts from (`CCPlaceable::InitFields` 0x0074EA90): AutoRemoveKey (+0x5E8) 1
-/// and PickLock (+0x5E0) 10, which its template or the scripts then replace, and the container's not-to-be-added-to flag
-/// (+0x618, [`crate::game::items::loot::CANNOT_ADD`]) 1 (0x0074EC94), which only `OpenInventory` clears (with its bCanAddItems): so a
-/// container emptied before it is ever opened so is made not interactive (`HandleEmptiedContainer` 0x0074E710). The save does
-/// not keep it (`SaveToStruct` 0x0074D600 writes no +0x618), so a loaded placeable starts from it again. (InitFields also sets
-/// TrapDisarmable (+0x5F8), TrapDetectable (+0x62C), TrapOneShot (+0x630) and the bytes +0x610, +0x61C to 1, TrapType (+0x64C)
-/// to 0xFF, TrapCreator (+0x660) to -1, the byte +0x640 to 5 and the darkness state +0x6E4 to 1: nothing here reads those yet.
-/// LootableObjectId (+0x664) -1 is an absent "body_bag_of", the rooms (+0x6A8, +0x6AC) -1 none, the health (+0x66C), turn rate
-/// (+0x63C) and treasure (+0x6BC, +0x6C0) 0 an absent state. The constructor 0x00750CE0 adds only the attribute +0x444 true and
-/// +0x6D4 0, read against it 2026-11-06.)
-pub(crate) fn init_fields(p: &mut crate::world::state::object::Object) {
-    if let Some(h) = p.placeable.as_mut() {
-    h.lock.key.auto_remove = 1;
-}
-    if let Some(h) = p.placeable.as_mut() {
-    h.lock.pick_lock = 10;
-}
-    if let Some(h) = p.placeable.as_mut() {
-    h.container.cannot_add_items = true;
-}
 }
 
 /// `CCPlaceable::ReadFields` (0x00750370) over a placeable's template, the pass its making runs on the object as the
@@ -257,23 +239,23 @@ pub fn read_fields(field: &dyn Fn(&str) -> Option<i64>) -> Vec<(&'static str, i3
     let mut state: Vec<(&'static str, i32)> = Vec::new();
     let mut put = |key: &'static str, value: Option<i32>| state.extend(value.map(|v| (key, v)));
 
-    put("auto_remove_key", byte("AutoRemoveKey"));
+    put("placeable.lock.key.auto_remove", byte("AutoRemoveKey"));
     let health = short("Health");
     if health.unwrap_or(0) < 1 {
         put("interaction.interactive", Some(0)); // SetCurrentHealth's SetObjectInteractive(0), 0x0074E905
     }
-    put("health", health);
-    put("max_health", short("MaxHealth"));
-    put("trap_disarm_difficulty", int("TrapDisarm"));
-    put("trap_detection_difficulty", int("TrapDetection"));
+    put("placeable.durability.health", health);
+    put("placeable.durability.max_health", short("MaxHealth"));
+    put("placeable.trap.checks.disarm", int("TrapDisarm"));
+    put("placeable.trap.checks.detection", int("TrapDetection"));
     put(crate::game::traps::TRAP_FLAG, byte("TrapFlag"));
     put(IS_BODY_BAG, byte("IsBodyBag"));
     put("interaction.interactive", byte("Useable").map(|v| i32::from(v != 0))); // SETNZ at 0x007506FF
     if byte("Static") == Some(1) {
         put("protection.plot", Some(1));
     }
-    put("pick_lock_level", int("PickLock"));
-    put("key_required", byte("KeyRequired"));
+    put("placeable.lock.pick_lock", int("PickLock"));
+    put("placeable.lock.key_required", byte("KeyRequired"));
     let die_when_empty = byte("DieWhenEmpty");
     put(crate::game::items::loot::DESTROY_WHEN_EMPTY, die_when_empty);
     if die_when_empty.is_some_and(|v| v != 0) {
@@ -286,13 +268,13 @@ pub fn read_fields(field: &dyn Fn(&str) -> Option<i64>) -> Vec<(&'static str, i3
 
 /// A placeable's treasure rank (+0x6BC, `CCPlaceable::ReadFields` 0x00750370 stores the field Rank there at 0x0075099B),
 /// a field of its own and not a creature's rank (+0x4B0, the state "rank").
-pub const TREASURE_RANK: &str = "treasure_rank";
+pub const TREASURE_RANK: &str = "placeable.container.treasure_rank";
 /// A placeable's treasure category (+0x6C0, the field TreasureCategory), a field of its own and not a creature's
 /// (+0xBD0, the state "treasure_category").
-pub const TREASURE_CATEGORY: &str = "placeable_treasure_category";
+pub const TREASURE_CATEGORY: &str = "placeable.container.treasure_category";
 
 /// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field 0x40D9, non-zero as 1).
-pub const IS_BODY_BAG: &str = "is_body_bag";
+pub const IS_BODY_BAG: &str = "placeable.container.is_body_bag";
 impl Functions<'_> {
     /// Part of `CCPlaceable::SetCurrentHealth`: `CCPlaceable::SetCurrentHealth` (0x0074E8E0, slot 73): at health below 1 a placeable with no items is made not interactive
     /// (`SetObjectInteractive(0)`), and one whose type is removed when dead (`IsRemovedWhenDead` 0x0074D1B0) has its walk patch taken
@@ -307,10 +289,10 @@ impl Functions<'_> {
             crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
         self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
-        if let Some(p) = self.game.world.get_mut(o) {
-            if let Some(h) = p.placeable.as_mut() {
-    h.durability.health = health;
-}
+        if let Some(p) = self.game.world.get_mut(o)
+            && let Some(h) = p.placeable.as_mut()
+        {
+            h.durability.health = health;
         }
     }
 
@@ -500,9 +482,7 @@ pub fn placeable_ai_update(
     door: bool,
     stands_in: Option<i32>,
 ) -> Option<f32> {
-    use crate::world::rooms::{
-        ROOM_1, ROOM_2, ROOM_SEEN_STATE, RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore,
-    };
+    use crate::world::rooms::{ROOM_1, ROOM_2, RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore};
     let p = world.get(o).filter(|p| p.kind == ObjectType::Placeable)?;
     let in_area = world.get(p.area).is_some_and(|a| a.kind == ObjectType::Area);
     // The room +0x150 names, as the area is asked for it (0x0074D8F6): a door does not ask.
@@ -511,7 +491,7 @@ pub fn placeable_ai_update(
         NeverSeen
     } else if door {
         // 0x0074D978 and 0x0074D995, each room's +0x100 (0x0074D981, 0x0074D99E).
-        let [a, b] = [ROOM_1, ROOM_2].map(|k| match p.state.get(k).copied().unwrap_or(-1) {
+        let [a, b] = [ROOM_1, ROOM_2].map(|k| match p.word(k).unwrap_or(-1) {
             -1 => NeverSeen,
             _ if !rooms.engaged => InView, // INFERRED (see the doc)
             room => rooms.state.get(&room).copied().unwrap_or(NeverSeen),
@@ -541,7 +521,9 @@ pub fn placeable_ai_update(
         {
             kept.room_darkness = d; // 0x0074D944
         }
-        p.insert_state(ROOM_SEEN_STATE, state.number());
+        if let Some(h) = p.placeable.as_mut() {
+            h.rooms.seen = state;
+        }
     }
     tint_alpha
 }
@@ -667,10 +649,10 @@ pub fn set_is_body_bag(world: &mut World, o: u32, flag: i32) {
     crate::world::objects::scene::set_visibility_target(world, o, flag == 0);
     // 0x00695C34: SetVisibilityImmediate stores the shown state and its target alpha at once.
     crate::world::objects::scene::set_visibility_immediate(world, o, flag == 0);
-    if let Some(p) = world.get_mut(o) {
-        if let Some(h) = p.placeable.as_mut() {
-    h.container.is_body_bag = flag;
-}
+    if let Some(p) = world.get_mut(o)
+        && let Some(h) = p.placeable.as_mut()
+    {
+        h.container.is_body_bag = flag;
     }
 }
 

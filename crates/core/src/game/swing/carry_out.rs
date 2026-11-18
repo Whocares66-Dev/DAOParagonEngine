@@ -1133,8 +1133,8 @@ mod tests {
             let area = world.get(creature).unwrap().area;
             let placeable = world.add(ObjectType::Placeable, "p", "p", area, HERE + Vec3::X);
             if let Some(h) = world.get_mut(placeable).unwrap().placeable.as_mut() {
-    h.durability.health = health;
-}
+                h.durability.health = health;
+            }
             approached(
                 &mut world,
                 attacker,

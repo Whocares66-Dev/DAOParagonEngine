@@ -1875,7 +1875,9 @@ mod tests {
         let hero = w.hero();
         for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
-            w.get_mut(o).unwrap().insert_state("treasure_category", 7);
+            if kind != ObjectType::Placeable {
+                w.get_mut(o).unwrap().insert_state("treasure_category", 7);
+            }
             assert_eq!(
                 call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(o)]),
                 [I(0)],

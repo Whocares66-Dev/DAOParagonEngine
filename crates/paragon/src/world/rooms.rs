@@ -54,7 +54,6 @@ use std::ops::{Deref, DerefMut};
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the room
 // graph, the doors) are paragon-core's `world::rooms`.
 use paragon_core::world::rooms::room_shown;
-use paragon_core::world::rooms::{ROOM_1, ROOM_2};
 
 /// The entity of a room (its `.rml`), by its number.
 #[derive(Component, Clone, Copy)]
@@ -191,9 +190,9 @@ pub(crate) fn update_rooms(
             continue;
         };
         let rooms = o
-            .placeable.as_ref().map(|h| h.rooms.room_1).as_ref()
-            .zip(o.placeable.as_ref().map(|h| h.rooms.room_2).as_ref())
-            .map(|(&a, &b)| (a, b))
+            .placeable
+            .as_ref()
+            .map(|h| (h.rooms.room_1, h.rooms.room_2))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
         if vis.unseen(rooms, || ground.room_of(&script.0, object.0)) {
             hidden.insert(object.0);

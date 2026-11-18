@@ -8,10 +8,7 @@ use crate::world::objects::placeables::{
     placeable_update_turn, room_darkness,
 };
 use crate::world::rooms::RoomSeen::{InView, NeverSeen, SeenBefore};
-use crate::world::rooms::{
-    ROOM_1, ROOM_2, ROOM_SEEN_STATE, RoomSeen, RoomVisibility, SineFade, door_of, placeable_room_in_view,
-    room_seen_state,
-};
+use crate::world::rooms::{RoomSeen, RoomVisibility, SineFade, door_of, placeable_room_in_view, room_seen_state};
 
 /// When a placeable is placed, the placeable shall be the door between its two rooms exactly when they are not both -1
 /// and differ and some state of its whole table blocks sight. [CCPlaceable::SetLocation 0x00750B10: 0x00750BD8,
@@ -48,21 +45,21 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
     for case in cases {
         let (mut w, p) = made_of(case.appearance);
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.rooms.room_1 = case.rooms[0];
-}
+            h.rooms.room_1 = case.rooms[0];
+        }
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.rooms.room_2 = case.rooms[1];
-}
+            h.rooms.room_2 = case.rooms[1];
+        }
         let blocks = |_: i32, s: i32| (s < STATES_HELD).then_some(Some(s) == case.blocking);
         assert_eq!(door_of(seen(&w, p), blocks).is_some(), case.door, "{}", case.name);
     }
     let (mut w, p) = made_of(90);
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.rooms.room_1 = 7;
-}
+        h.rooms.room_1 = 7;
+    }
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.rooms.room_2 = 3;
-}
+        h.rooms.room_2 = 3;
+    }
     assert!(door_of(seen(&w, p), |_, _| None).is_none(), "no state table");
 }
 
@@ -104,10 +101,8 @@ fn a_placeable_is_pickable_interactive_and_in_view() {
     for (case, interactive, seen_state, pickable) in cases {
         let (mut w, p) = made_of(1);
         object(&mut w, p).interaction.interactive = interactive != 0;
-        object(&mut w, p).state.remove(ROOM_SEEN_STATE);
-        if let Some(s) = seen_state {
-            object(&mut w, p).insert_state(ROOM_SEEN_STATE, s.number());
-        }
+        // Never updated: the constructor's never seen.
+        object(&mut w, p).placeable.as_mut().unwrap().rooms.seen = seen_state.unwrap_or(NeverSeen);
         assert_eq!(is_pickable(seen(&w, p)), pickable, "{case}");
     }
 }
@@ -121,11 +116,11 @@ const NO_ROOM: i32 = 9;
 fn in_rooms(ids: [i32; 2]) -> (World, u32) {
     let (mut w, p) = made();
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.rooms.room_1 = ids[0];
-}
+        h.rooms.room_1 = ids[0];
+    }
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.rooms.room_2 = ids[1];
-}
+        h.rooms.room_2 = ids[1];
+    }
     (w, p)
 }
 
@@ -188,11 +183,11 @@ fn a_placeables_frame_update_stores_its_rooms_seen_state() {
         let module = w.module();
         let p = made_in(&mut w, module);
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.rooms.room_1 = A;
-}
+            h.rooms.room_1 = A;
+        }
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.rooms.room_2 = B;
-}
+            h.rooms.room_2 = B;
+        }
         object(&mut w, p).shown_in_room = true;
         let vis = rooms(&[(A, InView), (B, InView)], &[(A, 0.5)]);
         assert_eq!(placeable_ai_update(&mut w, &vis, p, door, Some(A)), None);

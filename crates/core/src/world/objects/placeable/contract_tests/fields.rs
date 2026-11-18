@@ -28,17 +28,22 @@ fn a_placeable_as_made_holds_the_constructors_fields() {
     use crate::game::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
     let (w, p) = made();
     let o = seen(&w, p);
-    let field = |k: &str| o.state.get(k).copied().unwrap_or(0);
+    let field = |k: &str| o.word(k).unwrap_or(0);
     let fields = [
-        "auto_remove_key",
-        "pick_lock_level",
-        "key_required",
+        "placeable.lock.key.auto_remove",
+        "placeable.lock.pick_lock",
+        "placeable.lock.key_required",
         CANNOT_ADD,
         DESTROY_WHEN_EMPTY,
     ]
     .map(field);
     assert_eq!(fields, [1, 10, 0, 1, 0]);
-    assert!(!o.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).is_some());
+    assert!(
+        !o.placeable
+            .as_ref()
+            .and_then(|h| h.container.lootable_object.map(|o| o as i32))
+            .is_some()
+    );
     assert_eq!(
         (w.health_of(p), stored(&w, p), transition_playing(&w, p)),
         (0, 0, false)
@@ -69,24 +74,24 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
     }
     #[rustfmt::skip]
     let cases = [
-        row("AutoRemoveKey's low byte", "AutoRemoveKey", 0, "auto_remove_key", Some(0)),
-        row("KeyRequired's low byte", "KeyRequired", 0x101, "key_required", Some(1)),
+        row("AutoRemoveKey's low byte", "AutoRemoveKey", 0, "placeable.lock.key.auto_remove", Some(0)),
+        row("KeyRequired's low byte", "KeyRequired", 0x101, "placeable.lock.key_required", Some(1)),
         row("TrapFlag's low byte", "TrapFlag", 1, crate::game::traps::TRAP_FLAG, Some(1)),
-        row("PickLock whole", "PickLock", 10000, "pick_lock_level", Some(10000)),
-        row("TrapDisarm whole", "TrapDisarm", -3, "trap_disarm_difficulty", Some(-3)),
-        row("TrapDetection whole", "TrapDetection", 70000, "trap_detection_difficulty", Some(70000)),
-        row("Rank at +0x6BC", "Rank", 3, "treasure_rank", Some(3)),
-        row("TreasureCategory at +0x6C0", "TreasureCategory", 13, "placeable_treasure_category", Some(13)),
-        row("an INT's 32 bits signed", "PickLock", 0xFFFF_FFFF, "pick_lock_level", Some(-1)),
-        row("a 0 held is read, not taken for absent", "Rank", 0, "treasure_rank", Some(0)),
-        row("Health a signed word", "Health", 0x1_0064, "health", Some(100)),
-        row("MaxHealth a signed word", "MaxHealth", 0xFFFF, "max_health", Some(-1)),
+        row("PickLock whole", "PickLock", 10000, "placeable.lock.pick_lock", Some(10000)),
+        row("TrapDisarm whole", "TrapDisarm", -3, "placeable.trap.checks.disarm", Some(-3)),
+        row("TrapDetection whole", "TrapDetection", 70000, "placeable.trap.checks.detection", Some(70000)),
+        row("Rank at +0x6BC", "Rank", 3, "placeable.container.treasure_rank", Some(3)),
+        row("TreasureCategory at +0x6C0", "TreasureCategory", 13, "placeable.container.treasure_category", Some(13)),
+        row("an INT's 32 bits signed", "PickLock", 0xFFFF_FFFF, "placeable.lock.pick_lock", Some(-1)),
+        row("a 0 held is read, not taken for absent", "Rank", 0, "placeable.container.treasure_rank", Some(0)),
+        row("Health a signed word", "Health", 0x1_0064, "placeable.durability.health", Some(100)),
+        row("MaxHealth a signed word", "MaxHealth", 0xFFFF, "placeable.durability.max_health", Some(-1)),
         row("IsBodyBag set", "IsBodyBag", 1, IS_BODY_BAG, Some(1)),
         row("IsBodyBag clear", "IsBodyBag", 0, IS_BODY_BAG, Some(0)),
         row("Static 1 makes it plot", "Static", 1, "protection.plot", Some(1)),
         row("Static 0 leaves plot", "Static", 0, "protection.plot", None),
         row("Static 2 leaves plot", "Static", 2, "protection.plot", None),
-        row("a field the template lacks", "NotAField", 9, "treasure_rank", None),
+        row("a field the template lacks", "NotAField", 9, "placeable.container.treasure_rank", None),
     ];
     for case in cases {
         let state = read(&[(case.field, case.value), ("Health", 1)]);
@@ -97,13 +102,16 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
         [("interaction.interactive", 0)],
         "nothing but the health's call"
     );
-    assert_eq!(read(&[("Health", 5), ("NotAField", 9)]), [("health", 5)]);
+    assert_eq!(
+        read(&[("Health", 5), ("NotAField", 9)]),
+        [("placeable.durability.health", 5)]
+    );
     let absent = read(&[("Health", 1), ("PickLock", 25)]);
     let keys = [
-        "trap_disarm_difficulty",
-        "trap_detection_difficulty",
-        "treasure_rank",
-        "placeable_treasure_category",
+        "placeable.trap.checks.disarm",
+        "placeable.trap.checks.detection",
+        "placeable.container.treasure_rank",
+        "placeable.container.treasure_category",
     ];
     assert_eq!(keys.map(|k| last(&absent, k)), [None; 4]);
 }
@@ -136,11 +144,11 @@ fn a_templates_fields_are_written_in_the_functions_order() {
     assert_eq!(
         order,
         [
-            ("auto_remove_key", 1),
+            ("placeable.lock.key.auto_remove", 1),
             ("interaction.interactive", 0),
             ("interaction.interactive", 1),
             ("protection.plot", 1),
-            ("treasure_rank", 2)
+            ("placeable.container.treasure_rank", 2)
         ]
     );
 }
@@ -249,12 +257,12 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
     let text = |s: &str| Value::String(s.into());
     #[rustfmt::skip]
     let cases = [
-        row(GET_PLACEABLE_AUTO_REMOVE_KEY, Int("auto_remove_key"), Value::Int(7), Value::Int(1), Value::Int(0)),
-        row(GET_PLACEABLE_KEY_REQUIRED, Int("key_required"), Value::Int(7), Value::Int(0), Value::Int(0)),
-        row(GET_PLACEABLE_PICK_LOCK_LEVEL, Int("pick_lock_level"), Value::Int(70_000), Value::Int(10), Value::Int(0)),
-        row(GET_PLACEABLE_TREASURE_RANK, Int("treasure_rank"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
-        row(GET_PLACEABLE_TREASURE_CATEGORY, Int("placeable_treasure_category"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
-        row(GET_PLACEABLE_KEY_TAG, Text("key_tag"), text("Lab Key_01"), text(""), text("")),
+        row(GET_PLACEABLE_AUTO_REMOVE_KEY, Int("placeable.lock.key.auto_remove"), Value::Int(7), Value::Int(1), Value::Int(0)),
+        row(GET_PLACEABLE_KEY_REQUIRED, Int("placeable.lock.key_required"), Value::Int(7), Value::Int(0), Value::Int(0)),
+        row(GET_PLACEABLE_PICK_LOCK_LEVEL, Int("placeable.lock.pick_lock"), Value::Int(70_000), Value::Int(10), Value::Int(0)),
+        row(GET_PLACEABLE_TREASURE_RANK, Int("placeable.container.treasure_rank"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
+        row(GET_PLACEABLE_TREASURE_CATEGORY, Int("placeable.container.treasure_category"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
+        row(GET_PLACEABLE_KEY_TAG, Text("placeable.lock.key.name"), text("Lab Key_01"), text(""), text("")),
     ];
     for case in cases {
         let (mut w, p) = made();
@@ -270,7 +278,9 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
         for o in [p, c, area] {
             match (case.field, &case.set) {
                 (Int(key), Value::Int(v)) => object(&mut w, o).set_word(key, *v),
-                (Text(key), Value::String(v)) => _ = object(&mut w, o).insert_string(key, v.to_string()),
+                (Text(key), Value::String(v)) => {
+                    _ = object(&mut w, o).set_field(key, crate::world::state::record::Value::Text(v.to_string()))
+                }
                 _ => unreachable!(),
             }
         }
@@ -340,12 +350,12 @@ fn a_rank_and_a_category_are_each_classs_own() {
         treasure_category: Some(category),
         ..InstanceValues::default()
     };
-    object(&mut w, p)
-        .state
-        .extend(instance_state(&given(3, 13), ObjectType::Placeable));
-    object(&mut w, c)
-        .state
-        .extend(instance_state(&given(5, 7), ObjectType::Creature));
+    for (key, v) in instance_state(&given(3, 13), ObjectType::Placeable) {
+        object(&mut w, p).set_word(key, v);
+    }
+    for (key, v) in instance_state(&given(5, 7), ObjectType::Creature) {
+        object(&mut w, c).set_word(key, v);
+    }
     let mut ask = |command, o| call_with(&mut w, None, OBJECT_INVALID, command, &[Value::Object(o)]);
     assert_eq!(ask(GET_PLACEABLE_TREASURE_RANK, p), [Value::Int(3)]);
     assert_eq!(ask(GET_PLACEABLE_TREASURE_CATEGORY, p), [Value::Int(13)]);
@@ -373,10 +383,10 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let cases = [("the table's 220", 7, 220, None, 220), ("the low byte of 0x1FF", 7, 0x1FF, None, 0xFF), ("the low byte of 0x105", 7, 0x105, None, 5), ("-1 is 255", 7, -1, None, 255), ("no row for the appearance", 8, 220, None, 0), ("the host's byte first", 7, 220, Some(1), 1)];
     for (case, appearance, cell, byte, answer) in cases {
         let (mut w, p) = made_of(appearance);
-        if let Some(b) = byte {
-            if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.base_type = Some(b);
-}
+        if let Some(b) = byte
+            && let Some(h) = object(&mut w, p).placeable.as_mut()
+        {
+            h.base_type = Some(b);
         }
         assert_eq!(ask(&mut w, &base(cell), p), [Value::Int(answer)], "{case}");
     }
@@ -393,8 +403,8 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
         "no tables"
     );
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.base_type = Some(1);
-}
+        h.base_type = Some(1);
+    }
     assert_eq!(
         call_with(
             &mut w,
@@ -410,8 +420,8 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     object(&mut w, c).appearance = 7;
     if let Some(h) = object(&mut w, c).placeable.as_mut() {
-    h.base_type = Some(3);
-}
+        h.base_type = Some(3);
+    }
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, &base(220), o), [Value::Int(0)], "object {o}");
     }
@@ -430,23 +440,21 @@ fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
     let (mut w, p) = made();
     let area = seen(&w, p).area;
     let (q, bare) = (made_in(&mut w, area), made_in(&mut w, area));
-    object(&mut w, p).insert_state("popup_strref", 77);
-    object(&mut w, q).insert_state("popup_strref", 5);
+    object(&mut w, p).placeable.as_mut().unwrap().labels.popup.strref = Some(77);
+    object(&mut w, q).placeable.as_mut().unwrap().labels.popup.strref = Some(5);
     assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"));
     assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"), "asked again");
     assert_eq!(
-        (
-            seen(&w, p).state.get("popup_strref"),
-            seen(&w, p).strings.get("popup_text")
-        ),
-        (Some(&77), None)
+        seen(&w, p).placeable.as_ref().map(|h| h.labels.popup.clone()),
+        Some(crate::world::state::object::TlkString {
+            strref: Some(77),
+            text: None
+        })
     );
     assert_eq!(ask(&mut w, Some(&talk), q), text(""), "a string the table lacks");
     assert_eq!(ask(&mut w, None, p), text(""), "no talk table");
     assert_eq!(ask(&mut w, Some(&talk), bare), text(""), "no LocPopupText");
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    object(&mut w, c).insert_state("popup_strref", 77);
-    object(&mut w, area).insert_state("popup_strref", 77);
     let module = w.module();
     for o in [c, area, module, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, Some(&talk), o), text(""), "object {o}");
@@ -462,8 +470,8 @@ fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
     let (mut w, p) = made();
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "as made");
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.durability.health = 90;
-}
+        h.durability.health = 90;
+    }
     assert_eq!(
         ask(&mut w, p),
         [Value::Int(0)],
@@ -471,8 +479,8 @@ fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
     );
     for max in [70, 1, 0, -1, 40_000] {
         if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.durability.max_health = max;
-}
+            h.durability.max_health = max;
+        }
         assert_eq!(ask(&mut w, p), [Value::Int(max)]);
     }
     assert_eq!(w.health_of(p), 90);

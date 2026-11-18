@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::Bench;
 use crate::game::items::loot::{
-    ACQUIRE_ITEM_CLICK, BACKPACK_MAX, CANNOT_ADD, Loot, container_acquire_item, fill_body_bag, lootable_body_bag,
+    ACQUIRE_ITEM_CLICK, BACKPACK_MAX, Loot, container_acquire_item, fill_body_bag, lootable_body_bag,
 };
 use crate::game::items::{EVENT_INVENTORY_ADDED, ItemTemplate, NO_ALERT, NO_MERGE, SLOT_MAIN, SLOT_RANGEDAMMO};
 use crate::math::Vec3;
@@ -146,8 +146,8 @@ fn scene() -> Scene {
         world.get_mut(o).unwrap().script = "counts_swords".into();
     }
     if let Some(h) = world.get_mut(chest).unwrap().placeable.as_mut() {
-    h.container.cannot_add_items = true;
-}
+        h.container.cannot_add_items = true;
+    }
     let mut b = Bench::over(world, area, Tables);
     b.scripts.add("counts_swords", counts_swords_ops());
     Scene { b, hero, chest }
@@ -179,12 +179,9 @@ impl Scene {
     fn corpse_and_bag(&mut self) -> (u32, u32) {
         let module = self.b.w.module();
         let corpse = self.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
-        if let Some(h) = self.b
-            .w
-            .get_mut(self.chest)
-            .unwrap().placeable.as_mut() {
-    h.container.lootable_object = Some(corpse);
-}
+        if let Some(h) = self.b.w.get_mut(self.chest).unwrap().placeable.as_mut() {
+            h.container.lootable_object = Some(corpse);
+        }
         (corpse, self.chest)
     }
 
@@ -203,15 +200,15 @@ impl Scene {
         let bag = self.b.w.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
         let o = self.b.w.get_mut(bag).unwrap();
         if let Some(h) = o.placeable.as_mut() {
-    h.container.lootable_object = Some(corpse);
-}
+            h.container.lootable_object = Some(corpse);
+        }
         if let Some(h) = o.placeable.as_mut() {
-    h.container.cannot_add_items = true;
-}
+            h.container.cannot_add_items = true;
+        }
         let appearance = if coin { COIN_BAG_APPEARANCE } else { OTHER_APPEARANCE };
         if let Some(h) = o.placeable.as_mut() {
-    h.container.body_bag_appearance = appearance;
-}
+            h.container.body_bag_appearance = appearance;
+        }
         self.b.w.get_mut(corpse).unwrap().insert_state("body_bag", bag as i32);
         (corpse, bag)
     }
@@ -854,10 +851,8 @@ fn an_emptied_body_bag_is_made_not_interactive() {
         let (hero, bag) = (s.hero, s.chest);
         if bag_of_a_corpse {
             s.corpse_and_bag();
-        } else if !left {
-            if let Some(h) = s.b.w.get_mut(bag).unwrap().placeable.as_mut() {
-    h.container.cannot_add_items = false;
-}
+        } else if !left && let Some(h) = s.b.w.get_mut(bag).unwrap().placeable.as_mut() {
+            h.container.cannot_add_items = false;
         }
         if left || take_all {
             s.give(bag, "sword", 1);
@@ -914,17 +909,15 @@ fn an_emptied_coin_bag_is_destroyed() {
         let bag = s.b.w.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
         let o = s.b.w.get_mut(bag).unwrap();
         if let Some(h) = o.placeable.as_mut() {
-    h.container.cannot_add_items = true;
-}
-        if linked {
-            if let Some(h) = o.placeable.as_mut() {
-    h.container.lootable_object = Some(corpse);
-}
+            h.container.cannot_add_items = true;
         }
-        if let Some(a) = appearance {
-            if let Some(h) = o.placeable.as_mut() {
-    h.container.body_bag_appearance = a;
-}
+        if linked && let Some(h) = o.placeable.as_mut() {
+            h.container.lootable_object = Some(corpse);
+        }
+        if let Some(a) = appearance
+            && let Some(h) = o.placeable.as_mut()
+        {
+            h.container.body_bag_appearance = a;
         }
         if model {
             o.insert_string("model", COIN_BAG_MODEL.to_owned());

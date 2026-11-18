@@ -270,8 +270,8 @@ fn control_in_another_area_makes_it_current() {
     w.put_in_area(b, there);
     let p = w.add(ObjectType::Placeable, "p", "", there, Vec3::ZERO);
     if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.health = 1;
-}
+        h.durability.health = 1;
+    }
     w.get_mut(p).unwrap().ai_level.level = 0;
     assert!(set_selection_list(&mut w, &[b], true));
     assert_eq!(controlled(&w), b);

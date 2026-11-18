@@ -78,17 +78,17 @@ pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
         crate::world::objects::placeables::TREASURE_CATEGORY,
         0,
     ),
-    // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (`placeables::init_fields`).
+    // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (its `Lock`'s `Default`).
     // GetPlaceableAutoRemoveKey 0x0065F020 (+0x5E8), GetPlaceableKeyRequired 0x0065F080 (+0x5E4), GetPlaceablePickLockLevel
     // 0x0065F1C0 (+0x5E0): each by `GetPlaceableById`, 0 for anything else.
-    (GET_PLACEABLE_AUTO_REMOVE_KEY, 0, "auto_remove_key", 0),
-    (GET_PLACEABLE_PICK_LOCK_LEVEL, 0, "pick_lock_level", 0),
-    (GET_PLACEABLE_KEY_REQUIRED, 0, "key_required", 0),
-    (GET_TRAP_DISARM_DIFFICULTY, 0, "trap_disarm_difficulty", 0),
-    (GET_TRAP_DETECTION_DIFFICULTY, 0, "trap_detection_difficulty", 0),
+    (GET_PLACEABLE_AUTO_REMOVE_KEY, 0, "placeable.lock.key.auto_remove", 0),
+    (GET_PLACEABLE_PICK_LOCK_LEVEL, 0, "placeable.lock.pick_lock", 0),
+    (GET_PLACEABLE_KEY_REQUIRED, 0, "placeable.lock.key_required", 0),
+    (GET_TRAP_DISARM_DIFFICULTY, 0, "placeable.trap.checks.disarm", 0),
+    (GET_TRAP_DETECTION_DIFFICULTY, 0, "placeable.trap.checks.detection", 0),
     (PRINT_INTEGER, 751, "map_marker.plot_giver", 0),
     // SetPlaceableHealth 0x0065A250 (`Functions::set_health`: the object's slot 0x124, a creature's or a placeable's).
-    (PRINT_INTEGER, 234, "health", 0),
+    (PRINT_INTEGER, 234, HEALTH_PATH, 0),
     // Whether a conversation is set on it (the template's, which the host says; ForScript_HasConversation 0x00A29F60 reads the byte +0x21).
     (HAS_CONVERSATION, 0, "has_conversation", 0),
     // Its name's string id; -1 where the host gives none.
@@ -131,9 +131,15 @@ pub(crate) const OBJECT_ONLY: &[u16] = &[HAS_CONVERSATION, GET_NAME_STRREF];
 /// placeable.
 pub(crate) const NOT_PLACEABLE: i32 = -1;
 
-/// A placeable's text field by its getter's number and its key in the object's `strings`.
+/// A placeable's text field by its getter's number and its path in the placeable's records.
 // GetPlaceablePopupText 0x0065F2E0 (LocPopupText +0x5B8), GetPlaceableKeyTag 0x0065F0E0 (KeyName +0x574).
-pub(crate) const TEXTS: &[(u16, &str)] = &[(GET_PLACEABLE_POPUP_TEXT, "popup_text"), (156, "key_tag")];
+pub(crate) const TEXTS: &[(u16, &str)] = &[
+    (GET_PLACEABLE_POPUP_TEXT, "placeable.labels.popup"),
+    (156, "placeable.lock.key.name"),
+];
+
+/// The placeable's health's path in its records: SetPlaceableHealth's row, which goes through the health's setter.
+pub(crate) const HEALTH_PATH: &str = "placeable.durability.health";
 
 /// The text between `<summary>` and `</summary>` (GetPlotSummary 0x006640B0): empty where the text has no such pair.
 pub(crate) fn get_plot_summary(text: &str) -> &str {
@@ -2060,7 +2066,13 @@ mod set_health_tests {
         for o in [area, module, party] {
             assert_eq!(set_health(&mut w, o, 0), [], "{o}");
             let x = w.get(o).unwrap();
-            assert!(!x.placeable.as_ref().map(|h| h.durability.health).is_some_and(|v| v != 0), "{o}");
+            assert!(
+                !x.placeable
+                    .as_ref()
+                    .map(|h| h.durability.health)
+                    .is_some_and(|v| v != 0),
+                "{o}"
+            );
             assert!(x.interaction.interactive, "{o}");
         }
     }
@@ -2118,7 +2130,7 @@ mod get_max_health_tests {
     use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
     use crate::world::World;
-    use crate::world::objects::MAX_HEALTH;
+
     use crate::world::properties::definitions::Row;
     use crate::world::properties::definitions::Rows;
     use crate::world::properties::property::Kind;
@@ -2199,8 +2211,8 @@ mod get_max_health_tests {
         let (mut w, area) = world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
-    h.durability.max_health = 9;
-}
+            h.durability.max_health = 9;
+        }
         let run = |w: &mut World, top: Value| {
             let ops = vec![
                 Op::Const(Value::Int(5)),

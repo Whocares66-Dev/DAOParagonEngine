@@ -476,11 +476,11 @@ fn make_area_contents(
             }
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
             if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_1 = placed.rooms.0;
-}
+                h.rooms.room_1 = placed.rooms.0;
+            }
             if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_2 = placed.rooms.1;
-}
+                h.rooms.room_2 = placed.rooms.1;
+            }
             if bare {
                 o.insert_state(paragon_core::world::state::object::NO_MODEL, 1);
             }
@@ -508,16 +508,16 @@ fn make_area_contents(
                 o.set_word(key, v);
             }
             for (key, text) in t.strings {
-                o.insert_string(key, text);
+                o.set_text(key, text);
             }
             // Its Appearance, for its state controller (paragon-core's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
             // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
             // slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
-            if let Some(base) = paragon_data::placeable_types::base_type(&install.0, o.appearance) {
-                if let Some(h) = o.placeable.as_mut() {
-    h.base_type = Some(base);
-}
+            if let Some(base) = paragon_data::placeable_types::base_type(&install.0, o.appearance)
+                && let Some(h) = o.placeable.as_mut()
+            {
+                h.base_type = Some(base);
             }
             placed.set_vars(&mut o.locals);
         }

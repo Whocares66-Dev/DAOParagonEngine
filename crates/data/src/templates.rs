@@ -206,13 +206,13 @@ fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScri
     // when it is asked (core's scripting/commands/world/placeable_fields.rs).
     .chain(
         file.strref(daolib_sys::PlaceableLoc::PopupText)
-            .map(|s| ("popup_strref", s as i32)),
+            .map(|s| ("placeable.labels.popup.strref", s as i32)),
     )
     .collect();
     let strings = file
         .text(PlaceableText::KeyName)
         .filter(|t| !t.is_empty())
-        .map(|t| ("key_tag", t))
+        .map(|t| ("placeable.lock.key.name", t))
         .into_iter()
         .collect();
     TemplateScript {
@@ -313,10 +313,13 @@ mod tests {
             return;
         };
         let door = template_script(&install, "bhm200ip_to_spider_cave.utp").expect("door");
-        assert_eq!(door.strings, [("key_tag", "bhm200ip_laboratory_key".to_owned())]);
+        assert_eq!(
+            door.strings,
+            [("placeable.lock.key.name", "bhm200ip_laboratory_key".to_owned())]
+        );
         let state = |k: &str| door.state.iter().find(|s| s.0 == k).map(|s| s.1);
-        assert_eq!(state("key_required"), Some(1));
-        assert_eq!(state("auto_remove_key"), Some(1));
-        assert_eq!(state("pick_lock_level"), Some(10000));
+        assert_eq!(state("placeable.lock.key_required"), Some(1));
+        assert_eq!(state("placeable.lock.key.auto_remove"), Some(1));
+        assert_eq!(state("placeable.lock.pick_lock"), Some(10000));
     }
 }

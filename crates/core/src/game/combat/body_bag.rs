@@ -78,7 +78,7 @@ fn bag_name(world: &World, tables: &dyn Data, creature: u32) -> (Option<String>,
 /// area and its activity, and nothing is done when it is gone or no placeable. Either way the bag is moved to the
 /// creature's place (`SetPosition` 0x00695540) and given its orientation vector as it is (`SetOrientation` 0x00694CE0 copies
 /// +0x130), made interactive (`SetObjectInteractive(1)` 0x0069BA70); the creature keeps its body bag (+0x790) and the bag its
-/// creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves
+/// creature (+0x664 on the placeable: its container's `lootable_object`). Nothing moves
 /// into it here (the bag's slot 0x130 only copies the creature's name, lib-agent-2's reading; `bag_name`): the
 /// creature's droppable items, backpack then worn, and its money go into the bag when it is opened or the corpse decays
 /// (0x006B9620; decay.rs). Nothing for a creature in no area. The bag is the script world's: drawing it is the host's.
@@ -127,8 +127,8 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     }
     if let Some(b) = world.get_mut(bag) {
         if let Some(h) = b.placeable.as_mut() {
-    h.container.lootable_object = Some(creature);
-}
+            h.container.lootable_object = Some(creature);
+        }
         b.position = position;
         b.orientation = orientation;
         // The creature's appearance is not taken here: `CacheBodyBagAppearanceType` (0x0074CB30) takes it at the first ask of

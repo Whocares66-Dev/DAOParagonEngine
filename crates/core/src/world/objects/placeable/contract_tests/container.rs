@@ -9,7 +9,7 @@ use crate::scripting::commands::names::{
     CREATE_ITEM_ON_OBJECT, OPEN_INVENTORY, STORE_FOLLOWER_INVENTORY, STORE_PARTY_INVENTORY,
 };
 use crate::world::objects::placeables::{
-    IS_BODY_BAG, is_inventory_empty, open_container_sound, placeable_should_show_interactive_effect, set_is_body_bag,
+    is_inventory_empty, open_container_sound, placeable_should_show_interactive_effect, set_is_body_bag,
 };
 
 /// When a placeable's emptiness is asked, the placeable shall immediately answer empty exactly when it holds no item.
@@ -288,7 +288,10 @@ fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {
     let steps = [(1, false, 0.0), (0, true, 1.0), (7, false, 0.0), (0, true, 1.0)];
     for (flag, shown, alpha) in steps {
         set_is_body_bag(&mut w, bag, flag);
-        assert_eq!(seen(&w, bag).placeable.as_ref().map(|h| h.container.is_body_bag).as_ref(), Some(&flag));
+        assert_eq!(
+            seen(&w, bag).placeable.as_ref().map(|h| h.container.is_body_bag),
+            Some(flag)
+        );
         assert_eq!(
             (drawn(&w, bag), seen(&w, bag).scene.shown(), scene_alpha(&w, bag)),
             (shown, shown, alpha),
@@ -321,8 +324,8 @@ fn a_placeables_use_circle_is_a_body_bags_creatures_size_or_four_spaces() {
     let (mut w, p) = made();
     assert_eq!(use_circle_radius(None, seen(&w, p), 0.5), no_patch_radius(0.5));
     if let Some(h) = object(&mut w, p).placeable.as_mut() {
-    h.container.lootable_object = Some(7 as u32);
-}
+        h.container.lootable_object = Some(7_u32);
+    }
     assert_eq!(use_circle_radius(None, seen(&w, p), 0.5), body_bag_radius(0.0, 0.5));
     assert!(
         body_bag_radius(1.0, 0.35) > body_bag_radius(0.3, 0.35),

@@ -13,12 +13,12 @@ use crate::world::state::object::Object;
 use std::collections::{HashMap, HashSet};
 
 /// The script object state keys of a placeable's RoomIDs (-1 for none).
-pub const ROOM_1: &str = "room_id_1";
-pub const ROOM_2: &str = "room_id_2";
+pub const ROOM_1: &str = "placeable.rooms.room_1";
+pub const ROOM_2: &str = "placeable.rooms.room_2";
 
 /// A room's seen state for its area (`CRoom` +0x100, set by `CRoom::SetSeen` 0x005D2210 from `CCArea::RoomsSeen`
-/// 0x006886F0): what the party has of it. A placeable keeps its rooms' state as the number (`CCPlaceable` +0x6E4,
-/// [`ROOM_SEEN_STATE`]): 0 never seen, 1 in view, 2 seen before.
+/// 0x006886F0): what the party has of it. A placeable keeps its rooms' state (`CCPlaceable` +0x6E4, its `Rooms::seen`) as
+/// the number: 0 never seen, 1 in view, 2 seen before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RoomSeen {
     /// Never seen by the party: hidden, fading to black.
@@ -58,16 +58,9 @@ pub fn is_room_in_view(state: RoomSeen) -> bool {
     state == InView
 }
 
-/// The script object state key of a placeable's rooms' state (`CCPlaceable` +0x6E4), which its update stores each frame
-/// (`CCPlaceable::SetRoomSeenState` 0x0074BDE0, called by `CCPlaceable::AIUpdate` 0x0074D8C0 at 0x0074DA19,
-/// [`crate::world::objects::placeables::placeable_ai_update`]).
-pub const ROOM_SEEN_STATE: &str = "room_seen_state";
-
 /// A placeable's rooms' state (+0x6E4) as its last update stored it: [`NeverSeen`] before its first.
 pub fn room_seen_state(o: &Object) -> RoomSeen {
-    o.state
-        .get(ROOM_SEEN_STATE)
-        .map_or(NeverSeen, |&n| RoomSeen::of_number(n))
+    o.placeable.as_ref().map_or(NeverSeen, |h| h.rooms.seen)
 }
 
 /// A placeable's slot 0x1A4 (`IsRoomInView` 0x0074CA70, [`is_room_in_view`]) of the state its update stored

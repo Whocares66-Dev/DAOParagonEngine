@@ -2580,11 +2580,11 @@ pub(super) fn door(w: &mut World, area: u32, state: i32) -> u32 {
     let o = w.get_mut(id).expect("the door");
     o.appearance = 1;
     if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_1 = 2;
-}
+        h.rooms.room_1 = 2;
+    }
     if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_2 = 3;
-}
+        h.rooms.room_2 = 3;
+    }
     o.placeable.as_mut().expect("a placeable's").load(state);
     w.enter_waiting_objects(&[area], Some(&Doors));
     id
@@ -3343,11 +3343,11 @@ pub(super) fn door_in(w: &mut World, area: u32, pair: (i32, i32), state: i32) ->
     let o = w.get_mut(id).expect("the door");
     o.appearance = 1;
     if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_1 = pair.0;
-}
+        h.rooms.room_1 = pair.0;
+    }
     if let Some(h) = o.placeable.as_mut() {
-    h.rooms.room_2 = pair.1;
-}
+        h.rooms.room_2 = pair.1;
+    }
     o.placeable.as_mut().expect("a placeable's").load(state);
     w.enter_waiting_objects(&[area], Some(&Doors));
     id

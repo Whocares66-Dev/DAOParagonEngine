@@ -43,10 +43,10 @@ const COPPER_ITEM: &str = "gen_im_copper";
 
 /// A placeable's state: it cannot be added to (the exe's +0x618, which `OpenInventory` sets to
 /// !bCanAddItems), what makes its emptying end its use (0x0074E710).
-pub(crate) const CANNOT_ADD: &str = "cannot_add_items";
+pub(crate) const CANNOT_ADD: &str = "placeable.container.cannot_add_items";
 /// A placeable's state: destroyed when emptied (the exe's +0x614: its template's DieWhenEmpty, `CCPlaceable::ReadFields`
 /// 0x00750370 at 0x00750813, `placeables::read_fields`).
-pub(crate) const DESTROY_WHEN_EMPTY: &str = "destroy_when_empty";
+pub(crate) const DESTROY_WHEN_EMPTY: &str = "placeable.container.die_when_empty";
 /// The model of a coin bag, whose emptying destroys it (string 0x00B1BD68). The world keeps no placeable's
 /// model (`strings["model"]` is for the host to fill); a body bag's is its corpse model, read from the
 /// appearance the decay step kept on it.
@@ -159,8 +159,7 @@ pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
     let Some(creature) = game
         .world
         .get(bag)
-        .and_then(|b| b.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).as_ref())
-        .map(|&c| c as u32)
+        .and_then(|b| b.placeable.as_ref().and_then(|h| h.container.lootable_object))
     else {
         return;
     };
@@ -258,7 +257,11 @@ pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
     // (`GetBodyBagModelName` 0x0074CB80, CALL 0x0074E7A5, which caches its appearance): a placeable with no linked creature is never a coin
     // bag here.
-    let creature = o.placeable.as_ref().and_then(|h| h.container.lootable_object.map(|o| o as i32)).map(|c| c as u32);
+    let creature = o
+        .placeable
+        .as_ref()
+        .and_then(|h| h.container.lootable_object.map(|o| o as i32))
+        .map(|c| c as u32);
     let coin_bag = creature.is_some_and(|c| {
         let model = doors::get_body_bag_model_name(game.world, Some(game.tables()), container, Some(c));
         model.eq_ignore_ascii_case(COIN_BAG_MODEL)

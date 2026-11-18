@@ -182,9 +182,9 @@ pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
 /// (the placeable that is no door, as [`in_melee_reach`]); a creature's later runs end by the band of its ring place alone.
 pub fn reach_asked(world: &World, begun: bool, target: u32) -> bool {
     !begun
-        || world
-            .get(target)
-            .is_some_and(|o| o.kind != ObjectType::Creature && o.placeable.as_ref().and_then(|h| h.base_type) != Some(1))
+        || world.get(target).is_some_and(|o| {
+            o.kind != ObjectType::Creature && o.placeable.as_ref().and_then(|h| h.base_type) != Some(1)
+        })
 }
 
 /// The milliseconds between `ApproachMelee`'s re-asks of a use spot (its int 3, `PUSH 0x5dc` at 0x007AA71D, 0x007AA846,
@@ -1849,8 +1849,8 @@ mod approach_tests {
         assert!(!use_arrived(&w, chest, ABOVE, NEARER_SPOT));
         assert!(reach_asked(&w, true, chest));
         if let Some(h) = w.get_mut(chest).unwrap().placeable.as_mut() {
-    h.base_type = Some(1);
-}
+            h.base_type = Some(1);
+        }
         assert!(!use_arrived(&w, chest, INSIDE, FAR_SPOT));
         assert!(!reach_asked(&w, true, chest));
         assert!(reach_asked(&w, false, chest), "the first run always asks");

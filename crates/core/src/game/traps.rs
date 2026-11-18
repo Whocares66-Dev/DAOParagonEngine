@@ -19,7 +19,8 @@ pub const TRAP_TRIGGERED: i32 = 16;
 /// script.ldf's `EVENT_TYPE_PLACEABLE_COLLISION`.
 pub const PLACEABLE_COLLISION: i32 = 77;
 /// The state key of a placeable's TrapFlag (+0x628), from its template.
-pub const TRAP_FLAG: &str = "trap_flag";
+/// (Its path in the placeable's records, which the lists by name give.)
+pub const TRAP_FLAG: &str = "placeable.trap.flag";
 
 /// How far the engine grows each box of a placeable's `.phy` for its trigger twin: `CCPlaceable::AddToScene`
 /// (0x0074F7A0) calls `PhysicsObject::CreateTriggerShapes` (0x00839140) with 0.2f, and
@@ -35,7 +36,9 @@ pub const PLACEABLE_MASK: u32 = 0x04;
 /// is taken so (the caller sends no USE). A user that is not a creature, or a placeable with TrapFlag 0, is left to
 /// the use.
 pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
-    let trapped = world.get(target).is_some_and(|p| p.placeable.as_ref().map(|h| h.trap.flag).as_ref() == Some(&1));
+    let trapped = world
+        .get(target)
+        .is_some_and(|p| p.placeable.as_ref().map(|h| h.trap.flag).as_ref() == Some(&1));
     let creature = world.get(user).is_some_and(|u| u.kind == ObjectType::Creature);
     if !trapped || !creature {
         return false;

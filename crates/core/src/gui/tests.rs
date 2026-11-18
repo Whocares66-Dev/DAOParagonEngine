@@ -3642,7 +3642,10 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     let flag = |w: &World, o: u32| {
         w.get(o)
             .unwrap()
-            .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)).as_ref()
+            .placeable
+            .as_ref()
+            .map(|h| i32::from(h.container.cannot_add_items))
+            .as_ref()
             .copied()
     };
     assert_eq!(flag(&world, chest), Some(1));
@@ -3672,7 +3675,9 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
         world
             .get(chest)
             .unwrap()
-            .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)),
+            .placeable
+            .as_ref()
+            .map(|h| i32::from(h.container.cannot_add_items)),
         Some(0)
     );
     // Read-only: the flag set, the message's byte clear.
@@ -3682,7 +3687,9 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
         world
             .get(chest)
             .unwrap()
-            .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)),
+            .placeable
+            .as_ref()
+            .map(|h| i32::from(h.container.cannot_add_items)),
         Some(1)
     );
     // A store and a creature have an inventory (vtable +0x34); the flag is a placeable's alone.
@@ -3692,7 +3699,10 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
         world
             .get(store)
             .unwrap()
-            .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)), Some(1)
+            .placeable
+            .as_ref()
+            .map(|h| i32::from(h.container.cannot_add_items)),
+        None
     );
     open_inventory(&mut world, hero, hero, 1);
     assert_eq!(world.interface.open_container, Some(hero));
@@ -3706,7 +3716,9 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
         world
             .get(chest)
             .unwrap()
-            .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)),
+            .placeable
+            .as_ref()
+            .map(|h| i32::from(h.container.cannot_add_items)),
         Some(1)
     );
 }
@@ -3768,7 +3780,9 @@ fn open_inventory_0x0065fa40_a_placeable_s_cannot_add_is_the_flag_s_zero_test() 
             world
                 .get(chest)
                 .unwrap()
-                .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)),
+                .placeable
+                .as_ref()
+                .map(|h| i32::from(h.container.cannot_add_items)),
             Some(cannot),
             "bCanAddItems {given}"
         );
@@ -3791,7 +3805,10 @@ fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
         world
             .get(other)
             .unwrap()
-            .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)), Some(1)
+            .placeable
+            .as_ref()
+            .map(|h| i32::from(h.container.cannot_add_items)),
+        None
     );
 }
 
@@ -3807,7 +3824,13 @@ fn open_inventory_0x0065fa40_an_object_without_an_inventory_opens_nothing() {
         open_inventory(&mut world, o, hero, 1);
         assert_eq!(world.interface.open_container, None);
         assert_eq!(
-            world.get(o).unwrap().placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)), Some(1)
+            world
+                .get(o)
+                .unwrap()
+                .placeable
+                .as_ref()
+                .map(|h| i32::from(h.container.cannot_add_items)),
+            None
         );
     }
 }
@@ -3823,7 +3846,10 @@ fn get_item_container_0x00750ec0_each_object_is_its_own_container() {
     let mark = |w: &World, o: u32| {
         w.get(o)
             .unwrap()
-            .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)).as_ref()
+            .placeable
+            .as_ref()
+            .map(|h| i32::from(h.container.cannot_add_items))
+            .as_ref()
             .copied()
     };
     open_inventory(&mut world, a, hero, 1);
@@ -3857,7 +3883,10 @@ fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
     let before = world
         .get(chest)
         .unwrap()
-        .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)).as_ref()
+        .placeable
+        .as_ref()
+        .map(|h| i32::from(h.container.cannot_add_items))
+        .as_ref()
         .copied();
     for player in [store, chest, OBJECT_INVALID] {
         open_inventory(&mut world, chest, player, 1);
@@ -3867,7 +3896,10 @@ fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
         world
             .get(chest)
             .unwrap()
-            .placeable.as_ref().map(|h| i32::from(h.container.cannot_add_items)).as_ref()
+            .placeable
+            .as_ref()
+            .map(|h| i32::from(h.container.cannot_add_items))
+            .as_ref()
             .copied(),
         before
     );

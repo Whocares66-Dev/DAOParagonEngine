@@ -39,10 +39,10 @@ impl Functions<'_> {
                 crate::world::creature::life::set_health(self.game.world, o, n); // slot +0x12C, 0x0065A388
             }
             Some(ObjectType::Placeable) => {
-                if let Some(o) = self.game.world.get_mut(o) {
-                    if let Some(h) = o.placeable.as_mut() {
-    h.durability.max_health = n;
-}
+                if let Some(o) = self.game.world.get_mut(o)
+                    && let Some(h) = o.placeable.as_mut()
+                {
+                    h.durability.max_health = n;
                 }
             }
             _ => {}

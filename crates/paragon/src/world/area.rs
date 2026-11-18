@@ -459,8 +459,11 @@ mod tests {
     /// the current value as its default, 0x00A37050; #275).
     #[test]
     fn an_instances_fields_over_its_templates() {
-        let mut state: std::collections::HashMap<&str, i32> =
-            [("pick_lock_level", 1), ("placeable_treasure_category", 3)].into();
+        let mut state: std::collections::HashMap<&str, i32> = [
+            ("placeable.lock.pick_lock", 1),
+            ("placeable.container.treasure_category", 3),
+        ]
+        .into();
         state.extend(instance_state_of(
             &daolib_sys::InstanceFields {
                 pick_lock: Some(10000),
@@ -468,8 +471,8 @@ mod tests {
             },
             paragon_core::world::state::object::ObjectType::Placeable,
         ));
-        assert_eq!(state["pick_lock_level"], 10000);
-        assert_eq!(state["placeable_treasure_category"], 3);
+        assert_eq!(state["placeable.lock.pick_lock"], 10000);
+        assert_eq!(state["placeable.container.treasure_category"], 3);
         assert!(
             instance_state_of(
                 &Default::default(),
@@ -480,7 +483,7 @@ mod tests {
         // TeamId, Rank and a placeable's Useable as well: an instance without them leaves the template's (#275).
         let mut state: std::collections::HashMap<&str, i32> = [
             ("allegiance.team", 134),
-            ("treasure_rank", 2),
+            ("placeable.container.treasure_rank", 2),
             ("interaction.interactive", 0),
         ]
         .into();
@@ -494,7 +497,7 @@ mod tests {
         assert_eq!(
             (
                 state["allegiance.team"],
-                state["treasure_rank"],
+                state["placeable.container.treasure_rank"],
                 state["interaction.interactive"]
             ),
             (4, 2, 0)
@@ -506,7 +509,7 @@ mod tests {
         };
         assert_eq!(
             instance_state_of(&fields, paragon_core::world::state::object::ObjectType::Placeable),
-            [("interaction.interactive", 1), ("treasure_rank", 3)]
+            [("interaction.interactive", 1), ("placeable.container.treasure_rank", 3)]
         );
     }
 
@@ -527,9 +530,9 @@ mod tests {
         let template =
             paragon_data::templates::template_script(&install, "genip_door_tev_lrg_r.utp").expect("its template");
         let mut state: std::collections::HashMap<&str, i32> = template.state.into_iter().collect();
-        assert_eq!(state.get("pick_lock_level"), Some(&1));
+        assert_eq!(state.get("placeable.lock.pick_lock"), Some(&1));
         state.extend(door.instance_state(paragon_core::world::state::object::ObjectType::Placeable));
-        assert_eq!(state.get("pick_lock_level"), Some(&10000));
+        assert_eq!(state.get("placeable.lock.pick_lock"), Some(&10000));
 
         let village = Area::read(&install, "arl100ar_redcliffe_village").expect("village");
         let creature = |template: &str| {

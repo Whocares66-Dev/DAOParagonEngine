@@ -3,7 +3,7 @@
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::objects::MAX_HEALTH;
+
 use crate::world::objects::script_commands::{DOG_TAG, OBJECTS};
 use crate::world::state::object::ObjectType;
 
@@ -106,11 +106,9 @@ impl Functions<'_> {
                 crate::world::properties::TOTAL,
             )
             .map_or(0, |v| v as i32),
-            Some(ObjectType::Placeable) => self
-                .game
-                .world
-                .get(o)
-                .map_or(0, |o| o.placeable.as_ref().map(|h| h.durability.max_health).unwrap_or(0)),
+            Some(ObjectType::Placeable) => self.game.world.get(o).map_or(0, |o| {
+                o.placeable.as_ref().map(|h| h.durability.max_health).unwrap_or(0)
+            }),
             _ => -1,
         };
         m.push(Value::Int(v));

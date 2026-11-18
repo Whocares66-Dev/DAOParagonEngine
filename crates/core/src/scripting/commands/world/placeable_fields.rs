@@ -79,7 +79,7 @@ impl Functions<'_> {
         match (command, key) {
             (SET_PLACEABLE_STATE, _) => self.set_placeable_state(o, v),
             (SET_TRAP_DETECTED, _) => self.set_trap_detected(o, v),
-            (_, Some("health")) => self.set_health(o, v),
+            (_, Some(crate::world::objects::script_commands::HEALTH_PATH)) => self.set_health(o, v),
             (_, Some(key)) => {
                 if let Some(o) = self.game.world.get_mut(o) {
                     o.set_word(key, v);
@@ -106,14 +106,13 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|_| !refused(self.game.world, o))
-            .and_then(|p| {
-                p.strings.get(key).cloned().or_else(|| {
-                    // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its talk-table string
-                    // taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through 0x004D1D50); a string
-                    // the table lacks, or no table, is empty.
-                    let id = p.state.get("popup_strref").copied().filter(|_| key == "popup_text")?;
-                    self.game.tables?.string(id)
-                })
+            .and_then(|p| match p.field(key)? {
+                crate::world::state::record::Value::Text(text) => Some(text),
+                // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its text, else its talk-table
+                // string taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through 0x004D1D50); a string
+                // the table lacks, or no table, is empty.
+                crate::world::state::record::Value::Tlk(t) => t.text.or_else(|| self.game.tables?.string(t.strref?)),
+                _ => None,
             });
         m.push(Value::String(Arc::from(s.unwrap_or_default())));
         Ok(())
