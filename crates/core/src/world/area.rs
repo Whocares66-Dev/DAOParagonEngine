@@ -263,9 +263,15 @@ impl crate::world::World {
 /// and Rank GetTeam's (807) and GetCreatureRank's (183), Trackable a creature's +0xB94 as the int the instance holds
 /// (0x006C0AB5, the store at 0x006C0AC0), which the party's tracking and GetCreatureCanBeTracked (765) read. InteractRadius is the
 /// host's (the object's own interaction radius).
-pub fn instance_state(f: &InstanceValues) -> Vec<(&'static str, i32)> {
+pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str, i32)> {
+    // A placeable's Rank and TreasureCategory are its treasure's (+0x6BC, +0x6C0), a creature's its own (+0x4B0, +0xBD0).
+    let (rank, category) = if kind == ObjectType::Placeable {
+        (crate::world::objects::placeables::TREASURE_RANK, crate::world::objects::placeables::TREASURE_CATEGORY)
+    } else {
+        ("rank", "treasure_category")
+    };
     [
-        ("treasure_category", f.treasure_category),
+        (category, f.treasure_category),
         ("pick_lock_level", f.pick_lock),
         ("trap_detection_difficulty", f.trap_detection),
         ("trap_disarm_difficulty", f.trap_disarm),
@@ -273,7 +279,7 @@ pub fn instance_state(f: &InstanceValues) -> Vec<(&'static str, i32)> {
         ("can_be_tracked", f.trackable),
         ("interactive", f.useable.map(i32::from)),
         ("team", f.team),
-        ("rank", f.rank),
+        (rank, f.rank),
     ]
     .into_iter()
     .filter_map(|(key, value)| value.map(|v| (key, v)))
@@ -984,16 +990,19 @@ mod tests {
         let o = w.get_mut(p).unwrap();
         // The template's.
         o.state
-            .extend([("team", -1), ("rank", 1), ("pick_lock_level", 30), ("interactive", 1)]);
+            .extend([("team", -1), ("treasure_rank", 1), ("pick_lock_level", 30), ("interactive", 1)]);
         // The instance's.
-        o.state.extend(instance_state(&InstanceValues {
-            team: Some(134),
-            useable: Some(false),
-            ..Default::default()
-        }));
+        o.state.extend(instance_state(
+            &InstanceValues {
+                team: Some(134),
+                useable: Some(false),
+                ..Default::default()
+            },
+            ObjectType::Placeable,
+        ));
         assert_eq!(o.state.get("team"), Some(&134));
         assert_eq!(o.state.get("interactive"), Some(&0));
-        assert_eq!(o.state.get("rank"), Some(&1));
+        assert_eq!(o.state.get("treasure_rank"), Some(&1));
         assert_eq!(o.state.get("pick_lock_level"), Some(&30));
     }
 
@@ -1003,11 +1012,14 @@ mod tests {
     fn load_from_area_instance_0x0074f0a7_an_instance_without_a_template_still_reads_its_fields() {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        let fields = instance_state(&InstanceValues {
-            team: Some(134),
-            pick_lock: Some(20),
-            ..Default::default()
-        });
+        let fields = instance_state(
+            &InstanceValues {
+                team: Some(134),
+                pick_lock: Some(20),
+                ..Default::default()
+            },
+            ObjectType::Placeable,
+        );
         w.get_mut(p).unwrap().state.extend(fields);
         w.read_instance_reactions(
             p,
@@ -1117,10 +1129,13 @@ mod tests {
     #[test]
     fn read_fields_0x006c06f0_an_instances_trackable_is_stored_as_its_int() {
         let state = |trackable| {
-            instance_state(&InstanceValues {
-                trackable,
-                ..Default::default()
-            })
+            instance_state(
+                &InstanceValues {
+                    trackable,
+                    ..Default::default()
+                },
+                ObjectType::Creature,
+            )
         };
         assert_eq!(state(Some(0)), [("can_be_tracked", 0)]);
         assert_eq!(state(Some(1)), [("can_be_tracked", 1)]);
@@ -1137,13 +1152,16 @@ mod tests {
             ..Default::default()
         });
         let mut state: std::collections::HashMap<&str, i32> = template.iter().copied().collect();
-        state.extend(instance_state(&InstanceValues {
-            is_selectable: Some(false),
-            ..Default::default()
-        }));
+        state.extend(instance_state(
+            &InstanceValues {
+                is_selectable: Some(false),
+                ..Default::default()
+            },
+            ObjectType::Creature,
+        ));
         assert_eq!(state["interactive"], 0);
         let mut state: std::collections::HashMap<&str, i32> = template.into_iter().collect();
-        state.extend(instance_state(&InstanceValues::default()));
+        state.extend(instance_state(&InstanceValues::default(), ObjectType::Creature));
         assert_eq!(state["interactive"], 1);
     }
 

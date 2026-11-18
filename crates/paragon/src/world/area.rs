@@ -48,8 +48,12 @@ pub struct Placed {
 }
 
 /// An instance's fields as script states, those it has alone (`Placed::instance_state`): core's rule over its values.
-fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)> {
-    paragon_core::world::area::instance_state(&paragon_core::world::area::InstanceValues {
+fn instance_state_of(
+    f: &daolib_sys::InstanceFields,
+    kind: paragon_core::world::state::object::ObjectType,
+) -> Vec<(&'static str, i32)> {
+    paragon_core::world::area::instance_state(
+        &paragon_core::world::area::InstanceValues {
         treasure_category: f.treasure_category,
         pick_lock: f.pick_lock,
         trap_detection: f.trap_detection,
@@ -59,7 +63,9 @@ fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)>
         useable: f.useable,
         team: f.team,
         rank: f.rank,
-    })
+        },
+        kind,
+    )
 }
 
 impl Placed {
@@ -83,8 +89,8 @@ impl Placed {
 
     /// Its own fields as script states, to be set over its template's (#275; the engine's reading is in
     /// `paragon_core::world::area::instance_state`).
-    pub fn instance_state(&self) -> Vec<(&'static str, i32)> {
-        instance_state_of(&self.fields)
+    pub fn instance_state(&self, kind: paragon_core::world::state::object::ObjectType) -> Vec<(&'static str, i32)> {
+        instance_state_of(&self.fields, kind)
     }
 
     /// Its own VarTable set over a template's variables: ints, floats, strings and resources, each with its changed byte
@@ -453,27 +459,44 @@ mod tests {
     /// the current value as its default, 0x00A37050; #275).
     #[test]
     fn an_instances_fields_over_its_templates() {
-        let mut state: std::collections::HashMap<&str, i32> = [("pick_lock_level", 1), ("treasure_category", 3)].into();
-        state.extend(instance_state_of(&daolib_sys::InstanceFields {
-            pick_lock: Some(10000),
-            ..Default::default()
-        }));
+        let mut state: std::collections::HashMap<&str, i32> =
+            [("pick_lock_level", 1), ("placeable_treasure_category", 3)].into();
+        state.extend(instance_state_of(
+            &daolib_sys::InstanceFields {
+                pick_lock: Some(10000),
+                ..Default::default()
+            },
+            paragon_core::world::state::object::ObjectType::Placeable,
+        ));
         assert_eq!(state["pick_lock_level"], 10000);
-        assert_eq!(state["treasure_category"], 3);
-        assert!(instance_state_of(&Default::default()).is_empty());
+        assert_eq!(state["placeable_treasure_category"], 3);
+        assert!(
+            instance_state_of(
+                &Default::default(),
+                paragon_core::world::state::object::ObjectType::Placeable
+            )
+            .is_empty()
+        );
         // TeamId, Rank and a placeable's Useable as well: an instance without them leaves the template's (#275).
-        let mut state: std::collections::HashMap<&str, i32> = [("team", 134), ("rank", 2), ("interactive", 0)].into();
-        state.extend(instance_state_of(&daolib_sys::InstanceFields {
-            team: Some(4),
-            ..Default::default()
-        }));
-        assert_eq!((state["team"], state["rank"], state["interactive"]), (4, 2, 0));
+        let mut state: std::collections::HashMap<&str, i32> =
+            [("team", 134), ("treasure_rank", 2), ("interactive", 0)].into();
+        state.extend(instance_state_of(
+            &daolib_sys::InstanceFields {
+                team: Some(4),
+                ..Default::default()
+            },
+            paragon_core::world::state::object::ObjectType::Placeable,
+        ));
+        assert_eq!((state["team"], state["treasure_rank"], state["interactive"]), (4, 2, 0));
         let fields = daolib_sys::InstanceFields {
             rank: Some(3),
             useable: Some(true),
             ..Default::default()
         };
-        assert_eq!(instance_state_of(&fields), [("interactive", 1), ("rank", 3)]);
+        assert_eq!(
+            instance_state_of(&fields, paragon_core::world::state::object::ObjectType::Placeable),
+            [("interactive", 1), ("treasure_rank", 3)]
+        );
     }
 
     /// The Circle tower's second floor's Metal Door is locked past picking in the .are (PickLock 10000) and 1 in its
@@ -494,7 +517,7 @@ mod tests {
             paragon_data::templates::template_script(&install, "genip_door_tev_lrg_r.utp").expect("its template");
         let mut state: std::collections::HashMap<&str, i32> = template.state.into_iter().collect();
         assert_eq!(state.get("pick_lock_level"), Some(&1));
-        state.extend(door.instance_state());
+        state.extend(door.instance_state(paragon_core::world::state::object::ObjectType::Placeable));
         assert_eq!(state.get("pick_lock_level"), Some(&10000));
 
         let village = Area::read(&install, "arl100ar_redcliffe_village").expect("village");
@@ -504,7 +527,7 @@ mod tests {
                 .iter()
                 .find(|c| c.template == template)
                 .expect(template)
-                .instance_state()
+                .instance_state(paragon_core::world::state::object::ObjectType::Creature)
         };
         assert!(creature("lite_mage_harrith").contains(&("interactive", 0)));
         assert!(creature("arl110cr_hannah").contains(&("treasure_category", 1)));

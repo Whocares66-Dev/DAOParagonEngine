@@ -317,8 +317,8 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -
         event_script: o.script.clone(),
         items: items_of(world, &o.inventory),
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
-        treasure_group: state("treasure_category").unwrap_or(0),
-        rank: state("rank").unwrap_or(0),
+        treasure_group: state(paragon_core::world::objects::placeables::TREASURE_CATEGORY).unwrap_or(0),
+        rank: state(paragon_core::world::objects::placeables::TREASURE_RANK).unwrap_or(0),
         team: paragon_core::world::area_objects::team_id(o),
         pick_lock: state("pick_lock_level").unwrap_or(0),
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
@@ -1267,8 +1267,8 @@ mod tests {
             ("trap_detection_difficulty", 30),
             ("trap_disarm_difficulty", 35),
             ("max_health", 40),
-            ("rank", 2),
-            ("treasure_category", 7),
+            ("treasure_rank", 2),
+            ("placeable_treasure_category", 7),
             ("pick_lock_level", 25),
         ];
         let state = &mut world.get_mut(chest).unwrap().state;

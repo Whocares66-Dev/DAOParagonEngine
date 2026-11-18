@@ -278,10 +278,17 @@ pub fn read_fields(field: &dyn Fn(&str) -> Option<i64>) -> Vec<(&'static str, i3
     if die_when_empty.is_some_and(|v| v != 0) {
         put(crate::game::items::loot::CANNOT_ADD, Some(1));
     }
-    put("rank", int("Rank"));
-    put("treasure_category", int("TreasureCategory"));
+    put(TREASURE_RANK, int("Rank"));
+    put(TREASURE_CATEGORY, int("TreasureCategory"));
     state
 }
+
+/// A placeable's treasure rank (+0x6BC, `CCPlaceable::ReadFields` 0x00750370 stores the field Rank there at 0x0075099B),
+/// a field of its own and not a creature's rank (+0x4B0, the state "rank").
+pub const TREASURE_RANK: &str = "treasure_rank";
+/// A placeable's treasure category (+0x6C0, the field TreasureCategory), a field of its own and not a creature's
+/// (+0xBD0, the state "treasure_category").
+pub const TREASURE_CATEGORY: &str = "placeable_treasure_category";
 
 /// A placeable's saved body-bag flag (+0x600, `SetIsBodyBag` 0x0074BD70; SaveToStruct 0x0074D600 writes it as field 0x40D9, non-zero as 1).
 pub const IS_BODY_BAG: &str = "is_body_bag";

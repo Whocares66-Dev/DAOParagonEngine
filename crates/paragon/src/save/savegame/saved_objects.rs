@@ -476,8 +476,8 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
             o.state.insert("trap_disarm_difficulty", d);
         }
         o.state.insert("max_health", p.max_health as i32);
-        o.state.insert("rank", p.rank);
-        o.state.insert("treasure_category", p.treasure_group);
+        o.state.insert(paragon_core::world::objects::placeables::TREASURE_RANK, p.rank);
+        o.state.insert(paragon_core::world::objects::placeables::TREASURE_CATEGORY, p.treasure_group);
         o.state.insert("pick_lock_level", p.pick_lock);
         // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
         // (+0x664 is read whatever the flag, as it is saved whatever the flag: 0x0074D600.)
@@ -927,9 +927,9 @@ mod tests {
             id,
             &saved,
         );
-        assert_eq!(state_of(&world, id, "rank"), Some(3));
+        assert_eq!(state_of(&world, id, "treasure_rank"), Some(3));
         assert_eq!(state_of(&world, id, "pick_lock_level"), Some(40));
-        assert_eq!(state_of(&world, id, "treasure_category"), Some(6));
+        assert_eq!(state_of(&world, id, "placeable_treasure_category"), Some(6));
     }
 
     /// 0x0074FFCD: the lootable creature appearance (0x3F81, +0x668) is kept as saved.

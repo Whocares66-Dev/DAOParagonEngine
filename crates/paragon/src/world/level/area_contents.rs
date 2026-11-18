@@ -524,7 +524,8 @@ fn make_area_contents(
         // racks are 0 in the .are; Eluvian's GetObjectInteractive agrees): the portal's spawn script picks its effect on
         // it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
         if let Some(o) = world.0.get_mut(object) {
-            o.state.extend(placed.instance_state());
+            let kind = o.kind;
+            o.state.extend(placed.instance_state(kind));
             // Its InteractRadius (+0x3CC), which CCObject's part of the reader (0x0069AAD0) reads with the current value as
             // the default: the instance's where it has one (no .utp has the field), else the constructor's 0.
             if let Some(r) = placed.fields.interact_radius {
@@ -700,7 +701,8 @@ fn make_area_contents(
             placed.set_vars(&mut o.locals);
             // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
             // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275).
-            o.state.extend(placed.instance_state());
+            let kind = o.kind;
+            o.state.extend(placed.instance_state(kind));
             // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
             if let Some(r) = placed.fields.interact_radius {
                 o.interaction_radius = r;

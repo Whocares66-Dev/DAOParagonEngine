@@ -283,7 +283,7 @@ fn an_instances_listeners_are_appended_under_their_event_type() {
 #[test]
 fn an_instance_gives_only_the_fields_it_has() {
     use crate::world::area::InstanceValues;
-    assert!(instance_values(&InstanceValues::default()).is_empty());
+    assert!(instance_values(&InstanceValues::default(), ObjectType::Placeable).is_empty());
     let values = InstanceValues {
         pick_lock: Some(30),
         useable: Some(false),
@@ -291,7 +291,7 @@ fn an_instance_gives_only_the_fields_it_has() {
         ..InstanceValues::default()
     };
     assert_eq!(
-        instance_values(&values),
+        instance_values(&values, ObjectType::Placeable),
         [("pick_lock_level", 30), ("interactive", 0), ("team", 4)]
     );
 }

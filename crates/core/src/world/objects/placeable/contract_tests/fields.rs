@@ -75,10 +75,10 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
         row("PickLock whole", "PickLock", 10000, "pick_lock_level", Some(10000)),
         row("TrapDisarm whole", "TrapDisarm", -3, "trap_disarm_difficulty", Some(-3)),
         row("TrapDetection whole", "TrapDetection", 70000, "trap_detection_difficulty", Some(70000)),
-        row("Rank at +0x6BC", "Rank", 3, "rank", Some(3)),
-        row("TreasureCategory at +0x6C0", "TreasureCategory", 13, "treasure_category", Some(13)),
+        row("Rank at +0x6BC", "Rank", 3, "treasure_rank", Some(3)),
+        row("TreasureCategory at +0x6C0", "TreasureCategory", 13, "placeable_treasure_category", Some(13)),
         row("an INT's 32 bits signed", "PickLock", 0xFFFF_FFFF, "pick_lock_level", Some(-1)),
-        row("a 0 held is read, not taken for absent", "Rank", 0, "rank", Some(0)),
+        row("a 0 held is read, not taken for absent", "Rank", 0, "treasure_rank", Some(0)),
         row("Health a signed word", "Health", 0x1_0064, "health", Some(100)),
         row("MaxHealth a signed word", "MaxHealth", 0xFFFF, "max_health", Some(-1)),
         row("IsBodyBag set", "IsBodyBag", 1, IS_BODY_BAG, Some(1)),
@@ -86,7 +86,7 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
         row("Static 1 makes it plot", "Static", 1, "plot", Some(1)),
         row("Static 0 leaves plot", "Static", 0, "plot", None),
         row("Static 2 leaves plot", "Static", 2, "plot", None),
-        row("a field the template lacks", "NotAField", 9, "rank", None),
+        row("a field the template lacks", "NotAField", 9, "treasure_rank", None),
     ];
     for case in cases {
         let state = read(&[(case.field, case.value), ("Health", 1)]);
@@ -98,8 +98,8 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
     let keys = [
         "trap_disarm_difficulty",
         "trap_detection_difficulty",
-        "rank",
-        "treasure_category",
+        "treasure_rank",
+        "placeable_treasure_category",
     ];
     assert_eq!(keys.map(|k| last(&absent, k)), [None; 4]);
 }
@@ -136,7 +136,7 @@ fn a_templates_fields_are_written_in_the_functions_order() {
             ("interactive", 0),
             ("interactive", 1),
             ("plot", 1),
-            ("rank", 2)
+            ("treasure_rank", 2)
         ]
     );
 }
@@ -253,8 +253,8 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
         row(GET_PLACEABLE_AUTO_REMOVE_KEY, Int("auto_remove_key"), Value::Int(7), Value::Int(1), Value::Int(0)),
         row(GET_PLACEABLE_KEY_REQUIRED, Int("key_required"), Value::Int(7), Value::Int(0), Value::Int(0)),
         row(GET_PLACEABLE_PICK_LOCK_LEVEL, Int("pick_lock_level"), Value::Int(70_000), Value::Int(10), Value::Int(0)),
-        row(GET_PLACEABLE_TREASURE_RANK, Int("rank"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
-        row(GET_PLACEABLE_TREASURE_CATEGORY, Int("treasure_category"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
+        row(GET_PLACEABLE_TREASURE_RANK, Int("treasure_rank"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
+        row(GET_PLACEABLE_TREASURE_CATEGORY, Int("placeable_treasure_category"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
         row(GET_PLACEABLE_KEY_TAG, Text("key_tag"), text("Lab Key_01"), text(""), text("")),
     ];
     for case in cases {
@@ -322,6 +322,34 @@ fn the_getters_answer_a_templates_fields() {
             "{field}"
         );
     }
+}
+
+/// When an area's instance gives a placeable and a creature a Rank and a TreasureCategory, the placeable shall hold them
+/// as its treasure's, which GetPlaceableTreasureRank and GetPlaceableTreasureCategory answer, and the creature as its
+/// own, which GetCreatureRank and GetCreatureTreasureCategory answer; neither class's getter answers the other's.
+/// [CCPlaceable::ReadFields 0x00750370: +0x6BC at 0x0075099B, +0x6C0; CCCreature::ReadFields 0x006C06F0: +0x4B0, +0xBD0;
+/// GETPLACEABLETREASURERANK 0x0065F220 and GETCREATURERANK 0x0066BB30, each answering 0 for the other class]
+#[test]
+fn a_rank_and_a_category_are_each_classs_own() {
+    use crate::scripting::commands::names::{GET_CREATURE_RANK, GET_CREATURE_TREASURE_CATEGORY};
+    use crate::world::area::{InstanceValues, instance_state};
+    let (mut w, p) = made();
+    let area = seen(&w, p).area;
+    let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let given = |rank, category| InstanceValues {
+        rank: Some(rank),
+        treasure_category: Some(category),
+        ..InstanceValues::default()
+    };
+    object(&mut w, p).state.extend(instance_state(&given(3, 13), ObjectType::Placeable));
+    object(&mut w, c).state.extend(instance_state(&given(5, 7), ObjectType::Creature));
+    let mut ask = |command, o| call_with(&mut w, None, OBJECT_INVALID, command, &[Value::Object(o)]);
+    assert_eq!(ask(GET_PLACEABLE_TREASURE_RANK, p), [Value::Int(3)]);
+    assert_eq!(ask(GET_PLACEABLE_TREASURE_CATEGORY, p), [Value::Int(13)]);
+    assert_eq!(ask(GET_CREATURE_RANK, c), [Value::Int(5)]);
+    assert_eq!(ask(GET_CREATURE_TREASURE_CATEGORY, c), [Value::Int(7)]);
+    assert_eq!(ask(GET_PLACEABLE_TREASURE_RANK, c), [Value::Int(0)]);
+    assert_eq!(ask(GET_CREATURE_RANK, p), [Value::Int(0)]);
 }
 
 /// When a script runs GetPlaceableBaseType(o), the script command shall immediately push the placeable's byte if set,

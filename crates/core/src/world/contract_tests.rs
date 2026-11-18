@@ -2176,8 +2176,11 @@ pub(super) fn saved_locals(
 }
 
 /// An instance's own values in an `.are` as the engine reads them over its template's: the state they give.
-pub(super) fn instance_values(values: &crate::world::area::InstanceValues) -> Vec<(&'static str, i32)> {
-    crate::world::area::instance_state(values)
+pub(super) fn instance_values(
+    values: &crate::world::area::InstanceValues,
+    kind: ObjectType,
+) -> Vec<(&'static str, i32)> {
+    crate::world::area::instance_state(values, kind)
 }
 
 /// Of an instance's object block (`CCObject::ReadFields` 0x0069AAD0), the fields it has.
