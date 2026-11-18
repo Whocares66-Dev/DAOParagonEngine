@@ -17,6 +17,7 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{GET_EFFECTS, REMOVE_EFFECT_MODIFY_PROPERTY};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::tables::effects;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -129,14 +130,13 @@ impl Functions<'_> {
         // RemoveAllEffects (0x00673AB0, effect_access.md; `EffectMatcher::AbilityIsInjury` 0x00651850 is an ability above 500000 and below 0x7A184, `IgnoreDeathIs` 0x00651830 the effect's IgnoreDeath against the asked value): bIgnoreInjuries leaves the
         // injuries (abilities 500001 to 500099, `EffectMatcher::AbilityIsInjury` 0x00651850: above 500000 and below
         // 0x7A184); bDeath takes only the types whose
-        // effects.gda (136) IgnoreDeath is 0 (`EffectMatcher::IgnoreDeathIs` 0x00651830; all, with no tables at hand;
-        // `CGameEffect::GetIgnoreDeath` 0x00A653A0 reads
-        // the column through `GetEffectsTableInt` 0x00A65260, whose default is 0).
+        // effects.gda IgnoreDeath is 0 (`EffectMatcher::IgnoreDeathIs` 0x00651830 over `CGameEffect::GetIgnoreDeath`
+        // 0x00A653A0, [`effects::ignore_death`]).
         let target = m.pop_object()?;
         let ignore_injuries = m.pop_int()? != 0;
         let death = m.pop_int()? != 0;
-        let data = self.game.tables();
-        let ignores_death = |kind: i32| data.m2da_int(136, "IgnoreDeath", kind, "").unwrap_or(0) != 0;
+        let tables = self.game.tables();
+        let ignores_death = |kind: i32| effects::ignore_death(tables, kind) != 0;
         life::remove_effects_where(&mut self.game, target, |e| {
             !(ignore_injuries && (500_001..=500_099).contains(&e.ability)) && !(death && ignores_death(e.kind))
         });

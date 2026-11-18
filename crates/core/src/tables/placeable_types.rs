@@ -1,0 +1,10 @@
+//! placeable_types (m2da_base 93, Placeables): one row a placeable's appearance.
+
+use super::table;
+
+table! { placeable_types = 93 {
+    /// The placeable's base type, kept in a byte (+0x638). Where absent it shall answer 0: `CCPlaceable::ReadFields`
+    /// 0x00750370 writes the byte only where the read answers, over the 0 `CCPlaceable::InitFields` 0x0074EA90 set
+    /// (0x0074ED29).
+    base_type: Int "BaseType" 0x5010EDC3, absent 0;
+} }

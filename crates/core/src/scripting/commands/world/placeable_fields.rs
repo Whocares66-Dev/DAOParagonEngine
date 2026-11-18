@@ -6,6 +6,7 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::tables::placeable_types;
 use crate::world::World;
 use crate::world::objects::placeable::Placeable;
 use crate::world::objects::script_commands::{FIELDS, TEXTS};
@@ -144,19 +145,17 @@ impl Functions<'_> {
         let refused = |w: &World, o: u32| {
             PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
-        // GetPlaceableBaseType (0x0065EFC0, placeables.md): placeable_types' (93) BaseType
-        // at its Appearance's row, read at its template's load into a byte (so its low 8
-        // bits); 0 where the row or the tables are missing (the constructor's default, not
-        // read), and for anything not a placeable. "base_type" where the host gives one.
+        // GetPlaceableBaseType (0x0065EFC0, placeables.md): the placeable's byte +0x638, placeable_types' BaseType at its
+        // Appearance's row as `CCPlaceable::ReadFields` 0x00750370 reads it at its template's load (so its low 8 bits;
+        // [`placeable_types::base_type`] where the host gave the record none), and 0 for anything not a placeable.
         let o = m.pop_object()?;
         let v = match self.game.world.get(o).filter(|_| !refused(self.game.world, o)) {
             None => 0,
-            Some(p) => p.placeable.as_ref().and_then(|h| h.base_type).unwrap_or_else(|| {
-                self.game
-                    .tables()
-                    .m2da_int(93, "BaseType", p.appearance, "")
-                    .map_or(0, |t| t & 0xFF)
-            }),
+            Some(p) => p
+                .placeable
+                .as_ref()
+                .and_then(|h| h.base_type)
+                .unwrap_or_else(|| placeable_types::base_type(self.game.tables(), p.appearance) & 0xFF),
         };
         m.push(Value::Int(v));
         Ok(())

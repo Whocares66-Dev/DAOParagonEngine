@@ -80,6 +80,7 @@
 use crate::world::game::Data;
 
 pub mod abi_base;
+pub mod achievements;
 pub mod anim_base;
 pub mod apr_base;
 pub mod areadata;
@@ -88,7 +89,9 @@ pub mod by_script;
 pub mod cla_data;
 pub mod commands;
 pub mod crafting_recipes;
+pub mod effects;
 pub mod equipmentlayout;
+pub mod exptable;
 pub mod guitypes;
 pub mod item_variations;
 pub mod itemprps;
@@ -97,6 +100,7 @@ pub mod itemstats;
 pub mod materialrules;
 pub mod materialtypes;
 pub mod passive_abilities;
+pub mod placeable_types;
 pub mod properties;
 pub mod synccreatureanimations;
 pub mod syncplaceableanimations;
@@ -105,6 +109,7 @@ pub mod ts_material;
 /// Every declared column, a table's at a time.
 pub const ALL: &[&[Column]] = &[
     abi_base::COLUMNS,
+    achievements::COLUMNS,
     anim_base::COLUMNS,
     apr_base::COLUMNS,
     areadata::COLUMNS,
@@ -112,7 +117,9 @@ pub const ALL: &[&[Column]] = &[
     cla_data::COLUMNS,
     commands::COLUMNS,
     crafting_recipes::COLUMNS,
+    effects::COLUMNS,
     equipmentlayout::COLUMNS,
+    exptable::COLUMNS,
     guitypes::COLUMNS,
     item_variations::COLUMNS,
     itemprps::COLUMNS,
@@ -121,6 +128,7 @@ pub const ALL: &[&[Column]] = &[
     materialrules::COLUMNS,
     materialtypes::COLUMNS,
     passive_abilities::COLUMNS,
+    placeable_types::COLUMNS,
     properties::COLUMNS,
     synccreatureanimations::COLUMNS,
     syncplaceableanimations::COLUMNS,

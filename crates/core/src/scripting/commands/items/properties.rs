@@ -2,12 +2,12 @@
 
 use crate::animation::character;
 use crate::game::effects::property_vfx;
+use crate::game::items::SLOT_INVALID;
 use crate::game::items::can_use;
 use crate::game::items::equipment;
 use crate::game::items::inventory;
 use crate::game::items::item_props;
 use crate::game::items::stacking;
-use crate::game::items::{BITM_BASE, SLOT_INVALID};
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     ADD_ITEM_SUB_ITEM, GET_BASE_ITEM_TYPE, GET_ITEM_ABILITY_ID, GET_ITEM_EQUIP_SLOT, GET_ITEM_HERALDRY,
@@ -246,7 +246,7 @@ impl Functions<'_> {
         // item's row, no material or properties; 0.0 for no item.
         let item = m.pop_object()?;
         let base = inventory::item(self.game.world, item).map(|i| i.base_item);
-        let v = base.and_then(|b| self.game.tables().m2da_float(BITM_BASE, "CombatRating", b, ""));
+        let v = base.map(|b| bitm_base::combat_rating(self.game.tables(), b));
         m.push(Value::Float(v.unwrap_or(0.0)));
         Ok(())
     }

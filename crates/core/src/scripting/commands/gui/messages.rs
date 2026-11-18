@@ -1,11 +1,11 @@
 //! The message script commands' handlers (the floaty, portrait and status messages, ShowPopup, the notifications), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::gui::script_commands::CLASSES;
 use crate::gui::views::Invoke;
 use crate::gui::{FloatyRequest, Popup};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::tables::cla_data;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
@@ -16,11 +16,11 @@ impl Functions<'_> {
         // leaves both empty (the getter's failure skips the copy; no table, none).
         let class = m.pop_int()?;
         let data = self.game.tables();
-        let text = data
-            .m2da_int(CLASSES, "NameStrRef", class, "")
+        // No NameStrRef, no text: the read's answer tested at 0x00628EE4.
+        let text = cla_data::name_str_ref(data, class)
             .and_then(|r| data.string(r))
             .unwrap_or_default();
-        let icon = data.m2da_string(CLASSES, "Icon", class, "").unwrap_or_default();
+        let icon = cla_data::icon(data, class);
         let kind = crate::gui::panels::approval::ALERT_SPEC_UNLOCKED;
         self.game
             .world
@@ -178,8 +178,8 @@ mod tests {
     impl crate::world::game::Data for Classes {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
-                (crate::gui::script_commands::CLASSES, "NameStrRef", 5) => Some(42),
-                (crate::gui::script_commands::CLASSES, "NameStrRef", 7) => Some(43),
+                (crate::tables::cla_data::ID, "NameStrRef", 5) => Some(42),
+                (crate::tables::cla_data::ID, "NameStrRef", 7) => Some(43),
                 _ => None,
             }
         }
@@ -187,7 +187,7 @@ mod tests {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::gui::script_commands::CLASSES && column == "Icon" && matches!(row, 5 | 6))
+            (table == crate::tables::cla_data::ID && column == "Icon" && matches!(row, 5 | 6))
                 .then(|| "ico_spec".to_owned())
         }
         fn string(&self, id: i32) -> Option<String> {

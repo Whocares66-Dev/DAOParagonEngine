@@ -1,12 +1,12 @@
 //! The achievement script commands' handlers, each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::gui::script_commands::{
-    ACHIEVEMENTS, FIRST_ACHIEVEMENT_TARGET, achievement_id, achievement_target, largest_achievement_id,
-    unlock_achievement_by_index,
+    FIRST_ACHIEVEMENT_TARGET, achievement_id, achievement_target, largest_achievement_id, unlock_achievement_by_index,
 };
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::tables::achievements;
 
 impl Functions<'_> {
     // SetGameCompletionPercentage 0x00663CD0.
@@ -48,7 +48,7 @@ impl Functions<'_> {
         // rest (the call at 0x00651E72). Ids above the largest, or negative, have none: FALSE, no state.
         let id = m.pop_int()?;
         let by = m.pop_int()?;
-        let threshold = if tables.m2da_string(ACHIEVEMENTS, "AchievementID", id, "").is_some() {
+        let threshold = if achievements::achievement_id(tables, id).is_some() {
             Some(achievement_target(tables, id))
         } else {
             largest_achievement_id(tables)
@@ -121,7 +121,9 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
 
-    use crate::scripting::commands::gui::tests_support::tests::{run_one_argument, run_one_argument_in};
+    use crate::scripting::commands::gui::tests_support::tests::{
+        run_one_argument, run_one_argument_in, run_one_argument_over,
+    };
 
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::Int as I;
@@ -164,10 +166,15 @@ mod tests {
         use crate::scripting::commands::names::GET_HAS_ACHIEVEMENT;
         let mut w = crate::world::World::default();
         w.interface.unlock_achievement(7, "ACH_A".to_owned());
-        let (result, stack) = run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT, &[Value::String("ACH_B".into())]);
+        // Achievement 7's record, named ACH_A.
+        let rows = crate::test_support::TableRows::default()
+            .text(crate::tables::achievements::ID, "AchievementID", 7, "ACH_A")
+            .ids(crate::tables::achievements::ID, &[7]);
+        let (result, stack) =
+            run_one_argument_over(&mut w, &rows, GET_HAS_ACHIEVEMENT, &[Value::String("ACH_B".into())]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(0)]);
-        let (_, stack) = run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT, &[Value::String("ACH_A".into())]);
+        let (_, stack) = run_one_argument_over(&mut w, &rows, GET_HAS_ACHIEVEMENT, &[Value::String("ACH_A".into())]);
         assert_eq!(stack, [I(1)]);
     }
 
@@ -272,7 +279,7 @@ mod tests {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::gui::script_commands::ACHIEVEMENTS && column == "AchievementID" && row == 3)
+            (table == crate::tables::achievements::ID && column == "AchievementID" && row == 3)
                 .then(|| "ACH_C".to_owned())
         }
         fn string(&self, _: i32) -> Option<String> {

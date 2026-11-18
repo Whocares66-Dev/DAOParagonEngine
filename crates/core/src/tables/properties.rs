@@ -10,6 +10,10 @@ table! { properties = 98 {
     name_lower_str_id: Int "NameLowerStrID" 0xAFEA8EFB, absent 0;
     /// The property's stat name, a requirement's line where the property has no name; empty where absent (0x007156EE).
     stat: Text "Stat" 0x1F872A59, absent "";
+    /// The most a property may be. `CCParty::CCParty` 0x0063A3C0 works out no level cap where the read of the
+    /// experience row's does not answer (the `JZ` at 0x0063B7AD past the walk), so it answers none and that reader's
+    /// port says what it leaves.
+    max: Float "Max" 0x61D4DEBF, absent by reader;
 } }
 
 /// Whether the table is there (`GdaStore::FindTable(0x62)`, 0x0071569E): `GetItemRequirements` 0x00715440 names no

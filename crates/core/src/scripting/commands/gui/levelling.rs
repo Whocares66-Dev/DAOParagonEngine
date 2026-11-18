@@ -6,8 +6,13 @@ use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::tables::exptable;
 use crate::world::properties;
 use crate::world::state::object::ObjectType;
+
+/// The experience property, properties.gda's row whose Max caps the levels (`CCParty::CCParty` 0x0063A3C0 reads row
+/// 0x13 at 0x0063B7A5).
+const EXPERIENCE: i32 = 19;
 
 impl Functions<'_> {
     // SetAutoLevelUp 0x0066B900.
@@ -38,12 +43,12 @@ impl Functions<'_> {
         // Max cell read (0x0063B78D-0x0063B7AD); then the rows from index 0, each passed while its XP cell is read
         // (0x0063B7DD) and at most the cap truncated (`_ftol2_sse`, `JG` at 0x0063B7F2), the last passed kept.
         let d = self.game.tables();
-        let level = match (d.m2da_float(98, "Max", 19, ""), d.m2da_rows(164, "")) {
+        let level = match (crate::tables::properties::max(d, EXPERIENCE), exptable::ids(d)) {
             (Some(cap), Some(rows)) => {
                 let cap = cap as i32;
                 let mut level = 0;
-                for i in 0..rows {
-                    match d.m2da_row_id(164, i, "").and_then(|id| d.m2da_int(164, "XP", id, "")) {
+                for (i, id) in (0..).zip(rows) {
+                    match exptable::xp(d, id) {
                         Some(xp) if xp <= cap => level = i,
                         _ => break,
                     }
