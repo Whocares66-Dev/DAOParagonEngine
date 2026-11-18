@@ -67,4 +67,7 @@ table! { bitm_base = 6 {
     range: Float "Range" 0x81F2A384, absent NO_RANGE;
     /// The variation of the equip and unequip sounds; 0 where absent (`CCItem::GetSoundVariation` 0x00753170).
     sound_variation: Int "SoundVariation" 0xEC2488DC, absent 0;
+    /// Whether a held item lets a mode's blend tree play, 1 where it does; 1 where absent: `Engine_SetModalAbilityGUI`
+    /// 0x0071DA90 stores 1 in each hand's out before its read, and an empty hand counts as 1.
+    modalability_blend_tree: Int "ModalabilityBlendTree" 0x074DC804, absent 1;
 } }

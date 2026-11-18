@@ -28,6 +28,7 @@ use crate::game::party::item_abilities;
 use crate::game::party::membership;
 use crate::gui::quickbar;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::{abi_base, guitypes};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::TreeOrder;
@@ -77,18 +78,9 @@ fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: 
     });
 }
 
-/// guitypes among the rules tables (0x6F), whose `BlendTree` names an ability's animation tree.
-const TABLE_GUI_TYPES: i32 = 111;
-
-/// The animation tree an ability asks for: guitypes' `BlendTree` at abi_base's `GUIType`; a missing cell reads as
-/// row 0 and an empty name, as `CRules::GetInt` and `GetString` leave their outputs (0x0071EBB0..0x0071EBC8).
+/// The animation tree an ability asks for: guitypes' `BlendTree` at abi_base's `GUIType` (0x0071EBB0..0x0071EBC8).
 fn ability_tree(tables: &dyn Data, ability: i32) -> String {
-    let row = tables
-        .m2da_int(crate::TABLE_ABILITIES, "GUIType", ability, "")
-        .unwrap_or(0);
-    tables
-        .m2da_string(TABLE_GUI_TYPES, "BlendTree", row, "")
-        .unwrap_or_default()
+    guitypes::blend_tree(tables, abi_base::gui_type(tables, ability))
 }
 
 /// An ability given to a creature (the module's head; `CCCreatureStats::AddAbility` 0x0071EAC0), `item` the item it

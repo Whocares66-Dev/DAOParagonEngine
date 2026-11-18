@@ -24,6 +24,7 @@ use crate::game::items;
 use crate::game::items::can_use;
 use crate::game::party::item_abilities;
 use crate::gui::quickbar;
+use crate::tables::{abi_base, apr_base, cla_data};
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::{BASE, CURRENT, MODIFIER};
@@ -93,9 +94,7 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
         return Err(no(FAILED, None, "the caster is gone".into()));
     }
     let tables = game.tables();
-    let ability_type = tables
-        .m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, "")
-        .unwrap_or(0);
+    let ability_type = abi_base::ability_type(tables, ability);
     if ability_type == ITEM_TYPE {
         if !item_abilities::has_ability_source(game.world, caster, ability, tag, None) {
             return Err(no(
@@ -125,10 +124,7 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
     }
     let property = |p: i32, kind: crate::world::properties::PropertyValue| o.properties.value(p, kind);
     let mana = property(crate::game::combat::MANA_STAMINA, CURRENT);
-    let cost = tables
-        .m2da_float(crate::TABLE_ABILITIES, "Cost", ability, "")
-        .unwrap_or(0.0);
-    let cost = engine_cost(cost, property(FATIGUE, MODIFIER));
+    let cost = engine_cost(abi_base::cost(tables, ability), property(FATIGUE, MODIFIER));
     if cost > mana && !o.creature.modal.contains(&BLOOD_MAGIC) {
         let uses_mana = uses_mana(tables, property(CURRENT_CLASS, BASE) as i32);
         return Err(no(
@@ -161,7 +157,7 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
 /// Whether a creature of `class` has mana rather than stamina: the stats' flag (+0x6C), set from `cla_data`'s
 /// `BUsesMana` at the class's row each time the class is set (0x0071A070).
 pub fn uses_mana(tables: &dyn Data, class: i32) -> bool {
-    tables.m2da_int(3, "BUsesMana", class, "").unwrap_or(0) != 0
+    cla_data::b_uses_mana(tables, class) != 0
 }
 
 /// An ability's use conditions (`ScriptBackend::ForScript_CanUseConditionedAbility` 0x0071C310): those of abi_base's
@@ -186,8 +182,7 @@ pub(crate) fn use_conditions(
     ability: i32,
     asked: i32,
 ) -> (bool, Option<i32>) {
-    let column = |c: &str| tables.m2da_int(1, c, ability, "").unwrap_or(0);
-    let mask = column("Conditions") & asked;
+    let mask = abi_base::conditions(tables, ability) & asked;
     let mut written = None;
     if mask == 0 {
         return (true, written);
@@ -233,9 +228,8 @@ pub(crate) fn use_conditions(
     if mask & 0x100 != 0 {
         let group = world
             .get(o)
-            .and_then(|c| tables.m2da_int(2, "AppearanceRestrictionGroup", c.appearance, ""))
-            .unwrap_or(0);
-        if column("Condition_AppGroup") & group == 0 {
+            .map_or(0, |c| apr_base::appearance_restriction_group(tables, c.appearance));
+        if abi_base::condition_app_group(tables, ability) & group == 0 {
             return (false, Some(REASON_APPEARANCE_GROUP));
         }
     }
@@ -246,7 +240,7 @@ pub(crate) fn use_conditions(
         }
     }
     if mask & 0x10 != 0 {
-        let mode = column("Condition_Mode");
+        let mode = abi_base::condition_mode(tables, ability);
         if mode != 0 && !world.get(o).is_some_and(|c| c.creature.modal.contains(&mode)) {
             return (false, Some(REASON_MODE));
         }

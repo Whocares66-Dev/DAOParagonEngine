@@ -14,6 +14,7 @@
 
 use super::cooldowns::Cooldowns;
 use super::passives::WeaponStyle;
+use crate::tables::abi_base;
 use crate::world::game::Data;
 use std::collections::HashMap;
 
@@ -65,13 +66,9 @@ impl AbilityType {
     }
 
     /// The type abi_base gives an ability (`ScriptBackend::GetAbilityType(ability, 0)` 0x00719990: the `AbilityType`
-    /// column, 0 where the row or the cell is missing); none for a type that is none of the four.
+    /// column, [`abi_base::ability_type`]); none for a type that is none of the four.
     pub fn of_ability(tables: &dyn Data, ability: i32) -> Option<Self> {
-        Self::of_number(
-            tables
-                .m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, "")
-                .unwrap_or(0),
-        )
+        Self::of_number(abi_base::ability_type(tables, ability))
     }
 }
 

@@ -21,14 +21,12 @@ use crate::game::Game;
 use crate::game::abilities::held::AbilityType;
 use crate::game::combat::HEALTH;
 use crate::game::items;
+use crate::tables::{abi_base, passive_abilities};
 use crate::world::World;
 use crate::world::creature::life;
 use crate::world::game::Data;
 use crate::world::properties::{CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::{Object, ObjectType};
-
-/// passive_abilities among the rules tables (0x75).
-const TABLE_PASSIVES: i32 = 117;
 
 /// How a creature wields its weapons, for the conditional passives (`GetWeaponStyleCondition` 0x0071A0C0); a script and
 /// a row of passive_abilities see the bit.
@@ -89,25 +87,18 @@ pub enum Direction {
 /// and the walk ends at the first Prop of 0 or the first Modifier the row lacks (0x0071B8FB); an amount of 0 changes
 /// nothing and is left out.
 pub fn passive_of(tables: &dyn Data, ability: i32, style: WeaponStyle) -> Vec<(i32, f32)> {
-    let row = tables
-        .m2da_int(crate::TABLE_ABILITIES, "Passive_ID", ability, "")
-        .unwrap_or(0);
-    if row <= 0 {
+    let row = abi_base::passive_id(tables, ability);
+    if row == 0 {
         return Vec::new();
     }
-    let conditional = tables.m2da_int(TABLE_PASSIVES, "Conditional", row, "").unwrap_or(0);
+    let conditional = passive_abilities::conditional(tables, row);
     if conditional != 0 && style.bit().is_none_or(|bit| conditional & bit == 0) {
         return Vec::new();
     }
     let mut pairs = Vec::new();
-    for n in 1..=3 {
-        let Some(property) = tables
-            .m2da_int(TABLE_PASSIVES, &format!("Prop{n}"), row, "")
-            .filter(|p| *p != 0)
-        else {
-            break;
-        };
-        let Some(amount) = tables.m2da_float(TABLE_PASSIVES, &format!("Modifier{n}"), row, "") else {
+    for (property, amount) in passive_abilities::pairs(tables, row) {
+        // 0x0071B8FB: a Prop of 0, or a Modifier the row lacks, ends the walk.
+        let Some(amount) = amount.filter(|_| property != 0) else {
             break;
         };
         if amount != 0.0 {

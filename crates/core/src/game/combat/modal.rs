@@ -29,22 +29,20 @@ use crate::world::state::object::ObjectType;
 /// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
 pub const TYPE_SHAPECHANGE: i32 = 1004;
 
-use crate::TABLE_ABILITIES;
 use crate::game::commands;
 use crate::game::commands::animation;
 use crate::game::commands::queue;
 use crate::gui::quickbar;
 use crate::scripting::delivery;
 use crate::scripting::event_types::command_pending;
+use crate::tables::{abi_base, bitm_base};
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
 const DURATION_INSTANT: i32 = 1;
 
-/// abi_base's `BlendTree` column (0x70F463FA): the animation tree a sustained mode puts on its creature.
-const BLEND_TREE: &str = "BlendTree";
-/// bitm_base is table 6; its column 0x074DC804 (default 1) says whether a held item lets the mode's tree play.
-const TABLE_ITEMS: i32 = 6;
-const ITEM_ALLOWS_TREE: i32 = 0x074D_C804;
+/// What an empty hand gives for bitm_base's `ModalabilityBlendTree`: the 1 `Engine_SetModalAbilityGUI` 0x0071DA90 stores
+/// in each hand's out before it reads a held item's row.
+const EMPTY_HAND_ALLOWS_TREE: i32 = 1;
 
 /// The play-animation rows a mode's blend tree is queued under (`Engine_SetModalAbilityGUI` 0x0071DA90: on at 0x0071DC6C, off at
 /// 0x0071DBFB), `modalenter` and `modalexit` in the animations table.
@@ -193,9 +191,7 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
 
 /// An ability's abi_base `BlendTree`, none where empty.
 fn blend_tree(tables: &dyn Data, ability: i32) -> Option<String> {
-    tables
-        .m2da_string(TABLE_ABILITIES, BLEND_TREE, ability, "")
-        .filter(|t| !t.is_empty())
+    Some(abi_base::blend_tree(tables, ability)).filter(|t| !t.is_empty())
 }
 
 /// `Engine_SetModalAbilityGUI` (0x0071DA90, `ForScript_Engine_SetModalAbilityGUI`; the creature's stats' owner is the
@@ -254,8 +250,9 @@ fn held_items_allow_tree(world: &World, tables: &dyn Data, creature: u32) -> boo
         o.equipped
             .get(slot)
             .and_then(|&i| world.get(i).and_then(|i| i.item.as_ref()))
-            .and_then(|i| tables.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, i.base_item))
-            .unwrap_or(1)
+            .map_or(EMPTY_HAND_ALLOWS_TREE, |i| {
+                bitm_base::modalability_blend_tree(tables, i.base_item)
+            })
     };
     hand(&crate::game::items::SLOT_MAIN) == 1 || hand(&crate::game::items::SLOT_OFFHAND) == 1
 }
@@ -305,9 +302,9 @@ pub(crate) fn check_modal_abilities(
         return;
     }
     let data = game.tables();
-    let int = |column: &str, id: i32| data.m2da_int(TABLE_ABILITIES, column, id, "");
+    // The asked ability's group is 0 where its cell is absent (local_2c set to 0 before the read).
     let group = if ability != 0 {
-        int("Condition_Group", ability).unwrap_or(0)
+        abi_base::condition_group(data, ability).unwrap_or(0)
     } else {
         0
     };
@@ -321,13 +318,13 @@ pub(crate) fn check_modal_abilities(
     let mut i = 0;
     while let Some(modal) = nth_mode(game.world, creature, i) {
         let by_auto = auto_cancel && {
-            if let Some(v) = int("AutoCancel", modal) {
+            if let Some(v) = abi_base::auto_cancel(data, modal) {
                 auto = v;
             }
             auto & 1 != 0
         };
         let by_group = !by_auto && group != 0 && {
-            if let Some(v) = int("Condition_Group", modal) {
+            if let Some(v) = abi_base::condition_group(data, modal) {
                 other_group = v;
             }
             other_group == group
