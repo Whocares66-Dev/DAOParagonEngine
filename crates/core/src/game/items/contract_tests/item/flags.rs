@@ -661,7 +661,7 @@ fn an_item_that_cannot_be_destroyed_leaves_its_holder_and_is_kept() {
     let held = b.loose("arrows");
     b.data(held).owner = c;
     b.w.get_mut(c).unwrap().inventory.push(held);
-    b.w.get_mut(held).unwrap().state.insert("destroyable", 0);
+    b.w.get_mut(held).unwrap().removal.destroyable = false;
     b.call(c, SET_ITEM_STACK_SIZE, &[O(held), I(0)]);
     assert!(!b.w.get(c).unwrap().inventory.contains(&held));
     b.w.destroy_due();
@@ -735,7 +735,7 @@ fn a_destroy_event_destroys_an_unheld_item_and_leaves_one_that_cannot_be_destroy
     let unheld = b.loose("sword");
     let kept = b.loose("sword");
     b.with(|f| crate::game::items::inventory::put_in(&mut f.game, hero, kept));
-    b.w.get_mut(kept).unwrap().state.insert("destroyable", 0);
+    b.w.get_mut(kept).unwrap().removal.destroyable = false;
     b.w.take_due_events_for_test();
     for item in [unheld, kept] {
         crate::world::destroy::queue(&mut b.w, item, 0.0);

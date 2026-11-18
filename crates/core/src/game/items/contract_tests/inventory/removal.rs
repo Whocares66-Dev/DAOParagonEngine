@@ -661,7 +661,7 @@ fn an_item_not_destroyable_is_taken_out_and_kept() {
     let mut g = Bench::new();
     let chest = g.chest();
     let sword = g.create("sword", chest, 1);
-    g.w.get_mut(sword).unwrap().state.insert("destroyable", 0);
+    g.w.get_mut(sword).unwrap().removal.destroyable = false;
     g.with(|f| crate::game::items::inventory::for_script_remove_items_by_tag(&mut f.game, vec![sword]));
     assert!(held(&g, chest).is_empty());
     g.w.destroy_due();

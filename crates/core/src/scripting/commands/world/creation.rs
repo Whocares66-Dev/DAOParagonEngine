@@ -55,7 +55,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
         if let Some(o) = self.game.world.object_mut(o) {
-            o.state.insert("destroyable", (v != 0).into());
+            o.removal.destroyable = v != 0;
         }
         Ok(())
     }
@@ -207,7 +207,7 @@ mod destroy_object_tests {
         let (mut w, area) = world();
         let (chest, item) = chest_with_item(&mut w, area);
         let (kept_chest, kept) = chest_with_item(&mut w, area);
-        w.get_mut(kept).unwrap().state.insert("destroyable", 0);
+        w.get_mut(kept).unwrap().removal.destroyable = false;
         destroy_object(&mut w, item, 0);
         destroy_object(&mut w, kept, 0);
         assert!(w.get(item).is_some(), "still there until its event");
@@ -522,7 +522,7 @@ mod set_destroyable_tests {
         let party = w.add(ObjectType::Party, "party", "party", OBJECT_INVALID, Vec3::ZERO);
         for o in [area, module, party] {
             assert_eq!(set_destroyable(&mut w, o, 1), [], "{o}");
-            assert!(!w.get(o).unwrap().state.contains_key("destroyable"), "{o}");
+            assert!(w.get(o).unwrap().removal.destroyable, "{o}");
             assert_eq!(is_destroyable(&mut w, o), [Value::Int(0)], "{o}");
         }
     }

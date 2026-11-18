@@ -206,7 +206,7 @@ impl crate::world::World {
             o.script = script.clone();
         }
         if let Some(destroyable) = r.is_destroyable {
-            o.state.insert("destroyable", i32::from(destroyable));
+            o.removal.destroyable = destroyable;
         }
         if let Some(plot) = r.plot {
             o.protection.plot = plot;
