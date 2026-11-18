@@ -1,10 +1,8 @@
 //! The effects' requirements (the effects as the exe has them, GOG 1.05), each the description of the one test that
-//! checks it, a file a mechanism under `contract_tests/`: an effect's life (apply, events, ageing, save), its removal
-//! and the queries over a holder's list, the top animation and the sync pairs, the death, the visuals, the projectiles.
-//! A test applies and removes effects as a script does (the script commands), runs the holder's update as its object's
-//! update does (`SEffectsHolder::UpdateEffects` 0x007A1800, [`super::age::age_effects`]), writes a creature's health as
-//! its stats do (`OnHealthChanged` 0x006BC4B0), runs the host's requests, saves and loads, and reads what a script, the
-//! holder's own event script, the host or a save is given.
+//! checks it, a file a subject under `contract_tests/`: an effect's life (made, applied, told, its totals, its time, the
+//! manager's walk), its removal, the queries over a holder's list and its save, a holder's suspension and resume, the
+//! top animation and the sync pairs, the death, the visuals, the hand items, the model rebuilds, the paperdoll, the
+//! projectiles.
 //!
 //! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
 //! functions it stands for in brackets at its end: one trigger and one response; further conditions are the test's
@@ -12,72 +10,137 @@
 //! `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in this order`; a continuous value
 //! carries its tolerance. Timings over updates are asserted with [`crate::test_support::trace`] or the holder's update.
 //!
-//! The holders' event script is the one of [`super::tests_support::table`]: "keeper" prints its event's type, the
-//! event's effect's type, integer 0 and id, and whether its object has any effect; "rejecter" then marks the effect
-//! invalid.
+//! # Components
+//!
+//! A sentence's component is one of these, each the module that holds its rule:
+//!
+//! - the effect commands: the script commands' handlers (`scripting::commands::effects`, [`super::script_commands`]);
+//! - the effect: one effect's own fields and what it answers of itself ([`super::record`]);
+//! - the effect list: a holder's list, its top and the effects a save writes ([`super::record`], [`super::queries`]);
+//! - the effects manager: the adds, the removals and the walks, the types' handlers, the visuals they make and stop
+//!   ([`super::manager`], [`super::life`], [`super::visuals`], [`super::totals`], [`super::shimmer`]);
+//! - the effects holder: an object's effects over its own time, its updates, its suspension and resume, the queries a
+//!   script asks, the engine's own adds and the hand items' marks ([`super::holder`], [`super::age`],
+//!   [`super::suspend`], [`super::queries`], [`super::engine_adds`], [`super::hand_items`]);
+//! - the execute-effect sub-action: command 32, its queueing and the animation it plays ([`super::animation`]);
+//! - the sync pairs: the two halves of a sync ability and what a half takes of its holder ([`super::sync_pair`]);
+//! - the death sub-action: the death effect's play, DEATH, the death tables, the revive and a spawn read dead
+//!   ([`super::death`]);
+//! - the creature: the effects' side of a creature's own rules, its death and revive hooks, a spawn read dead, the blood
+//!   of its death animations' events ([`super::death`], [`super::engine_adds`]);
+//! - the projectile manager: the projectiles' making and their updates ([`super::projectiles`]);
+//! - the projectile: one projectile's flight, its strikes, its impact and where it sticks ([`super::projectiles`]);
+//! - the paperdoll: what the figure is given of the hero's visuals ([`super::paperdoll`]);
+//! - the party: the selection's common flags ([`super::queries`]);
+//! - the world: an object's activity handed to the host, a conversation's markers, the events a save writes
+//!   (`crate::world`);
+//! - the visual effects manager: who owns an effect's picture (`crate::rendering::visual_effect`).
+//!
+//! # The helpers
+//!
+//! One vocabulary, below: a world and its holders ([`holder`], [`drawn`], [`holding`]), the effects they list
+//! ([`held`]); a script command through [`cmd`] (one command) or [`run`] (a script of several), each with the holders'
+//! event scripts at hand; a rule called directly through [`rule`]; an update through [`update`] (one holder's) or
+//! [`frame`] (the frame's pass, every holder the frame reaches and every death's step). The holders' event script is the
+//! one of [`table`]: "keeper" prints its event's type, the event's effect's type, integer 0 and id, and whether its
+//! object has any effect; "rejecter" then marks the effect invalid.
 //!
 //! # Open list
 //!
-//! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
-//! none of them is a test until it is settled.
+//! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence.
+//! None of them is a requirement until it is settled; the tests each names state Paragon's side of it as the code
+//! has it today, and are the ones its settling may change.
 //!
 //! 1. An instant effect of a type naming its visual row in its engine arguments (a scripted type, a paralysis, an area
 //!    of effect, the death): the exe makes the visual at the apply (`StartEffectVisual` 0x0079FC10) and, unless its
 //!    tree is an impact alone, takes it away at the effect's first update (`FitDurationToVisual` 0x0079FA70, from
-//!    0x0079FBDC); Paragon tells the host of none (`visuals::make_named`).
+//!    0x0079FBDC); Paragon tells the host of none (`visuals::make_named`). Tests: visuals::
+//!    a_visual_effects_first_update_fits_its_duration_to_its_visual (the row "an instant scripted one is started and
+//!    goes"), visuals::an_effect_that_cannot_show_its_row_has_it_cleared (the rows "an instant scripted effect far off",
+//!    "an instant paralysis far off").
 //! 2. A visual whose handle the visual effects manager no longer finds is made again by `IsVisualUnstarted` 0x0079F330
-//!    (0x0079F369); Paragon's host keeps every picture it is told to show, so the branch is not ported.
+//!    (0x0079F369); Paragon's host keeps every picture it is told to show, so the branch is not ported. Tests: none
+//!    states it; suspension::effects_applied_again_show_their_stopped_visuals (the row "a scripted type's still made,
+//!    for a host that lost it") states the apply-again's side.
 //! 3. `SEffectsHolder_CreateVisual` 0x00697830 refuses while the area's +0x234 is set (0x0069786E), only while a save
-//!    is read (0x0068B36D); Paragon's host asks for no pictures then. Settled when the load's order is core's.
+//!    is read (0x0068B36D); Paragon's host asks for no pictures then. Settled when the load's order is core's. Tests:
+//!    visuals::a_loaded_holder_makes_the_visuals_its_effects_name ("the host is told nothing by a load"),
+//!    suspension::a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it.
 //! 4. The suspends and resumes a caller without `Functions` asks (activation, show, a cutscene actor's hide and show, a
-//!    conversation's abort, a creature's equipped items) wait in `World::effects_requests` for the host's drain; the
-//!    exe does them inside the call (`SetActive` 0x00698CD0 at 0x00698E22, `SetVisible` 0x0069A950 at 0x0069AA02,
-//!    `SetEffectsActive` 0x006A0F10, `SetEquippedItemsEffectsActive` 0x006A00D0). The requirements state the drain.
+//!    conversation's abort, a creature's equipped items) wait in `World::effects_requests` for the host's drain
+//!    ([`requested`]); the exe does them inside the call (`SetActive` 0x00698CD0 at 0x00698E22, `SetVisible` 0x0069A950
+//!    at 0x0069AA02, `SetEffectsActive` 0x006A0F10, `SetEquippedItemsEffectsActive` 0x006A00D0). Tests: in
+//!    suspension.rs, after_a_suspension_or_a_resume_the_holders_events_run_again,
+//!    a_suspension_stops_the_visuals_and_keeps_every_effect, a_resume_makes_the_listed_visuals_in_order_with_no_event,
+//!    a_made_visual_is_made_again_only_after_a_suspension, a_shown_objects_unmade_visuals_are_made_once,
+//!    a_cutscene_actors_effects_follow_its_hide_and_show_then_its_items, a_suspensions_stops_are_at_once,
+//!    an_activated_holders_visuals_are_made_again, an_engine_effect_on_an_inactive_holder_waits_for_its_effects_applied_again,
+//!    a_resume_starts_no_effects_time_again_and_shows_no_innate_visual_under_a_death,
+//!    a_loaded_effect_raises_no_event_when_its_holders_placement_applies_it; life::an_effect_counts_its_holders_own_time;
+//!    animation::a_resume_replays_the_top_animation_without_the_pause,
+//!    animation::a_resume_queues_the_tops_execute_effect_after_the_apply_without_looking.
 //! 5. A stealthed creature outside the party: Paragon clears its dirty byte at once (`refresh_hand_item_stealth`); the
 //!    exe keeps it set and shows the room flag again at each update until the model has a physics object (0x006BC46C
-//!    to 0x006BC491).
+//!    to 0x006BC491). Tests: hand_items::a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once states the
+//!    party creature's, in which both agree.
 //! 6. A death with no clip from the host: Paragon waits `DEATH_DELAY` (2 s); the exe ends the step at the end of
 //!    sub-action 51's clip (`ExecuteEffect` 0x007AAC10, 0x007AB417, `AnimationStepLength` 0x006957A0). The
-//!    requirements state the case where the host plays the clip, in which both agree.
-//! 7. The frame of the death's first tick: Paragon takes each `expire_effects` as sub-action 51's tick (0x007AB313);
-//!    when command 32 first ticks in the frame it is queued (`StepCommands` 0x0073D320) is to be read or measured.
+//!    requirements state the case where the host plays the clip, in which both agree: death::
+//!    death_runs_once_at_the_update_the_step_runs_out, death::a_waiting_deaths_command_begun_again_restarts_its_step,
+//!    death::a_held_holders_death_runs_at_its_first_update_after.
+//! 7. The frame of the death's first tick: Paragon takes each frame's pass ([`frame`]) as sub-action 51's tick
+//!    (0x007AB313); when command 32 first ticks in the frame it is queued (`StepCommands` 0x0073D320) is to be read or
+//!    measured. Tests: death::a_dying_holders_health_is_brought_to_0_at_each_update,
+//!    death::death_runs_once_at_the_update_the_step_runs_out (the update DEATH runs at),
+//!    death::a_dying_member_stays_selected_until_its_death_runs,
+//!    death::death_releases_the_creatures_physics_body_unless_its_decay_keeps_it.
 //! 8. The saved sub-action 51 writes its object 2 (a sync partner) as none; the handler writes it at 0x007AAF55. No
-//!    requirement states the partner until that write is read.
+//!    requirement states the partner until that write is read. Tests:
+//!    animation::a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect (its object 2).
 //! 9. The pose's Dead row in place of the effect's for a creature whose effects disable movement or combat and whose
-//!    next animation is of state 1 (0x007AB07A, 0x007AB09F): the next animation's state is the host's.
-//! 10. A pose clip counts as looping only when longer than 0.05 s (`PoseClip::passed`), a bound with no exe address;
-//!     the requirements' clips do not reach it.
+//!    next animation is of state 1 (0x007AB07A, 0x007AB09F): the next animation's state is the host's. Tests:
+//!    death::a_dying_creature_has_dead_played_over_a_standing_loop_or_while_unseen.
+//! 10. A pose's clip and its ability impacts: `PoseClip::passed` raises each animation event 7 once as the clip's time
+//!     passes, and counts a clip as looping only when longer than 0.05 s; neither the raise nor the bound has an exe
+//!     address (the impacts are the animation events' system, not read), and the requirements' clips do not reach the
+//!     bound. Tests: animation::a_pose_clip_raises_each_impact_once_as_it_passes.
 //! 11. A projectile whose model fails: `CProjectile::Start` writes +0x444 = 1 (0x007E8747) over `MarkForRemoval`'s 2
 //!     (0x007E6850) unless the manager's update saw the 2 first; on the threaded load the two race the frame in the
 //!     exe. The requirements take the order Paragon's load gives (the mark kept); the exe's is settled only by a broken
-//!     row measured in the running game.
+//!     row measured in the running game. Tests: projectiles::a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time.
 //! 12. A negative individual-impact delay at the day's start is carried into the next day (0x00A35B90); the
-//!     requirement states only that it is not due within 1000 s.
+//!     requirement states only that it is not due within 1000 s. Tests:
+//!     projectiles::a_negative_individual_impact_delay_is_due_at_once_within_the_day (the row "at the day's start").
 //! 13. A ballistic row too slow for its point is removed at its launch; the code cites no address inside the launch
-//!     (0x007E80E0), so the requirement cites the launch alone.
+//!     (0x007E80E0), so the requirement cites the launch alone. Tests:
+//!     projectiles::a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch.
 //! 14. The summon redirect (`holder::summon_redirect`, `SelectDefaultCharacter` 0x0060C890; `summon_effect_object`,
 //!     `GetSummonEffectObject` 0x006BCE50) has no caller in core or the app; its requirements ask the rule at its
-//!     boundary until the interface's screens call it.
+//!     boundary until the interface's screens call it. Tests: life::a_summons_link_object_is_its_one_links_first_object,
+//!     life::a_summons_screens_open_on_its_links_object.
 //! 15. Whether `ApplyEffect` 0x007A0E30 tells the holder its effects changed when an apply-again walk reaches a listed
-//!     effect (`ForEachMatchingEffect` 0x0079F5D0 calls slot 0x34 for neither answer 0 nor 3): no row asserts it.
+//!     effect (`ForEachMatchingEffect` 0x0079F5D0 calls slot 0x34 for neither answer 0 nor 3): no row asserts it. Tests:
+//!     none states it; suspension::a_resume_makes_the_listed_visuals_in_order_with_no_event asserts the resume's mark
+//!     (slot 0x34, 0x007A16C5), not the walk's.
 //! 16. The revive's other steps (the hard command clear, the dead time, CREATURE_SPAWN_DEAD) and the stealth mark's
-//!     reach into an item's property visual are the creature's and the items' areas, not requirements here.
+//!     reach into an item's property visual are the creature's and the items' areas, not requirements here. Tests:
+//!     none.
 
 use std::sync::Arc;
 
 use super::animation::top_animation_effect;
 use super::death::TYPE_SIMULATE_DEATH;
 use super::{
-    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT as EFFECT_KIND, EffectData,
-    TYPE_DAMAGE, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, Visual, held_pictures,
+    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT as EFFECT_KIND,
+    EffectData, TYPE_DAMAGE, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, Visual, held_pictures,
 };
 use crate::game::commands::EXECUTE_EFFECT;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
-    APPLY_EFFECT_VISUAL_EFFECT, EFFECT, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CURRENT_EFFECT,
-    GET_CURRENT_EVENT, GET_EFFECT_ID, GET_EFFECT_INTEGER, GET_EFFECT_TYPE, GET_EFFECTS, GET_EFFECTS_FLAGS,
-    GET_EVENT_CREATOR, GET_EVENT_TYPE, GET_HAS_EFFECTS, PRINT_INTEGER, PRINT_OBJECT, REMOVE_ALL_EFFECTS, REMOVE_EFFECT,
+    APPLY_EFFECT_VISUAL_EFFECT, EFFECT, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CURRENT_EFFECT, GET_CURRENT_EVENT,
+    GET_EFFECT_ID, GET_EFFECT_INTEGER, GET_EFFECT_TYPE, GET_EFFECTS, GET_EFFECTS_FLAGS, GET_EVENT_CREATOR,
+    GET_EVENT_TYPE, GET_HAS_EFFECTS, PRINT_INTEGER, PRINT_OBJECT, REMOVE_ALL_EFFECTS, REMOVE_EFFECT,
     REMOVE_EFFECTS_BY_PARAMETERS, SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_FLAGS,
     SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_IS_CURRENT_EFFECT_VALID,
 };
@@ -466,6 +529,66 @@ fn frame(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
 }
 
 // What a requirement reads.
+
+/// The object of the id, as the world holds it (a read the helpers below have no name for).
+fn object_of(w: &World, o: u32) -> &crate::world::state::object::Object {
+    w.get(o).unwrap()
+}
+
+/// The holder's effect list, valid and invalid.
+fn list_of(w: &World, o: u32) -> &super::EffectList {
+    &object_of(w, o).effects
+}
+
+/// The object's area.
+fn area_of(w: &World, o: u32) -> u32 {
+    object_of(w, o).area
+}
+
+/// The object's position.
+fn position_of(w: &World, o: u32) -> Vec3 {
+    object_of(w, o).position
+}
+
+/// The object's class.
+fn kind_of(w: &World, o: u32) -> ObjectType {
+    object_of(w, o).kind
+}
+
+/// Whether the object is active.
+fn active_of(w: &World, o: u32) -> bool {
+    object_of(w, o).active
+}
+
+/// The object's fade, the product its alpha effects give.
+fn fade_of(w: &World, o: u32) -> f32 {
+    object_of(w, o).fade_scale
+}
+
+/// The creature's speed multiplier, the product its movement rate effects give; none where none was given.
+fn speed_of(w: &World, o: u32) -> Option<f32> {
+    object_of(w, o).creature.speed_multiplier
+}
+
+/// The creature's ability upkeep cost, the sum its upkeep effects give.
+fn upkeep_of(w: &World, o: u32) -> f32 {
+    object_of(w, o).creature.ability_upkeep_cost
+}
+
+/// The object's command under way.
+fn current_of(w: &World, o: u32) -> &Option<crate::game::commands::CommandData> {
+    &object_of(w, o).current
+}
+
+/// The object's queued commands, in order.
+fn commands_of(w: &World, o: u32) -> &std::collections::VecDeque<crate::game::commands::CommandData> {
+    &object_of(w, o).commands
+}
+
+/// The object's state words.
+fn state_of(w: &World, o: u32) -> &std::collections::HashMap<&'static str, i32> {
+    &object_of(w, o).state
+}
 
 /// The holder's list as it stands: each effect's type and whether it is invalid.
 fn listed(w: &World, o: u32) -> Vec<(i32, bool)> {

@@ -47,50 +47,43 @@ fn get_effects_answers_the_valid_effects_every_filter_passes_in_list_order() {
         held(1015, DURATION_PERMANENT, 0, 5, 0),
         gone,
     ]);
-    struct Case(&'static str, i32, i32, u32, i32, i32, &'static [i32]);
-    // (case, type, ability, creator, duration type, id, ids answered)
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        ability: i32,
+        creator: u32,
+        duration_type: i32,
+        id: i32,
+        answer: &'static [i32],
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "every filter open: the valid ones in list order",
-            0,
-            0,
-            EVERYONE,
-            0,
-            -1,
-            &[1, 2, 3, 4, 5, 0],
-        ),
-        Case("ability -1 is any", 0, -1, EVERYONE, 0, -1, &[1, 2, 3, 4, 5, 0]),
-        Case("a type exactly", 1014, 0, EVERYONE, 0, -1, &[2]),
-        Case("a type none has", 1016, 0, EVERYONE, 0, -1, &[]),
-        Case("a creator exactly", 0, 0, 6, 0, -1, &[3, 4, 5]),
-        Case("a creator none has", 0, 0, 7, 0, -1, &[]),
-        Case("an ability exactly", 0, 7, EVERYONE, 0, -1, &[2, 3, 5]),
-        Case("a negative ability exactly", 0, -2, EVERYONE, 0, -1, &[4]),
-        Case("a duration type exactly", 0, 0, EVERYONE, DURATION_TEMPORARY, -1, &[3]),
-        Case("id 0 exactly", 0, 0, EVERYONE, 0, 0, &[0]),
-        Case("an id exactly", 0, 0, EVERYONE, 0, 5, &[5]),
-        Case("every filter together", PLAIN, 7, 6, DURATION_PERMANENT, -1, &[5]),
-        Case(
-            "one filter failing leaves it out",
-            PLAIN,
-            7,
-            6,
-            DURATION_PERMANENT,
-            2,
-            &[],
-        ),
-        Case("a creator's value asked as the ability", 0, 5, EVERYONE, 0, -1, &[]),
-        Case(
-            "a duration type asked as the type",
-            DURATION_PERMANENT,
-            0,
-            EVERYONE,
-            0,
-            -1,
-            &[],
-        ),
+        Case { case: "every filter open: the valid ones in list order", kind: 0, ability: 0, creator: EVERYONE, duration_type: 0, id: -1, answer: &[1, 2, 3, 4, 5, 0] },
+        Case { case: "ability -1 is any", kind: 0, ability: -1, creator: EVERYONE, duration_type: 0, id: -1, answer: &[1, 2, 3, 4, 5, 0] },
+        Case { case: "a type exactly", kind: 1014, ability: 0, creator: EVERYONE, duration_type: 0, id: -1, answer: &[2] },
+        Case { case: "a type none has", kind: 1016, ability: 0, creator: EVERYONE, duration_type: 0, id: -1, answer: &[] },
+        Case { case: "a creator exactly", kind: 0, ability: 0, creator: 6, duration_type: 0, id: -1, answer: &[3, 4, 5] },
+        Case { case: "a creator none has", kind: 0, ability: 0, creator: 7, duration_type: 0, id: -1, answer: &[] },
+        Case { case: "an ability exactly", kind: 0, ability: 7, creator: EVERYONE, duration_type: 0, id: -1, answer: &[2, 3, 5] },
+        Case { case: "a negative ability exactly", kind: 0, ability: -2, creator: EVERYONE, duration_type: 0, id: -1, answer: &[4] },
+        Case { case: "a duration type exactly", kind: 0, ability: 0, creator: EVERYONE, duration_type: DURATION_TEMPORARY, id: -1, answer: &[3] },
+        Case { case: "id 0 exactly", kind: 0, ability: 0, creator: EVERYONE, duration_type: 0, id: 0, answer: &[0] },
+        Case { case: "an id exactly", kind: 0, ability: 0, creator: EVERYONE, duration_type: 0, id: 5, answer: &[5] },
+        Case { case: "every filter together", kind: PLAIN, ability: 7, creator: 6, duration_type: DURATION_PERMANENT, id: -1, answer: &[5] },
+        Case { case: "one filter failing leaves it out", kind: PLAIN, ability: 7, creator: 6, duration_type: DURATION_PERMANENT, id: 2, answer: &[] },
+        Case { case: "a creator's value asked as the ability", kind: 0, ability: 5, creator: EVERYONE, duration_type: 0, id: -1, answer: &[] },
+        Case { case: "a duration type asked as the type", kind: DURATION_PERMANENT, ability: 0, creator: EVERYONE, duration_type: 0, id: -1, answer: &[] },
     ];
-    for Case(case, kind, ability, creator, duration_type, id, answer) in cases {
+    for Case {
+        case,
+        kind,
+        ability,
+        creator,
+        duration_type,
+        id,
+        answer,
+    } in cases
+    {
         assert_eq!(
             collected(&mut w, c, kind, ability, creator, duration_type, id),
             answer,
@@ -123,14 +116,26 @@ fn the_effects_by_creator_are_the_creators_valid_ones_in_its_area() {
     ]
     .into();
     w.get_mut(far).unwrap().effects = vec![held(PLAIN, DURATION_PERMANENT, 0, c, 4)].into();
-    // (case, ability asked, ids answered)
-    let cases: [(&str, i32, &[i32]); 3] = [
-        ("0 is any", 0, &[1, 2, 3]),
-        ("7 exactly", 7, &[2]),
-        ("-1 exactly", -1, &[3]),
+    struct Case {
+        case: &'static str,
+        ability: i32,
+        answer: &'static [i32],
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "0 is any", ability: 0, answer: &[1, 2, 3] },
+        Case { case: "7 exactly", ability: 7, answer: &[2] },
+        Case { case: "-1 exactly", ability: -1, answer: &[3] },
     ];
-    for (case, ability, answer) in cases {
-        let v = cmd(&mut w, None, c, GET_EFFECTS_BY_CREATOR, &[Value::Object(c), Value::Int(ability), Value::Int(0)]).0;
+    for Case { case, ability, answer } in cases {
+        let v = cmd(
+            &mut w,
+            None,
+            c,
+            GET_EFFECTS_BY_CREATOR,
+            &[Value::Object(c), Value::Int(ability), Value::Int(0)],
+        )
+        .0;
         assert_eq!(handle_ids(&w, &v), answer, "{case}");
     }
 }
@@ -148,59 +153,32 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
     const COMBAT_TALENTS: i32 = FLAG_DISABLE_COMBAT | FLAG_DISABLE_TALENTS;
     const SPELLS_ITEMS: i32 = FLAG_DISABLE_SPELLS | FLAG_DISABLE_ITEMS;
     const BOTH_PAIRS: i32 = COMBAT_SKILLS | COMBAT_TALENTS;
-    struct Case(&'static str, ObjectType, Option<i32>, &'static [(i32, bool)], i32);
-    // (case, the holder's class, its appearance's DefaultEffectFlags, its effects (flags, invalid), the flags)
+    struct Case {
+        case: &'static str,
+        class: ObjectType,
+        default: Option<i32>,
+        effects: &'static [(i32, bool)],
+        answer: i32,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("no effect: the default", C, Some(3), &[], 3),
-        Case("the whole default word, its sign bit too", C, Some(WHOLE), &[], WHOLE),
-        Case(
-            "the default ORed with an effect's",
-            C,
-            Some(WHOLE),
-            &[(1, false)],
-            WHOLE | 1,
-        ),
-        Case(
-            "no appearance cell: a base of 0",
-            C,
-            None,
-            &[(FLAG_DISABLE_ITEMS, false)],
-            FLAG_DISABLE_ITEMS,
-        ),
-        Case(
-            "a bit of both is set once",
-            C,
-            Some(COMBAT_SKILLS),
-            &[(COMBAT_TALENTS, false)],
-            BOTH_PAIRS,
-        ),
-        Case(
-            "several effects ORed",
-            C,
-            None,
-            &[
-                (FLAG_DISABLE_SPELLS, false),
-                (SPELLS_ITEMS, false),
-                (FLAG_DISABLE_INPUT, false),
-            ],
-            SPELLS_ITEMS | FLAG_DISABLE_INPUT,
-        ),
-        Case(
-            "an invalid effect's flags are left out",
-            C,
-            Some(3),
-            &[(0x40, false), (0x100, true)],
-            3 | 0x40,
-        ),
-        Case(
-            "a placeable has no default",
-            P,
-            Some(FLAG_DISABLE_INPUT),
-            &[(FLAG_DISABLE_TALENTS, false), (FLAG_DISABLE_COMBAT, true)],
-            FLAG_DISABLE_TALENTS,
-        ),
+        Case { case: "no effect: the default", class: C, default: Some(3), effects: &[], answer: 3 },
+        Case { case: "the whole default word, its sign bit too", class: C, default: Some(WHOLE), effects: &[], answer: WHOLE },
+        Case { case: "the default ORed with an effect's", class: C, default: Some(WHOLE), effects: &[(1, false)], answer: WHOLE | 1 },
+        Case { case: "no appearance cell: a base of 0", class: C, default: None, effects: &[(FLAG_DISABLE_ITEMS, false)], answer: FLAG_DISABLE_ITEMS },
+        Case { case: "a bit of both is set once", class: C, default: Some(COMBAT_SKILLS), effects: &[(COMBAT_TALENTS, false)], answer: BOTH_PAIRS },
+        Case { case: "several effects ORed", class: C, default: None, effects: &[(FLAG_DISABLE_SPELLS, false), (SPELLS_ITEMS, false), (FLAG_DISABLE_INPUT, false)], answer: SPELLS_ITEMS | FLAG_DISABLE_INPUT },
+        Case { case: "an invalid effect's flags are left out", class: C, default: Some(3), effects: &[(0x40, false), (0x100, true)], answer: 3 | 0x40 },
+        Case { case: "a placeable has no default", class: P, default: Some(FLAG_DISABLE_INPUT), effects: &[(FLAG_DISABLE_TALENTS, false), (FLAG_DISABLE_COMBAT, true)], answer: FLAG_DISABLE_TALENTS },
     ];
-    for Case(case, class, default, effects, answer) in cases {
+    for Case {
+        case,
+        class,
+        default,
+        effects,
+        answer,
+    } in cases
+    {
         let (mut w, area) = world();
         let o = w.add(class, "o", "o", area, Vec3::ZERO);
         let object = w.get_mut(o).unwrap();
@@ -251,7 +229,7 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
     let spawn_dead = crate::game::effects::death::SPAWN_DEAD;
     w.get_mut(faker).unwrap().locals.ints.insert(spawn_dead.into(), 2);
     rule(&mut w, None, |f| f.spawn_dead(faker));
-    let e = &w.get(faker).unwrap().effects[0];
+    let e = &list_of(&w, faker)[0];
     assert_eq!((e.kind, e.engine.flags.get(4).copied()), (TYPE_SIMULATE_DEATH, Some(1)));
     assert_eq!(flags(&mut w, None, faker), 0, "the spawned-dead mark is no flag");
 }
@@ -268,27 +246,29 @@ fn the_common_effect_flags_are_the_and_of_the_selections() {
         ..held(1014, DURATION_PERMANENT, 0, c, id)
     };
     w.get_mut(a).unwrap().effects = vec![stun(FLAG_DISABLE_COMBAT | FLAG_DISABLE_SPELLS, a, 1)].into();
-    // (case, the selection, b's effect's flags, the answer)
-    let cases: [(&str, &[u32], Option<i32>, i32); 4] = [
-        ("nobody selected: all ones", &[], None, -1),
-        (
-            "one selected: its flags",
-            &[a],
-            None,
-            FLAG_DISABLE_COMBAT | FLAG_DISABLE_SPELLS,
-        ),
-        ("one with nothing on it clears every bit", &[a, b], None, 0),
-        (
-            "the bits both have",
-            &[a, b],
-            Some(FLAG_DISABLE_COMBAT),
-            FLAG_DISABLE_COMBAT,
-        ),
+    struct Case {
+        case: &'static str,
+        selected: Vec<u32>,
+        b_flags: Option<i32>,
+        answer: i32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 4] = [
+        Case { case: "nobody selected: all ones", selected: vec![], b_flags: None, answer: -1 },
+        Case { case: "one selected: its flags", selected: vec![a], b_flags: None, answer: FLAG_DISABLE_COMBAT | FLAG_DISABLE_SPELLS },
+        Case { case: "one with nothing on it clears every bit", selected: vec![a, b], b_flags: None, answer: 0 },
+        Case { case: "the bits both have", selected: vec![a, b], b_flags: Some(FLAG_DISABLE_COMBAT), answer: FLAG_DISABLE_COMBAT },
     ];
-    for (case, selected, b_flags, answer) in cases {
+    for Case {
+        case,
+        selected,
+        b_flags,
+        answer,
+    } in cases
+    {
         let b_effects: Vec<EffectData> = b_flags.map(|f| vec![stun(f, b, 2)]).unwrap_or_default();
         w.get_mut(b).unwrap().effects = b_effects.into();
-        w.party_state.selection.put(selected);
+        w.party_state.selection.put(&selected);
         assert_eq!(common_effect_flags(&w, None), answer, "{case}");
     }
 }
@@ -318,7 +298,7 @@ fn a_save_writes_every_effect_not_invalid_in_list_order() {
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_CAMERA_SHAKE, DURATION_PERMANENT, 0.0);
     assert_eq!(listed(&w, c), [(TYPE_DAMAGE, false), (TYPE_CAMERA_SHAKE, true)]);
-    let saved: Vec<i32> = saved_effects(&w.get(c).unwrap().effects).map(|e| e.kind).collect();
+    let saved: Vec<i32> = saved_effects(&list_of(&w, c)).map(|e| e.kind).collect();
     assert_eq!(saved, [TYPE_DAMAGE], "the refused shake left out");
 }
 
@@ -327,15 +307,7 @@ fn a_save_writes_every_effect_not_invalid_in_list_order() {
 /// The ids `GetEffects` gives back for one holder, its filters in the order the script command pops them: type, ability,
 /// creator, duration type, id (`EffectsHolder::CollectMatchingEffects` 0x00A64D10 into `EffectList::CollectMatchingEffects`
 /// 0x00A64950, includeInvalid 0).
-fn collected(
-    w: &mut World,
-    o: u32,
-    kind: i32,
-    ability: i32,
-    creator: u32,
-    duration_type: i32,
-    id: i32,
-) -> Vec<i32> {
+fn collected(w: &mut World, o: u32, kind: i32, ability: i32, creator: u32, duration_type: i32, id: i32) -> Vec<i32> {
     let args = [
         Value::Object(o),
         Value::Int(kind),

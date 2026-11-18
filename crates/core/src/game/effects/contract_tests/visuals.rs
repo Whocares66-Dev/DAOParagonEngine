@@ -141,66 +141,32 @@ fn told(w: &World) -> Told {
 /// 0x007A0119; ApplyInteractiveMarker 0x007A01A0]
 #[test]
 fn an_added_visual_effect_or_marker_has_its_visual_made() {
-    struct Case(&'static str, Stands, i32, i32, Told);
+    struct Case {
+        name: &'static str,
+        how: Stands,
+        kind: i32,
+        duration_type: i32,
+        host: Told,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "a lasting visual effect's is kept",
-            Stands::Near,
-            VFX,
-            PERMANENT,
-            Told::Keep(ROW),
-        ),
-        Case(
-            "an instant one's is played once",
-            Stands::Near,
-            VFX,
-            INSTANT,
-            Told::PlayOnce,
-        ),
-        Case(
-            "an instant one at the last level that shows one",
-            Stands::AtTheLastLevel,
-            VFX,
-            INSTANT,
-            Told::PlayOnce,
-        ),
-        Case(
-            "an instant one on a holder with no model",
-            Stands::NoModel,
-            VFX,
-            INSTANT,
-            Told::PlayOnce,
-        ),
-        Case(
-            "a lasting one however far off its holder is",
-            Stands::Far,
-            VFX,
-            PERMANENT,
-            Told::Keep(ROW),
-        ),
-        Case(
-            "a lasting one not innate on a dead holder",
-            Stands::Dead,
-            VFX,
-            PERMANENT,
-            Told::Keep(ROW),
-        ),
-        Case(
-            "an innate one once the death has ended",
-            Stands::DeathEnded,
-            VFX,
-            INNATE,
-            Told::Keep(ROW),
-        ),
-        Case(
-            "an innate marker on a dead holder",
-            Stands::Dead,
-            MARKER,
-            INNATE,
-            Told::Keep(SHIMMER_ROW),
-        ),
+        Case { name: "a lasting visual effect's is kept", how: Stands::Near, kind: VFX, duration_type: PERMANENT, host: Told::Keep(ROW) },
+        Case { name: "an instant one's is played once", how: Stands::Near, kind: VFX, duration_type: INSTANT, host: Told::PlayOnce },
+        Case { name: "an instant one at the last level that shows one", how: Stands::AtTheLastLevel, kind: VFX, duration_type: INSTANT, host: Told::PlayOnce },
+        Case { name: "an instant one on a holder with no model", how: Stands::NoModel, kind: VFX, duration_type: INSTANT, host: Told::PlayOnce },
+        Case { name: "a lasting one however far off its holder is", how: Stands::Far, kind: VFX, duration_type: PERMANENT, host: Told::Keep(ROW) },
+        Case { name: "a lasting one not innate on a dead holder", how: Stands::Dead, kind: VFX, duration_type: PERMANENT, host: Told::Keep(ROW) },
+        Case { name: "an innate one once the death has ended", how: Stands::DeathEnded, kind: VFX, duration_type: INNATE, host: Told::Keep(ROW) },
+        Case { name: "an innate marker on a dead holder", how: Stands::Dead, kind: MARKER, duration_type: INNATE, host: Told::Keep(SHIMMER_ROW) },
     ];
-    for Case(name, how, kind, duration_type, host) in cases {
+    for Case {
+        name,
+        how,
+        kind,
+        duration_type,
+        host,
+    } in cases
+    {
         let (mut w, c) = standing(how, "");
         add(&mut w, c, naming(kind, duration_type, ROW));
         let row = if kind == MARKER { SHIMMER_ROW } else { ROW };
@@ -277,7 +243,10 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
 
     // A conjure's visual effect, its engine flag 5 set by the use.
     let (mut w, c) = standing(Stands::Near, "");
-    let id = rule(&mut w, None, |f| crate::game::effects::engine_adds::add_conjure_effect(f, c, ROW, 0, DURATION_MS)).0;
+    let id = rule(&mut w, None, |f| {
+        crate::game::effects::engine_adds::add_conjure_effect(f, c, ROW, 0, DURATION_MS)
+    })
+    .0;
     assert_eq!(told(&w), Told::Nothing, "the conjure's visual is held");
     start_held_visual_effect(&mut w, c, id);
     assert_eq!(told(&w), Told::Keep(ROW), "the conjure's start");
@@ -316,10 +285,14 @@ fn an_innate_visual_effect_added_under_a_death_has_no_visual_until_its_removal()
     apply_visual(&mut w, c, SECOND_VISUAL, DURATION_INNATE);
     assert_eq!(told(&w), Told::Nothing, "the creature's own death");
     assert!(held_pictures(&w, c).is_empty(), "the creature's own death");
-    let innate = w.get(c).unwrap().effects.valid().filter(|e| e.kind == VFX).count();
+    let innate = list_of(&w, c).valid().filter(|e| e.kind == VFX).count();
     assert_eq!(innate, 2, "listed and valid all the same");
     write_health(&mut w, c, 20.0);
-    assert_eq!(rows(&w), [VISUAL, SECOND_VISUAL], "the death's removal shows them again");
+    assert_eq!(
+        rows(&w),
+        [VISUAL, SECOND_VISUAL],
+        "the death's removal shows them again"
+    );
     assert_eq!(held_pictures(&w, c).len(), 2);
 }
 
@@ -341,42 +314,30 @@ fn an_instant_visual_on_a_holder_drawn_far_off_is_refused() {
 /// make its visual only while the LootShimmer option is on. [ApplyInteractiveMarker 0x007A01A0: 0x007A01AC]
 #[test]
 fn an_added_marker_shows_the_shimmer_while_the_option_is_on() {
-    struct Case(&'static str, bool, i32, Stands, bool, Told);
+    struct Case {
+        name: &'static str,
+        option: bool,
+        duration_type: i32,
+        how: Stands,
+        stands: bool,
+        host: Told,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "with the option off it stands with no visual",
-            false,
-            INNATE,
-            Stands::Near,
-            true,
-            Told::Nothing,
-        ),
-        Case(
-            "with the option on its visual is kept",
-            true,
-            INNATE,
-            Stands::Near,
-            true,
-            Told::Keep(SHIMMER_ROW),
-        ),
-        Case(
-            "with the option off no visual is asked, none refused",
-            false,
-            INSTANT,
-            Stands::Far,
-            true,
-            Told::Nothing,
-        ),
-        Case(
-            "with the option on a far instant one is refused",
-            true,
-            INSTANT,
-            Stands::Far,
-            false,
-            Told::Nothing,
-        ),
+        Case { name: "with the option off it stands with no visual", option: false, duration_type: INNATE, how: Stands::Near, stands: true, host: Told::Nothing },
+        Case { name: "with the option on its visual is kept", option: true, duration_type: INNATE, how: Stands::Near, stands: true, host: Told::Keep(SHIMMER_ROW) },
+        Case { name: "with the option off no visual is asked, none refused", option: false, duration_type: INSTANT, how: Stands::Far, stands: true, host: Told::Nothing },
+        Case { name: "with the option on a far instant one is refused", option: true, duration_type: INSTANT, how: Stands::Far, stands: false, host: Told::Nothing },
     ];
-    for Case(name, option, duration_type, how, stands, host) in cases {
+    for Case {
+        name,
+        option,
+        duration_type,
+        how,
+        stands,
+        host,
+    } in cases
+    {
         let (mut w, c) = standing(how, "");
         w.interface.loot_shimmer = option;
         add(&mut w, c, naming(MARKER, duration_type, ROW));
@@ -399,33 +360,29 @@ fn an_added_marker_shows_the_shimmer_while_the_option_is_on() {
 /// 0x007A0078; ApplyParalyze 0x007A05D7]
 #[test]
 fn an_effect_naming_a_row_in_its_engine_arguments_shows_it() {
-    struct Case(&'static str, i32, i32, i32, Stands);
+    struct Case {
+        name: &'static str,
+        kind: i32,
+        duration_type: i32,
+        row: i32,
+        how: Stands,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("a lasting scripted effect", SCRIPTED_TYPE, PERMANENT, ROW, Stands::Near),
-        Case(
-            "a lasting one however far off its holder is",
-            SCRIPTED_TYPE,
-            TEMPORARY,
-            ROW,
-            Stands::Far,
-        ),
-        Case("a row of 1 is a row", SCRIPTED_TYPE, PERMANENT, 1, Stands::Near),
-        Case(
-            "a temporary paralysis far off",
-            TYPE_PARALYZE,
-            TEMPORARY,
-            ROW,
-            Stands::Far,
-        ),
-        Case(
-            "a dead holder's: the death test is the visual effect's",
-            SCRIPTED_TYPE,
-            INNATE,
-            ROW,
-            Stands::Dead,
-        ),
+        Case { name: "a lasting scripted effect", kind: SCRIPTED_TYPE, duration_type: PERMANENT, row: ROW, how: Stands::Near },
+        Case { name: "a lasting one however far off its holder is", kind: SCRIPTED_TYPE, duration_type: TEMPORARY, row: ROW, how: Stands::Far },
+        Case { name: "a row of 1 is a row", kind: SCRIPTED_TYPE, duration_type: PERMANENT, row: 1, how: Stands::Near },
+        Case { name: "a temporary paralysis far off", kind: TYPE_PARALYZE, duration_type: TEMPORARY, row: ROW, how: Stands::Far },
+        Case { name: "a dead holder's: the death test is the visual effect's", kind: SCRIPTED_TYPE, duration_type: INNATE, row: ROW, how: Stands::Dead },
     ];
-    for Case(name, kind, duration_type, row, how) in cases {
+    for Case {
+        name,
+        kind,
+        duration_type,
+        row,
+        how,
+    } in cases
+    {
         let (mut w, c) = standing(how, "");
         add(&mut w, c, naming(kind, duration_type, row));
         assert_eq!(told(&w), Told::Keep(row), "{name}");
@@ -439,44 +396,32 @@ fn an_effect_naming_a_row_in_its_engine_arguments_shows_it() {
 /// 0x0079FCD5; the rows: no row above 0, refused by its APPLY_EFFECT, instant on a holder drawn above level 2]
 #[test]
 fn an_effect_that_cannot_show_its_row_has_it_cleared() {
-    struct Case(&'static str, i32, i32, &'static [i32], Stands, &'static str);
+    struct Case {
+        name: &'static str,
+        kind: i32,
+        duration_type: i32,
+        ints: &'static [i32],
+        how: Stands,
+        script: &'static str,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("it names row 0", SCRIPTED_TYPE, PERMANENT, &[0, 0, 0], Stands::Near, ""),
-        Case(
-            "it has no engine arguments",
-            SCRIPTED_TYPE,
-            PERMANENT,
-            &[],
-            Stands::Near,
-            "",
-        ),
-        Case("a row below 0", SCRIPTED_TYPE, PERMANENT, &[0, 0, -3], Stands::Near, ""),
-        Case(
-            "its holder's script refuses it",
-            SCRIPTED_TYPE,
-            TEMPORARY,
-            &[0, 0, ROW],
-            Stands::Near,
-            "rejecter",
-        ),
-        Case(
-            "an instant scripted effect far off",
-            SCRIPTED_TYPE,
-            INSTANT,
-            &[0, 0, ROW],
-            Stands::Far,
-            "",
-        ),
-        Case(
-            "an instant paralysis far off",
-            TYPE_PARALYZE,
-            INSTANT,
-            &[0, 0, ROW],
-            Stands::Far,
-            "",
-        ),
+        Case { name: "it names row 0", kind: SCRIPTED_TYPE, duration_type: PERMANENT, ints: &[0, 0, 0], how: Stands::Near, script: "" },
+        Case { name: "it has no engine arguments", kind: SCRIPTED_TYPE, duration_type: PERMANENT, ints: &[], how: Stands::Near, script: "" },
+        Case { name: "a row below 0", kind: SCRIPTED_TYPE, duration_type: PERMANENT, ints: &[0, 0, -3], how: Stands::Near, script: "" },
+        Case { name: "its holder's script refuses it", kind: SCRIPTED_TYPE, duration_type: TEMPORARY, ints: &[0, 0, ROW], how: Stands::Near, script: "rejecter" },
+        Case { name: "an instant scripted effect far off", kind: SCRIPTED_TYPE, duration_type: INSTANT, ints: &[0, 0, ROW], how: Stands::Far, script: "" },
+        Case { name: "an instant paralysis far off", kind: TYPE_PARALYZE, duration_type: INSTANT, ints: &[0, 0, ROW], how: Stands::Far, script: "" },
     ];
-    for Case(name, kind, duration_type, ints, how, script) in cases {
+    for Case {
+        name,
+        kind,
+        duration_type,
+        ints,
+        how,
+        script,
+    } in cases
+    {
         let (mut w, c) = standing(how, script);
         let mut e = naming(kind, duration_type, ROW);
         e.engine.ints = ints.to_vec();
@@ -513,14 +458,19 @@ fn a_shake_movement_rate_or_fade_shows_no_visual() {
 fn a_visuals_scale_is_the_effects_engine_float_3() {
     /// Fixture: a scale.
     const SCALE: f32 = 2.5;
-    // (case, the engine floats, the scale)
-    let cases: [(&str, &[f32], f32); 4] = [
-        ("its float 3", &[0.0, 0.0, 0.0, SCALE], SCALE),
-        ("0 is below the bar", &[0.0, 0.0, 0.0, 0.0], 1.0),
-        ("a negative scale is below the bar", &[0.0, 0.0, 0.0, -2.0], 1.0),
-        ("no floats read 0", &[], 1.0),
+    struct Case {
+        name: &'static str,
+        floats: &'static [f32],
+        scale: f32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 4] = [
+        Case { name: "its float 3", floats: &[0.0, 0.0, 0.0, SCALE], scale: SCALE },
+        Case { name: "0 is below the bar", floats: &[0.0, 0.0, 0.0, 0.0], scale: 1.0 },
+        Case { name: "a negative scale is below the bar", floats: &[0.0, 0.0, 0.0, -2.0], scale: 1.0 },
+        Case { name: "no floats read 0", floats: &[], scale: 1.0 },
     ];
-    for (name, floats, scale) in cases {
+    for Case { name, floats, scale } in cases {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(SCRIPTED_TYPE, TEMPORARY, ROW);
         e.engine.floats = floats.to_vec();
@@ -535,13 +485,18 @@ fn a_visuals_scale_is_the_effects_engine_float_3() {
 fn a_visuals_tint_is_the_effects_engine_vector_3() {
     /// Fixture: a tint.
     const TINT: Vec3 = Vec3::new(0.25, 0.5, 0.75);
-    // (case, the engine integer 4, the tint)
-    let cases = [
-        ("integer 4 set", Some(1), Some([TINT.x, TINT.y, TINT.z, 1.0])),
-        ("integer 4 of 0", Some(0), None),
-        ("no integer 4", None, None),
+    struct Case {
+        name: &'static str,
+        int_4: Option<i32>,
+        tint: Option<[f32; 4]>,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { name: "integer 4 set", int_4: Some(1), tint: Some([TINT.x, TINT.y, TINT.z, 1.0]) },
+        Case { name: "integer 4 of 0", int_4: Some(0), tint: None },
+        Case { name: "no integer 4", int_4: None, tint: None },
     ];
-    for (name, int_4, tint) in cases {
+    for Case { name, int_4, tint } in cases {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(SCRIPTED_TYPE, TEMPORARY, ROW);
         if let Some(int_4) = int_4 {
@@ -677,7 +632,7 @@ enum Asker {
 
 fn asking(who: Asker) -> (World, u32) {
     let (mut w, c) = holder("");
-    let area = w.get(c).unwrap().area;
+    let area = area_of(&w, c);
     let item = |w: &mut World, owner: u32| {
         let item = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
         let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
@@ -721,29 +676,31 @@ fn asking(who: Asker) -> (World, u32) {
 /// 0x0069786C, 0x00697879; CCItem::GetArea 0x00753030: 0x0075303B, 0x0075304E]
 #[test]
 fn an_object_draws_its_pictures_in_an_area_with_its_graphics_placed() {
-    // (case, who asks, its graphics placed, it draws)
-    let cases = [
-        ("a creature in an area", Asker::InArea, true, true),
-        ("its graphics not placed", Asker::InArea, false, false),
-        ("a creature in no area", Asker::NoArea, true, false),
-        (
-            "a creature whose area id names a creature",
-            Asker::AreaIsACreature,
-            true,
-            false,
-        ),
-        ("a wielded item where its wielder is", Asker::Wielded, true, true),
-        ("a wielded item's graphics not placed", Asker::Wielded, false, false),
-        (
-            "an item whose holder is in no area, whatever its own",
-            Asker::HolderInNoArea,
-            true,
-            false,
-        ),
-        ("an item in the party's pool", Asker::InThePool, true, false),
-        ("an item nobody holds", Asker::NobodyHolds, true, false),
+    struct Case {
+        name: &'static str,
+        who: Asker,
+        placed: bool,
+        draws: bool,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 9] = [
+        Case { name: "a creature in an area", who: Asker::InArea, placed: true, draws: true },
+        Case { name: "its graphics not placed", who: Asker::InArea, placed: false, draws: false },
+        Case { name: "a creature in no area", who: Asker::NoArea, placed: true, draws: false },
+        Case { name: "a creature whose area id names a creature", who: Asker::AreaIsACreature, placed: true, draws: false },
+        Case { name: "a wielded item where its wielder is", who: Asker::Wielded, placed: true, draws: true },
+        Case { name: "a wielded item's graphics not placed", who: Asker::Wielded, placed: false, draws: false },
+        Case { name: "an item whose holder is in no area, whatever its own", who: Asker::HolderInNoArea, placed: true, draws: false },
+        Case { name: "an item in the party's pool", who: Asker::InThePool, placed: true, draws: false },
+        Case { name: "an item nobody holds", who: Asker::NobodyHolds, placed: true, draws: false },
     ];
-    for (name, who, placed, draws) in cases {
+    for Case {
+        name,
+        who,
+        placed,
+        draws,
+    } in cases
+    {
         let (w, o) = asking(who);
         assert_eq!(draws_its_visuals(&w, o, placed), draws, "{name}");
     }
@@ -755,7 +712,7 @@ fn an_object_draws_its_pictures_in_an_area_with_its_graphics_placed() {
 fn a_holders_effect_picture_is_owned_by_the_holder() {
     use crate::rendering::visual_effect::ending::EffectObjects;
     let (w, c) = asking(Asker::InArea);
-    let area = w.get(c).unwrap().area;
+    let area = area_of(&w, c);
     let picture = EffectObjects::create(c, false, Some(c));
     assert_eq!(picture.owner, Some(c));
     assert!(picture.is_of(c) && !picture.is_of(area));
@@ -771,52 +728,23 @@ fn a_loaded_holder_makes_the_visuals_its_effects_name() {
         e.engine.ints = vec![0, 0, ROW];
         e
     };
-    // (case, the holder, the effect as the save holds it, the row it shows)
-    let cases = [
-        (
-            "a visual effect shows its row",
-            Stands::Near,
-            saved(VFX, PERMANENT),
-            Some(ROW),
-        ),
-        (
-            "a scripted effect naming a row",
-            Stands::Near,
-            saved(SCRIPTED_TYPE, TEMPORARY),
-            Some(ROW),
-        ),
-        (
-            "a scripted effect naming none",
-            Stands::Near,
-            naming(SCRIPTED_TYPE, TEMPORARY, 0),
-            None,
-        ),
-        (
-            "an innate visual effect of a dead holder",
-            Stands::Dead,
-            saved(VFX, INNATE),
-            None,
-        ),
-        (
-            "an instant effect's was played before the save",
-            Stands::Near,
-            saved(VFX, INSTANT),
-            None,
-        ),
-        (
-            "a marker's is left to its holder's first update",
-            Stands::Near,
-            saved(MARKER, INNATE),
-            None,
-        ),
-        (
-            "a visual effect never applied (an item's not worn)",
-            Stands::Near,
-            naming(VFX, PERMANENT, ROW),
-            None,
-        ),
+    struct Case {
+        name: &'static str,
+        how: Stands,
+        e: EffectData,
+        row: Option<i32>,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 7] = [
+        Case { name: "a visual effect shows its row", how: Stands::Near, e: saved(VFX, PERMANENT), row: Some(ROW) },
+        Case { name: "a scripted effect naming a row", how: Stands::Near, e: saved(SCRIPTED_TYPE, TEMPORARY), row: Some(ROW) },
+        Case { name: "a scripted effect naming none", how: Stands::Near, e: naming(SCRIPTED_TYPE, TEMPORARY, 0), row: None },
+        Case { name: "an innate visual effect of a dead holder", how: Stands::Dead, e: saved(VFX, INNATE), row: None },
+        Case { name: "an instant effect's was played before the save", how: Stands::Near, e: saved(VFX, INSTANT), row: None },
+        Case { name: "a marker's is left to its holder's first update", how: Stands::Near, e: saved(MARKER, INNATE), row: None },
+        Case { name: "a visual effect never applied (an item's not worn)", how: Stands::Near, e: naming(VFX, PERMANENT, ROW), row: None },
     ];
-    for (name, how, e, row) in cases {
+    for Case { name, how, e, row } in cases {
         let (mut w, c) = standing(how, "");
         let saved = e.clone();
         let o = w.get_mut(c).unwrap();
@@ -908,115 +836,39 @@ const FLAGS_BEFORE_5: &[i32] = &[1, 1, 1, 1, 1];
 /// FitDurationToVisual 0x0079FA70; IsHeldOrNonVisualEffect 0x0079F380: 0x0079F392, 0x0079F398; GetFlag 0x00A5A280]
 #[test]
 fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
-    // (case, type, duration type, engine flags, the visual's tree, what the first update leaves)
-    type Case = (&'static str, i32, i32, &'static [i32], Tree, After);
+    struct Case {
+        name: &'static str,
+        kind: i32,
+        duration_type: i32,
+        flags: &'static [i32],
+        tree: Tree,
+        left: After,
+    }
+    #[rustfmt::skip]
     let cases: [Case; 13] = [
-        (
-            "a temporary one ends the fade early",
-            VFX,
-            TEMPORARY,
-            NO_FLAGS,
-            Lasting,
-            Lasts(TEMPORARY, FADED_MS),
-        ),
-        (
-            "an instant lasting one",
-            VFX,
-            INSTANT,
-            NO_FLAGS,
-            Lasting,
-            Lasts(TEMPORARY, IMPACT_AND_DURATION_MS),
-        ),
-        (
-            "an instant impact alone stays instant and goes",
-            VFX,
-            INSTANT,
-            NO_FLAGS,
-            Impact,
-            Dropped,
-        ),
-        (
-            "a lasting one, an impact alone",
-            VFX,
-            PERMANENT,
-            NO_FLAGS,
-            Impact,
-            Lasts(TEMPORARY, IMPACT_MS),
-        ),
-        (
-            "a lasting one lasting keeps",
-            VFX,
-            PERMANENT,
-            NO_FLAGS,
-            Lasting,
-            Lasts(PERMANENT, DURATION_MS),
-        ),
-        (
-            "flag 5 of 1 keeps",
-            VFX,
-            TEMPORARY,
-            FLAG_5_IS_1,
-            Lasting,
-            Lasts(TEMPORARY, DURATION_MS),
-        ),
-        (
-            "flag 5 of 0 is fitted",
-            VFX,
-            TEMPORARY,
-            FLAG_5_IS_0,
-            Lasting,
-            Lasts(TEMPORARY, FADED_MS),
-        ),
-        (
-            "flag 5 of 2 is fitted",
-            VFX,
-            TEMPORARY,
-            FLAG_5_IS_2,
-            Lasting,
-            Lasts(TEMPORARY, FADED_MS),
-        ),
-        (
-            "flag 5 of -1 is fitted",
-            VFX,
-            TEMPORARY,
-            FLAG_5_IS_MINUS_1,
-            Lasting,
-            Lasts(TEMPORARY, FADED_MS),
-        ),
-        (
-            "flags ending before 5 read 0",
-            VFX,
-            TEMPORARY,
-            FLAGS_BEFORE_5,
-            Lasting,
-            Lasts(TEMPORARY, FADED_MS),
-        ),
-        (
-            "a scripted type keeps",
-            SCRIPTED_TYPE,
-            TEMPORARY,
-            NO_FLAGS,
-            Lasting,
-            Lasts(TEMPORARY, DURATION_MS),
-        ),
-        (
-            "an instant scripted one is started and goes",
-            SCRIPTED_TYPE,
-            INSTANT,
-            NO_FLAGS,
-            Lasting,
-            Dropped,
-        ),
-        (
-            "without the files nothing is fitted",
-            VFX,
-            TEMPORARY,
-            NO_FLAGS,
-            NoFiles,
-            Lasts(TEMPORARY, DURATION_MS),
-        ),
+        Case { name: "a temporary one ends the fade early", kind: VFX, duration_type: TEMPORARY, flags: NO_FLAGS, tree: Lasting, left: Lasts(TEMPORARY, FADED_MS) },
+        Case { name: "an instant lasting one", kind: VFX, duration_type: INSTANT, flags: NO_FLAGS, tree: Lasting, left: Lasts(TEMPORARY, IMPACT_AND_DURATION_MS) },
+        Case { name: "an instant impact alone stays instant and goes", kind: VFX, duration_type: INSTANT, flags: NO_FLAGS, tree: Impact, left: Dropped },
+        Case { name: "a lasting one, an impact alone", kind: VFX, duration_type: PERMANENT, flags: NO_FLAGS, tree: Impact, left: Lasts(TEMPORARY, IMPACT_MS) },
+        Case { name: "a lasting one lasting keeps", kind: VFX, duration_type: PERMANENT, flags: NO_FLAGS, tree: Lasting, left: Lasts(PERMANENT, DURATION_MS) },
+        Case { name: "flag 5 of 1 keeps", kind: VFX, duration_type: TEMPORARY, flags: FLAG_5_IS_1, tree: Lasting, left: Lasts(TEMPORARY, DURATION_MS) },
+        Case { name: "flag 5 of 0 is fitted", kind: VFX, duration_type: TEMPORARY, flags: FLAG_5_IS_0, tree: Lasting, left: Lasts(TEMPORARY, FADED_MS) },
+        Case { name: "flag 5 of 2 is fitted", kind: VFX, duration_type: TEMPORARY, flags: FLAG_5_IS_2, tree: Lasting, left: Lasts(TEMPORARY, FADED_MS) },
+        Case { name: "flag 5 of -1 is fitted", kind: VFX, duration_type: TEMPORARY, flags: FLAG_5_IS_MINUS_1, tree: Lasting, left: Lasts(TEMPORARY, FADED_MS) },
+        Case { name: "flags ending before 5 read 0", kind: VFX, duration_type: TEMPORARY, flags: FLAGS_BEFORE_5, tree: Lasting, left: Lasts(TEMPORARY, FADED_MS) },
+        Case { name: "a scripted type keeps", kind: SCRIPTED_TYPE, duration_type: TEMPORARY, flags: NO_FLAGS, tree: Lasting, left: Lasts(TEMPORARY, DURATION_MS) },
+        Case { name: "an instant scripted one is started and goes", kind: SCRIPTED_TYPE, duration_type: INSTANT, flags: NO_FLAGS, tree: Lasting, left: Dropped },
+        Case { name: "without the files nothing is fitted", kind: VFX, duration_type: TEMPORARY, flags: NO_FLAGS, tree: NoFiles, left: Lasts(TEMPORARY, DURATION_MS) },
     ];
-    for (name, kind, duration_type, flags, tree, left) in cases {
+    for Case {
+        name,
+        kind,
+        duration_type,
+        flags,
+        tree,
+        left,
+    } in cases
+    {
         let files = match tree {
             Lasting => Some(Files(lasting())),
             Impact => Some(Files(impact_alone())),
@@ -1041,7 +893,11 @@ fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
     let elapsed = |w: &World| find(w, c, ID).map(|e| (e.started, e.elapsed_ms));
     w.now += 0.5;
     update(&mut w, Some(&files), c);
-    assert_eq!(elapsed(&w), Some((true, 500)), "fitted and started, given that update's step");
+    assert_eq!(
+        elapsed(&w),
+        Some((true, 500)),
+        "fitted and started, given that update's step"
+    );
     w.now += 4.0;
     update(&mut w, Some(&files), c);
     assert_eq!(elapsed(&w), Some((true, 4500)), "still held at 4.5 s");
@@ -1097,7 +953,7 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
     let e = made(&mut w, Some(&SHOWN), c, SCRIPTED);
     let e = set(&mut w, c, SET_EFFECT_ENGINE_INTEGER, e, 2, Value::Int(VISUAL));
     apply(&mut w, Some(&SHOWN), c, c, e, DURATION_PERMANENT, 0.0);
-    let id = w.get(c).unwrap().effects.with_invalid()[0].id;
+    let id = list_of(&w, c).with_invalid()[0].id;
     remove_kind(&mut w, c, SCRIPTED);
     assert_eq!(w.visuals.stops(), [(c, id, false)], "a scripted type's");
     assert!(held_pictures(&w, c).is_empty(), "a scripted type's");
@@ -1111,7 +967,7 @@ fn a_removed_effects_visual_is_stopped_at_the_removal() {
     // A visual effect's, removed by a script by any type.
     let (mut w, c) = holder("");
     apply_visual(&mut w, c, VISUAL, DURATION_PERMANENT);
-    let id = w.get(c).unwrap().effects.with_invalid()[0].id;
+    let id = list_of(&w, c).with_invalid()[0].id;
     remove_kind(&mut w, c, 0);
     assert_eq!(w.visuals.stops(), [(c, id, false)], "a visual effect's");
     assert!(held_pictures(&w, c).is_empty(), "a visual effect's");
@@ -1175,9 +1031,9 @@ fn a_markers_visual_follows_the_option_and_the_game_mode_at_each_update() {
     assert!(held_pictures(&w, c).is_empty(), "an innate visual under a death");
 }
 
-/// When a conversation starts, the game modes shall immediately tell the host to stop with its fade the made visual of
-/// each valid marker on a lootable object of its area. [ClearType2EffectVisualsInArea 0x007F2FF0;
-/// StopEffectVisualsMatching 0x007A07F0]
+/// When a conversation starts, the world shall immediately tell the host to stop with its fade the made visual of each
+/// valid marker on a lootable object of its area. [ClearType2EffectVisualsInArea 0x007F2FF0; StopEffectVisualsMatching
+/// 0x007A07F0]
 #[test]
 fn a_conversations_start_hides_the_markers_of_its_area() {
     let effect = |id: i32, kind: i32, made: bool, valid: bool| {
@@ -1194,33 +1050,44 @@ fn a_conversations_start_hides_the_markers_of_its_area() {
         }
         e
     };
-    // (case, the corpse's effects, which have no visual after, the ids stopped)
-    let cases = [
-        (
-            "a marker's made visual; an unmade marker and a visual effect are left",
-            vec![
+    struct Case {
+        name: &'static str,
+        effects: Vec<EffectData>,
+        unmade: Vec<bool>,
+        stopped: Vec<i32>,
+    }
+    let cases: [Case; 2] = [
+        Case {
+            name: "a marker's made visual; an unmade marker and a visual effect are left",
+            effects: vec![
                 effect(1, MARKER, true, true),
                 effect(2, VFX, true, true),
                 effect(3, MARKER, false, true),
             ],
-            vec![true, false, true],
-            vec![1],
-        ),
-        (
-            "an ended marker keeps its visual",
-            vec![effect(1, MARKER, true, false)],
-            vec![false],
-            vec![],
-        ),
+            unmade: vec![true, false, true],
+            stopped: vec![1],
+        },
+        Case {
+            name: "an ended marker keeps its visual",
+            effects: vec![effect(1, MARKER, true, false)],
+            unmade: vec![false],
+            stopped: vec![],
+        },
     ];
-    for (name, effects, unmade, stopped) in cases {
+    for Case {
+        name,
+        effects,
+        unmade,
+        stopped,
+    } in cases
+    {
         let (mut w, area) = world();
         let corpse = creature(&mut w, area, 0, Vec3::ZERO);
         w.set_dead_for_test(corpse, true);
         w.set_money(corpse, 5);
         w.get_mut(corpse).unwrap().effects = effects.into();
         w.clear_type2_effect_visuals_in_area(area, None);
-        let effects = w.get(corpse).unwrap().effects.with_invalid();
+        let effects = list_of(&w, corpse).with_invalid();
         let now: Vec<bool> = effects.iter().map(|e| !e.visual.is_made()).collect();
         assert_eq!(now, unmade, "{name}");
         let stops: Vec<(u32, i32, bool)> = stopped.into_iter().map(|id| (corpse, id, false)).collect();
@@ -1256,123 +1123,40 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
     /// Fixture: Priorities by row, row 5's above row 4's; and the script row's above the engine rows 5 and 6.
     const FIVE_OVER_FOUR: &[(i32, i32)] = &[(5, 500), (4, 400)];
     const SCRIPT_ROW_HIGHEST: &[(i32, i32)] = &[(5, 10), (6, 20), (SCRIPT_ROW, 900)];
-    // (case, the list: id, engine row, mark; the Priorities by row; the effect asked about; the answer)
-    type Case = (
-        &'static str,
-        &'static [(i32, i32, Mark)],
-        &'static [(i32, i32)],
-        Asked,
-        Option<i32>,
-    );
+    struct Case {
+        name: &'static str,
+        candidates: &'static [(i32, i32, Mark)],
+        priorities: &'static [(i32, i32)],
+        asked: Asked,
+        answer: Option<i32>,
+    }
+    #[rustfmt::skip]
     let cases: [Case; 16] = [
-        (
-            "an effect naming row 0 is none",
-            &[(1, 0, Shown), (2, 5, Shown)],
-            &[(0, 900), (5, 10)],
-            Nothing,
-            Some(2),
-        ),
-        (
-            "an invalid effect is none",
-            &[(1, 9, Invalid), (2, 5, Shown)],
-            &[(9, 900), (5, 10)],
-            Nothing,
-            Some(2),
-        ),
-        (
-            "the one going is passed over",
-            &[(1, 9, Shown), (2, 5, Shown)],
-            &[(9, 900), (5, 10)],
-            Going(1),
-            Some(2),
-        ),
-        (
-            "with none going the highest",
-            &[(1, 9, Shown), (2, 5, Shown)],
-            &[(9, 900), (5, 10)],
-            Nothing,
-            Some(1),
-        ),
-        (
-            "coming outranks equals",
-            &[(1, 5, Shown), (2, 5, Shown), (3, 4, Shown)],
-            FIVE_OVER_FOUR,
-            Coming(1),
-            None,
-        ),
-        (
-            "one above the coming wins",
-            &[(1, 5, Shown), (4, 6, Shown)],
-            &[(5, 500), (6, 600)],
-            Coming(1),
-            Some(4),
-        ),
-        (
-            "the same going chooses from 0",
-            &[(1, 5, Shown), (4, 6, Shown)],
-            &[(5, 500), (6, 600)],
-            Going(1),
-            Some(4),
-        ),
-        (
-            "a Priority of 0 or below never",
-            &[(1, 5, Shown), (2, 6, Shown)],
-            &[(5, 0), (6, -3)],
-            Nothing,
-            None,
-        ),
-        (
-            "nor with one going",
-            &[(1, 5, Shown), (2, 6, Shown)],
-            &[(5, 0), (6, -3)],
-            Going(1),
-            None,
-        ),
-        (
-            "the engine row's Priority",
-            &[(1, 5, Shown), (2, 6, Shown)],
-            SCRIPT_ROW_HIGHEST,
-            Nothing,
-            Some(2),
-        ),
-        (
-            "a row the table lacks is 0",
-            &[(1, 77, Shown)],
-            &[(5, 10)],
-            Nothing,
-            None,
-        ),
-        (
-            "the first of equals",
-            &[(3, 4, Shown), (2, 5, Shown), (1, 5, Shown)],
-            FIVE_OVER_FOUR,
-            Nothing,
-            Some(2),
-        ),
-        (
-            "a top with no visual lays nothing",
-            &[(1, 9, Unmade), (2, 5, Shown)],
-            &[(9, 900), (5, 500)],
-            Nothing,
-            None,
-        ),
-        ("no effect, nothing", &[], &[(5, 500)], Nothing, None),
-        (
-            "the only one going leaves nothing",
-            &[(1, 5, Shown)],
-            &[(5, 500)],
-            Going(1),
-            None,
-        ),
-        (
-            "the only one coming outranks nothing",
-            &[(1, 5, Shown)],
-            &[(5, 500)],
-            Coming(1),
-            None,
-        ),
+        Case { name: "an effect naming row 0 is none", candidates: &[(1, 0, Shown), (2, 5, Shown)], priorities: &[(0, 900), (5, 10)], asked: Nothing, answer: Some(2) },
+        Case { name: "an invalid effect is none", candidates: &[(1, 9, Invalid), (2, 5, Shown)], priorities: &[(9, 900), (5, 10)], asked: Nothing, answer: Some(2) },
+        Case { name: "the one going is passed over", candidates: &[(1, 9, Shown), (2, 5, Shown)], priorities: &[(9, 900), (5, 10)], asked: Going(1), answer: Some(2) },
+        Case { name: "with none going the highest", candidates: &[(1, 9, Shown), (2, 5, Shown)], priorities: &[(9, 900), (5, 10)], asked: Nothing, answer: Some(1) },
+        Case { name: "coming outranks equals", candidates: &[(1, 5, Shown), (2, 5, Shown), (3, 4, Shown)], priorities: FIVE_OVER_FOUR, asked: Coming(1), answer: None },
+        Case { name: "one above the coming wins", candidates: &[(1, 5, Shown), (4, 6, Shown)], priorities: &[(5, 500), (6, 600)], asked: Coming(1), answer: Some(4) },
+        Case { name: "the same going chooses from 0", candidates: &[(1, 5, Shown), (4, 6, Shown)], priorities: &[(5, 500), (6, 600)], asked: Going(1), answer: Some(4) },
+        Case { name: "a Priority of 0 or below never", candidates: &[(1, 5, Shown), (2, 6, Shown)], priorities: &[(5, 0), (6, -3)], asked: Nothing, answer: None },
+        Case { name: "nor with one going", candidates: &[(1, 5, Shown), (2, 6, Shown)], priorities: &[(5, 0), (6, -3)], asked: Going(1), answer: None },
+        Case { name: "the engine row's Priority", candidates: &[(1, 5, Shown), (2, 6, Shown)], priorities: SCRIPT_ROW_HIGHEST, asked: Nothing, answer: Some(2) },
+        Case { name: "a row the table lacks is 0", candidates: &[(1, 77, Shown)], priorities: &[(5, 10)], asked: Nothing, answer: None },
+        Case { name: "the first of equals", candidates: &[(3, 4, Shown), (2, 5, Shown), (1, 5, Shown)], priorities: FIVE_OVER_FOUR, asked: Nothing, answer: Some(2) },
+        Case { name: "a top with no visual lays nothing", candidates: &[(1, 9, Unmade), (2, 5, Shown)], priorities: &[(9, 900), (5, 500)], asked: Nothing, answer: None },
+        Case { name: "no effect, nothing", candidates: &[], priorities: &[(5, 500)], asked: Nothing, answer: None },
+        Case { name: "the only one going leaves nothing", candidates: &[(1, 5, Shown)], priorities: &[(5, 500)], asked: Going(1), answer: None },
+        Case { name: "the only one coming outranks nothing", candidates: &[(1, 5, Shown)], priorities: &[(5, 500)], asked: Coming(1), answer: None },
     ];
-    for (name, candidates, priorities, asked, answer) in cases {
+    for Case {
+        name,
+        candidates,
+        priorities,
+        asked,
+        answer,
+    } in cases
+    {
         let effects = candidates
             .iter()
             .map(|&(id, row, mark)| {
@@ -1450,9 +1234,16 @@ fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
         Case { name: "a creature, instant", target: ObjectType::Creature, dead: false, given: DURATION_INSTANT, listed_as: Some(DURATION_INSTANT) },
         Case { name: "an area takes none", target: ObjectType::Area, dead: false, given: DURATION_PERMANENT, listed_as: None },
     ];
-    for Case { name, target, dead, given, listed_as } in cases {
+    for Case {
+        name,
+        target,
+        dead,
+        given,
+        listed_as,
+    } in cases
+    {
         let (mut w, c) = holder("");
-        let area = w.get(c).unwrap().area;
+        let area = area_of(&w, c);
         let target = match target {
             ObjectType::Area => area,
             ObjectType::Creature => c,
@@ -1476,7 +1267,7 @@ fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
             Value::Int(ABILITY),
         ];
         cmd(&mut w, None, c, APPLY_EFFECT_VISUAL_EFFECT, &args);
-        let on: Vec<EffectData> = w.get(target).unwrap().effects.valid().filter(|e| e.kind == VFX).cloned().collect();
+        let on: Vec<EffectData> = list_of(&w, target).valid().filter(|e| e.kind == VFX).cloned().collect();
         let Some(duration_type) = listed_as else {
             assert!(on.is_empty(), "{name}");
             continue;
@@ -1494,7 +1285,7 @@ fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
                 (&[ROW][..], ABILITY),
                 "{name}"
             );
-        } else {
+        } else if !dead {
             assert_eq!(
                 (on[0].script.objects.as_slice(), engine_row(&on[0])),
                 (&[target][..], ROW),
@@ -1532,12 +1323,5 @@ fn listing(world: &mut World, effects: Vec<EffectData>) -> u32 {
 
 /// The effect of `id` on the holder's list.
 fn listed_effect(world: &World, holder: u32, id: i32) -> EffectData {
-    world
-        .get(holder)
-        .unwrap()
-        .effects
-        .iter()
-        .find(|e| e.id == id)
-        .unwrap()
-        .clone()
+    list_of(&world, holder).iter().find(|e| e.id == id).unwrap().clone()
 }

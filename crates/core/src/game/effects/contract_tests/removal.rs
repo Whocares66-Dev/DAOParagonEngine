@@ -61,7 +61,7 @@ fn a_removal_spares_the_duration_types_4_5_and_6() {
     for duration_type in [DURATION_INNATE, DURATION_DEATH] {
         let (mut w, c) = holder("keeper");
         apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-        let id = w.get(c).unwrap().effects[0].id;
+        let id = list_of(&w, c)[0].id;
         let handle = Value::Engine(Engine {
             kind: crate::game::effects::EFFECT,
             id: w.keep(EngineData::Effect(EffectData {
@@ -89,7 +89,7 @@ fn a_removal_spares_the_duration_types_4_5_and_6() {
 fn removing_an_effect_by_its_handle_runs_remove_effect_once() {
     let (mut w, c) = holder("keeper");
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-    let id = w.get(c).unwrap().effects[0].id.to_string();
+    let id = list_of(&w, c)[0].id.to_string();
     let handle = get_effects(&mut w, c).remove(0);
     assert_eq!(
         remove_handle(&mut w, c, handle.clone()),
@@ -105,30 +105,37 @@ fn removing_an_effect_by_its_handle_runs_remove_effect_once() {
 /// ability is from 500001 to 500099. [RemoveAllEffects 0x00673AB0, AbilityIsInjury 0x00651850]
 #[test]
 fn removing_all_effects_with_injuries_ignored_spares_an_injury() {
-    struct Case(&'static str, i32, i32, bool, bool);
-    // (case, type, ability, bIgnoreInjuries, spared)
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        ability: i32,
+        ignore_injuries: bool,
+        spared: bool,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("an injury is spared", PLAIN, INJURY, true, true),
-        Case("another ability goes", PLAIN, 7, true, false),
-        Case("the first injury is spared", PLAIN, FIRST_INJURY, true, true),
-        Case("the last injury is spared", PLAIN, LAST_INJURY, true, true),
-        Case("the one below the first goes", PLAIN, FIRST_INJURY - 1, true, false),
-        Case("the one past the last goes", PLAIN, LAST_INJURY + 1, true, false),
-        Case("a negative injury number goes", PLAIN, -INJURY, true, false),
-        Case("-1 goes", PLAIN, -1, true, false),
-        Case("0 goes", PLAIN, 0, true, false),
-        Case("the least int goes", PLAIN, i32::MIN, true, false),
-        Case("the type is not the ability", INJURY, 7, true, false),
-        Case("without the flag an injury goes", PLAIN, INJURY, false, false),
-        Case(
-            "without the flag the first injury goes",
-            PLAIN,
-            FIRST_INJURY,
-            false,
-            false,
-        ),
+        Case { case: "an injury is spared", kind: PLAIN, ability: INJURY, ignore_injuries: true, spared: true },
+        Case { case: "another ability goes", kind: PLAIN, ability: 7, ignore_injuries: true, spared: false },
+        Case { case: "the first injury is spared", kind: PLAIN, ability: FIRST_INJURY, ignore_injuries: true, spared: true },
+        Case { case: "the last injury is spared", kind: PLAIN, ability: LAST_INJURY, ignore_injuries: true, spared: true },
+        Case { case: "the one below the first goes", kind: PLAIN, ability: FIRST_INJURY - 1, ignore_injuries: true, spared: false },
+        Case { case: "the one past the last goes", kind: PLAIN, ability: LAST_INJURY + 1, ignore_injuries: true, spared: false },
+        Case { case: "a negative injury number goes", kind: PLAIN, ability: -INJURY, ignore_injuries: true, spared: false },
+        Case { case: "-1 goes", kind: PLAIN, ability: -1, ignore_injuries: true, spared: false },
+        Case { case: "0 goes", kind: PLAIN, ability: 0, ignore_injuries: true, spared: false },
+        Case { case: "the least int goes", kind: PLAIN, ability: i32::MIN, ignore_injuries: true, spared: false },
+        Case { case: "the type is not the ability", kind: INJURY, ability: 7, ignore_injuries: true, spared: false },
+        Case { case: "without the flag an injury goes", kind: PLAIN, ability: INJURY, ignore_injuries: false, spared: false },
+        Case { case: "without the flag the first injury goes", kind: PLAIN, ability: FIRST_INJURY, ignore_injuries: false, spared: false },
     ];
-    for Case(case, kind, ability, ignore_injuries, spared) in cases {
+    for Case {
+        case,
+        kind,
+        ability,
+        ignore_injuries,
+        spared,
+    } in cases
+    {
         let (mut w, c) = holder("");
         w.get_mut(c).unwrap().effects = vec![held(kind, DURATION_PERMANENT, ability, c, FIRST_ID)].into();
         remove_all(&mut w, None, c, ignore_injuries, false);
@@ -156,35 +163,36 @@ const IGNORE_DEATH: Tables = Tables {
 /// 0x00A65282, 0x00A65294]
 #[test]
 fn removing_all_effects_for_a_death_spares_a_type_that_ignores_death() {
-    struct Case(&'static str, i32, i32, bool, bool, bool);
-    // (case, type, ability, the tables at hand, bDeath, spared)
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        ability: i32,
+        tables: bool,
+        death: bool,
+        spared: bool,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("IgnoreDeath 1 is spared", 1014, 0, true, true, true),
-        Case("IgnoreDeath -1 is spared", 1016, 0, true, true, true),
-        Case("IgnoreDeath 2 is spared", 1017, 0, true, true, true),
-        Case("IgnoreDeath 0 goes", 1018, 0, true, true, false),
-        Case("a type with no cell goes", 1015, 0, true, true, false),
-        Case("with no tables every type goes", 1014, 0, false, true, false),
-        Case(
-            "the row is the type's, not the ability's",
-            PLAIN,
-            1014,
-            true,
-            true,
-            false,
-        ),
-        Case(
-            "another table's IgnoreDeath counts for nothing",
-            PLAIN,
-            0,
-            true,
-            true,
-            false,
-        ),
-        Case("without bDeath IgnoreDeath -1 goes", 1016, 0, true, false, false),
-        Case("without bDeath IgnoreDeath 1 goes", 1014, 0, true, false, false),
+        Case { case: "IgnoreDeath 1 is spared", kind: 1014, ability: 0, tables: true, death: true, spared: true },
+        Case { case: "IgnoreDeath -1 is spared", kind: 1016, ability: 0, tables: true, death: true, spared: true },
+        Case { case: "IgnoreDeath 2 is spared", kind: 1017, ability: 0, tables: true, death: true, spared: true },
+        Case { case: "IgnoreDeath 0 goes", kind: 1018, ability: 0, tables: true, death: true, spared: false },
+        Case { case: "a type with no cell goes", kind: 1015, ability: 0, tables: true, death: true, spared: false },
+        Case { case: "with no tables every type goes", kind: 1014, ability: 0, tables: false, death: true, spared: false },
+        Case { case: "the row is the type's, not the ability's", kind: PLAIN, ability: 1014, tables: true, death: true, spared: false },
+        Case { case: "another table's IgnoreDeath counts for nothing", kind: PLAIN, ability: 0, tables: true, death: true, spared: false },
+        Case { case: "without bDeath IgnoreDeath -1 goes", kind: 1016, ability: 0, tables: true, death: false, spared: false },
+        Case { case: "without bDeath IgnoreDeath 1 goes", kind: 1014, ability: 0, tables: true, death: false, spared: false },
     ];
-    for Case(case, kind, ability, tables, death, spared) in cases {
+    for Case {
+        case,
+        kind,
+        ability,
+        tables,
+        death,
+        spared,
+    } in cases
+    {
         let (mut w, c) = holder("");
         w.get_mut(c).unwrap().effects = vec![held(kind, DURATION_PERMANENT, ability, c, FIRST_ID)].into();
         let data: Option<&dyn Data> = if tables { Some(&IGNORE_DEATH) } else { None };
@@ -227,16 +235,22 @@ fn removal_set(creator: u32) -> Vec<EffectData> {
 }
 
 /// When a script removes effects by parameters, the effects holder shall immediately take an ability of 0 or below as
-/// any ability and any other exactly. [RemoveEffectsByParameters, scripting/commands/effects/applying.rs]
+/// any ability and any other exactly. [`ScriptCommand::REMOVEEFFECTSBYPARAMETERS` 0x00673940: `AbilityIs` pushed only
+/// for an ability above 0, `TypeIs` for a type not 0, `CreatorIs` for a creator not -1]
 #[test]
 fn removing_by_parameters_takes_an_ability_of_0_or_below_as_any() {
-    // (case, ability asked, ids left)
-    let cases: [(&str, i32, &[i32]); 3] = [
-        ("0 is any", 0, &[2, 3, 4]),
-        ("a negative ability is any", -5, &[2, 3, 4]),
-        ("a positive ability exactly", INJURY, &[1, 2, 3, 4, 6]),
+    struct Case {
+        case: &'static str,
+        ability: i32,
+        left: &'static [i32],
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "0 is any", ability: 0, left: &[2, 3, 4] },
+        Case { case: "a negative ability is any", ability: -5, left: &[2, 3, 4] },
+        Case { case: "a positive ability exactly", ability: INJURY, left: &[1, 2, 3, 4, 6] },
     ];
-    for (case, ability, left) in cases {
+    for Case { case, ability, left } in cases {
         let (mut w, c) = holder("");
         w.get_mut(c).unwrap().effects = removal_set(c).into();
         let args = [
@@ -254,12 +268,17 @@ fn removing_by_parameters_takes_an_ability_of_0_or_below_as_any() {
 /// holders of the creator's area alone, an ability of 0 any and any other exactly. [RemoveEffectsByCreator 0x00674690]
 #[test]
 fn removing_by_creator_ends_the_creators_effects_in_its_area() {
-    // (case, ability asked, ids left on the holder in the creator's area)
-    let cases: [(&str, i32, &[i32]); 2] = [
-        ("a negative ability exactly", -5, &[1, 2, 3, 4, 5]),
-        ("0 is any", 0, &[2, 3, 4]),
+    struct Case {
+        case: &'static str,
+        ability: i32,
+        left: &'static [i32],
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 2] = [
+        Case { case: "a negative ability exactly", ability: -5, left: &[1, 2, 3, 4, 5] },
+        Case { case: "0 is any", ability: 0, left: &[2, 3, 4] },
     ];
-    for (case, ability, left) in cases {
+    for Case { case, ability, left } in cases {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
@@ -267,7 +286,14 @@ fn removing_by_creator_ends_the_creators_effects_in_its_area() {
         let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
         w.get_mut(c).unwrap().effects = removal_set(c).into();
         w.get_mut(far).unwrap().effects = removal_set(c).into();
-        cmd(&mut w, None, c, REMOVE_EFFECTS_BY_CREATOR, &[Value::Object(c), Value::Int(ability)]).0;
+        cmd(
+            &mut w,
+            None,
+            c,
+            REMOVE_EFFECTS_BY_CREATOR,
+            &[Value::Object(c), Value::Int(ability)],
+        )
+        .0;
         assert_eq!(valid_ids(&w, c), left, "{case}");
         assert_eq!(
             valid_ids(&w, far).len(),
@@ -293,7 +319,14 @@ fn removing_by_creator_stops_the_visuals_holder_by_holder_in_x_order() {
         e.visual = Visual::Made;
         w.get_mut(holder).unwrap().effects.push(e);
     }
-    cmd(&mut w, None, c, REMOVE_EFFECTS_BY_CREATOR, &[Value::Object(c), Value::Int(0)]).0;
+    cmd(
+        &mut w,
+        None,
+        c,
+        REMOVE_EFFECTS_BY_CREATOR,
+        &[Value::Object(c), Value::Int(0)],
+    )
+    .0;
     assert_eq!(w.visuals.stops(), [(left, SECOND_ID, false), (right, FIRST_ID, false)]);
     assert!(effect_on(&w, left).is_empty() && effect_on(&w, right).is_empty());
 }
@@ -303,52 +336,37 @@ fn removing_by_creator_stops_the_visuals_holder_by_holder_in_x_order() {
 /// 0x00742D10]
 #[test]
 fn a_uses_end_ends_its_own_visual_effects_of_its_row() {
-    struct Case(&'static str, &'static [(i32, i32, i32, i32)], i32, i32, &'static [i32]);
-    // (case, the visual effects (id, ability, engine int 2, script int 0), the row, the ability, ids left)
+    struct Case {
+        case: &'static str,
+        effects: &'static [(i32, i32, i32, i32)],
+        row: i32,
+        ability: i32,
+        left: &'static [i32],
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "the use's own row and ability",
-            &[(1, 7, 12, 0), (2, 8, 12, 0), (3, 7, 13, 0)],
-            12,
-            7,
-            &[2, 3],
-        ),
-        Case("an ability none has", &[(1, 7, 12, 0), (2, 8, 12, 0)], 12, 9, &[1, 2]),
-        Case(
-            "ability 0 is only 0",
-            &[(1, 0, 12, 0), (2, 7, 12, 0), (3, -1, 12, 0)],
-            12,
-            0,
-            &[2, 3],
-        ),
-        Case(
-            "a negative ability is its own",
-            &[(1, 0, 12, 0), (2, 7, 12, 0), (3, -1, 12, 0)],
-            12,
-            -1,
-            &[1, 2],
-        ),
-        Case(
-            "the engine int 2 equal to the row",
-            &[(1, 7, 12, 12), (2, 7, 13, 13), (3, 7, 12, 12)],
-            12,
-            7,
-            &[2],
-        ),
-        Case(
-            "the script int 0 is not the row",
-            &[(1, 7, 13, 12), (2, 7, 12, 99)],
-            12,
-            7,
-            &[1],
-        ),
+        Case { case: "the use's own row and ability", effects: &[(1, 7, 12, 0), (2, 8, 12, 0), (3, 7, 13, 0)], row: 12, ability: 7, left: &[2, 3] },
+        Case { case: "an ability none has", effects: &[(1, 7, 12, 0), (2, 8, 12, 0)], row: 12, ability: 9, left: &[1, 2] },
+        Case { case: "ability 0 is only 0", effects: &[(1, 0, 12, 0), (2, 7, 12, 0), (3, -1, 12, 0)], row: 12, ability: 0, left: &[2, 3] },
+        Case { case: "a negative ability is its own", effects: &[(1, 0, 12, 0), (2, 7, 12, 0), (3, -1, 12, 0)], row: 12, ability: -1, left: &[1, 2] },
+        Case { case: "the engine int 2 equal to the row", effects: &[(1, 7, 12, 12), (2, 7, 13, 13), (3, 7, 12, 12)], row: 12, ability: 7, left: &[2] },
+        Case { case: "the script int 0 is not the row", effects: &[(1, 7, 13, 12), (2, 7, 12, 99)], row: 12, ability: 7, left: &[1] },
     ];
-    for Case(case, effects, row, ability, left) in cases {
+    for Case {
+        case,
+        effects,
+        row,
+        ability,
+        left,
+    } in cases
+    {
         let held_visuals = effects
             .iter()
             .map(|&(id, a, engine, script)| visual(id, a, engine, script));
         let (mut w, c) = holding(held_visuals.collect());
-        rule(&mut w, None, |f| crate::game::effects::engine_adds::remove_visual_effects(f, c, row, ability));
+        rule(&mut w, None, |f| {
+            crate::game::effects::engine_adds::remove_visual_effects(f, c, row, ability)
+        });
         assert_eq!(valid_ids(&w, c), left, "{case}");
     }
 }
@@ -358,13 +376,25 @@ fn a_uses_end_ends_its_own_visual_effects_of_its_row() {
 /// AgeEffect 0x007A0B10: 0x007A0BAC, 0x007A0C02]
 #[test]
 fn an_ending_effects_remove_effect_sees_the_instant_effects_after_it_and_none_before() {
-    // (case, an instant effect before it, one after it, GetHasEffects in its REMOVE_EFFECT)
-    let cases = [
-        ("an instant effect after it is still listed", false, true, "1"),
-        ("one before it was dropped at its own turn", true, false, "0"),
-        ("none but it", false, false, "0"),
+    struct Case {
+        case: &'static str,
+        before: bool,
+        after: bool,
+        has_effects: &'static str,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "an instant effect after it is still listed", before: false, after: true, has_effects: "1" },
+        Case { case: "one before it was dropped at its own turn", before: true, after: false, has_effects: "0" },
+        Case { case: "none but it", before: false, after: false, has_effects: "0" },
     ];
-    for (case, before, after, has_effects) in cases {
+    for Case {
+        case,
+        before,
+        after,
+        has_effects,
+    } in cases
+    {
         let mut w = World::default();
         let keeper = drawn(&mut w, "keeper");
         let mut effects = Vec::new();
@@ -388,18 +418,32 @@ fn an_ending_effects_remove_effect_sees_the_instant_effects_after_it_and_none_be
 /// type-4 effect of that id, its visual stopped at once. [REMOVEITEMVFX 0x006747F0, RemoveMatchingEffects 0x007A0C90]
 #[test]
 fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
-    // (case, the id asked, ids left; the item holds visual effects 1 and 2 and an interactive marker 3)
-    let cases: [(&str, i32, &[i32]); 3] = [
-        ("that id's visual effect", FIRST_ID, &[SECOND_ID, 3]),
-        ("an effect of another type", 3, &[FIRST_ID, SECOND_ID, 3]),
-        ("the visual's row is no id", VISUAL, &[FIRST_ID, SECOND_ID, 3]),
+    struct Case {
+        case: &'static str,
+        id: i32,
+        left: &'static [i32],
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "that id's visual effect", id: FIRST_ID, left: &[SECOND_ID, 3] },
+        Case { case: "an effect of another type", id: 3, left: &[FIRST_ID, SECOND_ID, 3] },
+        Case { case: "the visual's row is no id", id: VISUAL, left: &[FIRST_ID, SECOND_ID, 3] },
     ];
-    for (case, id, left) in cases {
+    for Case { case, id, left } in cases {
         let mut w = World::default();
         let item = item_holding_visuals(&mut w, &[FIRST_ID, SECOND_ID]);
-        rule(&mut w, None, |f| f.hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3)));
+        rule(&mut w, None, |f| {
+            f.hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3))
+        });
         w.visuals.forget_stops();
-        cmd(&mut w, None, item, REMOVE_ITEM_VISUAL_EFFECT, &[Value::Object(item), Value::Int(id)]).0;
+        cmd(
+            &mut w,
+            None,
+            item,
+            REMOVE_ITEM_VISUAL_EFFECT,
+            &[Value::Object(item), Value::Int(id)],
+        )
+        .0;
         assert_eq!(listed_ids(&w, item), left, "{case}");
         let stops: Vec<(u32, i32, bool)> = if id == FIRST_ID {
             vec![(item, FIRST_ID, true)]
@@ -415,7 +459,14 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
             .unwrap()
             .effects
             .push(held(TYPE_VISUAL_EFFECT, duration, 0, item, FIRST_ID));
-        cmd(&mut w, None, item, REMOVE_ITEM_VISUAL_EFFECT, &[Value::Object(item), Value::Int(FIRST_ID)]).0;
+        cmd(
+            &mut w,
+            None,
+            item,
+            REMOVE_ITEM_VISUAL_EFFECT,
+            &[Value::Object(item), Value::Int(FIRST_ID)],
+        )
+        .0;
         assert_eq!(valid_ids(&w, item), [FIRST_ID], "duration type {duration} is spared");
     }
     // What is no item: a creature's visual effect of that id stays, and an id of no object is passed over.
@@ -423,7 +474,14 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
     let c = drawn(&mut w, "");
     hold_visual(&mut w, c, FIRST_ID);
     for o in [c, 0xDEAD] {
-        cmd(&mut w, None, c, REMOVE_ITEM_VISUAL_EFFECT, &[Value::Object(o), Value::Int(FIRST_ID)]).0;
+        cmd(
+            &mut w,
+            None,
+            c,
+            REMOVE_ITEM_VISUAL_EFFECT,
+            &[Value::Object(o), Value::Int(FIRST_ID)],
+        )
+        .0;
     }
     assert_eq!(listed_ids(&w, c), [FIRST_ID]);
     assert!(w.visuals.stops().is_empty());
@@ -436,7 +494,9 @@ fn removing_an_items_visual_effect_ends_that_one_and_stops_its_visual() {
 fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
     let mut w = World::default();
     let item = item_holding_visuals(&mut w, &[FIRST_ID, SECOND_ID, 7]);
-    rule(&mut w, None, |f| f.hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3)));
+    rule(&mut w, None, |f| {
+        f.hold_effect(item, held(TYPE_INTERACTIVE_MARKER, DURATION_PERMANENT, 0, item, 3))
+    });
     for (id, duration) in [(4, DURATION_EQUIPPED), (5, DURATION_INNATE), (6, DURATION_DEATH)] {
         w.get_mut(item)
             .unwrap()
@@ -444,13 +504,20 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
             .push(held(TYPE_VISUAL_EFFECT, duration, 0, item, id));
     }
     w.visuals.forget_stops();
-    cmd(&mut w, None, item, REMOVE_ALL_ITEM_VISUAL_EFFECTS, &[Value::Object(item)]).0;
+    cmd(
+        &mut w,
+        None,
+        item,
+        REMOVE_ALL_ITEM_VISUAL_EFFECTS,
+        &[Value::Object(item)],
+    )
+    .0;
     assert_eq!(
         listed_ids(&w, item),
         [3, 4, 5, 6],
         "another type and the protected ones stay"
     );
-    assert!(w.get(item).unwrap().effects.iter().all(|e| !e.invalid));
+    assert!(list_of(&w, item).iter().all(|e| !e.invalid));
     let mut stops = w.visuals.stops();
     stops.sort();
     assert_eq!(
@@ -472,7 +539,7 @@ fn removing_all_of_an_items_visual_effects_ends_each_and_stops_its_visual() {
 /// The cells of an item visual removal's script before its call, the last on top.
 type Cells = fn(u32) -> Vec<Value>;
 
-/// When a script calls an item visual removal, the script command shall immediately pop the item, then for
+/// When a script calls an item visual removal, the effect commands shall immediately pop the item, then for
 /// RemoveItemVisualEffect the id, and push nothing, failing before any removal if one is missing. [REMOVEITEMVFX
 /// 0x006747F0: 0x0067481F, 0x0067484B; REMOVEALLITEMVFXS 0x006748E0: 0x0067490F]
 #[test]
@@ -484,31 +551,32 @@ fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
     let item_alone: Cells = |item| vec![Value::Object(item)];
     let int_under_item: Cells = |item| vec![Value::Int(42), Value::Object(item)];
     let no_item: Cells = |_| vec![Value::Int(FIRST_ID)];
-    struct Case(&'static str, u16, Cells, u8, bool, &'static [i32], &'static [i32]);
-    // (case, the command, the cells, the argument count, fails, ids left, the stack after)
+    struct Case {
+        case: &'static str,
+        command: u16,
+        cells: Cells,
+        args: u8,
+        fails: bool,
+        left: &'static [i32],
+        stack: &'static [i32],
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "by id: the item, then the id",
-            BY_ID,
-            id_on_item,
-            2,
-            false,
-            &[FIRST_ID],
-            &[],
-        ),
-        Case("by id with no id", BY_ID, item_alone, 2, true, BOTH, &[]),
-        Case(
-            "all: the item alone, a cell under it kept",
-            ALL,
-            int_under_item,
-            1,
-            false,
-            &[],
-            &[42],
-        ),
-        Case("all with no item", ALL, no_item, 1, true, BOTH, &[]),
+        Case { case: "by id: the item, then the id", command: BY_ID, cells: id_on_item, args: 2, fails: false, left: &[FIRST_ID], stack: &[] },
+        Case { case: "by id with no id", command: BY_ID, cells: item_alone, args: 2, fails: true, left: BOTH, stack: &[] },
+        Case { case: "all: the item alone, a cell under it kept", command: ALL, cells: int_under_item, args: 1, fails: false, left: &[], stack: &[42] },
+        Case { case: "all with no item", command: ALL, cells: no_item, args: 1, fails: true, left: BOTH, stack: &[] },
     ];
-    for Case(case, command, cells, args, fails, left, stack) in cases {
+    for Case {
+        case,
+        command,
+        cells,
+        args,
+        fails,
+        left,
+        stack,
+    } in cases
+    {
         let mut w = World::default();
         let item = item_holding_visuals(&mut w, &[FIRST_ID, SECOND_ID]);
         w.visuals.forget_stops();
@@ -537,4 +605,30 @@ fn visual(id: i32, ability: i32, engine_row: i32, script_row: i32) -> EffectData
     e.engine.ints = vec![0, 0, engine_row];
     e.script.ints = vec![script_row];
     e
+}
+
+/// While an item's visual effects are being removed, the effects manager shall tell the host to stop each visual at
+/// once, with no fade. [RemoveVisualEffect 0x007A0150: 0x007A0169; REMOVEITEMVFX 0x006747F0 at 0x006748B1,
+/// REMOVEALLITEMVFXS 0x006748E0 at 0x00674953]
+#[test]
+fn an_items_visual_removal_stops_at_once() {
+    let mut w = World::default();
+    let item = item_holding_visuals(&mut w, &[1, 2]);
+    rule(&mut w, None, |f| f.remove_item_visual_effects(item, Some(1)));
+    assert_eq!(w.visuals.stops(), [(item, 1, true)], "an item's by its id");
+    w.visuals.forget_stops();
+    rule(&mut w, None, |f| f.remove_item_visual_effects(item, None));
+    assert_eq!(w.visuals.stops(), [(item, 2, true)], "all an item's");
+}
+
+/// After an item's visual removal returns, the effects manager shall tell the host to stop a visual removed later with
+/// its fade. [REMOVEITEMVFX 0x006747F0 at 0x006748BE]
+#[test]
+fn after_an_items_visual_removal_a_stop_fades_again() {
+    let mut w = World::default();
+    let item = item_holding_visuals(&mut w, &[1, 2]);
+    rule(&mut w, None, |f| f.remove_item_visual_effects(item, Some(1)));
+    w.visuals.forget_stops();
+    rule(&mut w, None, |f| f.remove_effect(item, 2));
+    assert_eq!(w.visuals.stops(), [(item, 2, false)], "an item's later removal");
 }

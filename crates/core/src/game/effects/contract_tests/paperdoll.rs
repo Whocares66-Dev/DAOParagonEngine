@@ -14,68 +14,57 @@ fn the_paperdoll_figure_wears_the_heros_marked_visuals_and_the_crust_for_its_app
     const CRUST: i32 = FIRE_CRUST_APPEARANCE;
     const OTHER: i32 = FIRE_CRUST_APPEARANCE + 1;
     const FIRE: i64 = FIRE_CRUST_ROW;
-    struct Case(&'static str, &'static [i64], bool, i32, &'static [i64]);
-    // (case, the hero's rows, every row marked (else 1087 and 7 alone), the figure's appearance, the figure's rows)
+    struct Case {
+        case: &'static str,
+        hero_rows: &'static [i64],
+        all_marked: bool,
+        appearance: i32,
+        figure: &'static [i64],
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case("a hero with none: none, not even the crust", &[], true, CRUST, &[]),
-        Case("a hero with none, another appearance", &[], true, 1, &[]),
-        Case(
-            "the marked rows in order, repeats kept",
-            &[3006, 1087, 55, 1087, 7],
-            false,
-            1,
-            &[1087, 1087, 7],
-        ),
-        Case(
-            "appearance 0x1C: the unmarked crust too",
-            &[1087, FIRE],
-            false,
-            CRUST,
-            &[1087, FIRE],
-        ),
-        Case(
-            "another appearance: no unmarked crust",
-            &[1087, FIRE],
-            false,
-            OTHER,
-            &[1087],
-        ),
-        Case("appearance 1: no unmarked crust", &[1087, FIRE], false, 1, &[1087]),
-        Case(
-            "appearance 0x1C: no crust the hero lacks",
-            &[1087],
-            true,
-            CRUST,
-            &[1087],
-        ),
-        Case(
-            "appearance 0x1C, nothing marked, no crust: none",
-            &[55],
-            false,
-            CRUST,
-            &[],
-        ),
-        Case("a marked crust for any appearance", &[FIRE], true, 1, &[FIRE]),
-        Case("nothing marked: none", &[3006, 55, FIRE], false, 1, &[]),
+        Case { case: "a hero with none: none, not even the crust", hero_rows: &[], all_marked: true, appearance: CRUST, figure: &[] },
+        Case { case: "a hero with none, another appearance", hero_rows: &[], all_marked: true, appearance: 1, figure: &[] },
+        Case { case: "the marked rows in order, repeats kept", hero_rows: &[3006, 1087, 55, 1087, 7], all_marked: false, appearance: 1, figure: &[1087, 1087, 7] },
+        Case { case: "appearance 0x1C: the unmarked crust too", hero_rows: &[1087, FIRE], all_marked: false, appearance: CRUST, figure: &[1087, FIRE] },
+        Case { case: "another appearance: no unmarked crust", hero_rows: &[1087, FIRE], all_marked: false, appearance: OTHER, figure: &[1087] },
+        Case { case: "appearance 1: no unmarked crust", hero_rows: &[1087, FIRE], all_marked: false, appearance: 1, figure: &[1087] },
+        Case { case: "appearance 0x1C: no crust the hero lacks", hero_rows: &[1087], all_marked: true, appearance: CRUST, figure: &[1087] },
+        Case { case: "appearance 0x1C, nothing marked, no crust: none", hero_rows: &[55], all_marked: false, appearance: CRUST, figure: &[] },
+        Case { case: "a marked crust for any appearance", hero_rows: &[FIRE], all_marked: true, appearance: 1, figure: &[FIRE] },
+        Case { case: "nothing marked: none", hero_rows: &[3006, 55, FIRE], all_marked: false, appearance: 1, figure: &[] },
     ];
-    for Case(case, hero_rows, all_marked, appearance, figure) in cases {
+    for Case {
+        case,
+        hero_rows,
+        all_marked,
+        appearance,
+        figure,
+    } in cases
+    {
         let marked = |r: i64| all_marked || r == 1087 || r == 7;
         assert_eq!(paperdoll_effect_rows(hero_rows, marked, appearance), figure, "{case}");
     }
 }
 
-/// When the paperdoll copies an effect onto the figure, it shall immediately set 0x3020 on the copy's model flags, its
-/// own kept, so the copy is stepped by the real clock. [0x007B8950 at 0x007B8BD2, Object::GetFrameDelta 0x005502D0]
+/// When the paperdoll copies an effect onto the figure, the paperdoll shall immediately set 0x3020 on the copy's model
+/// flags, its own kept, so the copy is stepped by the real clock. [0x007B8950 at 0x007B8BD2, Object::GetFrameDelta
+/// 0x005502D0]
 #[test]
 fn a_paperdoll_copy_is_flagged_to_play_on_the_real_clock() {
     use crate::rendering::scene_object::{ANIMATION_SPEED, SHOWN, frame_delta};
-    // (case, the copy's own flags, after)
-    let cases = [
-        ("no flags of its own", 0, PAPER_COPY_FLAGS),
-        ("its own kept", SHOWN, SHOWN | PAPER_COPY_FLAGS),
-        ("set already", PAPER_COPY_FLAGS, PAPER_COPY_FLAGS),
+    struct Case {
+        case: &'static str,
+        own: u32,
+        after: u32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "no flags of its own", own: 0, after: PAPER_COPY_FLAGS },
+        Case { case: "its own kept", own: SHOWN, after: SHOWN | PAPER_COPY_FLAGS },
+        Case { case: "set already", own: PAPER_COPY_FLAGS, after: PAPER_COPY_FLAGS },
     ];
-    for (case, own, after) in cases {
+    for Case { case, own, after } in cases {
         assert_eq!(paper_copy_flags(own), after, "{case}");
     }
     assert_eq!(
@@ -90,36 +79,26 @@ fn a_paperdoll_copy_is_flagged_to_play_on_the_real_clock() {
     );
 }
 
-/// When the paperdoll copies an effect onto the figure, it shall immediately hide each burst emitter, the ones a burst
-/// event arms, and presimulate every other for 2 s. [0x007B8950: 0x007B8C7A-0x007B8CCF, TriggerEmitterBurst 0x00549800]
+/// When the paperdoll copies an effect onto the figure, the paperdoll shall immediately hide each burst emitter, the
+/// ones a burst event arms, and presimulate every other for 2 s. [0x007B8950: 0x007B8C7A-0x007B8CCF,
+/// TriggerEmitterBurst 0x00549800]
 #[test]
 fn a_paperdoll_copy_hides_its_burst_emitters_and_presimulates_the_rest() {
     use crate::rendering::visual_effect::clip::{BURST_EMIT_TYPE, trigger_emitter_burst};
-    // (case, the emit type, what the copy does)
-    let cases = [
-        ("a burst emitter is hidden", BURST_EMIT_TYPE, PaperEmitter::Hidden),
-        (
-            "the rate emitter is presimulated",
-            0,
-            PaperEmitter::Presimulated(PAPER_PRESIMULATE),
-        ),
-        (
-            "type 2 is presimulated",
-            2,
-            PaperEmitter::Presimulated(PAPER_PRESIMULATE),
-        ),
-        (
-            "type 4 is presimulated",
-            4,
-            PaperEmitter::Presimulated(PAPER_PRESIMULATE),
-        ),
-        (
-            "the last type is presimulated",
-            u32::MAX,
-            PaperEmitter::Presimulated(PAPER_PRESIMULATE),
-        ),
+    struct Case {
+        case: &'static str,
+        emit_type: u32,
+        done: PaperEmitter,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 5] = [
+        Case { case: "a burst emitter is hidden", emit_type: BURST_EMIT_TYPE, done: PaperEmitter::Hidden },
+        Case { case: "the rate emitter is presimulated", emit_type: 0, done: PaperEmitter::Presimulated(PAPER_PRESIMULATE) },
+        Case { case: "type 2 is presimulated", emit_type: 2, done: PaperEmitter::Presimulated(PAPER_PRESIMULATE) },
+        Case { case: "type 4 is presimulated", emit_type: 4, done: PaperEmitter::Presimulated(PAPER_PRESIMULATE) },
+        Case { case: "the last type is presimulated", emit_type: u32::MAX, done: PaperEmitter::Presimulated(PAPER_PRESIMULATE) },
     ];
-    for (case, emit_type, done) in cases {
+    for Case { case, emit_type, done } in cases {
         assert_eq!(paper_emitter(emit_type), done, "{case}");
     }
     assert_eq!(BURST_EMIT_TYPE, 1, "the emit type +0x414 compared at 0x007B8C7A");

@@ -25,8 +25,8 @@ use crate::scripting::commands::names::{
     GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, HAS_DEATH_EFFECT, SET_FOLLOWER_STATE, SET_LOCAL_INT,
     SET_LOCAL_OBJECT,
 };
-use crate::test_support::trace::Trace;
 use crate::test_support::events;
+use crate::test_support::trace::Trace;
 
 /// events_h's `EVENT_TYPE_DEATH`, as the recorder keeps it.
 const EVENT_DEATH: i32 = 4;
@@ -195,13 +195,7 @@ fn give_death(w: &mut World, c: u32, ints: Vec<i32>) -> Vec<String> {
 
 /// The first death effect listed on `c`.
 fn the_death(w: &World, c: u32) -> EffectData {
-    w.get(c)
-        .unwrap()
-        .effects
-        .iter()
-        .find(|e| e.kind == TYPE_DEATH)
-        .unwrap()
-        .clone()
+    list_of(&w, c).iter().find(|e| e.kind == TYPE_DEATH).unwrap().clone()
 }
 
 /// An effect of `kind` and `duration_type` whose visual is made from [`CRUST`], with id `id`.
@@ -241,7 +235,7 @@ fn spawn_dead(w: &mut World, c: u32) -> bool {
 
 /// The valid SimulateDeath effects of `c`.
 fn simulated(w: &World, c: u32) -> Vec<EffectData> {
-    let effects = w.get(c).unwrap().effects.iter();
+    let effects = list_of(&w, c).iter();
     effects
         .filter(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid)
         .cloned()
@@ -280,12 +274,16 @@ fn standing_in_a_trigger() -> (World, u32, u32) {
 
 /// The creature's health written to 0 by its stats' writer, which tells it (the health handler's death).
 fn kill(w: &mut World, c: u32) {
-    rule(w, None, |f| f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0));
+    rule(w, None, |f| {
+        f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0)
+    });
 }
 
 /// The creature's health written above 0 by its stats' writer (the health handler's revive).
 fn revive(w: &mut World, c: u32) {
-    rule(w, None, |f| f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 10.0));
+    rule(w, None, |f| {
+        f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 10.0)
+    });
 }
 
 /// The kinds of the events queued for `to`, in order.
@@ -301,9 +299,9 @@ fn has_death_effect(w: &mut World, o: u32, flag: i32) -> i32 {
     }
 }
 
-/// When the death animation of a row is asked, the death tables shall immediately answer table 102's (sync) or 103's
-/// (unsync) cell in CastAnim (the cast byte) or React, a 0 or missing cell being Die. [GetDeathAnimation 0x005CA740:
-/// 0x005CA75C, 0x005CA775, 0x005CA796, 0x005CA79A; with no tables at all 0, 0x005CA751]
+/// When the death animation of a row is asked, the death sub-action shall immediately answer table 102's (sync) or
+/// 103's (unsync) cell in CastAnim (the cast byte) or React, a 0 or missing cell being Die. [GetDeathAnimation
+/// 0x005CA740: 0x005CA75C, 0x005CA775, 0x005CA796, 0x005CA79A; with no tables at all 0, 0x005CA751]
 #[test]
 fn the_death_animation_is_the_death_tables_cell_or_die() {
     const CELLS: Tables = Tables {
@@ -320,53 +318,40 @@ fn the_death_animation_is_the_death_tables_cell_or_die() {
         ],
         ..Tables::NONE
     };
-    // (case, the tables, row, unsync, cast, answer)
-    type Case = (&'static str, Option<&'static Tables>, i32, bool, bool, i32);
+    struct Case {
+        case: &'static str,
+        tables: Option<&'static Tables>,
+        row: i32,
+        unsync: bool,
+        cast: bool,
+        answer: i32,
+    }
+    #[rustfmt::skip]
     const CASES: [Case; 14] = [
-        ("sync, React", Some(&CELLS), 3, false, false, 321),
-        ("unsync, React", Some(&CELLS), 3, true, false, 260),
-        ("sync, the cast byte's CastAnim", Some(&CELLS), 3, false, true, 107),
-        ("unsync, the cast byte's CastAnim", Some(&CELLS), 3, true, true, 108),
-        ("a positive cell is the answer", Some(&CELLS), 5, true, false, 5),
-        ("a negative cell is the answer", Some(&CELLS), 6, true, false, -4),
-        ("a 0 cell is Die", Some(&CELLS), 7, true, false, DIE_ANIMATION),
-        (
-            "a cell of the other column only is Die",
-            Some(&CELLS),
-            8,
-            true,
-            false,
-            DIE_ANIMATION,
-        ),
-        ("a row with no cell is Die", Some(&CELLS), 9, true, false, DIE_ANIMATION),
-        (
-            "the sync table without the unsync row is Die",
-            Some(&CELLS),
-            5,
-            false,
-            false,
-            DIE_ANIMATION,
-        ),
-        (
-            "a deathblow's cast without CastAnim is Die, not React",
-            Some(&CELLS),
-            4,
-            false,
-            true,
-            DIE_ANIMATION,
-        ),
-        (
-            "no table at hand is Die",
-            Some(&Tables::NONE),
-            1,
-            false,
-            true,
-            DIE_ANIMATION,
-        ),
-        ("no tables at all answer 0, sync", None, 3, false, false, 0),
-        ("no tables at all answer 0, unsync cast", None, 3, true, true, 0),
+        Case { case: "sync, React", tables: Some(&CELLS), row: 3, unsync: false, cast: false, answer: 321 },
+        Case { case: "unsync, React", tables: Some(&CELLS), row: 3, unsync: true, cast: false, answer: 260 },
+        Case { case: "sync, the cast byte's CastAnim", tables: Some(&CELLS), row: 3, unsync: false, cast: true, answer: 107 },
+        Case { case: "unsync, the cast byte's CastAnim", tables: Some(&CELLS), row: 3, unsync: true, cast: true, answer: 108 },
+        Case { case: "a positive cell is the answer", tables: Some(&CELLS), row: 5, unsync: true, cast: false, answer: 5 },
+        Case { case: "a negative cell is the answer", tables: Some(&CELLS), row: 6, unsync: true, cast: false, answer: -4 },
+        Case { case: "a 0 cell is Die", tables: Some(&CELLS), row: 7, unsync: true, cast: false, answer: DIE_ANIMATION },
+        Case { case: "a cell of the other column only is Die", tables: Some(&CELLS), row: 8, unsync: true, cast: false, answer: DIE_ANIMATION },
+        Case { case: "a row with no cell is Die", tables: Some(&CELLS), row: 9, unsync: true, cast: false, answer: DIE_ANIMATION },
+        Case { case: "the sync table without the unsync row is Die", tables: Some(&CELLS), row: 5, unsync: false, cast: false, answer: DIE_ANIMATION },
+        Case { case: "a deathblow's cast without CastAnim is Die, not React", tables: Some(&CELLS), row: 4, unsync: false, cast: true, answer: DIE_ANIMATION },
+        Case { case: "no table at hand is Die", tables: Some(&Tables::NONE), row: 1, unsync: false, cast: true, answer: DIE_ANIMATION },
+        Case { case: "no tables at all answer 0, sync", tables: None, row: 3, unsync: false, cast: false, answer: 0 },
+        Case { case: "no tables at all answer 0, unsync cast", tables: None, row: 3, unsync: true, cast: true, answer: 0 },
     ];
-    for (case, tables, row, unsync, cast, answer) in CASES {
+    for Case {
+        case,
+        tables,
+        row,
+        unsync,
+        cast,
+        answer,
+    } in CASES
+    {
         let data = tables.map(|t| t as &dyn Data);
         assert_eq!(get_death_animation(data, row, unsync, cast), answer, "{case}");
     }
@@ -403,14 +388,19 @@ fn an_applied_death_is_of_the_death_duration_and_priority_999() {
 /// 0x007A132D-0x007A1358; GetDeathAnimation 0x005CA740]
 #[test]
 fn an_applied_deaths_animation_is_its_rows_react() {
-    // (case, script ints, animation)
-    const CASES: [(&str, &[i32], i32); 4] = [
-        ("a sync death, table 102", &[3, 1], 321),
-        ("an unsync death, table 103", &[3, 0], 261),
-        ("any int 1 but 0 is sync", &[1, 2], 322),
-        ("a row with no cell is Die", &[5, 0], DIE_ANIMATION),
+    struct Case {
+        case: &'static str,
+        ints: &'static [i32],
+        animation: i32,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 4] = [
+        Case { case: "a sync death, table 102", ints: &[3, 1], animation: 321 },
+        Case { case: "an unsync death, table 103", ints: &[3, 0], animation: 261 },
+        Case { case: "any int 1 but 0 is sync", ints: &[1, 2], animation: 322 },
+        Case { case: "a row with no cell is Die", ints: &[5, 0], animation: DIE_ANIMATION },
     ];
-    for (case, ints, animation) in CASES {
+    for Case { case, ints, animation } in CASES {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
         give_death(&mut w, c, ints.to_vec());
@@ -423,18 +413,19 @@ fn an_applied_deaths_animation_is_its_rows_react() {
 /// 0x007A135D, JZ 0x007A1369; GetInteger 0x00A5A220 reads a missing int as 0]
 #[test]
 fn an_unsync_death_is_marked_in_its_engine_int_3() {
-    // (case, how the death is given, its engine int 3)
-    const CASES: [(&str, fn(&mut World, u32), Option<i32>); 4] = [
-        ("int 1 is 0", |w, c| _ = give_death(w, c, vec![3, 0]), Some(1)),
-        ("int 1 is missing", |w, c| _ = give_death(w, c, vec![3]), Some(1)),
-        (
-            "the creature's own, int 0 alone",
-            |w, c| rule(w, None, |f| f.apply_death_effect(c)).0,
-            Some(1),
-        ),
-        ("a sync death", |w, c| _ = give_death(w, c, vec![3, 1]), None),
+    struct Case {
+        case: &'static str,
+        give: fn(&mut World, u32),
+        int3: Option<i32>,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 4] = [
+        Case { case: "int 1 is 0", give: |w, c| _ = give_death(w, c, vec![3, 0]), int3: Some(1) },
+        Case { case: "int 1 is missing", give: |w, c| _ = give_death(w, c, vec![3]), int3: Some(1) },
+        Case { case: "the creature's own, int 0 alone", give: |w, c| rule(w, None, |f| f.apply_death_effect(c)).0, int3: Some(1) },
+        Case { case: "a sync death", give: |w, c| _ = give_death(w, c, vec![3, 1]), int3: None },
     ];
-    for (case, give, int3) in CASES {
+    for Case { case, give, int3 } in CASES {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
         give(&mut w, c);
@@ -449,31 +440,21 @@ fn an_unsync_death_is_marked_in_its_engine_int_3() {
 fn a_deaths_show_is_its_animation_and_whether_it_is_sync() {
     // (case, how the death is given by the attacker to the target, the answer)
     type Give = fn(&mut World, u32, u32);
-    const CASES: [(&str, Give, Option<(i32, bool)>); 6] = [
-        (
-            "a deathblow with a row is sync",
-            |w, a, t| deathblow(w, a, t, 3, 0),
-            Some((321, true)),
-        ),
-        (
-            "a deathblow without a row is unsync",
-            |w, a, t| deathblow(w, a, t, 0, 0),
-            Some((260, false)),
-        ),
-        (
-            "a blow at a large creature's spot is unsync",
-            |w, a, t| deathblow(w, a, t, 3, 1),
-            Some((321, false)),
-        ),
-        (
-            "a death from before the handler's mark is told by int 1",
-            |w, _, t| kept_death(w, t),
-            Some((250, false)),
-        ),
-        ("an invalid death answers none", |w, _, t| invalid_death(w, t), None),
-        ("no death answers none", |_, _, _| {}, None),
+    struct Case {
+        case: &'static str,
+        give: Give,
+        answer: Option<(i32, bool)>,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 6] = [
+        Case { case: "a deathblow with a row is sync", give: |w, a, t| deathblow(w, a, t, 3, 0), answer: Some((321, true)) },
+        Case { case: "a deathblow without a row is unsync", give: |w, a, t| deathblow(w, a, t, 0, 0), answer: Some((260, false)) },
+        Case { case: "a blow at a large creature's spot is unsync", give: |w, a, t| deathblow(w, a, t, 3, 1), answer: Some((321, false)) },
+        Case { case: "a death from before the handler's mark is told by int 1", give: |w, _, t| kept_death(w, t), answer: Some((250, false)) },
+        Case { case: "an invalid death answers none", give: |w, _, t| invalid_death(w, t), answer: None },
+        Case { case: "no death answers none", give: |_, _, _| {}, answer: None },
     ];
-    for (case, give, answer) in CASES {
+    for Case { case, give, answer } in CASES {
         let mut w = World::default();
         let attacker = drawn(&mut w, "");
         let target = drawn(&mut w, "keeper");
@@ -484,7 +465,9 @@ fn a_deaths_show_is_its_animation_and_whether_it_is_sync() {
 
 /// A deathblow's kill with the death tables at hand.
 fn deathblow(w: &mut World, attacker: u32, target: u32, row: i32, placement: i32) {
-    rule(w, Some(&DEATH_ROWS), |f| f.deathblow_death(attacker, target, row, placement));
+    rule(w, Some(&DEATH_ROWS), |f| {
+        f.deathblow_death(attacker, target, row, placement)
+    });
 }
 
 /// A death effect a save of an older Paragon keeps: animation 250, script int 0 alone, no engine int 3.
@@ -526,13 +509,31 @@ fn an_unsync_death_places_its_creature_nowhere() {
 /// 0x007461A6-0x00746234]
 #[test]
 fn a_deathblow_applies_a_death_created_by_the_attacker() {
-    // (case, row, script ints)
-    const CASES: [(&str, i32, &[i32]); 2] = [("with a row", 3, &[3, 1]), ("without a row", 0, &[1, 0])];
-    for (case, row, ints) in CASES {
+    struct Case {
+        case: &'static str,
+        row: i32,
+        ints: &'static [i32],
+    }
+    const CASES: [Case; 2] = [
+        Case {
+            case: "with a row",
+            row: 3,
+            ints: &[3, 1],
+        },
+        Case {
+            case: "without a row",
+            row: 0,
+            ints: &[1, 0],
+        },
+    ];
+    for Case { case, row, ints } in CASES {
         let mut w = World::default();
         let attacker = drawn(&mut w, "");
         let target = drawn(&mut w, "keeper");
-        let log = rule(&mut w, Some(&DEATH_ROWS), |f| f.deathblow_death(attacker, target, row, 0)).1;
+        let log = rule(&mut w, Some(&DEATH_ROWS), |f| {
+            f.deathblow_death(attacker, target, row, 0)
+        })
+        .1;
         assert_eq!(
             log.first().map(String::as_str),
             Some(APPLY_EFFECT),
@@ -570,29 +571,27 @@ fn health_reaching_0_applies_the_creatures_own_death() {
 fn a_second_death_duration_effect_is_listed_invalid_unapplied() {
     // (case, what the holder is given first, the second effect given: what the scripts printed, whether it is applied)
     type Give = fn(&mut World, u32) -> Vec<String>;
-    const CASES: [(&str, Give, Give, bool); 5] = [
-        ("a second death", apply_death_kind, apply_death_kind, false),
-        (
-            "another type of the death duration",
-            |w, c| hold(w, c, 1014, DURATION_DEATH),
-            |w, c| hold(w, c, 1015, DURATION_DEATH),
-            false,
-        ),
-        ("a second deathblow", blow, blow, false),
-        (
-            "another duration beside a death",
-            |w, c| hold(w, c, 1014, DURATION_DEATH),
-            |w, c| hold(w, c, 1015, DURATION_PERMANENT),
-            true,
-        ),
-        (
-            "a death listed invalid does not count",
-            refused_death,
-            apply_death_kind,
-            true,
-        ),
+    struct Case {
+        case: &'static str,
+        first: Give,
+        second: Give,
+        applied: bool,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 5] = [
+        Case { case: "a second death", first: apply_death_kind, second: apply_death_kind, applied: false },
+        Case { case: "another type of the death duration", first: |w, c| hold(w, c, 1014, DURATION_DEATH), second: |w, c| hold(w, c, 1015, DURATION_DEATH), applied: false },
+        Case { case: "a second deathblow", first: blow, second: blow, applied: false },
+        Case { case: "another duration beside a death", first: |w, c| hold(w, c, 1014, DURATION_DEATH), second: |w, c| hold(w, c, 1015, DURATION_PERMANENT), applied: true },
+        Case { case: "a death listed invalid does not count", first: refused_death, second: apply_death_kind, applied: true },
     ];
-    for (case, first, second, applied) in CASES {
+    for Case {
+        case,
+        first,
+        second,
+        applied,
+    } in CASES
+    {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
         first(&mut w, c);
@@ -602,7 +601,7 @@ fn a_second_death_duration_effect_is_listed_invalid_unapplied() {
             applied,
             "{case}: {log:?}"
         );
-        let last = w.get(c).unwrap().effects.iter().last().unwrap().invalid;
+        let last = list_of(&w, c).iter().last().unwrap().invalid;
         assert_eq!(last, !applied, "{case}: listed, invalid unless applied");
     }
 }
@@ -614,7 +613,7 @@ fn apply_death_kind(w: &mut World, c: u32) -> Vec<String> {
 
 /// An effect of `kind` and `duration_type` handed to `c` by the effects manager's add: what the scripts printed.
 fn hold(w: &mut World, c: u32, kind: i32, duration_type: i32) -> Vec<String> {
-    let id = w.get(c).unwrap().effects.iter().count() as i32 + 1;
+    let id = list_of(&w, c).iter().count() as i32 + 1;
     rule(w, None, |f| f.hold_effect(c, held(kind, duration_type, 0, c, id))).1
 }
 
@@ -667,11 +666,7 @@ fn a_death_makes_an_immortal_creature_mortal() {
         immortal(&mut w, v);
         apply_by(&mut w, None, killer, v, TYPE_DEATH, DURATION_PERMANENT, 0.0);
         assert_eq!(crate::world::creature::immortal::is_immortal(&w, v), 0, "{case}");
-        let minimum = w
-            .get(v)
-            .unwrap()
-            .properties
-            .minimum_current(crate::game::combat::HEALTH);
+        let minimum = object_of(&w, v).properties.minimum_current(crate::game::combat::HEALTH);
         assert_eq!(minimum, 0.0, "{case}");
     }
 }
@@ -689,7 +684,7 @@ fn a_standing_death_queues_its_execute_effect_alone() {
         let killer = drawn(&mut w, "");
         let h = make(&mut w);
         apply_by(&mut w, None, killer, h, TYPE_DEATH, DURATION_PERMANENT, 0.0);
-        let o = w.get(h).unwrap();
+        let o = object_of(&w, h);
         assert!(o.current.is_none(), "{case}: the command under way dropped");
         let queued: Vec<_> = o
             .commands
@@ -728,28 +723,18 @@ fn placeable(w: &mut World) -> u32 {
 /// 0, the apply itself writing none. [ExecuteEffect 0x007AAC10: 0x007AB313-0x007AB33B, slots 0x120 and 0x124]
 #[test]
 fn a_dying_holders_health_is_brought_to_0_at_each_update() {
-    // (case, the holder, whether it reads dead, its healing)
-    type Case = (
-        &'static str,
-        fn(&mut World) -> u32,
-        fn(&World, u32) -> bool,
-        fn(&mut World, u32),
-    );
+    struct Case {
+        case: &'static str,
+        make: fn(&mut World) -> u32,
+        dead: fn(&World, u32) -> bool,
+        heal: fn(&mut World, u32),
+    }
+    #[rustfmt::skip]
     const CASES: [Case; 2] = [
-        (
-            "a creature",
-            |w| drawn(w, "keeper"),
-            |w, c| w.is_dead(c),
-            |w, c| w.set_dead_for_test(c, false),
-        ),
-        (
-            "a placeable",
-            placeable,
-            |w, p| w.health_of(p) == 0,
-            |w, p| _ = w.get_mut(p).unwrap().state.insert("health", 10),
-        ),
+        Case { case: "a creature", make: |w| drawn(w, "keeper"), dead: |w, c| w.is_dead(c), heal: |w, c| w.set_dead_for_test(c, false) },
+        Case { case: "a placeable", make: placeable, dead: |w, p| w.health_of(p) == 0, heal: |w, p| _ = w.get_mut(p).unwrap().state.insert("health", 10) },
     ];
-    for (case, make, dead, heal) in CASES {
+    for Case { case, make, dead, heal } in CASES {
         let mut w = World::default();
         let killer = drawn(&mut w, "");
         let h = make(&mut w);
@@ -771,19 +756,21 @@ fn death_runs_once_at_the_update_the_step_runs_out() {
     // (case, how the killer gives the victim its death: the holder and DEATH's creator, the clip's seconds, the update
     // DEATH runs at)
     type Give = fn(&mut World, u32, u32) -> (u32, u32);
-    const CASES: [(&str, Give, f32, usize); 5] = [
-        ("a script's death", |w, k, v| (scripted_death(w, k, v), k), 1.5, 3),
-        ("a deathblow's", |w, k, v| (deathblow_on(w, k, v), k), 1.0, 2),
-        ("the creature's own", |w, _, v| (own_death(w, v), v), 0.5, 1),
-        (
-            "a clip of no length is out at the next update",
-            |w, k, v| (scripted_death(w, k, v), k),
-            0.0,
-            1,
-        ),
-        ("a placeable's", |w, k, _| (placeable_death(w, k), k), 1.0, 2),
+    struct Case {
+        case: &'static str,
+        give: Give,
+        clip: f32,
+        at: usize,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 5] = [
+        Case { case: "a script's death", give: |w, k, v| (scripted_death(w, k, v), k), clip: 1.5, at: 3 },
+        Case { case: "a deathblow's", give: |w, k, v| (deathblow_on(w, k, v), k), clip: 1.0, at: 2 },
+        Case { case: "the creature's own", give: |w, _, v| (own_death(w, v), v), clip: 0.5, at: 1 },
+        Case { case: "a clip of no length is out at the next update", give: |w, k, v| (scripted_death(w, k, v), k), clip: 0.0, at: 1 },
+        Case { case: "a placeable's", give: |w, k, _| (placeable_death(w, k), k), clip: 1.0, at: 2 },
     ];
-    for (case, give, clip, at) in CASES {
+    for Case { case, give, clip, at } in CASES {
         let (mut w, killer, v) = victim();
         let (h, creator) = give(&mut w, killer, v);
         let trace = Trace::run(
@@ -920,7 +907,14 @@ fn a_dying_member_stays_selected_until_its_death_runs() {
     w.party_state.selection.put(&[]);
     join_new_game(&mut w);
     let friend = w.add(ObjectType::Creature, "friend", "", w.module(), Vec3::ZERO);
-    cmd(&mut w, None, hero, SET_FOLLOWER_STATE, &[Value::Object(friend), Value::Int(ACTIVE)]).0;
+    cmd(
+        &mut w,
+        None,
+        hero,
+        SET_FOLLOWER_STATE,
+        &[Value::Object(friend), Value::Int(ACTIVE)],
+    )
+    .0;
     assert_eq!(selection(&w), [hero]);
     rule(&mut w, None, |f| f.apply_death_effect(hero));
     play_death(&mut w, hero, 1.0);
@@ -936,9 +930,29 @@ fn a_dying_member_stays_selected_until_its_death_runs() {
 /// JZ 0x007AB5C2, DestroyPhysicsController 0x007AB5CA]
 #[test]
 fn death_releases_the_creatures_physics_body_unless_its_decay_keeps_it() {
-    // (case, appearance, released)
-    const CASES: [(&str, i32, bool); 2] = [("a corpse that decays", 1, true), ("DecayBehaviour 2", 2, false)];
-    for (case, appearance, released) in CASES {
+    struct Case {
+        case: &'static str,
+        appearance: i32,
+        released: bool,
+    }
+    const CASES: [Case; 2] = [
+        Case {
+            case: "a corpse that decays",
+            appearance: 1,
+            released: true,
+        },
+        Case {
+            case: "DecayBehaviour 2",
+            appearance: 2,
+            released: false,
+        },
+    ];
+    for Case {
+        case,
+        appearance,
+        released,
+    } in CASES
+    {
         let (mut w, _, v) = victim();
         w.get_mut(v).unwrap().appearance = appearance;
         rule(&mut w, None, |f| f.apply_death_effect(v));
@@ -952,7 +966,16 @@ fn death_releases_the_creatures_physics_body_unless_its_decay_keeps_it() {
 
 /// A death's first tick as a row: the death effect's animation, whether it is sync, whether its flag 0 is set, the
 /// creature's appearance, the death effect's flags, the creature's next animation and the answer.
-struct Step(&'static str, i32, bool, bool, i32, i32, i32, Option<(i32, DeathPlay)>);
+struct Step {
+    case: &'static str,
+    animation: i32,
+    sync: bool,
+    flag: bool,
+    appearance: i32,
+    flags: i32,
+    current: i32,
+    answer: Option<(i32, DeathPlay)>,
+}
 
 /// When the host asks a death's first tick, the death sub-action shall immediately answer its row and play: Loop for a
 /// looping row, else Held for flag 0, else Sync, else Once (OnceShort for 0x4E29). [ExecuteEffect 0x007AAC10:
@@ -964,89 +987,28 @@ fn a_deaths_first_tick_plays_its_row_by_loop_flag_sync_and_appearance() {
     const SYNC: bool = true;
     const NO_FLAG: bool = false;
     const FLAG: bool = true;
+    #[rustfmt::skip]
     const CASES: [Step; 8] = [
-        Step(
-            "a standing creature plays its row once",
-            250,
-            UNSYNC,
-            NO_FLAG,
-            0,
-            0,
-            1,
-            Some((250, Once)),
-        ),
-        Step(
-            "the short-blend appearance plays it short",
-            250,
-            UNSYNC,
-            NO_FLAG,
-            SHORT_BLEND_APPEARANCE,
-            0,
-            1,
-            Some((250, OnceShort)),
-        ),
-        Step(
-            "a creature already in the row's state goes to its loop",
-            250,
-            UNSYNC,
-            NO_FLAG,
-            0,
-            0,
-            3,
-            Some((3, Loop)),
-        ),
-        Step(
-            "a sync death plays placed",
-            250,
-            SYNC,
-            NO_FLAG,
-            0,
-            0,
-            1,
-            Some((250, Sync)),
-        ),
-        Step(
-            "flag 0 plays no row, the state not skipped",
-            250,
-            UNSYNC,
-            FLAG,
-            0,
-            0,
-            3,
-            Some((250, Held)),
-        ),
-        Step(
-            "a looping row comes before flag 0",
-            20,
-            UNSYNC,
-            FLAG,
-            0,
-            0,
-            1,
-            Some((20, Loop)),
-        ),
-        Step(
-            "effects disabling movement over a lying row show Dead",
-            250,
-            UNSYNC,
-            NO_FLAG,
-            0,
-            1,
-            10,
-            Some((DEAD, Loop)),
-        ),
-        Step(
-            "disabling effects over a standing row change nothing",
-            250,
-            UNSYNC,
-            NO_FLAG,
-            0,
-            1,
-            1,
-            Some((250, Once)),
-        ),
+        Step { case: "a standing creature plays its row once", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 1, answer: Some((250, Once)) },
+        Step { case: "the short-blend appearance plays it short", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: SHORT_BLEND_APPEARANCE, flags: 0, current: 1, answer: Some((250, OnceShort)) },
+        Step { case: "a creature already in the row's state goes to its loop", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 3, answer: Some((3, Loop)) },
+        Step { case: "a sync death plays placed", animation: 250, sync: SYNC, flag: NO_FLAG, appearance: 0, flags: 0, current: 1, answer: Some((250, Sync)) },
+        Step { case: "flag 0 plays no row, the state not skipped", animation: 250, sync: UNSYNC, flag: FLAG, appearance: 0, flags: 0, current: 3, answer: Some((250, Held)) },
+        Step { case: "a looping row comes before flag 0", animation: 20, sync: UNSYNC, flag: FLAG, appearance: 0, flags: 0, current: 1, answer: Some((20, Loop)) },
+        Step { case: "effects disabling movement over a lying row show Dead", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 1, current: 10, answer: Some((DEAD, Loop)) },
+        Step { case: "disabling effects over a standing row change nothing", animation: 250, sync: UNSYNC, flag: NO_FLAG, appearance: 0, flags: 1, current: 1, answer: Some((250, Once)) },
     ];
-    for Step(case, animation, sync, flag, appearance, flags, current, answer) in CASES {
+    for Step {
+        case,
+        animation,
+        sync,
+        flag,
+        appearance,
+        flags,
+        current,
+        answer,
+    } in CASES
+    {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         let o = w.get_mut(c).unwrap();
@@ -1159,32 +1121,33 @@ fn invalid_top_of((mut w, c): (World, u32)) -> (World, u32) {
 /// 0x007AB363, 0x007AB38A, 0x007AB38F]
 #[test]
 fn a_dying_creature_has_dead_played_over_a_standing_loop_or_while_unseen() {
-    // (case, the dying creature, the row it plays, whether Dead is played over it)
-    type Hold = (&'static str, fn() -> (World, u32), i32, bool);
+    struct Hold {
+        case: &'static str,
+        make: fn() -> (World, u32),
+        playing: i32,
+        holds: bool,
+    }
+    #[rustfmt::skip]
     const CASES: [Hold; 11] = [
-        ("a loop outside the lying state", dying_shown, 20, true),
-        ("a loop of the lying state is left", dying_shown, 21, false),
-        ("a one-shot row is left", dying_shown, 30, false),
-        ("Dead itself is left", dying_shown, DEAD, false),
-        ("unseen, a lying loop", dying_hidden, 21, true),
-        ("unseen, a one-shot row", dying_hidden, 30, true),
-        ("unseen, Dead itself is left", dying_hidden, DEAD, false),
-        ("the command cleared, nothing", dying_cleared, 20, false),
-        ("a top of another duration, nothing", other_top, 20, false),
-        (
-            "a top death made invalid still holds",
-            || invalid_top_of(dying_shown()),
-            20,
-            true,
-        ),
-        (
-            "a top death made invalid, unseen",
-            || invalid_top_of(dying_hidden()),
-            30,
-            true,
-        ),
+        Hold { case: "a loop outside the lying state", make: dying_shown, playing: 20, holds: true },
+        Hold { case: "a loop of the lying state is left", make: dying_shown, playing: 21, holds: false },
+        Hold { case: "a one-shot row is left", make: dying_shown, playing: 30, holds: false },
+        Hold { case: "Dead itself is left", make: dying_shown, playing: DEAD, holds: false },
+        Hold { case: "unseen, a lying loop", make: dying_hidden, playing: 21, holds: true },
+        Hold { case: "unseen, a one-shot row", make: dying_hidden, playing: 30, holds: true },
+        Hold { case: "unseen, Dead itself is left", make: dying_hidden, playing: DEAD, holds: false },
+        Hold { case: "the command cleared, nothing", make: dying_cleared, playing: 20, holds: false },
+        Hold { case: "a top of another duration, nothing", make: other_top, playing: 20, holds: false },
+        Hold { case: "a top death made invalid still holds", make: || invalid_top_of(dying_shown()), playing: 20, holds: true },
+        Hold { case: "a top death made invalid, unseen", make: || invalid_top_of(dying_hidden()), playing: 30, holds: true },
     ];
-    for (case, make, playing, holds) in CASES {
+    for Hold {
+        case,
+        make,
+        playing,
+        holds,
+    } in CASES
+    {
         let (mut w, c) = make();
         assert_eq!(
             execute_effect_holds_dead(&mut w, &HOLD_ROWS, c, playing),
@@ -1200,35 +1163,21 @@ fn a_dying_creature_has_dead_played_over_a_standing_loop_or_while_unseen() {
 /// 0x006BF816]
 #[test]
 fn a_death_hands_the_host_one_death_notice() {
-    // (case, what happens to the creature, the notices)
-    const CASES: [(&str, fn(&mut World, u32), usize); 6] = [
-        ("health reaching 0", kill, 1),
-        (
-            "the death sub-action's health write",
-            |w, c| rule(w, None, |f| f.drop_dying_health(c)).0,
-            1,
-        ),
-        ("two simulated deaths applied", two_simulated_deaths, 1),
-        ("a spawn playing dead: the apply's and its own", playing_dead, 2),
-        (
-            "a death under a held simulated death",
-            |w, c| {
-                simulating(w, c, 950);
-                kill(w, c);
-            },
-            0,
-        ),
-        (
-            "a revive",
-            |w, c| {
-                kill(w, c);
-                w.death_notices.clear();
-                revive(w, c);
-            },
-            0,
-        ),
+    struct Case {
+        case: &'static str,
+        happen: fn(&mut World, u32),
+        notices: usize,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 6] = [
+        Case { case: "health reaching 0", happen: kill, notices: 1 },
+        Case { case: "the death sub-action's health write", happen: |w, c| rule(w, None, |f| f.drop_dying_health(c)).0, notices: 1 },
+        Case { case: "two simulated deaths applied", happen: two_simulated_deaths, notices: 1 },
+        Case { case: "a spawn playing dead: the apply's and its own", happen: playing_dead, notices: 2 },
+        Case { case: "a death under a held simulated death", happen: |w, c| { simulating(w, c, 950); kill(w, c); }, notices: 0 },
+        Case { case: "a revive", happen: |w, c| { kill(w, c); w.death_notices.clear(); revive(w, c); }, notices: 0 },
     ];
-    for (case, happen, notices) in CASES {
+    for Case { case, happen, notices } in CASES {
         let (mut w, c, _) = standing_in_a_trigger();
         happen(&mut w, c);
         assert_eq!(w.death_notices.iter().filter(|&&x| x == c).count(), notices, "{case}");
@@ -1259,7 +1208,7 @@ fn a_dying_creature_leaves_its_trigger_regions() {
             w.put_in_area(c, OBJECT_INVALID);
         }
         kill(&mut w, c);
-        let regions = w.get(c).unwrap().creature.regions.clone();
+        let regions = object_of(&w, c).creature.regions.clone();
         assert_eq!(regions.is_empty(), in_area, "{case}");
         let exits = if in_area { vec![EXIT] } else { Vec::new() };
         assert_eq!(kinds_for(&mut w, trigger), exits, "{case}");
@@ -1271,36 +1220,19 @@ fn a_dying_creature_leaves_its_trigger_regions() {
 /// UpdateAILevel 0x006A53E0; 0x007C49B0]
 #[test]
 fn a_creatures_ai_level_is_chosen_again_at_its_death_and_revival() {
-    // (case, what happens to the creature, at level 1 alive: its level after)
-    const CASES: [(&str, fn(&mut World, u32), i32); 4] = [
-        ("a death in an area", kill, 0),
-        (
-            "a death in no area, in no list",
-            |w, c| {
-                w.put_in_area(c, OBJECT_INVALID);
-                kill(w, c);
-            },
-            -1,
-        ),
-        (
-            "a revive",
-            |w, c| {
-                kill(w, c);
-                revive(w, c);
-            },
-            1,
-        ),
-        (
-            "a revive under a held simulated death runs no hook",
-            |w, c| {
-                kill(w, c);
-                simulating(w, c, 950);
-                revive(w, c);
-            },
-            0,
-        ),
+    struct Case {
+        case: &'static str,
+        happen: fn(&mut World, u32),
+        level: i32,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 4] = [
+        Case { case: "a death in an area", happen: kill, level: 0 },
+        Case { case: "a death in no area, in no list", happen: |w, c| { w.put_in_area(c, OBJECT_INVALID); kill(w, c); }, level: -1 },
+        Case { case: "a revive", happen: |w, c| { kill(w, c); revive(w, c); }, level: 1 },
+        Case { case: "a revive under a held simulated death runs no hook", happen: |w, c| { kill(w, c); simulating(w, c, 950); revive(w, c); }, level: 0 },
     ];
-    for (case, happen, level) in CASES {
+    for Case { case, happen, level } in CASES {
         let (mut w, c, _) = standing_in_a_trigger();
         assert_eq!(ai_level(&w, c), 1);
         happen(&mut w, c);
@@ -1312,38 +1244,19 @@ fn a_creatures_ai_level_is_chosen_again_at_its_death_and_revival() {
 /// [SEffectsHolder_OnRevive 0x006B3690: LookAt::Enable 0x006CAB00 at 0x006B369D; OnHealthChanged's tail 0x006BC655]
 #[test]
 fn a_revive_hands_the_host_one_look_at_enable() {
-    // (case, what happens to the creature, the enables)
-    const CASES: [(&str, fn(&mut World, u32), usize); 4] = [
-        ("a death", kill, 0),
-        (
-            "a revive",
-            |w, c| {
-                kill(w, c);
-                revive(w, c);
-            },
-            1,
-        ),
-        (
-            "two deaths and revives",
-            |w, c| {
-                for _ in 0..2 {
-                    kill(w, c);
-                    revive(w, c);
-                }
-            },
-            2,
-        ),
-        (
-            "a revive under a held simulated death",
-            |w, c| {
-                kill(w, c);
-                simulating(w, c, 950);
-                revive(w, c);
-            },
-            0,
-        ),
+    struct Case {
+        case: &'static str,
+        happen: fn(&mut World, u32),
+        enables: usize,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 4] = [
+        Case { case: "a death", happen: kill, enables: 0 },
+        Case { case: "a revive", happen: |w, c| { kill(w, c); revive(w, c); }, enables: 1 },
+        Case { case: "two deaths and revives", happen: |w, c| { for _ in 0..2 { kill(w, c); revive(w, c); } }, enables: 2 },
+        Case { case: "a revive under a held simulated death", happen: |w, c| { kill(w, c); simulating(w, c, 950); revive(w, c); }, enables: 0 },
     ];
-    for (case, happen, enables) in CASES {
+    for Case { case, happen, enables } in CASES {
         let (mut w, c, _) = standing_in_a_trigger();
         w.look_at_switches.clear();
         happen(&mut w, c);
@@ -1365,10 +1278,10 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     assert_eq!(handles.len(), 2);
     remove_handle(&mut w, c, handles[0].clone());
     assert!(w.look_at_switches.is_empty(), "another simulated death is listed");
-    assert_eq!(w.get(c).unwrap().state["ai_level"], 7, "no AI level chosen");
+    assert_eq!(state_of(&w, c)["ai_level"], 7, "no AI level chosen");
     remove_handle(&mut w, c, handles[1].clone());
     assert_eq!(w.look_at_switches, [(c, true)], "the last one's end revives");
-    assert_ne!(w.get(c).unwrap().state["ai_level"], 7, "the AI level chosen again");
+    assert_ne!(state_of(&w, c)["ai_level"], 7, "the AI level chosen again");
 
     let (mut w, c) = holder("");
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
@@ -1393,12 +1306,17 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
 /// 0x006BC638]
 #[test]
 fn a_revive_removes_the_innate_interactive_markers() {
-    // (case, a simulated death held, the valid ids after)
-    const CASES: [(&str, bool, &[i32]); 2] = [
-        ("a revive", false, &[2, 3]),
-        ("under a held simulated death too", true, &[2, 3, 4]),
+    struct Case {
+        case: &'static str,
+        simulate: bool,
+        ids: &'static [i32],
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 2] = [
+        Case { case: "a revive", simulate: false, ids: &[2, 3] },
+        Case { case: "under a held simulated death too", simulate: true, ids: &[2, 3, 4] },
     ];
-    for (case, simulate, ids) in CASES {
+    for Case { case, simulate, ids } in CASES {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         w.get_mut(c).unwrap().effects = vec![
@@ -1411,7 +1329,9 @@ fn a_revive_removes_the_innate_interactive_markers() {
             simulating(&mut w, c, 4);
         }
         w.set_dead_for_test(c, true);
-        rule(&mut w, None, |f| f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 1.0));
+        rule(&mut w, None, |f| {
+            f.set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 1.0)
+        });
         let valid: Vec<_> = effect_on(&w, c).iter().map(|e| e.id).collect();
         assert_eq!(valid, ids, "{case}");
     }
@@ -1458,35 +1378,20 @@ fn a_deaths_removal_runs_remove_effect_with_the_death_invalid() {
 /// 0x007A0150]
 #[test]
 fn a_standing_death_stops_the_innate_visuals() {
-    // (case, the effect held before the death, its visual stopped)
-    const CASES: [(&str, fn(u32) -> EffectData, bool); 5] = [
-        (
-            "a valid innate visual",
-            |c| made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1),
-            true,
-        ),
-        (
-            "an invalid innate visual",
-            |c| invalid(made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1)),
-            false,
-        ),
-        (
-            "a temporary visual",
-            |c| made_visual(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, c, 1),
-            false,
-        ),
-        (
-            "a permanent visual",
-            |c| made_visual(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, c, 1),
-            false,
-        ),
-        (
-            "an innate effect of another type",
-            |c| made_visual(1014, DURATION_INNATE, c, 1),
-            false,
-        ),
+    struct Case {
+        case: &'static str,
+        before: fn(u32) -> EffectData,
+        stops: bool,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 5] = [
+        Case { case: "a valid innate visual", before: |c| made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1), stops: true },
+        Case { case: "an invalid innate visual", before: |c| invalid(made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1)), stops: false },
+        Case { case: "a temporary visual", before: |c| made_visual(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, c, 1), stops: false },
+        Case { case: "a permanent visual", before: |c| made_visual(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, c, 1), stops: false },
+        Case { case: "an innate effect of another type", before: |c| made_visual(1014, DURATION_INNATE, c, 1), stops: false },
     ];
-    for (case, before, stops) in CASES {
+    for Case { case, before, stops } in CASES {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
         let e = before(c);
@@ -1495,7 +1400,7 @@ fn a_standing_death_stops_the_innate_visuals() {
         give_death(&mut w, c, vec![3, 1]);
         let faded: &[(u32, i32, bool)] = if stops { &[(c, 1, false)] } else { &[] };
         assert_eq!(w.visuals.stops(), faded, "{case}: stopped with its fade");
-        let first = &w.get(c).unwrap().effects[0];
+        let first = &list_of(&w, c)[0];
         assert_eq!((first.id, first.invalid), kept, "{case}: kept listed as it was");
     }
     // The creature's own death, its health reaching 0: the innate visual stopped with its fade, the lasting one shown.
@@ -1503,16 +1408,13 @@ fn a_standing_death_stops_the_innate_visuals() {
     write_health(&mut w, c, 20.0);
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
     apply_visual(&mut w, c, VISUAL, DURATION_PERMANENT);
-    let ids: Vec<i32> = w.get(c).unwrap().effects.with_invalid().iter().map(|e| e.id).collect();
+    let ids: Vec<i32> = list_of(&w, c).with_invalid().iter().map(|e| e.id).collect();
     let [innate, permanent] = ids[..] else {
         panic!("{ids:?}")
     };
     write_health(&mut w, c, 0.0);
     assert_eq!(w.visuals.stops(), [(c, innate, false)], "the innate one's, faded");
-    let kept: Vec<(i32, bool, bool)> = w
-        .get(c)
-        .unwrap()
-        .effects
+    let kept: Vec<(i32, bool, bool)> = list_of(&w, c)
         .with_invalid()
         .iter()
         .filter(|e| e.kind == TYPE_VISUAL_EFFECT)
@@ -1531,28 +1433,17 @@ fn a_standing_death_stops_the_innate_visuals() {
 #[test]
 fn a_deaths_removal_makes_the_innate_visuals_again() {
     const DEATH_ID: i32 = 4;
-    // (case, the effect held beside the death, its visual made again)
-    const CASES: [(&str, fn(u32) -> EffectData, bool); 4] = [
-        (
-            "a valid innate visual",
-            |c| unmade_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1),
-            true,
-        ),
-        (
-            "an invalid innate visual",
-            |c| invalid(unmade_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1)),
-            false,
-        ),
-        (
-            "a temporary visual",
-            |c| unmade_visual(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, c, 1),
-            false,
-        ),
-        (
-            "an innate interactive marker",
-            |c| unmade_visual(2, DURATION_INNATE, c, 1),
-            false,
-        ),
+    struct Case {
+        case: &'static str,
+        beside: fn(u32) -> EffectData,
+        made: bool,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 4] = [
+        Case { case: "a valid innate visual", beside: |c| unmade_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1), made: true },
+        Case { case: "an invalid innate visual", beside: |c| invalid(unmade_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1)), made: false },
+        Case { case: "a temporary visual", beside: |c| unmade_visual(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, c, 1), made: false },
+        Case { case: "an innate interactive marker", beside: |c| unmade_visual(2, DURATION_INNATE, c, 1), made: false },
     ];
     // (removal, how the death is removed)
     const REMOVALS: [(&str, fn(&mut World, u32)); 2] = [
@@ -1562,7 +1453,7 @@ fn a_deaths_removal_makes_the_innate_visuals_again() {
         }),
     ];
     for (removal, remove) in REMOVALS {
-        for (case, beside, made) in CASES {
+        for Case { case, beside, made } in CASES {
             let mut w = World::default();
             w.interface.loot_shimmer = true;
             let c = drawn(&mut w, "");
@@ -1595,93 +1486,39 @@ fn a_quiet_removal_of_a_death_runs_no_event() {
 /// 0x00668B85-0x00668B90; HasTopDeathEffect 0x0079F4A0: 0x0079F4B4, 0x0079F4BA, 0x0079F4C0, 0x0079F4D5]
 #[test]
 fn has_death_effect_answers_for_a_valid_death_on_top() {
-    // (case, the creature's effects in list order, the int asked with, the answer)
-    type Case = (&'static str, fn() -> Vec<EffectData>, i32, i32);
+    struct Case {
+        case: &'static str,
+        effects: fn() -> Vec<EffectData>,
+        flag: i32,
+        answer: i32,
+    }
+    #[rustfmt::skip]
     const CASES: [Case; 17] = [
-        ("no effect", Vec::new, 0, 0),
-        (
-            "no effect with an animation priority",
-            || vec![visual_of_priority_0()],
-            0,
-            0,
-        ),
-        (
-            "a death of another duration",
-            || vec![death_of_duration(DURATION_TEMPORARY)],
-            0,
-            0,
-        ),
-        (
-            "a death of another duration, the flag asked",
-            || vec![death_of_duration(DURATION_TEMPORARY)],
-            1,
-            0,
-        ),
-        ("an invalid death on top", || vec![death_of(true, Some(1))], 0, 0),
-        (
-            "an invalid top over a valid death",
-            || vec![death_of(false, Some(1)), death_of(true, Some(1))],
-            0,
-            0,
-        ),
-        (
-            "an invalid top over a valid death, the flag asked",
-            || vec![death_of(false, Some(1)), death_of(true, Some(1))],
-            1,
-            0,
-        ),
-        ("a valid death, no flag", || vec![death_of(false, None)], 0, 1),
-        (
-            "a valid death, flag 3 of 2, not asked",
-            || vec![death_of(false, Some(2))],
-            0,
-            1,
-        ),
-        (
-            "a valid death, flag 3 of 1, asked",
-            || vec![death_of(false, Some(1))],
-            1,
-            1,
-        ),
-        (
-            "a valid death, flag 3 of 0, asked",
-            || vec![death_of(false, Some(0))],
-            1,
-            0,
-        ),
-        (
-            "a valid death, flag 3 of 2, asked",
-            || vec![death_of(false, Some(2))],
-            1,
-            0,
-        ),
-        ("a valid death, no flags, asked", || vec![death_of(false, None)], 1, 0),
-        (
-            "a valid death, its flags too short, asked",
-            || vec![short_flags()],
-            1,
-            0,
-        ),
-        (
-            "the later of equal deaths decides",
-            || vec![death_of(true, None), death_of(false, Some(1))],
-            1,
-            1,
-        ),
-        (
-            "the later of equal deaths, its flag 0, decides",
-            || vec![death_of(false, Some(1)), death_of(false, Some(0))],
-            1,
-            0,
-        ),
-        (
-            "an effect of higher priority hides the death",
-            || vec![death_of(false, Some(1)), paralysis_1000()],
-            0,
-            0,
-        ),
+        Case { case: "no effect", effects: Vec::new, flag: 0, answer: 0 },
+        Case { case: "no effect with an animation priority", effects: || vec![visual_of_priority_0()], flag: 0, answer: 0 },
+        Case { case: "a death of another duration", effects: || vec![death_of_duration(DURATION_TEMPORARY)], flag: 0, answer: 0 },
+        Case { case: "a death of another duration, the flag asked", effects: || vec![death_of_duration(DURATION_TEMPORARY)], flag: 1, answer: 0 },
+        Case { case: "an invalid death on top", effects: || vec![death_of(true, Some(1))], flag: 0, answer: 0 },
+        Case { case: "an invalid top over a valid death", effects: || vec![death_of(false, Some(1)), death_of(true, Some(1))], flag: 0, answer: 0 },
+        Case { case: "an invalid top over a valid death, the flag asked", effects: || vec![death_of(false, Some(1)), death_of(true, Some(1))], flag: 1, answer: 0 },
+        Case { case: "a valid death, no flag", effects: || vec![death_of(false, None)], flag: 0, answer: 1 },
+        Case { case: "a valid death, flag 3 of 2, not asked", effects: || vec![death_of(false, Some(2))], flag: 0, answer: 1 },
+        Case { case: "a valid death, flag 3 of 1, asked", effects: || vec![death_of(false, Some(1))], flag: 1, answer: 1 },
+        Case { case: "a valid death, flag 3 of 0, asked", effects: || vec![death_of(false, Some(0))], flag: 1, answer: 0 },
+        Case { case: "a valid death, flag 3 of 2, asked", effects: || vec![death_of(false, Some(2))], flag: 1, answer: 0 },
+        Case { case: "a valid death, no flags, asked", effects: || vec![death_of(false, None)], flag: 1, answer: 0 },
+        Case { case: "a valid death, its flags too short, asked", effects: || vec![short_flags()], flag: 1, answer: 0 },
+        Case { case: "the later of equal deaths decides", effects: || vec![death_of(true, None), death_of(false, Some(1))], flag: 1, answer: 1 },
+        Case { case: "the later of equal deaths, its flag 0, decides", effects: || vec![death_of(false, Some(1)), death_of(false, Some(0))], flag: 1, answer: 0 },
+        Case { case: "an effect of higher priority hides the death", effects: || vec![death_of(false, Some(1)), paralysis_1000()], flag: 0, answer: 0 },
     ];
-    for (case, effects, flag, answer) in CASES {
+    for Case {
+        case,
+        effects,
+        flag,
+        answer,
+    } in CASES
+    {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         w.get_mut(c).unwrap().effects = effects().into();
@@ -1751,16 +1588,21 @@ fn a_spawn_placed_dead_dies_by_its_own_death() {
 /// HasSimulateDeath(1) 0x006BF7A6, EngineFlagIs(4) 0x0079F2E0, 0x006BF7EF-0x006BF80A]
 #[test]
 fn a_spawn_playing_dead_holds_one_marked_simulated_death() {
-    // (case, the flags of a SimulateDeath held before, if any, the SimulateDeaths held after)
-    const CASES: [(&str, Option<&[i32]>, usize); 6] = [
-        ("none held", None, 1),
-        ("one marked held", Some(&[0, 0, 0, 0, 1]), 1),
-        ("one with the flag 0", Some(&[0, 0, 0, 0, 0]), 2),
-        ("one with the flag 2", Some(&[0, 0, 0, 0, 2]), 2),
-        ("one with the flag -1", Some(&[0, 0, 0, 0, -1]), 2),
-        ("one whose flags end before it", Some(&[1, 1, 1, 1]), 2),
+    struct Case {
+        case: &'static str,
+        marks: Option<&'static [i32]>,
+        after: usize,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 6] = [
+        Case { case: "none held", marks: None, after: 1 },
+        Case { case: "one marked held", marks: Some(&[0, 0, 0, 0, 1]), after: 1 },
+        Case { case: "one with the flag 0", marks: Some(&[0, 0, 0, 0, 0]), after: 2 },
+        Case { case: "one with the flag 2", marks: Some(&[0, 0, 0, 0, 2]), after: 2 },
+        Case { case: "one with the flag -1", marks: Some(&[0, 0, 0, 0, -1]), after: 2 },
+        Case { case: "one whose flags end before it", marks: Some(&[1, 1, 1, 1]), after: 2 },
     ];
-    for (case, marks, after) in CASES {
+    for Case { case, marks, after } in CASES {
         let (mut w, c) = spawned(2);
         if let Some(marks) = marks {
             simulating(&mut w, c, 700);
@@ -1790,14 +1632,25 @@ fn a_spawn_playing_dead_holds_one_marked_simulated_death() {
 #[test]
 fn a_spawn_read_as_minus_1_ends_its_deaths_and_simulated_deaths() {
     let (mut w, c) = spawned(-1);
-    let effects = [
-        (900, 1, DURATION_DEATH),
-        (901, TYPE_SIMULATE_DEATH, DURATION_EQUIPPED),
-        (902, TYPE_SIMULATE_DEATH, DURATION_INNATE),
-        (903, TYPE_SIMULATE_DEATH, DURATION_PERMANENT),
-        (904, 1, DURATION_INNATE),
+    struct Listed {
+        id: i32,
+        kind: i32,
+        duration_type: i32,
+    }
+    #[rustfmt::skip]
+    let effects: [Listed; 5] = [
+        Listed { id: 900, kind: 1, duration_type: DURATION_DEATH },
+        Listed { id: 901, kind: TYPE_SIMULATE_DEATH, duration_type: DURATION_EQUIPPED },
+        Listed { id: 902, kind: TYPE_SIMULATE_DEATH, duration_type: DURATION_INNATE },
+        Listed { id: 903, kind: TYPE_SIMULATE_DEATH, duration_type: DURATION_PERMANENT },
+        Listed { id: 904, kind: 1, duration_type: DURATION_INNATE },
     ];
-    for (id, kind, duration_type) in effects {
+    for Listed {
+        id,
+        kind,
+        duration_type,
+    } in effects
+    {
         w.get_mut(c).unwrap().effects.push(held(kind, duration_type, 0, c, id));
     }
     assert!(spawn_dead(&mut w, c));
@@ -1824,15 +1677,20 @@ fn a_spawn_read_as_another_value_changes_nothing() {
 /// CCCreature method]
 #[test]
 fn a_spawn_dead_read_answers_whether_the_variable_is_set() {
-    // (case, value, answer)
-    const CASES: [(&str, i32, bool); 5] = [
-        ("0", 0, false),
-        ("1", 1, true),
-        ("2", 2, true),
-        ("-1", -1, true),
-        ("a value acted on by none", 3, true),
+    struct Case {
+        case: &'static str,
+        value: i32,
+        answer: bool,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 5] = [
+        Case { case: "0", value: 0, answer: false },
+        Case { case: "1", value: 1, answer: true },
+        Case { case: "2", value: 2, answer: true },
+        Case { case: "-1", value: -1, answer: true },
+        Case { case: "a value acted on by none", value: 3, answer: true },
     ];
-    for (case, value, answer) in CASES {
+    for Case { case, value, answer } in CASES {
         let (mut w, c) = spawned(value);
         assert_eq!(spawn_dead(&mut w, c), answer, "{case}");
     }
@@ -1840,7 +1698,7 @@ fn a_spawn_dead_read_answers_whether_the_variable_is_set() {
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().locals.set_int(SPAWN_DEAD, 2);
     assert!(!spawn_dead(&mut w, p), "a placeable");
-    assert!(w.get(p).unwrap().effects.is_empty() && w.death_notices.is_empty());
+    assert!(list_of(&w, p).is_empty() && w.death_notices.is_empty());
 }
 
 /// When an inactive creature reads CREATURE_SPAWN_DEAD as 2, the creature shall immediately enter the trigger regions
@@ -1849,31 +1707,41 @@ fn a_spawn_dead_read_answers_whether_the_variable_is_set() {
 #[test]
 fn an_inactive_creature_made_to_play_dead_enters_its_trigger_regions() {
     let (mut w, c, trigger) = in_a_trigger(false);
-    assert!(w.get(c).unwrap().creature.regions.is_empty(), "inactive: in no region");
+    assert!(object_of(&w, c).creature.regions.is_empty(), "inactive: in no region");
     w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
     spawn_dead(&mut w, c);
-    assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
+    assert_eq!(object_of(&w, c).creature.regions, [trigger]);
     assert_eq!(kinds_for(&mut w, trigger), [ENTER]);
-    assert!(!w.get(c).unwrap().active);
+    assert!(!active_of(&w, c));
 }
 
 /// When CREATURE_SPAWN_DEAD is read, the creature shall immediately put back its active and deactivating bytes as they
 /// were before the read. [ApplySpawnDead 0x006BF710: 0x006BF759, 0x006BF877, 0x006BF881]
 #[test]
 fn a_spawn_dead_read_puts_the_active_bytes_back() {
-    // (case, active, deactivating)
-    const CASES: [(&str, bool, bool); 3] = [
-        ("inactive, deactivating", false, true),
-        ("active, deactivating", true, true),
-        ("inactive", false, false),
+    struct Case {
+        case: &'static str,
+        active: bool,
+        deactivating: bool,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 3] = [
+        Case { case: "inactive, deactivating", active: false, deactivating: true },
+        Case { case: "active, deactivating", active: true, deactivating: true },
+        Case { case: "inactive", active: false, deactivating: false },
     ];
     for value in [0, 1, 2, -1] {
-        for (case, active, deactivating) in CASES {
+        for Case {
+            case,
+            active,
+            deactivating,
+        } in CASES
+        {
             let (mut w, c) = spawned(value);
             let o = w.get_mut(c).unwrap();
             (o.active, o.deactivating) = (active, deactivating);
             spawn_dead(&mut w, c);
-            let o = w.get(c).unwrap();
+            let o = object_of(&w, c);
             assert_eq!(
                 (o.active, o.deactivating),
                 (active, deactivating),
@@ -1888,13 +1756,23 @@ fn a_spawn_dead_read_puts_the_active_bytes_back() {
 /// 0x006A5C3E, 0x006A5C59-0x006A5C80; CanBleed answers 1 for no row, 0x006A3A55]
 #[test]
 fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
-    // (case, appearance, placed)
-    const CASES: [(&str, i32, bool); 3] = [
-        ("one that bleeds", 2, true),
-        ("one that cannot bleed", 1, false),
-        ("an appearance with no row bleeds", 9, true),
+    struct Case {
+        case: &'static str,
+        appearance: i32,
+        placed: bool,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 3] = [
+        Case { case: "one that bleeds", appearance: 2, placed: true },
+        Case { case: "one that cannot bleed", appearance: 1, placed: false },
+        Case { case: "an appearance with no row bleeds", appearance: 9, placed: true },
     ];
-    for (case, appearance, placed) in CASES {
+    for Case {
+        case,
+        appearance,
+        placed,
+    } in CASES
+    {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = appearance;
@@ -1917,18 +1795,30 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
 /// 0x006A62F0: 0x006A632E, 0x006A6336, 0x006A635D, 0x006A638C-0x006A63D5; ForScript_StringToInt 0x004C0950]
 #[test]
 fn a_deathblows_blood_is_an_instant_visual_of_the_creatures_own() {
-    // (case, appearance, the event's text, the row, if any)
-    const CASES: [(&str, i32, &str, Option<i32>); 8] = [
-        ("an empty text", 2, "", Some(DEATHBLOW_BLOOD_EFFECT)),
-        ("words", 2, "blood", Some(DEATHBLOW_BLOOD_EFFECT)),
-        ("a 0", 2, "0", Some(DEATHBLOW_BLOOD_EFFECT)),
-        ("a number", 2, "12", Some(12)),
-        ("a hex number", 2, "0x10", Some(16)),
-        ("an appearance with no row bleeds", 9, "", Some(DEATHBLOW_BLOOD_EFFECT)),
-        ("one that cannot bleed", 1, "", None),
-        ("one that cannot bleed, a number", 1, "12", None),
+    struct Case {
+        case: &'static str,
+        appearance: i32,
+        text: &'static str,
+        row: Option<i32>,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 8] = [
+        Case { case: "an empty text", appearance: 2, text: "", row: Some(DEATHBLOW_BLOOD_EFFECT) },
+        Case { case: "words", appearance: 2, text: "blood", row: Some(DEATHBLOW_BLOOD_EFFECT) },
+        Case { case: "a 0", appearance: 2, text: "0", row: Some(DEATHBLOW_BLOOD_EFFECT) },
+        Case { case: "a number", appearance: 2, text: "12", row: Some(12) },
+        Case { case: "a hex number", appearance: 2, text: "0x10", row: Some(16) },
+        Case { case: "an appearance with no row bleeds", appearance: 9, text: "", row: Some(DEATHBLOW_BLOOD_EFFECT) },
+        Case { case: "one that cannot bleed", appearance: 1, text: "", row: None },
+        Case { case: "one that cannot bleed, a number", appearance: 1, text: "12", row: None },
     ];
-    for (case, appearance, text, row) in CASES {
+    for Case {
+        case,
+        appearance,
+        text,
+        row,
+    } in CASES
+    {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);

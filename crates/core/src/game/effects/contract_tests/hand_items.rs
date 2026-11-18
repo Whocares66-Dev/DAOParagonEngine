@@ -13,7 +13,7 @@ fn a_ghosts_hand_items_wear_the_ghost_visual_until_it_stops_being_one() {
     let (mut w, creature, item) = armed();
     rule(&mut w, None, |f| f.ghost_changed(creature, true));
     assert_eq!(marks(&w, item), [GHOST_ABILITY]);
-    let e = &w.get(item).unwrap().effects[0];
+    let e = &list_of(&w, item)[0];
     let mark = (e.kind, e.duration_type, e.script.ints.first().copied());
     assert_eq!(mark, (TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, Some(GHOST_VFX)));
     rule(&mut w, None, |f| f.ghost_changed(creature, false));
@@ -37,13 +37,25 @@ fn a_ghosts_hand_items_wear_the_ghost_visual_until_it_stops_being_one() {
 fn a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once() {
     use crate::game::effects::{refresh_hand_item_stealth, set_stealth_enabled};
     let (mut w, creature, item) = armed();
-    // (case, the stealth int, the marks after the change and before the update, after the update)
-    let cases: [(&str, i32, &[i32], &[i32]); 3] = [
-        ("stealth on", 1, &[], &[STEALTH_ABILITY]),
-        ("stealth on again: one mark", 1, &[STEALTH_ABILITY], &[STEALTH_ABILITY]),
-        ("stealth off", 0, &[STEALTH_ABILITY], &[]),
+    struct Case {
+        case: &'static str,
+        stealth: i32,
+        before: &'static [i32],
+        after: &'static [i32],
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "stealth on", stealth: 1, before: &[], after: &[STEALTH_ABILITY] },
+        Case { case: "stealth on again: one mark", stealth: 1, before: &[STEALTH_ABILITY], after: &[STEALTH_ABILITY] },
+        Case { case: "stealth off", stealth: 0, before: &[STEALTH_ABILITY], after: &[] },
     ];
-    for (case, stealth, before, after) in cases {
+    for Case {
+        case,
+        stealth,
+        before,
+        after,
+    } in cases
+    {
         w.get_mut(creature).unwrap().state.insert("stealth", stealth);
         set_stealth_enabled(&mut w, creature);
         assert_eq!(marks(&w, item), before, "{case}: not before the update");

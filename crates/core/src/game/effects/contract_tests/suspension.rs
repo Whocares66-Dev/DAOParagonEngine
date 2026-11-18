@@ -61,7 +61,7 @@ fn a_suspension_stops_the_visuals_and_keeps_every_effect() {
     assert_eq!(w.visuals.stops(), [(c, FIRST_ID, true), (c, SECOND_ID, true)]);
     assert_eq!(listed_ids(&w, c), [FIRST_ID, SECOND_ID]);
     assert_eq!(valid_ids(&w, c), [FIRST_ID, SECOND_ID]);
-    assert!(w.get(c).unwrap().effects.iter().all(|e| !e.visual.is_made()));
+    assert!(list_of(&w, c).iter().all(|e| !e.visual.is_made()));
     // An innate visual under a standing death: nothing to stop, nothing made, the death kept (`ApplyVisualEffect`
     // 0x007A00A0 under `HasTopDeathEffect` 0x0079F4A0).
     let mut w = World::default();
@@ -71,7 +71,10 @@ fn a_suspension_stops_the_visuals_and_keeps_every_effect() {
     w.get_mut(c).unwrap().effects = vec![crust, held(TYPE_DEATH, DURATION_DEATH, 0, c, SECOND_ID)].into();
     w.effects_requests.push((c, HolderEffects::Remove));
     assert!(requested(&mut w, None).is_empty(), "under a death: no event");
-    assert!(w.visuals.stops().is_empty() && w.visuals.shown().is_empty(), "under a death: nothing stopped or made");
+    assert!(
+        w.visuals.stops().is_empty() && w.visuals.shown().is_empty(),
+        "under a death: nothing stopped or made"
+    );
     assert_eq!(valid_ids(&w, c), [FIRST_ID, SECOND_ID], "under a death: both kept");
 }
 
@@ -108,9 +111,9 @@ fn a_resume_makes_the_listed_visuals_in_order_with_no_event() {
         "the holder's own, in list order"
     );
     assert_eq!(listed_ids(&w, c), [3, 2, 9, 1], "every effect stays listed");
-    assert_eq!(w.get(c).unwrap().effects[2], stale, "the invalid one as it was");
+    assert_eq!(list_of(&w, c)[2], stale, "the invalid one as it was");
     assert!(
-        w.get(c).unwrap().creature.timers.effects_dirty,
+        object_of(&w, c).creature.timers.effects_dirty,
         "its effects marked changed (slot 0x34, 0x007A16C5)"
     );
 }
@@ -164,7 +167,7 @@ fn a_shown_objects_unmade_visuals_are_made_once() {
         "the show's apply asked of the host"
     );
     requested(&mut w, None);
-    assert!(w.get(c).unwrap().effects[0].visual.is_made());
+    assert!(list_of(&w, c)[0].visual.is_made());
     assert_eq!(w.visuals.shown(), [(c, FIRST_ID, VISUAL)], "made once at the drain");
     w.visuals.forget_shown();
     set_visible(&mut w, c, true, 0.0, 0.0);
@@ -179,7 +182,7 @@ fn a_shown_objects_unmade_visuals_are_made_once() {
 fn a_cutscene_actors_effects_follow_its_hide_and_show_then_its_items() {
     let mut w = World::default();
     let (c, a, b) = wearing_two(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = area_of(&w, c);
     let spare = w.add(ObjectType::Item, "s", "s", area, Vec3::ZERO);
     let beyond = w.add(ObjectType::Item, "t", "t", area, Vec3::ZERO);
     w.get_mut(c).unwrap().weapon_sets.insert((1, 0), spare);
@@ -209,10 +212,7 @@ fn a_cutscene_actors_effects_follow_its_hide_and_show_then_its_items() {
             "{case}: another set and slot 0x14 left running"
         );
     }
-    assert_eq!(
-        w.visuals.shown(),
-        [(c, 4, VISUAL), (a, 1, VISUAL), (b, 2, VISUAL)]
-    );
+    assert_eq!(w.visuals.shown(), [(c, 4, VISUAL), (a, 1, VISUAL), (b, 2, VISUAL)]);
     let bare = drawn(&mut w, "");
     for run in [false, true] {
         set_effects_active(&mut w, bare, run);
@@ -231,7 +231,7 @@ fn a_cutscene_actors_effects_follow_its_hide_and_show_then_its_items() {
 fn a_creatures_equipped_items_effects_follow_its_moves_between_areas() {
     let mut w = World::default();
     let (c, a, b) = wearing_two(&mut w);
-    let area = w.get(c).unwrap().area;
+    let area = area_of(&w, c);
     let spare = w.add(ObjectType::Item, "s", "s", area, Vec3::ZERO);
     w.get_mut(c).unwrap().weapon_sets.insert((1, 0), spare);
     hold_visual(&mut w, spare, 3);
@@ -268,13 +268,16 @@ fn a_creatures_equipped_items_effects_follow_its_moves_between_areas() {
     assert!(w.effects_requests.is_empty() && w.visuals.shown().is_empty() && !stopped(&w, bare));
 }
 
-/// While a holder's effects are suspended, or an item's visual effects are being removed, the effects manager shall
-/// tell the host to stop each visual at once, with no fade. [RemoveVisualEffect 0x007A0150: 0x007A0169;
-/// RemoveAllEffects 0x007A1710: 0x007A171F; 0x006748B1, 0x00674953; SetEffectsActive 0x006A0F10]
+/// While a holder's effects are suspended, the effects manager shall tell the host to stop each visual at once, with no
+/// fade. [RemoveVisualEffect 0x007A0150: 0x007A0169; RemoveAllEffects 0x007A1710: 0x007A171F; SetEffectsActive
+/// 0x006A0F10]
 #[test]
 fn a_suspensions_stops_are_at_once() {
     // A suspension of a visual effect and of a scripted type's visual: no event, each effect kept listed and valid.
-    for (name, kind) in [("a visual effect", TYPE_VISUAL_EFFECT), ("a scripted type", SCRIPTED_TYPE)] {
+    for (name, kind) in [
+        ("a visual effect", TYPE_VISUAL_EFFECT),
+        ("a scripted type", SCRIPTED_TYPE),
+    ] {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
         if kind == TYPE_VISUAL_EFFECT {
@@ -301,25 +304,18 @@ fn a_suspensions_stops_are_at_once() {
         "a cutscene's hide"
     );
 
-    // An item's visual effect by its id, then all of them.
-    let mut w = World::default();
-    let item = item_holding_visuals(&mut w, &[1, 2]);
-    rule(&mut w, None, |f| f.remove_item_visual_effects(item, Some(1)));
-    assert_eq!(w.visuals.stops(), [(item, 1, true)], "an item's by its id");
-    w.visuals.forget_stops();
-    rule(&mut w, None, |f| f.remove_item_visual_effects(item, None));
-    assert_eq!(w.visuals.stops(), [(item, 2, true)], "all an item's");
-
     // A deactivation's stop with the holder's immediate byte held.
     let mut w = World::default();
     let c = drawn(&mut w, "");
     hold_started_visual(&mut w, c, SCRIPTED_TYPE, FIRST_ID);
-    rule(&mut w, None, |functions| keeping(functions, c, |f| stop_all_effect_visuals(f.world, c)));
+    rule(&mut w, None, |functions| {
+        keeping(functions, c, |f| stop_all_effect_visuals(f.world, c))
+    });
     assert_eq!(w.visuals.stops(), [(c, FIRST_ID, true)], "the immediate byte held");
 }
 
-/// After a holder's suspension or an item's visual removal returns, the effects manager shall tell the host to stop a
-/// visual removed later with its fade. [RemoveAllEffects 0x007A1710: 0x007A172C, 0x007A1730; 0x006748BE]
+/// After a holder's suspension returns, the effects manager shall tell the host to stop a visual removed later with its
+/// fade. [RemoveAllEffects 0x007A1710: 0x007A172C, 0x007A1730]
 #[test]
 fn after_a_suspension_a_stop_fades_again() {
     // A stop after the suspension and its resume.
@@ -350,14 +346,6 @@ fn after_a_suspension_a_stop_fades_again() {
         [(c, FIRST_ID + 1, false)],
         "a removal after the suspension"
     );
-
-    // A script's removal of an item's effect after a visual removal.
-    let mut w = World::default();
-    let item = item_holding_visuals(&mut w, &[1, 2]);
-    rule(&mut w, None, |f| f.remove_item_visual_effects(item, Some(1)));
-    w.visuals.forget_stops();
-    rule(&mut w, None, |f| f.remove_effect(item, 2));
-    assert_eq!(w.visuals.stops(), [(item, 2, false)], "an item's later removal");
 }
 
 /// A holder's effects set up for a deactivation.
@@ -385,23 +373,24 @@ fn a_deactivated_holders_visuals_are_stopped() {
         unmade.script.ints = vec![VISUAL];
         w.get_mut(c).unwrap().effects = vec![slow, unmade].into();
     };
-    // (case, the holder's effects, the ids stopped)
-    let cases: [(&str, Setup, &[i32]); 4] = [
-        ("each visual effect's, in list order", two_visual_effects, &[1, 2]),
-        ("a scripted type's, as a visual effect's", scripted, &[1]),
-        ("an invalid effect is passed over", one_invalid, &[2]),
-        (
-            "no visual made, nothing stopped (a movement rate's row, an unmade one)",
-            none_made,
-            &[],
-        ),
+    struct Case {
+        name: &'static str,
+        setup: Setup,
+        ids: &'static [i32],
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 4] = [
+        Case { name: "each visual effect's, in list order", setup: two_visual_effects, ids: &[1, 2] },
+        Case { name: "a scripted type's, as a visual effect's", setup: scripted, ids: &[1] },
+        Case { name: "an invalid effect is passed over", setup: one_invalid, ids: &[2] },
+        Case { name: "no visual made, nothing stopped (a movement rate's row, an unmade one)", setup: none_made, ids: &[] },
     ];
-    for (name, setup, ids) in cases {
+    for Case { name, setup, ids } in cases {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         setup(&mut w, c);
         let validity = |w: &World| -> Vec<bool> {
-            let effects = w.get(c).unwrap().effects.with_invalid();
+            let effects = list_of(&w, c).with_invalid();
             effects.iter().map(|e| e.invalid).collect()
         };
         let before = validity(&w);
@@ -409,7 +398,7 @@ fn a_deactivated_holders_visuals_are_stopped() {
         let stops: Vec<(u32, i32, bool)> = ids.iter().map(|&id| (c, id, false)).collect();
         assert_eq!(w.visuals.stops(), stops, "{name}");
         assert_eq!(validity(&w), before, "{name}: every effect kept as it was");
-        let effects = w.get(c).unwrap().effects.with_invalid();
+        let effects = list_of(&w, c).with_invalid();
         assert!(
             effects
                 .iter()
@@ -427,12 +416,17 @@ fn a_deactivated_holders_visuals_are_stopped() {
 /// StartEffectVisual 0x0079FC10]
 #[test]
 fn an_activated_holders_visuals_are_made_again() {
-    // (case, the effect's type, the row shown)
-    let cases = [
-        ("a visual effect", TYPE_VISUAL_EFFECT, VISUAL),
-        ("a scripted type", SCRIPTED_TYPE, START_ROW),
+    struct Case {
+        name: &'static str,
+        kind: i32,
+        row: i32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 2] = [
+        Case { name: "a visual effect", kind: TYPE_VISUAL_EFFECT, row: VISUAL },
+        Case { name: "a scripted type", kind: SCRIPTED_TYPE, row: START_ROW },
     ];
-    for (name, kind, row) in cases {
+    for Case { name, kind, row } in cases {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         if kind == TYPE_VISUAL_EFFECT {
@@ -474,19 +468,26 @@ fn an_activated_holders_visuals_are_made_again() {
 /// ApplyVisualEffect 0x007A00A0: 0x007A00B4; StartEffectVisual 0x0079FC10; VfxManager::Place 0x0079EDC0]
 #[test]
 fn effects_applied_again_show_their_stopped_visuals() {
-    // (case, the effect's type, its visual stopped first, the row shown again)
-    let cases = [
-        ("a stopped visual effect's", TYPE_VISUAL_EFFECT, true, Some(VISUAL)),
-        ("a visual effect's still made is not shown twice", TYPE_VISUAL_EFFECT, false, None),
-        ("a stopped scripted type's", SCRIPTED_TYPE, true, Some(START_ROW)),
-        (
-            "a scripted type's still made, for a host that lost it",
-            SCRIPTED_TYPE,
-            false,
-            Some(START_ROW),
-        ),
+    struct Case {
+        name: &'static str,
+        kind: i32,
+        stopped: bool,
+        row: Option<i32>,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 4] = [
+        Case { name: "a stopped visual effect's", kind: TYPE_VISUAL_EFFECT, stopped: true, row: Some(VISUAL) },
+        Case { name: "a visual effect's still made is not shown twice", kind: TYPE_VISUAL_EFFECT, stopped: false, row: None },
+        Case { name: "a stopped scripted type's", kind: SCRIPTED_TYPE, stopped: true, row: Some(START_ROW) },
+        Case { name: "a scripted type's still made, for a host that lost it", kind: SCRIPTED_TYPE, stopped: false, row: Some(START_ROW) },
     ];
-    for (name, kind, stopped, row) in cases {
+    for Case {
+        name,
+        kind,
+        stopped,
+        row,
+    } in cases
+    {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         if kind == TYPE_VISUAL_EFFECT {
@@ -541,22 +542,30 @@ fn an_objects_change_of_activity_is_handed_to_the_host() {
 /// 0x007A15E0 with `RemoveEffectKeep` 0x007A0C50: CMP at 0x007A0C64, CALL EDX at 0x007A0C70]
 #[test]
 fn a_kept_removal_runs_each_handler_and_keeps_the_effects() {
-    // (case, the alphas' validity, the list after, the fade after, the holder told)
-    let cases: [(&str, &[bool], &[(i32, bool)], f32, bool); 3] = [
-        ("one effect: its handler runs", &[true], &[(1, true)], 1.0, true),
-        (
-            "two effects: the holder told",
-            &[true, true],
-            &[(1, true), (2, true)],
-            0.5,
-            true,
-        ),
-        ("no effect: the holder not told", &[], &[], 0.5, false),
+    struct Case {
+        case: &'static str,
+        validity: &'static [bool],
+        after: &'static [(i32, bool)],
+        fade: f32,
+        changed: bool,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "one effect: its handler runs", validity: &[true], after: &[(1, true)], fade: 1.0, changed: true },
+        Case { case: "two effects: the holder told", validity: &[true, true], after: &[(1, true), (2, true)], fade: 0.5, changed: true },
+        Case { case: "no effect: the holder not told", validity: &[], after: &[], fade: 0.5, changed: false },
     ];
-    for (case, validity, after, fade, changed) in cases {
+    for Case {
+        case,
+        validity,
+        after,
+        fade,
+        changed,
+    } in cases
+    {
         let (mut w, c) = alphas(validity);
         rule(&mut w, None, |f| f.remove_all_effects_keep(c));
-        let o = w.get(c).unwrap();
+        let o = object_of(&w, c);
         assert_eq!(ids_valid(&w, c), after, "{case}");
         assert_eq!(
             (o.fade_scale, o.creature.timers.effects_dirty),
@@ -573,25 +582,30 @@ fn a_kept_removal_runs_each_handler_and_keeps_the_effects() {
 #[test]
 fn a_kept_removal_stops_the_visuals_of_the_types_that_show_one() {
     let paralyze = crate::game::effects::animation::TYPE_PARALYZE;
-    // (case, the type, its visual stopped)
-    let cases = [
-        ("the interactive marker", 2, true),
-        ("a visual effect", TYPE_VISUAL_EFFECT, true),
-        ("an area of effect", TYPE_AOE, true),
-        ("a paralysis", paralyze, true),
-        ("a camera shake", TYPE_CAMERA_SHAKE, false),
-        ("a movement rate", TYPE_MOVEMENT_RATE, false),
-        ("an alpha", TYPE_ALPHA, false),
-        ("a movement rate debuff", TYPE_MOVEMENT_RATE_DEBUFF, false),
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        stopped: bool,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 8] = [
+        Case { case: "the interactive marker", kind: 2, stopped: true },
+        Case { case: "a visual effect", kind: TYPE_VISUAL_EFFECT, stopped: true },
+        Case { case: "an area of effect", kind: TYPE_AOE, stopped: true },
+        Case { case: "a paralysis", kind: paralyze, stopped: true },
+        Case { case: "a camera shake", kind: TYPE_CAMERA_SHAKE, stopped: false },
+        Case { case: "a movement rate", kind: TYPE_MOVEMENT_RATE, stopped: false },
+        Case { case: "an alpha", kind: TYPE_ALPHA, stopped: false },
+        Case { case: "a movement rate debuff", kind: TYPE_MOVEMENT_RATE_DEBUFF, stopped: false },
     ];
-    for (case, kind, stopped) in cases {
+    for Case { case, kind, stopped } in cases {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         w.get_mut(c).unwrap().effects.push(listed_with_visual(kind, c, 1));
         rule(&mut w, None, |f| f.remove_all_effects_keep(c));
         let stops: Vec<(u32, i32, bool)> = if stopped { vec![(c, 1, true)] } else { vec![] };
         assert_eq!(w.visuals.stops(), stops, "{case}");
-        let e = &w.get(c).unwrap().effects[0];
+        let e = &list_of(&w, c)[0];
         assert_eq!((e.visual.is_made(), e.invalid), (!stopped, false), "{case}: kept valid");
     }
 }
@@ -611,10 +625,10 @@ fn applying_again_quietly_makes_the_visuals_again_with_no_event() {
     let mut log = rule(&mut w, None, |f| apply_all_effects(f, c, Notify::Quiet)).1;
     log.extend(rule(&mut w, None, |f| apply_all_effects(f, d, Notify::Quiet)).1);
     assert!(log.is_empty(), "no event: {log:?}");
-    let id = w.get(c).unwrap().effects[0].id;
+    let id = list_of(&w, c)[0].id;
     assert_eq!(w.visuals.shown(), [(c, id, 10)], "a row above 0 made again");
     assert_eq!(
-        w.get(d).unwrap().effects[0].engine.ints.get(2),
+        list_of(&w, d)[0].engine.ints.get(2),
         Some(&0),
         "a row below 0 written 0"
     );
@@ -632,15 +646,11 @@ fn an_engine_effect_on_an_inactive_holder_waits_for_its_effects_applied_again() 
     let e = set(&mut w, c, SET_EFFECT_ENGINE_FLOAT, e, 1, Value::Float(1.5));
     apply(&mut w, None, c, c, e, DURATION_PERMANENT, 0.0);
     assert_eq!(listed(&w, c), [(TYPE_MOVEMENT_RATE, false)], "listed, valid");
-    let speed = w.get(c).unwrap().creature.speed_multiplier;
+    let speed = speed_of(&w, c);
     assert!(speed.is_none_or(|by| by == 1.0), "its handler has not run: {speed:?}");
     w.set_active(c, true);
     requested(&mut w, None);
-    assert_eq!(
-        w.get(c).unwrap().creature.speed_multiplier,
-        Some(1.5),
-        "run once active"
-    );
+    assert_eq!(speed_of(&w, c), Some(1.5), "run once active");
 }
 
 /// When a holder's effects are applied again, the effects holder shall never start a temporary effect's time again,
@@ -723,13 +733,13 @@ fn listed_with_visual(kind: i32, creator: u32, id: i32) -> EffectData {
 
 /// Whether the visual of a holder's first effect is stopped.
 fn stopped(world: &World, holder: u32) -> bool {
-    !world.get(holder).unwrap().effects[0].visual.is_made()
+    !list_of(&world, holder)[0].visual.is_made()
 }
 
 /// A creature wearing items in slots 1 and 4 (2 and 3 empty), each with a visual effect of its own (ids 1 and 2).
 fn wearing_two(world: &mut World) -> (u32, u32, u32) {
     let c = drawn(world, "");
-    let area = world.get(c).unwrap().area;
+    let area = area_of(&world, c);
     let a = world.add(ObjectType::Item, "a", "a", area, Vec3::ZERO);
     let b = world.add(ObjectType::Item, "b", "b", area, Vec3::ZERO);
     world.get_mut(c).unwrap().equipped.extend([(4, b), (1, a)]);

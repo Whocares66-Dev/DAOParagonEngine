@@ -14,8 +14,8 @@ use crate::game::effects::projectiles::{
 };
 use crate::math::Quat;
 use crate::scripting::commands::names::{
-    FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE,
-    EVENT as EVENT_COMMAND, GET_OBJECT_TYPE, SET_INDIVIDUAL_IMPACT_AOE_EVENT, SET_PROJECTILE_IMPACT_EVENT,
+    EVENT as EVENT_COMMAND, FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE, GET_OBJECT_TYPE, SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+    SET_PROJECTILE_IMPACT_EVENT,
 };
 use crate::scripting::events::EventData;
 use crate::scripting::value::Value::{Int as I, Object as O};
@@ -157,14 +157,17 @@ fn sweep_world(flight: Flight, owned: bool) -> (World, u32, u32, u32) {
     } else {
         OBJECT_INVALID
     };
-    let id = rule(&mut w, None, |f| f.add_projectile(3, area, Vec3::ZERO, |p| {
-        p.flight = Some(flight);
-        p.point = at;
-        p.target = target;
-        p.event_target = receiver;
-        p.owner = owner;
-        p.phase = Phase::Flying;
-    })).0;
+    let id = rule(&mut w, None, |f| {
+        f.add_projectile(3, area, Vec3::ZERO, |p| {
+            p.flight = Some(flight);
+            p.point = at;
+            p.target = target;
+            p.event_target = receiver;
+            p.owner = owner;
+            p.phase = Phase::Flying;
+        })
+    })
+    .0;
     (w, id, receiver, target)
 }
 
@@ -180,12 +183,15 @@ fn aimed_world(point: Vec3, speed: f32, width: f32) -> (World, u32, u32) {
         top: speed,
         ..sweeping(false, true, width)
     };
-    let id = rule(&mut w, None, |f| f.add_projectile(3, area, Vec3::ZERO, |p| {
-        p.flight = Some(flight);
-        p.point = point;
-        p.event_target = receiver;
-        p.phase = Phase::Flying;
-    })).0;
+    let id = rule(&mut w, None, |f| {
+        f.add_projectile(3, area, Vec3::ZERO, |p| {
+            p.flight = Some(flight);
+            p.point = point;
+            p.event_target = receiver;
+            p.phase = Phase::Flying;
+        })
+    })
+    .0;
     (w, id, receiver)
 }
 
@@ -219,10 +225,13 @@ fn impacting(base_item: i32) -> (World, u32, u32, u32) {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let receiver = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    let id = rule(&mut w, None, |f| f.add_projectile(3, area, Vec3::new(1.0, 2.0, 3.0), |p| {
-        p.event_target = receiver;
-        p.base_item = base_item;
-    })).0;
+    let id = rule(&mut w, None, |f| {
+        f.add_projectile(3, area, Vec3::new(1.0, 2.0, 3.0), |p| {
+            p.event_target = receiver;
+            p.base_item = base_item;
+        })
+    })
+    .0;
     (w, id, receiver, area)
 }
 
@@ -374,12 +383,15 @@ fn ended_on() -> (World, u32, u32, u32) {
 
 /// A location kept for a script, in `area` at `at`.
 fn location(w: &mut World, area: u32, at: Vec3) -> Value {
-    rule(w, None, |f| f.keep_location(crate::game::commands::Location {
-        area,
-        position: at,
-        facing: 0.0,
-        orientation: None,
-    })).0
+    rule(w, None, |f| {
+        f.keep_location(crate::game::commands::Location {
+            area,
+            position: at,
+            facing: 0.0,
+            orientation: None,
+        })
+    })
+    .0
 }
 
 /// A world with an area and a creature in it, the caller of SetIndividualImpactAOEEvent: (world, area, caller).
@@ -392,7 +404,7 @@ fn impact_caller() -> (World, u32, u32) {
 
 // The script commands.
 
-/// When a script fires a projectile of type 0, the script command shall immediately push OBJECT_INVALID and make no
+/// When a script fires a projectile of type 0, the effect commands shall immediately push OBJECT_INVALID and make no
 /// projectile. [FireProjectile/FireHomingProjectile 0x00661C70: 0x00661D72; CProjectile::LoadModel 0x007E7390,
 /// 0x007E73D9]
 #[test]
@@ -408,26 +420,28 @@ fn a_projectile_of_type_0_is_none() {
     ] {
         assert_eq!(id, OBJECT_INVALID, "{case}");
     }
-    let none = w
-        .ids()
-        .into_iter()
-        .all(|id| w.get(id).unwrap().kind != ObjectType::Projectile);
+    let none = w.ids().into_iter().all(|id| kind_of(&w, id) != ObjectType::Projectile);
     assert!(none, "no projectile made");
 }
 
-/// When a script calls FireProjectile, the command shall immediately push a new projectile holding its six arguments as
-/// popped, the wide angle as any non-zero, and no target object. [0x00661C70 case 0xC1: 0x00661C8D..0x00661D65,
-/// 0x00661D9D..0x00661DE3 (SETNZ 0x00661DD6), 0x00661CFC, 0x00661E33]
+/// When a script calls FireProjectile, the effect commands shall immediately push a new projectile holding its six
+/// arguments as popped, the wide angle as any non-zero, and no target object. [0x00661C70 case 0xC1:
+/// 0x00661C8D..0x00661D65, 0x00661D9D..0x00661DE3 (SETNZ 0x00661DD6), 0x00661CFC, 0x00661E33]
 #[test]
 fn fire_projectile_holds_its_arguments() {
-    // (case, wide angle given, wide angle held)
-    const CASES: [(&str, i32, bool); 4] = [
-        ("one is wide", 1, true),
-        ("two is wide", 2, true),
-        ("a negative is wide", -1, true),
-        ("zero is narrow", 0, false),
+    struct Case {
+        case: &'static str,
+        wide: i32,
+        held: bool,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 4] = [
+        Case { case: "one is wide", wide: 1, held: true },
+        Case { case: "two is wide", wide: 2, held: true },
+        Case { case: "a negative is wide", wide: -1, held: true },
+        Case { case: "zero is narrow", wide: 0, held: false },
     ];
-    for (case, wide, held) in CASES {
+    for Case { case, wide, held } in CASES {
         let (mut w, me, them) = firing_world();
         let source = Vec3::new(1.0, 2.0, 3.0);
         let point = Vec3::new(4.0, 5.0, 6.0);
@@ -440,16 +454,12 @@ fn fire_projectile_holds_its_arguments() {
         );
         assert_eq!((p.kind, p.flying.at, p.point), (7, source, point), "{case}");
         assert_eq!((p.crust, p.wide_angle, p.event_target), (9, held, them), "{case}");
-        assert_eq!(
-            (p.target, w.get(id).unwrap().position),
-            (OBJECT_INVALID, source),
-            "{case}"
-        );
+        assert_eq!((p.target, position_of(&w, id)), (OBJECT_INVALID, source), "{case}");
     }
 }
 
-/// When a script calls FireHomingProjectile, the command shall immediately push a new projectile holding its five
-/// arguments as popped, the target unchecked, the point (0, 0, 0), and no wide angle. [0x00661C70 case 0x172:
+/// When a script calls FireHomingProjectile, the effect commands shall immediately push a new projectile holding its
+/// five arguments as popped, the target unchecked, the point (0, 0, 0), and no wide angle. [0x00661C70 case 0x172:
 /// 0x00661D0D, 0x00661CC6..0x00661CD9, 0x00661D38, 0x00661DC1]
 #[test]
 fn fire_homing_projectile_holds_its_arguments() {
@@ -460,7 +470,7 @@ fn fire_homing_projectile_holds_its_arguments() {
         let (id, p) = fired(&mut w, me, fire_homing_ops(8, source, target, 11, me));
         let p = p.expect(case);
         assert_eq!(
-            (p.kind, p.flying.at, w.get(id).unwrap().position),
+            (p.kind, p.flying.at, position_of(&w, id)),
             (8, source, source),
             "{case}"
         );
@@ -489,7 +499,7 @@ fn a_scripts_projectile_flies_from_its_making() {
     for (case, ops) in shots {
         let (id, p) = fired(&mut w, me, ops);
         let p = p.expect(case);
-        assert_eq!(w.get(id).unwrap().position, source, "{case}");
+        assert_eq!(position_of(&w, id), source, "{case}");
         assert_eq!(
             (p.owner, p.crust, p.phase),
             (OBJECT_INVALID, 1043, Phase::Flying),
@@ -509,13 +519,16 @@ fn a_made_projectile_has_its_makers_row_source_and_writes() {
     let mut w = World::default();
     let source = Vec3::new(1.0, 2.0, 3.0);
     let bare = rule(&mut w, None, |f| f.add_projectile(7, OBJECT_INVALID, source, |_| {})).0;
-    let written = rule(&mut w, None, |f| f.add_projectile(3, OBJECT_INVALID, Vec3::ZERO, |p| {
-        p.owner = 9;
-        p.crust = 2;
-    })).0;
+    let written = rule(&mut w, None, |f| {
+        f.add_projectile(3, OBJECT_INVALID, Vec3::ZERO, |p| {
+            p.owner = 9;
+            p.crust = 2;
+        })
+    })
+    .0;
     let p = projectile(&w, bare).unwrap();
     assert_eq!(
-        (w.get(bare).unwrap().position, p.kind),
+        (position_of(&w, bare), p.kind),
         (source, 7),
         "the maker's row and source"
     );
@@ -548,47 +561,30 @@ enum Maker {
 /// creature's area, else in no area. [CProjectile::Start 0x007E8700: 0x007E8711..0x007E8728; 0x00661C70: 0x00661E18]
 #[test]
 fn a_projectile_is_in_the_area_given_or_the_controlled_creatures() {
-    // (case, the hero's area by index, the hero controlled, what makes it, the area it is in by index)
-    struct Case(&'static str, Option<usize>, bool, Maker, Option<usize>);
+    struct Case {
+        case: &'static str,
+        hero_in: Option<usize>,
+        controlled: bool,
+        maker: Maker,
+        expect: Option<usize>,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "the area given, not the controlled creature's",
-            Some(1),
-            true,
-            Maker::Given(Some(0)),
-            Some(0),
-        ),
-        Case(
-            "none given: the controlled creature's",
-            Some(1),
-            true,
-            Maker::Given(None),
-            Some(1),
-        ),
-        Case(
-            "a script's: the controlled creature's",
-            Some(1),
-            true,
-            Maker::Script,
-            Some(1),
-        ),
-        Case(
-            "a homing one's: not its target's or caller's",
-            Some(1),
-            true,
-            Maker::Homing,
-            Some(1),
-        ),
-        Case(
-            "the controlled creature in no area",
-            None,
-            true,
-            Maker::Given(None),
-            None,
-        ),
-        Case("nobody controlled", Some(1), false, Maker::Given(None), None),
+        Case { case: "the area given, not the controlled creature's", hero_in: Some(1), controlled: true, maker: Maker::Given(Some(0)), expect: Some(0) },
+        Case { case: "none given: the controlled creature's", hero_in: Some(1), controlled: true, maker: Maker::Given(None), expect: Some(1) },
+        Case { case: "a script's: the controlled creature's", hero_in: Some(1), controlled: true, maker: Maker::Script, expect: Some(1) },
+        Case { case: "a homing one's: not its target's or caller's", hero_in: Some(1), controlled: true, maker: Maker::Homing, expect: Some(1) },
+        Case { case: "the controlled creature in no area", hero_in: None, controlled: true, maker: Maker::Given(None), expect: None },
+        Case { case: "nobody controlled", hero_in: Some(1), controlled: false, maker: Maker::Given(None), expect: None },
     ];
-    for Case(case, hero_in, controlled, maker, expect) in cases {
+    for Case {
+        case,
+        hero_in,
+        controlled,
+        maker,
+        expect,
+    } in cases
+    {
         let (mut w, areas) = start_world(hero_in);
         if !controlled {
             w.party_state.selection.put(&[]);
@@ -603,11 +599,7 @@ fn a_projectile_is_in_the_area_given_or_the_controlled_creatures() {
             Maker::Script => fired(&mut w, me, fire_projectile_ops(7, Vec3::ZERO, ONES, 0, 0, me)).0,
             Maker::Homing => fired(&mut w, me, fire_homing_ops(7, Vec3::ZERO, them, 0, me)).0,
         };
-        assert_eq!(
-            w.get(id).unwrap().area,
-            expect.map_or(OBJECT_INVALID, |i| areas[i]),
-            "{case}"
-        );
+        assert_eq!(area_of(&w, id), expect.map_or(OBJECT_INVALID, |i| areas[i]), "{case}");
     }
 }
 
@@ -618,9 +610,15 @@ fn a_projectile_is_on_no_areas_object_list() {
     let (mut w, [_, b]) = start_world(Some(1));
     let hero = w.hero();
     let chest = w.add(ObjectType::Placeable, "chest", "chest", b, Vec3::new(1.0, 0.0, 0.0));
-    let given = rule(&mut w, None, |f| f.add_projectile(5, b, Vec3::new(0.5, 0.0, 0.0), |_| {})).0;
-    let taken = rule(&mut w, None, |f| f.add_projectile(5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {})).0;
-    assert_eq!((w.get(given).unwrap().area, w.get(taken).unwrap().area), (b, b));
+    let given = rule(&mut w, None, |f| {
+        f.add_projectile(5, b, Vec3::new(0.5, 0.0, 0.0), |_| {})
+    })
+    .0;
+    let taken = rule(&mut w, None, |f| {
+        f.add_projectile(5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {})
+    })
+    .0;
+    assert_eq!((area_of(&w, given), area_of(&w, taken)), (b, b));
     assert_eq!(w.objects_by_x(b), [hero, chest]);
 }
 
@@ -645,11 +643,11 @@ fn a_projectile_whose_model_fails_is_not_flying() {
     let good = fire_model_row(&mut w, MEASURED_ROW);
     let p = projectile(&w, broken).unwrap();
     assert!(!p.in_flight());
-    assert!(drawn_projectile(&w, w.get(broken).unwrap(), None).is_none());
+    assert!(drawn_projectile(&w, object_of(&w, broken), None).is_none());
     let flight = p.flight.as_ref().unwrap();
     assert_eq!((flight.length, flight.width), (0.0, 0.0));
     assert!(
-        drawn_projectile(&w, w.get(good).unwrap(), None).is_some(),
+        drawn_projectile(&w, object_of(&w, good), None).is_some(),
         "a loaded one, fired alike, is drawn"
     );
 }
@@ -710,22 +708,34 @@ fn a_flying_projectile_is_drawn_in_its_area_or_in_none() {
     let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let me = w.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
     let to = Vec3::new(0.0, 1.0, 0.0);
-    let scripts = rule(&mut w, None, |f| f.fire_projectile(ROW, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)).0;
-    let placeables = rule(&mut w, None, |f| f.add_projectile(ROW, area, Vec3::ZERO, |p| p.phase = Phase::Flying)).0;
+    let scripts = rule(&mut w, None, |f| {
+        f.fire_projectile(ROW, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)
+    })
+    .0;
+    let placeables = rule(&mut w, None, |f| {
+        f.add_projectile(ROW, area, Vec3::ZERO, |p| p.phase = Phase::Flying)
+    })
+    .0;
     let held = rule(&mut w, None, |f| f.add_projectile(ROW, area, Vec3::ZERO, |_| {})).0;
-    // (case, object, area shown, drawn)
-    let cases = [
-        ("a script's in no area, none shown", scripts, None, true),
-        ("a script's in no area, one shown", scripts, Some(area), true),
-        ("a script's in no area, another shown", scripts, Some(other), true),
-        ("one in its area shown", placeables, Some(area), true),
-        ("one in an area not shown", placeables, Some(other), false),
-        ("one held until its launch", held, Some(area), false),
-        ("an object that is no projectile", me, Some(area), false),
+    struct Case {
+        case: &'static str,
+        id: u32,
+        shown: Option<u32>,
+        drawn: bool,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 7] = [
+        Case { case: "a script's in no area, none shown", id: scripts, shown: None, drawn: true },
+        Case { case: "a script's in no area, one shown", id: scripts, shown: Some(area), drawn: true },
+        Case { case: "a script's in no area, another shown", id: scripts, shown: Some(other), drawn: true },
+        Case { case: "one in its area shown", id: placeables, shown: Some(area), drawn: true },
+        Case { case: "one in an area not shown", id: placeables, shown: Some(other), drawn: false },
+        Case { case: "one held until its launch", id: held, shown: Some(area), drawn: false },
+        Case { case: "an object that is no projectile", id: me, shown: Some(area), drawn: false },
     ];
-    for (case, id, shown, drawn) in cases {
+    for Case { case, id, shown, drawn } in cases {
         assert_eq!(
-            drawn_projectile(&w, w.get(id).unwrap(), shown).is_some(),
+            drawn_projectile(&w, object_of(&w, id), shown).is_some(),
             drawn,
             "{case}"
         );
@@ -734,8 +744,8 @@ fn a_flying_projectile_is_drawn_in_its_area_or_in_none() {
 
 // The flight.
 
-/// When the projectile manager updates, it shall never move, launch or land a held projectile. [CProjectile::Update
-/// 0x007E9630: the jump table at 0x007E9659]
+/// When the projectile manager updates, the projectile manager shall never move, launch or land a held projectile.
+/// [CProjectile::Update 0x007E9630: the jump table at 0x007E9659]
 #[test]
 fn a_held_projectile_is_not_flown() {
     let (mut w, id, _) = straight(Vec3::new(0.6, 0.0, 0.0), false);
@@ -744,7 +754,7 @@ fn a_held_projectile_is_not_flown() {
     }
     let p = projectile(&w, id).unwrap();
     assert!(!p.flying.launched() && p.phase == Phase::Held);
-    assert_eq!((p.flying.at, w.get(id).unwrap().position), (Vec3::ZERO, Vec3::ZERO));
+    assert_eq!((p.flying.at, position_of(&w, id)), (Vec3::ZERO, Vec3::ZERO));
     assert!(impacts(&mut w).is_empty());
 }
 
@@ -753,44 +763,31 @@ fn a_held_projectile_is_not_flown() {
 /// 0x007E9170 tests no distance]
 #[test]
 fn a_projectile_flown_over_1000_m_ends_with_no_impact() {
-    // (case, flown before, the point's x, gone after one update, impacts at it, gone after a second)
-    struct Case(&'static str, f32, f32, bool, usize, bool);
+    struct Case {
+        case: &'static str,
+        flown: f32,
+        x: f32,
+        gone: bool,
+        landed: usize,
+        gone_after: bool,
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "over: ended though the step would land it",
-            LONGEST_FLIGHT + 0.5,
-            0.6,
-            true,
-            0,
-            true,
-        ),
-        Case("exactly 1000 m: the step lands it", LONGEST_FLIGHT, 0.6, true, 1, true),
-        Case(
-            "exactly 1000 m flies its step, then ends",
-            LONGEST_FLIGHT,
-            5.0,
-            false,
-            0,
-            true,
-        ),
-        Case(
-            "the step past 1000 m lands it",
-            LONGEST_FLIGHT - 0.1,
-            0.6,
-            true,
-            1,
-            true,
-        ),
-        Case(
-            "the step past 1000 m is flown, then ends",
-            LONGEST_FLIGHT - 0.5,
-            100.0,
-            false,
-            0,
-            true,
-        ),
+        Case { case: "over: ended though the step would land it", flown: LONGEST_FLIGHT + 0.5, x: 0.6, gone: true, landed: 0, gone_after: true },
+        Case { case: "exactly 1000 m: the step lands it", flown: LONGEST_FLIGHT, x: 0.6, gone: true, landed: 1, gone_after: true },
+        Case { case: "exactly 1000 m flies its step, then ends", flown: LONGEST_FLIGHT, x: 5.0, gone: false, landed: 0, gone_after: true },
+        Case { case: "the step past 1000 m lands it", flown: LONGEST_FLIGHT - 0.1, x: 0.6, gone: true, landed: 1, gone_after: true },
+        Case { case: "the step past 1000 m is flown, then ends", flown: LONGEST_FLIGHT - 0.5, x: 100.0, gone: false, landed: 0, gone_after: true },
     ];
-    for Case(case, flown, x, gone, landed, gone_after) in cases {
+    for Case {
+        case,
+        flown,
+        x,
+        gone,
+        landed,
+        gone_after,
+    } in cases
+    {
         let (mut w, id, hero) = straight(Vec3::new(x, 0.0, 0.0), true);
         set_flown(&mut w, id, flown);
         clear_frame(&mut w);
@@ -811,7 +808,8 @@ fn a_projectile_flown_over_1000_m_ends_with_no_impact() {
 }
 
 /// When a script fires a straight projectile 20 m at 10 m/s, the projectile manager shall raise its ATTACK_IMPACT (29)
-/// within 42 updates of 50 ms and not before the 39th. [the launch 0x007E80E0 moves nothing; Arrive 0x007E90B0]
+/// at the 41st update of 50 ms: the launch's update moves nothing, and forty steps of 0.5 m bring it the 20 m. [the
+/// launch 0x007E80E0 moves nothing; Arrive 0x007E90B0]
 #[test]
 fn a_scripts_projectile_lands_when_its_flight_reaches_the_point() {
     let (mut w, _, me) = fired_by_placeable(|_, _| OBJECT_INVALID);
@@ -821,12 +819,15 @@ fn a_scripts_projectile_lands_when_its_flight_reaches_the_point() {
         |w| due(w).into_iter().map(|(to, _, e)| (to, e.kind, e.creator)).collect(),
         |w| {
             let to = Vec3::new(0.0, 20.0, 0.0);
-            p = rule(w, Some(&Projectiles), |f| f.fire_projectile(3, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)).0;
+            p = rule(w, Some(&Projectiles), |f| {
+                f.fire_projectile(3, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)
+            })
+            .0;
         },
         42,
         |w| clear_frame_of(w, FRAME),
     );
-    trace.within_updates(39, 42, &(me, ATTACK_IMPACT, p));
+    trace.within_updates(41, 41, &(me, ATTACK_IMPACT, p));
     assert_eq!(trace.count(&(me, ATTACK_IMPACT, p)), 1);
     assert!(w.get(p).is_none(), "the object goes at its arrival");
 }
@@ -842,7 +843,7 @@ fn a_homing_projectile_lands_on_its_target() {
     let found = due(&mut w);
     let [(to, _, e)] = &found[..] else { panic!("{found:?}") };
     assert_eq!((*to, e.kind, e.creator), (me, ATTACK_IMPACT, h));
-    assert_eq!(e.locations[0].position, w.get(target).unwrap().position);
+    assert_eq!(e.locations[0].position, position_of(&w, target));
 }
 
 /// When a ballistic projectile is fired, the projectile shall land on its point, or, too slow to reach it, be removed
@@ -880,7 +881,14 @@ fn a_projectiles_own_impact_event_is_raised_in_place_of_the_attack_impact() {
         f.fire_projectile(3, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID, 0, false, me)
     });
     let custom = cmd(&mut w, None, me, EVENT_COMMAND, &[I(1234)]).0;
-    cmd(&mut w, None, me, SET_PROJECTILE_IMPACT_EVENT, &[O(p), custom[0].clone()]).0;
+    cmd(
+        &mut w,
+        None,
+        me,
+        SET_PROJECTILE_IMPACT_EVENT,
+        &[O(p), custom[0].clone()],
+    )
+    .0;
     frames_to(&mut w, 5.0);
     let found = due(&mut w);
     let [(to, _, e)] = &found[..] else { panic!("{found:?}") };
@@ -898,18 +906,25 @@ fn the_impact_is_queued_from_the_projectile_to_its_event_target_due_now() {
     w.now = 5.0;
     let landing = land(&mut w, id);
     let (sw, sid, sreceiver, sweep) = swept(&[40, 41]);
-    // (case, events raised, projectile, receiver, due)
-    let cases = [
-        ("a landing", landing, id, receiver, 5.0),
-        ("a sweep", sweep, sid, sreceiver, sw.now),
+    struct Case {
+        case: &'static str,
+        found: Vec<(u32, f64, EventData)>,
+        p: u32,
+        to: u32,
+        at: f64,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 2] = [
+        Case { case: "a landing", found: landing, p: id, to: receiver, at: 5.0 },
+        Case { case: "a sweep", found: sweep, p: sid, to: sreceiver, at: sw.now },
     ];
-    for (case, found, p, to, at) in cases {
+    for Case { case, found, p, to, at } in cases {
         let sent: Vec<(u32, f64, i32, u32)> = found.iter().map(|(t, a, e)| (*t, *a, e.kind, e.creator)).collect();
         assert_eq!(sent, [(to, at, ATTACK_IMPACT, p)], "{case}");
     }
 }
 
-/// While the world is held, the projectile's impact shall stay queued until the world is released. [RaiseAttackImpact
+/// While the world is held, the projectile shall keep its impact queued until the world is released. [RaiseAttackImpact
 /// 0x007E87C0: AIMaster::AddEventDeltaTime 0x0064ACE0 at 0x007E8935, 0x007E89A7]
 #[test]
 fn the_impact_waits_while_the_world_is_held() {
@@ -952,8 +967,9 @@ fn no_impact_is_raised_without_an_event_target() {
     assert!(due(&mut w).is_empty(), "a script's fired with none");
 }
 
-/// When a projectile raises ATTACK_IMPACT, its ints shall be the attack record's born 0 and -1, then the projectile's
-/// base item. [RaiseAttackImpact 0x007E87C0: 0x007E8848..0x007E886C; the record's birth 0x00697258..0x00697264]
+/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its ints the attack record's
+/// born 0 and -1, then the projectile's base item. [RaiseAttackImpact 0x007E87C0: 0x007E8848..0x007E886C; the record's
+/// birth 0x00697258..0x00697264]
 #[test]
 fn the_impacts_ints_are_the_records_and_the_base_item() {
     let (mut w, id, _, _) = impacting(7);
@@ -961,42 +977,49 @@ fn the_impacts_ints_are_the_records_and_the_base_item() {
     let (mut w, id, _, _) = impacting(0);
     let b = land(&mut w, id).remove(0).2.ints;
     let c = swept(&[40]).3.remove(0).2.ints;
-    // (case, ints, expected)
-    let cases = [
-        ("base item 7", a, [0, -1, 7]),
-        ("base item 0", b, [0, -1, 0]),
-        ("a sweep's", c, [0, -1, 0]),
+    struct Case {
+        case: &'static str,
+        ints: Vec<i32>,
+        expect: [i32; 3],
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "base item 7", ints: a, expect: [0, -1, 7] },
+        Case { case: "base item 0", ints: b, expect: [0, -1, 0] },
+        Case { case: "a sweep's", ints: c, expect: [0, -1, 0] },
     ];
-    for (case, ints, expect) in cases {
+    for Case { case, ints, expect } in cases {
         assert_eq!(ints, expect, "{case}");
     }
 }
 
-/// When a projectile raises ATTACK_IMPACT, its objects shall be the event target, then the hit list in order, or with
-/// no hit list the attack record's target (born -1). [RaiseAttackImpact 0x007E87C0: 0x007E8838, 0x007E88A8, 0x007E88BD]
+/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its objects the event target,
+/// then the hit list in order, or with no hit list the attack record's target (born -1). [RaiseAttackImpact 0x007E87C0:
+/// 0x007E8838, 0x007E88A8, 0x007E88BD]
 #[test]
 fn the_impacts_objects_are_the_event_target_then_the_struck() {
     let (mut w, id, receiver, _) = impacting(0);
     let landing = land(&mut w, id).remove(0).2.objects;
     let (_, _, sreceiver, mut found) = swept(&[42, 40, 41]);
     let sweep = found.remove(0).2.objects;
-    // (case, objects, expected)
-    let cases = [
-        (
-            "a landing: the record's target",
-            landing,
-            vec![receiver, OBJECT_INVALID],
-        ),
-        ("a sweep: the hit list in order", sweep, vec![sreceiver, 42, 40, 41]),
+    struct Case {
+        case: &'static str,
+        objects: Vec<u32>,
+        expect: Vec<u32>,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 2] = [
+        Case { case: "a landing: the record's target", objects: landing, expect: vec![receiver, OBJECT_INVALID] },
+        Case { case: "a sweep: the hit list in order", objects: sweep, expect: vec![sreceiver, 42, 40, 41] },
     ];
-    for (case, objects, expect) in cases {
+    for Case { case, objects, expect } in cases {
         assert_eq!(objects, expect, "{case}");
     }
 }
 
-/// When a projectile raises ATTACK_IMPACT, its location 0 shall be where the projectile is as it raises it, in its
-/// area: for a sweep the place its step began. [RaiseAttackImpact 0x007E87C0: 0x007E8871; SweepCollision 0x007E900D
-/// before SetPosition 0x007E94BA]
+/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its location 0 where the
+/// projectile is as it raises it, in its area: for a sweep the place its step began. [RaiseAttackImpact 0x007E87C0:
+/// 0x007E8871; SweepCollision 0x007E900D before SetPosition 0x007E94BA]
 #[test]
 fn the_impacts_place_is_where_the_projectile_is() {
     let (mut w, id, _, area) = impacting(0);
@@ -1007,18 +1030,16 @@ fn the_impacts_place_is_where_the_projectile_is() {
         "a landing"
     );
     let (w, id, e) = turning_strike();
-    assert!(
-        near(w.get(id).unwrap().position, Vec3::new(1.0, 1.0, 0.0)),
-        "it moved on"
-    );
+    assert!(near(position_of(&w, id), Vec3::new(1.0, 1.0, 0.0)), "it moved on");
     assert!(
         near(e.locations[0].position, Vec3::new(1.0, 0.0, 0.0)),
         "a sweep: {e:?}"
     );
 }
 
-/// When a projectile raises ATTACK_IMPACT, its location 1 shall be its model's Y axis, the heading its step began with.
-/// [RaiseAttackImpact 0x007E87C0: GetModelRotation 0x007E6D80, GetYAxis 0x004CBD30 at 0x007E889E; 0x007E95E0 after]
+/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its location 1 its model's Y
+/// axis, the heading its step began with. [RaiseAttackImpact 0x007E87C0: GetModelRotation 0x007E6D80, GetYAxis
+/// 0x004CBD30 at 0x007E889E; 0x007E95E0 after]
 #[test]
 fn the_impacts_direction_is_the_flights_heading() {
     let along_x = swept(&[40]).3.remove(0).2.locations[1].orientation.unwrap();
@@ -1028,18 +1049,25 @@ fn the_impacts_direction_is_the_flights_heading() {
     });
     frames_to(&mut w, 5.0);
     let landing = due(&mut w).remove(0).2.locations[1].orientation.unwrap();
-    // (case, heading, expected, tolerance)
-    let cases = [
-        ("a sweep along +x", along_x, Vec3::new(1.0, 0.0, 0.0), 1e-5),
-        (
-            "a sweep re-aimed: its step's start",
-            turning,
-            Vec3::new(1.0, 0.0, 0.0),
-            1e-5,
-        ),
-        ("a landing along +y", landing, Vec3::new(0.0, 1.0, 0.0), 1e-3),
+    struct Case {
+        case: &'static str,
+        heading: Vec3,
+        expect: Vec3,
+        tolerance: f32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "a sweep along +x", heading: along_x, expect: Vec3::new(1.0, 0.0, 0.0), tolerance: 1e-5 },
+        Case { case: "a sweep re-aimed: its step's start", heading: turning, expect: Vec3::new(1.0, 0.0, 0.0), tolerance: 1e-5 },
+        Case { case: "a landing along +y", heading: landing, expect: Vec3::new(0.0, 1.0, 0.0), tolerance: 1e-3 },
     ];
-    for (case, heading, expect, tolerance) in cases {
+    for Case {
+        case,
+        heading,
+        expect,
+        tolerance,
+    } in cases
+    {
         assert!(near_by(heading, expect, tolerance), "{case}: {heading:?}");
     }
 }
@@ -1059,7 +1087,7 @@ fn a_row_without_static_collisions_asks_no_static_ray() {
         &mut |_, _, _, _| panic!("no object ray"),
     );
     assert!(projectile(&w, id).unwrap().in_flight());
-    assert!(near(w.get(id).unwrap().position, Vec3::new(1.0, 0.0, 0.0)));
+    assert!(near(position_of(&w, id), Vec3::new(1.0, 0.0, 0.0)));
 }
 
 /// When the static ray of a step meets a wall, the projectile shall immediately end its flight at the hit point, and
@@ -1092,13 +1120,18 @@ fn a_wall_ends_the_flight_at_the_hit_point() {
 fn an_object_in_the_way_ends_the_flight_unless_it_is_the_target_or_caster() {
     let (w, id, _, target) = sweep_world(sweeping(true, true, 0.0), true);
     let caster = projectile(&w, id).unwrap().owner;
-    // (case, object met, flies on)
-    let cases = [
-        ("another object", 77, false),
-        ("its target", target, true),
-        ("its caster", caster, true),
+    struct Case {
+        case: &'static str,
+        hit: u32,
+        flies_on: bool,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "another object", hit: 77, flies_on: false },
+        Case { case: "its target", hit: target, flies_on: true },
+        Case { case: "its caster", hit: caster, flies_on: true },
     ];
-    for (case, hit, flies_on) in cases {
+    for Case { case, hit, flies_on } in cases {
         let (mut w, id, _, _) = sweep_world(sweeping(true, true, 0.0), true);
         launch(&mut w);
         let mut swept = 0;
@@ -1175,15 +1208,20 @@ fn the_object_ray_runs_along_the_step() {
 #[test]
 fn a_wide_model_asks_two_side_rays() {
     let point = Vec3::new(20.0, 0.0, 0.0);
-    // (case, width, rays)
-    const CASES: [(&str, f32, usize); 5] = [
-        ("half a metre", 0.5, 3),
-        ("0.1f32, just above the double", 0.1, 3),
-        ("under it", 0.099, 1),
-        ("none", 0.0, 1),
-        ("a NaN", f32::NAN, 1),
+    struct Case {
+        case: &'static str,
+        width: f32,
+        rays: usize,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 5] = [
+        Case { case: "half a metre", width: 0.5, rays: 3 },
+        Case { case: "0.1f32, just above the double", width: 0.1, rays: 3 },
+        Case { case: "under it", width: 0.099, rays: 1 },
+        Case { case: "none", width: 0.0, rays: 1 },
+        Case { case: "a NaN", width: f32::NAN, rays: 1 },
     ];
-    for (case, width, rays) in CASES {
+    for Case { case, width, rays } in CASES {
         assert_eq!(rays_asked(point, 10.0, width).len(), rays, "{case}");
     }
 }
@@ -1193,28 +1231,25 @@ fn a_wide_model_asks_two_side_rays() {
 /// 0x007E8DA5..0x007E8DFB; Vector3::Normalized 0x00451A30]
 #[test]
 fn the_side_rays_are_shifted_level_across_the_step() {
-    // (case, point, speed, side shift)
-    let cases = [
-        (
-            "a step along (3, 4, 2)",
-            Vec3::new(30.0, 40.0, 20.0),
-            10.0,
-            Vec3::new(0.4, -0.3, 0.0),
-        ),
-        (
-            "a vertical step",
-            Vec3::new(0.0, 0.0, 20.0),
-            10.0,
-            Vec3::new(0.5, 0.0, 0.0),
-        ),
-        (
-            "half a millimetre along y",
-            Vec3::new(0.0, 20.0, 0.0),
-            0.005,
-            Vec3::new(0.0, -0.5, 0.0),
-        ),
+    struct Case {
+        case: &'static str,
+        point: Vec3,
+        speed: f32,
+        side: Vec3,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "a step along (3, 4, 2)", point: Vec3::new(30.0, 40.0, 20.0), speed: 10.0, side: Vec3::new(0.4, -0.3, 0.0) },
+        Case { case: "a vertical step", point: Vec3::new(0.0, 0.0, 20.0), speed: 10.0, side: Vec3::new(0.5, 0.0, 0.0) },
+        Case { case: "half a millimetre along y", point: Vec3::new(0.0, 20.0, 0.0), speed: 0.005, side: Vec3::new(0.0, -0.5, 0.0) },
     ];
-    for (case, point, speed, side) in cases {
+    for Case {
+        case,
+        point,
+        speed,
+        side,
+    } in cases
+    {
         let asked = rays_asked(point, speed, 0.5);
         let [(from, to), plus, minus] = asked[..] else {
             panic!("{case}: {asked:?}")
@@ -1288,52 +1323,38 @@ fn objects_struck_do_not_stop_the_flight() {
     launch(&mut w);
     struck_frame(&mut w, &[31, 32]);
     assert!(projectile(&w, id).unwrap().in_flight());
-    assert!(near(w.get(id).unwrap().position, Vec3::new(1.0, 0.0, 0.0)));
+    assert!(near(position_of(&w, id), Vec3::new(1.0, 0.0, 0.0)));
 }
 
-/// When a trap's bolt flies through a scene of creatures, the projectile shall strike once each its rays pass within
-/// reach of, never one beside them, and never its own target on its way. [SweepCollision 0x007E8C10, part 2:
+/// When a trap's bolt flies through a scene of creatures, the projectile shall strike, once each, the creatures the
+/// host's object rays along its steps report, and never its own target on its way. [SweepCollision 0x007E8C10, part 2:
 /// 0x007E8D71, 0x007E8D87, 0x007E8FE4]
 #[test]
 fn a_bolt_strikes_the_creatures_its_rays_pass_through() {
-    // (case, prj_base row, a creature in the path, one beside it by the wide model's width, the one in the path is the
-    // target, those struck)
-    struct Case(&'static str, i32, bool, bool, bool, &'static [&'static str]);
+    struct Case {
+        case: &'static str,
+        row: i32,
+        in_way: bool,
+        beside: bool,
+        aimed: bool,
+        expect: &'static [&'static str],
+    }
+    #[rustfmt::skip]
     let cases = [
-        Case(
-            "a narrow bolt strikes the one in its path",
-            NARROW_ROW,
-            true,
-            true,
-            false,
-            &["in the way"],
-        ),
-        Case(
-            "a narrow bolt misses the one beside",
-            NARROW_ROW,
-            false,
-            true,
-            false,
-            &[],
-        ),
-        Case(
-            "a wide bolt's side ray strikes the one beside",
-            WIDE_ROW,
-            false,
-            true,
-            false,
-            &["beside"],
-        ),
-        Case(
-            "the target is not struck on the way",
-            NARROW_ROW,
-            true,
-            false,
-            true,
-            &[],
-        ),
+        Case { case: "a narrow bolt strikes the one in its path", row: NARROW_ROW, in_way: true, beside: true, aimed: false, expect: &["in the way"] },
+        Case { case: "a narrow bolt misses the one beside", row: NARROW_ROW, in_way: false, beside: true, aimed: false, expect: &[] },
+        Case { case: "a wide bolt's side ray strikes the one beside", row: WIDE_ROW, in_way: false, beside: true, aimed: false, expect: &["beside"] },
+        Case { case: "the target is not struck on the way", row: NARROW_ROW, in_way: true, beside: false, aimed: true, expect: &[] },
     ];
-    for Case(case, row, in_way, beside, aimed, expect) in cases {
+    for Case {
+        case,
+        row,
+        in_way,
+        beside,
+        aimed,
+        expect,
+    } in cases
+    {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
@@ -1354,7 +1375,9 @@ fn a_bolt_strikes_the_creatures_its_rays_pass_through() {
             names.push((c, "beside"));
         }
         let to = Vec3::new(0.0, PATH_END, 0.0);
-        rule(&mut w, Some(&Projectiles), |f| f.fire_projectile(row, Vec3::ZERO, to, target, 0, false, trap));
+        rule(&mut w, Some(&Projectiles), |f| {
+            f.fire_projectile(row, Vec3::ZERO, to, target, 0, false, trap)
+        });
         let asked = std::cell::RefCell::new(Vec::new());
         while w.now < FLOWN {
             let mut objects = creature_shapes(&asked);
@@ -1393,16 +1416,21 @@ fn an_arrival_on_no_object_does_nothing() {
 #[test]
 fn an_arrival_sticks_where_the_impact_timeout_is_above_0() {
     let (w, creature, _, _) = ended_on();
-    // (case, ImpactTimeout, sticks)
-    const CASES: [(&str, Option<f32>, bool); 6] = [
-        ("three seconds", Some(3.0), true),
-        ("the least above 0", Some(f32::MIN_POSITIVE), true),
-        ("0", Some(0.0), false),
-        ("a negative", Some(-1.0), false),
-        ("a NaN", Some(f32::NAN), false),
-        ("no cell", None, false),
+    struct Case {
+        case: &'static str,
+        timeout: Option<f32>,
+        sticks: bool,
+    }
+    #[rustfmt::skip]
+    const CASES: [Case; 6] = [
+        Case { case: "three seconds", timeout: Some(3.0), sticks: true },
+        Case { case: "the least above 0", timeout: Some(f32::MIN_POSITIVE), sticks: true },
+        Case { case: "0", timeout: Some(0.0), sticks: false },
+        Case { case: "a negative", timeout: Some(-1.0), sticks: false },
+        Case { case: "a NaN", timeout: Some(f32::NAN), sticks: false },
+        Case { case: "no cell", timeout: None, sticks: false },
     ];
-    for (case, timeout, sticks) in CASES {
+    for Case { case, timeout, sticks } in CASES {
         let arrival = arrival_on(&arriving(timeout, None), &w, ARRIVING_ROW, creature).expect(case);
         assert_eq!(arrival.stick, sticks, "{case}");
     }
@@ -1414,43 +1442,31 @@ fn an_arrival_sticks_where_the_impact_timeout_is_above_0() {
 #[test]
 fn an_arrival_sounds_the_rows_material_on_the_object() {
     let (w, creature, placeable, waypoint) = ended_on();
-    // (case, ImpactTimeout, SoundMatType, object, sticks, sound)
-    let cases = [
-        (
-            "a creature: its armour's label",
-            3.0,
-            Some(SOUND_MATERIAL),
-            creature,
-            true,
-            Some("hits/arrow/chain"),
-        ),
-        (
-            "a placeable: its own cell",
-            3.0,
-            Some(SOUND_MATERIAL),
-            placeable,
-            true,
-            Some("crate/arrow"),
-        ),
-        (
-            "another kind of object",
-            3.0,
-            Some(SOUND_MATERIAL),
-            waypoint,
-            true,
-            None,
-        ),
-        ("a row with no sound material", 3.0, None, creature, true, None),
-        (
-            "a row that does not stick",
-            0.0,
-            Some(SOUND_MATERIAL),
-            creature,
-            false,
-            Some("hits/arrow/chain"),
-        ),
+    struct Case {
+        case: &'static str,
+        timeout: f32,
+        material: Option<i32>,
+        on: u32,
+        stick: bool,
+        sound: Option<&'static str>,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 5] = [
+        Case { case: "a creature: its armour's label", timeout: 3.0, material: Some(SOUND_MATERIAL), on: creature, stick: true, sound: Some("hits/arrow/chain") },
+        Case { case: "a placeable: its own cell", timeout: 3.0, material: Some(SOUND_MATERIAL), on: placeable, stick: true, sound: Some("crate/arrow") },
+        Case { case: "another kind of object", timeout: 3.0, material: Some(SOUND_MATERIAL), on: waypoint, stick: true, sound: None },
+        Case { case: "a row with no sound material", timeout: 3.0, material: None, on: creature, stick: true, sound: None },
+        Case { case: "a row that does not stick", timeout: 0.0, material: Some(SOUND_MATERIAL), on: creature, stick: false, sound: Some("hits/arrow/chain") },
     ];
-    for (case, timeout, material, on, stick, sound) in cases {
+    for Case {
+        case,
+        timeout,
+        material,
+        on,
+        stick,
+        sound,
+    } in cases
+    {
         let arrival = arrival_on(&arriving(Some(timeout), material), &w, ARRIVING_ROW, on);
         let expect = ProjectileArrival {
             stick,
@@ -1468,7 +1484,15 @@ const HOOKS: StickHooks = StickHooks {
 
 /// One case of [`a_stuck_arrows_offset_is_its_hooks_in_the_hooks_frame`]: (case, the hook's turn, the nodes, blocked or
 /// missed, position, destination, the offset).
-struct Stuck(&'static str, Quat, StickHooks, bool, Vec3, Vec3, Vec3);
+struct Stuck {
+    case: &'static str,
+    hook: Quat,
+    hooks: StickHooks,
+    blocked: bool,
+    position: Vec3,
+    destination: Vec3,
+    offset: Vec3,
+}
 
 /// When the host sticks an arrow in a hook with both nodes, the projectile shall place it at spawnhook less
 /// impacthook, or position less destination if blocked or missed, turned back by the hook's turn. [StickInTarget
@@ -1483,46 +1507,24 @@ fn a_stuck_arrows_offset_is_its_hooks_in_the_hooks_frame() {
         impact: Vec3::ZERO,
     };
     let (q, id, z) = (quarter(), Quat::IDENTITY, Vec3::ZERO);
+    #[rustfmt::skip]
     let cases = [
-        Stuck(
-            "a hit: the nodes, turned back",
-            q,
-            HOOKS,
-            false,
-            x30,
-            z,
-            Vec3::new(0.0, -1.0, 0.0),
-        ),
-        Stuck(
-            "a hit under an unturned hook",
-            id,
-            HOOKS,
-            false,
-            z,
-            z,
-            HOOKS.spawn - HOOKS.impact,
-        ),
-        Stuck(
-            "only the hook's turn is undone",
-            q,
-            two_x,
-            false,
-            z,
-            z,
-            Vec3::new(0.0, -2.0, 0.0),
-        ),
-        Stuck(
-            "blocked: position less destination",
-            id,
-            HOOKS,
-            true,
-            pos,
-            ONES,
-            Vec3::new(2.0, 3.0, 4.0),
-        ),
-        Stuck("blocked, turned back", q, HOOKS, true, x2, z, Vec3::new(0.0, -2.0, 0.0)),
+        Stuck { case: "a hit: the nodes, turned back", hook: q, hooks: HOOKS, blocked: false, position: x30, destination: z, offset: Vec3::new(0.0, -1.0, 0.0) },
+        Stuck { case: "a hit under an unturned hook", hook: id, hooks: HOOKS, blocked: false, position: z, destination: z, offset: HOOKS.spawn - HOOKS.impact },
+        Stuck { case: "only the hook's turn is undone", hook: q, hooks: two_x, blocked: false, position: z, destination: z, offset: Vec3::new(0.0, -2.0, 0.0) },
+        Stuck { case: "blocked: position less destination", hook: id, hooks: HOOKS, blocked: true, position: pos, destination: ONES, offset: Vec3::new(2.0, 3.0, 4.0) },
+        Stuck { case: "blocked, turned back", hook: q, hooks: HOOKS, blocked: true, position: x2, destination: z, offset: Vec3::new(0.0, -2.0, 0.0) },
     ];
-    for Stuck(case, hook, hooks, blocked, position, destination, offset) in cases {
+    for Stuck {
+        case,
+        hook,
+        hooks,
+        blocked,
+        position,
+        destination,
+        offset,
+    } in cases
+    {
         let (at, _) = stick_in_target(hook, quarter(), Some(hooks), blocked, position, destination);
         assert!(near(at, offset), "{case}: {at:?}");
     }
@@ -1543,12 +1545,17 @@ fn an_arrow_without_both_nodes_sticks_at_the_hooks_origin() {
 /// turn, in that order. [StickInTarget 0x007E79D0: 0x007E7C6F]
 #[test]
 fn a_stuck_arrows_turn_is_the_hooks_inverse_times_its_own() {
-    // (case, the hook's turn, the arrow's own)
-    let cases = [
-        ("a quarter-turned hook", quarter(), Quat::from_rotation_x(FRAC_PI_2)),
-        ("an unturned hook", Quat::IDENTITY, Quat::from_rotation_y(FRAC_PI_2)),
+    struct Case {
+        case: &'static str,
+        hook: Quat,
+        own: Quat,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 2] = [
+        Case { case: "a quarter-turned hook", hook: quarter(), own: Quat::from_rotation_x(FRAC_PI_2) },
+        Case { case: "an unturned hook", hook: Quat::IDENTITY, own: Quat::from_rotation_y(FRAC_PI_2) },
     ];
-    for (case, hook, own) in cases {
+    for Case { case, hook, own } in cases {
         let (_, turn) = stick_in_target(hook, own, Some(HOOKS), false, Vec3::ZERO, Vec3::ZERO);
         assert!(near_turn(turn, hook.conjugate() * own), "{case}: {turn:?}");
         assert!(
@@ -1565,21 +1572,26 @@ fn a_stuck_arrows_turn_is_the_hooks_inverse_times_its_own() {
 /// offset, in the node's frame. [AttachToHoldNode 0x007E6F70: 0x007E7006..0x007E701B, ScaledXYZ 0x00462010]
 #[test]
 fn a_held_projectile_hangs_along_the_nodes_z_by_its_offset() {
-    // (case, offset, place)
-    let cases = [
-        ("half a metre", 0.5, Vec3::new(0.0, 0.0, 0.5)),
-        ("a negative", -2.0, Vec3::new(0.0, 0.0, -2.0)),
-        ("none", 0.0, Vec3::ZERO),
+    struct Case {
+        case: &'static str,
+        offset: f32,
+        at: Vec3,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "half a metre", offset: 0.5, at: Vec3::new(0.0, 0.0, 0.5) },
+        Case { case: "a negative", offset: -2.0, at: Vec3::new(0.0, 0.0, -2.0) },
+        Case { case: "none", offset: 0.0, at: Vec3::ZERO },
     ];
-    for (case, offset, at) in cases {
+    for Case { case, offset, at } in cases {
         assert_eq!(attach_to_hold_node(offset), at, "{case}");
     }
 }
 
 // The individual impact a script queues.
 
-/// When a script calls SetIndividualImpactAOEEvent, the command shall immediately pop its five arguments and push
-/// nothing. [SetIndividualImpactAOEEvent 0x0065C580: 0x0065C5BF..0x0065C631]
+/// When a script calls SetIndividualImpactAOEEvent, the effect commands shall immediately pop its five arguments and
+/// push nothing. [SetIndividualImpactAOEEvent 0x0065C580: 0x0065C5BF..0x0065C631]
 #[test]
 fn set_individual_impact_aoe_event_pops_five_and_pushes_nothing() {
     let (mut w, area, me) = impact_caller();
@@ -1595,16 +1607,23 @@ fn set_individual_impact_aoe_event_pops_five_and_pushes_nothing() {
     assert_eq!(run(&mut w, None, me, ops).0, [I(7)]);
 }
 
-/// When a script calls SetIndividualImpactAOEEvent, the command shall queue event 1066 to the caller, from it, with
-/// the caster, target and area, the ability, the location's floats and the calling script. [0x0065C580: 0x0065C71E,
-/// 0x0065C71F]
+/// When a script calls SetIndividualImpactAOEEvent, the effect commands shall queue event 1066 to the caller, from it,
+/// with the caster, target and area, the ability, the location's floats and the calling script. [0x0065C580:
+/// 0x0065C71E, 0x0065C71F]
 #[test]
 fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
     let (mut w, area, me) = impact_caller();
     let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let them = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
     let l = location(&mut w, area, Vec3::new(1.0, 2.0, 3.0));
-    cmd(&mut w, None, me, SET_INDIVIDUAL_IMPACT_AOE_EVENT, &[O(caster), O(them), I(12), l, I(0)]).0;
+    cmd(
+        &mut w,
+        None,
+        me,
+        SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        &[O(caster), O(them), I(12), l, I(0)],
+    )
+    .0;
     w.now = IMPACT_SPREAD;
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(
@@ -1618,26 +1637,43 @@ fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
     assert_eq!(q.event.floats, [1.0, 2.0, 3.0]);
     assert_eq!(
         (q.event.strings.as_slice(), q.script.as_deref()),
-        (&["test".to_owned()][..], Some("test"))
+        (&["contract".to_owned()][..], Some("contract"))
     );
 }
 
-/// When a script calls SetIndividualImpactAOEEvent with a base delay of 1000 ms, the queued event shall be due within
-/// 1150 ms and not before 1000 ms. [0x0065C580: nBaseDelay + rand() % 150 at 0x0065C720..0x0065C72F]
+/// When a script calls SetIndividualImpactAOEEvent with a base delay of 1000 ms, the effect commands shall queue the
+/// event due the base delay and the stream's draw below 150 ms later: from the launch state, 1000 ms and its first
+/// draw. [0x0065C580: nBaseDelay + rand() % 150 at 0x0065C720..0x0065C72F]
 #[test]
-fn the_individual_impact_is_due_within_150_ms_of_its_base_delay() {
+fn the_individual_impact_is_due_its_base_delay_and_one_draw_later() {
+    /// The base delay a script gives, ms.
+    const BASE_MS: i32 = 1000;
+    /// The first draw below 150 of the world's stream from its launch state (`Randoms::default`), ms.
+    const FIRST_DRAW_MS: i32 = 0;
     let (mut w, area, me) = impact_caller();
     let l = location(&mut w, area, Vec3::ZERO);
     let start = w.now;
-    cmd(&mut w, None, me, SET_INDIVIDUAL_IMPACT_AOE_EVENT, &[O(me), O(me), I(12), l, I(1000)]).0;
-    w.now = start + 0.999;
-    assert!(w.next_due().is_none(), "not before the base delay");
-    w.now = start + 1.0 + IMPACT_SPREAD;
-    assert_eq!(w.next_due().map(|q| q.event.kind), Some(INDIVIDUAL_IMPACT));
+    cmd(
+        &mut w,
+        None,
+        me,
+        SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        &[O(me), O(me), I(12), l, I(BASE_MS)],
+    );
+    w.now = start + 10.0;
+    let queued = w.next_due().expect("queued");
+    assert_eq!(queued.event.kind, INDIVIDUAL_IMPACT);
+    let due_ms = ((queued.at - start) * 1000.0).round() as i32;
+    assert_eq!(
+        due_ms,
+        BASE_MS + FIRST_DRAW_MS,
+        "the base delay and the stream's first draw"
+    );
 }
 
-/// When a script queues the individual impact with a negative delay, the event shall be due immediately while the time
-/// of day stays at or above 0, and not within 1000 s when it does not. [the due time 0x00A35B90]
+/// When a script queues the individual impact with a negative delay, the effect commands shall queue the event due
+/// immediately while the time of day stays at or above 0, and not within 1000 s when it does not. [the due time
+/// 0x00A35B90]
 #[test]
 fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
     /// Fixture: a delay of twice the spread before now, ms.
@@ -1650,7 +1686,14 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
             let (day, _) = w.world_timer();
             w.set_clocks(day, 0, 0.0);
         }
-        cmd(&mut w, None, me, SET_INDIVIDUAL_IMPACT_AOE_EVENT, &[O(me), O(me), I(12), l, I(EARLY)]).0;
+        cmd(
+            &mut w,
+            None,
+            me,
+            SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+            &[O(me), O(me), I(12), l, I(EARLY)],
+        )
+        .0;
         if at_start {
             w.now += 1000.0;
         }
@@ -1658,14 +1701,21 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
     }
 }
 
-/// When a save writes the queued individual impact, the AIMaster shall write it as the named script event (0x1D) with
-/// its base fields alone, and deliver it as that event. [0x0065C580: PUSH 0x1d at 0x0065C71C; CCObject::EventHandler
+/// When a save writes the queued individual impact, the world shall write it as the named script event (0x1D) with its
+/// base fields alone, and deliver it as that event. [0x0065C580: PUSH 0x1d at 0x0065C71C; CCObject::EventHandler
 /// 0x00698A50, 0x00698B2D; CAIEvent::WriteToSave 0x0079BF10]
 #[test]
 fn the_individual_impact_is_saved_and_given_as_the_named_script_event() {
     let (mut w, area, me) = impact_caller();
     let l = location(&mut w, area, Vec3::ZERO);
-    cmd(&mut w, None, me, SET_INDIVIDUAL_IMPACT_AOE_EVENT, &[O(me), O(me), I(12), l, I(0)]).0;
+    cmd(
+        &mut w,
+        None,
+        me,
+        SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        &[O(me), O(me), I(12), l, I(0)],
+    )
+    .0;
     let written = w.write_event_queue();
     let [one] = &written[..] else {
         panic!("one event written")
@@ -1754,7 +1804,10 @@ fn fire_model_row(world: &mut World, row: i32) -> u32 {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
     let to = Vec3::new(0.0, 1.0, 0.0);
-    rule(world, Some(&ModelRows), |f| f.fire_projectile(row, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)).0
+    rule(world, Some(&ModelRows), |f| {
+        f.fire_projectile(row, Vec3::ZERO, to, OBJECT_INVALID, 0, false, me)
+    })
+    .0
 }
 
 /// A world with two areas and the hero controlled, in the area `hero_in` indexes (in none for `None`).
@@ -1824,14 +1877,7 @@ fn push_vector(ops: &mut Vec<Op>, v: Vec3) {
 }
 
 /// A script calling FireProjectile (0xC1) with these arguments: pushed last to first, so nType is popped first.
-fn fire_projectile_ops(
-    kind: i32,
-    source: Vec3,
-    point: Vec3,
-    crust: i32,
-    wide: i32,
-    event_target: u32,
-) -> Vec<Op> {
+fn fire_projectile_ops(kind: i32, source: Vec3, point: Vec3, crust: i32, wide: i32, event_target: u32) -> Vec<Op> {
     let mut ops = vec![
         Op::Const(Value::Object(event_target)),
         Op::Const(Value::Int(wide)),

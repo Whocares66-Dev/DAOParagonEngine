@@ -69,7 +69,7 @@ fn listing(effects: Vec<EffectData>) -> (World, u32) {
 
 /// The id of the effect that owns the creature's animation.
 fn top_id(w: &World, c: u32) -> Option<i32> {
-    top_animation_effect(w.get(c).unwrap()).map(|e| e.id)
+    top_animation_effect(object_of(&w, c)).map(|e| e.id)
 }
 
 /// A creature in an area of its own world, with no command.
@@ -103,18 +103,22 @@ fn shown_of_duration(duration_type: i32) -> EffectData {
 fn queued_for(w: &mut World, c: u32, e: EffectData) -> CommandData {
     w.get_mut(c).unwrap().effects.push(e);
     assert!(update_execute_effect(w, c));
-    w.get(c).unwrap().commands[0].clone()
+    commands_of(&w, c)[0].clone()
 }
 
 /// The kinds of the creature's queued commands, in order.
 fn queue_kinds(w: &World, c: u32) -> Vec<i32> {
-    w.get(c).unwrap().commands.iter().map(|q| q.kind).collect()
+    commands_of(&w, c).iter().map(|q| q.kind).collect()
 }
 
 // The top: which effect owns the holder's animation.
 
 /// One case of the top: the effects listed, in order, and the id of the top.
-struct TopCase(&'static str, Vec<EffectData>, Option<i32>);
+struct TopCase {
+    case: &'static str,
+    effects: Vec<EffectData>,
+    top: Option<i32>,
+}
 
 /// Whenever an object lists effects, the effect list shall immediately give its animation to the effect of highest
 /// animation priority above 0, the later of equals. [EffectList::AddEffect 0x00A64900, FindTopAnimationEffect
@@ -135,41 +139,18 @@ fn the_top_is_the_highest_priority_above_0_the_later_of_equals() {
         invalid: true,
         ..ranked(2, LOOP_ROW, 9)
     };
+    #[rustfmt::skip]
     let cases = [
-        TopCase("an empty list has none", vec![], None),
-        TopCase(
-            "0 or below owns nothing",
-            vec![ranked(1, LOOP_ROW, 0), ranked(2, LOOP_ROW, -4)],
-            None,
-        ),
-        TopCase(
-            "the one above 0",
-            vec![ranked(1, LOOP_ROW, 1), ranked(2, LOOP_ROW, -4)],
-            Some(1),
-        ),
-        TopCase(
-            "no animation ranks 0",
-            vec![ranked(1, LOOP_ROW, 2), ranked(2, 0, 9)],
-            Some(1),
-        ),
-        TopCase(
-            "a lower one listed later",
-            vec![ranked(1, LOOP_ROW, 5), ranked(2, LOOP_ROW, 3)],
-            Some(1),
-        ),
-        TopCase(
-            "the later of equals",
-            vec![ranked(1, LOOP_ROW, 5), ranked(2, LOOP_ROW, 5)],
-            Some(2),
-        ),
-        TopCase("a death's 999 over a later 998", vec![death, paralysis], Some(1)),
-        TopCase(
-            "one made invalid after its listing",
-            vec![ranked(1, LOOP_ROW, 5), invalid],
-            Some(2),
-        ),
+        TopCase { case: "an empty list has none", effects: vec![], top: None },
+        TopCase { case: "0 or below owns nothing", effects: vec![ranked(1, LOOP_ROW, 0), ranked(2, LOOP_ROW, -4)], top: None },
+        TopCase { case: "the one above 0", effects: vec![ranked(1, LOOP_ROW, 1), ranked(2, LOOP_ROW, -4)], top: Some(1) },
+        TopCase { case: "no animation ranks 0", effects: vec![ranked(1, LOOP_ROW, 2), ranked(2, 0, 9)], top: Some(1) },
+        TopCase { case: "a lower one listed later", effects: vec![ranked(1, LOOP_ROW, 5), ranked(2, LOOP_ROW, 3)], top: Some(1) },
+        TopCase { case: "the later of equals", effects: vec![ranked(1, LOOP_ROW, 5), ranked(2, LOOP_ROW, 5)], top: Some(2) },
+        TopCase { case: "a death's 999 over a later 998", effects: vec![death, paralysis], top: Some(1) },
+        TopCase { case: "one made invalid after its listing", effects: vec![ranked(1, LOOP_ROW, 5), invalid], top: Some(2) },
     ];
-    for TopCase(case, effects, top) in cases {
+    for TopCase { case, effects, top } in cases {
         let (w, c) = listing(effects);
         assert_eq!(top_id(&w, c), top, "{case}");
     }
@@ -191,80 +172,65 @@ fn the_top_is_the_highest_priority_above_0_the_later_of_equals() {
         ..Tables::NONE
     };
     let (mut w, c) = holder("");
-    // (case, the type applied, its duration type, the top after)
-    let applies = [
-        ("priority 0 owns nothing", UNRANKED, DURATION_PERMANENT, None),
-        (
-            "a row of priority 5 takes it",
-            SCRIPTED,
-            DURATION_PERMANENT,
-            Some(SCRIPTED),
-        ),
-        (
-            "a lower priority does not take it",
-            LOW,
-            DURATION_PERMANENT,
-            Some(SCRIPTED),
-        ),
-        ("the later of equals takes it", EQUAL, DURATION_PERMANENT, Some(EQUAL)),
-        (
-            "a death-duration effect ranks 999",
-            TYPE_DEATH,
-            DURATION_DEATH,
-            Some(TYPE_DEATH),
-        ),
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        duration_type: i32,
+        after: Option<i32>,
+    }
+    #[rustfmt::skip]
+    let applies: [Case; 5] = [
+        Case { case: "priority 0 owns nothing", kind: UNRANKED, duration_type: DURATION_PERMANENT, after: None },
+        Case { case: "a row of priority 5 takes it", kind: SCRIPTED, duration_type: DURATION_PERMANENT, after: Some(SCRIPTED) },
+        Case { case: "a lower priority does not take it", kind: LOW, duration_type: DURATION_PERMANENT, after: Some(SCRIPTED) },
+        Case { case: "the later of equals takes it", kind: EQUAL, duration_type: DURATION_PERMANENT, after: Some(EQUAL) },
+        Case { case: "a death-duration effect ranks 999", kind: TYPE_DEATH, duration_type: DURATION_DEATH, after: Some(TYPE_DEATH) },
     ];
-    for (case, kind, duration_type, after) in applies {
+    for Case {
+        case,
+        kind,
+        duration_type,
+        after,
+    } in applies
+    {
         apply_kind(&mut w, Some(&ROWS), c, kind, duration_type, 0.0);
         assert_eq!(top(&w, c), after, "applied: {case}");
     }
 }
 
 /// One case of an effect's rank: its type, duration type, animation and stored priority, and the rank.
-struct RankCase(&'static str, i32, i32, i32, i32, i32);
+struct RankCase {
+    case: &'static str,
+    kind: i32,
+    duration_type: i32,
+    animation: i32,
+    priority: i32,
+    rank: i32,
+}
 
-/// When the effect list ranks an effect, it shall immediately rank a death-duration effect 999, a scripted type with no
-/// animation 0, and any other at its stored priority. [CGameEffect::GetAnimationPriority 0x00A65380: 0x00A65386,
-/// 0x00A65395; the paralysis handler's 998 at 0x007A05D0]
+/// When the effect list ranks an effect, the effect list shall immediately rank a death-duration effect 999, a scripted
+/// type with no animation 0, and any other at its stored priority. [CGameEffect::GetAnimationPriority 0x00A65380:
+/// 0x00A65386, 0x00A65395; the paralysis handler's 998 at 0x007A05D0]
 #[test]
 fn an_effects_rank_is_its_stored_priority_a_death_999_a_scripted_type_without_animation_0() {
+    #[rustfmt::skip]
     let cases = [
-        RankCase("the overwhelm's row", OVERWHELMING, DURATION_TEMPORARY, 2019, 10, 10),
-        RankCase("the knockdown's row", KNOCKDOWN, DURATION_TEMPORARY, 148, 981, 981),
-        RankCase(
-            "a scripted type with no animation",
-            KNOCKDOWN,
-            DURATION_TEMPORARY,
-            0,
-            981,
-            0,
-        ),
-        RankCase(
-            "a death-duration effect",
-            TYPE_DEATH,
-            DURATION_DEATH,
-            250,
-            0,
-            DEATH_PRIORITY,
-        ),
-        RankCase(
-            "a paralysis: its handler's",
-            TYPE_PARALYZE,
-            DURATION_TEMPORARY,
-            0,
-            PARALYZE_PRIORITY,
-            998,
-        ),
-        RankCase(
-            "a native type with none stored",
-            TYPE_VISUAL_EFFECT,
-            DURATION_TEMPORARY,
-            0,
-            0,
-            0,
-        ),
+        RankCase { case: "the overwhelm's row", kind: OVERWHELMING, duration_type: DURATION_TEMPORARY, animation: 2019, priority: 10, rank: 10 },
+        RankCase { case: "the knockdown's row", kind: KNOCKDOWN, duration_type: DURATION_TEMPORARY, animation: 148, priority: 981, rank: 981 },
+        RankCase { case: "a scripted type with no animation", kind: KNOCKDOWN, duration_type: DURATION_TEMPORARY, animation: 0, priority: 981, rank: 0 },
+        RankCase { case: "a death-duration effect", kind: TYPE_DEATH, duration_type: DURATION_DEATH, animation: 250, priority: 0, rank: DEATH_PRIORITY },
+        RankCase { case: "a paralysis: its handler's", kind: TYPE_PARALYZE, duration_type: DURATION_TEMPORARY, animation: 0, priority: PARALYZE_PRIORITY, rank: 998 },
+        RankCase { case: "a native type with none stored", kind: TYPE_VISUAL_EFFECT, duration_type: DURATION_TEMPORARY, animation: 0, priority: 0, rank: 0 },
     ];
-    for RankCase(case, kind, duration_type, animation, priority, rank) in cases {
+    for RankCase {
+        case,
+        kind,
+        duration_type,
+        animation,
+        priority,
+        rank,
+    } in cases
+    {
         let e = EffectData {
             kind,
             duration_type,
@@ -348,7 +314,15 @@ fn an_ended_top_owns_the_animation_until_the_holders_update_drops_it() {
 
 /// One case of an instant apply: the appearance, the type, the script's seconds, and the duration type and duration
 /// (whole ms) it is listed with, within the tolerance (the clip's seconds truncated to whole milliseconds may lose one).
-struct InstantCase(&'static str, i32, i32, f32, i32, i32, i32);
+struct InstantCase {
+    case: &'static str,
+    appearance: i32,
+    kind: i32,
+    seconds: f32,
+    duration_type: i32,
+    ms: i32,
+    tolerance: i32,
+}
 
 /// When an instant effect whose animation ranks above 0 is applied to a creature, the effects manager shall immediately
 /// make it temporary for its clip's length in the creature's tree. [ApplyEffect
@@ -356,41 +330,27 @@ struct InstantCase(&'static str, i32, i32, f32, i32, i32, i32);
 #[test]
 fn an_instant_animated_effect_becomes_temporary_for_its_clip() {
     let rows = knockdown_rows();
+    #[rustfmt::skip]
     let cases = [
-        InstantCase(
-            "the knockdown in appearance 27's tree",
-            27,
-            KNOCKDOWN,
-            5.0,
-            DURATION_TEMPORARY,
-            1167,
-            1,
-        ),
-        InstantCase(
-            "the knockdown in any other tree",
-            0,
-            KNOCKDOWN,
-            0.0,
-            DURATION_TEMPORARY,
-            1367,
-            1,
-        ),
-        InstantCase(
-            "an effect with no animation stays instant",
-            0,
-            TYPE_DAMAGE,
-            0.0,
-            DURATION_INSTANT,
-            0,
-            0,
-        ),
+        InstantCase { case: "the knockdown in appearance 27's tree", appearance: 27, kind: KNOCKDOWN, seconds: 5.0, duration_type: DURATION_TEMPORARY, ms: 1167, tolerance: 1 },
+        InstantCase { case: "the knockdown in any other tree", appearance: 0, kind: KNOCKDOWN, seconds: 0.0, duration_type: DURATION_TEMPORARY, ms: 1367, tolerance: 1 },
+        InstantCase { case: "an effect with no animation stays instant", appearance: 0, kind: TYPE_DAMAGE, seconds: 0.0, duration_type: DURATION_INSTANT, ms: 0, tolerance: 0 },
     ];
-    for InstantCase(case, appearance, kind, seconds, duration_type, ms, tolerance) in cases {
+    for InstantCase {
+        case,
+        appearance,
+        kind,
+        seconds,
+        duration_type,
+        ms,
+        tolerance,
+    } in cases
+    {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
         w.get_mut(c).unwrap().appearance = appearance;
         apply_by(&mut w, Some(&rows), c, c, kind, DURATION_INSTANT, seconds);
-        let e = &w.get(c).unwrap().effects[0];
+        let e = &list_of(&w, c)[0];
         assert_eq!(e.duration_type, duration_type, "{case}");
         assert!((e.duration_ms - ms).abs() <= tolerance, "{case}: {}", e.duration_ms);
     }
@@ -398,7 +358,7 @@ fn an_instant_animated_effect_becomes_temporary_for_its_clip() {
     let mut e = held(TYPE_PARALYZE, DURATION_INSTANT, 0, 0, FIRST_ID);
     e.animation = 148;
     let (w, c) = held_paralysis(e);
-    let listed = &w.get(c).unwrap().effects[0];
+    let listed = &list_of(&w, c)[0];
     assert_eq!(
         (listed.duration_type, listed.duration_ms),
         (DURATION_INSTANT, 0),
@@ -440,7 +400,7 @@ fn a_second_instant_animated_effect_of_a_listed_type_is_refused() {
         "an ended one listed: refused"
     );
     update(&mut w, Some(&data), c);
-    assert!(w.get(c).unwrap().effects.is_empty());
+    assert!(list_of(&w, c).is_empty());
     apply_kind(&mut w, Some(&data), c, KNOCKDOWN, DURATION_INSTANT, 0.0);
     assert_eq!(
         listed(&w, c),
@@ -512,7 +472,7 @@ fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
         apply_by(&mut w, Some(data), c, c, kind, DURATION_TEMPORARY, seconds);
-        let got = w.get(c).unwrap().effects[0].duration_ms;
+        let got = list_of(&w, c)[0].duration_ms;
         assert!((got - ms).abs() <= tolerance, "{case}: {got}");
     }
     // Applied again: the clip is added again, the elapsed time left.
@@ -531,13 +491,20 @@ fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
     rule(&mut w, Some(&clips), |f| {
         crate::game::effects::suspend::apply_all_effects(f, c, Notify::Quiet)
     });
-    let e = &w.get(c).unwrap().effects[0];
+    let e = &list_of(&w, c)[0];
     assert_eq!((e.duration_ms, e.elapsed_ms), (2500, 300), "applied again");
 }
 
 /// One case of a lengthened effect's end: the duration type, the script's seconds, whether the clip loops, the last
 /// update it stands at and the update it ends at (the world's seconds; the clip is 1.5 s, applied at 10.0).
-struct EndCase(&'static str, i32, f32, bool, f64, f64);
+struct EndCase {
+    case: &'static str,
+    duration_type: i32,
+    seconds: f32,
+    loops: bool,
+    stands: f64,
+    ends: f64,
+}
 
 /// When a clip has lengthened an effect, the effects holder shall end it with REMOVE_EFFECT at the first of its updates
 /// that reaches the duration and the clip, and at none before. [ApplyEffect 0x007A0E30, 0x007A1202 and 0x007A1244;
@@ -545,33 +512,21 @@ struct EndCase(&'static str, i32, f32, bool, f64, f64);
 #[test]
 fn a_lengthened_effect_ends_at_the_update_that_reaches_its_duration_and_clip() {
     const CLIP: f32 = 1.5;
+    #[rustfmt::skip]
     let cases = [
-        EndCase(
-            "an instant one: the clip alone",
-            DURATION_INSTANT,
-            0.0,
-            false,
-            11.4,
-            11.5,
-        ),
-        EndCase(
-            "a temporary one: 0.5 s and the clip",
-            DURATION_TEMPORARY,
-            0.5,
-            false,
-            11.9,
-            12.0,
-        ),
-        EndCase(
-            "a temporary one whose clip loops: 0.5 s",
-            DURATION_TEMPORARY,
-            0.5,
-            true,
-            10.4,
-            10.5,
-        ),
+        EndCase { case: "an instant one: the clip alone", duration_type: DURATION_INSTANT, seconds: 0.0, loops: false, stands: 11.4, ends: 11.5 },
+        EndCase { case: "a temporary one: 0.5 s and the clip", duration_type: DURATION_TEMPORARY, seconds: 0.5, loops: false, stands: 11.9, ends: 12.0 },
+        EndCase { case: "a temporary one whose clip loops: 0.5 s", duration_type: DURATION_TEMPORARY, seconds: 0.5, loops: true, stands: 10.4, ends: 10.5 },
     ];
-    for EndCase(case, duration_type, seconds, loops, stands, ends) in cases {
+    for EndCase {
+        case,
+        duration_type,
+        seconds,
+        loops,
+        stands,
+        ends,
+    } in cases
+    {
         let data = Tree {
             rows: Fixture::default()
                 .tables(
@@ -599,34 +554,35 @@ fn a_lengthened_effect_ends_at_the_update_that_reaches_its_duration_and_clip() {
             Some(REMOVE_EFFECT_EVENT),
             "{case}: ended at {ends}"
         );
-        assert!(w.get(c).unwrap().effects.is_empty(), "{case}: dropped by that update");
+        assert!(list_of(&w, c).is_empty(), "{case}: dropped by that update");
     }
 }
 
 // The execute-effect command queued for an effect.
 
 /// One case of a queuing: the effect, and whether a top above it is listed first.
-struct QueueCase(&'static str, EffectData, bool);
+struct QueueCase {
+    case: &'static str,
+    e: EffectData,
+    under_a_top: bool,
+}
 
-/// When an effect whose animation ranks above 0 is applied to an object with no execute-effect command, the object shall
-/// immediately queue one, static, whatever the effect's duration type. [CCObject::QueueEffectAnimation 0x006977C0,
-/// the `JZ` at 0x00697817; QueueExecuteEffect 0x00695F20]
+/// When an effect whose animation ranks above 0 is applied to an object with no execute-effect command, the
+/// execute-effect sub-action shall immediately queue one on it, static, whatever the effect's duration type.
+/// [CCObject::QueueEffectAnimation 0x006977C0, the `JZ` at 0x00697817; QueueExecuteEffect 0x00695F20]
 #[test]
 fn an_effect_whose_animation_ranks_queues_execute_effect_where_none_is() {
+    #[rustfmt::skip]
     let cases = [
-        QueueCase("a temporary one", animated(DURATION_TEMPORARY, 3), false),
-        QueueCase("a permanent one", animated(DURATION_PERMANENT, 3), false),
-        QueueCase("an instant one", animated(DURATION_INSTANT, 3), false),
-        QueueCase("a death, which ranks 999", animated(DURATION_DEATH, 0), false),
-        QueueCase(
-            "a temporary one under a higher top",
-            animated(DURATION_TEMPORARY, 3),
-            true,
-        ),
-        QueueCase("an instant one under a higher top", animated(DURATION_INSTANT, 3), true),
-        QueueCase("a death under a higher top", animated(DURATION_DEATH, 0), true),
+        QueueCase { case: "a temporary one", e: animated(DURATION_TEMPORARY, 3), under_a_top: false },
+        QueueCase { case: "a permanent one", e: animated(DURATION_PERMANENT, 3), under_a_top: false },
+        QueueCase { case: "an instant one", e: animated(DURATION_INSTANT, 3), under_a_top: false },
+        QueueCase { case: "a death, which ranks 999", e: animated(DURATION_DEATH, 0), under_a_top: false },
+        QueueCase { case: "a temporary one under a higher top", e: animated(DURATION_TEMPORARY, 3), under_a_top: true },
+        QueueCase { case: "an instant one under a higher top", e: animated(DURATION_INSTANT, 3), under_a_top: true },
+        QueueCase { case: "a death under a higher top", e: animated(DURATION_DEATH, 0), under_a_top: true },
     ];
-    for QueueCase(case, e, under_a_top) in cases {
+    for QueueCase { case, e, under_a_top } in cases {
         let mut w = World::default();
         let c = drawn(&mut w, "");
         if under_a_top {
@@ -634,7 +590,7 @@ fn an_effect_whose_animation_ranks_queues_execute_effect_where_none_is() {
         }
         queue_effect_animation(&mut w, c, &e);
         assert_eq!(execute_effects(&w, c), 1, "{case}");
-        let front = w.get(c).unwrap().commands.front().map(|q| (q.kind, q.is_static));
+        let front = commands_of(&w, c).front().map(|q| (q.kind, q.is_static));
         assert_eq!(front, Some((EXECUTE_EFFECT, true)), "{case}");
     }
     // Any object: every CCObject makes the effects list (`CCObject::CCObject` 0x00699A13, tested at 0x006977C3).
@@ -650,8 +606,8 @@ fn an_effect_whose_animation_ranks_queues_execute_effect_where_none_is() {
     assert_eq!(execute_effects(&w, q), 1, "a placeable given the overwhelm by a script");
 }
 
-/// If an effect's animation priority is 0 or below, then the object shall never queue an execute-effect command for it.
-/// [QueueEffectAnimation 0x006977C0, the `JLE` at 0x00697807]
+/// If an effect's animation priority is 0 or below, then the execute-effect sub-action shall never queue an
+/// execute-effect command for it. [QueueEffectAnimation 0x006977C0, the `JLE` at 0x00697807]
 #[test]
 fn an_effect_whose_animation_does_not_rank_queues_nothing() {
     let no_row = EffectData {
@@ -674,66 +630,45 @@ fn an_effect_whose_animation_does_not_rank_queues_nothing() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     w.get_mut(c).unwrap().current = Some(command(WAIT));
-    apply_by(&mut w, Some(&overwhelm_rows()), c, c, TYPE_DAMAGE, DURATION_TEMPORARY, 3.0);
-    let o = w.get(c).unwrap();
+    apply_by(
+        &mut w,
+        Some(&overwhelm_rows()),
+        c,
+        c,
+        TYPE_DAMAGE,
+        DURATION_TEMPORARY,
+        3.0,
+    );
+    let o = object_of(&w, c);
     assert_eq!(o.current.as_ref().map(|q| q.kind), Some(WAIT), "a damage effect");
     assert!(o.commands.is_empty(), "a damage effect");
 }
 
 /// One case of an object with an execute-effect command: the top's priority (none listed), the effect, and whether a
 /// second is queued.
-struct BusyCase(&'static str, Option<i32>, EffectData, bool);
+struct BusyCase {
+    case: &'static str,
+    top: Option<i32>,
+    e: EffectData,
+    another: bool,
+}
 
-/// While an object has an execute-effect command current or queued, the object shall queue another only for an instant
-/// effect ranking at or above its top. [QueueEffectAnimation 0x006977C0: 0x006977DA, 0x006977E4, the `JGE` at
-/// 0x006977F7]
+/// While an object has an execute-effect command current or queued, the execute-effect sub-action shall queue another
+/// only for an instant effect ranking at or above its top. [QueueEffectAnimation 0x006977C0: 0x006977DA, 0x006977E4,
+/// the `JGE` at 0x006977F7]
 #[test]
 fn with_an_execute_effect_there_only_an_instant_at_or_above_the_top_queues_another() {
+    #[rustfmt::skip]
     let cases = [
-        BusyCase(
-            "a temporary one far above the top",
-            Some(1),
-            animated(DURATION_TEMPORARY, 500),
-            false,
-        ),
-        BusyCase(
-            "a permanent one far above the top",
-            Some(1),
-            animated(DURATION_PERMANENT, 500),
-            false,
-        ),
-        BusyCase(
-            "an instant one equal to the top",
-            Some(5),
-            animated(DURATION_INSTANT, 5),
-            true,
-        ),
-        BusyCase(
-            "an instant one above the top",
-            Some(5),
-            animated(DURATION_INSTANT, 6),
-            true,
-        ),
-        BusyCase(
-            "an instant one below the top",
-            Some(5),
-            animated(DURATION_INSTANT, 4),
-            false,
-        ),
-        BusyCase(
-            "an instant one with no effect listed",
-            None,
-            animated(DURATION_INSTANT, 50),
-            false,
-        ),
-        BusyCase(
-            "an instant one over one that does not rank",
-            Some(0),
-            animated(DURATION_INSTANT, 50),
-            false,
-        ),
+        BusyCase { case: "a temporary one far above the top", top: Some(1), e: animated(DURATION_TEMPORARY, 500), another: false },
+        BusyCase { case: "a permanent one far above the top", top: Some(1), e: animated(DURATION_PERMANENT, 500), another: false },
+        BusyCase { case: "an instant one equal to the top", top: Some(5), e: animated(DURATION_INSTANT, 5), another: true },
+        BusyCase { case: "an instant one above the top", top: Some(5), e: animated(DURATION_INSTANT, 6), another: true },
+        BusyCase { case: "an instant one below the top", top: Some(5), e: animated(DURATION_INSTANT, 4), another: false },
+        BusyCase { case: "an instant one with no effect listed", top: None, e: animated(DURATION_INSTANT, 50), another: false },
+        BusyCase { case: "an instant one over one that does not rank", top: Some(0), e: animated(DURATION_INSTANT, 50), another: false },
     ];
-    for BusyCase(case, top, e, another) in cases {
+    for BusyCase { case, top, e, another } in cases {
         for queued in [false, true] {
             let mut w = World::default();
             let c = drawn(&mut w, "");
@@ -763,14 +698,14 @@ fn with_an_execute_effect_there_only_an_instant_at_or_above_the_top_queues_anoth
     apply_by(&mut w, Some(&rows), killer, victim, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     frame(&mut w, None);
     assert!(w.is_dead(victim));
-    let current = w.get(victim).unwrap().current.as_ref().map(|q| q.kind);
+    let current = current_of(&w, victim).as_ref().map(|q| q.kind);
     assert_eq!(current, Some(EXECUTE_EFFECT), "a death: the 32 under way shows it");
     assert_eq!(queue_kinds(&w, victim), [WAIT], "a death: the queue kept");
 }
 
-/// When the object queues an execute-effect command, it shall immediately put it in front, static and not the player's,
-/// the command under way and each queued command not static dropped. [QueueExecuteEffect 0x00695F20: 0x00695FB0 to
-/// 0x00695FB6; QueueNewCommand 0x0073D000 with commands.gda's add behaviour 2]
+/// When an execute-effect command is queued, the execute-effect sub-action shall immediately put it in front, static
+/// and not the player's, the command under way and each queued command not static dropped. [QueueExecuteEffect
+/// 0x00695F20: 0x00695FB0 to 0x00695FB6; QueueNewCommand 0x0073D000 with commands.gda's add behaviour 2]
 #[test]
 fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
     let mut w = World::default();
@@ -798,7 +733,7 @@ fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
     o.commands.push_back(command(ATTACK));
     o.commands.push_back(kept);
     queued_for(&mut w, c, shown_of_duration(DURATION_TEMPORARY));
-    assert!(w.get(c).unwrap().current.is_none(), "the command under way dropped");
+    assert!(current_of(&w, c).is_none(), "the command under way dropped");
     assert_eq!(
         queue_kinds(&w, c),
         [EXECUTE_EFFECT, PLAY_ANIMATION],
@@ -807,29 +742,38 @@ fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
     // Taken as current, the 32 is static: a later hard clear leaves it (ClearCurrentCommand 0x0073C730).
     w.start_next(c, None);
     crate::game::commands::queue::queue_command_front(&mut w, c, command(WAIT), 2);
-    let current = w.get(c).unwrap().current.as_ref().map(|q| q.kind);
+    let current = current_of(&w, c).as_ref().map(|q| q.kind);
     assert_eq!(current, Some(EXECUTE_EFFECT), "under way, it stays");
 }
 
 /// One case of a use cleared: the tables, the effect's type and seconds, and the ability used.
-struct UseCase(&'static str, Fixture, i32, f32, i32);
+struct UseCase {
+    case: &'static str,
+    rows: Fixture,
+    kind: i32,
+    seconds: f32,
+    ability: i32,
+}
 
-/// When an execute-effect command is queued over a use of an ability under way, the object shall immediately queue
-/// COMMAND_COMPLETE for the use with COMMAND_FAILED_COMMAND_CLEARED and the ability. [QueueExecuteEffect 0x00695F20,
-/// ClearAllCommands(1, 0); the werewolf lair's casters, #213; Cone of Cold in Eluvian, 2026-10-30]
+/// When an execute-effect command is queued over a use of an ability under way, the execute-effect sub-action shall
+/// immediately queue COMMAND_COMPLETE for the use with COMMAND_FAILED_COMMAND_CLEARED and the ability.
+/// [QueueExecuteEffect 0x00695F20, ClearAllCommands(1, 0); the werewolf lair's casters, #213; Cone of Cold in Eluvian,
+/// 2026-10-30]
 #[test]
 fn an_execute_effect_queued_over_a_use_ends_it_cleared() {
+    #[rustfmt::skip]
     let cases = [
-        UseCase(
-            "the Overwhelm's caster",
-            overwhelm_rows(),
-            OVERWHELMING,
-            2.0,
-            OVERWHELM_USE,
-        ),
-        UseCase("a cone's caster", cone_rows(), CONE_CASTING, 1.5, CONE_USE),
+        UseCase { case: "the Overwhelm's caster", rows: overwhelm_rows(), kind: OVERWHELMING, seconds: 2.0, ability: OVERWHELM_USE },
+        UseCase { case: "a cone's caster", rows: cone_rows(), kind: CONE_CASTING, seconds: 1.5, ability: CONE_USE },
     ];
-    for UseCase(case, rows, kind, seconds, ability) in cases {
+    for UseCase {
+        case,
+        rows,
+        kind,
+        seconds,
+        ability,
+    } in cases
+    {
         let mut w = World::default();
         let caster = drawn(&mut w, "keeper");
         let o = w.get_mut(caster).unwrap();
@@ -840,7 +784,7 @@ fn an_execute_effect_queued_over_a_use_ends_it_cleared() {
         });
         o.commands.push_back(command(WAIT));
         apply_by(&mut w, Some(&rows), caster, caster, kind, DURATION_TEMPORARY, seconds);
-        let o = w.get(caster).unwrap();
+        let o = object_of(&w, caster);
         assert!(o.current.is_none(), "{case}");
         assert_eq!(o.previous.as_ref().map(|q| q.kind), Some(USE_ABILITY), "{case}");
         assert_eq!(queue_kinds(&w, caster), [EXECUTE_EFFECT], "{case}: the wait dropped");
@@ -851,34 +795,30 @@ fn an_execute_effect_queued_over_a_use_ends_it_cleared() {
 }
 
 /// One case of a command's data: the effect, and the ints and objects the command carries.
-struct DataCase(&'static str, EffectData, Vec<i32>, Vec<u32>);
+struct DataCase {
+    case: &'static str,
+    e: EffectData,
+    ints: Vec<i32>,
+    objects: Vec<u32>,
+}
 
-/// When the object queues an execute-effect command for an instant effect, it shall immediately give it int 1 the
-/// animation, int 2 the rank and object 1 the creator, else nothing. [QueueExecuteEffect
-/// 0x00695F20: 0x00695F71 to 0x00695FA9; Stub::GetDword_0x34 0x00A53690]
+/// When an execute-effect command is queued for an instant effect, the execute-effect sub-action shall immediately give
+/// it int 1 the animation, int 2 the rank and object 1 the creator, else nothing. [QueueExecuteEffect 0x00695F20:
+/// 0x00695F71 to 0x00695FA9; Stub::GetDword_0x34 0x00A53690]
 #[test]
 fn an_instant_effects_execute_effect_carries_its_animation_rank_and_creator() {
     let feign = EffectData {
         duration_type: DURATION_INSTANT,
         ..ranked(1, 250, 997)
     };
+    #[rustfmt::skip]
     let cases = [
-        DataCase(
-            "an instant one",
-            shown_of_duration(DURATION_INSTANT),
-            vec![0, 7, 5],
-            vec![OBJECT_INVALID, 9],
-        ),
-        DataCase(
-            "an instant feign death",
-            feign,
-            vec![0, 250, 997],
-            vec![OBJECT_INVALID, 0],
-        ),
-        DataCase("a temporary one", shown_of_duration(DURATION_TEMPORARY), vec![], vec![]),
-        DataCase("a permanent one", shown_of_duration(DURATION_PERMANENT), vec![], vec![]),
+        DataCase { case: "an instant one", e: shown_of_duration(DURATION_INSTANT), ints: vec![0, 7, 5], objects: vec![OBJECT_INVALID, 9] },
+        DataCase { case: "an instant feign death", e: feign, ints: vec![0, 250, 997], objects: vec![OBJECT_INVALID, 0] },
+        DataCase { case: "a temporary one", e: shown_of_duration(DURATION_TEMPORARY), ints: vec![], objects: vec![] },
+        DataCase { case: "a permanent one", e: shown_of_duration(DURATION_PERMANENT), ints: vec![], objects: vec![] },
     ];
-    for DataCase(case, e, ints, objects) in cases {
+    for DataCase { case, e, ints, objects } in cases {
         let mut w = World::default();
         let c = idle(&mut w);
         let queued = queued_for(&mut w, c, e);
@@ -895,7 +835,7 @@ fn an_instant_effects_execute_effect_carries_its_animation_rank_and_creator() {
         knock.duration_type = DURATION_INSTANT;
         f.execute_effect(c, &knock);
     });
-    let o = w.get(c).unwrap();
+    let o = object_of(&w, c);
     assert_eq!(
         o.current.as_ref().map(|q| q.kind),
         Some(EXECUTE_EFFECT),
@@ -925,21 +865,27 @@ enum Before {
     WaitsOnly,
 }
 
-/// When a creature's update runs, the creature shall immediately queue an execute-effect command for a valid top effect
-/// it has none current or queued for, and none otherwise. [CCCreature::Update 0x006BE4B0, 0x006BE6FF to 0x006BE720;
-/// CCObject::HasCommandOfType 0x0073C650]
+/// When a creature's update runs, the execute-effect sub-action shall immediately queue an execute-effect command for a
+/// valid top effect it has none current or queued for, and none otherwise. [CCCreature::Update 0x006BE4B0, 0x006BE6FF
+/// to 0x006BE720; CCObject::HasCommandOfType 0x0073C650]
 #[test]
 fn a_creatures_update_queues_execute_effect_for_a_valid_top_with_none() {
-    let cases = [
-        ("no effect", Before::NoEffect, false),
-        ("a valid top and no command", Before::ValidTop, true),
-        ("an effect with no animation is no top", Before::UnrankedOnly, false),
-        ("an invalid top", Before::InvalidTop, false),
-        ("its 32 under way", Before::ExecuteEffectUnderWay, false),
-        ("its 32 queued anywhere", Before::ExecuteEffectQueuedBehind, false),
-        ("other commands only", Before::WaitsOnly, true),
+    struct Case {
+        case: &'static str,
+        before: Before,
+        queues: bool,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 7] = [
+        Case { case: "no effect", before: Before::NoEffect, queues: false },
+        Case { case: "a valid top and no command", before: Before::ValidTop, queues: true },
+        Case { case: "an effect with no animation is no top", before: Before::UnrankedOnly, queues: false },
+        Case { case: "an invalid top", before: Before::InvalidTop, queues: false },
+        Case { case: "its 32 under way", before: Before::ExecuteEffectUnderWay, queues: false },
+        Case { case: "its 32 queued anywhere", before: Before::ExecuteEffectQueuedBehind, queues: false },
+        Case { case: "other commands only", before: Before::WaitsOnly, queues: true },
     ];
-    for (case, before, queues) in cases {
+    for Case { case, before, queues } in cases {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
@@ -985,15 +931,15 @@ fn a_creatures_update_queues_execute_effect_for_a_valid_top_with_none() {
         update_execute_effect(&mut w, c),
         "ended under its standing effect, it comes back"
     );
-    let o = w.get(c).unwrap();
+    let o = object_of(&w, c);
     assert!(
         o.commands.len() == 1 && o.commands[0].is_static,
         "the wait dropped by the add behaviour's clear"
     );
 }
 
-/// While a creature's execute-effect command is under way, the creature's update and step shall never begin another.
-/// [CCCreature::Update 0x006BE714; CCObject::StepCommands 0x0073D320; #240]
+/// While a creature's execute-effect command is under way, the execute-effect sub-action shall never begin another at
+/// the creature's update or step. [CCCreature::Update 0x006BE714; CCObject::StepCommands 0x0073D320; #240]
 #[test]
 fn a_32_under_way_is_begun_once() {
     let mut w = World::default();
@@ -1014,12 +960,12 @@ fn a_32_under_way_is_begun_once() {
             "not begun again at step {step}"
         );
     }
-    assert!(w.get(c).unwrap().commands.is_empty());
+    assert!(commands_of(&w, c).is_empty());
 }
 
-/// When the execute-effect sub-action finds no effect of rank above 0 listed, the creature shall end the command at its
-/// next step with COMMAND_COMPLETE (32, success). [CSSubActionHandler::ExecuteEffect 0x007AAC10, 0x007AACB7;
-/// Commands::ExecuteEffectEnd 0x00747250; Commands::EndShared 0x00746900]
+/// When the execute-effect sub-action finds no effect of rank above 0 listed, the execute-effect sub-action shall end
+/// the command at its next step with COMMAND_COMPLETE (32, success). [CSSubActionHandler::ExecuteEffect 0x007AAC10,
+/// 0x007AACB7; Commands::ExecuteEffectEnd 0x00747250; Commands::EndShared 0x00746900]
 #[test]
 fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     let mut w = World::default();
@@ -1057,7 +1003,7 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     );
     assert!(w.next_given_to().is_none(), "no event before the next step");
     w.advance_step();
-    let o = w.get(c).unwrap();
+    let o = object_of(&w, c);
     assert!(o.current.is_none());
     assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
     let (_, q) = w.next_given_to().unwrap();
@@ -1066,28 +1012,40 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     // Only a 32 under way is ended: a wait first is not the 32's to begin, nor its end's to end.
     w.add_command(c, command(WAIT));
     start_execute_effect(&mut w, c, &ANIM_ROWS, None);
-    assert!(w.get(c).unwrap().current.is_none(), "a wait first is not begun");
+    assert!(current_of(&w, c).is_none(), "a wait first is not begun");
     w.start_next(c, None);
     end_execute_effect(&mut w, c);
-    let current = w.get(c).unwrap().current.as_ref().map(|p| p.kind);
+    let current = current_of(&w, c).as_ref().map(|p| p.kind);
     assert_eq!(current, Some(WAIT), "a wait is not ended");
 }
 
 /// One case of the death's hold: whether a death is the top, the animation playing, and whether the health is set to 0.
-struct HoldCase(&'static str, bool, i32, bool);
+struct HoldCase {
+    case: &'static str,
+    death_top: bool,
+    playing: i32,
+    put_to_death: bool,
+}
 
 /// When a creature's update finds a valid death top while its health is above 0 and it plays a looping row other than
-/// the pause, the creature shall immediately set its health to 0. [CCCreature::Update 0x006BE725 to 0x006BE76F:
-/// 0x006BE730, 0x006BE740, 0x006BE749, 0x006BE75F; SetCurrentHealth 0x006A7DD0]
+/// the pause, the execute-effect sub-action shall immediately set its health to 0. [CCCreature::Update 0x006BE725 to
+/// 0x006BE76F: 0x006BE730, 0x006BE740, 0x006BE749, 0x006BE75F; SetCurrentHealth 0x006A7DD0]
 #[test]
 fn a_living_creature_under_a_death_top_is_put_to_death_at_its_update() {
+    #[rustfmt::skip]
     let cases = [
-        HoldCase("playing the pause", true, PAUSE_ROW, false),
-        HoldCase("playing a one-shot", true, ONE_SHOT_ROW, false),
-        HoldCase("playing a loop", true, LOOP_ROW, true),
-        HoldCase("a loop with no death on top", false, LOOP_ROW, false),
+        HoldCase { case: "playing the pause", death_top: true, playing: PAUSE_ROW, put_to_death: false },
+        HoldCase { case: "playing a one-shot", death_top: true, playing: ONE_SHOT_ROW, put_to_death: false },
+        HoldCase { case: "playing a loop", death_top: true, playing: LOOP_ROW, put_to_death: true },
+        HoldCase { case: "a loop with no death on top", death_top: false, playing: LOOP_ROW, put_to_death: false },
     ];
-    for HoldCase(case, death_top, playing, put_to_death) in cases {
+    for HoldCase {
+        case,
+        death_top,
+        playing,
+        put_to_death,
+    } in cases
+    {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
@@ -1106,8 +1064,8 @@ fn a_living_creature_under_a_death_top_is_put_to_death_at_its_update() {
 
 // The pose sub-action 51 shows.
 
-/// When the execute-effect sub-action starts a pose, it shall begin a creature already in the effect's animation state
-/// at that state's loop, unless the effect's flag 0 asks for the clip.
+/// When the execute-effect sub-action starts a pose, the execute-effect sub-action shall begin a creature already in
+/// the effect's animation state at that state's loop, unless the effect's flag 0 asks for the clip.
 /// [CSSubActionHandler::ExecuteEffect 0x007AAC10 at 0x007AACFD; SkipToStateLoop 0x00696060]
 #[test]
 fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
@@ -1119,13 +1077,25 @@ fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
             .int(ANY, "TransitionTo", 2019, 2020)
             .int(ANY, "Type", 2020, 1),
     );
-    // (case, the creature's current row, the effect's flag 0, the row begun)
-    let cases = [
-        ("the same state: its loop", 2053, 0, 2020),
-        ("another state: the clip", 1, 0, 2019),
-        ("the same state, flag 0 set: the clip itself", 2053, 1, 2019),
+    struct Case {
+        case: &'static str,
+        current: i32,
+        flag: i32,
+        row: i32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "the same state: its loop", current: 2053, flag: 0, row: 2020 },
+        Case { case: "another state: the clip", current: 1, flag: 0, row: 2019 },
+        Case { case: "the same state, flag 0 set: the clip itself", current: 2053, flag: 1, row: 2019 },
     ];
-    for (case, current, flag, row) in cases {
+    for Case {
+        case,
+        current,
+        flag,
+        row,
+    } in cases
+    {
         let mut w = World::default();
         let c = drawn(&mut w, "c");
         w.get_mut(c).unwrap().effects.push(EffectData {
@@ -1142,8 +1112,9 @@ fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
     }
 }
 
-/// When a pose's effect is gone, the execute-effect sub-action shall go on to the row's TransitionTo, once more past a
-/// row that loops, and to the pause where the chain gives none. [CSSubActionHandler::ExecuteEffect 0x007AAC10]
+/// When a pose's effect is gone, the execute-effect sub-action shall immediately give the host as the pose's last row
+/// its row's TransitionTo, the next one past a row that loops, and the pause row where the chain gives none.
+/// [CSSubActionHandler::ExecuteEffect 0x007AAC10]
 #[test]
 fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
     const ROWS: Tables = Tables {
@@ -1157,13 +1128,19 @@ fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
         ],
         ..Tables::NONE
     };
-    let cases = [
-        ("its TransitionTo", 10, 11),
-        ("once more past a loop", 20, 22),
-        ("no TransitionTo: the pause", 30, PAUSE_ROW),
-        ("a loop with none after it: the pause", 40, PAUSE_ROW),
+    struct Case {
+        case: &'static str,
+        row: i32,
+        end: i32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 4] = [
+        Case { case: "its TransitionTo", row: 10, end: 11 },
+        Case { case: "once more past a loop", row: 20, end: 22 },
+        Case { case: "no TransitionTo: the pause", row: 30, end: PAUSE_ROW },
+        Case { case: "a loop with none after it: the pause", row: 40, end: PAUSE_ROW },
     ];
-    for (case, row, end) in cases {
+    for Case { case, row, end } in cases {
         assert_eq!(pose_end_row(&ROWS, row), end, "{case}");
     }
 }
@@ -1216,10 +1193,10 @@ fn a_pose_clip_raises_each_impact_once_as_it_passes() {
     assert_eq!(l.passed(10.0 + 2.2).len(), 4, "a long frame passes several at once");
 }
 
-/// When a save writes a creature's execute-effect command, the creature shall write its sub-action 51 as ints [type, 0,
-/// 0, 0, 0, ability], object 3 the creator, flags 1 and 3 set for a raised death, and none with nothing shown.
-/// [SubAction::Write 0x00743C70; CSSubActionHandler::ExecuteEffect 0x007AAC10, 0x007AB3D4, 0x007AB3F8; a vanilla save
-/// of the elven ruins' skeletons]
+/// When a save writes a creature's execute-effect command, the execute-effect sub-action shall write its sub-action 51
+/// as ints [type, 0, 0, 0, 0, ability], object 3 the creator, flags 1 and 3 set for a raised death, and none with
+/// nothing shown. [SubAction::Write 0x00743C70; CSSubActionHandler::ExecuteEffect 0x007AAC10, 0x007AB3D4, 0x007AB3F8; a
+/// vanilla save of the elven ruins' skeletons]
 #[test]
 fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
     let mut w = World::default();
@@ -1328,61 +1305,38 @@ fn replay(effects: Vec<EffectData>, data: &dyn Data, play_pause: bool) -> Option
 }
 
 /// One case of a replay: the effects listed, what the tree says of every clip, and the row played.
-struct ReplayCase(&'static str, Vec<EffectData>, Option<bool>, Option<i32>);
+struct ReplayCase {
+    case: &'static str,
+    effects: Vec<EffectData>,
+    tree: Option<bool>,
+    played: Option<i32>,
+}
 
-/// When a conversation or a cut releases a creature, the creature shall immediately play its top's animation followed
-/// along TransitionTo to a looping row within 5 steps, else nothing.
+/// When a conversation or a cut releases a creature, the execute-effect sub-action shall immediately have the host play
+/// its top's animation followed along TransitionTo to a looping row within 5 steps, else nothing.
 /// [CCObject::ReplayEffectAnimation 0x006964D0: 0x006964F2 to 0x00696512, `MOV EBX, 0x5`; GetTopEffectAnimation
 /// 0x0079F240; IsAnimationLooping 0x00695390; the release 0x007F2B22]
 #[test]
 fn a_release_replays_the_top_animation_followed_to_its_loop() {
+    #[rustfmt::skip]
     let cases = [
-        ReplayCase(
-            "a top that loops, as it is",
-            vec![ranked(1, LOOPS_NOW, 5)],
-            None,
-            Some(LOOPS_NOW),
-        ),
-        ReplayCase(
-            "a one-shot two steps from its loop",
-            vec![ranked(1, TWO_STEPS, 5)],
-            None,
-            Some(712),
-        ),
-        ReplayCase(
-            "five steps reach the loop",
-            vec![ranked(1, FIVE_STEPS, 5)],
-            None,
-            Some(725),
-        ),
-        ReplayCase("six steps do not: nothing", vec![ranked(1, SIX_STEPS, 5)], None, None),
-        ReplayCase("a chain to row 0: nothing", vec![ranked(1, TO_ZERO, 5)], None, None),
-        ReplayCase(
-            "a chain ending on no loop: nothing",
-            vec![ranked(1, DEAD_END, 5)],
-            None,
-            None,
-        ),
-        ReplayCase(
-            "the top's, not the latest's",
-            vec![ranked(1, LOOPS_NOW, 9), ranked(2, TWO_STEPS, 1)],
-            None,
-            Some(LOOPS_NOW),
-        ),
-        ReplayCase(
-            "the tree says the first row loops",
-            vec![ranked(1, TWO_STEPS, 5)],
-            Some(true),
-            Some(TWO_STEPS),
-        ),
-        ReplayCase(
-            "the tree says no row loops",
-            vec![ranked(1, LOOPS_NOW, 5)],
-            Some(false),
-            None,
-        ),
+        ReplayCase { case: "a top that loops, as it is", effects: vec![ranked(1, LOOPS_NOW, 5)], tree: None, played: Some(LOOPS_NOW) },
+        ReplayCase { case: "a one-shot two steps from its loop", effects: vec![ranked(1, TWO_STEPS, 5)], tree: None, played: Some(712) },
+        ReplayCase { case: "five steps reach the loop", effects: vec![ranked(1, FIVE_STEPS, 5)], tree: None, played: Some(725) },
+        ReplayCase { case: "six steps do not: nothing", effects: vec![ranked(1, SIX_STEPS, 5)], tree: None, played: None },
+        ReplayCase { case: "a chain to row 0: nothing", effects: vec![ranked(1, TO_ZERO, 5)], tree: None, played: None },
+        ReplayCase { case: "a chain ending on no loop: nothing", effects: vec![ranked(1, DEAD_END, 5)], tree: None, played: None },
+        ReplayCase { case: "the top's, not the latest's", effects: vec![ranked(1, LOOPS_NOW, 9), ranked(2, TWO_STEPS, 1)], tree: None, played: Some(LOOPS_NOW) },
+        ReplayCase { case: "the tree says the first row loops", effects: vec![ranked(1, TWO_STEPS, 5)], tree: Some(true), played: Some(TWO_STEPS) },
+        ReplayCase { case: "the tree says no row loops", effects: vec![ranked(1, LOOPS_NOW, 5)], tree: Some(false), played: None },
     ];
-    for ReplayCase(case, effects, tree, played) in cases {
+    for ReplayCase {
+        case,
+        effects,
+        tree,
+        played,
+    } in cases
+    {
         assert_eq!(replay(effects, &ChainRows { tree }, false), played, "{case}");
     }
     // A paralysis on top has its stored animation replayed, not the 0 sub-action 51 shows for one.
@@ -1405,41 +1359,33 @@ fn a_release_replays_the_top_animation_followed_to_its_loop() {
     assert_eq!(replay(vec![death], &DEATH_STATES, false), Some(3), "Die on to Dead");
 }
 
-/// If a released creature has no top effect animation, then the creature shall immediately play the pause only when the
-/// release asks for it, and nothing otherwise. [ReplayEffectAnimation 0x006964D0: 0x00696551, 0x00696558 to
-/// 0x0069657E; GetTopEffectAnimation 0x0079F240 answering 0 at 0x0079F24C and 0x0079F257]
+/// If a released creature has no top effect animation, then the execute-effect sub-action shall immediately have the
+/// host play the pause only when the release asks for it, and nothing otherwise. [ReplayEffectAnimation 0x006964D0:
+/// 0x00696551, 0x00696558 to 0x0069657E; GetTopEffectAnimation 0x0079F240 answering 0 at 0x0079F24C and 0x0079F257]
 #[test]
 fn with_no_top_animation_a_release_plays_the_pause_only_when_asked() {
-    // (case, the effects listed, the release asks for the pause, the row played)
-    let cases = [
-        ("no effect, not asked", vec![], false, None),
-        ("no effect, asked", vec![], true, Some(PAUSE_ROW)),
-        (
-            "an effect that does not rank, not asked",
-            vec![ranked(1, LOOP_ROW, 0)],
-            false,
-            None,
-        ),
-        (
-            "an effect that does not rank, asked",
-            vec![ranked(1, LOOP_ROW, 0)],
-            true,
-            Some(PAUSE_ROW),
-        ),
-        (
-            "a top whose chain ends on no loop, asked",
-            vec![ranked(1, DEAD_END, 5)],
-            true,
-            None,
-        ),
-        (
-            "a top whose chain reaches row 0, asked",
-            vec![ranked(1, TO_ZERO, 5)],
-            true,
-            None,
-        ),
+    struct Case {
+        case: &'static str,
+        effects: Vec<EffectData>,
+        asked: bool,
+        played: Option<i32>,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 6] = [
+        Case { case: "no effect, not asked", effects: vec![], asked: false, played: None },
+        Case { case: "no effect, asked", effects: vec![], asked: true, played: Some(PAUSE_ROW) },
+        Case { case: "an effect that does not rank, not asked", effects: vec![ranked(1, LOOP_ROW, 0)], asked: false, played: None },
+        Case { case: "an effect that does not rank, asked", effects: vec![ranked(1, LOOP_ROW, 0)], asked: true, played: Some(PAUSE_ROW) },
+        Case { case: "a top whose chain ends on no loop, asked", effects: vec![ranked(1, DEAD_END, 5)], asked: true, played: None },
+        Case { case: "a top whose chain reaches row 0, asked", effects: vec![ranked(1, TO_ZERO, 5)], asked: true, played: None },
     ];
-    for (case, effects, asked, played) in cases {
+    for Case {
+        case,
+        effects,
+        asked,
+        played,
+    } in cases
+    {
         assert_eq!(replay(effects, &ChainRows { tree: None }, asked), played, "{case}");
     }
     assert_eq!(
@@ -1471,9 +1417,9 @@ fn resumed(animated_top: bool, invalid: bool, queued: bool) -> (World, u32) {
     (w, c)
 }
 
-/// When an object's effects are resumed, the object shall immediately hand the host its top effect's animation followed
-/// to its loop, and nothing, not the pause, without one. [CCObject::ResumeEffects 0x006978F0: ReplayEffectAnimation(0)
-/// at 0x00697904, `PUSH 0x0` at 0x00697900]
+/// When an object's effects are resumed, the execute-effect sub-action shall immediately hand the host its top effect's
+/// animation followed to its loop, and nothing, not the pause, without one. [CCObject::ResumeEffects 0x006978F0:
+/// ReplayEffectAnimation(0) at 0x00697904, `PUSH 0x0` at 0x00697900]
 #[test]
 fn a_resume_replays_the_top_animation_without_the_pause() {
     let (w, c) = resumed(true, false, false);
@@ -1488,17 +1434,29 @@ fn a_resume_replays_the_top_animation_without_the_pause() {
     assert_eq!(execute_effects(&w, bare), 0, "no effect at all: no command");
 }
 
-/// When an object's effects are resumed, the object shall queue its top's execute-effect command after the apply's
-/// own, whether the top is valid or not and without looking for one queued. [ResumeEffects 0x006978F0: the apply at
-/// 0x006978FE, then 0x0069790F to 0x0069791F]
+/// When an object's effects are resumed, the execute-effect sub-action shall queue its top's execute-effect command
+/// after the apply's own, whether the top is valid or not and without looking for one queued. [ResumeEffects
+/// 0x006978F0: the apply at 0x006978FE, then 0x0069790F to 0x0069791F]
 #[test]
 fn a_resume_queues_the_tops_execute_effect_after_the_apply_without_looking() {
-    // (case, the top invalid, a 32 queued before, the 32s after)
-    let cases = [
-        ("a valid top: the apply's and the tail's", false, false, 2),
-        ("an invalid top, one queued: the tail's beside it", true, true, 2),
+    struct Case {
+        case: &'static str,
+        invalid: bool,
+        queued: bool,
+        count: usize,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 2] = [
+        Case { case: "a valid top: the apply's and the tail's", invalid: false, queued: false, count: 2 },
+        Case { case: "an invalid top, one queued: the tail's beside it", invalid: true, queued: true, count: 2 },
     ];
-    for (case, invalid, queued, count) in cases {
+    for Case {
+        case,
+        invalid,
+        queued,
+        count,
+    } in cases
+    {
         let (w, c) = resumed(true, invalid, queued);
         assert_eq!(execute_effects(&w, c), count, "{case}");
     }
@@ -1517,7 +1475,7 @@ fn a_paralysis_ranks_998() {
             ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID)
         };
         let (w, c) = held_paralysis(e);
-        let listed = &w.get(c).unwrap().effects[0];
+        let listed = &list_of(&w, c)[0];
         assert_eq!(listed.priority, PARALYZE_PRIORITY, "{case}");
         assert_eq!(animation_priority(listed), PARALYZE_PRIORITY, "{case}");
     }
@@ -1534,12 +1492,13 @@ fn a_paralysis_flags_are_all_set_in_the_low_byte() {
             ..held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID)
         };
         let (w, c) = held_paralysis(e);
-        assert_eq!(w.get(c).unwrap().effects[0].flags, PARALYZE_FLAGS, "{case}");
+        assert_eq!(list_of(&w, c)[0].flags, PARALYZE_FLAGS, "{case}");
     }
 }
 
-/// When a paralysis that carried priority 0 is applied, the creature shall immediately queue one execute-effect command
-/// for it. [ApplyParalyze 0x007A05B0: the slot 0x1C call at 0x007A05E4 after the priority is written]
+/// When a paralysis that carried priority 0 is applied, the execute-effect sub-action shall immediately queue one
+/// execute-effect command for it. [ApplyParalyze 0x007A05B0: the slot 0x1C call at 0x007A05E4 after the priority is
+/// written]
 #[test]
 fn a_paralysis_queues_its_execute_effect() {
     let e = EffectData {
@@ -1564,7 +1523,7 @@ fn a_paralysis_stands_with_no_apply_effect() {
     };
     let told = rule(&mut w, None, |f| f.hold_effect(c, e)).1;
     assert!(!told.contains(&EVENT_APPLY.to_string()), "{told:?}");
-    let listed = &w.get(c).unwrap().effects[0];
+    let listed = &list_of(&w, c)[0];
     assert!(!listed.invalid);
     assert_eq!((listed.duration_ms, listed.elapsed_ms), (5000, 0));
 }
@@ -1681,17 +1640,17 @@ fn events_told(w: &mut World, step: impl FnOnce(&mut Functions<'_>)) -> Vec<i32>
 
 /// Whether the creature holds a valid effect of the id.
 fn holds(w: &World, creature: u32, id: i32) -> bool {
-    w.get(creature).unwrap().effects.valid().any(|e| e.id == id)
+    list_of(&w, creature).valid().any(|e| e.id == id)
 }
 
 /// How many sweeps the creature's controller counts for, none where it was never set.
 fn controller_counts(w: &World, creature: u32) -> Option<i32> {
-    w.get(creature).unwrap().state.get(INTERACTION_COUNT).copied()
+    state_of(&w, creature).get(INTERACTION_COUNT).copied()
 }
 
 /// Whether the creature is placed by its root motion alone.
 fn placed_by_root_motion(w: &World, creature: u32) -> bool {
-    w.get(creature).unwrap().state.contains_key(MANUAL_PLACEMENT)
+    state_of(&w, creature).contains_key(MANUAL_PLACEMENT)
 }
 
 /// What the effect's start took and has not given back, as (clip, tree, controller).
@@ -1699,8 +1658,9 @@ fn taken(e: &EffectData) -> (bool, bool, bool) {
     (e.took(Taken::Clip), e.took(Taken::Tree), e.took(Taken::Controller))
 }
 
-/// When the effects manager asks whether an effect is sync, it shall answer yes for a death whose script int 0 is above
-/// 0, or a ranked animated effect whose ability's sync row has a Percentage above 0. [CGameEffect::IsSync 0x00A653D0]
+/// When the effects manager asks whether an effect is sync, the sync pairs shall answer yes for a death whose script
+/// int 0 is above 0, or a ranked animated effect whose ability's sync row has a Percentage above 0.
+/// [CGameEffect::IsSync 0x00A653D0]
 #[test]
 fn which_effects_are_sync() {
     let no_animation = EffectData {
@@ -1711,43 +1671,29 @@ fn which_effects_are_sync() {
         priority: 0,
         ..half(1, TYPE_GRABBING, 1, GRAB, 2)
     };
-    let cases = [
-        (
-            "a grab's half, whose ability has a sync row",
-            half(1, TYPE_GRABBING, 1, GRAB, 2),
-            true,
-        ),
-        ("a knockdown made by no ability", half(1, KNOCKDOWN, 1, 0, 2), false),
-        (
-            "a knockdown made by the grab's ability",
-            half(1, KNOCKDOWN, 1, GRAB, 2),
-            true,
-        ),
-        (
-            "a half of an ability with no sync row",
-            half(1, TYPE_GRABBING, 1, NOT_SYNC, 2),
-            false,
-        ),
-        ("an effect with no animation", no_animation, false),
-        ("an effect whose animation does not rank", no_rank, false),
-        (
-            "a death whose script integer 0 is above 0",
-            sync_death(1, 1, DURATION_PERMANENT),
-            true,
-        ),
-        (
-            "a death whose script integer 0 is 0",
-            sync_death(1, 0, DURATION_PERMANENT),
-            false,
-        ),
+    struct Case {
+        case: &'static str,
+        e: EffectData,
+        sync: bool,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 8] = [
+        Case { case: "a grab's half, whose ability has a sync row", e: half(1, TYPE_GRABBING, 1, GRAB, 2), sync: true },
+        Case { case: "a knockdown made by no ability", e: half(1, KNOCKDOWN, 1, 0, 2), sync: false },
+        Case { case: "a knockdown made by the grab's ability", e: half(1, KNOCKDOWN, 1, GRAB, 2), sync: true },
+        Case { case: "a half of an ability with no sync row", e: half(1, TYPE_GRABBING, 1, NOT_SYNC, 2), sync: false },
+        Case { case: "an effect with no animation", e: no_animation, sync: false },
+        Case { case: "an effect whose animation does not rank", e: no_rank, sync: false },
+        Case { case: "a death whose script integer 0 is above 0", e: sync_death(1, 1, DURATION_PERMANENT), sync: true },
+        Case { case: "a death whose script integer 0 is 0", e: sync_death(1, 0, DURATION_PERMANENT), sync: false },
     ];
-    for (case, e, sync) in cases {
+    for Case { case, e, sync } in cases {
         assert_eq!(is_sync(&PAIR_ROWS, &e), sync, "{case}");
     }
 }
 
-/// When the effects manager asks a sync effect's partner, it shall answer the creature its object 1 names for the
-/// holder's own half, and its creator for the other. [CGameEffect::SyncPartner 0x0079F510, IsHolderCreator
+/// When the effects manager asks a sync effect's partner, the sync pairs shall answer the creature its object 1 names
+/// for the holder's own half, and its creator for the other. [CGameEffect::SyncPartner 0x0079F510, IsHolderCreator
 /// 0x0079F4F0]
 #[test]
 fn a_sync_effects_partner_is_the_named_creature_or_the_creator() {
@@ -1756,22 +1702,19 @@ fn a_sync_effects_partner_is_the_named_creature_or_the_creator() {
         script: Arguments::default(),
         ..half(1, TYPE_GRABBING, attacker, GRAB, victim)
     };
-    let cases = [
-        (
-            "the attacker's own half: its victim",
-            attacker,
-            half(1, TYPE_GRABBING, attacker, GRAB, victim),
-            victim,
-        ),
-        (
-            "the victim's half: its maker",
-            victim,
-            half(1, TYPE_GRABBED, attacker, GRAB, victim),
-            attacker,
-        ),
-        ("the attacker's half naming none", attacker, names_none, OBJECT_INVALID),
+    struct Case {
+        case: &'static str,
+        holder: u32,
+        e: EffectData,
+        other: u32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 3] = [
+        Case { case: "the attacker's own half: its victim", holder: attacker, e: half(1, TYPE_GRABBING, attacker, GRAB, victim), other: victim },
+        Case { case: "the victim's half: its maker", holder: victim, e: half(1, TYPE_GRABBED, attacker, GRAB, victim), other: attacker },
+        Case { case: "the attacker's half naming none", holder: attacker, e: names_none, other: OBJECT_INVALID },
     ];
-    for (case, holder, e, other) in cases {
+    for Case { case, holder, e, other } in cases {
         assert_eq!(partner(holder, &e), other, "{case}");
     }
 }
@@ -1793,112 +1736,33 @@ enum Held {
 
 /// One case of a half handed over: what is held, the metres apart, whether the victim's half is handed (else the
 /// attacker's), whether it stands, whether the other's half holds after, and the events the scripts are told.
-struct Handover(&'static str, Held, f32, bool, bool, bool, &'static [i32]);
+struct Handover {
+    case: &'static str,
+    held: Held,
+    apart: f32,
+    to_victim: bool,
+    stands: bool,
+    other_holds: bool,
+    told: &'static [i32],
+}
 
 /// Fixture: two creatures within the grab's reach, and a little more than a metre past it.
 const NEAR: f32 = 2.0;
 const FAR: f32 = GRAB_REACH + 1.07;
 
+#[rustfmt::skip]
 const HANDOVERS: [Handover; 11] = [
-    Handover(
-        "within reach, outranked by nothing",
-        Held::AttackerHalf,
-        NEAR,
-        true,
-        true,
-        true,
-        &[EVENT_APPLY],
-    ),
-    Handover(
-        "a victim knocked down (981) is grabbed",
-        Held::VictimShows(981),
-        NEAR,
-        true,
-        true,
-        true,
-        &[EVENT_APPLY],
-    ),
-    Handover(
-        "a victim showing an effect as high",
-        Held::VictimShows(989),
-        NEAR,
-        true,
-        false,
-        false,
-        &[EVENT_REMOVE],
-    ),
-    Handover(
-        "a victim showing an effect higher",
-        Held::VictimShows(995),
-        NEAR,
-        true,
-        false,
-        false,
-        &[EVENT_REMOVE],
-    ),
-    Handover(
-        "past the distance and a metre",
-        Held::AttackerHalf,
-        FAR,
-        true,
-        false,
-        false,
-        &[EVENT_REMOVE],
-    ),
-    Handover(
-        "within the distance and a metre",
-        Held::AttackerHalf,
-        GRAB_REACH + 0.93,
-        true,
-        true,
-        true,
-        &[EVENT_APPLY],
-    ),
-    Handover(
-        "outranked and too far: the rank first",
-        Held::VictimShows(989),
-        FAR,
-        true,
-        false,
-        false,
-        &[EVENT_REMOVE],
-    ),
-    Handover(
-        "the attacker's own half too far",
-        Held::VictimHalf,
-        FAR,
-        false,
-        false,
-        false,
-        &[EVENT_REMOVE],
-    ),
-    Handover(
-        "the attacker's own half within reach",
-        Held::VictimHalf,
-        NEAR,
-        false,
-        true,
-        true,
-        &[EVENT_APPLY],
-    ),
-    Handover(
-        "an equipped other half is spared",
-        Held::AttackerHalfEquipped,
-        FAR,
-        true,
-        false,
-        true,
-        &[],
-    ),
-    Handover(
-        "only the ability's effects by its creator go",
-        Held::AttackerHoldsOthers,
-        FAR,
-        true,
-        false,
-        true,
-        &[],
-    ),
+    Handover { case: "within reach, outranked by nothing", held: Held::AttackerHalf, apart: NEAR, to_victim: true, stands: true, other_holds: true, told: &[EVENT_APPLY] },
+    Handover { case: "a victim knocked down (981) is grabbed", held: Held::VictimShows(981), apart: NEAR, to_victim: true, stands: true, other_holds: true, told: &[EVENT_APPLY] },
+    Handover { case: "a victim showing an effect as high", held: Held::VictimShows(989), apart: NEAR, to_victim: true, stands: false, other_holds: false, told: &[EVENT_REMOVE] },
+    Handover { case: "a victim showing an effect higher", held: Held::VictimShows(995), apart: NEAR, to_victim: true, stands: false, other_holds: false, told: &[EVENT_REMOVE] },
+    Handover { case: "past the distance and a metre", held: Held::AttackerHalf, apart: FAR, to_victim: true, stands: false, other_holds: false, told: &[EVENT_REMOVE] },
+    Handover { case: "within the distance and a metre", held: Held::AttackerHalf, apart: GRAB_REACH + 0.93, to_victim: true, stands: true, other_holds: true, told: &[EVENT_APPLY] },
+    Handover { case: "outranked and too far: the rank first", held: Held::VictimShows(989), apart: FAR, to_victim: true, stands: false, other_holds: false, told: &[EVENT_REMOVE] },
+    Handover { case: "the attacker's own half too far", held: Held::VictimHalf, apart: FAR, to_victim: false, stands: false, other_holds: false, told: &[EVENT_REMOVE] },
+    Handover { case: "the attacker's own half within reach", held: Held::VictimHalf, apart: NEAR, to_victim: false, stands: true, other_holds: true, told: &[EVENT_APPLY] },
+    Handover { case: "an equipped other half is spared", held: Held::AttackerHalfEquipped, apart: FAR, to_victim: true, stands: false, other_holds: true, told: &[] },
+    Handover { case: "only the ability's effects by its creator go", held: Held::AttackerHoldsOthers, apart: FAR, to_victim: true, stands: false, other_holds: true, told: &[] },
 ];
 
 /// What a hand-over left: whether the half stands and is listed, whether the other's half holds, whether the attacker's
@@ -1963,7 +1827,7 @@ fn hand_over(held: Held, apart: f32, to_victim: bool) -> HandedOver {
     let told = events_told(&mut w, |f| f.hold_effect(holder, handed));
     HandedOver {
         stands: holds(&w, holder, id),
-        listed: w.get(holder).unwrap().effects.with_invalid().iter().any(|e| e.id == id),
+        listed: list_of(&w, holder).with_invalid().iter().any(|e| e.id == id),
         other_holds: holds(&w, other, others),
         other_ability_holds: holds(&w, ogre, ATTACKERS + 1),
         told,
@@ -1997,7 +1861,15 @@ fn applied_again_outranking_itself() -> (World, u32, u32, Vec<String>) {
 /// then the effects manager shall immediately list it invalid, telling no script. [ApplyEffect 0x007A0E30: the `JL` at 0x007A0F67, the slack 0x00ADE218 added at 0x007A1083, 0x007A1089]
 #[test]
 fn a_sync_half_outranked_or_too_far_is_refused() {
-    for Handover(case, held, apart, to_victim, stands, _, _) in HANDOVERS {
+    for Handover {
+        case,
+        held,
+        apart,
+        to_victim,
+        stands,
+        ..
+    } in HANDOVERS
+    {
         let after = hand_over(held, apart, to_victim);
         assert_eq!(after.stands, stands, "{case}");
         assert!(after.listed, "{case}: listed either way");
@@ -2030,7 +1902,9 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
         assert!(holds(&w, victim, id), "never too far: {case}");
     }
     w.get_mut(victim).unwrap().effects = Vec::new().into();
-    rule(&mut w, None, |f| f.hold_effect(victim, half(5, TYPE_GRABBED, ogre, GRAB, victim)));
+    rule(&mut w, None, |f| {
+        f.hold_effect(victim, half(5, TYPE_GRABBED, ogre, GRAB, victim))
+    });
     assert!(holds(&w, victim, 5), "never too far: no tables");
     // Through a script: the overwhelmed on a prey knocked down, within reach, then too far (3.2 m against 2.1 + 1.0).
     let mut w = World::default();
@@ -2038,7 +1912,15 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
     let prey = drawn(&mut w, "keeper");
     w.get_mut(prey).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
     apply_sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_TEMPORARY);
-    apply_by(&mut w, Some(&SYNC_ROWS), spider, prey, KNOCKDOWN, DURATION_TEMPORARY, 5.0);
+    apply_by(
+        &mut w,
+        Some(&SYNC_ROWS),
+        spider,
+        prey,
+        KNOCKDOWN,
+        DURATION_TEMPORARY,
+        5.0,
+    );
     let log = apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert!(log.iter().any(|l| l.contains("refused")), "{log:?}");
     assert!(
@@ -2059,15 +1941,24 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
     // A listed top applied again is compared with itself: refused, no APPLY_EFFECT.
     let (w, _, prey, log) = applied_again_outranking_itself();
     assert!(log.iter().all(|l| l != &EVENT_APPLY.to_string()), "{log:?}");
-    assert!(w.get(prey).unwrap().effects[0].invalid, "a listed top applied again");
+    assert!(list_of(&w, prey)[0].invalid, "a listed top applied again");
 }
 
-/// When the effects manager refuses a sync half, it shall immediately end the valid other half of its ability and
-/// creator: on the creator when outranked, on the partner when too far. [ApplyEffect 0x007A0E30: 0x007A0F7C and
-/// 0x007A0FCC, 0x007A104A and 0x007A10E4; RemoveMatchingEffects 0x007A0C90 with AbilityIs and CreatorIs]
+/// When the effects manager refuses a sync half, the sync pairs shall immediately end the valid other half of its
+/// ability and creator: on the creator when outranked, on the partner when too far. [ApplyEffect 0x007A0E30: 0x007A0F7C
+/// and 0x007A0FCC, 0x007A104A and 0x007A10E4; RemoveMatchingEffects 0x007A0C90 with AbilityIs and CreatorIs]
 #[test]
 fn a_refused_sync_half_ends_the_other_half() {
-    for Handover(case, held, apart, to_victim, _, other_holds, told) in HANDOVERS {
+    for Handover {
+        case,
+        held,
+        apart,
+        to_victim,
+        other_holds,
+        told,
+        ..
+    } in HANDOVERS
+    {
         let after = hand_over(held, apart, to_victim);
         assert_eq!(after.other_holds, other_holds, "{case}: the other's half");
         assert_eq!(after.told, told, "{case}: the scripts");
@@ -2124,7 +2015,15 @@ fn a_refused_sync_half_ends_the_other_half() {
     let prey = drawn(&mut w, "keeper");
     w.get_mut(prey).unwrap().position = Vec3::new(0.0, 2.0, 0.0);
     apply_sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_TEMPORARY);
-    apply_by(&mut w, Some(&SYNC_ROWS), spider, prey, KNOCKDOWN, DURATION_TEMPORARY, 5.0);
+    apply_by(
+        &mut w,
+        Some(&SYNC_ROWS),
+        spider,
+        prey,
+        KNOCKDOWN,
+        DURATION_TEMPORARY,
+        5.0,
+    );
     apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert!(effect_on(&w, spider).is_empty(), "outranked: the maker's half ended");
     let (w, spider, _, _) = applied_again_outranking_itself();
@@ -2154,87 +2053,47 @@ enum Way {
 
 /// One case of a start: what stands in the way, the half's ability and rank (its row's where none), whether the
 /// holder's script is told, and whether its body is taken.
-struct StartCase(&'static str, Way, i32, Option<i32>, bool, bool);
+struct StartCase {
+    case: &'static str,
+    way: Way,
+    ability: i32,
+    rank: Option<i32>,
+    told: bool,
+    started: bool,
+}
 
-/// When a sync half that stands is applied with its holder told, the creature shall immediately take its body for the
+/// When a sync half that stands is applied with its holder told, the sync pairs shall immediately take its body for the
 /// clip unless a top ranks higher, the half is not sync or a deathblow is under way.
 /// [EffectsHolder::TryStartEffectAnimation 0x0079F180: 0x0079F193, 0x0079F1B6, 0x0079F1D0; IsNotDeathblowing
 /// 0x006953C0; the notify byte at 0x007A12AE]
 #[test]
 fn a_standing_sync_half_takes_its_holders_body_at_once() {
+    #[rustfmt::skip]
     let cases = [
-        StartCase("on an idle holder", Way::Clear, GRAB, None, true, true),
-        StartCase("not while applied again quietly", Way::Clear, GRAB, None, false, false),
-        StartCase(
-            "not for an effect that is not sync",
-            Way::Clear,
-            NOT_SYNC,
-            None,
-            true,
-            false,
-        ),
-        StartCase(
-            "not for a holder that is no object",
-            Way::Missing,
-            GRAB,
-            None,
-            true,
-            false,
-        ),
-        StartCase(
-            "not under an effect that ranks higher",
-            Way::Shows(990),
-            GRAB,
-            None,
-            true,
-            false,
-        ),
-        StartCase("under one that ranks the same", Way::Shows(989), GRAB, None, true, true),
-        StartCase("under one that ranks lower", Way::Shows(981), GRAB, None, true, true),
-        StartCase("not under a death", Way::ShowsADeath, GRAB, None, true, false),
-        StartCase(
-            "a half ranking 999 under a death",
-            Way::ShowsADeath,
-            GRAB,
-            Some(DEATH_PRIORITY),
-            true,
-            true,
-        ),
-        StartCase(
-            "one that does not rank is no top",
-            Way::ListsOneThatDoesNotRank,
-            GRAB,
-            None,
-            true,
-            true,
-        ),
-        StartCase(
-            "not while it carries out a deathblow",
-            Way::CarriesOut(DEATHBLOW),
-            GRAB,
-            None,
-            true,
-            false,
-        ),
-        StartCase(
-            "a deathblow queued and not begun",
-            Way::DeathblowQueued,
-            GRAB,
-            None,
-            true,
-            true,
-        ),
-        StartCase(
-            "an attack under way, a deathblow behind",
-            Way::CarriesOut(ATTACK),
-            GRAB,
-            None,
-            true,
-            true,
-        ),
-        StartCase("a wait under way", Way::CarriesOut(WAIT), GRAB, None, true, true),
+        StartCase { case: "on an idle holder", way: Way::Clear, ability: GRAB, rank: None, told: true, started: true },
+        StartCase { case: "not while applied again quietly", way: Way::Clear, ability: GRAB, rank: None, told: false, started: false },
+        StartCase { case: "not for an effect that is not sync", way: Way::Clear, ability: NOT_SYNC, rank: None, told: true, started: false },
+        StartCase { case: "not for a holder that is no object", way: Way::Missing, ability: GRAB, rank: None, told: true, started: false },
+        StartCase { case: "not under an effect that ranks higher", way: Way::Shows(990), ability: GRAB, rank: None, told: true, started: false },
+        StartCase { case: "under one that ranks the same", way: Way::Shows(989), ability: GRAB, rank: None, told: true, started: true },
+        StartCase { case: "under one that ranks lower", way: Way::Shows(981), ability: GRAB, rank: None, told: true, started: true },
+        StartCase { case: "not under a death", way: Way::ShowsADeath, ability: GRAB, rank: None, told: true, started: false },
+        StartCase { case: "a half ranking 999 under a death", way: Way::ShowsADeath, ability: GRAB, rank: Some(DEATH_PRIORITY), told: true, started: true },
+        StartCase { case: "one that does not rank is no top", way: Way::ListsOneThatDoesNotRank, ability: GRAB, rank: None, told: true, started: true },
+        StartCase { case: "not while it carries out a deathblow", way: Way::CarriesOut(DEATHBLOW), ability: GRAB, rank: None, told: true, started: false },
+        StartCase { case: "a deathblow queued and not begun", way: Way::DeathblowQueued, ability: GRAB, rank: None, told: true, started: true },
+        StartCase { case: "an attack under way, a deathblow behind", way: Way::CarriesOut(ATTACK), ability: GRAB, rank: None, told: true, started: true },
+        StartCase { case: "a wait under way", way: Way::CarriesOut(WAIT), ability: GRAB, rank: None, told: true, started: true },
     ];
-    for StartCase(case, way, ability, rank, told, started) in cases {
+    for StartCase {
+        case,
+        way,
+        ability,
+        rank,
+        told,
+        started,
+    } in cases
+    {
         let mut w = World::default();
         let ogre = pair_creature(&mut w, Vec3::ZERO);
         let victim = pair_creature(&mut w, Vec3::ZERO);
@@ -2265,7 +2124,9 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
             e.priority = priority;
         }
         let notify = if told { Notify::Told } else { Notify::Quiet };
-        rule(&mut w, Some(&PAIR_ROWS), |f| crate::game::effects::sync_pair::start(f, holder, &mut e, notify));
+        rule(&mut w, Some(&PAIR_ROWS), |f| {
+            crate::game::effects::sync_pair::start(f, holder, &mut e, notify)
+        });
         assert_eq!(e.took(Taken::Clip), started, "{case}");
     }
     // A holder that is no creature: its slot 0x70 does nothing.
@@ -2274,7 +2135,9 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
     w.get_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
     let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
     let mut e = half(VICTIMS, TYPE_GRABBED, ogre, GRAB, door);
-    rule(&mut w, Some(&PAIR_ROWS), |f| crate::game::effects::sync_pair::start(f, door, &mut e, Notify::Told));
+    rule(&mut w, Some(&PAIR_ROWS), |f| {
+        crate::game::effects::sync_pair::start(f, door, &mut e, Notify::Told)
+    });
     assert_eq!(taken(&e), (false, false, false), "a placeable holder");
     assert!(w.sync_requests.is_empty(), "a placeable holder");
 }
@@ -2291,80 +2154,40 @@ enum Maker {
 }
 
 /// One case of what a start takes: who made it, its engine integers 0 and 3, and the marks (clip, tree, controller).
-struct TakeCase(&'static str, Maker, i32, i32, (bool, bool, bool));
+struct TakeCase {
+    case: &'static str,
+    maker: Maker,
+    int0: i32,
+    int3: i32,
+    marks: (bool, bool, bool),
+}
 
-/// When a sync half is started on a creature, the creature shall immediately mark taken the clip, the creator's sync
+/// When a sync half is started on a creature, the sync pairs shall immediately mark taken the clip, the creator's sync
 /// tree where it names one, and its controller where engine integer 0 is 1.
 /// [CCCreature::SEffectsHolder_OnSyncEffectApplied 0x006B9170: 0x006B9217, 0x006B92C6, 0x006B92DE; GetSyncTreeName
 /// 0x006A51C0]
 #[test]
 fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
+    #[rustfmt::skip]
     let cases = [
-        TakeCase(
-            "the clip, and a tree its maker names",
-            Maker::Creature(TREE_APPEARANCE),
-            0,
-            0,
-            (true, true, false),
-        ),
-        TakeCase(
-            "no tree of a maker naming an empty one",
-            Maker::Creature(EMPTY_TREE_APPEARANCE),
-            0,
-            0,
-            (true, false, false),
-        ),
-        TakeCase(
-            "no tree of a maker with no row",
-            Maker::Creature(0),
-            0,
-            0,
-            (true, false, false),
-        ),
-        TakeCase(
-            "no tree for the half its holder made",
-            Maker::Holder,
-            0,
-            0,
-            (true, false, false),
-        ),
-        TakeCase(
-            "no tree of a maker that is no creature",
-            Maker::Placeable,
-            0,
-            0,
-            (true, false, false),
-        ),
-        TakeCase(
-            "the controller where integer 0 is 1",
-            Maker::Creature(TREE_APPEARANCE),
-            UNCOLLIDE,
-            0,
-            (true, true, true),
-        ),
-        TakeCase(
-            "not the controller for any other value",
-            Maker::Creature(0),
-            2,
-            0,
-            (true, false, false),
-        ),
-        TakeCase(
-            "the clip of a half not to be placed",
-            Maker::Creature(0),
-            0,
-            1,
-            (true, false, false),
-        ),
-        TakeCase(
-            "its own half not to be placed",
-            Maker::Holder,
-            UNCOLLIDE,
-            1,
-            (true, false, true),
-        ),
+        TakeCase { case: "the clip, and a tree its maker names", maker: Maker::Creature(TREE_APPEARANCE), int0: 0, int3: 0, marks: (true, true, false) },
+        TakeCase { case: "no tree of a maker naming an empty one", maker: Maker::Creature(EMPTY_TREE_APPEARANCE), int0: 0, int3: 0, marks: (true, false, false) },
+        TakeCase { case: "no tree of a maker with no row", maker: Maker::Creature(0), int0: 0, int3: 0, marks: (true, false, false) },
+        TakeCase { case: "no tree for the half its holder made", maker: Maker::Holder, int0: 0, int3: 0, marks: (true, false, false) },
+        TakeCase { case: "no tree of a maker that is no creature", maker: Maker::Placeable, int0: 0, int3: 0, marks: (true, false, false) },
+        TakeCase { case: "the controller where integer 0 is 1", maker: Maker::Creature(TREE_APPEARANCE), int0: UNCOLLIDE, int3: 0, marks: (true, true, true) },
+        TakeCase { case: "not the controller for any other value", maker: Maker::Creature(0), int0: 2, int3: 0, marks: (true, false, false) },
+        TakeCase { case: "the clip of a half not to be placed", maker: Maker::Creature(0), int0: 0, int3: 1, marks: (true, false, false) },
+        TakeCase { case: "its own half not to be placed", maker: Maker::Holder, int0: UNCOLLIDE, int3: 1, marks: (true, false, true) },
     ];
-    for TakeCase(case, maker, int0, int3, marks) in cases {
+    for TakeCase {
+        case,
+        maker,
+        int0,
+        int3,
+        marks,
+    } in cases
+    {
         let mut w = World::default();
         let holder = pair_creature(&mut w, Vec3::ZERO);
         w.get_mut(holder).unwrap().appearance = TREE_APPEARANCE;
@@ -2381,7 +2204,7 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
                 door
             }
         };
-        let before = w.get(holder).unwrap().state.clone();
+        let before = state_of(&w, holder).clone();
         let mut e = EffectData {
             engine: Arguments {
                 ints: vec![int0, 0, 0, int3],
@@ -2389,7 +2212,9 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
             },
             ..half(VICTIMS, TYPE_GRABBED, creator, GRAB, other)
         };
-        rule(&mut w, Some(&PAIR_ROWS), |f| crate::game::effects::sync_pair::start(f, holder, &mut e, Notify::Told));
+        rule(&mut w, Some(&PAIR_ROWS), |f| {
+            crate::game::effects::sync_pair::start(f, holder, &mut e, Notify::Told)
+        });
         assert_eq!(taken(&e), marks, "{case}");
         if marks.2 {
             assert_eq!(controller_counts(&w, holder), Some(0), "{case}: no sweep meets it");
@@ -2398,13 +2223,13 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
                 "{case}: placed by its root motion alone"
             );
         } else {
-            assert_eq!(w.get(holder).unwrap().state, before, "{case}: left among the others");
+            assert_eq!(state_of(&w, holder), &before, "{case}: left among the others");
         }
     }
 }
 
-/// When a sync half is started on a creature, the creature shall immediately stop its own root motion's easing and ask
-/// the host the same, a request dropped by a host that begins the clip first. [OnSyncEffectApplied 0x006B9170:
+/// When a sync half is started on a creature, the sync pairs shall immediately stop its own root motion's easing and
+/// ask the host the same, a request dropped by a host that begins the clip first. [OnSyncEffectApplied 0x006B9170:
 /// 0x006B9229 to 0x006B9237, before the clip at 0x006B9251]
 #[test]
 fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
@@ -2418,11 +2243,11 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
         crate::game::effects::sync_pair::start(f, holder, &mut grabbed, Notify::Told)
     });
     assert!(
-        !w.get(holder).unwrap().creature.root_motion.is_lunging(),
+        !object_of(&w, holder).creature.root_motion.is_lunging(),
         "the holder's lunge is over"
     );
     assert!(
-        w.get(other).unwrap().creature.root_motion.is_lunging(),
+        object_of(&w, other).creature.root_motion.is_lunging(),
         "only the holder's"
     );
     assert_eq!(
@@ -2447,20 +2272,34 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
 }
 
 /// One case of the dwarf offset: the holder made the half, its engine integer 3, the partner is a dwarf, the offset after.
-struct OffsetCase(&'static str, bool, i32, bool, f32);
+struct OffsetCase {
+    case: &'static str,
+    made_by_holder: bool,
+    int3: i32,
+    dwarf: bool,
+    after: f32,
+}
 
-/// When a creature's own sync half that asks not to be placed is started, the creature shall immediately set its dwarf
-/// offset to the table's against a dwarf partner and to 1.0 against any other. [OnSyncEffectApplied 0x006B9170,
+/// When a creature's own sync half that asks not to be placed is started, the sync pairs shall immediately set its
+/// dwarf offset to the table's against a dwarf partner and to 1.0 against any other. [OnSyncEffectApplied 0x006B9170,
 /// 0x006B9267 to 0x006B9291]
 #[test]
 fn a_makers_unplaced_half_sets_its_dwarf_offset() {
+    #[rustfmt::skip]
     let cases = [
-        OffsetCase("its maker's, against no dwarf", true, 1, false, 1.0),
-        OffsetCase("its maker's, against a dwarf", true, 1, true, GRAB_DWARF_OFFSET),
-        OffsetCase("not the other half's holder's", false, 1, true, HELD_OFFSET),
-        OffsetCase("not for a half that is placed", true, 0, true, HELD_OFFSET),
+        OffsetCase { case: "its maker's, against no dwarf", made_by_holder: true, int3: 1, dwarf: false, after: 1.0 },
+        OffsetCase { case: "its maker's, against a dwarf", made_by_holder: true, int3: 1, dwarf: true, after: GRAB_DWARF_OFFSET },
+        OffsetCase { case: "not the other half's holder's", made_by_holder: false, int3: 1, dwarf: true, after: HELD_OFFSET },
+        OffsetCase { case: "not for a half that is placed", made_by_holder: true, int3: 0, dwarf: true, after: HELD_OFFSET },
     ];
-    for OffsetCase(case, made_by_holder, int3, dwarf, after) in cases {
+    for OffsetCase {
+        case,
+        made_by_holder,
+        int3,
+        dwarf,
+        after,
+    } in cases
+    {
         let mut w = World::default();
         let holder = pair_creature(&mut w, Vec3::ZERO);
         let other = pair_creature(&mut w, Vec3::ZERO);
@@ -2476,7 +2315,9 @@ fn a_makers_unplaced_half_sets_its_dwarf_offset() {
             },
             ..half(1, TYPE_GRABBING, maker, GRAB, other)
         };
-        rule(&mut w, Some(&PAIR_ROWS), |f| crate::game::effects::sync_pair::start(f, holder, &mut e, Notify::Told));
+        rule(&mut w, Some(&PAIR_ROWS), |f| {
+            crate::game::effects::sync_pair::start(f, holder, &mut e, Notify::Told)
+        });
         let offset = w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         assert_eq!(offset, Some(after), "{case}");
     }
@@ -2497,98 +2338,44 @@ type HostPart = Option<(Option<&'static str>, bool)>;
 
 /// One case of a release: who made it, the marks before (clip, tree, controller), the host's part, the marks after,
 /// the controller back, the pair let go.
-struct ReleaseCase(&'static str, Lender, [i32; 3], HostPart, [i32; 3], bool, bool);
+struct ReleaseCase {
+    case: &'static str,
+    lender: Lender,
+    marks: [i32; 3],
+    host: HostPart,
+    marks_after: [i32; 3],
+    controller_back: bool,
+    let_go: bool,
+}
 
-/// When a sync half is removed from a creature, the creature shall immediately give back what is still marked taken, in
-/// this order: the lent tree, the controller, the clip by the pause. [CCCreature::SEffectsHolder_OnSyncEffectRemoved
+/// When a sync half is removed from a creature, the sync pairs shall immediately give back what is still marked taken,
+/// in this order: the lent tree, the controller, the clip by the pause. [CCCreature::SEffectsHolder_OnSyncEffectRemoved
 /// 0x006B9330: 0x006B9382 to 0x006B93CA, 0x006B9400, 0x006B940F, 0x006B944C]
 #[test]
 fn a_removed_sync_half_gives_back_what_it_took_in_order() {
     let tree = Some("sync_tree");
+    #[rustfmt::skip]
     let cases = [
-        ReleaseCase(
-            "nothing marked",
-            Lender::Creature(TREE_APPEARANCE),
-            [0, 0, 0],
-            None,
-            [0, 0, 0],
-            false,
-            false,
-        ),
-        ReleaseCase(
-            "the tree, by its name",
-            Lender::Creature(TREE_APPEARANCE),
-            [0, 1, 0],
-            Some((tree, false)),
-            [0, 0, 0],
-            false,
-            false,
-        ),
-        ReleaseCase(
-            "a lender naming none now",
-            Lender::Creature(EMPTY_TREE_APPEARANCE),
-            [0, 1, 0],
-            None,
-            [0, 0, 0],
-            false,
-            false,
-        ),
-        ReleaseCase(
-            "a lender that is no creature",
-            Lender::Placeable,
-            [0, 1, 0],
-            None,
-            [0, 0, 0],
-            false,
-            false,
-        ),
-        ReleaseCase(
-            "a lender that is gone",
-            Lender::Gone,
-            [0, 1, 0],
-            None,
-            [0, 0, 0],
-            false,
-            false,
-        ),
-        ReleaseCase(
-            "the controller, nothing for the host",
-            Lender::Gone,
-            [0, 0, 1],
-            None,
-            [0, 0, 0],
-            true,
-            false,
-        ),
-        ReleaseCase(
-            "the clip: the pause, which lets go",
-            Lender::Gone,
-            [1, 0, 0],
-            Some((None, true)),
-            [0, 0, 0],
-            false,
-            true,
-        ),
-        ReleaseCase(
-            "all three, one entry",
-            Lender::Creature(TREE_APPEARANCE),
-            [1, 1, 1],
-            Some((tree, true)),
-            [0, 0, 0],
-            true,
-            true,
-        ),
-        ReleaseCase(
-            "a mark not 1 is no taking",
-            Lender::Creature(TREE_APPEARANCE),
-            [2, 2, 2],
-            None,
-            [2, 2, 2],
-            false,
-            false,
-        ),
+        ReleaseCase { case: "nothing marked", lender: Lender::Creature(TREE_APPEARANCE), marks: [0, 0, 0], host: None, marks_after: [0, 0, 0], controller_back: false, let_go: false },
+        ReleaseCase { case: "the tree, by its name", lender: Lender::Creature(TREE_APPEARANCE), marks: [0, 1, 0], host: Some((tree, false)), marks_after: [0, 0, 0], controller_back: false, let_go: false },
+        ReleaseCase { case: "a lender naming none now", lender: Lender::Creature(EMPTY_TREE_APPEARANCE), marks: [0, 1, 0], host: None, marks_after: [0, 0, 0], controller_back: false, let_go: false },
+        ReleaseCase { case: "a lender that is no creature", lender: Lender::Placeable, marks: [0, 1, 0], host: None, marks_after: [0, 0, 0], controller_back: false, let_go: false },
+        ReleaseCase { case: "a lender that is gone", lender: Lender::Gone, marks: [0, 1, 0], host: None, marks_after: [0, 0, 0], controller_back: false, let_go: false },
+        ReleaseCase { case: "the controller, nothing for the host", lender: Lender::Gone, marks: [0, 0, 1], host: None, marks_after: [0, 0, 0], controller_back: true, let_go: false },
+        ReleaseCase { case: "the clip: the pause, which lets go", lender: Lender::Gone, marks: [1, 0, 0], host: Some((None, true)), marks_after: [0, 0, 0], controller_back: false, let_go: true },
+        ReleaseCase { case: "all three, one entry", lender: Lender::Creature(TREE_APPEARANCE), marks: [1, 1, 1], host: Some((tree, true)), marks_after: [0, 0, 0], controller_back: true, let_go: true },
+        ReleaseCase { case: "a mark not 1 is no taking", lender: Lender::Creature(TREE_APPEARANCE), marks: [2, 2, 2], host: None, marks_after: [2, 2, 2], controller_back: false, let_go: false },
     ];
-    for ReleaseCase(case, lender, marks, host, marks_after, controller_back, let_go) in cases {
+    for ReleaseCase {
+        case,
+        lender,
+        marks,
+        host,
+        marks_after,
+        controller_back,
+        let_go,
+    } in cases
+    {
         let mut w = World::default();
         let holder = pair_creature(&mut w, Vec3::ZERO);
         let partner = pair_creature(&mut w, Vec3::ZERO);
@@ -2688,12 +2475,24 @@ fn pause_released(holder: u32, given: bool) -> Vec<Released> {
 /// [EffectsManager::RemoveEffect 0x007A08E0: the return at 0x007A096A before slot 0x74 at 0x007A0983]
 #[test]
 fn only_the_removal_of_a_scripted_type_gives_back() {
-    // (case, the type held, the host's part given, the controller after)
-    let cases = [
-        ("a scripted type gives back", TYPE_GRABBED, true, 1),
-        ("an engine type does not", TYPE_VISUAL_EFFECT, false, 0),
+    struct Case {
+        case: &'static str,
+        kind: i32,
+        given: bool,
+        controller: i32,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 2] = [
+        Case { case: "a scripted type gives back", kind: TYPE_GRABBED, given: true, controller: 1 },
+        Case { case: "an engine type does not", kind: TYPE_VISUAL_EFFECT, given: false, controller: 0 },
     ];
-    for (case, kind, given, controller) in cases {
+    for Case {
+        case,
+        kind,
+        given,
+        controller,
+    } in cases
+    {
         let mut w = World::default();
         let holder = holder_of_a_started_effect(&mut w, kind);
         rule(&mut w, None, |f| f.end_effect(holder, VICTIMS, Notify::Quiet));
@@ -2702,7 +2501,7 @@ fn only_the_removal_of_a_scripted_type_gives_back() {
     }
 }
 
-/// After a holder's suspension has given back a listed sync half's marks, the creature shall give nothing back at a
+/// After a holder's suspension has given back a listed sync half's marks, the sync pairs shall give nothing back at a
 /// second suspension. [RemoveAllEffects 0x007A1710; OnSyncEffectRemoved 0x006B9330 clears each mark it gives back]
 #[test]
 fn a_suspended_holders_half_is_given_back_once() {
@@ -2710,7 +2509,7 @@ fn a_suspended_holders_half_is_given_back_once() {
     let holder = holder_of_a_started_effect(&mut w, TYPE_GRABBED);
     rule(&mut w, None, |f| f.remove_all_effects_keep(holder));
     assert_eq!(
-        taken(&w.get(holder).unwrap().effects[0]),
+        taken(&list_of(&w, holder)[0]),
         (false, false, false),
         "owing nothing, still listed"
     );
@@ -2720,17 +2519,22 @@ fn a_suspended_holders_half_is_given_back_once() {
     assert!(w.sync_effects_removed.is_empty(), "the second suspension");
 }
 
-/// When the execute-effect command comes to a creature's sync half, the creature shall immediately clear the lent tree's
-/// mark, and for a clip that plays once also the clip's and the controller's. [CSSubActionHandler::ExecuteEffect
+/// When the execute-effect command comes to a creature's sync half, the sync pairs shall immediately clear the lent
+/// tree's mark, and for a clip that plays once also the clip's and the controller's. [CSSubActionHandler::ExecuteEffect
 /// 0x007AAC10: 0x007AB169, the jump at 0x007AB19A, 0x007AB252, 0x007AB2C7]
 #[test]
 fn the_execute_effect_takes_over_what_the_start_took() {
-    // (case, the animation loops, the removal still plays the pause and gives the controller back)
-    let cases = [
-        ("a clip played once: the removal owes nothing", false, false),
-        ("a looping clip: the tree alone; the removal owes the rest", true, true),
+    struct Case {
+        case: &'static str,
+        looping: bool,
+        owed: bool,
+    }
+    #[rustfmt::skip]
+    let cases: [Case; 2] = [
+        Case { case: "a clip played once: the removal owes nothing", looping: false, owed: false },
+        Case { case: "a looping clip: the tree alone; the removal owes the rest", looping: true, owed: true },
     ];
-    for (case, looping, owed) in cases {
+    for Case { case, looping, owed } in cases {
         let mut w = World::default();
         let holder = holder_of_a_started_effect(&mut w, TYPE_GRABBED);
         let ogre = pair_creature(&mut w, Vec3::ZERO);
@@ -2739,8 +2543,10 @@ fn the_execute_effect_takes_over_what_the_start_took() {
         e.creator = ogre;
         e.engine.flags = vec![1, 1, 1];
         taken_over_by_its_command(&mut w, holder, TYPE_GRABBED, looping);
-        assert!(!w.get(holder).unwrap().effects[0].took(Taken::Tree), "{case}: the tree");
-        rule(&mut w, Some(&PAIR_ROWS), |f| f.end_effect(holder, VICTIMS, Notify::Quiet));
+        assert!(!list_of(&w, holder)[0].took(Taken::Tree), "{case}: the tree");
+        rule(&mut w, Some(&PAIR_ROWS), |f| {
+            f.end_effect(holder, VICTIMS, Notify::Quiet)
+        });
         assert_eq!(
             w.sync_effects_removed,
             pause_released(holder, owed),
@@ -2763,43 +2569,47 @@ fn a_holder_moved_elsewhere_loses_its_sync_effects() {
         duration_type,
         ..half(id, TYPE_GRABBED, 1, ability, 2)
     };
-    // (case, the effects held, the ids kept valid)
-    let cases = [
-        (
-            "every sync effect goes, temporary or permanent",
-            vec![grab(1, GRAB, DURATION_TEMPORARY), grab(2, GRAB, DURATION_PERMANENT)],
-            vec![],
-        ),
-        (
-            "an effect that is not sync stays",
-            vec![grab(1, NOT_SYNC, DURATION_TEMPORARY), grab(2, GRAB, DURATION_TEMPORARY)],
-            vec![1],
-        ),
-        (
-            "the death's, innate and equipped durations are spared",
-            vec![
+    struct Case {
+        case: &'static str,
+        effects: Vec<EffectData>,
+        kept: Vec<i32>,
+    }
+    let cases: [Case; 4] = [
+        Case {
+            case: "every sync effect goes, temporary or permanent",
+            effects: vec![grab(1, GRAB, DURATION_TEMPORARY), grab(2, GRAB, DURATION_PERMANENT)],
+            kept: vec![],
+        },
+        Case {
+            case: "an effect that is not sync stays",
+            effects: vec![grab(1, NOT_SYNC, DURATION_TEMPORARY), grab(2, GRAB, DURATION_TEMPORARY)],
+            kept: vec![1],
+        },
+        Case {
+            case: "the death's, innate and equipped durations are spared",
+            effects: vec![
                 grab(1, GRAB, DURATION_DEATH),
                 grab(2, GRAB, DURATION_INNATE),
                 grab(3, GRAB, DURATION_EQUIPPED),
                 grab(4, GRAB, DURATION_TEMPORARY),
             ],
-            vec![1, 2, 3],
-        ),
-        (
-            "a sync death not of the death's duration goes, one not sync stays",
-            vec![
+            kept: vec![1, 2, 3],
+        },
+        Case {
+            case: "a sync death not of the death's duration goes, one not sync stays",
+            effects: vec![
                 sync_death(1, 1, DURATION_TEMPORARY),
                 sync_death(2, 0, DURATION_TEMPORARY),
             ],
-            vec![2],
-        ),
+            kept: vec![2],
+        },
     ];
-    for (case, effects, kept) in cases {
+    for Case { case, effects, kept } in cases {
         let mut w = World::default();
         let c = pair_creature(&mut w, Vec3::ZERO);
         w.get_mut(c).unwrap().effects = effects.into();
         rule(&mut w, Some(&PAIR_ROWS), |f| f.remove_sync_effects(c));
-        let valid: Vec<i32> = w.get(c).unwrap().effects.valid().map(|e| e.id).collect();
+        let valid: Vec<i32> = list_of(&w, c).valid().map(|e| e.id).collect();
         assert_eq!(valid, kept, "{case}");
     }
 }
@@ -2807,14 +2617,7 @@ fn a_holder_moved_elsewhere_loses_its_sync_effects() {
 // The set-up and rows these requirements alone use.
 
 /// ApplyEffectOnObject(duration type, SetEffectObject(Effect(kind), 1, victim), target, duration, OBJECT_SELF, ability).
-fn apply_sync(
-    world: &mut World,
-    caller: u32,
-    target: u32,
-    kind: i32,
-    victim: u32,
-    duration_type: i32,
-) -> Vec<String> {
+fn apply_sync(world: &mut World, caller: u32, target: u32, kind: i32, victim: u32, duration_type: i32) -> Vec<String> {
     let ops = vec![
         Op::Const(Value::Int(90133)),
         Op::Const(Value::Object(caller)),
@@ -2925,7 +2728,7 @@ const LOOPS: crate::test_support::Tables = crate::test_support::Tables {
 
 /// How many ExecuteEffect commands an object has, current or queued.
 fn execute_effects(world: &World, object: u32) -> usize {
-    let o = world.get(object).unwrap();
+    let o = object_of(&world, object);
     o.current
         .iter()
         .chain(o.commands.iter())
