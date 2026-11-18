@@ -139,7 +139,7 @@ fn stage_marks(app: &mut App) {
     mark(app, Last, "after Last");
 }
 
-/// PARAGON_LOAD's load taken by the controller before the area is built (`GameModeController::Update` 0x00641F90, the
+/// PARAGON_LOAD's load, or a new game's module load, taken by the controller before the area is built (`GameModeController::Update` 0x00641F90, the
 /// switch at its head), so the area is built in the loading mode with the from-a-save mark set, as a load from the game's
 /// own screens builds it. With no load asked for, nothing waits and nothing changes.
 fn take_the_load(mut world: ResMut<scripting::ScriptWorld>) {
@@ -325,7 +325,16 @@ fn main() -> AppExit {
             world.ask_game_load();
             world
         }
-        None => scripting::world_of_campaign(&game, &index),
+        None => {
+            let mut world = scripting::world_of_campaign(&game, &index);
+            // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for it
+            // and the start menu does not hold the module back: the controller takes it before the area is built
+            // ([`take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's are.
+            if area.is_some() && !start_menu {
+                world.ask_new_game();
+            }
+            world
+        }
     };
     // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
     script_world.random = paragon_core::random::Randoms::from_entropy();

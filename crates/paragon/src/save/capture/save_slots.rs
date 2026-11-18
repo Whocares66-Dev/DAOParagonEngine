@@ -51,10 +51,6 @@ pub fn capture_any(
             let audio = AudioNow::of_kept(world, k);
             for a in save.areas.iter_mut().filter(|a| a.id == *id) {
                 audio.apply(a);
-                // The rooms seen in it when it was last shown.
-                if !k.rooms_viewed.is_empty() {
-                    a.rooms_viewed.clone_from(&k.rooms_viewed);
-                }
             }
         }
     }

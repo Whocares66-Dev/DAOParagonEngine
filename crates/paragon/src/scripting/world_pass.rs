@@ -90,7 +90,6 @@ pub(crate) struct Core<'w, 's> {
             Option<&'static crate::creature::clipset::ClipSet>,
         ),
     >,
-    door_kinds: Local<'s, HashMap<(i32, i32), Option<bool>>>,
 }
 
 /// The level's rooms and sight, and the creature's playing row, as the core's parts ask them.
@@ -132,19 +131,15 @@ impl CreatureHost for Host<'_> {
 }
 
 impl Core<'_, '_> {
-    /// The doors registered in the hero's area, which the room walk of perception's sight passes through.
+    /// The doors registered in the hero's area, each as it stands, which the room walk of perception's sight passes
+    /// through (core's `World::area_doors`).
     fn doors(&mut self) -> Vec<paragon_core::world::rooms::Door> {
         let world = &self.world.0;
-        let hero_area = world.get(world.hero()).map(|h| h.area);
-        world
-            .ids()
-            .into_iter()
-            .filter_map(|id| world.get(id))
-            .filter(|o| {
-                o.kind == paragon_core::world::state::object::ObjectType::Placeable && Some(o.area) == hero_area
-            })
-            .filter_map(|o| crate::world::rooms::door_of(o, &self.install.0, &mut self.door_kinds))
-            .collect()
+        let Some(hero_area) = world.get(world.hero()).map(|h| h.area) else {
+            return Vec::new();
+        };
+        let data = crate::scripting::install_data::InstallData::new(&self.install.0, None);
+        world.area_doors(hero_area, Some(&data))
     }
 
     /// The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), from its first body.

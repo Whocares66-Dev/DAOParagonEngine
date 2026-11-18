@@ -190,7 +190,7 @@ pub fn spawn_area(
                 // The area's script triggers and their outlines, which a creature's regions are sought among (aoe.rs
                 // `regions_at`).
                 world.0.triggers = made.outlines.clone();
-                keep_area(&mut fixtures, &mut kept, area_object, area.clone(), made, Vec::new());
+                keep_area(&mut fixtures, &mut kept, area_object, area.clone(), made);
                 continue;
             }
             let mut other = match crate::world::area::Area::read(&install.0, &tag) {
@@ -200,16 +200,10 @@ pub fn spawn_area(
                     continue;
                 }
             };
-            let rooms = match tree.area(&other.tag) {
-                Some(saved) => {
-                    crate::save::savegame::area_overlay::overlay_area(&mut other, &saved, detail); // CALL 0x0068B383
-                    saved.rooms_viewed.clone()
-                }
-                None => {
-                    other.select_creatures(detail); // CALL 0x00688691
-                    Vec::new()
-                }
-            };
+            match tree.area(&other.tag) {
+                Some(saved) => crate::save::savegame::area_overlay::overlay_area(&mut other, &saved, detail), // CALL 0x0068B383
+                None => other.select_creatures(detail), // CALL 0x00688691
+            }
             let other_object = make_area_object(&mut world.0, &other); // CALL 0x006FAD72
             built.push(other_object);
             let looks = creature_looks_of(&install.0, &other);
@@ -226,9 +220,10 @@ pub fn spawn_area(
                 "area list: {} built with {} placeables and {} creatures, not shown",
                 other.tag, made.placeables, made.creatures
             );
-            keep_area(&mut fixtures, &mut kept, other_object, other, made, rooms);
+            keep_area(&mut fixtures, &mut kept, other_object, other, made);
         }
-        world.0.enter_waiting_objects(&built); // CALL 0x0067F420 for each area, from 0x006C6EE0
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        world.0.enter_waiting_objects(&built, Some(&data)); // CALL 0x0067F420 for each area, from 0x006C6EE0
     }
     let Some(area_object) = arrived else {
         warn!("area {}: not built", area.tag);
@@ -264,6 +259,11 @@ pub fn spawn_area(
         grade.0.as_ref(),
         &install.0,
     );
+    // The start menu's stage: no module is loaded under the pregame mode, so its area hears nothing until New Game's load
+    // (savegame::loading::new_game_routine) places the party and runs its load steps.
+    if module_loaded.held {
+        return;
+    }
     // The party placed (`PlaceParty` 0x006C73C0): the controlled creature's ENTER queued (`CCArea::AddObject` 0x0068BF90),
     // after the SPAWNs, with what a save's load or a list swap does round it (core's `save::game_load`): a saved game's
     // events taken back first, its selection after.
@@ -319,6 +319,10 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
         a.state
             .insert(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, min);
     }
+    // The rooms the party had seen in it (field 0x3E92, read by `CCArea::Load` 0x0068B1B0).
+    if area.saved_id.is_some() {
+        world.restore_rooms_ever_seen(id, area.saved_rooms_seen.clone());
+    }
     // What the save tree kept of the area object itself: its variables and effects, over the file's.
     if let Some((vars, effects)) = &area.saved_state
         && let Some(a) = world.get_mut(id)
@@ -359,7 +363,6 @@ fn keep_area(
     area_object: u32,
     area: crate::world::area::Area,
     made: MadeObjects,
-    rooms_viewed: Vec<u32>,
 ) {
     fixtures.areas.insert(area_object);
     fixtures.triggers.extend(made.triggers);
@@ -369,7 +372,6 @@ fn keep_area(
             area,
             outlines: made.outlines,
             sounds: made.sounds,
-            rooms_viewed,
         },
     );
 }

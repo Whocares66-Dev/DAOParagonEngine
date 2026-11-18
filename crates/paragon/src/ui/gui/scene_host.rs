@@ -187,42 +187,22 @@ pub(super) fn explore_select_default(tree: Res<SharedTree>, world: Res<ScriptWor
 pub(super) fn front_end(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
-    mut module: ResMut<crate::world::level::module_events::ModuleLoaded>,
+    module: Res<crate::world::level::module_events::ModuleLoaded>,
     video: Res<crate::ui::video::Movies>,
     install: Res<Install>,
     talks: Res<Talks>,
     mut state: ResMut<CharGenState>,
     mut listed: Local<bool>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
     mut in_chargen: Local<bool>,
 ) {
     let request = world.0.interface.start_chargen.take();
     let front = {
         let mut t = tree.0.lock().unwrap();
         t.movie_playing = video.busy();
+        // New Game's module load asked for (`CClientExoApp::LoadModule` 0x005D95C0, a kind 8 request): the loading mode's
+        // routine makes it (savegame::loading::new_game_routine).
         if std::mem::take(&mut t.module_asked) && module.held {
-            module.held = false;
-            module.sent = true;
-            // The game load's first step resets the play time (`GameModeLoading::UpdateGameLoad` 0x006C76F0, its call to
-            // `ResetPlayTime` at 0x006C7892, the total put to 0 at 0x0069D2B3), so the menus and the start-up movies
-            // before New Game are not played time.
-            world.0.reset_play_time();
-            crate::world::level::module_events::send_module_events(
-                &mut world.0,
-                false,
-                &install.0,
-                &mut cache,
-                Some(&talks),
-            ); // CALL 0x00605430 at 0x006C7B83
-            // Step 0xB of the load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER.
-            if !paragon_core::game::party::player::load_from_savegame(&mut world.0) {
-                // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
-                let failure = world.0.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
-                warn!(
-                    "game load: the party's hero is not made ({})",
-                    failure.reason.unwrap_or_default()
-                );
-            }
+            world.0.ask_new_game();
         }
         match request {
             Some((_, 0)) if t.front_end == 3 => {

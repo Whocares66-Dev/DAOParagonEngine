@@ -32,8 +32,12 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
     let sel = paragon_core::world::area_index::CreatureSelection::of(detail, Some(saved.min_creature_importance));
     area.saved_id = Some(saved.id);
     area.min_importance = Some(sel.area_min);
-    // The rooms it had seen (SavegameAreaRoomsViewed), for rooms.rs when the level is read.
-    crate::world::rooms::set_pending(&area.layout, &saved.rooms_viewed);
+    // The rooms it had seen (SavegameAreaRoomsViewed), given to the area object as it is made (`CCArea::Load` 0x0068B1B0).
+    area.saved_rooms_seen = saved
+        .rooms_viewed
+        .iter()
+        .filter_map(|&r| i32::try_from(r).ok())
+        .collect();
     area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));
     // The areas of effect (`CCArea::ReadAreaEffectList` 0x0067E0D0): the save's, an original's too. With a struct the reader
     // takes its list (0x0067E12C `CMP dword ptr [ECX],EBP; JZ 0x0067e22a` passes, 0x0067E157 `JZ 0x0067e22a` passes on the

@@ -4,15 +4,17 @@
 //!
 //! - **When it runs** (the area update, 0x0068AF30): `RoomsSeen` (0x006886F0) when the ordered list of the rooms the
 //!   party's members stand in changes, or when the area's flag +0x608 is set: at every area load, when a door is
-//!   registered, by SetPlaceableState on a door with RoomIDs. Here: [`update_rooms`] compares the list and a
-//!   signature of the doors' states (the flag's writers).
+//!   registered, by SetPlaceableState on a placeable with RoomIDs. Core's area keeps the flag, the list and the rooms ever
+//!   seen, and sets the flag at those writes (`paragon_core::world::rooms::AreaRooms`); [`update_rooms`] hands it the
+//!   party's rooms each frame (`World::update_area_rooms`).
 //! - **Which rooms are in view**: the party's rooms, and each room N in a party room P's `sees` (the .rml's
 //!   EnvRoomVisibilityList) that passes the test 0x00687EC0 ([`room_test`]): N with an empty `connects` (3099) passes
 //!   when P sees it, doors ignored; otherwise a depth-first walk over `connects` from P must reach N through rooms P
 //!   sees (0x00686A70, [`walk`]), a step passing when no door is registered for the pair or any registered door does
 //!   not block sight (0x0074BCC0: the door active and its state's BlockVis, the sixth cell of the state controller's
 //!   row, not 0). No distance, camera or room flag.
-//! - **The seen list** (area +0x460, a save's SavegameAreaRoomsViewed 16018) takes each room in view, none leave it.
+//! - **The rooms ever seen** (area +0x460, a save's SavegameAreaRoomsViewed 16018, core's `World::rooms_ever_seen`) take
+//!   each room in view, none leave them; the area keeps them while another is shown, and a save writes and restores them.
 //!   A room is in view (1), seen before (2: in the list, not in view) or never seen (0).
 //! - **The look** (SetSeen 0x005D2210, Show 0x005D2360): a room's darkness d fades to 1.0 never seen, 0.7 seen before,
 //!   0.0 in view, over 0.7 s, at once while loading (game mode 9). It is the room's scene objects' mml_vTintColor
@@ -48,7 +50,6 @@ use bevy::asset::{UntypedAssetId, UntypedHandle};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use std::ops::{Deref, DerefMut};
-use std::sync::Mutex;
 
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the room
 // graph, the doors) are paragon-core's `world::rooms`.
@@ -79,29 +80,6 @@ impl Plugin for RoomsPlugin {
                     .chain()
                     .before(crate::scripting::commands::show_active),
             );
-    }
-}
-
-/// The seen list a saved area gave, for the area about to be read: (the layout's name, the rooms).
-static PENDING: Mutex<Option<(String, Vec<i32>)>> = Mutex::new(None);
-/// The seen list of the area shown, for the saves.
-static CURRENT: Mutex<Option<Vec<i32>>> = Mutex::new(None);
-
-/// A saved area's rooms seen (SavegameAreaRoomsViewed), for the area of that layout when it is read.
-pub fn set_pending(layout: &str, rooms: &[u32]) {
-    if let Ok(mut p) = PENDING.lock() {
-        *p = Some((
-            layout.to_ascii_lowercase(),
-            rooms.iter().filter_map(|r| i32::try_from(*r).ok()).collect(),
-        ));
-    }
-}
-
-/// The rooms seen of the area shown, where it keeps them; else `before`.
-pub fn viewed_now(before: Vec<u32>) -> Vec<u32> {
-    match CURRENT.lock().ok().and_then(|c| c.clone()) {
-        Some(list) => list.into_iter().filter_map(|r| u32::try_from(r).ok()).collect(),
-        None => before,
     }
 }
 
@@ -145,85 +123,39 @@ impl DerefMut for RoomVisibility {
     }
 }
 
-use paragon_core::world::rooms::Door;
-
-/// The door a placeable is, if registered (0x0068C190; `paragon_core::world::rooms::door_of`). `kinds` keeps each
-/// (appearance, state)'s BlockVis.
-pub(crate) fn door_of(
-    o: &paragon_core::world::state::object::Object,
-    install: &daolib_sys::Index,
-    kinds: &mut HashMap<(i32, i32), Option<bool>>,
-) -> Option<Door> {
-    paragon_core::world::rooms::door_of(o, |appearance, state| {
-        *kinds
-            .entry((appearance, state))
-            .or_insert_with(|| paragon_data::install_data::placeable_blocks(install, appearance, state))
-    })
-}
-
-/// The doors registered of the spawned objects.
-fn doors_of(
-    script: &ScriptWorld,
-    install: &Install,
-    objects: &Query<&ScriptObject>,
-    kinds: &mut HashMap<(i32, i32), Option<bool>>,
-) -> Vec<Door> {
-    objects
-        .iter()
-        .filter_map(|object| script.0.get(object.0))
-        .filter_map(|o| door_of(o, &install.0, kinds))
-        .collect()
-}
-
 pub(crate) fn update_rooms(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     level: Option<Res<LevelName>>,
-    script: Res<ScriptWorld>,
+    mut script: ResMut<ScriptWorld>,
     install: Option<Res<Install>>,
+    shown: Option<Res<crate::world::level::ShownArea>>,
     objects: Query<&ScriptObject>,
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     mut vis: ResMut<RoomVisibility>,
-    mut kinds: Local<HashMap<(i32, i32), Option<bool>>>,
 ) {
-    let (Some(ground), Some(install)) = (ground, install) else {
+    let (Some(ground), Some(install), Some(area)) = (ground, install, shown.and_then(|s| s.0)) else {
         if vis.engaged || !vis.hidden.is_empty() {
             *vis = RoomVisibility::default();
-            if let Ok(mut c) = CURRENT.lock() {
-                *c = None;
-            }
         }
         return;
     };
     if ground.is_changed() {
         let name = level.map(|l| l.0.to_ascii_lowercase()).unwrap_or_default();
         let (sees, connects) = ground.room_lists();
-        let pending = PENDING
-            .lock()
-            .ok()
-            .and_then(|mut p| p.take_if(|(layout, _)| *layout == name).map(|(_, rooms)| rooms))
-            .unwrap_or_default();
         let lists = |m: &HashMap<i32, Vec<i32>>| m.iter().map(|(k, v)| (*k, v.clone())).collect();
         *vis = RoomVisibility(paragon_core::world::rooms::RoomVisibility::for_level(
             name,
             lists(sees),
             lists(connects),
-            pending,
         ));
-        kinds.clear();
+        // The load steps' last step works the arrival's rooms out as its layout is shown (`RoomsSeen` at 0x006C947D).
+        script.0.mark_rooms_changed(area);
     }
     // A terrain area, or a level with no room list, shows everything.
     if ground.chunked() || vis.sees.is_empty() {
         vis.disengage();
         return;
-    }
-    // A cut suspends the area (the module's head says how), once as it starts (`SuspendForCutscene`, +0x3FC cleared), and the
-    // area's update then skips the rooms until the cut lets it go (`ResumeAfterCutscene`, +0x3FC set; +0x608 was set by the
-    // suspend, so the next update works them out again).
-    let cut = cutscenes.is_some_and(|c| c.playing.is_some());
-    let suspended = vis.suspended_for_cut(cut); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
-    if suspended {
-        return; // the test of +0x3FC at 0x0068AF68
     }
     let members = paragon_core::game::party::membership::members(&script.0); // CALL 0x005D57C0 at 0x0068AF78
     if members.is_empty() {
@@ -231,15 +163,17 @@ pub(crate) fn update_rooms(
         vis.disengage();
         return;
     }
+    // A cut suspends the area (the module's head says how), once as it starts (`SuspendForCutscene`, +0x3FC cleared), and the
+    // area's update then skips the rooms until the cut lets it go (`ResumeAfterCutscene` 0x0067CAD0, +0x3FC set; +0x608 was
+    // set by the suspend, so the next update works them out again): core's `World::update_area_rooms`.
+    let cut = cutscenes.is_some_and(|c| c.playing.is_some()); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
     let party = paragon_core::world::rooms::gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF97
-    // The flag +0x608: a door registered or its state set.
-    let doors = doors_of(&script, &install, &objects, &mut kinds);
-    vis.note_doors(&doors);
-    if let Some(view) = vis.rooms_seen(&party, &doors) {
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+    if let Some(view) = script.0.update_area_rooms(area, &mut vis, &party, cut, Some(&data)) {
         debug!("rooms: party in {party:?}, in view {view:?}");
-        if let Ok(mut c) = CURRENT.lock() {
-            *c = Some(vis.seen_list.clone());
-        }
+    }
+    if vis.suspended {
+        return; // the test of +0x3FC at 0x0068AF68
     }
     vis.advance_fades(time.delta_secs());
     // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature or a placeable is not among them:
@@ -276,8 +210,6 @@ pub(crate) fn update_rooms(
 fn placeable_ai_updates(
     mut commands: Commands,
     ground: Option<Res<crate::movement::ground::Ground>>,
-    install: Option<Res<Install>>,
-    mut kinds: Local<HashMap<(i32, i32), Option<bool>>>,
     mut script: ResMut<ScriptWorld>,
     objects: Query<(Entity, &ScriptObject)>,
     vis: Res<RoomVisibility>,
@@ -300,11 +232,12 @@ fn placeable_ai_updates(
         {
             continue;
         }
-        // +0x610 clear: the placeable is a registered door (`SetLocation` 0x00750C47), which the install's state table says.
-        let door = install
-            .as_deref()
-            .zip(script.0.get(object.0))
-            .is_some_and(|(install, o)| door_of(o, &install.0, &mut kinds).is_some());
+        // +0x610 clear: the placeable is a registered door of its area (`SetLocation` 0x00750C47).
+        let door = script
+            .0
+            .get(object.0)
+            .and_then(|o| script.0.area_rooms(o.area))
+            .is_some_and(|rooms| rooms.is_door(object.0));
         let stands_in = ground.as_deref().and_then(|g| g.room_of(&script.0, object.0));
         let Some(alpha) = paragon_core::world::objects::placeables::placeable_ai_update(
             &mut script.0,

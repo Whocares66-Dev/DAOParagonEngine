@@ -293,7 +293,9 @@ impl Functions<'_> {
     /// 2. The model asked to play: not at once, the transition [old][new] then the idle (the transition byte set when the
     ///    transition does not loop, cleared when it does); at once, the idle alone, and a dead placeable of a type removed
     ///    when dead destroyed at once.
-    /// 3. The state stored, 0 for a value past the table's rows (0x0074FB0D).
+    /// 3. A placeable naming a room (either RoomID not -1) in an area sets the area's rooms to be worked out again
+    ///    (+0x608, 0x0074FAF7: [`crate::world::World::mark_rooms_changed`]); the state stored, 0 for a value past the
+    ///    table's rows (0x0074FB0D).
     /// 4. In an area, a door's collision and fade ([`Functions::update_door_collision`], 0x0074FB3D).
     /// 5. A state that offers no action makes the placeable not interactive (`SetObjectInteractive(0)`, 0x0074FBA1).
     /// 6. The action labels made again (0x0074FBAA).
@@ -302,7 +304,8 @@ impl Functions<'_> {
     ///    area the new state's stamped after the door's collision (0x0074FB4E): an inactive placeable's state change puts
     ///    its patch on the grid as the exe's does.
     ///
-    /// The rooms' dirty byte (0x0074FAF7) is the host's, which follows the stored state each frame (`world/rooms.rs`).
+    /// The rooms' dirty byte (0x0074FAF7) is set in the call: a state set on a placeable that names a room has its area's
+    /// rooms worked out again.
     pub(crate) fn for_script_set_placeable_state(&mut self, o: u32, state: i32, at_once: bool) {
         let Some(p) = self.world.get(o).filter(|p| p.placeable.is_some()) else {
             return;
@@ -332,6 +335,15 @@ impl Functions<'_> {
             });
             (Look::Transition { from: old, to: state }, loops)
         };
+        // The area's rooms worked out again where the placeable names a room (0x0074FADB to 0x0074FAF7).
+        let named_room = |p: &crate::world::state::object::Object| {
+            [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2]
+                .iter()
+                .any(|k| p.state.get(k).copied().unwrap_or(-1) != -1)
+        };
+        if let Some(area) = self.world.get(o).filter(|p| named_room(p)).map(|p| p.area) {
+            self.world.mark_rooms_changed(area);
+        }
         let stored = if (0..count).contains(&state) { state } else { 0 };
         if let Some(placeable) = self.world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
             placeable.change(look, loops, stored);

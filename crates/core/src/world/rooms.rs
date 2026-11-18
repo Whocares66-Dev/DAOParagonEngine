@@ -1,6 +1,12 @@
-//! A level's rooms' rules as plain data (issue #392), moved out of the app's world/rooms.rs: which rooms are in view of the party
-//! through the doors between them, a room's darkness fade, and which placeable is a door between two rooms. The app keeps the
-//! room entities, the visibility resource and the materials; the install's reads (a state's BlockVis) come in as closures.
+//! What the party sees of an area's rooms. The area keeps what outlives its layout ([`AreaRooms`]: the rooms ever seen, the
+//! party's rooms at the last update, the byte that asks for the rooms to be worked out again, its doors by pair of rooms);
+//! the layout's rooms hold each room's seen state and darkness ([`RoomVisibility`]).
+//!
+//! In order, each frame of the area shown ([`World::update_area_rooms`], `CCArea::Update` 0x0068AF30): nothing while a cut
+//! has the area suspended; the party's rooms gathered, and where they changed or the byte is set `RoomsSeen` (0x006886F0)
+//! finds the rooms in view through the doors as they stand (the walk 0x00686A70), adds them to the rooms ever seen and
+//! gives every room its state and a fade toward its darkness; then each room's fade steps on (0x005D2DF0). The app draws the
+//! states and darkness; the doors' BlockVis comes from the install through `Data`.
 
 use crate::math::ease::sine_ease;
 use crate::world::state::object::Object;
@@ -325,8 +331,10 @@ impl RoomGraph for Lists<'_> {
     }
 }
 
-/// What is known of the area's rooms: the state the area's update (0x0068AF30) keeps and `RoomsSeen` (0x006886F0) works
-/// out; the app's rooms.rs holds it as a resource, gives it the party's rooms and the doors each frame, and draws it.
+/// The rooms of the level shown (`CRoom`, owned by the area's layout): each room's seen state and darkness as `RoomsSeen`
+/// (0x006886F0) last set them, the graph they are worked out over, and whether the area is suspended for a cut. What the
+/// party has seen is the area's ([`AreaRooms`]), which outlives the layout. The app's rooms.rs holds it as a resource and
+/// draws it; [`crate::world::World::update_area_rooms`] works it out each frame.
 #[derive(Default)]
 pub struct RoomVisibility {
     /// Rooms are hidden and dimmed in this area (a room level with a party).
@@ -334,18 +342,12 @@ pub struct RoomVisibility {
     pub level: String,
     pub sees: HashMap<i32, Vec<i32>>,
     pub connects: HashMap<i32, Vec<i32>>,
-    /// Area +0x460.
-    pub seen_list: Vec<i32>,
     /// Each room's state: [`NeverSeen`], [`InView`], [`SeenBefore`].
     pub state: HashMap<i32, RoomSeen>,
     /// Each room's darkness now.
     pub dark: HashMap<i32, SineFade>,
-    pub last_party: Vec<i32>,
-    /// Area +0x608.
-    pub dirty: bool,
     /// The first run is instant (game mode Loading).
     pub first: bool,
-    pub doors_signature: u64,
     /// Area +0x3FC cleared: the cut has suspended the area (`SuspendForCutscene` 0x0067C980 writes 0 at 0x0067C9F9;
     /// `ResumeAfterCutscene` 0x0067CAD0 writes 1 at 0x0067CADE; `CCArea::CCArea` 1 at 0x006891B9). While it is, the area's
     /// update skips the rooms (the test at 0x0068AF68).
@@ -356,20 +358,13 @@ pub struct RoomVisibility {
 }
 
 impl RoomVisibility {
-    /// A level's rooms as its area is read: its graph, the seen list a saved area gave, +0x608 set and the first run instant.
-    pub fn for_level(
-        level: String,
-        sees: HashMap<i32, Vec<i32>>,
-        connects: HashMap<i32, Vec<i32>>,
-        seen_list: Vec<i32>,
-    ) -> Self {
+    /// A level's rooms as its layout is read: its graph, no room given a state yet, and the first run instant.
+    pub fn for_level(level: String, sees: HashMap<i32, Vec<i32>>, connects: HashMap<i32, Vec<i32>>) -> Self {
         Self {
             engaged: false,
             level,
             sees,
             connects,
-            seen_list,
-            dirty: true,
             first: true,
             ..Default::default()
         }
@@ -411,14 +406,15 @@ impl RoomVisibility {
         }
     }
 
-    /// Part of `CCArea::SuspendForCutscene`: SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing hidden, +0x608 set.
-    pub fn suspend_rooms_for_cutscene(&mut self) {
+    /// Part of `CCArea::SuspendForCutscene`: SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing
+    /// hidden, and the area's +0x608 set, so the update after the cut works the rooms out again.
+    pub fn suspend_rooms_for_cutscene(&mut self, area: &mut AreaRooms) {
         let rooms: Vec<i32> = self.sees.keys().copied().collect();
         for room in rooms {
             self.state.insert(room, InView);
             self.dark.insert(room, SineFade::settled(0.0));
         }
-        self.dirty = true;
+        area.changed = true;
         self.first = false;
         self.engaged = true;
         self.hidden.clear();
@@ -427,38 +423,30 @@ impl RoomVisibility {
     /// The area's +0x3FC as the cut moves it: cleared once as a cut starts (`SuspendForCutscene` 0x0067C980, at 0x0067C9F9), its
     /// rooms then all in view ([`Self::suspend_rooms_for_cutscene`]), and set again as it is let go (`ResumeAfterCutscene` 0x0067CAD0, at
     /// 0x0067CADE). Whether the area is suspended now, so its update skips the rooms (0x0068AF68).
-    pub fn suspended_for_cut(&mut self, cut: bool) -> bool {
+    pub fn suspended_for_cut(&mut self, cut: bool, area: &mut AreaRooms) -> bool {
         if cut != self.suspended {
             self.suspended = cut;
             if cut {
-                self.suspend_rooms_for_cutscene();
+                self.suspend_rooms_for_cutscene(area);
             }
         }
         self.suspended
     }
 
-    /// The flag +0x608 as a door registered or its state set raises it: the doors' signature against the last frame's.
-    pub fn note_doors(&mut self, doors: &[Door]) {
-        let signature = doors_signature(doors);
-        if signature != self.doors_signature {
-            self.doors_signature = signature;
-            self.dirty = true;
+    /// `RoomsSeen` (0x006886F0) where the party's rooms changed or the area's +0x608 is set: the rooms in view worked out
+    /// ([`rooms_in_view`], the doors' blocks between pairs), each added to the area's rooms ever seen, and every room's
+    /// state made and its fade started again (slot +0x58, `CRoom::SetSeen` 0x005D2210, at 0x00688944 and
+    /// 0x0068897D/0x00688985, for every room whether its state changed or not: [`SineFade::start_darkness_fade`]), at once
+    /// on the first run, as the area loads (game mode 9). The rooms in view, where it ran. A changed list sets +0x608 and is
+    /// kept (`CCArea::Update` 0x0068AFB1/0x0068AFB8); an area with no rooms (`GetRoomCount` 0 at 0x00688724) is then left as
+    /// it is, +0x608 set.
+    pub fn rooms_seen(&mut self, area: &mut AreaRooms, party: &[i32], doors: &[Door]) -> Option<Vec<i32>> {
+        if area.party_rooms != party {
+            area.changed = true;
+            area.party_rooms = party.to_vec();
         }
-    }
-
-    /// `RoomsSeen` (0x006886F0) where the party's rooms changed or +0x608 is set: the rooms in view worked out
-    /// ([`rooms_in_view`], the doors' blocks between pairs), each added to the seen list, and every room's state made and
-    /// its fade started again (slot +0x58, `CRoom::SetSeen` 0x005D2210, at 0x00688944 and 0x0068897D/0x00688985, for every
-    /// room whether its state changed or not: [`SineFade::start_darkness_fade`]), at once on the first run, as the area
-    /// loads (game mode 9). The rooms in view, where it ran. A changed list sets +0x608 and is kept (`CCArea::Update`
-    /// 0x0068AFB1/0x0068AFB8); an area with no rooms (`GetRoomCount` 0 at 0x00688724) is then left as it is, +0x608 set.
-    pub fn rooms_seen(&mut self, party: &[i32], doors: &[Door]) -> Option<Vec<i32>> {
-        if self.last_party != party {
-            self.dirty = true;
-            self.last_party = party.to_vec();
-        }
-        if self.dirty && !self.sees.is_empty() {
-            self.dirty = false;
+        if area.changed && !self.sees.is_empty() {
+            area.changed = false;
             let blocked = |a: i32, b: i32| pair_blocked(doors, a, b);
             let view = {
                 let graph = Lists {
@@ -468,15 +456,15 @@ impl RoomVisibility {
                 rooms_in_view(&graph, &blocked, party)
             };
             for r in &view {
-                if !self.seen_list.contains(r) {
-                    self.seen_list.push(*r);
+                if !area.ever_seen.contains(r) {
+                    area.ever_seen.push(*r);
                 }
             }
             let rooms: Vec<i32> = self.sees.keys().copied().collect();
             for room in rooms {
                 let state = if view.contains(&room) {
                     InView
-                } else if self.seen_list.contains(&room) {
+                } else if area.ever_seen.contains(&room) {
                     SeenBefore
                 } else {
                     NeverSeen
@@ -516,14 +504,148 @@ impl RoomVisibility {
     }
 }
 
-/// The doors' signature the flag +0x608 is compared on: each door's pair and whether it blocks, in a sorted order.
-pub fn doors_signature(doors: &[Door]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut keyed: Vec<_> = doors.iter().map(|d| (d.pair, d.blocks)).collect();
-    keyed.sort_unstable();
-    keyed.hash(&mut h);
-    h.finish()
+/// What an area keeps of its rooms (`CCArea`'s), for as long as the area is in memory, its layout loaded or not: the rooms
+/// the party has ever seen in it (+0x460, which its save writes and its read from a save restores, field 0x3E92), the rooms
+/// the party stood in at the last update (+0x60C), the byte that says the rooms must be worked out again (+0x608), and its
+/// doors by the pair of rooms each stands between (`RegisterDoorBetweenRooms` 0x0068C190).
+///
+/// The byte is set where the exe sets it: by the area's making (`CCArea::CCArea` 0x00688CB0, at 0x0068934A), a door's
+/// registration (0x0068C190), a state set on a placeable naming a room (`ForScript_SetPlaceableState` 0x0074F9D0, at
+/// 0x0074FAF7), a cut's suspension (`SuspendForCutscene` 0x0067C980) and the update's own finding that the party's rooms
+/// changed (0x0068AFB1); `RoomsSeen` clears it ([`RoomVisibility::rooms_seen`]).
+#[derive(Clone, Debug)]
+pub struct AreaRooms {
+    ever_seen: Vec<i32>,
+    party_rooms: Vec<i32>,
+    changed: bool,
+    doors: std::collections::BTreeMap<(i32, i32), Vec<u32>>,
+}
+
+impl Default for AreaRooms {
+    /// An area as it is made: nothing seen, the rooms to be worked out (0x0068934A).
+    fn default() -> Self {
+        AreaRooms {
+            ever_seen: Vec::new(),
+            party_rooms: Vec::new(),
+            changed: true,
+            doors: Default::default(),
+        }
+    }
+}
+
+impl AreaRooms {
+    /// The rooms the party has ever seen in the area, in the order first seen (+0x460).
+    pub fn ever_seen(&self) -> &[i32] {
+        &self.ever_seen
+    }
+
+    /// `CCArea::RegisterDoorBetweenRooms` (0x0068C190): the door kept under its pair of rooms, the lower first, after any
+    /// door the pair has; the rooms to be worked out again.
+    fn register_door(&mut self, door: u32, a: i32, b: i32) {
+        self.doors.entry((a.min(b), a.max(b))).or_default().push(door);
+        self.changed = true;
+    }
+
+    /// Whether `object` is registered as a door of the area (`CCPlaceable` +0x610 cleared by its registration, 0x00750C47).
+    pub fn is_door(&self, object: u32) -> bool {
+        self.doors.values().any(|ids| ids.contains(&object))
+    }
+}
+
+impl crate::world::World {
+    /// What `area` keeps of its rooms; none for an id that is no area in memory.
+    pub fn area_rooms(&self, area: u32) -> Option<&AreaRooms> {
+        self.area_lists(area).map(|a| &a.rooms)
+    }
+
+    /// The rooms the party has ever seen in `area` (+0x460), which its save writes (`CCArea::WriteToSave` 0x00683C80, field
+    /// 0x3E92); none for an area not in memory.
+    pub fn rooms_ever_seen(&self, area: u32) -> &[i32] {
+        self.area_rooms(area).map_or(&[], AreaRooms::ever_seen)
+    }
+
+    /// The rooms ever seen read back with an area built from a save's struct (`CCArea::Load` 0x0068B1B0, field 0x3E92).
+    pub fn restore_rooms_ever_seen(&mut self, area: u32, rooms: Vec<i32>) {
+        self.area_entry(area).rooms.ever_seen = rooms;
+    }
+
+    /// The area's +0x608 set: its rooms are worked out again at its next update. The writes not made inside the area's
+    /// own flows: a placeable's state set (0x0074FAF7), and the load steps' last step, which works the arrival's rooms out
+    /// as its layout is shown (`RoomsSeen` at 0x006C947D).
+    pub fn mark_rooms_changed(&mut self, area: u32) {
+        if self
+            .get(area)
+            .is_some_and(|a| a.kind == crate::world::state::object::ObjectType::Area)
+        {
+            self.area_entry(area).rooms.changed = true;
+        }
+    }
+
+    /// `CCPlaceable::SetLocation` (0x00750B10)'s registration: a placeable entering `area` whose state table has a state
+    /// with BlockVis (the walk over the table's states, 0x00750BE5) and whose RoomIDs are not both -1 and not equal
+    /// (0x00750C19) is registered as a door between them ([`door_of`] says which). `data` answers the state table.
+    pub fn register_placeable_door(&mut self, area: u32, placeable: u32, data: Option<&dyn crate::world::game::Data>) {
+        let Some(data) = data else {
+            return;
+        };
+        let Some(door) = self.get(placeable).and_then(|o| {
+            let count = data.placeable_state_count(o.appearance).unwrap_or(0);
+            door_of(o, |appearance, state| {
+                (state < count).then(|| {
+                    data.placeable_state(appearance, state).is_some_and(|cells| {
+                        crate::world::objects::placeable::StateRow::from_cells(cells).blocks_sight()
+                    })
+                })
+            })
+        }) else {
+            return;
+        };
+        self.area_entry(area)
+            .rooms
+            .register_door(placeable, door.pair.0, door.pair.1);
+    }
+
+    /// The doors registered in `area`, each with whether it blocks sight now (`CCPlaceable::DoorBlocks` 0x0074BCC0, asked
+    /// live, [`crate::world::objects::door::door_blocks`]); an id that names no object now is left out, as
+    /// `GetDoorsBetweenRooms` (0x00685100) leaves it.
+    pub fn area_doors(&self, area: u32, data: Option<&dyn crate::world::game::Data>) -> Vec<Door> {
+        let Some(rooms) = self.area_rooms(area) else {
+            return Vec::new();
+        };
+        rooms
+            .doors
+            .iter()
+            .flat_map(|(&pair, ids)| ids.iter().map(move |&id| (pair, id)))
+            .filter(|&(_, id)| self.get(id).is_some())
+            .map(|(pair, id)| Door {
+                pair,
+                blocks: crate::world::objects::door::door_blocks(self, data, id),
+            })
+            .collect()
+    }
+
+    /// The rooms' part of the area's update (`CCArea::Update` 0x0068AF30) for the area shown, `vis` its layout's rooms:
+    /// nothing while a cut has the area suspended (the suspension made once as the cut starts, [`RoomVisibility::suspended_for_cut`],
+    /// the test of +0x3FC at 0x0068AF68); else `RoomsSeen` where the party's rooms (`party`, `CCParty::GatherMemberRooms`
+    /// 0x00635FD0 at 0x0068AF97) changed or +0x608 is set, through the area's doors as they stand
+    /// ([`RoomVisibility::rooms_seen`]). The rooms in view, where it ran.
+    pub fn update_area_rooms(
+        &mut self,
+        area: u32,
+        vis: &mut RoomVisibility,
+        party: &[i32],
+        cut: bool,
+        data: Option<&dyn crate::world::game::Data>,
+    ) -> Option<Vec<i32>> {
+        self.get(area)
+            .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?;
+        let doors = self.area_doors(area, data);
+        let rooms = &mut self.area_entry(area).rooms;
+        if vis.suspended_for_cut(cut, rooms) {
+            return None;
+        }
+        vis.rooms_seen(rooms, party, &doors)
+    }
 }
 
 /// `CCParty::GatherMemberRooms` (0x00635FD0): each member's room (+0x150) in the party's order, once, a member in no room (-1,
@@ -540,6 +662,60 @@ pub fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The layout's rooms with the area that keeps what the party has seen, as the area's update hands them to each other.
+    #[derive(Default)]
+    struct Shown {
+        vis: RoomVisibility,
+        area: AreaRooms,
+    }
+
+    impl Shown {
+        /// A level's rooms, its area having seen `ever_seen` before (an area read back from a save).
+        fn for_level(
+            level: String,
+            sees: HashMap<i32, Vec<i32>>,
+            connects: HashMap<i32, Vec<i32>>,
+            ever_seen: Vec<i32>,
+        ) -> Self {
+            Shown {
+                vis: RoomVisibility::for_level(level, sees, connects),
+                area: AreaRooms {
+                    ever_seen,
+                    ..AreaRooms::default()
+                },
+            }
+        }
+
+        fn rooms_seen(&mut self, party: &[i32], doors: &[Door]) -> Option<Vec<i32>> {
+            self.vis.rooms_seen(&mut self.area, party, doors)
+        }
+
+        fn suspended_for_cut(&mut self, cut: bool) -> bool {
+            self.vis.suspended_for_cut(cut, &mut self.area)
+        }
+
+        fn suspend_rooms_for_cutscene(&mut self) {
+            self.vis.suspend_rooms_for_cutscene(&mut self.area);
+        }
+    }
+
+    impl std::ops::Deref for Shown {
+        type Target = RoomVisibility;
+
+        fn deref(&self) -> &RoomVisibility {
+            &self.vis
+        }
+    }
+
+    impl std::ops::DerefMut for Shown {
+        fn deref_mut(&mut self) -> &mut RoomVisibility {
+            &mut self.vis
+        }
+    }
+
+    /// Fixture: the id of a door registered in a test's area.
+    const DOOR: u32 = 77;
     use crate::math::Vec3;
 
     /// `IAreaLayout::Load` 0x005D1290 leaves EnvAreaCutoffHeight's dword at +0x78, 0 where the file has none
@@ -657,7 +833,7 @@ mod tests {
     fn update_0x0068af30_suspends_once_for_a_cut_and_skips_the_rooms_until_it_ends() {
         /// Fixture: a room of the area.
         const ROOM: i32 = 1;
-        let mut vis = RoomVisibility::default();
+        let mut vis = Shown::default();
         vis.sees.insert(ROOM, vec![]);
         assert!(vis.suspended_for_cut(true));
         assert_eq!(vis.state.get(&ROOM), Some(&InView));
@@ -666,7 +842,7 @@ mod tests {
         assert!(vis.suspended_for_cut(true));
         assert_eq!(vis.state.get(&ROOM), Some(&NeverSeen));
         assert!(!vis.suspended_for_cut(false));
-        assert!(vis.dirty, "the resume works the rooms out again");
+        assert!(vis.area.changed, "the resume works the rooms out again");
     }
 
     /// `CCArea::SuspendForCutscene` (0x0067C980, the loop over +0x658 to 0x0067C9F2): every room in view with darkness 0, nothing
@@ -675,7 +851,7 @@ mod tests {
     fn suspend_for_cutscene_0x0067c980_shows_every_room_undarkened_and_raises_the_flag() {
         /// Fixture: two rooms of the area, one never seen and dark, one seen before.
         const ROOMS: [i32; 2] = [1, 2];
-        let mut vis = RoomVisibility::default();
+        let mut vis = Shown::default();
         for room in ROOMS {
             vis.sees.insert(room, vec![]);
         }
@@ -683,14 +859,14 @@ mod tests {
         vis.state.insert(ROOMS[1], SeenBefore);
         vis.dark.insert(ROOMS[0], SineFade::settled(1.0));
         vis.hidden.insert(9);
-        vis.dirty = false;
+        vis.area.changed = false;
         vis.suspend_rooms_for_cutscene();
         for room in ROOMS {
             assert_eq!(vis.state.get(&room), Some(&InView), "room {room}");
             assert_eq!(vis.dark.get(&room).map(|d| d.level), Some(0.0), "room {room}");
         }
         assert!(vis.hidden.is_empty());
-        assert!(vis.dirty);
+        assert!(vis.area.changed);
     }
 
     /// `CCArea::ResumeAfterCutscene` (0x0067CAD0): fading enabled again (slot +0x70 with 1, `CRoom::SetFadeEnabled` 0x005D2100), a
@@ -699,7 +875,7 @@ mod tests {
     fn resume_after_cutscene_0x0067cad0_fades_the_rooms_from_zero() {
         /// Fixture: a room of the area, dark before the cut.
         const ROOM: i32 = 1;
-        let mut vis = RoomVisibility::default();
+        let mut vis = Shown::default();
         vis.sees.insert(ROOM, vec![]);
         vis.dark.insert(ROOM, SineFade::settled(1.0));
         assert!(vis.suspended_for_cut(true));
@@ -728,10 +904,10 @@ mod tests {
 
     #[test]
     fn a_cut_shows_every_room_at_once_and_leaves_the_seen_list_for_the_resume() {
-        let mut vis = RoomVisibility::default();
+        let mut vis = Shown::default();
         vis.sees.insert(1, vec![]);
         vis.sees.insert(2, vec![]);
-        vis.seen_list = vec![1];
+        vis.area.ever_seen = vec![1];
         vis.state.insert(1, SeenBefore);
         vis.state.insert(2, NeverSeen);
         vis.dark.insert(1, SineFade::settled(0.7));
@@ -743,15 +919,15 @@ mod tests {
             assert_eq!(vis.dark_of(room), 0.0);
         }
         assert!(vis.hidden.is_empty());
-        assert_eq!(vis.seen_list, vec![1]);
-        assert!(vis.dirty);
+        assert_eq!(vis.area.ever_seen, vec![1]);
+        assert!(vis.area.changed);
     }
 
     /// `RoomsSeen` (0x006886F0) runs when the party's rooms change or +0x608 is set, and not else: the rooms in view join the seen
     /// list, which none leave; a room out of view it holds is seen before, another never seen.
     #[test]
     fn rooms_seen_0x006886f0_runs_on_a_change_and_keeps_the_seen_list() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![2]), (2, vec![]), (3, vec![])]),
             HashMap::from([(1, vec![2]), (2, vec![1])]),
@@ -762,21 +938,18 @@ mod tests {
         // An object in the never-seen room 3 is not drawn; a door between it and a seen room is.
         assert!(vis.unseen(None, || Some(3)) && !vis.unseen(Some((1, 3)), || None));
         assert_eq!(vis.rooms_seen(&[3], &[]), Some(vec![3]));
-        assert_eq!(vis.seen_list, vec![1, 2, 3]);
+        assert_eq!(vis.area.ever_seen, vec![1, 2, 3]);
         assert_eq!(
             (vis.state[&1], vis.state[&2], vis.state[&3]),
             (SeenBefore, SeenBefore, InView)
         );
-        // A door's change sets +0x608: the rooms are worked out again for the same party.
-        vis.note_doors(&[Door {
-            pair: (1, 2),
-            blocks: true,
-        }]);
+        // A door registered sets +0x608: the rooms are worked out again for the same party.
+        vis.area.register_door(DOOR, 1, 2);
         assert_eq!(vis.rooms_seen(&[3], &[]), Some(vec![3]));
     }
 
-    fn two_rooms() -> RoomVisibility {
-        let mut vis = RoomVisibility::for_level(
+    fn two_rooms() -> Shown {
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![]), (2, vec![])]),
             HashMap::new(),
@@ -792,9 +965,9 @@ mod tests {
     #[test]
     fn update_0x0068af30_a_change_of_the_partys_rooms_runs_rooms_seen() {
         let mut vis = two_rooms();
-        assert!(!vis.dirty);
+        assert!(!vis.area.changed);
         assert_eq!(vis.rooms_seen(&[2], &[]), Some(vec![2]));
-        assert_eq!(vis.last_party, vec![2]);
+        assert_eq!(vis.area.party_rooms, vec![2]);
         assert_eq!((vis.state[&1], vis.state[&2]), (SeenBefore, InView));
         assert_eq!(vis.rooms_seen(&[2], &[]), None, "the new list is the one kept");
     }
@@ -805,7 +978,7 @@ mod tests {
         let mut vis = two_rooms();
         assert_eq!(vis.rooms_seen(&[1, 2], &[]), Some(vec![1, 2]));
         assert_eq!(vis.rooms_seen(&[2, 1], &[]), Some(vec![2, 1]));
-        assert_eq!(vis.last_party, vec![2, 1]);
+        assert_eq!(vis.area.party_rooms, vec![2, 1]);
     }
 
     /// 0x0068AFC5: the same rooms and +0x608 clear: RoomsSeen does not run, and no state or fade is touched.
@@ -823,23 +996,18 @@ mod tests {
         );
     }
 
-    /// 0x0068AFBD: +0x608 set (a door's change) runs RoomsSeen for the same party.
+    /// 0x0068AFBD: +0x608 set (a door's registration, 0x0068C190) runs RoomsSeen for the same party; each registration
+    /// sets it, a second door of the same pair too.
     #[test]
     fn update_0x0068af30_the_changed_flag_runs_rooms_seen_for_the_same_party() {
         let mut vis = two_rooms();
-        vis.note_doors(&[Door {
-            pair: (1, 2),
-            blocks: true,
-        }]);
-        assert!(vis.dirty);
+        vis.area.register_door(DOOR, 1, 2);
+        assert!(vis.area.changed);
         assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1]));
-        assert!(!vis.dirty);
-        // The same doors again: no change, no run.
-        vis.note_doors(&[Door {
-            pair: (1, 2),
-            blocks: true,
-        }]);
-        assert_eq!(vis.rooms_seen(&[1], &[]), None);
+        assert!(!vis.area.changed);
+        assert_eq!(vis.rooms_seen(&[1], &[]), None, "nothing set since: no run");
+        vis.area.register_door(DOOR + 1, 2, 1);
+        assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1]));
     }
 
     /// 0x0068AF6F: suspended for a cut (+0x3FC clear), the update skips the rooms; the suspend set +0x608, so the first
@@ -872,26 +1040,26 @@ mod tests {
     /// list, and +0x608 stays set.
     #[test]
     fn rooms_seen_0x006886f0_an_area_with_no_rooms_is_left_alone() {
-        let mut vis = RoomVisibility::for_level("lvl".into(), HashMap::new(), HashMap::new(), vec![]);
-        assert!(vis.dirty);
+        let mut vis = Shown::for_level("lvl".into(), HashMap::new(), HashMap::new(), vec![]);
+        assert!(vis.area.changed);
         assert_eq!(vis.rooms_seen(&[1], &[]), None);
-        assert!(vis.dirty, "+0x608 is cleared only past the room count's test");
+        assert!(vis.area.changed, "+0x608 is cleared only past the room count's test");
         assert!(vis.state.is_empty());
-        assert!(vis.seen_list.is_empty());
+        assert!(vis.area.ever_seen.is_empty());
     }
 
     /// 0x0068873D: a run clears +0x608, so the same party in the same rooms does not run it again.
     #[test]
     fn rooms_seen_0x006886f0_a_run_clears_the_changed_flag() {
-        let mut vis = RoomVisibility::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
-        vis.last_party = vec![1];
-        assert!(vis.dirty);
+        let mut vis = Shown::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
+        vis.area.party_rooms = vec![1];
+        assert!(vis.area.changed);
         assert_eq!(
             vis.rooms_seen(&[1], &[]),
             Some(vec![1]),
             "+0x608 set: it runs for the same party"
         );
-        assert!(!vis.dirty);
+        assert!(!vis.area.changed);
         assert_eq!(vis.rooms_seen(&[1], &[]), None);
     }
 
@@ -899,16 +1067,16 @@ mod tests {
     /// it; a party room the area lacks adds nothing, not even itself.
     #[test]
     fn rooms_seen_0x006886f0_party_rooms_are_in_view_once_and_unknown_ones_add_nothing() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![]), (2, vec![])]),
             HashMap::new(),
             vec![],
         );
         assert_eq!(vis.rooms_seen(&[1, 9, 1], &[]), Some(vec![1]));
-        assert_eq!(vis.seen_list, vec![1]);
+        assert_eq!(vis.area.ever_seen, vec![1]);
         assert!(!vis.state.contains_key(&9));
-        assert!(!vis.seen_list.contains(&9));
+        assert!(!vis.area.ever_seen.contains(&9));
         assert_eq!(vis.state[&2], NeverSeen);
     }
 
@@ -917,7 +1085,7 @@ mod tests {
     #[test]
     fn rooms_seen_0x006886f0_a_seen_room_is_in_view_when_connected_for_sight() {
         let lists = HashMap::from([(1, vec![3, 2]), (2, vec![1, 4]), (3, vec![1]), (4, vec![2])]);
-        let mut vis = RoomVisibility::for_level("lvl".into(), lists.clone(), lists, vec![]);
+        let mut vis = Shown::for_level("lvl".into(), lists.clone(), lists, vec![]);
         let shut = [Door {
             pair: (1, 3),
             blocks: true,
@@ -929,24 +1097,24 @@ mod tests {
             pair: (1, 3),
             blocks: false,
         }];
-        vis.dirty = true;
+        vis.area.changed = true;
         assert_eq!(vis.rooms_seen(&[1, 2], &open), Some(vec![1, 3, 2, 4]));
     }
 
     /// 0x006888CD-0x006888DD: each room in view joins the seen list (+0x460) once, after those it holds; none leave it.
     #[test]
     fn rooms_seen_0x006886f0_the_seen_list_takes_each_room_in_view_once() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![2]), (2, vec![1]), (5, vec![])]),
             HashMap::new(),
             vec![5],
         );
         assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1, 2]));
-        assert_eq!(vis.seen_list, vec![5, 1, 2]);
+        assert_eq!(vis.area.ever_seen, vec![5, 1, 2]);
         assert_eq!(vis.rooms_seen(&[5], &[]), Some(vec![5]));
         assert_eq!(
-            vis.seen_list,
+            vis.area.ever_seen,
             vec![5, 1, 2],
             "1 and 2 out of view stay; 5 is not added twice"
         );
@@ -956,7 +1124,7 @@ mod tests {
     /// never seen.
     #[test]
     fn rooms_seen_0x006886f0_sets_every_rooms_state() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![]), (2, vec![]), (3, vec![])]),
             HashMap::new(),
@@ -973,7 +1141,7 @@ mod tests {
     /// immediate fade (PUSH 0 at 0x0068893E/0x00688975): once loaded, each fade starts again from its level, elapsed 0.
     #[test]
     fn rooms_seen_0x006886f0_restarts_every_rooms_fade() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![]), (2, vec![]), (3, vec![])]),
             HashMap::new(),
@@ -981,7 +1149,7 @@ mod tests {
         );
         vis.rooms_seen(&[1], &[]);
         vis.advance_fades(FADE_SECONDS);
-        vis.dirty = true;
+        vis.area.changed = true;
         vis.rooms_seen(&[1], &[]);
         for (room, to) in [(1, 0.0), (2, 1.0), (3, DARK_SEEN_BEFORE)] {
             let fade = vis.dark[&room];
@@ -994,7 +1162,7 @@ mod tests {
     /// before once the party leaves it, and the room entered becomes in view.
     #[test]
     fn set_seen_0x005d2210_stores_the_seen_state() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![]), (2, vec![]), (3, vec![])]),
             HashMap::new(),
@@ -1016,7 +1184,7 @@ mod tests {
     /// that state's darkness, at once on the loading run, then over [`FADE_SECONDS`] from the level reached.
     #[test]
     fn set_seen_0x005d2210_fades_toward_the_states_darkness_with_the_callers_immediate() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![]), (2, vec![])]),
             HashMap::new(),
@@ -1043,7 +1211,7 @@ mod tests {
     /// starts again from the level reached, its elapsed back at 0.
     #[test]
     fn set_seen_0x005d2210_restarts_with_the_state_unchanged() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![]), (2, vec![])]),
             HashMap::new(),
@@ -1055,7 +1223,7 @@ mod tests {
         vis.advance_fades(FADE_SECONDS / 2.0);
         let level = vis.dark_of(2);
         assert!(level > 0.0 && level < DARK_HIDDEN);
-        vis.dirty = true;
+        vis.area.changed = true;
         vis.rooms_seen(&[2], &[]);
         assert_eq!(vis.state[&2], InView);
         let fade = vis.dark[&2];
@@ -1156,7 +1324,7 @@ mod tests {
     /// none; once loaded, the next run fades.
     #[test]
     fn start_darkness_fade_0x005d2150_is_immediate_while_loading() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![]), (2, vec![])]),
             HashMap::new(),
@@ -1177,13 +1345,13 @@ mod tests {
     /// target starts again from where it stands, its elapsed back at 0.
     #[test]
     fn start_darkness_fade_0x005d2150_restarts_toward_the_same_target() {
-        let mut vis = RoomVisibility::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
+        let mut vis = Shown::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
         vis.first = false;
         vis.dark.insert(1, SineFade::settled(1.0));
         vis.rooms_seen(&[1], &[]);
         vis.advance_fades(FADE_SECONDS / 2.0);
         let level = vis.dark_of(1);
-        vis.dirty = true;
+        vis.area.changed = true;
         vis.rooms_seen(&[1], &[]);
         let fade = vis.dark[&1];
         assert_eq!((fade.from, fade.to, fade.elapsed, fade.level), (level, 0.0, 0.0, level));
@@ -1194,7 +1362,7 @@ mod tests {
     /// 0x005D2200: the room's darkness (+0x364) is the fade's new level.
     #[test]
     fn start_darkness_fade_0x005d2150_gives_the_room_its_level() {
-        let mut vis = RoomVisibility::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
+        let mut vis = Shown::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
         vis.rooms_seen(&[], &[]);
         vis.advance_fades(0.0);
         assert_eq!(vis.dark_of(1), vis.dark[&1].level);
@@ -1816,7 +1984,7 @@ mod tests {
     /// party, now with the door shut between them.
     #[test]
     fn register_door_between_rooms_0x0068c190_sets_the_flag_and_the_rooms_are_worked_out_again() {
-        let mut vis = RoomVisibility::for_level(
+        let mut vis = Shown::for_level(
             "lvl".into(),
             HashMap::from([(1, vec![2]), (2, vec![1])]),
             HashMap::from([(1, vec![2]), (2, vec![1])]),
@@ -1824,13 +1992,13 @@ mod tests {
         );
         assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1, 2]));
         vis.advance_fades(0.0);
-        assert!(!vis.dirty);
+        assert!(!vis.area.changed);
         assert_eq!(vis.rooms_seen(&[1], &[]), None, "nothing changed: no run");
         let doors = [registered(2, 1, 2)];
-        vis.note_doors(&doors);
-        assert!(vis.dirty, "+0x608 set by the registration");
+        vis.area.register_door(DOOR, 1, 2);
+        assert!(vis.area.changed, "+0x608 set by the registration");
         assert_eq!(vis.rooms_seen(&[1], &doors), Some(vec![1]));
-        assert!(!vis.dirty);
+        assert!(!vis.area.changed);
     }
 }
 

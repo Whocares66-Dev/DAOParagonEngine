@@ -29,22 +29,6 @@ impl World {
     /// each answer here is made from the data) and the animation cache (`AnimationManager::FlushCache` 0x0080E2E0, slot
     /// 0x54 at 0x005D6B1B). The time-in-modes telemetry (`SendTimeInModesTelemetry` 0x00694390): no online service.
     pub fn unload_module(&mut self, made: World) {
-        let gone = std::mem::replace(self, made);
-        self.random = gone.random;
-        // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
-        self.frame_effects = gone.frame_effects;
-        self.frame_effects.drop_area_lists();
-        let records = gone.interface;
-        self.interface.achievements = records.achievements;
-        self.interface.achievement_names = records.achievement_names;
-        self.interface.achievement_counts = records.achievement_counts;
-    }
-
-    /// The unload a saved game's load makes (`UpdateGameLoad` 0x006C76F0, step 3: `UnloadModule` at 0x006C78CB) from inside
-    /// the loading mode: [`Self::unload_module`], with what is the application's and not the module's carried into
-    /// `made` as well: the game mode controller and its loading mode (`CClientExoApp`'s, made once at 0x005DC030), so the
-    /// game stays in the loading mode with the load's kind, state and marks, and the save proxy's saving flag.
-    pub fn unload_module_for_game_load(&mut self, made: World) {
         let controller = self.game_mode_controller.clone();
         let loading_mode = std::mem::take(&mut self.loading_mode);
         let marks = std::mem::take(&mut self.save_marks);
@@ -57,7 +41,18 @@ impl World {
             ui.loading_world_map_asked,
             ui.saving_flag,
         );
-        self.unload_module(made);
+        let gone = std::mem::replace(self, made);
+        self.random = gone.random;
+        // The frame effects are the application's, kept across a module; the module's areas, and their lists, are not.
+        self.frame_effects = gone.frame_effects;
+        self.frame_effects.drop_area_lists();
+        let records = gone.interface;
+        self.interface.achievements = records.achievements;
+        self.interface.achievement_names = records.achievement_names;
+        self.interface.achievement_counts = records.achievement_counts;
+        // The controller and its loading mode are `CClientExoApp`'s, made once (0x005DC030), not the module's: the game
+        // stays in the mode it was in (the pregame mode whose enter unloads, or the loading mode of a saved game's load,
+        // with the load's kind, state and marks), and so does the save proxy's saving flag.
         self.game_mode_controller = controller;
         self.loading_mode = loading_mode;
         self.save_marks = marks;
@@ -237,6 +232,20 @@ mod tests {
         assert_eq!(w.interface.gui_highlights[2], Some(3));
         assert!(w.has_queued(1003));
         assert_eq!(w.next_due_to().map(|(_, q)| q.event.kind), Some(1003));
+    }
+
+    /// The controller is the application's (`CClientExoApp::Initialize` 0x005DC030), which `UnloadModule` never touches: the
+    /// pregame mode whose enter unloads the module is still the mode after it, with what it had queued, not a new game's
+    /// explore.
+    #[test]
+    fn unload_module_0x005d6a50_keeps_the_game_mode_controller() {
+        let mut w = World::default();
+        w.switch_mode_at_once(GameMode::Pregame, true);
+        w.set_game_mode(GameMode::Movie, false);
+        let before = w.game_mode_controller.requests().len();
+        w.unload_module(World::default());
+        assert_eq!(w.game_mode_controller.mode(), GameMode::Pregame);
+        assert_eq!(w.game_mode_controller.requests().len(), before);
     }
 
     /// `ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)` at 0x005DD34A).

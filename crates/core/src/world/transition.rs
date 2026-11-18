@@ -186,7 +186,8 @@ pub fn area_id_asked(world: &World, tag: &str, saved: Option<u32>) -> Option<u32
     })
 }
 
-/// The areas a transition to `target` writes into the save tree and lets go, in id order. Within the list in memory, none: the
+/// The areas a transition to `target` writes into the save tree and lets go, in the list's order ([`areas_in_list_order`]).
+/// Within the list in memory, none: the
 /// light loading (state 5, 0x006C7080 finding the target in the list at 0x006FA910) keeps every area of it, the one left too.
 /// Another list's swap writes every area of the current list (`WriteNextAreaToSave`, state 4 step 4, 0x006C8C0D) and then drops
 /// the list (`CCModule::DropAreaList`, step 5), whose destructor destroys each of its areas (`CSAreaList::~CSAreaList`
@@ -197,16 +198,8 @@ pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
     if same_list(world.current_list(), target_list.as_deref()) {
         return Vec::new();
     }
-    let mut areas: Vec<u32> = match world.current_list() {
-        Some(list) => world
-            .ids()
-            .into_iter()
-            .filter(|id| {
-                world
-                    .get(*id)
-                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area && o.list == list)
-            })
-            .collect(),
+    match world.current_list() {
+        Some(_) => areas_in_list_order(world),
         None => world
             .get(world.hero())
             .map(|h| h.area)
@@ -217,9 +210,36 @@ pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
             })
             .into_iter()
             .collect(),
+    }
+}
+
+/// The areas of the list in memory in the list's order, as `CSAreaList::WriteNextAreaToSave` (0x006FA5C0) writes them one a
+/// call, its cursor walking the entries from the first (a swap's step 4 and a save's step 3 alike): each entry's area where
+/// it is built (an entry naming no area passed over), then any area of the list no entry names, by id.
+pub fn areas_in_list_order(world: &World) -> Vec<u32> {
+    let Some(list) = world.current_list() else {
+        return Vec::new();
     };
-    areas.sort_unstable();
-    areas
+    let mut ordered: Vec<u32> = world
+        .list_order
+        .areas(list)
+        .into_iter()
+        .filter_map(|tag| area_named(world, tag))
+        .collect();
+    let mut rest: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|id| {
+            !ordered.contains(id)
+                && world
+                    .get(*id)
+                    .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Area && o.list == list)
+        })
+        .collect();
+    rest.sort_unstable();
+    ordered.dedup();
+    ordered.extend(rest);
+    ordered
 }
 
 /// The list left dropped (`UpdateAreaListSwap` 0x006C8800 step 5, `CCModule::DropAreaList` 0x005FE140): its destructor
@@ -1774,6 +1794,22 @@ mod area_list_step_tests {
         let (mut w, a) = campaign();
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         assert_eq!(crate::world::transition::areas_to_let_go(&w, "d"), [a, b]);
+    }
+
+    /// `CSAreaList::WriteNextAreaToSave` (0x006FA5C0) walks the list's entries from the first: a swap writes the areas of the
+    /// list in its order, not in their ids' (b, made after a, listed before it).
+    #[test]
+    fn a_swap_writes_the_lists_areas_in_the_lists_order() {
+        let (mut w, a) = campaign();
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        w.list_order = crate::world::transition::ListOrder(
+            [("b", "l"), ("c", "l"), ("a", "l"), ("d", "m")]
+                .iter()
+                .map(|(t, l)| crate::world::transition::ListEntry::read(t, l, None))
+                .collect(),
+        );
+        assert!(a < b);
+        assert_eq!(crate::world::transition::areas_to_let_go(&w, "d"), [b, a]);
     }
 
     /// Every area let go goes with its contents (`CCArea::DestroyContents` 0x00684760 at 0x006FBF92, then the area's delete

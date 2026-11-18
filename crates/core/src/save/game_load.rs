@@ -4,7 +4,7 @@
 //!
 //! The steps, and who carries each out here:
 //! - Steps 1 to 4, the game paused, the old game unloaded, the world database reset: the host's start-over, which makes
-//!   the world again with the controller and the loading mode kept ([`World::unload_module_for_game_load`]).
+//!   the world again with the controller and the loading mode kept ([`World::unload_module`]).
 //! - Steps 5 to 0x10, the file parsed, the id pools, world timer and effect counter read, the module, its campaign state,
 //!   the party object, the hero and the party read: the host's reading of the save into the new world. What the later
 //!   steps apply is held back here ([`World::hold_for_game_load`]): the saved events, which step 0x12 appends behind

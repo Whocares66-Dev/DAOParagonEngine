@@ -355,7 +355,6 @@ mod tests {
             area: audio_area(),
             outlines: Vec::new(),
             sounds: vec![sound],
-            rooms_viewed: Vec::new(),
         };
         let written = |now: AudioNow| {
             let mut saved = SavedArea {

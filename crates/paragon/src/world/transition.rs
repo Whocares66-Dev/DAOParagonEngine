@@ -156,14 +156,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     // Within the list in memory nothing is written or let go (the light loading, state 5): the area left keeps its objects and
     // the rooms seen in it. A swap writes and lets go every area of the list (state 4's steps 3 to 5).
     let gone = paragon_core::world::transition::areas_to_let_go(&world.resource::<ScriptWorld>().0, &tag);
-    if gone.is_empty() {
-        let shown = world.resource::<crate::world::level::ShownArea>().0;
-        if let Some(mut kept) = world.get_resource_mut::<crate::world::area::KeptAreas>()
-            && let Some(left) = shown.and_then(|id| kept.0.get_mut(&id))
-        {
-            left.rooms_viewed = crate::world::rooms::viewed_now(std::mem::take(&mut left.rooms_viewed));
-        }
-    } else {
+    if !gone.is_empty() {
         crate::save::savegame::loading::leave_areas(world, &gone);
     }
     // The area is built in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground (0x006B5F76);
@@ -183,13 +176,12 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         let w = &world.resource::<ScriptWorld>().0;
         paragon_core::world::transition::area_named(w, &area.tag).and_then(|id| {
             let k = world.resource::<crate::world::area::KeptAreas>().0.get(&id)?;
-            Some((k.area.clone(), k.rooms_viewed.clone()))
+            Some(k.area.clone())
         })
     };
-    if let Some((kept, rooms)) = kept {
-        // An area of the list in memory: shown as its load read it, its objects as they are, the rooms seen in it kept.
+    if let Some(kept) = kept {
+        // An area of the list in memory: shown as its load read it, its objects as they are, the rooms seen in it its own.
         area = kept;
-        crate::world::rooms::set_pending(&area.layout, &rooms);
         info!("area {} entered as the list in memory keeps it", area.tag);
     } else if let Some(saved) = world.resource::<crate::save::savegame::SaveTree>().area(&area.tag) {
         crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);

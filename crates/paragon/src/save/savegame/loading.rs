@@ -68,6 +68,15 @@ pub struct PendingLoad(pub Option<LoadedGame>);
 /// walk grid, objects and the hero: steps 0x11 to 0x17, which end in the area's load steps). A load that cannot be made
 /// fails to the front end (`FailLoad` 0x006C5A60).
 pub fn load_routine(world: &mut bevy::ecs::world::World) {
+    let kind = world
+        .resource::<crate::scripting::ScriptWorld>()
+        .0
+        .interface
+        .loading_kind;
+    if kind == paragon_core::gui::mode_effects::LoadKind::NewGame as i32 {
+        new_game_routine(world);
+        return;
+    }
     let Some(loaded) = world.get_resource_mut::<PendingLoad>().and_then(|mut p| p.0.take()) else {
         let w = &mut world.resource_mut::<crate::scripting::ScriptWorld>().0;
         let failure = w.fail_load(paragon_core::gui::mode_effects::FAIL_BAD_SAVE);
@@ -90,6 +99,58 @@ pub fn load_routine(world: &mut bevy::ecs::world::World) {
     if let Some(gate) = gate {
         gate.close(world);
     }
+}
+
+/// A new game's module load (`UpdateGameLoad` 0x006C76F0 for kind 8, the save's steps passed by), from the start menu's
+/// New Game, whose stage (char_stage, the module's first area) the start-over already built with nothing told to it: the
+/// play time reset (step 1, `ResetPlayTime` at 0x006C7892), the module's load events, MODULE_START among them (step 8,
+/// `CCModule::Load` 0x00605430), the hero's ENTER to the module (step 0xB, `CCPlayer::LoadFromSavegame` 0x0069DBB0), the
+/// party placed in the area (step 0x15, `PlaceParty` 0x006C73C0), then the area's load steps asked for (step 0x17), which
+/// end the load. A hero not made fails the load (`FailLoad(0x23)`).
+fn new_game_routine(world: &mut bevy::ecs::world::World) {
+    use crate::world::level::module_events::{ModuleLoaded, send_module_events};
+    let install = world.resource::<crate::world::level::Install>().0.clone();
+    let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
+    let area = world.resource::<crate::world::level::ShownArea>().0;
+    {
+        let mut module = world.resource_mut::<ModuleLoaded>();
+        module.held = false;
+        module.sent = true;
+    }
+    let entered = world.resource_scope(|world, mut script: Mut<crate::scripting::ScriptWorld>| {
+        let mut cache = world.resource_mut::<crate::scripting::ScriptCache>();
+        let w = &mut script.0;
+        w.reset_play_time(); // step 1, CALL at 0x006C7892
+        send_module_events(w, false, &install, &mut cache, Some(&talks)); // step 8, CALL 0x00605430 at 0x006C7B83
+        if !paragon_core::game::party::player::load_from_savegame(w) {
+            // step 0xB, CALL 0x0069DBB0 at 0x006C7F2B
+            let failure = w.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
+            warn!(
+                "new game: the party's hero is not made ({})",
+                failure.reason.unwrap_or_default()
+            );
+            return false;
+        }
+        let Some(area) = area else {
+            let failure = w.fail_load(paragon_core::gui::mode_effects::FAIL_LOAD_AREA);
+            warn!("new game: no area to arrive in ({:?})", failure.reason);
+            return false;
+        };
+        let fade = w.begin_area_load_steps(); // step 0x17
+        w.place_party_after_load(area, |w| {
+            paragon_core::world::area::arrive(w, area);
+        }); // step 0x15
+        paragon_core::world::area::area_load_steps(w, area, false, &mut |w, area, special| {
+            crate::scripting::with_world_functions(w, &install, &mut cache, Some(&talks), |f| {
+                f.run_event_script(area, special); // CALL 0x0067F180 at 0x0067F275
+            });
+        });
+        fade
+    });
+    if entered {
+        world.write_message(crate::camera::CameraTarget::Entered);
+    }
+    info!("new game: the module loaded");
 }
 
 /// The routine's work: the game started over from `loaded` and its area built.
@@ -135,7 +196,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     world
         .resource_mut::<crate::scripting::ScriptWorld>()
         .0
-        .unload_module_for_game_load(script); // CALL 0x005D6A50 at 0x006C78CB
+        .unload_module(script); // CALL 0x005D6A50 at 0x006C78CB
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is written
     // by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
@@ -280,8 +341,8 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
 /// Areas written into the save tree and let go, as a swap to another list does to every area of the list it leaves
 /// (`UpdateAreaListSwap` 0x006C8800: step 3 `CSAreaList::PrepareSaveStructs`, step 4 `WriteNextAreaToSave` one area a frame,
 /// each `CCArea::WriteToSave` 0x00683C80; then step 5 `CCModule::DropAreaList`, whose `CSAreaList::~CSAreaList` 0x006FBEE0
-/// destroys each area with its contents: core's `drop_area_list`). The area shown gives its audio and rooms seen from the hosts, another area of the list its
-/// load's audio and the rooms seen when it was last shown. Answers the tags written.
+/// destroys each area with its contents: core's `drop_area_list`). The area shown gives its audio from the audio host, another
+/// area of the list its load's audio; the rooms seen are each area's own. Answers the tags written.
 pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<String> {
     // The shown area's audio is taken while the areas kept still name its sound objects.
     let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
@@ -327,17 +388,6 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
             if let Some(audio) = audio {
                 audio.apply(&mut saved);
             }
-            // The rooms seen: the area shown keeps them (rooms.rs), another of the list those of its last showing, else the
-            // tree's.
-            let before = tree.area(&tag).map(|b| b.rooms_viewed).unwrap_or_default();
-            let kept_rooms = kept.0.get(&area).map(|k| k.rooms_viewed.clone()).unwrap_or_default();
-            saved.rooms_viewed = if Some(area) == shown {
-                crate::world::rooms::viewed_now(before)
-            } else if !kept_rooms.is_empty() {
-                kept_rooms
-            } else {
-                before
-            };
             let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
             tree.write(saved);
             info!("area {tag} left: {created} creatures and {placeables} placeables written to the save tree");

@@ -2,7 +2,7 @@
 //! any other mode, and made in steps by the mode's own update, a frame at a time.
 //!
 //! In order:
-//! 1. **Asked** ([`World::ask_game_load`], [`World::ask_save`], [`World::ask_area_transition`]): a request for the
+//! 1. **Asked** ([`World::ask_game_load`], [`World::ask_new_game`], [`World::ask_save`], [`World::ask_area_transition`]): a request for the
 //!    loading mode filed with what the load needs ([`LoadingRequest`], `GameModeLoadingData`), forced, on the
 //!    controller's queue (`SetGameMode(9, 1, data)` 0x006414A0). Nothing changes in the call: a load asked during a
 //!    conversation or a cutscene waits for its end, as any queued request does. A transition asked while another waits
@@ -121,6 +121,13 @@ impl World {
     /// save and keeps it for the routine.
     pub fn ask_game_load(&mut self) {
         self.ask_loading(LoadingRequest::Game { from_save: true });
+    }
+
+    /// A new game's module asked for (`CClientExoApp::LoadModule` 0x005D95C0 from the start menu's New Game,
+    /// `GuiFSCommand::LoadModule` 0x0051B8D0 passing the from-a-save flag clear: `SetGameMode(9, 1, data)` with a kind 8
+    /// request). Its routine is the game load's with the save's steps passed by (`UpdateGameLoad` 0x006C76F0).
+    pub fn ask_new_game(&mut self) {
+        self.ask_loading(LoadingRequest::Game { from_save: false });
     }
 
     /// A save asked for (`CClientExoApp::BeginSave` 0x005D7FC0, after its PRESAVE: `SetGameMode(9, 1, data)` with a kind 3

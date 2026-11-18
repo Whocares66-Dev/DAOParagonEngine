@@ -114,6 +114,8 @@ pub struct Area {
     /// The creatures the area's read made, waiting to enter after its placeables (+0x254, `CCArea::ReadCreatureList`
     /// 0x00683820).
     waiting_creatures: Vec<u32>,
+    /// What the party has seen of the area's rooms, and the doors between them ([`crate::world::rooms::AreaRooms`]).
+    pub(crate) rooms: crate::world::rooms::AreaRooms,
 }
 
 impl Area {
@@ -486,8 +488,10 @@ impl World {
     /// calls `CCArea::AddWaitingObjects` 0x0067F420 for each area of the list): in each, its placeables in the order read,
     /// then its creatures, each by its class's add-to-area (slot +0xF8): its SPAWN where it is new ([`World::add_to_area`];
     /// none for one restored, already marked), then its `SetLocation`'s entry into the area's lists and team (0x00696F90),
-    /// a creature into the area's scene with its AI level reconsidered. One destroyed meanwhile is passed over.
-    pub fn enter_waiting_objects(&mut self, areas: &[u32]) {
+    /// a creature into the area's scene with its AI level reconsidered. One destroyed meanwhile is passed over. A
+    /// placeable's `SetLocation` (`CCPlaceable::SetLocation` 0x00750B10) registers it as a door between its two rooms where
+    /// its state table makes it one ([`World::register_placeable_door`], which `data` answers).
+    pub fn enter_waiting_objects(&mut self, areas: &[u32], data: Option<&dyn crate::world::game::Data>) {
         for &area in areas {
             let Some(a) = self.areas.get_mut(&area) else {
                 continue;
@@ -499,6 +503,9 @@ impl World {
                     continue;
                 };
                 self.add_to_area(object);
+                if kind == ObjectType::Placeable {
+                    self.register_placeable_door(area, object, data);
+                }
                 self.join_lists(object, area);
                 self.add_to_team(object);
                 if kind == ObjectType::Creature {

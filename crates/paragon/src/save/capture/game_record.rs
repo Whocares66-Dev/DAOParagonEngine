@@ -59,25 +59,23 @@ pub fn capture_of_kind(
         .or_else(|| world.get(paragon_core::game::party::selection::controlled(world)))
         .unwrap_or(h);
     let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
-    // The areas the script world has objects of: each as a saved struct; the base's others kept.
+    // The areas the script world has objects of: each as a saved struct, the list's in its order (`WriteNextAreaToSave`
+    // 0x006FA5C0, the worker's step 3), any other by id; the base's others kept.
     let mut areas: Vec<SavedArea> = Vec::new();
-    let mut area_objects: Vec<u32> = world
+    let mut area_objects = paragon_core::world::transition::areas_in_list_order(world);
+    let mut others: Vec<u32> = world
         .ids()
         .into_iter()
-        .filter(|id| world.get(*id).is_some_and(|o| o.kind == ObjectType::Area))
+        .filter(|id| !area_objects.contains(id) && world.get(*id).is_some_and(|o| o.kind == ObjectType::Area))
         .collect();
-    area_objects.sort_unstable();
+    others.sort_unstable();
+    area_objects.extend(others);
     for id in area_objects {
         if let Some(mut a) = area_of(world, id, fixtures, live) {
-            if let Some(before) = tree.area(&a.tag) {
-                if !a.whole {
-                    keep_audio(&mut a, &before);
-                }
-                a.rooms_viewed = before.rooms_viewed;
-            }
-            // The area shown keeps the rooms seen so far.
-            if a.tag == here {
-                a.rooms_viewed = crate::world::rooms::viewed_now(std::mem::take(&mut a.rooms_viewed));
+            if let Some(before) = tree.area(&a.tag)
+                && !a.whole
+            {
+                keep_audio(&mut a, &before);
             }
             areas.push(a);
         }

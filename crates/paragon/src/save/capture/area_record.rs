@@ -40,6 +40,12 @@ pub(crate) fn area_of(
             .state
             .get(paragon_core::world::area_index::AREA_MIN_IMPORTANCE)
             .copied(),
+        // The rooms the party has seen in it (+0x460, field 0x3E92), which the area keeps.
+        rooms_viewed: world
+            .rooms_ever_seen(area)
+            .iter()
+            .filter_map(|&r| u32::try_from(r).ok())
+            .collect(),
         ..SavedArea::default()
     };
     // The area's object-id array in its own order (`CCArea` +0x694, the list kept sorted by x: `WriteToSave` 0x00683C80 walks it

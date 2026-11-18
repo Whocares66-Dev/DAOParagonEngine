@@ -124,6 +124,8 @@ pub struct Area {
     pub saved_id: Option<u32>,
     /// What the save tree kept of the area object itself: its variables and effects.
     pub saved_state: Option<(Vec<daolib_sys::save::Var>, Vec<daolib_sys::save::SavedEffect>)>,
+    /// The rooms the save tree's struct says the party had seen (SavegameAreaRoomsViewed), for the area object as it is made.
+    pub saved_rooms_seen: Vec<i32>,
     /// The areas of effect the save tree kept (savegame.rs `restore_aoe`).
     pub saved_aoes: Vec<daolib_sys::save::SavedAoe>,
     /// The area's minimum creature importance (`CCArea` +0x23C) once its creatures are chosen (core's `CreatureSelection`): what
@@ -167,8 +169,8 @@ pub struct Fixtures {
 }
 
 /// The areas of the list in memory (`CSAreaList`, module +0x2CC), by area object: each as its load read it (its file, with
-/// what the save tree kept laid over), the outlines of its script triggers by their objects, and the rooms seen in it when it
-/// was last shown. Every area of the list is built at the list's load (`CSAreaList::LoadAreas` 0x006FABB0) and kept until
+/// what the save tree kept laid over) and the outlines of its script triggers by their objects (the rooms seen in it are the
+/// area's own, core's `World::rooms_ever_seen`). Every area of the list is built at the list's load (`CSAreaList::LoadAreas` 0x006FABB0) and kept until
 /// the list is dropped (`CSAreaList::~CSAreaList` 0x006FBEE0), so an area entered again within the list is shown from its
 /// objects as they are, not built again.
 #[derive(Resource, Default)]
@@ -182,8 +184,6 @@ pub struct KeptArea {
     /// The objects its load made of its own sound list (`area.sounds`), in the list's order: what the scripts' sound
     /// commands change and a save writes Active and the id from (`CCArea::ReadSoundList` 0x0067DA40).
     pub sounds: Vec<u32>,
-    /// The rooms seen in it, as its struct writes them (16018, `CCArea` +0x464), kept while it is not shown.
-    pub rooms_viewed: Vec<u32>,
 }
 
 /// A trigger's class (16112: 0 one made from a template, 3 to 5 the regions) and its points less its place (x, y, z).
@@ -318,6 +318,7 @@ impl Area {
             sounds: area.sounds,
             saved_id: None,
             saved_state: None,
+            saved_rooms_seen: Vec::new(),
             saved_aoes: Vec::new(),
             min_importance: None,
             name_strref: area.name,
