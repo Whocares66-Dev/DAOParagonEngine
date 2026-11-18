@@ -1,8 +1,9 @@
 //! The sound script commands' handlers (PlaySound, StopSound, the sound objects, the music's intensity and volume state, PlaySoundSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::gui::sound::{MUSIC_VOLUME_STATE, MUSIC_VOLUME_TRIGGER, SOUND_PLAYING, SoundRequest};
+use crate::gui::sound::SoundRequest;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::world::objects::trigger::TriggerClass;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -45,8 +46,8 @@ impl Functions<'_> {
     /// saved as on).
     pub(crate) fn play_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
-            x.insert_state(SOUND_PLAYING, 1);
+        if let Some(sound) = self.game.world.get_mut(o).and_then(|x| x.sound.as_mut()) {
+            sound.playing = true;
             self.game.world.interface.sounds.push(SoundRequest::StartObject(o));
         }
         Ok(())
@@ -57,8 +58,8 @@ impl Functions<'_> {
     /// is (an Active sound stopped this way the sound object's tick may start again: the host's).
     pub(crate) fn stop_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
-            x.insert_state(SOUND_PLAYING, 0);
+        if let Some(sound) = self.game.world.get_mut(o).and_then(|x| x.sound.as_mut()) {
+            sound.playing = false;
             self.game.world.interface.sounds.push(SoundRequest::StopObject(o));
         }
         Ok(())
@@ -85,11 +86,16 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;
         for id in self.in_players_area(ObjectType::Sound, &tag) {
-            let Some(x) = self.game.world.get_mut(id) else { continue };
-            if x.sound_active() == active {
+            let Some(sound) = self.game.world.get_mut(id).and_then(|x| x.sound.as_mut()) else {
+                continue;
+            };
+            if sound.active == active {
                 continue;
             }
-            x.set_sound_flags(active, active);
+            *sound = crate::world::objects::sound::Sound {
+                active,
+                playing: active,
+            };
             self.game
                 .world
                 .interface
@@ -148,9 +154,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
 
-    use crate::gui::sound::{
-        MUSIC_VOLUME_STATE, MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest, gui_fs_command_play_sound,
-    };
+    use crate::gui::sound::{SoundRequest, gui_fs_command_play_sound};
     use crate::math::Vec3;
     use crate::scripting::commands::gui::sound_tests_support::tests::{
         creature_world, run_script, sound_set, stop_sound, text,
@@ -189,13 +193,17 @@ mod tests {
     /// A sound object of `tag` in `area` with its Active and playing flags.
     fn sound_in(world: &mut World, area: u32, tag: &str, active: bool) -> u32 {
         let o = world.add(ObjectType::Sound, tag, tag, area, Vec3::ZERO);
-        world.get_mut(o).unwrap().set_sound_flags(active, active);
+        *world.get_mut(o).unwrap().sound.as_mut().unwrap() = crate::world::objects::sound::Sound {
+            active,
+            playing: active,
+        };
         o
     }
 
+    /// A sound object's flags, (Active, playing).
     fn flags(world: &World, o: u32) -> (bool, bool) {
-        let x = world.get(o).unwrap();
-        (x.sound_active(), x.sound_playing())
+        let s = world.get(o).unwrap().sound.as_ref().expect("a sound object");
+        (s.active, s.playing)
     }
 
     /// The tag is popped first: a top cell that is not a string fails the script (0x0065D111, -0x27F), nothing touched.
@@ -323,14 +331,12 @@ mod tests {
         let (mut world, area) = controlled_world();
         let mut others = Vec::new();
         for k in [ObjectType::Creature, ObjectType::Placeable, ObjectType::Trigger] {
-            let o = world.add(k, "fire", "fire", area, Vec3::ZERO);
-            world.get_mut(o).unwrap().set_sound_flags(true, true);
-            others.push(o);
+            others.push(world.add(k, "fire", "fire", area, Vec3::ZERO));
         }
         run_script(&mut world, activate(0, "fire")).unwrap();
         assert!(world.interface.sounds.is_empty());
         for o in others {
-            assert_eq!(flags(&world, o), (true, true), "{o}");
+            assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
         }
     }
 
@@ -365,7 +371,7 @@ mod tests {
     fn activate_sound_by_tag_0x0065d0c0_the_same_value_does_nothing() {
         let (mut world, area) = controlled_world();
         let fire = sound_in(&mut world, area, "fire", true);
-        world.get_mut(fire).unwrap().insert_state(SOUND_PLAYING, 0);
+        world.get_mut(fire).unwrap().sound.as_mut().unwrap().playing = false;
         run_script(&mut world, activate(1, "fire")).unwrap();
         assert_eq!(
             flags(&world, fire),
@@ -378,7 +384,7 @@ mod tests {
         let bare = world.add(ObjectType::Sound, "bare", "bare", area, Vec3::ZERO);
         run_script(&mut world, activate(1, "bare")).unwrap();
         assert!(world.interface.sounds.is_empty());
-        assert!(!world.get(bare).unwrap().state.contains_key(SOUND_ACTIVE));
+        assert_eq!(flags(&world, bare), (true, false), "the flags it was made with");
     }
 
     /// The command answers 0 and pushes nothing (0x0065D184), a match or none: `CCArea::ActivateSoundByTag`'s answer is
@@ -501,9 +507,6 @@ mod tests {
         let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
         let creature = world.add(ObjectType::Creature, "mus", "mus", area, Vec3::ZERO);
         let sound = world.add(ObjectType::Sound, "mus", "mus", area, Vec3::ZERO);
-        for o in [creature, sound] {
-            world.get_mut(o).unwrap().insert_state(MUSIC_VOLUME_TRIGGER, 1);
-        }
         run_script(&mut world, volume_state(4, "mus")).unwrap();
         assert!(world.interface.sounds.is_empty());
         for o in [plain, creature, sound] {

@@ -1,7 +1,7 @@
 //! Tests of the interface: its script functions, the game mode, GUIs, sounds, quickbars and the console.
 
 use super::quickbar::{QuickSlot, quickslot_usable, set_quickslot};
-use super::sound::{MUSIC_VOLUME_STATE, MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest};
+use super::sound::SoundRequest;
 use super::system::{gui_closed, gui_opened, gui_opened_int, training_event};
 use super::*;
 use crate::gui::full_screen::Screen;
@@ -2648,16 +2648,14 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             },
         ]
     );
-    let state = |id: u32, key| world.get(id).unwrap().state.get(key).copied();
-    assert_eq!(
-        (state(fire, SOUND_ACTIVE), state(fire, SOUND_PLAYING)),
-        (Some(0), Some(1))
-    );
-    assert_eq!(state(far, SOUND_ACTIVE), None);
-    assert_eq!(
-        (state(music, MUSIC_VOLUME_STATE), state(plain, MUSIC_VOLUME_STATE)),
-        (Some(2), None)
-    );
+    let flags = |id: u32| world.get(id).unwrap().sound.clone().map(|s| (s.active, s.playing));
+    assert_eq!(flags(fire), Some((false, true)));
+    assert_eq!(flags(far), Some((true, false)), "another area's, as it was made");
+    let enter_state = |id: u32| match world.get(id).unwrap().trigger.as_ref().map(|t| &t.class) {
+        Some(TriggerClass::MusicVolume(music)) => Some(music.enter_state),
+        _ => None,
+    };
+    assert_eq!((enter_state(music), enter_state(plain)), (Some(2), None));
 }
 
 /// The area's load makes each sound object of its own list an object of the area (`CCArea::ReadSoundList` 0x0067DA40, each
@@ -2683,10 +2681,10 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     let lit = crate::world::area::add_sound(&mut world, area, sound(FILE_ID, true));
     let off = crate::world::area::add_sound(&mut world, area, sound(SAVED_OFF_ID, false));
     assert_eq!((lit, off), (FILE_ID, SAVED_OFF_ID), "the ids they were read with");
-    let state = |w: &World, id: u32, key| w.get(id).unwrap().state.get(key).copied();
+    let flags = |w: &World, id: u32| w.get(id).unwrap().sound.clone().map(|s| (s.active, s.playing));
     assert_eq!(
-        (state(&world, lit, SOUND_ACTIVE), state(&world, lit, SOUND_PLAYING)),
-        (Some(1), Some(0)),
+        flags(&world, lit),
+        Some((true, false)),
         "Active as read, the playing flag clear (0x007C1F10)"
     );
     assert_eq!(world.get(lit).unwrap().area, area);
@@ -2710,8 +2708,8 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
         }]
     );
     assert_eq!(
-        (state(&world, lit, SOUND_ACTIVE), state(&world, off, SOUND_ACTIVE)),
-        (Some(0), Some(0))
+        (flags(&world, lit), flags(&world, off)),
+        (Some((false, false)), Some((false, false)))
     );
 }
 
@@ -2725,14 +2723,17 @@ fn a_sound_objects_flags_and_its_object_of_the_area() {
     let other_area = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
     let bare = world.add(ObjectType::Sound, "amb", "", area, Vec3::ZERO);
     let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let o = world.get(bare).unwrap();
+    let flags = |w: &World| w.get(bare).unwrap().sound.clone().map(|s| (s.active, s.playing));
+    assert_eq!(flags(&world), Some((true, false)), "none given: Active, not playing");
+    *world.get_mut(bare).unwrap().sound.as_mut().unwrap() = crate::world::objects::sound::Sound {
+        active: false,
+        playing: true,
+    };
+    assert_eq!(flags(&world), Some((false, true)));
     assert!(
-        o.sound_active() && !o.sound_playing(),
-        "none given: Active, not playing"
+        world.get(creature).unwrap().sound.is_none(),
+        "another class has no sound flags"
     );
-    world.get_mut(bare).unwrap().set_sound_flags(false, true);
-    let o = world.get(bare).unwrap();
-    assert!(!o.sound_active() && o.sound_playing());
     assert!(world.sound_object_mut(bare, area).is_some());
     assert!(world.sound_object_mut(bare, other_area).is_none(), "another area's");
     assert!(world.sound_object_mut(creature, area).is_none(), "no sound object");

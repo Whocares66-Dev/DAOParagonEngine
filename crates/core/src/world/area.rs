@@ -3,7 +3,6 @@
 //! stores and sound objects become objects of the script world. The app reads the files (`.are`, templates), draws what is
 //! placed and applies a save's overlay; this is the script world's side of it.
 
-use crate::gui::sound::{SOUND_ACTIVE, SOUND_PLAYING};
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued};
@@ -762,8 +761,9 @@ pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     let id = world.add_as(s.id, ObjectType::Sound, s.tag, "", area_object, s.at);
     if let Some(o) = world.get_mut(id) {
         o.load_rotation(s.turn);
-        o.insert_state(SOUND_ACTIVE, s.active.into());
-        o.insert_state(SOUND_PLAYING, 0);
+        if let Some(sound) = o.sound.as_mut() {
+            sound.active = s.active;
+        }
     }
     id
 }

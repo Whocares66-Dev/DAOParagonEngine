@@ -2,7 +2,6 @@
 
 use bevy::prelude::*;
 use daolib_sys::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
-use paragon_core::world::state::object::ObjectType;
 
 /// An area's audio carried from its earlier struct (`before`): what the script world does not hold whole, since a sound
 /// object's fields (its event, volume, cones) and the reverb and sounds regions' are the audio host's (a music region is a
@@ -82,7 +81,7 @@ pub(crate) struct AudioNow {
 
 /// The area's own sound objects as the save writes them (0x007C2970), each over its object in the script world (`objects`,
 /// the area's load's, in the list's order), which is what the scripts' sound commands change: its id and its Active flag
-/// (`SOUND_ACTIVE`). One with no such object is written as the list holds it.
+/// (core's `Sound::active`). One with no such object is written as the list holds it.
 fn own_sounds_of(
     script: Option<&paragon_core::world::World>,
     list: &[daolib_sys::AreaSound],
@@ -95,10 +94,10 @@ fn own_sounds_of(
             let object = objects
                 .get(i)
                 .and_then(|&id| script?.get(id))
-                .filter(|o| o.kind == ObjectType::Sound);
-            if let Some(o) = object {
-                saved.id = o.id;
-                saved.active = o.sound_active();
+                .and_then(|o| Some((o.id, o.sound.as_ref()?)));
+            if let Some((id, sound)) = object {
+                saved.id = id;
+                saved.active = sound.active;
             }
             saved
         })
@@ -269,6 +268,7 @@ impl AudioNow {
 mod tests {
     use crate::save::capture::tests_support::audio_area;
     use crate::save::savegame;
+    use paragon_core::world::state::object::ObjectType;
 
     use super::*;
 
@@ -342,10 +342,7 @@ mod tests {
             },
         );
         // ActivateSoundByTag("amb_a", FALSE), as core keeps it on the object.
-        script
-            .get_mut(sound)
-            .unwrap()
-            .insert_state(paragon_core::gui::sound::SOUND_ACTIVE, 0);
+        script.get_mut(sound).unwrap().sound.as_mut().unwrap().active = false;
         let mut host = bevy::ecs::world::World::new();
         host.insert_resource(crate::scripting::ScriptWorld(script));
         host.insert_resource(crate::world::level::AreaToShow(Some(audio_area())));

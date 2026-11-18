@@ -625,6 +625,7 @@ impl Object {
             .or_else(|| find::<Placement>("placement", key))
             .or_else(|| find::<crate::world::objects::scene::Scene>("scene", key))
             .or_else(|| find::<Purse>("purse", key))
+            .or_else(|| find::<crate::world::objects::sound::Sound>("sound", key))
             .or_else(|| {
                 ["name", "name.strref", "name.text"]
                     .contains(&key)

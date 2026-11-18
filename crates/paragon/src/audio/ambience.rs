@@ -73,7 +73,7 @@ struct Object {
     /// The sounds region (its index among the area's triggers) that holds it, none for an object of the area's own list.
     trigger: Option<usize>,
     /// An object of the area's own list: its object in the script world (the area's load made it, level.rs), once linked
-    /// ([`Ambience::link`]). Its Active and playing flags are that object's (`SOUND_ACTIVE`, `SOUND_PLAYING`), which the
+    /// ([`Ambience::link`]). Its Active and playing flags are that object's (core's `Sound`), which the
     /// scripts' sound commands change: [`Ambience::follow`] takes them each tick and [`Ambience::give_back`] returns the
     /// tick's changes.
     object: Option<u32>,
@@ -107,7 +107,7 @@ impl Object {
         &self,
         world: &'w mut paragon_core::world::World,
         area: u32,
-    ) -> Option<&'w mut paragon_core::world::state::object::Object> {
+    ) -> Option<&'w mut paragon_core::world::objects::sound::Sound> {
         world.sound_object_mut(self.object?, area)
     }
 
@@ -269,8 +269,8 @@ impl Ambience {
         let Some(area) = self.linked else { return };
         for o in &mut self.objects {
             let Some(w) = o.world_object(world, area) else { continue };
-            o.sound.active = w.sound_active();
-            o.started = w.sound_playing();
+            o.sound.active = w.active;
+            o.started = w.playing;
         }
     }
 
@@ -280,7 +280,7 @@ impl Ambience {
         let Some(area) = self.linked else { return };
         for o in &self.objects {
             if let Some(w) = o.world_object(world, area) {
-                w.set_sound_flags(o.sound.active, o.started);
+                (w.active, w.playing) = (o.sound.active, o.started);
             }
         }
     }
@@ -370,7 +370,7 @@ fn area_sounds(
         if let (Some(area), Some(world)) = (linked, world.as_deref_mut())
             && let Some(w) = o.world_object(&mut world.0, area)
         {
-            w.insert_state(paragon_core::gui::sound::SOUND_PLAYING, o.started.into());
+            w.playing = o.started;
         }
         if order != InWorldOrder::StopAndDelete {
             continue;
@@ -646,8 +646,6 @@ pub(crate) fn listener_reverb(
 mod tests {
     use super::*;
 
-    use paragon_core::gui::sound::{SOUND_ACTIVE, SOUND_PLAYING};
-
     fn object(tag: &str, trigger: Option<usize>) -> Object {
         Object {
             sound: AreaSound {
@@ -707,7 +705,7 @@ mod tests {
         );
         assert!(ambience.link(area, "TST100AR_AUDIO", &[amb]));
         // ActivateSoundByTag("amb", FALSE), as core keeps it on the object.
-        world.get_mut(amb).unwrap().insert_state(SOUND_ACTIVE, 0);
+        world.get_mut(amb).unwrap().sound.as_mut().unwrap().active = false;
         ambience.follow(&mut world);
         let (own, regions) = ambience.saved("TST100AR_AUDIO").expect("the area's");
         assert!(!own[0].active, "the object a script switched off");
@@ -717,7 +715,7 @@ mod tests {
         assert_eq!(ambience.set_active(amb, true), 1);
         assert!(ambience.objects[1].sound.active && !ambience.objects[1].started);
         ambience.give_back(&mut world);
-        let state = |key| world.get(amb).unwrap().state.get(key).copied();
-        assert_eq!((state(SOUND_ACTIVE), state(SOUND_PLAYING)), (Some(1), Some(1)));
+        let sound = world.get(amb).unwrap().sound.clone().unwrap();
+        assert_eq!((sound.active, sound.playing), (true, true));
     }
 }

@@ -116,40 +116,14 @@ pub fn gui_fs_command_play_sound(args: &str) -> Option<&str> {
     (!args.is_empty()).then_some(args)
 }
 
-/// A sound object's Active (+0x4A0, the template's `Active`, saved) and playing (+0x4A1) flags,
-/// keys in its `Object.state`. Active is taken as 1 where the host gives none.
-pub const SOUND_ACTIVE: &str = "sound_active";
-pub const SOUND_PLAYING: &str = "sound_playing";
-/// A trigger that is a music-volume trigger (`CCTriggerAudioMusicVolume`), where the host says
-/// so (1), and its music state (+0x510), keys in its `Object.state`.
-pub const MUSIC_VOLUME_TRIGGER: &str = "music_volume_trigger";
-pub const MUSIC_VOLUME_STATE: &str = "music_volume_state";
-
-impl crate::world::state::object::Object {
-    /// A sound object's Active flag ([`SOUND_ACTIVE`]): 1 where none is given, as the constructor (0x007C1F10) leaves it.
-    pub fn sound_active(&self) -> bool {
-        self.state.get(SOUND_ACTIVE).is_none_or(|&a| a != 0)
-    }
-
-    /// A sound object's playing flag ([`SOUND_PLAYING`]): clear where none is given, as the constructor leaves it.
-    pub fn sound_playing(&self) -> bool {
-        self.state.get(SOUND_PLAYING).is_some_and(|&p| p != 0)
-    }
-
-    /// A sound object's two flags written: Active and playing.
-    pub fn set_sound_flags(&mut self, active: bool, playing: bool) {
-        self.insert_state(SOUND_ACTIVE, active.into());
-        self.insert_state(SOUND_PLAYING, playing.into());
-    }
-}
-
 impl crate::world::World {
-    /// The sound object `id` of `area`, while it is one: an area's own sound list's objects are the area's
+    /// The flags of the sound object `id` of `area`, while it is one: an area's own sound list's objects are the area's
     /// (`CCArea::ReadSoundList` 0x0067DA40, `world::area::add_sound`), and a world made again by a load holds other objects
     /// under the ids, which are left alone.
-    pub fn sound_object_mut(&mut self, id: u32, area: u32) -> Option<&mut crate::world::state::object::Object> {
+    pub fn sound_object_mut(&mut self, id: u32, area: u32) -> Option<&mut crate::world::objects::sound::Sound> {
         self.get_mut(id)
-            .filter(|o| o.kind == ObjectType::Sound && o.area == area)
+            .filter(|o| o.area == area)
+            .and_then(|o| o.sound.as_mut())
     }
 }
 
@@ -167,7 +141,20 @@ mod tests {
     use crate::scripting::machine::Op;
     use crate::scripting::value::Value;
     use crate::world::World;
+    use crate::world::state::object::ObjectType;
     use std::cell::RefCell;
+
+    /// A sound object's flags, (Active, playing).
+    fn flags(world: &crate::world::World, o: u32) -> (bool, bool) {
+        let s = world.get(o).unwrap().sound.as_ref().expect("a sound object");
+        (s.active, s.playing)
+    }
+
+    /// A sound object's flags set as a script or a load leaves them.
+    fn set_flags(world: &mut crate::world::World, o: u32, active: bool, playing: bool) {
+        *world.get_mut(o).unwrap().sound.as_mut().expect("a sound object") =
+            crate::world::objects::sound::Sound { active, playing };
+    }
 
     fn play_sound_object() -> Op {
         Op::Action {
@@ -256,7 +243,7 @@ mod tests {
         run_script(&mut world, ops).unwrap();
         assert!(world.interface.sounds.is_empty());
         for o in [creature, placeable, trigger, area, module] {
-            assert!(!world.get(o).unwrap().state.contains_key(SOUND_PLAYING));
+            assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
         }
     }
 
@@ -275,12 +262,12 @@ mod tests {
     #[test]
     fn soundobjectplay_0x0065bd40_leaves_active_as_it_was() {
         let (mut world, _, sound) = sound_world();
-        world.get_mut(sound).unwrap().set_sound_flags(false, false);
+        set_flags(&mut world, sound, false, false);
         run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
-        assert!(!world.get(sound).unwrap().sound_active());
+        assert_eq!(flags(&world, sound), (false, true));
         let (mut world, _, sound) = sound_world();
         run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
-        assert!(!world.get(sound).unwrap().state.contains_key(SOUND_ACTIVE));
+        assert_eq!(flags(&world, sound), (true, true), "the Active it was made with");
     }
 
     fn set_music_intensity() -> Op {
@@ -604,11 +591,11 @@ mod tests {
     #[test]
     fn soundobjectstop_0x0065bd90_fails_the_script_without_an_object() {
         let (mut world, _, sound) = sound_world();
-        world.get_mut(sound).unwrap().set_sound_flags(true, true);
+        set_flags(&mut world, sound, true, true);
         assert!(run_script(&mut world, vec![Op::Const(Value::Int(5)), stop_sound_object()]).is_err());
         assert!(run_script(&mut world, vec![text("fire"), stop_sound_object()]).is_err());
         assert!(world.interface.sounds.is_empty());
-        assert!(world.get(sound).unwrap().sound_playing());
+        assert_eq!(flags(&world, sound), (true, true));
     }
 
     /// An id with no object (`GetObjectById` null, 0x0065BDBE) stops nothing, and the script goes on.
@@ -640,14 +627,13 @@ mod tests {
         let module = world.module();
         let mut ops = Vec::new();
         for o in [creature, placeable, trigger, area, module] {
-            world.get_mut(o).unwrap().insert_state(SOUND_PLAYING, 1);
             ops.push(Op::Const(Value::Object(o)));
             ops.push(stop_sound_object());
         }
         run_script(&mut world, ops).unwrap();
         assert!(world.interface.sounds.is_empty());
         for o in [creature, placeable, trigger, area, module] {
-            assert_eq!(world.get(o).unwrap().state.get(SOUND_PLAYING), Some(&1));
+            assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
         }
     }
 
@@ -656,7 +642,7 @@ mod tests {
     #[test]
     fn soundobjectstop_0x0065bd90_stops_a_sound_object() {
         let (mut world, _, sound) = sound_world();
-        world.get_mut(sound).unwrap().set_sound_flags(false, true);
+        set_flags(&mut world, sound, false, true);
         run_script(
             &mut world,
             vec![
@@ -667,7 +653,7 @@ mod tests {
             ],
         )
         .unwrap();
-        assert!(!world.get(sound).unwrap().sound_playing());
+        assert_eq!(flags(&world, sound), (false, false));
         assert_eq!(
             world.interface.sounds,
             [SoundRequest::StopObject(sound), SoundRequest::StopObject(sound)]
@@ -678,13 +664,12 @@ mod tests {
     #[test]
     fn soundobjectstop_0x0065bd90_leaves_active_as_it_was() {
         let (mut world, _, sound) = sound_world();
-        world.get_mut(sound).unwrap().set_sound_flags(true, true);
+        set_flags(&mut world, sound, true, true);
         run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
-        let x = world.get(sound).unwrap();
-        assert!(x.sound_active() && !x.sound_playing());
+        assert_eq!(flags(&world, sound), (true, false));
         let (mut world, _, sound) = sound_world();
         run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
-        assert!(!world.get(sound).unwrap().state.contains_key(SOUND_ACTIVE));
+        assert_eq!(flags(&world, sound), (true, false), "the Active it was made with");
     }
 
     /// The command answers 0 and pushes nothing, whether or not something stopped (0x0065BDD4).
