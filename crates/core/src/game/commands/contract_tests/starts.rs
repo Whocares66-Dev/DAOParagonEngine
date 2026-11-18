@@ -12,7 +12,7 @@ use crate::game::carry_out::{
 use crate::game::combat::attack::FAILED;
 use crate::game::combat::attack::reach::APPEARANCE_RADIUS;
 use crate::game::combat::combat_data::DrawnHand;
-use crate::game::commands::animation::{Blend, TABLE_ANIMATIONS};
+use crate::game::commands::animation::Blend;
 use crate::game::commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, PLAY_ANIMATION, SHEATHING, START_CONVERSATION,
     SUCCESSFUL, SWITCH_WEAPON_SETS, USE_ABILITY, WAIT,
@@ -973,7 +973,7 @@ const TREE_PLAY_ROW: i32 = 5;
 const TREE_PLAY_SECONDS: f32 = 1.0;
 /// The animation table naming [`TREE_PLAY_ROW`], so that its play is a valid one (`GdaTables::HasAnimName` 0x005CAAF0).
 const TREE_PLAY_ROWS: Tables = Tables {
-    strings: &[(TABLE_ANIMATIONS, "AnimName", TREE_PLAY_ROW, "clip")],
+    strings: &[(crate::tables::anim_base::ID, "AnimName", TREE_PLAY_ROW, "clip")],
     ..Tables::NONE
 };
 
@@ -1078,7 +1078,7 @@ const MOST_FRAMES: usize = 100;
 /// A stage with an attacker and a target [`VICTIM_AWAY`] from it along +x. `humanoid`: every appearance has the combat
 /// humanoid's tree. The attacker's body was built with one weapon and has the default cast's clip.
 fn blow_stage(humanoid: bool) -> (Stage, u32, u32) {
-    let mut table = TableRows::default().text(TABLE_ANIMATIONS, "AnimName", DEATHBLOW_DEFAULT_CAST, "cast");
+    let mut table = TableRows::default().text(crate::tables::anim_base::ID, "AnimName", DEATHBLOW_DEFAULT_CAST, "cast");
     if humanoid {
         table = table.text(crate::TABLE_APPEARANCE, "CombatModelTree", ANY, "combat_humanoid");
     }

@@ -11,7 +11,6 @@ use crate::animation::clip_set::{Sampling, WeightTween};
 use crate::animation::play::{Animation, Played, play};
 use crate::animation::playing::{MOVEMENT_TREE, PAUSE, PlayingRows};
 use crate::animation::trees::{APPLY, AppearanceTrees, Playing, REMOVE, TreeSet};
-use crate::game::commands::animation::TABLE_ANIMATIONS;
 use crate::math::Vec3;
 use crate::test_support::{Tables, creature, world};
 
@@ -25,10 +24,10 @@ const STAND_IN: i32 = 604;
 const ABSENT: i32 = 605;
 const ROWS: Tables = Tables {
     ints: &[
-        (TABLE_ANIMATIONS, "Type", LOOP, 1),
-        (TABLE_ANIMATIONS, "TransitionTo", ATTACK, LOOP),
-        (TABLE_ANIMATIONS, "Type", LOOK, 2),
-        (TABLE_ANIMATIONS, "Replacement", MISSING, STAND_IN),
+        (crate::tables::anim_base::ID, "Type", LOOP, 1),
+        (crate::tables::anim_base::ID, "TransitionTo", ATTACK, LOOP),
+        (crate::tables::anim_base::ID, "Type", LOOK, 2),
+        (crate::tables::anim_base::ID, "Replacement", MISSING, STAND_IN),
     ],
     ..Tables::NONE
 };

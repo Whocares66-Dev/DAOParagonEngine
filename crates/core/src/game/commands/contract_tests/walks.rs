@@ -492,18 +492,8 @@ fn fly_to(position: Vec3, toward: Vec3, skip_walk_test: bool) -> CommandData {
 /// 0x005CAAF0).
 const FLY_ROWS: Tables = Tables {
     strings: &[
-        (
-            crate::game::commands::animation::TABLE_ANIMATIONS,
-            "AnimName",
-            FLY_CLIP,
-            "fly",
-        ),
-        (
-            crate::game::commands::animation::TABLE_ANIMATIONS,
-            "AnimName",
-            FLY_TURN_CLIP,
-            "fly_turn",
-        ),
+        (crate::tables::anim_base::ID, "AnimName", FLY_CLIP, "fly"),
+        (crate::tables::anim_base::ID, "AnimName", FLY_TURN_CLIP, "fly_turn"),
     ],
     ..Tables::NONE
 };

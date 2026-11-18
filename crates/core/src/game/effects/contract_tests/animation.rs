@@ -7,7 +7,6 @@ use super::*;
 use crate::ai::movement::{INTERACTION_COUNT, set_controller_interaction_count};
 use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::combat::deathblow::{COLUMN_DWARF_OFFSET, DWARF_APPEARANCE};
-use crate::game::commands::animation::TABLE_ANIMATIONS;
 use crate::game::commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, PLAY_ANIMATION, SUBACTION_EXECUTE_EFFECT, SUCCESSFUL,
     USE_ABILITY, WAIT,
@@ -1120,12 +1119,12 @@ fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
 fn a_pose_ends_on_its_transition_past_a_loop_or_the_pause() {
     const ROWS: Tables = Tables {
         ints: &[
-            (TABLE_ANIMATIONS, "TransitionTo", 10, 11),
-            (TABLE_ANIMATIONS, "TransitionTo", 20, 21),
-            (TABLE_ANIMATIONS, "Type", 21, 1),
-            (TABLE_ANIMATIONS, "TransitionTo", 21, 22),
-            (TABLE_ANIMATIONS, "TransitionTo", 40, 41),
-            (TABLE_ANIMATIONS, "Type", 41, 1),
+            (crate::tables::anim_base::ID, "TransitionTo", 10, 11),
+            (crate::tables::anim_base::ID, "TransitionTo", 20, 21),
+            (crate::tables::anim_base::ID, "Type", 21, 1),
+            (crate::tables::anim_base::ID, "TransitionTo", 21, 22),
+            (crate::tables::anim_base::ID, "TransitionTo", 40, 41),
+            (crate::tables::anim_base::ID, "Type", 41, 1),
         ],
         ..Tables::NONE
     };
@@ -1286,7 +1285,7 @@ const DEAD_END: i32 = 750;
 
 impl Data for ChainRows {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        if table != TABLE_ANIMATIONS {
+        if table != crate::tables::anim_base::ID {
             return None;
         }
         match (column, row) {
@@ -1303,7 +1302,7 @@ impl Data for ChainRows {
         None
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-        (table == TABLE_ANIMATIONS && column == "AnimName").then(|| format!("anim{row}"))
+        (table == crate::tables::anim_base::ID && column == "AnimName").then(|| format!("anim{row}"))
     }
     fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
         self.tree.map(Some)

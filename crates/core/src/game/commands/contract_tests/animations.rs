@@ -10,11 +10,11 @@ use crate::game::carry_out::tests::Bare;
 use crate::game::combat::attack::turn_toward::turn_to_object_way;
 use crate::game::combat::attack::{FAILED, TARGET_DESTROYED};
 use crate::game::commands::animation::{
-    BLOCK_BLEND_FOLLOW_ON, Blend, PlayRows, PlayingAnimation, TABLE_ANIMATIONS, block_ints, command_ints,
+    BLOCK_BLEND_FOLLOW_ON, Blend, PlayRows, PlayingAnimation, block_ints, command_ints,
 };
 use crate::game::commands::interact::{
-    ENTER, EXIT, FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP, POSE, PhaseClip, TABLE_SYNC_CREATURE, TABLE_SYNC_PLACEABLE,
-    Turn, begin, clip_of, clips_of, column, interact_with_object_clips, partner_rows,
+    ENTER, EXIT, FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP, POSE, PhaseClip, Turn, begin, clip_of, clips_of, column,
+    interact_with_object_clips, partner_rows,
 };
 use crate::game::commands::queue::{PLAY_INTERRUPTIBLE_FLAG, queue_command_back};
 use crate::game::commands::{INTERACT, INVALID_DATA, LOOPING, Subaction};
@@ -92,13 +92,13 @@ impl Data for Model {
 /// The animation table of the plays.
 fn play_rows() -> TableRows {
     let mut rows = TableRows::default()
-        .int(TABLE_ANIMATIONS, "TransitionTo", KNEEL, PRAY)
-        .int(TABLE_ANIMATIONS, "TransitionTo", PRAY, RISE)
-        .int(TABLE_ANIMATIONS, "Type", PRAY, TYPE_LOOPS)
-        .int(TABLE_ANIMATIONS, "Type", SPIN, TYPE_LOOPS)
-        .int(TABLE_ANIMATIONS, "Type", NO_CLIP_LOOP, TYPE_LOOPS)
-        .text(TABLE_ANIMATIONS, "AnimName", BLANK, " \t ")
-        .text(TABLE_ANIMATIONS, "AnimName", PADDED, " padded\t");
+        .int(crate::tables::anim_base::ID, "TransitionTo", KNEEL, PRAY)
+        .int(crate::tables::anim_base::ID, "TransitionTo", PRAY, RISE)
+        .int(crate::tables::anim_base::ID, "Type", PRAY, TYPE_LOOPS)
+        .int(crate::tables::anim_base::ID, "Type", SPIN, TYPE_LOOPS)
+        .int(crate::tables::anim_base::ID, "Type", NO_CLIP_LOOP, TYPE_LOOPS)
+        .text(crate::tables::anim_base::ID, "AnimName", BLANK, " \t ")
+        .text(crate::tables::anim_base::ID, "AnimName", PADDED, " padded\t");
     for (row, name) in [
         (WAVE, "wave"),
         (KNEEL, "kneel"),
@@ -109,7 +109,7 @@ fn play_rows() -> TableRows {
         (NO_CLIP, "shrug"),
         (NO_CLIP_LOOP, "sway"),
     ] {
-        rows = rows.text(TABLE_ANIMATIONS, "AnimName", row, name);
+        rows = rows.text(crate::tables::anim_base::ID, "AnimName", row, name);
     }
     rows
 }
@@ -681,15 +681,25 @@ const MOST_FRAMES: usize = 400;
 /// A stage with the two sync tables, the animation table's rows, a creature that has every clip, and a bench at +x.
 fn bench_stage() -> (Stage, u32, u32) {
     let mut table = TableRows::default()
-        .int(TABLE_SYNC_PLACEABLE, "Enter", SIT, SIT_DOWN)
-        .int(TABLE_SYNC_PLACEABLE, "Pose1", SIT, SITTING)
-        .int(TABLE_SYNC_PLACEABLE, "Pose2", SIT, SLUMP)
-        .int(TABLE_SYNC_PLACEABLE, "Exit", SIT, GET_UP)
-        .int(TABLE_SYNC_PLACEABLE, "Enter", LEAN, LEAN_IN)
-        .int(TABLE_SYNC_CREATURE, "Enter", EMBRACE, EMBRACE_GIVEN)
-        .int(TABLE_SYNC_CREATURE, "EnterSync", EMBRACE, EMBRACE_TAKEN)
-        .int(TABLE_ANIMATIONS, "Type", SITTING, TYPE_LOOPS)
-        .int(TABLE_ANIMATIONS, "Type", SLUMP, TYPE_LOOPS);
+        .int(crate::tables::syncplaceableanimations::ID, "Enter", SIT, SIT_DOWN)
+        .int(crate::tables::syncplaceableanimations::ID, "Pose1", SIT, SITTING)
+        .int(crate::tables::syncplaceableanimations::ID, "Pose2", SIT, SLUMP)
+        .int(crate::tables::syncplaceableanimations::ID, "Exit", SIT, GET_UP)
+        .int(crate::tables::syncplaceableanimations::ID, "Enter", LEAN, LEAN_IN)
+        .int(
+            crate::tables::synccreatureanimations::ID,
+            "Enter",
+            EMBRACE,
+            EMBRACE_GIVEN,
+        )
+        .int(
+            crate::tables::synccreatureanimations::ID,
+            "EnterSync",
+            EMBRACE,
+            EMBRACE_TAKEN,
+        )
+        .int(crate::tables::anim_base::ID, "Type", SITTING, TYPE_LOOPS)
+        .int(crate::tables::anim_base::ID, "Type", SLUMP, TYPE_LOOPS);
     for (row, name) in [
         (SIT_DOWN, "sit_down"),
         (SITTING, "sitting"),
@@ -699,7 +709,7 @@ fn bench_stage() -> (Stage, u32, u32) {
         (EMBRACE_GIVEN, "embrace_given"),
         (EMBRACE_TAKEN, "embrace_taken"),
     ] {
-        table = table.text(TABLE_ANIMATIONS, "AnimName", row, name);
+        table = table.text(crate::tables::anim_base::ID, "AnimName", row, name);
     }
     let table: &'static TableRows = Box::leak(Box::new(table));
     let mut s = Stage::new();
@@ -887,13 +897,8 @@ fn interact_with_object_on_one_interacting_changes_its_asks_alone() {
 #[test]
 fn an_interact_clears_by_its_tables_add_behaviour() {
     let table = TableRows::default()
-        .int(crate::game::commands::queue::TABLE_COMMANDS, "AddBehavior", INTERACT, 2)
-        .int(
-            crate::game::commands::queue::TABLE_COMMANDS,
-            "AddBehaviorSelf",
-            INTERACT,
-            2,
-        );
+        .int(crate::tables::commands::ID, "AddBehavior", INTERACT, 2)
+        .int(crate::tables::commands::ID, "AddBehaviorSelf", INTERACT, 2);
     let table: &'static TableRows = Box::leak(Box::new(table));
     let (mut s, c, bench) = bench_stage();
     s.data = Some(table);
@@ -911,10 +916,10 @@ fn an_interact_clears_by_its_tables_add_behaviour() {
 /// the creature's appearance (row 9) has a PerSpace of 0.5.
 fn placing(id: i32, distance: f32, atk: f32, targ: f32) -> TableRows {
     TableRows::default()
-        .float(TABLE_SYNC_PLACEABLE, "Percentage", id, 0.5)
-        .float(TABLE_SYNC_PLACEABLE, "Distance", id, distance)
-        .float(TABLE_SYNC_PLACEABLE, "AngleATK", id, atk)
-        .float(TABLE_SYNC_PLACEABLE, "AngleTarg", id, targ)
+        .float(crate::tables::syncplaceableanimations::ID, "Percentage", id, 0.5)
+        .float(crate::tables::syncplaceableanimations::ID, "Distance", id, distance)
+        .float(crate::tables::syncplaceableanimations::ID, "AngleATK", id, atk)
+        .float(crate::tables::syncplaceableanimations::ID, "AngleTarg", id, targ)
         .float(crate::TABLE_APPEARANCE, "PerSpace", APPEARANCE, PER_SPACE)
 }
 
@@ -1172,7 +1177,7 @@ fn an_interactions_start_walks_turns_or_stays_by_its_partner_and_spot() {
             Goes::UpToThePartner,
         ),
     ];
-    let data = placing(PLACED, 1.0, 0.0, 0.0).float(TABLE_SYNC_PLACEABLE, "Percentage", 0, 0.0);
+    let data = placing(PLACED, 1.0, 0.0, 0.0).float(crate::tables::syncplaceableanimations::ID, "Percentage", 0, 0.0);
     for (case, kind, id, me, skip, goes) in cases {
         let walk = start(&data, kind, me, Vec3::ZERO, Vec3::Y, id, skip);
         let got = match walk {
@@ -1438,30 +1443,30 @@ fn an_actor_already_showing_its_clip_plays_neither_side_again() {
 /// Each sync table's every column GetInteractionAnimation may name, row 5 only: each cell its own value.
 const CELLS: Tables = Tables {
     ints: &[
-        (TABLE_SYNC_PLACEABLE, "Enter", 5, 10),
-        (TABLE_SYNC_PLACEABLE, "EnterSync", 5, 11),
-        (TABLE_SYNC_PLACEABLE, "Pose0", 5, 20),
-        (TABLE_SYNC_PLACEABLE, "Pose1", 5, 21),
-        (TABLE_SYNC_PLACEABLE, "Pose2", 5, 22),
-        (TABLE_SYNC_PLACEABLE, "Pose4", 5, 24),
-        (TABLE_SYNC_PLACEABLE, "Pose-1", 5, 29),
-        (TABLE_SYNC_PLACEABLE, "PoseSync0", 5, 30),
-        (TABLE_SYNC_PLACEABLE, "PoseSync2", 5, 32),
-        (TABLE_SYNC_PLACEABLE, "PoseSync7", 5, 37),
-        (TABLE_SYNC_PLACEABLE, "Exit", 5, 40),
-        (TABLE_SYNC_PLACEABLE, "ExitSync", 5, 41),
-        (TABLE_SYNC_CREATURE, "Enter", 5, 10),
-        (TABLE_SYNC_CREATURE, "EnterSync", 5, 11),
-        (TABLE_SYNC_CREATURE, "Pose0", 5, 20),
-        (TABLE_SYNC_CREATURE, "Pose1", 5, 21),
-        (TABLE_SYNC_CREATURE, "Pose2", 5, 22),
-        (TABLE_SYNC_CREATURE, "Pose4", 5, 24),
-        (TABLE_SYNC_CREATURE, "Pose-1", 5, 29),
-        (TABLE_SYNC_CREATURE, "PoseSync0", 5, 30),
-        (TABLE_SYNC_CREATURE, "PoseSync2", 5, 32),
-        (TABLE_SYNC_CREATURE, "PoseSync7", 5, 37),
-        (TABLE_SYNC_CREATURE, "Exit", 5, 40),
-        (TABLE_SYNC_CREATURE, "ExitSync", 5, 41),
+        (crate::tables::syncplaceableanimations::ID, "Enter", 5, 10),
+        (crate::tables::syncplaceableanimations::ID, "EnterSync", 5, 11),
+        (crate::tables::syncplaceableanimations::ID, "Pose0", 5, 20),
+        (crate::tables::syncplaceableanimations::ID, "Pose1", 5, 21),
+        (crate::tables::syncplaceableanimations::ID, "Pose2", 5, 22),
+        (crate::tables::syncplaceableanimations::ID, "Pose4", 5, 24),
+        (crate::tables::syncplaceableanimations::ID, "Pose-1", 5, 29),
+        (crate::tables::syncplaceableanimations::ID, "PoseSync0", 5, 30),
+        (crate::tables::syncplaceableanimations::ID, "PoseSync2", 5, 32),
+        (crate::tables::syncplaceableanimations::ID, "PoseSync7", 5, 37),
+        (crate::tables::syncplaceableanimations::ID, "Exit", 5, 40),
+        (crate::tables::syncplaceableanimations::ID, "ExitSync", 5, 41),
+        (crate::tables::synccreatureanimations::ID, "Enter", 5, 10),
+        (crate::tables::synccreatureanimations::ID, "EnterSync", 5, 11),
+        (crate::tables::synccreatureanimations::ID, "Pose0", 5, 20),
+        (crate::tables::synccreatureanimations::ID, "Pose1", 5, 21),
+        (crate::tables::synccreatureanimations::ID, "Pose2", 5, 22),
+        (crate::tables::synccreatureanimations::ID, "Pose4", 5, 24),
+        (crate::tables::synccreatureanimations::ID, "Pose-1", 5, 29),
+        (crate::tables::synccreatureanimations::ID, "PoseSync0", 5, 30),
+        (crate::tables::synccreatureanimations::ID, "PoseSync2", 5, 32),
+        (crate::tables::synccreatureanimations::ID, "PoseSync7", 5, 37),
+        (crate::tables::synccreatureanimations::ID, "Exit", 5, 40),
+        (crate::tables::synccreatureanimations::ID, "ExitSync", 5, 41),
     ],
     ..Tables::NONE
 };
@@ -1475,13 +1480,45 @@ fn a_phases_clip_is_its_sides_cell_of_the_row() {
     // (case, table, first side, phase, row, pose, the clip)
     type Case = (&'static str, i32, bool, u8, i32, i32, i32);
     const CASES: [Case; 18] = [
-        ("Enter", TABLE_SYNC_PLACEABLE, true, ENTER, 5, 1, 10),
-        ("EnterSync", TABLE_SYNC_CREATURE, false, ENTER, 5, 1, 11),
-        ("Pose2", TABLE_SYNC_PLACEABLE, true, POSE, 5, 2, 22),
-        ("PoseSync2", TABLE_SYNC_CREATURE, false, POSE, 5, 2, 32),
+        (
+            "Enter",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            ENTER,
+            5,
+            1,
+            10,
+        ),
+        (
+            "EnterSync",
+            crate::tables::synccreatureanimations::ID,
+            false,
+            ENTER,
+            5,
+            1,
+            11,
+        ),
+        (
+            "Pose2",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            POSE,
+            5,
+            2,
+            22,
+        ),
+        (
+            "PoseSync2",
+            crate::tables::synccreatureanimations::ID,
+            false,
+            POSE,
+            5,
+            2,
+            32,
+        ),
         (
             "the first side never reads PoseSync",
-            TABLE_SYNC_PLACEABLE,
+            crate::tables::syncplaceableanimations::ID,
             true,
             POSE,
             5,
@@ -1490,25 +1527,113 @@ fn a_phases_clip_is_its_sides_cell_of_the_row() {
         ),
         (
             "the other side never reads Pose",
-            TABLE_SYNC_CREATURE,
+            crate::tables::synccreatureanimations::ID,
             false,
             POSE,
             5,
             1,
             0,
         ),
-        ("Pose0, no range check", TABLE_SYNC_PLACEABLE, true, POSE, 5, 0, 20),
-        ("Pose4", TABLE_SYNC_PLACEABLE, true, POSE, 5, 4, 24),
-        ("Pose-1", TABLE_SYNC_PLACEABLE, true, POSE, 5, -1, 29),
-        ("PoseSync0", TABLE_SYNC_CREATURE, false, POSE, 5, 0, 30),
-        ("a pose with no column", TABLE_SYNC_PLACEABLE, true, POSE, 5, 3, 0),
-        ("another pose with no column", TABLE_SYNC_PLACEABLE, true, POSE, 5, 9, 0),
-        ("Exit", TABLE_SYNC_PLACEABLE, true, EXIT, 5, 0, 40),
-        ("ExitSync", TABLE_SYNC_CREATURE, false, EXIT, 5, 1, 41),
-        ("a row the table lacks", TABLE_SYNC_PLACEABLE, true, EXIT, 6, 0, 0),
-        ("row 0", TABLE_SYNC_PLACEABLE, true, ENTER, 0, 0, 0),
-        ("a phase past Exit", TABLE_SYNC_PLACEABLE, true, 3, 5, 1, 0),
-        ("a phase far past Exit", TABLE_SYNC_CREATURE, false, 255, 5, 1, 0),
+        (
+            "Pose0, no range check",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            POSE,
+            5,
+            0,
+            20,
+        ),
+        (
+            "Pose4",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            POSE,
+            5,
+            4,
+            24,
+        ),
+        (
+            "Pose-1",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            POSE,
+            5,
+            -1,
+            29,
+        ),
+        (
+            "PoseSync0",
+            crate::tables::synccreatureanimations::ID,
+            false,
+            POSE,
+            5,
+            0,
+            30,
+        ),
+        (
+            "a pose with no column",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            POSE,
+            5,
+            3,
+            0,
+        ),
+        (
+            "another pose with no column",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            POSE,
+            5,
+            9,
+            0,
+        ),
+        ("Exit", crate::tables::syncplaceableanimations::ID, true, EXIT, 5, 0, 40),
+        (
+            "ExitSync",
+            crate::tables::synccreatureanimations::ID,
+            false,
+            EXIT,
+            5,
+            1,
+            41,
+        ),
+        (
+            "a row the table lacks",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            EXIT,
+            6,
+            0,
+            0,
+        ),
+        (
+            "row 0",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            ENTER,
+            0,
+            0,
+            0,
+        ),
+        (
+            "a phase past Exit",
+            crate::tables::syncplaceableanimations::ID,
+            true,
+            3,
+            5,
+            1,
+            0,
+        ),
+        (
+            "a phase far past Exit",
+            crate::tables::synccreatureanimations::ID,
+            false,
+            255,
+            5,
+            1,
+            0,
+        ),
     ];
     for (case, table, first, phase, row, pose, clip) in CASES {
         assert_eq!(clip_of(&CELLS, table, first, phase, row, pose), clip, "{case}");
@@ -1524,11 +1649,16 @@ fn an_interactions_readied_clips_are_its_sides_cells() {
     const CASES: [(&str, i32, bool, &[i32]); 2] = [
         (
             "the first side, Pose0 and Pose4 left",
-            TABLE_SYNC_PLACEABLE,
+            crate::tables::syncplaceableanimations::ID,
             true,
             &[10, 21, 22, 40],
         ),
-        ("the other side", TABLE_SYNC_CREATURE, false, &[11, 32, 41]),
+        (
+            "the other side",
+            crate::tables::synccreatureanimations::ID,
+            false,
+            &[11, 32, 41],
+        ),
     ];
     for (case, table, first, rows) in CASES {
         assert_eq!(clips_of(&CELLS, table, first, 5), rows, "{case}");
@@ -1542,10 +1672,10 @@ fn an_interactions_readied_clips_are_its_sides_cells() {
 fn an_actors_partner_is_readied_the_other_sides_clips() {
     const ROWS: Tables = Tables {
         ints: &[
-            (TABLE_SYNC_CREATURE, "Enter", 5, 700),
-            (TABLE_SYNC_CREATURE, "EnterSync", 5, 701),
-            (TABLE_SYNC_CREATURE, "Exit", 5, 702),
-            (TABLE_SYNC_CREATURE, "ExitSync", 5, 703),
+            (crate::tables::synccreatureanimations::ID, "Enter", 5, 700),
+            (crate::tables::synccreatureanimations::ID, "EnterSync", 5, 701),
+            (crate::tables::synccreatureanimations::ID, "Exit", 5, 702),
+            (crate::tables::synccreatureanimations::ID, "ExitSync", 5, 703),
         ],
         ..Tables::NONE
     };

@@ -643,7 +643,7 @@ fn a_deathblow_kills_its_victim_with_the_row_or_the_plain_death() {
                 "combat_humanoid",
             ),
             (
-                crate::game::commands::animation::TABLE_ANIMATIONS,
+                crate::tables::anim_base::ID,
                 "AnimName",
                 crate::test_support::ANY,
                 "clip",

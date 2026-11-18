@@ -5,7 +5,6 @@
 use super::*;
 use crate::game::combat::ability::DISABLED;
 use crate::game::combat::attack::FAILED;
-use crate::game::commands::animation::TABLE_ANIMATIONS;
 use crate::game::commands::queue::{
     CommandsGda, filter_move_result, move_blocked_by_hold_position, queue_command_back,
 };
@@ -215,10 +214,10 @@ fn the_add_behaviour_minus_one_reads_the_types_row_of_commands_gda() {
     /// command of their own type under way (AddBehaviorSelf 2).
     const ROWS: Tables = Tables {
         ints: &[
-            (TABLE_COMMANDS, "AddBehavior", WAIT, 0),
-            (TABLE_COMMANDS, "AddBehaviorSelf", WAIT, 2),
-            (TABLE_COMMANDS, "AddBehavior", TURN, 0),
-            (TABLE_COMMANDS, "AddBehaviorSelf", TURN, 2),
+            (crate::tables::commands::ID, "AddBehavior", WAIT, 0),
+            (crate::tables::commands::ID, "AddBehaviorSelf", WAIT, 2),
+            (crate::tables::commands::ID, "AddBehavior", TURN, 0),
+            (crate::tables::commands::ID, "AddBehaviorSelf", TURN, 2),
         ],
         ..Tables::NONE
     };
@@ -675,7 +674,7 @@ fn a_clear_ends_the_command_under_way_as_its_front_sub_action_allows() {
                 UnderWay::Draw => s.drawing(c),
                 UnderWay::ScriptsAnimation => {
                     let table: &'static TableRows = Box::leak(Box::new(TableRows::default().text(
-                        TABLE_ANIMATIONS,
+                        crate::tables::anim_base::ID,
                         "AnimName",
                         ROW,
                         "wave",
@@ -1358,8 +1357,8 @@ fn set_command_result_writes_the_objects_result_word() {
 /// commands.gda with a move to a location respecting hold position and a wait not (`RespectHoldPosition`).
 const HOLD_ROWS: Tables = Tables {
     ints: &[
-        (TABLE_COMMANDS, "RespectHoldPosition", MOVE_TO_LOCATION, 1),
-        (TABLE_COMMANDS, "RespectHoldPosition", WAIT, 0),
+        (crate::tables::commands::ID, "RespectHoldPosition", MOVE_TO_LOCATION, 1),
+        (crate::tables::commands::ID, "RespectHoldPosition", WAIT, 0),
     ],
     ..Tables::NONE
 };

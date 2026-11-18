@@ -175,14 +175,13 @@ struct Transitions;
 
 impl Data for Transitions {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        use crate::game::commands::animation::TABLE_ANIMATIONS;
         match (table, column, row) {
-            (TABLE_ANIMATIONS, "TransitionTo", 10) => Some(11),
-            (TABLE_ANIMATIONS, "TransitionTo", 11) => Some(12),
-            (TABLE_ANIMATIONS, "TransitionTo", 20) => Some(21),
-            (TABLE_ANIMATIONS, "TransitionTo", 40) => Some(0),
-            (TABLE_ANIMATIONS, "Type" | "State", 30) => Some(31),
-            (t, "TransitionTo", 50) if t != TABLE_ANIMATIONS => Some(51),
+            (crate::tables::anim_base::ID, "TransitionTo", 10) => Some(11),
+            (crate::tables::anim_base::ID, "TransitionTo", 11) => Some(12),
+            (crate::tables::anim_base::ID, "TransitionTo", 20) => Some(21),
+            (crate::tables::anim_base::ID, "TransitionTo", 40) => Some(0),
+            (crate::tables::anim_base::ID, "Type" | "State", 30) => Some(31),
+            (t, "TransitionTo", 50) if t != crate::tables::anim_base::ID => Some(51),
             _ => None,
         }
     }

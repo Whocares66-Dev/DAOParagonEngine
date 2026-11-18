@@ -103,7 +103,7 @@ use crate::game::carry_out::CommandHost;
 use crate::game::carry_out::tests::{Bare, nowhere};
 use crate::game::carry_out::{StepCx, step_commands};
 use crate::game::combat::attack::tests_support::pending_turn_recorder;
-use crate::game::commands::queue::{TABLE_COMMANDS, queue_player_command};
+use crate::game::commands::queue::queue_player_command;
 use crate::game::commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EQUIP_ITEM, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION,
     MOVE_TO_OBJECT, PLAY_ANIMATION, PLAYER_COMMAND_ADDED, SHEATHING, START_CONVERSATION, SUCCESSFUL,
@@ -929,10 +929,10 @@ fn alone() -> (Stage, u32) {
 /// commands.gda (94) as these tests give it: a Wait appends, and hard-clears over a Wait under way; an Attack hard-clears.
 const BEHAVIOURS: Tables = Tables {
     ints: &[
-        (TABLE_COMMANDS, "AddBehavior", WAIT, 0),
-        (TABLE_COMMANDS, "AddBehaviorSelf", WAIT, 2),
-        (TABLE_COMMANDS, "AddBehavior", ATTACK, 2),
-        (TABLE_COMMANDS, "AddBehaviorSelf", ATTACK, 2),
+        (crate::tables::commands::ID, "AddBehavior", WAIT, 0),
+        (crate::tables::commands::ID, "AddBehaviorSelf", WAIT, 2),
+        (crate::tables::commands::ID, "AddBehavior", ATTACK, 2),
+        (crate::tables::commands::ID, "AddBehaviorSelf", ATTACK, 2),
     ],
     ..Tables::NONE
 };
