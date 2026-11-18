@@ -276,7 +276,9 @@ pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
     world.party_state.item_abilities.remove(&who);
     world.interface.quickbars.remove(&who);
     world.interface.auto_level_up.remove(&who);
-    crate::world::properties::delete_heroic_stat_list(world, who); // CALL 0x00796FF0 at 0x00719E83
+    if let Some(o) = world.get_mut(who) {
+        o.properties.delete_heroic(); // CALL 0x00796FF0 at 0x00719E83
+    }
 }
 
 #[cfg(test)]
@@ -961,24 +963,27 @@ mod tests {
     /// after it. Its own properties (below 1000, the first vector) are not touched, nor another member's heroic ones.
     #[test]
     fn unregister_attributes_0x00719b70_empties_the_leavers_heroic_stats() {
-        use crate::world::properties::{
-            heroic_properties_saved, restore_heroic_property, restore_property, saved_own_properties,
-        };
+        use crate::world::properties::BASE;
+        // The second heroic property (HeroicStats row 1).
+        const HEROIC: i32 = 1001;
+        use crate::world::properties::set::HEROIC_FIRST;
         let (mut world, _, active, idle) = party();
-        restore_heroic_property(&mut world, active, 1, 7.0, 2.0, None);
-        restore_heroic_property(&mut world, idle, 1, 4.0, 0.0, None);
-        restore_property(&mut world, active, 1, 12.0, 0.0, None);
-        assert_eq!(
-            heroic_properties_saved(&world, world.get(active).unwrap()),
-            [(1, 7.0, 2.0)]
-        );
+        world.store_property(active, HEROIC, BASE, 7.0);
+        world.store_property(idle, HEROIC, BASE, 4.0);
+        world.store_property(active, 1, BASE, 12.0);
         crate::game::party::membership::set_follower_state(&mut world, active, 0);
-        assert!(heroic_properties_saved(&world, world.get(active).unwrap()).is_empty());
-        assert!(saved_own_properties(&world, world.get(active).unwrap()).contains(&1));
-        assert_eq!(
-            heroic_properties_saved(&world, world.get(idle).unwrap()),
-            [(1, 4.0, 0.0)]
+        assert!(
+            world
+                .get(active)
+                .unwrap()
+                .properties
+                .written_ids()
+                .iter()
+                .all(|&p| p < HEROIC_FIRST)
         );
+        assert_eq!(world.property(active, HEROIC, BASE), 0.0, "the definitions' again");
+        assert_eq!(world.property(active, 1, BASE), 12.0);
+        assert_eq!(world.property(idle, HEROIC, BASE), 4.0);
     }
 
     /// `DeleteHeroicStatList` (0x00796FF0) empties only the creature's own heroic vector (properties +0x10): the party-wide
@@ -986,10 +991,10 @@ mod tests {
     /// leaves the pool.
     #[test]
     fn unregister_attributes_0x00719b70_keeps_the_party_wide_heroic_stats() {
-        use crate::world::properties::{party_properties_saved, restore_party_property};
         let (mut world, _, active, _) = party();
-        restore_party_property(&mut world, 3, 5.0);
+        let party_wide = crate::world::properties::set::PARTY_FIRST + 3;
+        world.store_property(active, party_wide, crate::world::properties::BASE, 5.0);
         crate::game::party::membership::set_follower_state(&mut world, active, 0);
-        assert_eq!(party_properties_saved(&world), [(3, 5.0)]);
+        assert_eq!(world.property(active, party_wide, crate::world::properties::BASE), 5.0);
     }
 }

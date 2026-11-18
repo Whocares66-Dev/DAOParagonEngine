@@ -576,9 +576,15 @@ mod tests {
         );
         let mut world = World::default();
         for s in &save.hero.heroic_party_stats {
-            paragon_core::world::properties::restore_party_property(&mut world, s.property, s.base);
+            let saved = paragon_core::world::properties::property::SavedProperty {
+                index: s.property,
+                base: s.base,
+                ..Default::default()
+            };
+            paragon_core::world::properties::save::restore_party_property(&mut world, &saved);
         }
-        assert!(paragon_core::world::properties::party_properties_saved(&world).contains(&(1, 1589.0)));
+        let party = paragon_core::world::properties::save::party_properties_saved(&world);
+        assert!(party.iter().any(|p| p.index == 1 && p.base == 1589.0));
         // Written back by capture for the hero only.
         let again = crate::save::capture::game_record::capture(
             &world,

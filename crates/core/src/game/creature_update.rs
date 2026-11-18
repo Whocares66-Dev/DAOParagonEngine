@@ -602,7 +602,7 @@ pub fn client_update(
 /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) for the one element a rule reads: the level's Total (element
 /// 15, its +0x78) made property 15's total. The interface's other copies are read from the properties themselves.
 pub fn refresh_shown_level(world: &mut World, id: u32) {
-    let level = crate::world::properties::property(world, id, LEVEL, crate::world::properties::TOTAL);
+    let level = world.property(id, LEVEL, crate::world::properties::TOTAL);
     if let Some(o) = world.get_mut(id) {
         o.creature.shown_level = level;
     }

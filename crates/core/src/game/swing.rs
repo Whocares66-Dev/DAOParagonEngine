@@ -909,8 +909,8 @@ mod tests {
             Vec3::new(0.0, 5.0, 0.0),
         );
         // Dead is current health (property 7, kind 3) at or below 0: there is no flag.
-        let health = (7, 3);
-        world.get_mut(target).unwrap().properties.insert(health, 10.0);
+        let health = (7, crate::world::properties::CURRENT);
+        world.store_property(target, health.0, health.1, 10.0);
         let failure =
             |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true, |_| true);
         assert_eq!(failure(&world, target, None, Vec3::Y), None);
@@ -931,7 +931,7 @@ mod tests {
             failure(&world, gone, Some(Vec3::new(0.0, -1.0, 0.0)), Vec3::Y),
             Some(crate::game::combat::attack::FAILED)
         );
-        world.get_mut(target).unwrap().properties.insert(health, 0.0);
+        world.store_property(target, health.0, health.1, 0.0);
         assert_eq!(
             failure(&world, target, None, Vec3::Y),
             Some(crate::game::combat::attack::TARGET_DESTROYED)

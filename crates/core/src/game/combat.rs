@@ -267,12 +267,14 @@ pub fn set_conjuring(world: &mut World, o: u32, conjuring: Option<i32>) {
     }
 }
 
-/// An object's property of a value type, as `GetCreatureProperty` answers it, without
-/// properties.gda's rows at hand (properties.rs's stand-ins), for tests; the script functions
-/// have the rows (`Functions::property`).
+/// An object's property of a value type, as `GetCreatureProperty` answers it, for tests.
 #[cfg(test)]
-pub(crate) fn property(o: &crate::world::state::object::Object, property: i32, kind: i32) -> f32 {
-    crate::world::properties::get(&crate::world::properties::Rows::new(), o, property, kind)
+pub(crate) fn property(
+    o: &crate::world::state::object::Object,
+    property: i32,
+    value: crate::world::properties::PropertyValue,
+) -> f32 {
+    o.properties.value(property, value)
 }
 
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
@@ -409,8 +411,8 @@ impl Functions<'_> {
     /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`use_conditions`]
     /// passed.
     pub(crate) fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
-        let rows = self.property_rows();
-        crate::game::abilities::gate::use_conditions(self.world, self.data, &rows, o, ability, asked).0
+        self.read_property_tables();
+        crate::game::abilities::gate::use_conditions(self.world, self.data, o, ability, asked).0
     }
 }
 

@@ -83,7 +83,13 @@ pub fn level_up(
     run(paragon_core::gui::levelup::CHARGEN_END, vec![1, 1])?;
     let (after, attributes) = with_functions(world, install, cache, talks, |f| {
         let attributes = paragon_core::gui::levelup::ATTRIBUTES
-            .map(|a| (a, paragon_core::world::properties::property(f.world, creature, a, 1)))
+            .map(|a| {
+                (
+                    a,
+                    f.world
+                        .property(creature, a, paragon_core::world::properties::PropertyValue::Total),
+                )
+            })
             .collect();
         (paragon_core::gui::levelup::points(f, creature), attributes)
     });

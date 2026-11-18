@@ -1155,8 +1155,8 @@ mod chargen_tests {
         {
             let x = w.get_mut(c).unwrap();
             x.state.insert("race", 3);
-            x.properties.insert((27, BASE), 2.0);
-            x.properties.insert((37, BASE), 5.0);
+            x.properties.store(27, BASE, 2.0);
+            x.properties.store(37, BASE, 5.0);
         }
         assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(c)]), [I(3_205)]);
     }
@@ -1174,8 +1174,8 @@ mod chargen_tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         {
             let x = w.get_mut(p).unwrap();
-            x.properties.insert((27, BASE), 2.0);
-            x.properties.insert((37, BASE), 5.0);
+            x.properties.store(27, BASE, 2.0);
+            x.properties.store(37, BASE, 5.0);
         }
         assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(p)]), [I(-1)]);
         assert_eq!(

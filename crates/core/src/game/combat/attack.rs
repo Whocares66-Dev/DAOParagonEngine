@@ -74,7 +74,7 @@ mod combat_tests {
         use crate::scripting::commands::names::{SET_CREATURE_PROPERTY, SET_MAX_HEALTH};
         use crate::scripting::value::Value::{Float, Int, Object};
         /// Fixture: `PROPERTY_VALUE_CURRENT`, the value kind of a depletable's current.
-        const CURRENT: i32 = 3;
+        const CURRENT: crate::world::properties::PropertyValue = crate::world::properties::CURRENT;
         /// Fixture: health before.
         const HEALTH_BEFORE: f32 = 25.0;
         const QUIET_AT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
@@ -100,7 +100,7 @@ mod combat_tests {
                 Object(killed),
                 Int(crate::game::combat::HEALTH),
                 Float(0.0),
-                Int(CURRENT),
+                Int(CURRENT.number()),
             ],
         );
         assert_eq!(w.health_of(killed), 0);

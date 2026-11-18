@@ -1200,9 +1200,9 @@ mod tests {
             .give(crate::game::abilities::held::AbilityType::Talent, ARCANE_BOLT);
         // A maximum of 20 and its current filled, as the scripts' spawn leaves them.
         o.properties
-            .insert((crate::game::combat::MANA_STAMINA, crate::game::combat::BASE), 20.0);
+            .store(crate::game::combat::MANA_STAMINA, crate::game::combat::BASE, 20.0);
         o.properties
-            .insert((crate::game::combat::MANA_STAMINA, crate::game::combat::CURRENT), 20.0);
+            .store(crate::game::combat::MANA_STAMINA, crate::game::combat::CURRENT, 20.0);
         world.add_command(
             caster,
             CommandData {
@@ -1365,15 +1365,10 @@ mod tests {
     #[test]
     fn set_class_0x0071b070_the_class_is_current_classs_base() {
         let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
-        let rows = crate::world::properties::Rows::default();
-        crate::world::properties::set(
-            &rows,
-            world.get_mut(caster).unwrap(),
-            CURRENT_CLASS,
-            crate::game::combat::BASE,
-            2.0,
-        );
-        let class = crate::world::properties::property(&world, caster, CURRENT_CLASS, crate::game::combat::BASE);
+        (world.get_mut(caster).unwrap())
+            .properties
+            .set(CURRENT_CLASS, crate::game::combat::BASE, 2.0);
+        let class = world.property(caster, CURRENT_CLASS, crate::game::combat::BASE);
         assert_eq!(class, 2.0);
         assert_eq!(class as i32, 2);
     }
@@ -1384,15 +1379,10 @@ mod tests {
     #[test]
     fn set_class_0x0071b070_the_mana_flag_follows_the_new_class() {
         let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
-        let rows = crate::world::properties::Rows::default();
         let set_class = |w: &mut World, class: f32| {
-            crate::world::properties::set(
-                &rows,
-                w.get_mut(caster).unwrap(),
-                CURRENT_CLASS,
-                crate::game::combat::BASE,
-                class,
-            );
+            (w.get_mut(caster).unwrap())
+                .properties
+                .set(CURRENT_CLASS, crate::game::combat::BASE, class);
         };
         set_class(&mut world, 1.0);
         assert!(!crate::gui::floaty_stats::class_has_mana(
@@ -1407,11 +1397,11 @@ mod tests {
             caster
         ));
         // The can't-pay reason: Arcane Bolt costs more than the caster's 10.
-        world
-            .get_mut(caster)
-            .unwrap()
-            .properties
-            .insert((crate::game::combat::MANA_STAMINA, crate::game::combat::CURRENT), 10.0);
+        world.get_mut(caster).unwrap().properties.store(
+            crate::game::combat::MANA_STAMINA,
+            crate::game::combat::CURRENT,
+            10.0,
+        );
         let rows = reason_rows();
         let reason = |w: &mut World| {
             let mut f = Functions::new(w);
@@ -1443,8 +1433,8 @@ mod tests {
                 .map(|_| ())
                 .map_err(|r| r.reason)
         };
-        let set = |w: &mut World, property: i32, kind: i32, v: f32| {
-            w.get_mut(caster).unwrap().properties.insert((property, kind), v);
+        let set = |w: &mut World, property: i32, kind: crate::world::properties::PropertyValue, v: f32| {
+            w.get_mut(caster).unwrap().properties.store(property, kind, v);
         };
         set(&mut world, 27, crate::game::combat::BASE, 2.0);
         set(
@@ -1591,11 +1581,11 @@ mod tests {
         assert_eq!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT), Err(FAILED));
         world.get_mut(caster).unwrap().abilities.cooldowns_mut().tick(7.0);
         assert!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT).is_ok());
-        world
-            .get_mut(caster)
-            .unwrap()
-            .properties
-            .insert((crate::game::combat::MANA_STAMINA, crate::game::combat::CURRENT), 10.0);
+        world.get_mut(caster).unwrap().properties.store(
+            crate::game::combat::MANA_STAMINA,
+            crate::game::combat::CURRENT,
+            10.0,
+        );
         assert_eq!(usable_with(&mut world, &ROWS, caster, ARCANE_BOLT), Err(FAILED));
     }
 
@@ -2645,11 +2635,11 @@ mod target_tests {
     const ALL_BUT_GROUND: i32 = 0xFF & !TARGET_GROUND;
 
     fn set_health(world: &mut World, o: u32, health: f32) {
-        world
-            .get_mut(o)
-            .unwrap()
-            .properties
-            .insert((crate::game::combat::HEALTH, crate::world::properties::CURRENT), health);
+        world.get_mut(o).unwrap().properties.store(
+            crate::game::combat::HEALTH,
+            crate::world::properties::CURRENT,
+            health,
+        );
     }
 
     /// The default world's hero (ACTIVE in the party) and `n` followers made ACTIVE, every one alive.
@@ -3649,8 +3639,8 @@ mod abilities_tests {
     const COSTS_FIVE: i32 = 39;
 
     /// properties.gda's value kinds: BASE (the class, property 27) and CURRENT (mana, property 8).
-    const BASE: i32 = 2;
-    const CURRENT: i32 = 3;
+    const BASE: crate::world::properties::PropertyValue = crate::world::properties::BASE;
+    const CURRENT: crate::world::properties::PropertyValue = crate::world::properties::CURRENT;
 
     /// A creature in `area`, alive (health 10).
     fn creature(w: &mut World, area: u32) -> u32 {
@@ -4117,9 +4107,9 @@ mod abilities_tests {
         w.get_mut(c).unwrap().creature.modal.push(SUSTAINED);
         assert_eq!(reason(can_use(&mut w, c, MODE, "")), Ok(None));
         // Class: a mage (2) is refused a warrior's ability, 0x5D8C0; a warrior (1) may.
-        w.get_mut(c).unwrap().properties.insert((27, BASE), 2.0);
+        w.get_mut(c).unwrap().properties.store(27, BASE, 2.0);
         assert_eq!(reason(can_use(&mut w, c, WARRIOR_ONLY, "")), Err(Some(0x5D8C0)));
-        w.get_mut(c).unwrap().properties.insert((27, BASE), 1.0);
+        w.get_mut(c).unwrap().properties.store(27, BASE, 1.0);
         assert_eq!(reason(can_use(&mut w, c, WARRIOR_ONLY, "")), Ok(None));
         // A bow, both swords, the appearance's group.
         item(&mut w, c, 6, -1, "bow", Some(0));
@@ -4142,11 +4132,11 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         // A mage with 10 mana: Costly (50) is refused for its mana; Blood Magic (10700) excuses it.
-        w.get_mut(c).unwrap().properties.insert((27, BASE), 2.0);
+        w.get_mut(c).unwrap().properties.store(27, BASE, 2.0);
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((crate::game::combat::MANA_STAMINA, CURRENT), 10.0);
+            .store(crate::game::combat::MANA_STAMINA, CURRENT, 10.0);
         assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Err(Some(REASON_NO_MANA)));
         w.get_mut(c).unwrap().creature.modal.push(10_700);
         assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Ok(None));
@@ -4191,7 +4181,7 @@ mod abilities_tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((crate::game::combat::MANA_STAMINA, CURRENT), 0.0);
+            .store(crate::game::combat::MANA_STAMINA, CURRENT, 0.0);
         flags(&mut w, c, crate::game::effects::FLAG_DISABLE_INPUT);
         cool(&mut w, c, COSTLY, "");
         assert!(can_use(&mut w, c, COSTLY, "").is_err());
@@ -4226,29 +4216,25 @@ mod abilities_tests {
     fn can_use_ability_0x0071ce90_the_cost_with_fatigue_against_the_current_mana() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
-        w.get_mut(c).unwrap().properties.insert(
-            (
-                crate::game::abilities::gate::FATIGUE,
-                crate::world::properties::MODIFIER,
-            ),
+        w.get_mut(c).unwrap().properties.store(
+            crate::game::abilities::gate::FATIGUE,
+            crate::world::properties::MODIFIER,
             7.0,
         );
         let set_mana = |w: &mut World, v: f32| {
             w.get_mut(c)
                 .unwrap()
                 .properties
-                .insert((crate::game::combat::MANA_STAMINA, CURRENT), v);
+                .store(crate::game::combat::MANA_STAMINA, CURRENT, v);
         };
         set_mana(&mut w, 11_219_764.0 / 2_097_152.0);
         assert_eq!(reason(can_use(&mut w, c, COSTS_FIVE, "")), Ok(None));
         set_mana(&mut w, 5.35);
         assert!(reason(can_use(&mut w, c, COSTS_FIVE, "")).is_err());
         // No fatigue: 5 against 5 passes.
-        w.get_mut(c).unwrap().properties.insert(
-            (
-                crate::game::abilities::gate::FATIGUE,
-                crate::world::properties::MODIFIER,
-            ),
+        w.get_mut(c).unwrap().properties.store(
+            crate::game::abilities::gate::FATIGUE,
+            crate::world::properties::MODIFIER,
             0.0,
         );
         set_mana(&mut w, 5.0);
@@ -4264,10 +4250,10 @@ mod abilities_tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((crate::game::combat::MANA_STAMINA, CURRENT), 1.0);
-        w.get_mut(c).unwrap().properties.insert((27, BASE), 2.0);
+            .store(crate::game::combat::MANA_STAMINA, CURRENT, 1.0);
+        w.get_mut(c).unwrap().properties.store(27, BASE, 2.0);
         assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Err(Some(REASON_NO_MANA)));
-        w.get_mut(c).unwrap().properties.insert((27, BASE), 1.0);
+        w.get_mut(c).unwrap().properties.store(27, BASE, 1.0);
         assert_eq!(
             reason(can_use(&mut w, c, COSTLY, "")),
             Err(Some(super::REASON_NO_STAMINA))
@@ -4283,7 +4269,7 @@ mod abilities_tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((crate::game::combat::MANA_STAMINA, CURRENT), 0.0);
+            .store(crate::game::combat::MANA_STAMINA, CURRENT, 0.0);
         w.get_mut(c)
             .unwrap()
             .creature

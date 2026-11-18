@@ -130,8 +130,19 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     let Some(o) = script.get(id) else {
         return Value::Null;
     };
-    let mut properties: Vec<_> = o.properties.iter().map(|((p, k), v)| json!([p, k, v])).collect();
-    properties.sort_by_key(|p| (p[0].as_i64(), p[1].as_i64()));
+    // Each property the creature holds its own copy of: [id, value kind, value] for its base, current and modifier.
+    use paragon_core::world::properties::PropertyValue;
+    let values = [
+        (2, PropertyValue::Base),
+        (3, PropertyValue::Current),
+        (4, PropertyValue::Modifier),
+    ];
+    let properties: Vec<_> = o
+        .properties
+        .written_ids()
+        .into_iter()
+        .flat_map(|p| values.map(|(k, value)| json!([p, k, script.property(id, p, value)])))
+        .collect();
     let mut abilities: Vec<_> = o.abilities.iter().copied().collect();
     abilities.sort_unstable();
     json!({
@@ -184,7 +195,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "totals": (1..=60)
             .map(|p| (
                 p.to_string(),
-                json!([paragon_core::world::properties::property(script, id, p, 1), paragon_core::world::properties::property(script, id, p, 3)]),
+                json!([script.property(id, p, paragon_core::world::properties::PropertyValue::Total), script.property(id, p, paragon_core::world::properties::PropertyValue::Current)]),
             ))
             .collect::<serde_json::Map<_, _>>(),
         // The same with each effect's duration type, length and seconds left (none while it has no end), for
@@ -305,7 +316,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     };
     let depletable = |id: u32, p: i32| {
         // PROPERTY_VALUE_CURRENT 3 and PROPERTY_VALUE_TOTAL 1, as Eluvian's Depletable asks them.
-        json!({ "current": paragon_core::world::properties::property(script, id, p, 3), "max": paragon_core::world::properties::property(script, id, p, 1) })
+        json!({ "current": script.property(id, p, paragon_core::world::properties::PropertyValue::Current), "max": script.property(id, p, paragon_core::world::properties::PropertyValue::Total) })
     };
     let mut listed = serde_json::Map::new();
     for o in &creatures {

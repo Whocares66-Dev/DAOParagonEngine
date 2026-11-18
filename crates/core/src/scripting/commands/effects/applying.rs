@@ -377,10 +377,12 @@ mod tests {
         use crate::scripting::value::Value;
         use crate::test_support::call;
         use crate::world::World;
-        use crate::world::properties::{BASE, CURRENT, Kind, MODIFIER, Row, Rows, property};
+        use crate::world::properties::definitions::Row;
+        use crate::world::properties::definitions::Rows;
+        use crate::world::properties::property::Kind;
+        use crate::world::properties::{BASE, CURRENT, MODIFIER};
         use crate::world::state::engine_structures::EngineData;
         use crate::world::state::object::ObjectType;
-        use std::sync::Arc;
 
         /// A creature in an area with the hero.
         fn creature(w: &mut World) -> u32 {
@@ -409,7 +411,7 @@ mod tests {
         }
 
         fn modifier(w: &World, o: u32, p: i32) -> f32 {
-            property(w, o, p, MODIFIER)
+            w.property(o, p, MODIFIER)
         }
 
         /// AddModifier (0x0066B55E): float 0 added to int 0's modifier on OBJECT_SELF.
@@ -558,12 +560,12 @@ mod tests {
             let mut rows = Rows::new();
             rows.insert(HEALTH, row(Kind::Depletable));
             let mut w = World::default();
-            w.property_rows = Some(Arc::new(rows));
+            w.set_property_rows(rows);
             let c = creature(&mut w);
             {
                 let props = &mut w.get_mut(c).unwrap().properties;
-                props.insert((HEALTH, BASE), 50.0);
-                props.insert((HEALTH, CURRENT), 50.0);
+                props.store(HEALTH, BASE, 50.0);
+                props.store(HEALTH, CURRENT, 50.0);
             }
             let e = effect(&mut w, TYPE_MODIFY_PROPERTY, &[HEALTH], &[-50.0]);
             call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
@@ -1019,8 +1021,11 @@ mod tests {
                 assert_eq!(is_immortal(&w, target), 0, "{target}");
             }
             assert_eq!(
-                w.get(c).unwrap().state[crate::world::creature::immortal::HEALTH_MINIMUM],
-                0
+                w.get(c)
+                    .unwrap()
+                    .properties
+                    .minimum_current(crate::game::combat::HEALTH),
+                0.0
             );
         }
 

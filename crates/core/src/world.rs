@@ -242,12 +242,15 @@ pub struct World {
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
     pub(crate) effect_events: crate::game::effects::life::Running,
-    /// properties.gda's rows, read once (properties.rs).
-    pub(crate) property_rows: Option<std::sync::Arc<crate::world::properties::Rows>>,
-    /// Whether table 0x10E's party-wide rows are in `property_rows` (read once a hero is set up, properties.rs).
+    /// The prototypes of a creature's properties (`s_defaultProperties`), the tables' once read
+    /// ([`crate::world::properties::definitions`]).
+    pub(crate) property_definitions: std::sync::Arc<crate::world::properties::definitions::Definitions>,
+    /// Whether the definitions tables have been read (once).
+    pub(crate) property_tables_read: bool,
+    /// Whether table 0x10E's party-wide rows are in `party_properties` (read once a hero is set up).
     pub(crate) party_rows_loaded: bool,
-    /// The party-wide properties (ids 2000 and up, `s_partyProperties`): one shared set, by (property, value kind).
-    pub(crate) party_properties: HashMap<(i32, i32), f32>,
+    /// The party-wide properties (ids 2000 and up, `s_partyProperties`): one set for the whole game, by id less 2000.
+    pub(crate) party_properties: Vec<Option<crate::world::properties::property::Property>>,
     /// Creatures a death effect took, for the host to play their death (effects.rs). `expire_effects` finishes each
     /// `effects::death::DEATH_DELAY` after it was taken; a host playing the death animation moves the time with `play_death`.
     pub dying: Vec<Dying>,
@@ -576,9 +579,10 @@ impl Default for World {
             survival_tables: None,
             tracked: Vec::new(),
             effect_events: Default::default(),
-            property_rows: None,
+            property_definitions: crate::world::properties::definitions::without_tables(),
+            property_tables_read: false,
             party_rows_loaded: false,
-            party_properties: HashMap::new(),
+            party_properties: crate::world::properties::definitions::party_list_without_tables(),
             dying: Vec::new(),
             death_restarts: Vec::new(),
             decay: crate::game::combat::decay::Decays::default(),

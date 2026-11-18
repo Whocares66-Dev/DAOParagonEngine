@@ -17,7 +17,7 @@ impl Functions<'_> {
         // answers 1; every other object, and no object, -1.
         // IsDead (game.rs) answers from the same slot.
         let o = m.pop_object()?;
-        self.property_rows();
+        self.read_property_tables();
         m.push(Value::Int(self.world.health_of(o)));
         Ok(())
     }
@@ -35,8 +35,8 @@ impl Functions<'_> {
         let n = i32::from(m.pop_int()? as i16);
         match self.world.get(o).map(|o| o.kind) {
             Some(ObjectType::Creature) => {
-                let rows = self.property_rows();
-                crate::world::creature::life::set_health(self.world, &rows, o, n); // slot +0x12C, 0x0065A388
+                self.read_property_tables();
+                crate::world::creature::life::set_health(self.world, o, n); // slot +0x12C, 0x0065A388
             }
             Some(ObjectType::Placeable) => {
                 if let Some(o) = self.world.get_mut(o) {
@@ -61,9 +61,9 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let n = m.pop_int()? as f32; // FILD at 0x0066CEEA
         if self.is_creature(o) {
-            let rows = self.property_rows();
+            self.read_property_tables();
             if let Some(x) = self.world.get_mut(o) {
-                crate::world::properties::set(&rows, x, MANA_STAMINA, BASE, n);
+                x.properties.set(MANA_STAMINA, BASE, n);
             }
         }
         Ok(())
@@ -100,9 +100,9 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let n = m.pop_int()?;
         if self.is_creature(o) {
-            let rows = self.property_rows();
+            self.read_property_tables();
             if let Some(x) = self.world.get_mut(o) {
-                crate::world::properties::set(&rows, x, MANA_STAMINA, CURRENT, n as f32);
+                x.properties.set(MANA_STAMINA, CURRENT, n as f32);
             }
         }
         Ok(())
@@ -117,7 +117,7 @@ impl Functions<'_> {
         let delta = m.pop_float()?;
         let kind = m.pop_int()?;
         // `GetCreatureById` (0x005D58C0, called at 0x00669A30): anything not a creature is not updated.
-        if self.is_creature(o) {
+        if let Some(kind) = crate::world::properties::PropertyValue::from_script(kind).filter(|_| self.is_creature(o)) {
             self.update_property_flagged(o, p, kind, delta, true);
         }
         Ok(())
@@ -132,10 +132,9 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let p = m.pop_int()?;
         let kind = m.pop_int()?;
-        let v = if self.is_creature(o) && (TOTAL..=crate::world::properties::MODIFIER).contains(&kind) {
-            self.property(o, p, kind).map_or(-1, |v| v as i32)
-        } else {
-            -1
+        let v = match crate::world::properties::PropertyValue::from_script(kind).filter(|_| self.is_creature(o)) {
+            Some(kind) => self.property(o, p, kind).map_or(-1, |v| v as i32),
+            None => -1,
         };
         m.push(Value::Int(v));
         Ok(())
@@ -148,9 +147,9 @@ impl Functions<'_> {
         // resets them (so health 1, DamageScale 1, Healing_Effect_Factor 100, not script.ldf's "all else 0").
         // The modifiers are kept, ids of 1000 and up untouched; no event, no notice. A creature alone.
         let (o, _) = Self::pop_object_property_value(m, args)?;
-        let rows = self.property_rows();
+        self.read_property_tables();
         if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
-            crate::world::properties::reset_to_defaults(&rows, o);
+            o.properties.reset_to_defaults();
         }
         Ok(())
     }

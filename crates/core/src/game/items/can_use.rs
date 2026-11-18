@@ -1577,7 +1577,7 @@ mod tests {
             .get_mut(hero)
             .unwrap()
             .properties
-            .insert((1, crate::world::properties::BASE), strength);
+            .store(1, crate::world::properties::BASE, strength);
         item_data(&mut world, item).base_item = 3;
         (world, hero, item)
     }

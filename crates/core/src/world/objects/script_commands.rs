@@ -2911,7 +2911,10 @@ mod set_health_tests {
     use crate::scripting::value::Value;
     use crate::test_support::{call, creature, world};
     use crate::world::World;
-    use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+    use crate::world::properties::definitions::Row;
+    use crate::world::properties::definitions::Rows;
+    use crate::world::properties::property::Kind;
+    use crate::world::properties::{BASE, CURRENT};
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
@@ -2930,7 +2933,7 @@ mod set_health_tests {
                 regen_combat: 0,
             },
         );
-        w.property_rows = Some(Arc::new(rows));
+        w.set_property_rows(rows);
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut f = Functions::new(&mut w);
         f.set_property(c, HEALTH, BASE, 50.0);
@@ -3092,7 +3095,10 @@ mod get_max_health_tests {
     use crate::test_support::{call, creature, world};
     use crate::world::World;
     use crate::world::objects::MAX_HEALTH;
-    use crate::world::properties::{BASE, CURRENT, Kind, MODIFIER, Row, Rows};
+    use crate::world::properties::definitions::Row;
+    use crate::world::properties::definitions::Rows;
+    use crate::world::properties::property::Kind;
+    use crate::world::properties::{BASE, CURRENT, MODIFIER};
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
@@ -3116,7 +3122,7 @@ mod get_max_health_tests {
                 regen_combat: 0,
             },
         );
-        w.property_rows = Some(Arc::new(rows));
+        w.set_property_rows(rows);
         (w, area)
     }
 

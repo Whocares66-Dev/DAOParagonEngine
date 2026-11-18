@@ -333,10 +333,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // the heroic (0x3FDF) and the party-wide (0x3FE0), which it reads for the hero only, after its follower state has
     // built the set (DAOLib dev/PROPERTIES.md, dev/SAVES.md). A creature whose save has no stats keeps its template's own
     // ones (core's `stats` none: the template's Combatant flag).
-    let elements = |stats: &[daolib_sys::save::Stat]| -> Vec<paragon_core::world::properties::SavedProperty> {
+    let elements = |stats: &[daolib_sys::save::Stat]| -> Vec<paragon_core::world::properties::property::SavedProperty> {
         stats
             .iter()
-            .map(|s| paragon_core::world::properties::SavedProperty {
+            .map(|s| paragon_core::world::properties::property::SavedProperty {
                 index: s.property,
                 base: s.base,
                 modifier: s.modifier,
@@ -347,7 +347,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             .collect()
     };
     let own = if c.has_stats { elements(&c.stats) } else { Vec::new() };
-    paragon_core::world::properties::load(
+    paragon_core::world::properties::save::load(
         f.world,
         id,
         &own,
@@ -1682,8 +1682,8 @@ mod tests {
             apply_creature(f, hero, &save.hero)
         });
         let (attack, defense) = (
-            paragon_core::world::properties::property(&world, hero, 9, 1),
-            paragon_core::world::properties::property(&world, hero, 10, 1),
+            world.property(hero, 9, paragon_core::world::properties::PropertyValue::Total),
+            world.property(hero, 10, paragon_core::world::properties::PropertyValue::Total),
         );
         println!(
             "attack {attack} defense {defense}, condition {:?}",

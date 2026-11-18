@@ -913,8 +913,7 @@ pub fn refresh_survival(world: &mut World, data: Option<&dyn crate::world::game:
         if let Some(r) = (1..=4).rev().find(|r| o.abilities.holds(SURVIVAL_ABILITY + r)) {
             rank = rank.max(r);
         }
-        max_level =
-            max_level.max(crate::world::properties::property(world, m, 15, crate::world::properties::TOTAL) as i32);
+        max_level = max_level.max(world.property(m, 15, crate::world::properties::TOTAL) as i32);
         darkspawn |= o.abilities.holds(SENSE_DARKSPAWN);
     }
     // The tables are static: the rows are read where the host has them and kept for the callers that have none
@@ -2352,7 +2351,7 @@ mod tests {
     fn hero_has(w: &mut World, level: f32, abilities: &[i32]) {
         let hero = w.hero();
         let h = w.get_mut(hero).unwrap();
-        h.properties.insert((15, crate::world::properties::BASE), level);
+        h.properties.store(15, crate::world::properties::BASE, level);
         for a in abilities.iter().copied() {
             h.abilities.give(crate::game::abilities::held::AbilityType::Talent, a);
         }
@@ -2370,7 +2369,7 @@ mod tests {
         w.get_mut(foe)
             .unwrap()
             .properties
-            .insert((15, crate::world::properties::BASE), level);
+            .store(15, crate::world::properties::BASE, level);
         (w, hero, foe)
     }
 
@@ -2409,8 +2408,9 @@ mod tests {
         let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(w, m, crate::game::party::membership::ACTIVE);
         let o = w.get_mut(m).unwrap();
-        o.properties.insert(
-            (crate::game::creature_update::LEVEL, crate::world::properties::BASE),
+        o.properties.store(
+            crate::game::creature_update::LEVEL,
+            crate::world::properties::BASE,
             level,
         );
         for a in abilities.iter().copied() {
@@ -2729,8 +2729,7 @@ mod tests {
             perceive(&mut w, BLIND);
             assert_eq!(tracked_by_party(&w, member), tracked, "{level}");
             assert_eq!(
-                crate::world::properties::property(
-                    &w,
+                w.property(
                     member,
                     crate::game::creature_update::LEVEL,
                     crate::world::properties::TOTAL
@@ -2780,7 +2779,7 @@ mod tests {
         w.get_mut(hero)
             .unwrap()
             .properties
-            .insert((15, crate::world::properties::BASE), 12.0);
+            .store(15, crate::world::properties::BASE, 12.0);
         assert_eq!(survival(&w).detect, 8);
         // AddAbility (253) is one: the level is read again.
         {

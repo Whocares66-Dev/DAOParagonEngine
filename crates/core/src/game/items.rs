@@ -419,7 +419,7 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
         return;
     };
     for (p, v) in &item.applied {
-        *owner.properties.entry((*p, MODIFIER)).or_insert(0.0) -= v;
+        owner.properties.add(*p, MODIFIER, -v);
     }
 }
 

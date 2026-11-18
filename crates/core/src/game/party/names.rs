@@ -33,7 +33,7 @@ impl PartyNames {
 pub fn background_defaults_index(world: &World, o: u32) -> i32 {
     let Some(c) = world.get(o) else { return -1 };
     // The base as GetBase answers it: the stored one, or the default a property holds before anything sets it.
-    let property = |id: i32| crate::world::properties::property(world, o, id, crate::world::properties::BASE) as i32;
+    let property = |id: i32| world.property(o, id, crate::world::properties::BASE) as i32;
     c.state.get("race").copied().unwrap_or(0) * 1000 + property(27) * 100 + property(37)
 }
 
@@ -87,8 +87,8 @@ mod tests {
             let h = w.get_mut(hero).unwrap();
             h.strings.insert("name", "Aldric".to_string());
             h.state.insert("race", 2);
-            h.properties.insert((27, crate::world::properties::BASE), 3.0);
-            h.properties.insert((37, crate::world::properties::BASE), 1.0);
+            h.properties.store(27, crate::world::properties::BASE, 3.0);
+            h.properties.store(37, crate::world::properties::BASE, 1.0);
         }
         assert_eq!(background_defaults_index(&w, hero), 2_301);
         set_hero(&mut w, Some(&table()), hero);
@@ -103,7 +103,9 @@ mod tests {
     /// (0x00795A10): a class never set is its row's default, max(Min, 0), and a stored base is truncated toward zero.
     #[test]
     fn background_defaults_index_reads_an_unset_class_as_its_default_base() {
-        use crate::world::properties::{BASE, Kind, Row};
+        use crate::world::properties::BASE;
+        use crate::world::properties::definitions::Row;
+        use crate::world::properties::property::Kind;
         let mut w = World::default();
         let hero = w.hero();
         let row = |min| Row {
@@ -114,13 +116,11 @@ mod tests {
             regen: 0,
             regen_combat: 0,
         };
-        w.property_rows = Some(std::sync::Arc::new(
-            [(27, row(2.0)), (37, row(0.0))].into_iter().collect(),
-        ));
+        w.set_property_rows([(27, row(2.0)), (37, row(0.0))].into_iter().collect());
         {
             let h = w.get_mut(hero).unwrap();
             h.state.insert("race", 1);
-            h.properties.insert((37, BASE), 3.9);
+            h.properties.store(37, BASE, 3.9);
         }
         assert_eq!(background_defaults_index(&w, hero), 1_203);
     }
@@ -129,7 +129,9 @@ mod tests {
     /// row, which keeps one) leaves the index as the base makes it.
     #[test]
     fn background_defaults_index_reads_the_base_and_not_the_modifier() {
-        use crate::world::properties::{BASE, Kind, MODIFIER, Row};
+        use crate::world::properties::definitions::Row;
+        use crate::world::properties::property::Kind;
+        use crate::world::properties::{BASE, MODIFIER};
         let mut w = World::default();
         let hero = w.hero();
         let row = |kind| Row {
@@ -140,18 +142,18 @@ mod tests {
             regen: 0,
             regen_combat: 0,
         };
-        w.property_rows = Some(std::sync::Arc::new(
+        w.set_property_rows(
             [(27, row(Kind::Attribute)), (37, row(Kind::Attribute))]
                 .into_iter()
                 .collect(),
-        ));
+        );
         {
             let h = w.get_mut(hero).unwrap();
             h.state.insert("race", 4);
-            h.properties.insert((27, BASE), 2.0);
-            h.properties.insert((27, MODIFIER), 5.0);
-            h.properties.insert((37, BASE), 1.0);
-            h.properties.insert((37, MODIFIER), 3.0);
+            h.properties.store(27, BASE, 2.0);
+            h.properties.store(27, MODIFIER, 5.0);
+            h.properties.store(37, BASE, 1.0);
+            h.properties.store(37, MODIFIER, 3.0);
         }
         assert_eq!(background_defaults_index(&w, hero), 4_201);
     }
@@ -160,7 +162,9 @@ mod tests {
     /// array is too short or its slot empty): only the race and the property held remain.
     #[test]
     fn background_defaults_index_counts_a_property_not_held_as_zero() {
-        use crate::world::properties::{BASE, Kind, Row};
+        use crate::world::properties::BASE;
+        use crate::world::properties::definitions::Row;
+        use crate::world::properties::property::Kind;
         let mut w = World::default();
         let hero = w.hero();
         let row = Row {
@@ -172,12 +176,12 @@ mod tests {
             regen_combat: 0,
         };
         // Only the background is a row of the table: the class (27) is no property the creature holds.
-        w.property_rows = Some(std::sync::Arc::new([(37, row)].into_iter().collect()));
+        w.set_property_rows([(37, row)].into_iter().collect());
         {
             let h = w.get_mut(hero).unwrap();
             h.state.insert("race", 3);
-            h.properties.insert((27, BASE), 6.0);
-            h.properties.insert((37, BASE), 2.0);
+            h.properties.store(27, BASE, 6.0);
+            h.properties.store(37, BASE, 2.0);
         }
         assert_eq!(background_defaults_index(&w, hero), 3_002);
     }

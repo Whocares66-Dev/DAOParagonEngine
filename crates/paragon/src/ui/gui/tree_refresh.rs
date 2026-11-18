@@ -408,7 +408,7 @@ pub(super) fn refresh_tree(
         let mut attributes = std::collections::HashMap::new();
         let mut bases = std::collections::HashMap::new();
         // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
-        let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
+        let mut properties: Vec<i32> = o.properties.written_ids();
         properties.extend([7, 8]);
         properties.extend(paragon_core::world::properties::property_ids(w));
         properties.sort_unstable();
@@ -432,10 +432,11 @@ pub(super) fn refresh_tree(
         // talent points (properties 34, 35, 36), or a specialisation point (38) with a specialisation open (#302).
         let points: f32 = [34, 35, 36]
             .iter()
-            .map(|p| paragon_core::world::properties::property(w, id, *p, 1))
+            .map(|p| w.property(id, *p, paragon_core::world::properties::PropertyValue::Total))
             .sum();
         let can_level_up = points > 0.0
-            || (paragon_core::world::properties::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
+            || (w.property(id, 38, paragon_core::world::properties::PropertyValue::Total) > 0.0
+                && specialisation_open(w, &data, id));
         let layout = paragon_core::game::items::can_use::equipment_layout(&data, &o.tag); // 0x006A3EB0, called at 0x006AC064
         let commands =
             paragon_core::gui::views::refresh_command_display_strings(o.current.as_ref(), &o.commands, &mut |c| {
@@ -495,12 +496,12 @@ pub(super) fn refresh_tree(
             // rule (CanUseAbility's mana or stamina), the class being property 27's base.
             class_has_mana: paragon_core::game::abilities::gate::uses_mana(
                 Some(&data),
-                paragon_core::world::properties::property(w, id, 27, 2) as i32,
+                w.property(id, 27, paragon_core::world::properties::PropertyValue::Base) as i32,
             ),
             // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
             // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
             class_name: class_names
-                .entry(paragon_core::world::properties::property(w, id, 27, 1) as i32)
+                .entry(w.property(id, 27, paragon_core::world::properties::PropertyValue::Total) as i32)
                 .or_insert_with_key(|class| {
                     install
                         .0

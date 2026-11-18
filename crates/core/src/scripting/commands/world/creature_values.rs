@@ -3,6 +3,7 @@
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::properties::PropertyValue;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
@@ -85,7 +86,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
         // below 0; an invalid object, 0. There is no dead flag.
-        self.property_rows();
+        self.read_property_tables();
         m.push(Value::Int(self.world.is_dead(o).into()));
         Ok(())
     }
@@ -97,11 +98,10 @@ impl Functions<'_> {
         // GetCreatureProperty (over 0x0066CF60): the result starts at -1.0 and only a creature (0x0066CFC3)
         // and a kind of 1 to 4 (0x0066CFE9) write it, with the total worked out as the engine does (properties.rs).
         let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        let known_kind = (1..=4).contains(&kind); // 0x0066CF60
-        let v = if creature && known_kind {
-            self.property(o, property, kind).unwrap_or(-1.0)
-        } else {
-            -1.0
+        let known_kind = PropertyValue::from_script(kind); // 0x0066CF60
+        let v = match known_kind.filter(|_| creature) {
+            Some(kind) => self.property(o, property, kind).unwrap_or(-1.0),
+            None => -1.0,
         };
         m.push(Value::Float(v));
         Ok(())
@@ -116,11 +116,10 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-        let rows = self.property_rows();
-        let v = match rows.get(&property).map(|r| r.kind) {
-            Some(_) if !creature => 0,
-            Some(kind) => crate::world::properties::kind_id(kind),
-            None => 0,
+        self.read_property_tables();
+        let v = match self.world.property_kind(o, property) {
+            Some(kind) if creature => kind.script_number(),
+            _ => 0,
         };
         m.push(Value::Int(v));
         Ok(())
@@ -128,7 +127,6 @@ impl Functions<'_> {
 
     // SetCreatureProperty 0x00669890: handler (DAOLib dev/script_commands)
     pub(crate) fn set_creature_property(&mut self, m: &mut Machine) -> Result<(), String> {
-        use crate::world::properties::{MODIFIER, TOTAL};
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let value = m.pop_float()?;
@@ -137,7 +135,7 @@ impl Functions<'_> {
         // table's bound, `ADD EAX,-1; CMP EAX,3; JA` at 0x00669923) reach a setter: TOTAL and BASE `SetBase`, CURRENT
         // `SetCurrent`, MODIFIER `SetModifier`. Anything else writes nothing and notifies nothing.
         let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        if creature && (TOTAL..=MODIFIER).contains(&kind) {
+        if let Some(kind) = PropertyValue::from_script(kind).filter(|_| creature) {
             self.set_property(o, property, kind, value);
         }
         Ok(())

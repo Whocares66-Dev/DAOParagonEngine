@@ -151,8 +151,7 @@ pub fn stats_floaty_name(name: String, tag: &str) -> String {
 /// `SetClassHasMana` (0x0071A070) sets to cla_ BUsesMana at the class, the creature's CurrentClass property (27,
 /// `GetClass` 0x0071B010) as its base.
 pub fn class_has_mana(world: &World, data: Option<&dyn crate::world::game::Data>, creature: u32) -> bool {
-    let class = crate::world::properties::property(
-        world,
+    let class = world.property(
         creature,
         crate::game::abilities::gate::CURRENT_CLASS,
         crate::world::properties::BASE,
@@ -171,7 +170,7 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
             ..StatsNumbers::default()
         };
     };
-    let health = |kind| crate::world::properties::property(world, owner, crate::game::combat::HEALTH, kind) as i32;
+    let health = |kind| world.property(owner, crate::game::combat::HEALTH, kind) as i32;
     StatsNumbers {
         flags: stats_flags(StatsFlagInputs {
             hostile: crate::gui::explore_actions::is_hostile(world, owner),
@@ -291,9 +290,9 @@ mod tests {
             crate::game::abilities::gate::CURRENT_CLASS,
             crate::world::properties::BASE,
         );
-        world.get_mut(c).unwrap().properties.insert(class, 2.0);
+        world.store_property(c, class.0, class.1, 2.0);
         assert!(class_has_mana(&world, Some(&CLASSES), c));
-        world.get_mut(c).unwrap().properties.insert(class, 1.0);
+        world.store_property(c, class.0, class.1, 1.0);
         assert!(!class_has_mana(&world, Some(&CLASSES), c));
     }
 
@@ -382,9 +381,9 @@ mod tests {
         let id = world.add(ObjectType::Creature, "c", "", 1, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.properties
-            .insert((crate::game::combat::HEALTH, crate::world::properties::CURRENT), 40.9);
+            .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 40.9);
         o.properties
-            .insert((crate::game::combat::HEALTH, crate::world::properties::BASE), 50.7);
+            .store(crate::game::combat::HEALTH, crate::world::properties::BASE, 50.7);
         id
     }
 
@@ -411,12 +410,19 @@ mod tests {
         assert_eq!(n.rank, 0);
         world.get_mut(id).unwrap().state.insert("rank", 3);
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 3, "+0x4B0");
-        let mut rows = crate::world::properties::Rows::new();
+        let mut rows = crate::world::properties::definitions::Rows::new();
         rows.insert(
             8,
-            crate::world::properties::row(&crate::world::properties::Rows::new(), 8),
+            crate::world::properties::definitions::Row {
+                kind: crate::world::properties::property::Kind::Depletable,
+                min: f32::MIN,
+                max: f32::MAX,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
         );
-        world.property_rows = Some(std::sync::Arc::new(rows));
+        world.set_property_rows(rows);
         let n = stats_floaty_numbers(&world, id, false, false);
         assert_eq!((n.current, n.total), (0, 0));
     }
@@ -479,11 +485,11 @@ mod tests {
             stats_floaty_numbers(&world, id, true, false).flags,
             STATS_NAME_AND_HEALTH + STATS_HOSTILE + STATS_IN_PARTY
         );
-        world
-            .get_mut(id)
-            .unwrap()
-            .properties
-            .insert((crate::game::combat::HEALTH, crate::world::properties::CURRENT), 0.0);
+        world.get_mut(id).unwrap().properties.store(
+            crate::game::combat::HEALTH,
+            crate::world::properties::CURRENT,
+            0.0,
+        );
         assert_eq!(
             stats_floaty_numbers(&world, id, false, false).flags,
             STATS_NAME_AND_HEALTH + STATS_DEAD + STATS_HOSTILE

@@ -101,7 +101,7 @@ pub fn plan(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Ve
 fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Result<Vec<Step>, String> {
     use crate::world::properties::BASE;
     let mut left = points(f, creature);
-    let rows = f.property_rows();
+    f.read_property_tables();
     let mut steps: Vec<Step> = Vec::new();
     // The attributes first: a prerequisite attribute of an ability may be one of these.
     let mut seen = Vec::new();
@@ -129,7 +129,12 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
                 left.attribute
             ));
         }
-        let max = crate::world::properties::row(&rows, attribute).max;
+        // The attribute's maximum: its row's Max (an attribute with no row is not held back).
+        let max = f
+            .world
+            .get(creature)
+            .and_then(|o| o.properties.property(attribute))
+            .map_or(f32::MAX, |p| p.maximum());
         let base = f.property(creature, attribute, BASE).unwrap_or(0.0);
         if base + n as f32 > max {
             return Err(format!(
@@ -138,7 +143,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         }
         left.attribute -= n as f32;
         if let Some(o) = f.world.get_mut(creature) {
-            crate::world::properties::set(&rows, o, attribute, BASE, base + n as f32);
+            o.properties.set(attribute, BASE, base + n as f32);
         }
         steps.push((CHARGEN_ASSIGN_ATTRIBUTES, vec![attribute, n]));
     }
@@ -320,7 +325,7 @@ mod tests {
         let c = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         for (p, v) in [(15, 3.0), (1, 12.0), (34, 3.0), (35, 2.0), (36, 2.0), (38, 1.0)] {
-            o.properties.insert((p, crate::world::properties::BASE), v);
+            o.properties.store(p, crate::world::properties::BASE, v);
         }
         (world, c)
     }
@@ -359,8 +364,8 @@ mod tests {
         // Nothing was applied: the checks' copy was put back.
         let o = world.get(c).unwrap();
         assert!(o.abilities.iter().next().is_none());
-        assert_eq!(o.properties[&(1, crate::world::properties::BASE)], 12.0);
-        assert_eq!(o.properties[&(34, crate::world::properties::BASE)], 3.0);
+        assert_eq!(o.properties.value(1, crate::world::properties::BASE), 12.0);
+        assert_eq!(o.properties.value(34, crate::world::properties::BASE), 3.0);
     }
 
     fn refused(spend: Spending) -> String {

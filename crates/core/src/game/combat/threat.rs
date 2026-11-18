@@ -184,7 +184,7 @@ fn floor_at_zero(v: f32) -> f32 {
 /// update's statue block, which the creature's turn decides): only while its combat state is not 0, dead or alive (the one
 /// test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
 pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
-    let rows = f.property_rows();
+    f.read_property_tables();
     let world = &mut *f.world;
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get(id) else { return };
@@ -192,7 +192,7 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
         return;
     }
     // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
-    let by = crate::ai::ai_slice::secs_of_ms(ms) * crate::world::properties::get(&rows, o, THREAT_DECREASE_RATE, TOTAL);
+    let by = crate::ai::ai_slice::secs_of_ms(ms) * o.properties.value(THREAT_DECREASE_RATE, TOTAL);
     let at = o.position;
     // Only a creature (`GetCreatureById` at 0x00741B7E) is hated for being close; anything else, and an id no object has,
     // gets 0.
@@ -247,7 +247,10 @@ mod tests {
     use crate::scripting::commands::Functions;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::World;
-    use crate::world::properties::{BASE, Kind, MODIFIER, Row, Rows};
+    use crate::world::properties::definitions::Row;
+    use crate::world::properties::definitions::Rows;
+    use crate::world::properties::property::Kind;
+    use crate::world::properties::{BASE, MODIFIER};
     use crate::world::state::object::ObjectType;
 
     type Entries = Vec<(u32, f32, f32)>;
@@ -509,7 +512,7 @@ mod tests {
         o.creature
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        o.properties.insert((THREAT_DECREASE_RATE, BASE), rate);
+        o.properties.store(THREAT_DECREASE_RATE, BASE, rate);
         *o.creature.combat.threat_mut() = ThreatTable::from_rows(&[(e, 20.0, 0.0)]);
         (c, e)
     }
@@ -569,10 +572,7 @@ mod tests {
         let (c, e) = in_combat(&mut w, -0.5);
         update(&mut w, c, 1000.0);
         assert_eq!(table(&w, c), [(e, 19.5, 0.0)]);
-        w.get_mut(c)
-            .unwrap()
-            .properties
-            .insert((THREAT_DECREASE_RATE, BASE), 3.0);
+        w.get_mut(c).unwrap().properties.store(THREAT_DECREASE_RATE, BASE, 3.0);
         update(&mut w, c, 16.0);
         let by = (16.0 * SECONDS_PER_MS) as f32 * 3.0_f32;
         assert_eq!(table(&w, c), [(e, 19.5 + by, 0.0)]);
@@ -582,7 +582,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((THREAT_DECREASE_RATE, MODIFIER), -1.5);
+            .store(THREAT_DECREASE_RATE, MODIFIER, -1.5);
         update(&mut w, c, 1000.0);
         assert_eq!(table(&w, c), [(e, 18.0, 0.0)]);
 
@@ -622,7 +622,7 @@ mod tests {
                 regen_combat: 0,
             },
         );
-        w.property_rows = Some(std::sync::Arc::new(rows));
+        w.set_property_rows(rows);
         let near = enemy(&mut w, c, Vec3::new(30.0, 0.0, 0.0));
         set(&mut w, c, &[(far, 20.0, 0.0), (near, 10.0, 0.0)]);
         update(&mut w, c, 1000.0);

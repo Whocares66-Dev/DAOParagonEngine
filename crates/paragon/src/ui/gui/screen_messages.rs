@@ -669,11 +669,15 @@ pub(super) fn levelup_chains(
         abilities.sort_unstable();
         abilities.hash(&mut h);
         for p in 1..=6 {
-            paragon_core::world::properties::property(&world.0, creature, p, 1)
+            world
+                .0
+                .property(creature, p, paragon_core::world::properties::PropertyValue::Total)
                 .to_bits()
                 .hash(&mut h);
         }
-        paragon_core::world::properties::property(&world.0, creature, 15, 1)
+        world
+            .0
+            .property(creature, 15, paragon_core::world::properties::PropertyValue::Total)
             .to_bits()
             .hash(&mut h);
     }
@@ -865,7 +869,7 @@ pub(super) fn specialisation_open(
     use paragon_core::world::game::Data;
     const TABLE_CLASSES: i32 = 3;
     let Some(o) = w.get(id) else { return false };
-    let class = paragon_core::world::properties::property(w, id, 27, 1) as i32;
+    let class = w.property(id, 27, paragon_core::world::properties::PropertyValue::Total) as i32;
     let rows = data.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
     (0..rows)
         .filter_map(|i| data.m2da_row_id(TABLE_CLASSES, i, ""))

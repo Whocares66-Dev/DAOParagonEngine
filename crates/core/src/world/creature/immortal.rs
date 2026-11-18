@@ -2,14 +2,6 @@
 
 use crate::world::state::object::ObjectType;
 
-/// A creature's Health "don't regenerate" flag (the property's +0x74), which `SetPlot` sets: the
-/// key in its state, read by properties.rs's regeneration.
-pub(crate) const HEALTH_NO_REGEN: &str = "health_no_regen";
-
-/// A creature's Health minimum (the property's +0x78), 1 while `Engine_SetImmortal` has made it
-/// immortal: the key in its state, read by properties.rs's clamp of the current.
-pub(crate) const HEALTH_MINIMUM: &str = "health_minimum";
-
 /// `IsImmortal` (219, main-vtable slot +0x168, objects.md): the immortal int as stored (+0x2C0)
 /// for an object not a creature, so 5 set gives 5; for a creature (0x006A3750) 1 when it is
 /// non-zero or the command it is doing (`GetCurrentCommandType` 0x0073C600: the one under way, a queued one not
@@ -34,7 +26,8 @@ pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     let Some(x) = world.object_mut(o) else { return };
     x.state.insert("immortal", v);
     if x.kind == ObjectType::Creature {
-        x.state.insert(HEALTH_MINIMUM, i32::from(v != 0));
+        let minimum = if v != 0 { 1.0 } else { 0.0 };
+        x.properties.set_minimum_current(crate::game::combat::HEALTH, minimum);
     }
 }
 

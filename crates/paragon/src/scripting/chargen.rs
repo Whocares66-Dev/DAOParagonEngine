@@ -294,7 +294,11 @@ mod chargen_tests {
     }
 
     fn base(world: &ScriptWorld, property: i32) -> f32 {
-        paragon_core::world::properties::property(&world.0, world.0.hero(), property, 2)
+        world.0.property(
+            world.0.hero(),
+            property,
+            paragon_core::world::properties::PropertyValue::Base,
+        )
     }
 
     /// What a made hero is, to compare.

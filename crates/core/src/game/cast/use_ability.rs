@@ -43,8 +43,6 @@ use crate::{
 const PROPERTY_MANA_STAMINA: i32 = 8;
 /// A creature's health, for the trace: property 7.
 const PROPERTY_HEALTH: i32 = 7;
-/// A property's current value (PROPERTY_VALUE_CURRENT).
-const PROPERTY_VALUE_CURRENT: i32 = 3;
 
 /// A cast row a creature has no clip loaded for, timed from its own trees' clip: the command's seconds, the clip's
 /// events 7, 9 and 10, and each of its ability impacts' seconds.
@@ -316,13 +314,11 @@ pub struct Launched {
     pub arrives: f32,
 }
 
-/// A depletable's current value as the scripts left it, for the trace.
+/// A depletable's current value as the scripts left it, for the trace: none for a creature whose properties nothing has
+/// written.
 pub fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
-    world
-        .get(object)?
-        .properties
-        .get(&(property, PROPERTY_VALUE_CURRENT))
-        .copied()
+    let properties = &world.get(object)?.properties;
+    (!properties.is_empty()).then(|| properties.current(property))
 }
 
 /// The conjure effects of the uses that ended other than in success (`Commands::UseAbilityEnd` 0x00746BA0, past the
@@ -2049,7 +2045,7 @@ mod tests {
             .get_mut(caster)
             .unwrap()
             .properties
-            .insert((PROPERTY_HEALTH, PROPERTY_VALUE_CURRENT), 42.0);
+            .store(PROPERTY_HEALTH, crate::world::properties::CURRENT, 42.0);
         assert_eq!(current_of(&world, caster, PROPERTY_HEALTH), Some(42.0));
     }
 

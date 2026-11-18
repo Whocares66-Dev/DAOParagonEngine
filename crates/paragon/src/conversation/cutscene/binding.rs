@@ -620,8 +620,8 @@ mod tests {
     fn teardown_0x007e10a0_carries_areas_of_effect_only_to_a_stage_place() {
         /// Fixture: a living creature's health.
         const HEALTH: f32 = 10.0;
-        /// The property kind of a current value (core's `world::properties::CURRENT`, not exported).
-        const CURRENT: i32 = 3;
+        const CURRENT: paragon_core::world::properties::PropertyValue =
+            paragon_core::world::properties::PropertyValue::Current;
         let run = |line: Option<LineKey>, moved: bool| {
             let mut ecs = World::new();
             let mut world = ScriptWorld::default();
@@ -636,10 +636,7 @@ mod tests {
             let creature = bound[0].1;
             world
                 .0
-                .get_mut(creature)
-                .unwrap()
-                .properties
-                .insert((paragon_core::game::combat::HEALTH, CURRENT), HEALTH);
+                .store_property(creature, paragon_core::game::combat::HEALTH, CURRENT, HEALTH);
             let aoe = world.0.add(
                 paragon_core::world::state::object::ObjectType::AreaOfEffect,
                 "",

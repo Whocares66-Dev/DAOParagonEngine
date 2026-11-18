@@ -1856,7 +1856,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         o.active = true;
         o.properties
-            .insert((crate::game::combat::HEALTH, crate::world::properties::CURRENT), 10.0);
+            .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
         if regions {
             o.creature.regions.push(trigger);
         }

@@ -47,10 +47,12 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let value = param(&params, "value")
         .and_then(Value::as_f64)
         .ok_or_else(|| bad("property wants a value"))? as f32;
-    let mut script = world.resource_mut::<ScriptWorld>();
-    if let Some(o) = script.0.get_mut(object) {
-        o.properties.insert((property, kind), value);
-    }
+    let kind = paragon_core::world::properties::PropertyValue::from_script(kind)
+        .ok_or_else(|| bad("property wants a kind of 1 to 4"))?;
+    world
+        .resource_mut::<ScriptWorld>()
+        .0
+        .store_property(object, property, kind, value);
     Ok(json!({ "object": object }))
 }
 

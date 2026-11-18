@@ -210,10 +210,8 @@ pub struct Object {
     /// Its update timer (`CCObject` +0x2B8; an area's own): the world time of its last update and the step that update
     /// took, which is the time its effects count ([`crate::world::World::update_object_timer`]).
     pub timer: crate::world::state::timer::ObjectTimer,
-    /// Its properties (properties.gda's rows) by (property, value type: total, base, current,
-    /// modifier), as `SetCreatureProperty` sets them; 0 where never set, a total or a current
-    /// never set derived from the others (combat.rs's `property`).
-    pub properties: HashMap<(i32, i32), f32>,
+    /// Its properties, one per row of properties.gda and of HeroicStats ([`crate::world::properties::set`]).
+    pub properties: crate::world::properties::set::CreatureProperties,
     /// Its text fields by name: its name as `SetName` gave it, a placeable's key tag and popup
     /// text (objects.rs), the template's where the host gives them.
     pub strings: HashMap<&'static str, String>,

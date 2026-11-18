@@ -374,11 +374,15 @@ pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
 /// that has it (the pointer at +0x1B4 not null, 0x0071CD0C) is left as it is. Nothing for anything but a creature. The
 /// instances the exe seeds from the creature's four ability lists (`AddOrUpdateInstance`, 0x0062D760) are not a list
 /// here: a creature's own ability has its instance whatever the bars did, and the item abilities' are the party's
-/// `item_abilities`, made by the pack ([`crate::game::party::item_abilities`]) and the rebuild ([`rebuild_movie_quick_slots`]); the heroic definitions it loads (`LoadHeroicDefinitions`, 0x007966D0) are the
-/// stats' (`World::heroic`).
+/// `item_abilities`, made by the pack ([`crate::game::party::item_abilities`]) and the rebuild ([`rebuild_movie_quick_slots`]). The
+/// creature's heroic properties are made with it (`LoadHeroicDefinitions`, 0x007966D0).
 pub(crate) fn ensure_party_data(world: &mut crate::world::World, o: u32) {
-    if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
-        world.interface.quickbars.entry(o).or_default();
+    if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && !world.interface.quickbars.contains_key(&o) {
+        world.interface.quickbars.insert(o, Default::default());
+        // Its heroic properties made with the party data (`LoadHeroicDefinitions` 0x007966D0, the CALL at 0x0071CE34).
+        if let Some(c) = world.get_mut(o) {
+            c.properties.load_heroic_definitions();
+        }
     }
 }
 

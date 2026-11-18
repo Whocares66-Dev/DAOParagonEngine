@@ -737,7 +737,7 @@ mod tests {
 
     /// One regeneration pass of 3.1 s, past the 3 s period out of combat, so one step runs.
     fn regenerate_step(w: &mut World) {
-        crate::world::properties::regenerate(&mut crate::scripting::commands::Functions::new(w), 3.1);
+        crate::world::properties::regeneration::regenerate(&mut crate::scripting::commands::Functions::new(w), 3.1);
     }
 
     /// `CCCreature::ForScript_SetPlot` (0x006AD1A0): a true flag calls Health's slot +0x38, `SetRegenerationParameter(2, 1)`

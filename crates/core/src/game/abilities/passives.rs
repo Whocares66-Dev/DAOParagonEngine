@@ -185,22 +185,21 @@ impl Functions<'_> {
 /// the unconditional passives and none of the conditional ones, and the currents are as those changes leave them (a
 /// health one passive short of full written full, by the top-up). The engine puts everything back after the write; here
 /// the live creature is not touched and a copy is answered. No tables, no change.
-pub fn saved_properties(world: &World, data: Option<&dyn Data>, o: &Object) -> Object {
+pub fn saved_properties(data: Option<&dyn Data>, o: &Object) -> Object {
     let mut saved = o.clone();
     let Some(data) = data else { return saved };
-    let rows = world.property_rows.clone().unwrap_or_default();
-    let get = |x: &Object, p: i32, kind: i32| crate::world::properties::get(&rows, x, p, kind);
+    let get = |x: &Object, p: i32, kind: crate::world::properties::PropertyValue| x.properties.value(p, kind);
     let style = o.abilities.weapon_style();
     for &ability in o.abilities.iter() {
         for (property, amount) in passive_of(data, ability, style) {
-            crate::world::properties::update(&rows, &mut saved, property, MODIFIER, -amount);
+            saved.properties.add(property, MODIFIER, -amount);
         }
         for (property, amount) in passive_of(data, ability, WeaponStyle::NoStyle) {
             let max_before = get(&saved, HEALTH, TOTAL) as i32;
-            crate::world::properties::update(&rows, &mut saved, property, MODIFIER, amount);
+            saved.properties.add(property, MODIFIER, amount);
             let current_after = get(&saved, property, CURRENT) as i32;
             if tops_up(property, max_before, get(&saved, HEALTH, TOTAL) as i32, current_after) {
-                crate::world::properties::update(&rows, &mut saved, property, CURRENT, amount);
+                saved.properties.add(property, CURRENT, amount);
             }
         }
     }
@@ -225,7 +224,7 @@ mod tests {
     use crate::math::Vec3;
     use crate::test_support::TableRows;
     use crate::world::World;
-    use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL, get, set};
+    use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
     use crate::world::state::object::ObjectType;
 
     /// `GetWeaponStyleCondition` (0x0071A0C0): the hands' types to the style, a case a row.
@@ -265,29 +264,31 @@ mod tests {
             .float(117, "Modifier1", 2, 10.0);
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let r = crate::world::properties::Rows::new();
         let o = w.get_mut(c).unwrap();
         o.abilities.give(crate::game::abilities::held::AbilityType::Talent, 1);
         o.abilities.give(crate::game::abilities::held::AbilityType::Talent, 2);
         o.abilities.stand_at(WeaponStyle::DualWeapons);
-        set(&r, o, HEALTH, BASE, 100.0);
-        set(&r, o, HEALTH, MODIFIER, 20.0);
-        set(&r, o, HEALTH, CURRENT, 119.0);
-        set(&r, o, 8, BASE, 50.0);
-        set(&r, o, 8, MODIFIER, 10.0);
-        set(&r, o, 8, CURRENT, 60.0);
-        let saved = saved_properties(&w, Some(&rows), w.get(c).unwrap());
-        assert_eq!(get(&r, &saved, 8, MODIFIER), 0.0, "the conditional passive out");
-        assert_eq!(get(&r, &saved, 8, CURRENT), 50.0, "clamped by its taking off");
-        assert_eq!(get(&r, &saved, HEALTH, TOTAL), 120.0);
+        o.properties.set(HEALTH, BASE, 100.0);
+        o.properties.set(HEALTH, MODIFIER, 20.0);
+        o.properties.set(HEALTH, CURRENT, 119.0);
+        o.properties.set(8, BASE, 50.0);
+        o.properties.set(8, MODIFIER, 10.0);
+        o.properties.set(8, CURRENT, 60.0);
+        let saved = saved_properties(Some(&rows), w.get(c).unwrap());
+        assert_eq!(saved.properties.value(8, MODIFIER), 0.0, "the conditional passive out");
+        assert_eq!(saved.properties.value(8, CURRENT), 50.0, "clamped by its taking off");
+        assert_eq!(saved.properties.value(HEALTH, TOTAL), 120.0);
         assert_eq!(
-            get(&r, &saved, HEALTH, CURRENT),
+            saved.properties.value(HEALTH, CURRENT),
             120.0,
             "taken off to 100, put back on at full"
         );
         let live = w.get(c).unwrap();
         assert_eq!(
-            (get(&r, live, HEALTH, CURRENT), get(&r, live, 8, CURRENT)),
+            (
+                live.properties.value(HEALTH, CURRENT),
+                live.properties.value(8, CURRENT)
+            ),
             (119.0, 60.0)
         );
     }

@@ -636,7 +636,7 @@ impl Functions<'_> {
                 && let Some(o) = self.world.get_mut(creature)
             {
                 o.properties
-                    .insert((crate::game::combat::HEALTH, crate::game::combat::CURRENT), 0.0);
+                    .store(crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
                 o.state.insert("health", 0);
             }
             return;
@@ -646,7 +646,7 @@ impl Functions<'_> {
         }
         if let Some(o) = self.world.get_mut(creature) {
             o.properties
-                .insert((crate::game::combat::HEALTH, crate::game::combat::CURRENT), 0.0);
+                .store(crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
         }
         self.health_changed(creature, false, false);
     }

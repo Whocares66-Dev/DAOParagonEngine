@@ -119,8 +119,7 @@ pub fn can_use_ability(f: &mut Functions<'_>, caster: u32, ability: i32, tag: &s
             "an effect on the caster disables abilities of this type".into(),
         ));
     }
-    let rows = world.property_rows.clone().unwrap_or_default();
-    let property = |p: i32, kind: i32| crate::world::properties::get(&rows, o, p, kind);
+    let property = |p: i32, kind: crate::world::properties::PropertyValue| o.properties.value(p, kind);
     let mana = property(crate::game::combat::MANA_STAMINA, CURRENT);
     let cost = data
         .and_then(|d| d.m2da_float(crate::TABLE_ABILITIES, "Cost", ability, ""))
@@ -134,7 +133,7 @@ pub fn can_use_ability(f: &mut Functions<'_>, caster: u32, ability: i32, tag: &s
             format!("costs {cost} and the caster has {mana}"),
         ));
     }
-    let (passed, written) = use_conditions(world, data, &rows, caster, ability, -1);
+    let (passed, written) = use_conditions(world, data, caster, ability, -1);
     if !passed {
         return Err(no(
             FAILED,
@@ -179,7 +178,6 @@ pub fn uses_mana(data: Option<&dyn Data>, class: i32) -> bool {
 pub(crate) fn use_conditions(
     world: &World,
     data: Option<&dyn Data>,
-    rows: &crate::world::properties::Rows,
     o: u32,
     ability: i32,
     asked: i32,
@@ -238,9 +236,7 @@ pub(crate) fn use_conditions(
         }
     }
     if mask & 0xE00 != 0 {
-        let class = world
-            .get(o)
-            .map_or(0.0, |c| crate::world::properties::get(rows, c, CURRENT_CLASS, BASE)) as i32;
+        let class = world.get(o).map_or(0.0, |c| c.properties.value(CURRENT_CLASS, BASE)) as i32;
         if let Some(reason) = class_refusal(class, mask) {
             return (false, Some(reason));
         }

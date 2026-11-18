@@ -4,7 +4,7 @@ use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::creature::immortal::{HEALTH_NO_REGEN, is_immortal, set_immortal};
+use crate::world::creature::immortal::{is_immortal, set_immortal};
 use crate::world::creature::setters::{set_gender, set_is_statue};
 use crate::world::state::object::ObjectType;
 
@@ -334,7 +334,7 @@ impl Functions<'_> {
         if let Some(x) = self.world.get_mut(o).filter(|x| x.kind.is_object()) {
             x.state.insert("plot", plot);
             if x.kind == ObjectType::Creature {
-                x.state.insert(HEALTH_NO_REGEN, plot);
+                x.properties.set_regenerates(crate::game::combat::HEALTH, plot == 0);
             }
         }
         Ok(())

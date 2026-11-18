@@ -84,7 +84,7 @@ impl World {
                 timer: Default::default(),
                 disabled_events: Default::default(),
                 current_event: None,
-                properties: HashMap::new(),
+                properties: crate::world::properties::set::CreatureProperties::new(self.property_definitions.clone()),
                 strings: HashMap::new(),
                 destroy_pending: false,
                 creature: Default::default(),

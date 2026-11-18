@@ -257,12 +257,12 @@ pub(crate) fn pointer(
         // The description (GameModePartyPicker's update, 0x0076C9E2): string 0x4F7B7 ("Level"), a space, the creature's level
         // (`CCCreature::GetLevel` 0x00630460: the sixteenth attribute's total, +0x78, truncated: property 15), a space and the class's
         // name (CCCreatureStats' +0x7C, the class's NameStrRef as gui.rs's `Stats.ClassName`).
-        let level = paragon_core::world::properties::property(w, o, 15, 1) as i32;
+        let level = w.property(o, 15, paragon_core::world::properties::PropertyValue::Total) as i32;
         let class = install
             .0
             .worksheet_cell(
                 3,
-                paragon_core::world::properties::property(w, o, 27, 1) as i32,
+                w.property(o, 27, paragon_core::world::properties::PropertyValue::Total) as i32,
                 "NameStrRef",
             )
             .ok()

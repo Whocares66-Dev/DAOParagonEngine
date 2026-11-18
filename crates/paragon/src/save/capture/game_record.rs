@@ -1498,7 +1498,7 @@ mod tests {
 
         // A creature on it after the load: listed again by its crossing, with ENTER queued to the area of effect.
         let c = again.add(ObjectType::Creature, "c", "c", area2, Vec3::new(4.2, 5.1, 0.5).core());
-        again.get_mut(c).unwrap().properties.insert((7, 3), 50.0);
+        again.store_property(c, 7, paragon_core::world::properties::PropertyValue::Current, 50.0);
         paragon_core::game::combat::aoe::creatures_moved(&mut again);
         assert!(again.get(c).unwrap().creature.regions.contains(&id));
         assert!(

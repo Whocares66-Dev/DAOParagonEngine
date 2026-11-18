@@ -2973,12 +2973,12 @@ mod party_tests {
     #[test]
     fn ensure_party_data_0x0071ccd0_a_join_after_a_leave_starts_fresh() {
         // The first heroic property, id 1000 (HeroicStats row 0, `LoadHeroicDefinitions` 0x007966D0).
-        let heroic = |w: &crate::world::World, f: u32| w.get(f).unwrap().properties.keys().any(|(p, _)| *p == 1000);
+        let heroic = |w: &crate::world::World, f: u32| w.property(f, 1000, crate::world::properties::BASE) == 7.0;
         let (mut w, area) = world();
         let f = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         set_follower_state(&mut w, f, super::ACTIVE);
         w.interface.quickbars.get_mut(&f).unwrap().current = 3;
-        crate::world::properties::restore_heroic_property(&mut w, f, 0, 7.0, 0.0, None);
+        w.store_property(f, 1000, crate::world::properties::BASE, 7.0);
         assert!(heroic(&w, f), "a pool member holds its heroic value");
         set_follower_state(&mut w, f, 0);
         assert!(

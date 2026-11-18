@@ -4652,7 +4652,7 @@ mod trigger_membership_tests {
     }
 
     /// A property's current value (`PROPERTY_VALUE_CURRENT`).
-    const CURRENT: i32 = 3;
+    const CURRENT: crate::world::properties::PropertyValue = crate::world::properties::CURRENT;
 
     /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set not yet refreshed.
     fn plate(at: Vec3) -> (crate::world::World, u32, u32) {
@@ -4750,7 +4750,7 @@ mod trigger_membership_tests {
                     Value::Object(c),
                     Value::Int(7),
                     Value::Float(value),
-                    Value::Int(CURRENT),
+                    Value::Int(CURRENT.number()),
                 ],
             );
         };

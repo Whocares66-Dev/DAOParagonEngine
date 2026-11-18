@@ -429,7 +429,8 @@ mod tests {
     use crate::scripting::value::Value;
     use crate::test_support::{call, creature, set_health, world};
     use crate::world::World;
-    use crate::world::properties::{BASE, CURRENT, MODIFIER, PARTY_FIRST, TOTAL};
+    use crate::world::properties::set::PARTY_FIRST;
+    use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
     use std::sync::Arc;
 
     /// A world with the hero and three followers set ACTIVE, UNAVAILABLE and SUSPENDED, in that order, and a creature with
@@ -545,7 +546,8 @@ mod tests {
     /// A world whose property rows are 1 an attribute, 2 a simple one, 7 a depletable, 9 a derived one and 2000 a party-wide
     /// simple one, with a creature and a placeable in it.
     fn world_with_property_rows() -> (World, u32, u32) {
-        use crate::world::properties::{Kind, Row, Rows};
+        use crate::world::properties::definitions::{Row, Rows};
+        use crate::world::properties::property::Kind;
         let (mut w, area) = world();
         let row = |kind| Row {
             kind,
@@ -564,7 +566,7 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        w.property_rows = Some(Arc::new(rows));
+        w.set_property_rows(rows);
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
         (w, c, placeable)
@@ -584,16 +586,19 @@ mod tests {
     /// (0x0066D14C), and one integer is pushed (0x0066D19E).
     #[test]
     fn get_creature_property_type_0x0066d120_pops_the_object_then_the_property_and_pushes_one_int() {
-        use crate::world::properties::{Kind, kind_id};
+        use crate::world::properties::property::Kind;
         let (mut w, c, _) = world_with_property_rows();
-        assert_eq!(get_property_type(&mut w, c, 2), [Value::Int(kind_id(Kind::Simple))]);
+        assert_eq!(
+            get_property_type(&mut w, c, 2),
+            [Value::Int(Kind::Simple.script_number())]
+        );
     }
 
     /// 0x0066D120: a creature's property answers its class from `ForScript_GetCreaturePropertyType` (0x0066C770, called at
     /// 0x0066D18F): attribute 1, simple 2, depletable 3, derived 4.
     #[test]
     fn get_creature_property_type_0x0066d120_answers_the_class_of_a_creatures_property() {
-        use crate::world::properties::{Kind, kind_id};
+        use crate::world::properties::property::Kind;
         let (mut w, c, _) = world_with_property_rows();
         for (property, kind) in [
             (1, Kind::Attribute),
@@ -603,7 +608,7 @@ mod tests {
         ] {
             assert_eq!(
                 get_property_type(&mut w, c, property),
-                [Value::Int(kind_id(kind))],
+                [Value::Int(kind.script_number())],
                 "{property}"
             );
         }
@@ -630,13 +635,13 @@ mod tests {
     /// 0x0066D120 over 0x0066C808: a party id (2000 and up) answers the party-wide property's class whichever creature asks.
     #[test]
     fn get_creature_property_type_0x0066d120_answers_a_party_propertys_class_for_any_creature() {
-        use crate::world::properties::{Kind, kind_id};
+        use crate::world::properties::property::Kind;
         let (mut w, c, _) = world_with_property_rows();
         let hero = w.hero();
         for o in [c, hero] {
             assert_eq!(
                 get_property_type(&mut w, o, PARTY_FIRST),
-                [Value::Int(kind_id(Kind::Simple))]
+                [Value::Int(Kind::Simple.script_number())]
             );
         }
     }
@@ -646,19 +651,24 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let o = w.get_mut(c).unwrap();
-        o.properties.insert((1, BASE), 10.0);
-        o.properties.insert((1, MODIFIER), 3.0);
+        o.properties.store(1, BASE, 10.0);
+        o.properties.store(1, MODIFIER, 3.0);
         set_health(&mut w, c, 25.0);
         (w, area, c)
     }
 
-    fn get_property(w: &mut World, o: u32, property: i32, kind: i32) -> Vec<Value> {
+    fn get_property(
+        w: &mut World,
+        o: u32,
+        property: i32,
+        kind: impl crate::test_support::ValueKindNumber,
+    ) -> Vec<Value> {
         let hero = w.hero();
         call(
             w,
             hero,
             GET_CREATURE_PROPERTY,
-            &[Value::Object(o), Value::Int(property), Value::Int(kind)],
+            &[Value::Object(o), Value::Int(property), Value::Int(kind.number())],
         )
     }
 
@@ -706,7 +716,7 @@ mod tests {
     #[test]
     fn get_creature_property_0x0066cf60_reads_a_party_id_from_the_party_set() {
         let (mut w, _, c) = creature_with_properties();
-        w.party_properties.insert((PARTY_FIRST, BASE), 5.0);
+        w.store_property(c, PARTY_FIRST, BASE, 5.0);
         assert_eq!(get_property(&mut w, c, PARTY_FIRST, TOTAL), [Value::Float(5.0)]);
     }
 
@@ -716,7 +726,7 @@ mod tests {
     fn get_creature_property_0x0066cf60_answers_minus_one_for_anything_not_a_creature() {
         let (mut w, area, _) = creature_with_properties();
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
-        w.get_mut(placeable).unwrap().properties.insert((1, BASE), 10.0);
+        w.get_mut(placeable).unwrap().properties.store(1, BASE, 10.0);
         assert_eq!(get_property(&mut w, placeable, 1, BASE), [Value::Float(-1.0)]);
         assert_eq!(get_property(&mut w, OBJECT_INVALID, 1, BASE), [Value::Float(-1.0)]);
     }
@@ -1163,7 +1173,9 @@ mod tests {
     /// A world whose property rows hold `ATTRIBUTE` as an attribute and health as a depletable, each 0 to 999; a
     /// creature in it at health 50 of 50 and a placeable holding the same health; and the creature's attribute at base 10.
     fn set_creature_property_world() -> (crate::world::World, u32, u32) {
-        use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+        use crate::world::properties::definitions::{Row, Rows};
+        use crate::world::properties::property::Kind;
+        use crate::world::properties::{BASE, CURRENT};
         let row = |kind| Row {
             kind,
             min: 0.0,
@@ -1175,10 +1187,8 @@ mod tests {
         let mut rows = Rows::new();
         rows.insert(ATTRIBUTE, row(Kind::Attribute));
         rows.insert(crate::game::combat::HEALTH, row(Kind::Depletable));
-        let mut world = crate::world::World {
-            property_rows: Some(Arc::new(rows)),
-            ..Default::default()
-        };
+        let mut world = crate::world::World::default();
+        world.set_property_rows(rows);
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hero = world.hero();
         world.put_in_area(hero, area);
@@ -1187,10 +1197,10 @@ mod tests {
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         for o in [c, p] {
             let props = &mut world.get_mut(o).unwrap().properties;
-            props.insert((crate::game::combat::HEALTH, BASE), 50.0);
-            props.insert((crate::game::combat::HEALTH, CURRENT), 50.0);
+            props.store(crate::game::combat::HEALTH, BASE, 50.0);
+            props.store(crate::game::combat::HEALTH, CURRENT, 50.0);
         }
-        world.get_mut(c).unwrap().properties.insert((ATTRIBUTE, BASE), 10.0);
+        world.get_mut(c).unwrap().properties.store(ATTRIBUTE, BASE, 10.0);
         (world, c, p)
     }
 
@@ -1212,9 +1222,15 @@ mod tests {
     }
 
     /// SetCreatureProperty(o, property, value, kind) as a script calls it: the kind pushed first, the object last.
-    fn set_creature_property(world: &mut crate::world::World, o: u32, property: i32, value: f32, kind: i32) {
+    fn set_creature_property(
+        world: &mut crate::world::World,
+        o: u32,
+        property: i32,
+        value: f32,
+        kind: impl crate::test_support::ValueKindNumber,
+    ) {
         let cells = vec![
-            Value::Int(kind),
+            Value::Int(kind.number()),
             Value::Float(value),
             Value::Int(property),
             Value::Object(o),
@@ -1224,7 +1240,12 @@ mod tests {
         assert_eq!(stack, [Value::Int(7)]);
     }
 
-    fn property_of(world: &mut crate::world::World, o: u32, property: i32, kind: i32) -> Option<f32> {
+    fn property_of(
+        world: &mut crate::world::World,
+        o: u32,
+        property: i32,
+        kind: crate::world::properties::PropertyValue,
+    ) -> Option<f32> {
         Functions::new(world).property(o, property, kind)
     }
 
@@ -1325,8 +1346,8 @@ mod tests {
         set_creature_property(&mut w, p, HEALTH, 0.0, CURRENT);
         set_creature_property(&mut w, p, HEALTH, 70.0, BASE);
         let props = &w.get(p).unwrap().properties;
-        assert_eq!(props.get(&(HEALTH, CURRENT)), Some(&50.0));
-        assert_eq!(props.get(&(HEALTH, BASE)), Some(&50.0));
+        assert_eq!(Some(&props.value(HEALTH, CURRENT)), Some(&50.0));
+        assert_eq!(Some(&props.value(HEALTH, BASE)), Some(&50.0));
         assert_eq!(death_effects(&w, p), 0);
         set_creature_property(&mut w, OBJECT_INVALID, HEALTH, 0.0, CURRENT);
         assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(50.0));
@@ -1339,7 +1360,7 @@ mod tests {
         use crate::world::properties::BASE;
         let (mut w, c, _) = set_creature_property_world();
         let cells = vec![
-            Value::Int(BASE),
+            Value::Int(BASE.number()),
             Value::Float(12.0),
             Value::Int(ATTRIBUTE),
             Value::Object(c),
@@ -1348,7 +1369,7 @@ mod tests {
         assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
         // The value and the property swapped: the int pop meets a float.
         let cells = vec![
-            Value::Int(BASE),
+            Value::Int(BASE.number()),
             Value::Int(ATTRIBUTE),
             Value::Float(20.0),
             Value::Object(c),
@@ -2820,11 +2841,16 @@ mod tests {
 
     /// GetCreatureProperty(o, property, kind) as a script calls it, over the int 7: the kind pushed first, the object
     /// last. The stack it leaves.
-    fn get_creature_property(world: &mut crate::world::World, o: u32, property: i32, kind: i32) -> Vec<Value> {
+    fn get_creature_property(
+        world: &mut crate::world::World,
+        o: u32,
+        property: i32,
+        kind: impl crate::test_support::ValueKindNumber,
+    ) -> Vec<Value> {
         use crate::scripting::machine::{Op, Script};
         let ops = vec![
             Op::Const(Value::Int(7)),
-            Op::Const(Value::Int(kind)),
+            Op::Const(Value::Int(kind.number())),
             Op::Const(Value::Int(property)),
             Op::Const(Value::Object(o)),
             Op::Action {
@@ -2858,8 +2884,8 @@ mod tests {
         use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
         let (mut w, c, _) = set_creature_property_world();
         let props = &mut w.get_mut(c).unwrap().properties;
-        props.insert((crate::game::combat::HEALTH, MODIFIER), 6.0);
-        props.insert((crate::game::combat::HEALTH, CURRENT), 20.0);
+        props.store(crate::game::combat::HEALTH, MODIFIER, 6.0);
+        props.store(crate::game::combat::HEALTH, CURRENT, 20.0);
         let health = crate::game::combat::HEALTH;
         assert_eq!(get_creature_property(&mut w, c, health, TOTAL)[1], Value::Float(56.0));
         assert_eq!(get_creature_property(&mut w, c, health, BASE)[1], Value::Float(50.0));
@@ -2874,8 +2900,8 @@ mod tests {
         use crate::world::properties::{BASE, MODIFIER};
         let (mut w, c, _) = set_creature_property_world();
         let props = &mut w.get_mut(c).unwrap().properties;
-        props.insert((ATTRIBUTE, BASE), 12.75);
-        props.insert((ATTRIBUTE, MODIFIER), -2.5);
+        props.store(ATTRIBUTE, BASE, 12.75);
+        props.store(ATTRIBUTE, MODIFIER, -2.5);
         assert_eq!(
             get_creature_property(&mut w, c, ATTRIBUTE, BASE)[1],
             Value::Float(12.75)

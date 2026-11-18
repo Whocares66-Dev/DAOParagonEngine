@@ -238,7 +238,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((34, crate::world::properties::BASE), points);
+            .store(34, crate::world::properties::BASE, points);
         let hero = w.hero();
         crate::test_support::call(w, hero, SET_CAN_LEVEL_UP, &[Value::Object(c), I(1)]);
     }
@@ -267,7 +267,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((34, crate::world::properties::BASE), 0.0);
+            .store(34, crate::world::properties::BASE, 0.0);
         assert_eq!(
             get_can_level_up_run(&mut w, Value::Object(c)).1,
             [I(5), I(1)],
@@ -350,7 +350,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((ATTRIBUTE_POINTS, crate::world::properties::BASE), points);
+            .store(ATTRIBUTE_POINTS, crate::world::properties::BASE, points);
         c
     }
 
@@ -366,7 +366,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((ATTRIBUTE_POINTS, crate::world::properties::BASE), 0.0);
+            .store(ATTRIBUTE_POINTS, crate::world::properties::BASE, 0.0);
         assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
         assert!(!w.interface.can_level_up.contains(&c));
     }

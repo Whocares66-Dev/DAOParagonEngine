@@ -26,7 +26,8 @@
 use crate::game::combat::{HEALTH, MANA_STAMINA};
 use crate::scripting::commands::Functions;
 use crate::world::World;
-use crate::world::properties::{CURRENT, MODIFIER, PARTY_FIRST, Rows};
+use crate::world::properties::set::List;
+use crate::world::properties::{CURRENT, MODIFIER, PropertyValue};
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`.
@@ -57,56 +58,45 @@ impl Crossing {
 }
 
 impl Functions<'_> {
-    /// A property of an object as `GetCreatureProperty` answers it (properties.rs); none for no object. An id of 2000 or
-    /// more reads the one party-wide set (`CreatureProperties::GetTotal` 0x006435C0, `CMP EDI, 0x7D0` at 0x0064360C).
-    pub(crate) fn property(&mut self, o: u32, p: i32, kind: i32) -> Option<f32> {
-        let rows = self.property_rows();
-        if p >= PARTY_FIRST {
-            return self
-                .world
-                .get(o)
-                .map(|_| crate::world::properties::party_get(&rows, &self.world.party_properties, p, kind));
-        }
-        self.world
-            .get(o)
-            .map(|o| crate::world::properties::get(&rows, o, p, kind))
+    /// A property of an object as `GetCreatureProperty` answers it ([`World::property`]); none for no object.
+    pub(crate) fn property(&mut self, o: u32, p: i32, value: PropertyValue) -> Option<f32> {
+        self.read_property_tables();
+        self.world.get(o)?;
+        Some(self.world.property(o, p, value))
     }
 
     /// A write as `SetCreatureProperty` (0x00669890) makes it, with the writer's flag set (`PUSH 1` before `SetBase` at
     /// 0x0066994A, `SetCurrent` at 0x00669970, `SetModifier` at 0x00669982): the property's current read, the property
     /// written, the creature told ([`Self::notify_property_changed`]). A party-wide property tells no one.
-    pub(crate) fn set_property(&mut self, o: u32, p: i32, kind: i32, value: f32) {
-        let rows = self.property_rows();
-        if p >= PARTY_FIRST {
-            if self.world.get(o).is_some() {
-                crate::world::properties::party_set(&rows, &mut self.world.party_properties, p, kind, value);
-            }
+    pub(crate) fn set_property(&mut self, o: u32, p: i32, value: PropertyValue, to: f32) {
+        self.read_property_tables();
+        if List::of(p).is_some_and(|(list, _)| list == List::Party) {
+            self.world.set_property_value(o, p, value, to);
             return;
         }
         let old = self.property(o, p, CURRENT).unwrap_or(0.0);
-        if let Some(x) = self.world.get_mut(o) {
-            crate::world::properties::set(&rows, x, p, kind, value);
-        }
+        self.world.set_property_value(o, p, value, to);
         self.notify_property_changed(o, p, old, true);
     }
 
     /// An addition to a current or a modifier as the engine's own callers make it, with no flag: the effects'. (The
     /// passives and an item's stats pass the flag, through [`Self::update_property_flagged`].)
-    pub(crate) fn update_property(&mut self, o: u32, p: i32, kind: i32, delta: f32) {
-        self.update_property_flagged(o, p, kind, delta, false);
+    pub(crate) fn update_property(&mut self, o: u32, p: i32, value: PropertyValue, delta: f32) {
+        self.update_property_flagged(o, p, value, delta, false);
     }
 
     /// `CCCreatureStats::AddModifier` (0x0071B2D0) and `AddToCurrent` (0x0071B370), as `UpdateCreatureProperty`
     /// (0x006699C0) reaches them with the flag 1 (0x00669A61, 0x00669A87): the current read, the addition made, the creature
     /// told with the old current. Any other kind of value, and a party-wide property, reaches neither and tells no one.
-    pub(crate) fn update_property_flagged(&mut self, o: u32, p: i32, kind: i32, delta: f32, flag: bool) {
-        if p >= PARTY_FIRST || !matches!(kind, CURRENT | MODIFIER) {
+    pub(crate) fn update_property_flagged(&mut self, o: u32, p: i32, value: PropertyValue, delta: f32, flag: bool) {
+        let party = List::of(p).is_some_and(|(list, _)| list == List::Party);
+        if party || !matches!(value, CURRENT | MODIFIER) {
             return;
         }
-        let rows = self.property_rows();
+        self.read_property_tables();
         let old = self.property(o, p, CURRENT).unwrap_or(0.0);
         if let Some(x) = self.world.get_mut(o) {
-            crate::world::properties::update(&rows, x, p, kind, delta);
+            x.properties.add(p, value, delta);
         }
         self.notify_property_changed(o, p, old, flag);
     }
@@ -240,9 +230,9 @@ impl Functions<'_> {
 /// `CCCreature::SetHealth` (0x006AB5B0, the creature's slot 0x12C, which the scripts' SetMaxHealth 0x0065A330 calls at
 /// 0x0065A388): the health property's own `SetCurrent` (0x0079C8D0, held within its minimum and its total), not the stats'
 /// writer, so no one is told: a health set to 0 this way is no death.
-pub(crate) fn set_health(world: &mut World, rows: &Rows, o: u32, value: i32) {
+pub(crate) fn set_health(world: &mut World, o: u32, value: i32) {
     if let Some(x) = world.get_mut(o) {
-        crate::world::properties::set(rows, x, HEALTH, CURRENT, value as f32);
+        x.properties.set(HEALTH, CURRENT, value as f32);
     }
 }
 

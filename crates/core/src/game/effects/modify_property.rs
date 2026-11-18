@@ -10,10 +10,10 @@ pub(crate) const ALL_ATTRIBUTES: i32 = -1000;
 
 /// script.ldf's `PROPERTY_VALUE_TOTAL`, `PROPERTY_VALUE_BASE` and `PROPERTY_VALUE_MODIFIER`.
 #[cfg(test)]
-pub(crate) const VALUE_TOTAL: i32 = 1;
+pub(crate) const VALUE_TOTAL: crate::world::properties::PropertyValue = crate::world::properties::TOTAL;
 #[cfg(test)]
-pub(crate) const VALUE_BASE: i32 = 2;
-pub(crate) const VALUE_MODIFIER: i32 = 4;
+pub(crate) const VALUE_BASE: crate::world::properties::PropertyValue = crate::world::properties::BASE;
+pub(crate) const VALUE_MODIFIER: crate::world::properties::PropertyValue = crate::world::properties::MODIFIER;
 
 impl Functions<'_> {
     /// A modify property effect's changes made to (or, `sign` -1, taken from) a creature's

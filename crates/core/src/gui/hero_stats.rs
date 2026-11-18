@@ -11,7 +11,7 @@ use crate::game::abilities::held::AbilityType;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
 use crate::scripting::commands::Functions;
-use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL, property};
+use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 
@@ -270,7 +270,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
         let strref = o.state.get("name_strref").copied().filter(|&id| id >= 0);
         strref.and_then(|id| data?.string(id))
     };
-    let value = |id: i32, kind: i32| property(world, hero, id, kind) as i32;
+    let value = |id: i32, kind: crate::world::properties::PropertyValue| world.property(hero, id, kind) as i32;
 
     let area = crate::game::party::selection::current_area(world)
         .and_then(|a| world.get(a))
@@ -469,9 +469,9 @@ mod tests {
             .player_character
     }
 
-    fn set(w: &mut World, id: i32, kind: i32, value: f32) {
+    fn set(w: &mut World, id: i32, kind: crate::world::properties::PropertyValue, value: f32) {
         let hero = w.hero();
-        w.get_mut(hero).unwrap().properties.insert((id, kind), value);
+        w.get_mut(hero).unwrap().properties.store(id, kind, value);
     }
 
     /// An item tagged `tag` with that stack and those (property, power) entries.
