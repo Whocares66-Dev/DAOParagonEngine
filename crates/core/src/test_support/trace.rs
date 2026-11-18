@@ -1,8 +1,9 @@
 //! A test's timeline, for the requirements whose timing is about updates and order: what was seen at each step, step 0
 //! being the call under test (before it returns) and step n the n-th update after it. The asserts are named for the
 //! timing words of a requirement sentence: [`Trace::happened_immediately`] (`immediately`), [`Trace::at_next_update`]
-//! (`at the next update`), [`Trace::within_updates`] (`within N updates`), [`Trace::in_order`] (`in this order`) and
-//! [`Trace::never`] (`never`). A failing assert prints the whole timeline.
+//! (`at the next update`), [`Trace::within_updates`] (`within N updates`), [`Trace::in_order`] (`in this order`),
+//! [`Trace::never`] (`never`), and the two timings taken from another sighting: [`Trace::with`] (`immediately` after
+//! an event) and [`Trace::at_update_after`] (`at the next update` after it). A failing assert prints the whole timeline.
 //!
 //! [`Seen`] is what a step of the world shows a script: the events delivered at once (each has run, or found no script)
 //! and the events queued, each once, at the step it was raised.
@@ -19,12 +20,14 @@ pub(crate) struct Trace<O> {
 impl<O: PartialEq + Debug> Trace<O> {
     /// A timeline: `call` is step 0 and each of `updates` updates is a further step; `observe` reads what the step left
     /// (it may take what it reads, as [`seen`] takes the events, so each is seen at the step it happened).
-    pub(crate) fn run(
-        world: &mut World,
-        mut observe: impl FnMut(&mut World) -> Vec<O>,
-        call: impl FnOnce(&mut World),
+    /// The world may be any holder of one (a stage with its bodies, a flow's scene): what the call, the update and the look
+    /// are given.
+    pub(crate) fn run<W>(
+        world: &mut W,
+        mut observe: impl FnMut(&mut W) -> Vec<O>,
+        call: impl FnOnce(&mut W),
         updates: usize,
-        mut update: impl FnMut(&mut World),
+        mut update: impl FnMut(&mut W),
     ) -> Self {
         // What was there before the call is not the call's.
         observe(world);
@@ -77,6 +80,26 @@ impl<O: PartialEq + Debug> Trace<O> {
         assert!(
             at.iter().all(Option::is_some) && at.windows(2).all(|pair| pair[0] < pair[1]),
             "not seen in the order {order:?} (first sightings {at:?}): {self:#?}"
+        );
+    }
+
+    /// `immediately` after an event: `o` was first seen at the step `event` was first seen at, both seen.
+    #[track_caller]
+    pub(crate) fn with(&self, event: &O, o: &O) {
+        let (at, first) = (self.first(event), self.first(o));
+        assert!(
+            at.is_some() && first == at,
+            "{o:?} first seen at {first:?}, not with {event:?} at {at:?}: {self:#?}"
+        );
+    }
+
+    /// `at the next update` after an event: `o` was first seen at the step after the one `event` was first seen at.
+    #[track_caller]
+    pub(crate) fn at_update_after(&self, event: &O, o: &O) {
+        let (at, first) = (self.first(event), self.first(o));
+        assert!(
+            at.is_some_and(|at| first == Some(at + 1)),
+            "{o:?} first seen at {first:?}, not at the update after {event:?} at {at:?}: {self:#?}"
         );
     }
 
