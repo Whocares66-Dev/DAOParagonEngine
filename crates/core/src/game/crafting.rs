@@ -102,19 +102,19 @@ pub fn recipe_row(tables: &dyn Data, id: i32) -> Option<RecipeRow> {
 }
 
 /// The screen's Create (`GUICrafting.CraftItem <recipe> <character>`): the craft, then EVENT_TYPE_CRAFT_ITEM delivered at
-/// once to the module, from the module, with the character as object 0 (`AIMaster::DeliverNow` 0x0064AD80 at 0x0072649C).
-/// Nothing without the party's `Inventory`. Whether an item was made; the event is raised either way, the craft's answer
-/// not being read (0x00726478).
+/// once to the module, from the module, with the character as object 0 and no target field (`AIMaster::DeliverNow`
+/// 0x0064AD80 at 0x0072649C; the module's handler sets none, so its script reads -1). Nothing without the party's
+/// `Inventory`. Whether an item was made; the event is raised either way, the craft's answer not being read (0x00726478).
 pub fn craft_item(game: &mut Game<'_>, recipe: i32, character: u32) -> bool {
     if game.world.get(game.world.party()).is_none() {
         return false;
     }
     let made = craft_recipe(game, recipe);
     let module = game.world.module();
+    // Object 0, then the creator (`SetObject` at 0x007264B3, +0x24 at 0x007264E2); +0x28 is not written.
     let mut e = EventData::new(EVENT_CRAFT_ITEM);
-    e.creator = module;
-    e.target = module;
     e.data.set_objects(vec![character]);
+    e.creator = module;
     if let Err(error) = crate::scripting::delivery::run_on_object(game, module, e) {
         game.note(format!("CRAFT_ITEM {recipe}: {error}"));
     }

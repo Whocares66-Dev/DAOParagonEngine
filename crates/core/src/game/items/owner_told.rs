@@ -22,7 +22,9 @@
 //! recipient's script inside the call with int 0 = 1; otherwise it is queued with int 0 = 0, delivered when the world
 //! next drains its events.
 
-use super::{DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, NO_ALERT, NO_EVENTS, NO_NEW_MARK};
+use super::{
+    DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, NO_ALERT, NO_EVENTS, NO_NEW_MARK, REMOVED_EVENT_FLAG,
+};
 use crate::game::Game;
 use crate::game::items::equipment;
 use crate::game::items::inventory;
@@ -33,7 +35,7 @@ use crate::game::party::stored_items;
 use crate::gui::GameMode;
 use crate::scripting::delivery;
 use crate::scripting::delivery::through_functions;
-use crate::scripting::events::{EventData, Queued, gated};
+use crate::scripting::events::{EventData, gated};
 use crate::world::World;
 use crate::world::creature::item_events;
 use crate::world::state::object::ObjectType;
@@ -172,12 +174,14 @@ fn raise_to_controlled(game: &mut Game<'_>, event: InventoryEvent, item: u32) {
 
 /// INVENTORY_ADDED or INVENTORY_REMOVED to `recipient` with `item` as object 0 (`RaiseInventoryAddedEvent` 0x00763100,
 /// `RaiseInventoryRemovedEvent` 0x00763240): none under the flag 0x2, for made ammunition (+0x5D0), or to a recipient
-/// that is gone or switched the event off (`IsEventEnabled`, the delivery's gate). Under the flag 0x400 the recipient's
-/// script runs inside the call (`AIMaster::DeliverNow` 0x0064AD80) with int 0 = 1; otherwise the event is queued for
-/// now with int 0 = 0 (`AddEventDeltaTime(0, 0, owner, owner, 10)`, 0x007631EC) and waits while the world is held.
+/// that is gone or switched the event off (`IsEventEnabled`, the delivery's gate). The recipient is the event's creator
+/// and no target field is written (the delivery makes it the recipient). Under the flag 0x400 the recipient's script runs
+/// inside the call (`AIMaster::DeliverNow` 0x0064AD80) with int 0 = 1; otherwise the event is queued for now with int 0 =
+/// 0 (`AddEventDeltaTime(0, 0, owner, owner, 10)`, 0x007631EC), the recipient the entry's caller and its addressee, and
+/// waits while the world is held.
 ///
-/// The removal also writes the flags' bit 0x20 into the event's flag 0 (0x00763301..0x00763311); an event here carries
-/// no flag list, and no script command reads one.
+/// The removal also writes the flags' bit 0x20 ([`REMOVED_EVENT_FLAG`]) into the event's flag 0 (0x00763301..0x00763311),
+/// before its int 0.
 pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, recipient: u32, item: u32) {
     let flags = game.world.inventory_flags;
     let kind = event.kind();
@@ -191,20 +195,17 @@ pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, 
     let now = flags & DELIVER_NOW != 0;
     let mut e = EventData::new(kind);
     e.creator = recipient;
-    e.target = recipient;
     e.data.set_objects(vec![item]);
+    if event == InventoryEvent::Removed {
+        e.data.set_flags(vec![i32::from(flags & REMOVED_EVENT_FLAG != 0)]);
+    }
     e.data.set_ints(vec![i32::from(now)]);
     if now {
         if let Err(error) = delivery::run_on_object(game, recipient, e) {
             game.note(format!("event {kind} of {recipient}: {error}"));
         }
     } else {
-        let at = game.world.now;
-        game.world.queue_delayed(Queued {
-            at,
-            event: e,
-            script: None,
-        });
+        game.world.add_event_delta_time_by(recipient, recipient, 0, 0, e, None);
     }
 }
 

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::game::effects::{DURATION_INNATE, EffectData, shimmer::TYPE_INTERACTIVE_MARKER};
-use crate::game::items::clear_newly_acquired;
+use crate::game::items::{REMOVED_EVENT_FLAG, clear_newly_acquired};
 
 /// What a weapon's alike entries share: the first stacking group of a list.
 const FIRST_GROUP: f32 = 1.0;
@@ -26,6 +26,51 @@ fn a_placeable_is_told_of_an_item_arriving_and_leaving() {
     );
     assert_eq!(raised(&g, REMOVED), [(chest, chest, sword, 0)]);
     assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+}
+
+/// When an item arrives in or leaves an owner, the inventory shall queue the event with no target field, from the owner
+/// and to it, and INVENTORY_REMOVED shall carry the flags' bit 0x20 as its flag 0 where INVENTORY_ADDED carries no flag.
+/// [`RaiseInventoryAddedEvent` 0x00763100: +0x24 the owner, no +0x28, `AddEventDeltaTime(0, 0, owner, owner, 10)` at
+/// 0x007631EC; `RaiseInventoryRemovedEvent` 0x00763240: `SetFlag(0, flags >> 5 & 1)` 0x00763301..0x00763311]
+#[test]
+fn an_inventory_event_names_no_target_and_the_removal_says_the_flags_bit_0x20() {
+    // (case, the flags' bit 0x20 held, the removal's flags)
+    let cases: [(&str, bool, &[i32]); 2] = [("bit 0x20 clear", false, &[0]), ("bit 0x20 set", true, &[1])];
+    for (case, bit, flags) in cases {
+        let mut g = Bench::new();
+        let chest = g.chest();
+        let sword = g.loose("sword");
+        if bit {
+            g.w.inventory_flags |= REMOVED_EVENT_FLAG;
+        }
+        g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, chest));
+        g.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));
+        let told: Vec<_> =
+            g.w.pending_events()
+                .into_iter()
+                .filter(|(_, q)| [ADDED, REMOVED].contains(&q.event.kind))
+                .map(|(_, q)| (q.event.kind, q.event.target, q.event.data.flags().to_vec()))
+                .collect();
+        assert_eq!(
+            told,
+            [
+                (ADDED, OBJECT_INVALID, vec![]),
+                (REMOVED, OBJECT_INVALID, flags.to_vec())
+            ],
+            "{case}"
+        );
+        let entries: Vec<_> =
+            g.w.write_event_queue()
+                .iter()
+                .filter(|e| e.data.is_some_and(|q| [ADDED, REMOVED].contains(&q.event.kind)))
+                .map(|e| (e.caller, e.target))
+                .collect();
+        assert_eq!(
+            entries,
+            [(chest, chest), (chest, chest)],
+            "{case}: the owner the caller and the addressee"
+        );
+    }
 }
 
 /// One row of a reason an owner is not told: how the world is set before the arrival or the departure.

@@ -17,7 +17,7 @@ use crate::game::combat::decay;
 use crate::game::effects::shimmer;
 use crate::game::items::equipment;
 use crate::game::items::inventory;
-use crate::game::items::{DELIVER_NOW, NO_ALERT};
+use crate::game::items::{DELIVER_NOW, NO_ALERT, REMOVED_EVENT_FLAG};
 use crate::world::World;
 use crate::world::doors;
 use crate::world::game::Data;
@@ -35,8 +35,9 @@ pub const BACKPACK_MAX: usize = 96;
 /// money, not a backpack item (`Inventory::Add` 0x00740950; `Inventory::Remove` 0x00740300 the reverse, lowering the money).
 /// Any other holder keeps it as an item in its backpack.
 pub(crate) const COPPER: i32 = 17;
-/// The flags a creature's takes run under (`CCCreature::HandleMessage` 0x006A1FD0, 0x006A7184): at once, no alert.
-const CREATURE_TAKE: u32 = DELIVER_NOW | NO_ALERT | 0x20;
+/// The flags a creature's takes run under (`CCCreature::HandleMessage` 0x006A1FD0, 0x006A7184): at once, no alert, and
+/// INVENTORY_REMOVED's flag 0 set.
+const CREATURE_TAKE: u32 = DELIVER_NOW | NO_ALERT | REMOVED_EVENT_FLAG;
 /// The body bag's money: the template `gen_im_copper.uti`.
 const COPPER_ITEM: &str = "gen_im_copper";
 

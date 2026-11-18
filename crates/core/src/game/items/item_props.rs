@@ -285,9 +285,10 @@ pub(crate) fn item_on_hit(world: &mut World, tables: &dyn Data, creator: u32, ta
         e.target = target;
         e.data.set_objects(vec![creator, item]);
         e.data.set_ints(vec![id, power]);
-        // `AddEventDeltaTime(0, 0, item, item, 10, ev)` (0x00758210): due now, behind the events due with it, and
-        // waiting while the world is held. A delay of 0 is always below a day, so the call never refuses.
-        world.add_event_delta_time(item, 0, 0, e, None);
+        // `AddEventDeltaTime(0, 0, item, item, 10, ev)` (0x00758210): the item the entry's caller and its addressee, due
+        // now, behind the events due with it, and waiting while the world is held. A delay of 0 is always below a day, so
+        // the call never refuses.
+        world.add_event_delta_time_by(item, item, 0, 0, e, None);
     }
     // The raise recurses over the runes (+0x4BC) after the item's own events are posted: the post loop at 0x007581D0 ends
     // (0x007581E3, the post `CALL` at 0x00758210) before the rune loop at 0x0075824B, so the item's events run first among those due together.

@@ -797,6 +797,24 @@ fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held(
     assert_eq!((to, q.event.kind), (item, EVENT_ITEM_ONHIT));
 }
 
+/// When an item lands a blow, the item shall queue each of its events as their caller, whoever the event's creator.
+/// [`CCItem::QueueOnHitEvents` 0x00758180 at 0x00758210: `AddEventDeltaTime(0, 0, item, item, 10, ev)`]
+#[test]
+fn a_landed_blows_events_are_queued_by_the_item() {
+    let mut b = property_bench();
+    let hero = b.w.hero();
+    let target = b.stranger();
+    let item = with_properties(&mut b, LONGSWORD, &[(ON_HIT, 1), (ON_HIT_NO_VISUAL, 2)]);
+    b.w.take_due_for_test();
+    b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables(), hero, target, item));
+    let entries: Vec<(u32, u32, u32)> =
+        b.w.write_event_queue()
+            .iter()
+            .filter_map(|e| e.data.map(|q| (e.caller, e.target, q.event.creator)))
+            .collect();
+    assert_eq!(entries, [(item, item, hero), (item, item, hero)]);
+}
+
 /// When an item lands a blow, the item shall queue the same events for each rune in slot order after its own, a rune's own runes included, passing over
 /// a slot that is no item. [`CCItem::QueueOnHitEvents` 0x00758180 at 0x00758288, 0x0075827A, 0x007581D0 to 0x007581E3, 0x0075824B]
 #[test]

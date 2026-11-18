@@ -646,9 +646,10 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
     if is_made(game.world, item) {
         return;
     }
+    // The creator the creature and no target field (+0x24 at 0x006C1920 and 0x006C1B3E; +0x28 is not written, the
+    // delivery makes it the creature).
     let mut e = EventData::new(kind);
     e.creator = creature;
-    e.target = creature;
     e.data.set_objects(vec![item]);
     // EQUIP's int 1 is bit 7 of the global inventory flags (0x006C194B); UNEQUIP carries the slot alone (`OnItemUnequipped`
     // 0x006C19F0 sets int 0 at 0x006C1B59 and no int 1).

@@ -196,10 +196,16 @@ fn heard(log: &[String]) -> Vec<[String; 4]> {
         .collect()
 }
 
-/// CRAFT_ITEM as the module's script hears it: from the module to the module, object 0 the character.
+/// CRAFT_ITEM as the module's script hears it: from the module, no target (the module's handler sets none), object 0
+/// the character.
 fn craft_event(module: u32, character: u32) -> [String; 4] {
     let id = |o: u32| (o as i32).to_string();
-    [EVENT_CRAFT_ITEM.to_string(), id(module), id(module), id(character)]
+    [
+        EVENT_CRAFT_ITEM.to_string(),
+        id(module),
+        id(OBJECT_INVALID),
+        id(character),
+    ]
 }
 
 /// A take's case: whether recipe 1 asks for no trigger, the backpack (resref, stack) beside one elfroot, and the counts
@@ -378,8 +384,8 @@ fn a_craft_counts_the_backpacks_items_of_the_exact_tag() {
 }
 
 /// When the Create message is handled, the crafting screen shall immediately deliver CRAFT_ITEM (102) to the module,
-/// from the module, object 0 the message's character, whether anything was made or not. [HandleMessage_CraftItemMessage
-/// 0x00726478..0x007264F3, AIMaster::DeliverNow 0x0064AD80]
+/// from the module with no target, object 0 the message's character, whether anything was made or not.
+/// [HandleMessage_CraftItemMessage 0x00726478..0x007264F3: +0x24 at 0x007264E2, no +0x28; AIMaster::DeliverNow 0x0064AD80]
 #[test]
 fn the_create_message_delivers_craft_item_to_the_module() {
     assert_eq!(EVENT_CRAFT_ITEM, 0x66);

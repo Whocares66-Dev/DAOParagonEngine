@@ -764,13 +764,7 @@ fn a_fill_queues_the_bags_additions() {
             .pending_events()
             .iter()
             .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_ADDED)
-            .map(|(_, q)| {
-                (
-                    q.event.target,
-                    q.event.data.objects().to_vec(),
-                    q.event.data.ints().to_vec(),
-                )
-            })
+            .map(|(to, q)| (*to, q.event.data.objects().to_vec(), q.event.data.ints().to_vec()))
             .collect();
     assert_eq!(added, [(bag, vec![sword], vec![0])]);
 }

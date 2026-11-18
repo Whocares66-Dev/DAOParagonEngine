@@ -150,6 +150,10 @@ pub(crate) const NO_AMMO: u32 = 0x200;
 /// (0x006C194B); `OnItemUnequipped` (0x006C19F0) gives UNEQUIP no int 1. The inventory screen's equip sets it
 /// ([`equip_item_gui`]).
 pub(crate) const EQUIP_EVENT_FLAG: u32 = 0x80;
+/// Bit 5 of the global inventory flags, which `ItemPossessor::RaiseInventoryRemovedEvent` (0x00763240) hands the
+/// INVENTORY_REMOVED event as its flag 0 (`SetFlag(0, flags >> 5 & 1)`, 0x00763301..0x00763311); a creature's takes set
+/// it (the flags 0x424, `CCCreature::HandleMessage` 0x006A1FD0 at 0x006A7184).
+pub(crate) const REMOVED_EVENT_FLAG: u32 = 0x20;
 
 /// script.ldf's `GET_ITEMS_OPTION_*`.
 pub(crate) const OPTION_BACKPACK: i32 = 0;
