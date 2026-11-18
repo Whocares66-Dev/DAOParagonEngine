@@ -2300,7 +2300,7 @@ mod tests {
     fn money_events(w: &mut World) -> Vec<(u32, u32, Vec<i32>)> {
         std::iter::from_fn(|| w.next_due_to())
             .filter(|(_, q)| q.event.kind == crate::game::party::member_gui_stats::PARTY_MONEY_CHANGED)
-            .map(|(to, q)| (to, q.event.creator, q.event.ints))
+            .map(|(to, q)| (to, q.event.creator, q.event.data.ints().to_vec()))
             .collect()
     }
 

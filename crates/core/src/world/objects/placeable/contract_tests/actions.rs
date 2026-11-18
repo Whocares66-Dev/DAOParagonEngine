@@ -128,7 +128,10 @@ fn a_use_tells_the_script_who_used_it_and_from_which_side() {
         use_object(&mut w, Some(&DOORS), p, user, OPEN);
         let used = events(&mut w, EVENT_USE);
         assert_eq!(used.len(), 1);
-        assert_eq!((used[0].target, used[0].creator, used[0].ints[0]), (p, user, front));
+        assert_eq!(
+            (used[0].target, used[0].creator, used[0].data.ints()[0]),
+            (p, user, front)
+        );
     }
     // GetPlaceableAction answers the action the use stored.
     let (mut w, door) = made_of(1);

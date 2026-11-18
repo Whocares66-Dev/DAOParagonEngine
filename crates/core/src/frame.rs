@@ -1423,7 +1423,7 @@ mod tests {
         for c in [statue, idle] {
             let e = beats.iter().find(|e| e.creator == c).expect("beat");
             assert_eq!(e.target, c);
-            assert_eq!(e.floats, [crate::ai::ai_slice::secs_of_ms(100.0)]);
+            assert_eq!(e.data.floats(), [crate::ai::ai_slice::secs_of_ms(100.0)]);
             assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
         }
     }

@@ -682,9 +682,9 @@ pub fn ability_pending(
     let mut e = EventData::new(COMMAND_PENDING);
     e.creator = caster;
     e.target = caster;
-    e.ints = vec![USE_ABILITY, ability];
-    e.objects = vec![caster, target, item];
-    e.locations = vec![location];
+    e.data.set_ints(vec![USE_ABILITY, ability]);
+    e.data.set_objects(vec![caster, target, item]);
+    e.data.set_vectors(vec![location.position]);
     if let Err(error) = delivery::run_on_object(game, caster, e) {
         game.print(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
     }
@@ -791,14 +791,14 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     let mut e = EventData::new(ABILITY_CAST_START);
     e.creator = caster;
     e.target = caster;
-    e.ints = vec![ability];
+    e.data.set_ints(vec![ability]);
     // Object 1 is the item only for an item ability (`AbilityType` 4, 0x007A757B), else invalid.
     let item_object = if row.ability_type == ITEM_TYPE {
         item
     } else {
         OBJECT_INVALID
     };
-    e.objects = vec![caster, item_object, target];
+    e.data.set_objects(vec![caster, item_object, target]);
     if let Err(error) = through_functions(game, |f| f.handle_event(caster, e, ABILITY_CORE)) {
         game.print(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
     }
@@ -822,14 +822,9 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
         let mut e = EventData::new(PROJECTILE_LAUNCHED);
         e.creator = caster;
         e.target = caster;
-        e.ints = vec![ability];
-        e.objects = vec![caster];
-        e.locations = vec![Location {
-            area: game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
-            position: record.point,
-            facing: 0.0,
-            orientation: None,
-        }];
+        e.data.set_ints(vec![ability]);
+        e.data.set_objects(vec![caster]);
+        e.data.set_vectors(vec![record.point]);
         if let Err(error) = through_functions(game, |f| f.handle_event(caster, e, ABILITY_CORE)) {
             game.print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
         }
@@ -864,14 +859,9 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
     e.creator = caster;
     let item_object = if item_ability { record.item } else { OBJECT_INVALID };
-    e.objects = vec![caster, item_object, record.target];
-    e.ints = vec![record.ability, record.resistance];
-    e.locations = vec![Location {
-        area: game.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
-        position: record.point,
-        facing: 0.0,
-        orientation: None,
-    }];
+    e.data.set_objects(vec![caster, item_object, record.target]);
+    e.data.set_ints(vec![record.ability, record.resistance]);
+    e.data.set_vectors(vec![record.point]);
     let active_member = membership::is_active_party_member(game.world, caster);
     if !(item_ability && active_member) || game.scripts.is_none() {
         queue_impact(game.world, caster, e);
@@ -935,27 +925,13 @@ pub fn queue_ability_cast_impact(
     } else {
         OBJECT_INVALID
     };
-    e.objects = vec![receiver, item];
+    e.data.set_objects(vec![receiver, item]);
     match hits {
-        None => e.objects.push(record.target),
-        Some(ids) => e.objects.extend_from_slice(ids),
+        None => e.data.push_object(record.target),
+        Some(ids) => e.data.extend_objects(ids.iter().copied()),
     }
-    e.ints = vec![record.ability, record.resistance];
-    let area = world.get(caster).map_or(OBJECT_INVALID, |o| o.area);
-    e.locations = vec![
-        Location {
-            area,
-            position: flying.at,
-            facing: 0.0,
-            orientation: None,
-        },
-        Location {
-            area,
-            position: flying.heading(),
-            facing: 0.0,
-            orientation: None,
-        },
-    ];
+    e.data.set_ints(vec![record.ability, record.resistance]);
+    e.data.set_vectors(vec![flying.at, flying.heading()]);
     queue_impact(world, receiver, e);
 }
 
@@ -1037,29 +1013,23 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
     let hit = record.hits;
     record.hits += 1;
     let record = *record;
-    let area = o.area;
     if data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE) {
         can_use::release_for_use(world, creature, record.item);
     }
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
     e.creator = creature;
     e.target = record.target;
-    e.ints = vec![record.ability, record.resistance, hit];
+    e.data.set_ints(vec![record.ability, record.resistance, hit]);
     if !event_text.is_empty() {
-        e.ints.push(i32::from(!event_text.starts_with("Left")));
+        e.data.push_int(i32::from(!event_text.starts_with("Left")));
     }
     let item = if data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE) {
         record.item
     } else {
         OBJECT_INVALID
     };
-    e.objects = vec![creature, item, record.target];
-    e.locations = vec![Location {
-        area,
-        position: record.point,
-        facing: 0.0,
-        orientation: None,
-    }];
+    e.data.set_objects(vec![creature, item, record.target]);
+    e.data.set_vectors(vec![record.point]);
     let at = world.now;
     // AddEventDeltaTime(0, 0, creature, creature, 10, event), the CALL at 0x006AF5C6: a queued event.
     world.queue_delayed_to(

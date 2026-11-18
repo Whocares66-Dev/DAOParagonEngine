@@ -1267,7 +1267,7 @@ pub(crate) fn destinations(w: &World) -> Vec<(String, Vec<String>)> {
 /// The strings of each EVENT_TYPE_PLOT_COMPLETED queued, in order.
 pub(crate) fn completions(w: &World) -> Vec<Vec<String>> {
     let kind = crate::world::plots::told::PLOT_COMPLETED;
-    queued(w, kind).into_iter().map(|e| e.strings).collect()
+    queued(w, kind).into_iter().map(|e| e.data.strings().to_vec()).collect()
 }
 
 /// The codex article of `resref`, in whichever section holds it.

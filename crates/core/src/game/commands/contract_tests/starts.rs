@@ -544,10 +544,10 @@ fn the_dialogue_event_carries_the_commands_data_and_no_resource() {
     let [(_, e)] = &said[..] else {
         panic!("one dialogue: {said:?}")
     };
-    assert_eq!(e.objects, [t]);
-    assert_eq!(e.strings, ["d"]);
-    assert_eq!(e.ints, [7, 8]);
-    assert_eq!(e.floats, [1.5]);
+    assert_eq!(e.data.objects(), [t]);
+    assert_eq!(e.data.strings(), ["d"]);
+    assert_eq!(e.data.ints(), [7, 8]);
+    assert_eq!(e.data.floats(), [1.5]);
     assert!(e.resources.is_empty());
 }
 
@@ -575,7 +575,7 @@ fn a_talk_to_a_target_gone_or_dead_fails_with_minus_one() {
     let ended: Vec<(i32, i32)> = given
         .iter()
         .filter(|(to, e)| *to == c && e.kind == COMMAND_COMPLETE)
-        .map(|(_, e)| (e.ints[0], e.ints[1]))
+        .map(|(_, e)| (e.data.ints()[0], e.data.ints()[1]))
         .collect();
     assert_eq!(ended, [(START_CONVERSATION, FAILED)]);
     assert_eq!(s.current(c), 0, "ended in that step");
@@ -949,7 +949,7 @@ fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
         );
         let used: Vec<(u32, u32, Vec<i32>)> = queued(&mut w, USE)
             .into_iter()
-            .map(|e| (e.target, e.creator, e.ints))
+            .map(|e| (e.target, e.creator, e.data.ints().to_vec()))
             .collect();
         assert_eq!(used, [(door, user, vec![front])], "{case}");
     }

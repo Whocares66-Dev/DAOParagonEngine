@@ -282,7 +282,7 @@ impl World {
             o.effects
                 .valid()
                 .filter(|e| e.kind == crate::game::effects::TYPE_AOE)
-                .filter_map(|e| e.script.objects.first().copied())
+                .filter_map(|e| e.script.objects().first().copied())
                 .collect()
         });
         for aoe in areas {

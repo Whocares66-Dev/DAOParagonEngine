@@ -1643,7 +1643,7 @@ fn a_game_mode_change_is_told_to_the_module() {
     world.tick(2.0);
     let (to, q) = world.next_given_to().expect("event 60");
     assert_eq!(
-        (to, q.event.kind, q.event.ints),
+        (to, q.event.kind, q.event.data.ints().to_vec()),
         (
             module,
             crate::game_modes::game_mode_controller::GAMEMODE_CHANGE,
@@ -1689,7 +1689,7 @@ fn told(world: &mut World) -> Vec<(i32, GameMode, Vec<GameMode>)> {
     let mut told = Vec::new();
     while let Some((to, q)) = world.next_given_to() {
         assert_eq!(to, module);
-        told.push((q.event.kind, q.event.ints[0], q.event.ints[1]));
+        told.push((q.event.kind, q.event.data.ints()[0], q.event.data.ints()[1]));
     }
     let mode = |n: i32| GameMode::try_from(n).unwrap();
     told.into_iter().map(|(k, a, b)| (k, mode(a), vec![mode(b)])).collect()

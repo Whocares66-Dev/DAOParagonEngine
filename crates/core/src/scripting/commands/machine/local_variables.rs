@@ -381,7 +381,7 @@ mod tests {
     /// An event of `kind` holding `n` as its first int.
     fn stored_event(kind: i32, n: i32) -> EventData {
         let mut e = EventData::new(kind);
-        e.ints.push(n);
+        e.data.push_int(n);
         e
     }
 
@@ -442,7 +442,7 @@ mod tests {
                 Op::Retn,
             ],
         );
-        assert_eq!(event_of(&world, &stack[0]).unwrap().ints, [99]);
+        assert_eq!(event_of(&world, &stack[0]).unwrap().data.ints(), [99]);
         assert_eq!(world.get(c).unwrap().locals.events["E"], stored_event(7, 1));
     }
 
@@ -736,7 +736,7 @@ mod tests {
             Op::Retn,
         ];
         let stack = run_ops(&mut world, c, ops);
-        assert_eq!(event_of(&world, &stack[0]).unwrap().ints, [99]);
+        assert_eq!(event_of(&world, &stack[0]).unwrap().data.ints(), [99]);
         assert_eq!(world.get(c).unwrap().locals.events["E"], stored_event(7, 1));
         assert_eq!(event_of(&world, &handle), Some(stored_event(7, 1)));
         set_local_event(&mut world, c, "E", stored_event(8, 2), None);

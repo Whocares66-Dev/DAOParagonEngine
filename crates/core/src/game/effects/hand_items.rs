@@ -47,7 +47,7 @@ fn add_hand_item_effect(game: &mut Game<'_>, item: u32, row: i32, ability: i32) 
     let mut e = super::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, item);
     e.duration_type = DURATION_EQUIPPED;
     e.ability = ability;
-    e.script.ints = vec![row];
+    e.script.set_ints(vec![row]);
     super::life::hold_effect(game, item, e);
 }
 

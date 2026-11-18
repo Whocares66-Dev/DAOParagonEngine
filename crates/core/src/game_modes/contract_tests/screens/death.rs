@@ -52,13 +52,13 @@ fn the_resurrect_queues_death_res_party_for_the_controlled_creature() {
             (module, DEATH_RES_PARTY, module, now, None),
             "{case}"
         );
-        assert_eq!(e.objects, [c], "{case}");
+        assert_eq!(e.data.objects(), [c], "{case}");
         assert!(
-            e.ints.is_empty() && e.floats.is_empty() && e.strings.is_empty(),
+            e.data.ints().is_empty() && e.data.floats().is_empty() && e.data.strings().is_empty(),
             "{case}: object 0 alone"
         );
         assert!(
-            e.locations.is_empty() && e.resources.is_empty(),
+            e.data.vectors().is_empty() && e.resources.is_empty(),
             "{case}: object 0 alone"
         );
         assert_eq!(mode(&w), GameMode::Dead, "{case}");
@@ -273,7 +273,11 @@ fn a_script_boxs_button_makes_popup_result_for_the_module() {
         let e = popup_result(&w, owner, row, button, input).expect(case);
         assert_eq!((e.kind, e.target, e.creator), (POPUP_RESULT, w.module(), c), "{case}");
         assert_eq!(
-            (e.objects, e.ints, e.strings),
+            (
+                e.data.objects().to_vec(),
+                e.data.ints().to_vec(),
+                e.data.strings().to_vec()
+            ),
             (vec![owner], vec![row, button], vec![input.to_owned()]),
             "{case}"
         );

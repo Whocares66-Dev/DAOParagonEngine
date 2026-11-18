@@ -64,6 +64,7 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod get_m2da_rows_tests {
+
     use crate::game::effects::TYPE_VISUAL_EFFECT;
     use crate::math::Vec3;
 
@@ -607,11 +608,11 @@ mod get_m2da_rows_tests {
         let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
             crate::game::effects::EffectData {
                 kind,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     objects,
                     vectors,
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..crate::game::effects::EffectData::default()
             },
         ));

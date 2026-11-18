@@ -170,7 +170,7 @@ impl Functions<'_> {
             creator,
         );
         e.duration_type = crate::game::effects::DURATION_INSTANT;
-        e.script.ints = vec![row];
+        e.script.set_ints(vec![row]);
         crate::game::effects::life::apply_effect_on_object(&mut self.game, object, e);
     }
 
@@ -682,12 +682,7 @@ mod tests {
         assert!(w.visuals.played_once().is_empty());
         crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "0x10");
         crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "12abc");
-        let rows: Vec<&[i32]> = w
-            .visuals
-            .played_once()
-            .iter()
-            .map(|(_, e)| e.script.ints.as_slice())
-            .collect();
+        let rows: Vec<&[i32]> = w.visuals.played_once().iter().map(|(_, e)| e.script.ints()).collect();
         assert_eq!(rows, [&[16][..], &[12][..]]);
     }
 
@@ -733,7 +728,7 @@ mod tests {
         assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
         assert_eq!(e.duration_type, crate::game::effects::DURATION_INSTANT);
         assert_eq!(e.duration_ms, 0);
-        assert_eq!(e.script.ints, [1514]);
+        assert_eq!(e.script.ints(), [1514]);
     }
 
     /// 0x00696E9D: the creator is the object itself where it is no area of effect.
@@ -1381,7 +1376,8 @@ mod deactivate_hostiles_tests {
 /// `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
 #[cfg(test)]
 mod clear_type2_effect_visuals_in_area_tests {
-    use crate::game::effects::{Arguments, EffectData, TYPE_VISUAL_EFFECT};
+    use crate::game::data_arrays::{DataArrays, Lists};
+    use crate::game::effects::{EffectData, TYPE_VISUAL_EFFECT};
     use crate::gui::GameMode;
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
@@ -1410,10 +1406,10 @@ mod clear_type2_effect_visuals_in_area_tests {
         EffectData {
             id,
             kind,
-            engine: Arguments {
+            engine: DataArrays::from(Lists {
                 ints: if made { vec![0, 0, 77] } else { Vec::new() },
                 ..Default::default()
-            },
+            }),
             visual: if made {
                 crate::game::effects::Visual::Made
             } else {

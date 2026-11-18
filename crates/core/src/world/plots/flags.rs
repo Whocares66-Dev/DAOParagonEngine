@@ -130,10 +130,12 @@ impl Functions<'_> {
         }
         let mut event = EventData::new(kind);
         event.creator = caller;
-        event.strings = vec![plot.guid.clone(), plot.resref.clone()];
+        event.data.set_strings(vec![plot.guid.clone(), plot.resref.clone()]);
         let defined = FlagKind::of(flag) == FlagKind::Defined;
-        event.ints = vec![0, flag, value.into(), old.into(), defined.into(), plot.entry_type];
-        event.objects = vec![owner];
+        event
+            .data
+            .set_ints(vec![0, flag, value.into(), old.into(), defined.into(), plot.entry_type]);
+        event.data.set_objects(vec![owner]);
         self.game.world.plot_depth += 1;
         let answer = self.run_for_answer(&plot.script, caller, event);
         self.game.world.plot_depth -= 1;

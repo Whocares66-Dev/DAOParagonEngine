@@ -1,6 +1,7 @@
 //! Test helpers the item property command tests of several files share.
 
 pub(crate) mod tests {
+
     use crate::game::effects::{DURATION_EQUIPPED, EffectData};
     use crate::game::items::ITEM_PROPERTIES;
     use crate::game::items::item_props::{IP_ON_HIT, IP_PASSIVE};
@@ -64,11 +65,11 @@ pub(crate) mod tests {
                 kind: 1012,
                 creator: item,
                 duration_type: DURATION_EQUIPPED,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![3, 0],
                     floats: vec![1.0, 0.0],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..Default::default()
             });
         }

@@ -337,7 +337,16 @@ fn a_regions_event_carries_the_creature_and_the_regions_creator() {
         }
         let got: Vec<_> = queued_events(&mut w)
             .into_iter()
-            .map(|(to, e)| (to, e.kind, e.creator, e.target, e.ints, e.objects))
+            .map(|(to, e)| {
+                (
+                    to,
+                    e.kind,
+                    e.creator,
+                    e.target,
+                    e.data.ints().to_vec(),
+                    e.data.objects().to_vec(),
+                )
+            })
             .collect();
         assert_eq!(got, want, "{case}");
         assert_eq!(untouched(&w), before, "{case}: nothing else changes");
@@ -457,9 +466,9 @@ fn a_creatures_life_and_place_diff_its_regions_inside_the_call() {
     let (mut w, area) = scan_world();
     let walker = creature_at(&mut w, area, 10.0);
     let mut e = aoe_effect(SPHERE_ROW);
-    e.script.vectors = vec![Vec3::ZERO, Vec3::ZERO];
+    e.script.set_vectors(vec![Vec3::ZERO, Vec3::ZERO]);
     apply(&mut w, area, &mut e);
-    let aoe = e.script.objects[0];
+    let aoe = e.script.objects()[0];
     crossings(&mut w);
     /// The walker's life, and whether it ends listed.
     #[derive(Clone, Copy, PartialEq)]

@@ -405,7 +405,7 @@ fn remove_item_tells_the_holder_before_the_destroy() {
     let queued_events = g.w.pending_events();
     let told = queued_events
         .iter()
-        .position(|(to, q)| *to == chest && q.event.kind == REMOVED && q.event.objects == [arrows])
+        .position(|(to, q)| *to == chest && q.event.kind == REMOVED && q.event.data.objects() == [arrows])
         .expect("the holder is told");
     let destroy = queued_events
         .iter()

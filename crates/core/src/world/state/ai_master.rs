@@ -192,8 +192,8 @@ impl World {
     /// One whose receiver is gone, or is not a creature, is dropped (`AIMaster::ProcessEvent` 0x0064A8C0 frees an event no
     /// object answers; any other object's handler passes 24 by).
     fn handle_location_event(&mut self, receiver: u32, event: &EventData) {
-        let float = |i: usize| event.floats.get(i).copied().unwrap_or(0.0);
-        let mover = event.objects.first().copied().unwrap_or(OBJECT_INVALID);
+        let float = |i: usize| event.data.floats().get(i).copied().unwrap_or(0.0);
+        let mover = event.data.objects().first().copied().unwrap_or(OBJECT_INVALID);
         let creature = |w: &World, id: u32| w.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
         if !creature(self, receiver) || !creature(self, mover) {
             return;

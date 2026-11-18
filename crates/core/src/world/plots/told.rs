@@ -230,7 +230,7 @@ impl Functions<'_> {
         let mut event = EventData::new(PLOT_COMPLETED);
         event.creator = module;
         event.target = module;
-        event.strings = vec![name];
+        event.data.set_strings(vec![name]);
         let at = self.game.world.now;
         self.game.world.queue_delayed_to(
             module,

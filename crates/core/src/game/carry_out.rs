@@ -120,10 +120,10 @@ pub fn speak_to(
     let mut e = EventData::new(EVENT_TYPE_DIALOGUE);
     e.target = target;
     e.creator = speaker;
-    e.ints = command.ints.clone();
-    e.floats = command.floats.clone();
-    e.objects = command.objects.clone();
-    e.strings = command.strings.clone();
+    e.data.set_ints(command.ints.clone());
+    e.data.set_floats(command.floats.clone());
+    e.data.set_objects(command.objects.clone());
+    e.data.set_strings(command.strings.clone());
     f.run_event_script(target, e);
     SUCCESSFUL
 }
@@ -391,7 +391,7 @@ pub fn use_object(
     let mut e = EventData::new(USE);
     e.target = target;
     e.creator = user;
-    e.ints = vec![i32::from(front)];
+    e.data.set_ints(vec![i32::from(front)]);
     let at = world.now;
     world.queue_delayed(Queued {
         at,
@@ -493,8 +493,8 @@ const FLAG_0_CLEARED_ON_SAVE: [u32; 4] = [0xE, 0xF, 4, SUBACTION_MOVE_POINTS];
 
 /// A sub-action's flags as `SubAction::Write` (0x00743C70) writes them, as the save's ints: flag 0 cleared for a type of
 /// [`FLAG_0_CLEARED_ON_SAVE`], the live sub-action keeping it.
-pub fn saved_subaction_flags(kind: u32, flags: &[bool]) -> Vec<i32> {
-    let mut bools: Vec<i32> = flags.iter().map(|b| i32::from(*b)).collect();
+pub fn saved_subaction_flags(kind: u32, flags: &[i32]) -> Vec<i32> {
+    let mut bools: Vec<i32> = flags.to_vec();
     if FLAG_0_CLEARED_ON_SAVE.contains(&kind) {
         // `CDataArrays::SetFlag(0, 0)`: the array reaches flag 0 if it did not, as every setter of the arrays does.
         match bools.first_mut() {

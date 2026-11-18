@@ -12,6 +12,7 @@ use crate::game::commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, PLAY_ANIMATION, SUBACTION_EXECUTE_EFFECT, SUCCESSFUL,
     USE_ABILITY, WAIT,
 };
+use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::effects::animation::{
     DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY, PoseClip, TYPE_PARALYZE, animation_priority, death_hold,
     effect_start_row, end_execute_effect, execute_effect_subaction, executing_effect, executing_effect_subactions,
@@ -19,7 +20,7 @@ use crate::game::effects::animation::{
 };
 use crate::game::effects::life::{EVENT_APPLY, EVENT_REMOVE, Notify};
 use crate::game::effects::sync_pair::{Released, Taken, is_sync, partner, taken_over_by_its_command};
-use crate::game::effects::{Arguments, DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
+use crate::game::effects::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
 use crate::game::performing::PAUSE_ROW;
 use crate::game::sync::{TABLE_SYNC_ABILITIES, TYPE_GRABBED, TYPE_GRABBING, TYPE_OVERWHELMED, TYPE_OVERWHELMING};
 
@@ -790,7 +791,7 @@ fn an_execute_effect_queued_over_a_use_ends_it_cleared() {
         assert_eq!(queue_kinds(&w, caster), [EXECUTE_EFFECT], "{case}: the wait dropped");
         let (_, q) = w.next_due_to().unwrap();
         assert_eq!(q.event.kind, COMMAND_COMPLETE, "{case}");
-        assert_eq!(q.event.ints, [USE_ABILITY, CLEARED, ability], "{case}");
+        assert_eq!(q.event.data.ints(), [USE_ABILITY, CLEARED, ability], "{case}");
     }
 }
 
@@ -1008,7 +1009,7 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
     let (_, q) = w.next_given_to().unwrap();
     assert_eq!(q.event.kind, COMMAND_COMPLETE);
-    assert_eq!(q.event.ints[..2], [EXECUTE_EFFECT, SUCCESSFUL]);
+    assert_eq!(q.event.data.ints()[..2], [EXECUTE_EFFECT, SUCCESSFUL]);
     // Only a 32 under way is ended: a wait first is not the 32's to begin, nor its end's to end.
     w.add_command(c, command(WAIT));
     start_execute_effect(&mut w, c, &ANIM_ROWS, None);
@@ -1102,10 +1103,10 @@ fn a_pose_starts_at_its_states_loop_for_a_creature_already_in_the_state() {
             kind: OVERWHELMING,
             animation: 2019,
             priority: 10,
-            engine: Arguments {
+            engine: DataArrays::from(Lists {
                 flags: vec![flag],
                 ..Default::default()
-            },
+            }),
             ..Default::default()
         });
         assert_eq!(effect_start_row(&w, c, &rows, current), Some(row), "{case}");
@@ -1210,9 +1211,9 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
     w.get_mut(c).unwrap().effects.push(shown);
     let sub = execute_effect_subaction(&w, c).expect("a feign death shows");
     assert_eq!(sub.kind, SUBACTION_EXECUTE_EFFECT);
-    assert_eq!(sub.ints, [FEIGN_DEATH, 0, 0, 0, 0, CONE_USE]);
-    assert_eq!(sub.flags, [false; 4]);
-    assert_eq!(sub.objects[3], c);
+    assert_eq!(sub.data.ints(), [FEIGN_DEATH, 0, 0, 0, 0, CONE_USE]);
+    assert_eq!(sub.data.flags().iter().map(|f| *f != 0).collect::<Vec<_>>(), [false; 4]);
+    assert_eq!(sub.data.objects()[3], c);
     // A death: its flags clear until DEATH is raised, then [0, 1, 0, 1].
     let mut w = World::default();
     let c = idle(&mut w);
@@ -1223,18 +1224,25 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
     };
     w.get_mut(c).unwrap().effects.push(death);
     assert_eq!(
-        execute_effect_subaction(&w, c).unwrap().flags,
+        execute_effect_subaction(&w, c)
+            .unwrap()
+            .data
+            .flags()
+            .iter()
+            .map(|f| *f != 0)
+            .collect::<Vec<_>>(),
         [false; 4],
         "a death not raised yet"
     );
     let e = &mut w.get_mut(c).unwrap().effects[0];
-    crate::game::effects::put(
-        &mut e.engine.flags,
-        crate::game::effects::death::DEATH_RAISED_MARK,
-        0,
-        1,
-    );
-    let raised = execute_effect_subaction(&w, c).unwrap().flags;
+    e.engine.set_flag(crate::game::effects::death::DEATH_RAISED_MARK, 1);
+    let raised = execute_effect_subaction(&w, c)
+        .unwrap()
+        .data
+        .flags()
+        .iter()
+        .map(|f| *f != 0)
+        .collect::<Vec<_>>();
     assert_eq!(raised, [false, true, false, true], "a raised death");
     // A command begun: its record takes the shown effect's type in int 0, whatever the command's own int 0
     // (`Commands::ExecuteEffectStart` 0x00742B70, `SetInteger(0, 0)` at 0x00742BE4).
@@ -1252,7 +1260,11 @@ fn a_saved_execute_effect_holds_the_sub_action_of_the_shown_effect() {
     let subs = executing_effect_subactions(&w, c).expect("a 32 under way");
     assert_eq!(subs.len(), 1);
     assert_eq!(subs[0].kind, SUBACTION_EXECUTE_EFFECT);
-    assert_eq!(subs[0].ints.first(), Some(&FEIGN_DEATH), "the shown effect's type");
+    assert_eq!(
+        subs[0].data.ints().first(),
+        Some(&FEIGN_DEATH),
+        "the shown effect's type"
+    );
 }
 
 // The replay of the top's animation at a release.
@@ -1601,10 +1613,10 @@ fn half(id: i32, kind: i32, creator: u32, ability: i32, victim: u32) -> EffectDa
         duration_type: DURATION_PERMANENT,
         animation: PAIR_ROWS.m2da_int(TABLE_EFFECTS, "Animation", kind, "").unwrap_or(0),
         priority: PAIR_ROWS.m2da_int(TABLE_EFFECTS, "Priority", kind, "").unwrap_or(0),
-        script: Arguments {
+        script: DataArrays::from(Lists {
             objects: vec![OBJECT_INVALID, victim],
-            ..Arguments::default()
-        },
+            ..Lists::default()
+        }),
         ..EffectData::default()
     }
 }
@@ -1615,10 +1627,10 @@ fn sync_death(id: i32, script_int_0: i32, duration_type: i32) -> EffectData {
         id,
         kind: TYPE_DEATH,
         duration_type,
-        script: Arguments {
+        script: DataArrays::from(Lists {
             ints: vec![script_int_0],
-            ..Arguments::default()
-        },
+            ..Lists::default()
+        }),
         ..EffectData::default()
     }
 }
@@ -1705,7 +1717,7 @@ fn which_effects_are_sync() {
 fn a_sync_effects_partner_is_the_named_creature_or_the_creator() {
     let (attacker, victim) = (1, 2);
     let names_none = EffectData {
-        script: Arguments::default(),
+        script: DataArrays::default(),
         ..half(1, TYPE_GRABBING, attacker, GRAB, victim)
     };
     struct Case {
@@ -2215,10 +2227,10 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
         };
         let before = state_of(&w, holder).clone();
         let mut e = EffectData {
-            engine: Arguments {
+            engine: DataArrays::from(Lists {
                 ints: vec![int0, 0, 0, int3],
                 ..Default::default()
-            },
+            }),
             ..half(VICTIMS, TYPE_GRABBED, creator, GRAB, other)
         };
         rule(&mut w, Some(&PAIR_ROWS), |f| {
@@ -2318,10 +2330,10 @@ fn a_makers_unplaced_half_sets_its_dwarf_offset() {
         w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
         let maker = if made_by_holder { holder } else { other };
         let mut e = EffectData {
-            engine: Arguments {
+            engine: DataArrays::from(Lists {
                 ints: vec![0, 0, 0, int3],
                 ..Default::default()
-            },
+            }),
             ..half(1, TYPE_GRABBING, maker, GRAB, other)
         };
         rule(&mut w, Some(&PAIR_ROWS), |f| {
@@ -2408,10 +2420,10 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
             Lender::Gone => GONE,
         };
         let mut e = EffectData {
-            engine: Arguments {
+            engine: DataArrays::from(Lists {
                 flags: marks.to_vec(),
-                ..Arguments::default()
-            },
+                ..Lists::default()
+            }),
             ..half(VICTIMS, TYPE_GRABBED, creator, GRAB, holder)
         };
         crate::game::effects::sync_pair::release(&mut w, Some(&PAIR_ROWS), holder, &mut e);
@@ -2424,7 +2436,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
             })
             .collect();
         assert_eq!(w.sync_effects_removed, expected, "{case}: the host's part");
-        assert_eq!(e.engine.flags, marks_after, "{case}: the marks");
+        assert_eq!(e.engine.flags(), marks_after, "{case}: the marks");
         assert_eq!(
             controller_counts(&w, holder),
             Some(i32::from(controller_back)),
@@ -2441,14 +2453,14 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
     let mut w = World::default();
     let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
     let mut e = EffectData {
-        engine: Arguments {
+        engine: DataArrays::from(Lists {
             flags: vec![1, 0, 1],
-            ..Arguments::default()
-        },
+            ..Lists::default()
+        }),
         ..half(1, TYPE_GRABBED, door, GRAB, door)
     };
     crate::game::effects::sync_pair::release(&mut w, Some(&PAIR_ROWS), door, &mut e);
-    assert_eq!(e.engine.flags, [1, 0, 1], "a placeable keeps its marks");
+    assert_eq!(e.engine.flags(), [1, 0, 1], "a placeable keeps its marks");
     assert!(w.sync_effects_removed.is_empty(), "a placeable");
 }
 
@@ -2458,10 +2470,10 @@ fn holder_of_a_started_effect(w: &mut World, kind: i32) -> u32 {
     set_controller_interaction_count(w, holder, 0);
     w.get_mut(holder).unwrap().state.insert(MANUAL_PLACEMENT, 1);
     let e = EffectData {
-        engine: Arguments {
+        engine: DataArrays::from(Lists {
             flags: vec![1, 0, 1],
-            ..Arguments::default()
-        },
+            ..Lists::default()
+        }),
         ..half(VICTIMS, kind, holder, 0, holder)
     };
     w.get_mut(holder).unwrap().effects.push(e);
@@ -2556,7 +2568,7 @@ fn the_execute_effect_takes_over_what_the_start_took() {
         w.get_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
         let e = &mut w.get_mut(holder).unwrap().effects.list[0];
         e.creator = ogre;
-        e.engine.flags = vec![1, 1, 1];
+        e.engine.set_flags(vec![1, 1, 1]);
         taken_over_by_its_command(&mut w, holder, TYPE_GRABBED, looping);
         assert!(!list_of(&w, holder)[0].took(Taken::Tree), "{case}: the tree");
         rule(&mut w, Some(&PAIR_ROWS), |f| {

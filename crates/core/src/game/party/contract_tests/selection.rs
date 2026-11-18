@@ -397,7 +397,7 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
     let (to, q) = given.iter().find(|(_, q)| q.event.kind == ON_SELECT).unwrap();
     assert_eq!((*to, q.event.target), (a, a));
     assert!(
-        q.event.objects.is_empty() && q.event.ints.is_empty() && q.event.strings.is_empty(),
+        q.event.data.objects().is_empty() && q.event.data.ints().is_empty() && q.event.data.strings().is_empty(),
         "no data"
     );
 

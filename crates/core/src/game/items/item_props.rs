@@ -114,11 +114,11 @@ impl Functions<'_> {
         }
         let mut e = crate::game::effects::record::new_effect(self.game.world, self.game.tables, kind, creator);
         e.duration_type = DURATION_EQUIPPED;
-        e.script.ints = vec![
+        e.script.set_ints(vec![
             crate::game::items::item_props::property_int(self.game.tables, id, "Int0"),
             crate::game::items::item_props::property_int(self.game.tables, id, "Int1"),
-        ];
-        e.script.floats = floats.to_vec();
+        ]);
+        e.script.set_floats(floats.to_vec());
         Some(e)
     }
 
@@ -295,8 +295,8 @@ impl Functions<'_> {
             let mut e = EventData::new(EVENT_ITEM_ONHIT);
             e.creator = creator;
             e.target = target;
-            e.objects = vec![creator, item];
-            e.ints = vec![id, power];
+            e.data.set_objects(vec![creator, item]);
+            e.data.set_ints(vec![id, power]);
             // `AddEventDeltaTime(0, 0, item, item, 10, ev)` (0x00758210): due now, behind the events due with it, and
             // waiting while the world is held. A delay of 0 is always below a day, so the call never refuses.
             self.game.world.add_event_delta_time(item, 0, 0, e, None);

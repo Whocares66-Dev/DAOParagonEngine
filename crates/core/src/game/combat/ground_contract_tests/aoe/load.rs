@@ -170,10 +170,10 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
         if named {
             w.get_mut(c).unwrap().effects.push(EffectData {
                 kind: crate::game::effects::TYPE_AOE,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     objects: vec![aoe],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..Default::default()
             });
         }
@@ -211,7 +211,7 @@ fn in_the_loading_mode_an_attach_lists_its_creature_owner() {
         }
         let mut e = aoe_effect(SPHERE_ROW);
         apply(&mut w, c, &mut e);
-        let aoe = e.script.objects[0];
+        let aoe = e.script.objects()[0];
         assert_eq!(regions(&w, c), [aoe], "{case}: listed once");
         let want = if enter { vec![(aoe, ENTER, c)] } else { Vec::new() };
         assert_eq!(crossings(&mut w), want, "{case}");

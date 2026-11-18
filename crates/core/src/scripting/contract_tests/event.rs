@@ -46,9 +46,9 @@ fn event_makes_a_new_event_of_the_type_from_the_scripts_object() {
         assert_eq!(e, empty, "{case}: every list empty");
         let other = call(&mut w, caller, EVENT, &[I(kind)]);
         let set = call(&mut w, caller, SET_EVENT_INTEGER, &[one(&made).clone(), I(0), I(9)]);
-        assert_eq!(event_of(&w, one(&set)).ints, [9], "{case}");
+        assert_eq!(event_of(&w, one(&set)).data.ints(), [9], "{case}");
         assert!(
-            event_of(&w, one(&other)).ints.is_empty(),
+            event_of(&w, one(&other)).data.ints().is_empty(),
             "{case}: each call its own event"
         );
     }
@@ -78,7 +78,7 @@ fn is_event_valid_answers_by_the_type_alone() {
         let e = match kind {
             Some(kind) => {
                 let mut e = event(kind, hero, OBJECT_INVALID);
-                e.ints = vec![9];
+                e.data.set_ints(vec![9]);
                 kept_event(&mut w, e)
             }
             None => null_event(&mut w),
@@ -117,7 +117,7 @@ fn an_events_type_creator_and_target_read_as_stored() {
         let mut w = world();
         let hero = w.hero();
         let mut stored = event(9, STRAY, 0x2222);
-        stored.ints = vec![77];
+        stored.data.set_ints(vec![77]);
         let e = if null {
             null_event(&mut w)
         } else {
@@ -191,34 +191,34 @@ impl List {
     /// An event of type 5 holding `items` in this list, and 9 in each other list.
     fn holding(self, items: &[i32]) -> EventData {
         let mut e = event(5, OBJECT_INVALID, OBJECT_INVALID);
-        e.ints = vec![9];
-        e.floats = vec![9.0];
-        e.objects = vec![9];
-        e.strings = vec!["9".into()];
+        e.data.set_ints(vec![9]);
+        e.data.set_floats(vec![9.0]);
+        e.data.set_objects(vec![9]);
+        e.data.set_strings(vec!["9".into()]);
         match self {
-            List::Ints => e.ints = items.to_vec(),
-            List::Floats => e.floats = items.iter().map(|&n| n as f32).collect(),
-            List::Objects => e.objects = items.iter().map(|&n| n as u32).collect(),
-            List::Strings => e.strings = items.iter().map(i32::to_string).collect(),
+            List::Ints => e.data.set_ints(items.to_vec()),
+            List::Floats => e.data.set_floats(items.iter().map(|&n| n as f32).collect()),
+            List::Objects => e.data.set_objects(items.iter().map(|&n| n as u32).collect()),
+            List::Strings => e.data.set_strings(items.iter().map(i32::to_string).collect()),
         }
         e
     }
     /// The length of this list in `e`.
     fn len(self, e: &EventData) -> usize {
         match self {
-            List::Ints => e.ints.len(),
-            List::Floats => e.floats.len(),
-            List::Objects => e.objects.len(),
-            List::Strings => e.strings.len(),
+            List::Ints => e.data.ints().len(),
+            List::Floats => e.data.floats().len(),
+            List::Objects => e.data.objects().len(),
+            List::Strings => e.data.strings().len(),
         }
     }
     /// `e` with this list emptied.
     fn without(self, mut e: EventData) -> EventData {
         match self {
-            List::Ints => e.ints.clear(),
-            List::Floats => e.floats.clear(),
-            List::Objects => e.objects.clear(),
-            List::Strings => e.strings.clear(),
+            List::Ints => e.data.set_ints(Vec::new()),
+            List::Floats => e.data.set_floats(Vec::new()),
+            List::Objects => e.data.set_objects(Vec::new()),
+            List::Strings => e.data.set_strings(Vec::new()),
         }
         e
     }
@@ -406,7 +406,7 @@ fn an_events_type_or_creator_is_set_in_a_copy() {
         let mut w = world();
         let hero = w.hero();
         let mut given = event(6, hero, 8);
-        given.ints = vec![0, 8];
+        given.data.set_ints(vec![0, 8]);
         let e = kept_event(&mut w, given.clone());
         let pushed = call(&mut w, hero, command, &[e.clone(), value]);
         assert_eq!(event_of(&w, one(&pushed)), changed(given.clone()), "{case}");
@@ -610,7 +610,7 @@ fn get_current_event_answers_a_copy_of_the_running_objects_own() {
         let other = object_in(&mut w, a, ObjectType::Creature, "d", "");
         let (module, party) = (w.module(), w.party());
         let mut handled = event(7, holder, OBJECT_INVALID);
-        handled.ints = vec![11, 12];
+        handled.data.set_ints(vec![11, 12]);
         let currents = [
             (holder, handled.clone()),
             (a, EventData::new(3)),
@@ -639,7 +639,7 @@ fn get_current_event_answers_a_copy_of_the_running_objects_own() {
     let mut w = world();
     let c = creature(&mut w, "");
     let mut handled = event(7, c, OBJECT_INVALID);
-    handled.ints = vec![11, 12];
+    handled.data.set_ints(vec![11, 12]);
     w.get_mut(c).unwrap().current_event = Some(handled.clone());
     let got = call(&mut w, c, GET_CURRENT_EVENT, &[]);
     let set = call(&mut w, c, SET_EVENT_INTEGER, &[one(&got).clone(), I(0), I(99)]);
@@ -825,14 +825,14 @@ fn set_event_location_changes_only_the_vector() {
     let mut p = stage();
     let c = p.c;
     let mut e = event(SCRIPTS_OWN, c, c);
-    e.ints = vec![4, 5];
-    e.objects = vec![c];
+    e.data.set_ints(vec![4, 5]);
+    e.data.set_objects(vec![c]);
     let ev = kept_event(&mut p.w, e.clone());
     let ev = set_event_vector(&mut p, ev, 0, Vec3::new(1.0, 2.0, 3.0));
     let mut got = event_of(&p.w, &ev);
     let at = p.cmd(GET_EVENT_LOCATION, &[ev, I(0)]);
     assert_eq!(p.cmd(GET_POSITION_FROM_LOCATION, &at), floats(Vec3::new(1.0, 2.0, 3.0)));
-    got.locations.clear();
+    got.data.set_vectors(Vec::new());
     assert_eq!(got, e);
 }
 

@@ -87,7 +87,7 @@ fn impacts(w: &mut World) -> Vec<(u32, Vec<u32>)> {
     due(w)
         .into_iter()
         .filter(|(_, _, e)| e.kind == ATTACK_IMPACT)
-        .map(|(to, _, e)| (to, e.objects))
+        .map(|(to, _, e)| (to, e.data.objects().to_vec()))
         .collect()
 }
 
@@ -939,7 +939,7 @@ fn a_homing_projectile_lands_on_its_target() {
     let found = due(&mut w);
     let [(to, _, e)] = &found[..] else { panic!("{found:?}") };
     assert_eq!((*to, e.kind, e.creator), (me, ATTACK_IMPACT, h));
-    assert_eq!(e.locations[0].position, position_of(&w, target));
+    assert_eq!(e.data.vectors()[0], position_of(&w, target));
 }
 
 /// When a ballistic projectile is fired, the projectile shall land on its point, or, too slow to reach it, be removed
@@ -970,7 +970,7 @@ fn a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch() {
             };
             assert_eq!((e.kind, e.creator), (ATTACK_IMPACT, shot), "{case}");
             assert!(
-                near_by(e.locations[0].position, Vec3::new(0.0, 20.0, 0.0), 1e-3),
+                near_by(e.data.vectors()[0], Vec3::new(0.0, 20.0, 0.0), 1e-3),
                 "{case}: {e:?}"
             );
         } else {
@@ -1090,10 +1090,10 @@ fn no_impact_is_raised_without_an_event_target() {
 #[test]
 fn the_impacts_ints_are_the_records_and_the_base_item() {
     let (mut w, id, _, _) = impacting(7);
-    let a = land(&mut w, id).remove(0).2.ints;
+    let a = land(&mut w, id).remove(0).2.data.ints().to_vec();
     let (mut w, id, _, _) = impacting(0);
-    let b = land(&mut w, id).remove(0).2.ints;
-    let c = swept(&[40]).3.remove(0).2.ints;
+    let b = land(&mut w, id).remove(0).2.data.ints().to_vec();
+    let c = swept(&[40]).3.remove(0).2.data.ints().to_vec();
     struct Case {
         case: &'static str,
         ints: Vec<i32>,
@@ -1116,9 +1116,9 @@ fn the_impacts_ints_are_the_records_and_the_base_item() {
 #[test]
 fn the_impacts_objects_are_the_event_target_then_the_struck() {
     let (mut w, id, receiver, _) = impacting(0);
-    let landing = land(&mut w, id).remove(0).2.objects;
+    let landing = land(&mut w, id).remove(0).2.data.objects().to_vec();
     let (_, _, sreceiver, mut found) = swept(&[42, 40, 41]);
-    let sweep = found.remove(0).2.objects;
+    let sweep = found.remove(0).2.data.objects().to_vec();
     struct Case {
         case: &'static str,
         objects: Vec<u32>,
@@ -1141,13 +1141,10 @@ fn the_impacts_objects_are_the_event_target_then_the_struck() {
 fn the_impacts_place_is_where_the_projectile_is() {
     let (mut w, id, _, _) = impacting(0);
     let e = land(&mut w, id).remove(0).2;
-    assert_eq!(e.locations[0].position, Vec3::new(1.0, 2.0, 3.0), "a landing");
+    assert_eq!(e.data.vectors()[0], Vec3::new(1.0, 2.0, 3.0), "a landing");
     let (w, id, e) = turning_strike();
     assert!(near(position_of(&w, id), Vec3::new(1.0, 1.0, 0.0)), "it moved on");
-    assert!(
-        near(e.locations[0].position, Vec3::new(1.0, 0.0, 0.0)),
-        "a sweep: {e:?}"
-    );
+    assert!(near(e.data.vectors()[0], Vec3::new(1.0, 0.0, 0.0)), "a sweep: {e:?}");
 }
 
 /// When a projectile raises ATTACK_IMPACT, the projectile shall immediately make its vector 1 its model's Y axis, the
@@ -1533,7 +1530,14 @@ fn a_bolt_strikes_the_creatures_its_rays_pass_through() {
         let mut struck = Vec::new();
         for (_, _, e) in due(&mut w) {
             // The landing's object 1 is the record's target, -1 (0x007E88A8), not one struck.
-            struck.extend(e.objects.iter().skip(1).copied().filter(|&o| o != OBJECT_INVALID));
+            struck.extend(
+                e.data
+                    .objects()
+                    .iter()
+                    .skip(1)
+                    .copied()
+                    .filter(|&o| o != OBJECT_INVALID),
+            );
         }
         let name = |o: &u32| names.iter().find(|(c, _)| c == o).map_or("another", |(_, n)| *n);
         let struck: Vec<&str> = struck.iter().map(name).collect();
@@ -1774,12 +1778,12 @@ fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
         (me, INDIVIDUAL_IMPACT, me, me)
     );
     assert_eq!(
-        (q.event.objects.as_slice(), q.event.ints.as_slice()),
+        (q.event.data.objects(), q.event.data.ints()),
         (&[caster, them, area][..], &[12][..])
     );
-    assert_eq!(q.event.floats, [1.0, 2.0, 3.0]);
+    assert_eq!(q.event.data.floats(), [1.0, 2.0, 3.0]);
     assert_eq!(
-        (q.event.strings.as_slice(), q.script.as_deref()),
+        (q.event.data.strings(), q.script.as_deref()),
         (&["contract".to_owned()][..], Some("contract"))
     );
 }

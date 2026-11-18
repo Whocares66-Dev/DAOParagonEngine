@@ -62,7 +62,7 @@ fn wait_of(seconds: f32) -> CommandData {
 fn completes(w: &mut World, o: u32) -> Vec<(i32, i32)> {
     std::iter::from_fn(|| w.next_given_to())
         .filter(|(to, q)| *to == o && q.event.kind == COMMAND_COMPLETE)
-        .map(|(_, q)| (q.event.ints[0], q.event.ints[1]))
+        .map(|(_, q)| (q.event.data.ints()[0], q.event.data.ints()[1]))
         .collect()
 }
 
@@ -1075,8 +1075,8 @@ fn command_complete_names_the_owner_the_commands_object_its_type_and_its_result(
         }
         let e = the_complete(&mut w);
         assert_eq!((e.kind, e.creator, e.target), (COMMAND_COMPLETE, c, c), "{case}");
-        let object = |i: usize| e.objects.get(i).copied().unwrap_or(OBJECT_INVALID);
-        let int = |i: usize| e.ints.get(i).copied().unwrap_or(0);
+        let object = |i: usize| e.data.objects().get(i).copied().unwrap_or(OBJECT_INVALID);
+        let int = |i: usize| e.data.ints().get(i).copied().unwrap_or(0);
         assert_eq!(object(0), c, "{case}");
         assert_eq!(object(1), if object_1 { t } else { OBJECT_INVALID }, "{case}");
         assert_eq!((int(0), int(1), int(2)), (kind, result, int_2), "{case}");
@@ -1098,7 +1098,7 @@ fn command_complete_names_the_owner_the_commands_object_its_type_and_its_result(
     w.complete(c, SUCCESSFUL);
     w.advance_step();
     assert_eq!(
-        the_complete(&mut w).objects,
+        the_complete(&mut w).data.objects(),
         [c, t, OBJECT_INVALID],
         "a success's event"
     );
@@ -1123,9 +1123,9 @@ fn command_complete_names_the_blocker_of_a_creatures_minus_nine() {
         let _ = completes(&mut w, o);
         failed(&mut w, o, of(WAIT), result);
         let e = the_complete(&mut w);
-        assert_eq!(e.ints[1], result, "{case}");
+        assert_eq!(e.data.ints()[1], result, "{case}");
         assert_eq!(
-            e.objects.get(2).copied().unwrap_or(OBJECT_INVALID),
+            e.data.objects().get(2).copied().unwrap_or(OBJECT_INVALID),
             if named { blocker } else { OBJECT_INVALID },
             "{case}"
         );
@@ -1297,7 +1297,7 @@ fn a_clears_command_complete_is_queued_for_the_next_drain() {
         .collect();
     assert_eq!(queued.len(), 1);
     let q = queued.remove(0);
-    assert_eq!((q.at, q.event.target, q.event.ints[1]), (4.0, c, CLEARED));
+    assert_eq!((q.at, q.event.target, q.event.data.ints()[1]), (4.0, c, CLEARED));
 }
 
 /// Whenever the world is held, the delayed event queue shall keep a clear's COMMAND_COMPLETE until the hold ends, and a

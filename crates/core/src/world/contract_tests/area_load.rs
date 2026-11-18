@@ -141,7 +141,7 @@ fn the_load_events_come_from_the_controlled_creature() {
             let step = SAVED_LOAD_STEP * i32::from(saved);
             let mut events = Vec::new();
             while let Some((to, q)) = w.next_due_to() {
-                let args = q.event.ints.len() + q.event.strings.len() + q.event.objects.len();
+                let args = q.event.data.ints().len() + q.event.data.strings().len() + q.event.data.objects().len();
                 events.push((to, q.event.kind, q.event.creator, q.event.target, args));
             }
             let kinds = [

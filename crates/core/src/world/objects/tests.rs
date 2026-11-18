@@ -1599,11 +1599,11 @@ fn a_visual_effects_location_and_the_traps() {
     let placed = Value::Engine(Engine {
         kind: EFFECT,
         id: world.keep(EngineData::Effect(crate::game::effects::EffectData {
-            script: crate::game::effects::Arguments {
+            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 objects: vec![area],
                 vectors: vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..e.clone()
         })),
     });
@@ -1948,7 +1948,7 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     }
     assert_eq!(world.visuals.played_once().len(), 1);
     let (target, e) = &world.visuals.played_once()[0];
-    assert_eq!((*target, e.script.ints.as_slice(), e.creator), (c, &[1514][..], c));
+    assert_eq!((*target, e.script.ints(), e.creator), (c, &[1514][..], c));
     // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
     crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut world));
     assert!(world.get(c).unwrap().effects.is_empty());

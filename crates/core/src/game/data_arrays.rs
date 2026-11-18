@@ -1,0 +1,219 @@
+//! The exe's `CDataArrays` (constructor 0x00A59E10, 0x20 bytes): seven lists read and written by index, the integers
+//! (+4), floats (+8), flags (+0xC), objects (+0x10), strings (+0x14), vectors (+0x18) and quaternions (+0x1C). It is one
+//! class with several holders: an event's base (`CScriptEvent` derives from it, its constructor 0x0069BAC0 calling this
+//! one first), an effect's two blocks (`CGameEffect` derives from it for the script's arguments and holds a second at
+//! +0x54 for the engine's), a command's parameters (`Command` +4) and a sub-action's data. Here it is [`DataArrays`], one
+//! type for every holder, its lists private, so every write goes through the setters' one rule below.
+//!
+//! **The setters' rule** (`SetInteger` 0x00A5B710, `SetFloat` 0x00A5B7D0, `SetFlag` 0x00A5B890, `SetObject` 0x00A5B950,
+//! `SetString` 0x00A5BA10, `SetVector` 0x00A5A9B0): the index is unsigned; at or past the end the list grows to index + 1,
+//! the new places zero (an object's too: `SetObject` resizes a `vector<unsigned int>`); -1 resizes the list to 0 and the
+//! value goes to the list's static default, so it is lost. An index below -1 asks for four thousand million places,
+//! more than the exe's process can hold; here such a write changes nothing.
+//!
+//! **The getters** answer a default past the end: 0, 0.0, flag 0, object -1 (`GetObject` 0x00A5A2B0), the empty string
+//! (`GetString` 0x00A5A2E0), the zero vector (`GetVector` 0x00A59F10). A reader takes a list whole ([`DataArrays::ints`]
+//! and its kin) and reads it with its own default, as the exe's callers each do.
+//!
+//! **Whole lists.** A save writes and reads the block list by list (`CDataArrays::WriteToSave` 0x00A5AA60,
+//! `ReadFromSave` 0x00A5BAD0), and a few makers fill a list in one go; [`Lists`] is the block taken apart and put
+//! together whole.
+
+use crate::math::{Quat, Vec3};
+
+/// The exe's `CDataArrays`: seven lists read and written by index, each empty until written.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DataArrays {
+    ints: Vec<i32>,
+    floats: Vec<f32>,
+    /// Each a 32-bit word (`SetFlag` resizes a `vector<unsigned int>`), saved as a byte (0x4103).
+    flags: Vec<i32>,
+    objects: Vec<u32>,
+    strings: Vec<String>,
+    vectors: Vec<Vec3>,
+    /// No `CDataArrays` setter writes this list: it is carried for the save alone.
+    quaternions: Vec<Quat>,
+}
+
+/// The block as a save holds it, list by list: to build one whole (a load, a maker that fills a list in one go) and to
+/// take one apart (the save).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lists {
+    pub ints: Vec<i32>,
+    pub floats: Vec<f32>,
+    pub flags: Vec<i32>,
+    pub objects: Vec<u32>,
+    pub strings: Vec<String>,
+    pub vectors: Vec<Vec3>,
+    pub quaternions: Vec<Quat>,
+}
+
+impl From<Lists> for DataArrays {
+    fn from(l: Lists) -> Self {
+        Self {
+            ints: l.ints,
+            floats: l.floats,
+            flags: l.flags,
+            objects: l.objects,
+            strings: l.strings,
+            vectors: l.vectors,
+            quaternions: l.quaternions,
+        }
+    }
+}
+
+impl From<DataArrays> for Lists {
+    fn from(d: DataArrays) -> Self {
+        Self {
+            ints: d.ints,
+            floats: d.floats,
+            flags: d.flags,
+            objects: d.objects,
+            strings: d.strings,
+            vectors: d.vectors,
+            quaternions: d.quaternions,
+        }
+    }
+}
+
+/// The setters' rule for an index taken as given (`usize`): the list grown to the index with `zero`, then the value put.
+fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
+    if list.len() <= index {
+        list.resize(index + 1, zero);
+    }
+    list[index] = value;
+}
+
+/// The setters' rule for an index a script gave (`i32`): -1 empties the list and loses the value; below -1 nothing.
+fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
+    match usize::try_from(index) {
+        Ok(i) => put(list, i, zero, value),
+        Err(_) if index == -1 => list.clear(),
+        Err(_) => {}
+    }
+}
+
+impl DataArrays {
+    /// The block as a save holds it, list by list.
+    pub fn to_lists(&self) -> Lists {
+        self.clone().into()
+    }
+
+    /// The integers.
+    pub fn ints(&self) -> &[i32] {
+        &self.ints
+    }
+    /// The floats.
+    pub fn floats(&self) -> &[f32] {
+        &self.floats
+    }
+    /// The flags, each a word.
+    pub fn flags(&self) -> &[i32] {
+        &self.flags
+    }
+    /// The objects.
+    pub fn objects(&self) -> &[u32] {
+        &self.objects
+    }
+    /// The strings.
+    pub fn strings(&self) -> &[String] {
+        &self.strings
+    }
+    /// The vectors.
+    pub fn vectors(&self) -> &[Vec3] {
+        &self.vectors
+    }
+    /// Whether flag `index` is set: its word not 0, a flag past the end clear (`GetFlag` 0x00A5A280 answers 0 there).
+    pub fn is_flag_set(&self, index: usize) -> bool {
+        self.flags.get(index).is_some_and(|f| *f != 0)
+    }
+
+    /// `SetInteger` (0x00A5B710).
+    pub fn set_int(&mut self, index: usize, value: i32) {
+        put(&mut self.ints, index, 0, value);
+    }
+    /// `SetFloat` (0x00A5B7D0).
+    pub fn set_float(&mut self, index: usize, value: f32) {
+        put(&mut self.floats, index, 0.0, value);
+    }
+    /// `SetFlag` (0x00A5B890).
+    pub fn set_flag(&mut self, index: usize, value: i32) {
+        put(&mut self.flags, index, 0, value);
+    }
+    /// `SetObject` (0x00A5B950): the gap the id 0, the resize's zero.
+    pub fn set_object(&mut self, index: usize, value: u32) {
+        put(&mut self.objects, index, 0, value);
+    }
+    /// `SetVector` (0x00A5A9B0).
+    pub fn set_vector(&mut self, index: usize, value: Vec3) {
+        put(&mut self.vectors, index, Vec3::ZERO, value);
+    }
+
+    /// `SetInteger` at an index a script gave.
+    pub fn set_int_at(&mut self, index: i32, value: i32) {
+        put_at(&mut self.ints, index, 0, value);
+    }
+    /// `SetFloat` at an index a script gave.
+    pub fn set_float_at(&mut self, index: i32, value: f32) {
+        put_at(&mut self.floats, index, 0.0, value);
+    }
+    /// `SetObject` at an index a script gave.
+    pub fn set_object_at(&mut self, index: i32, value: u32) {
+        put_at(&mut self.objects, index, 0, value);
+    }
+    /// `SetString` at an index a script gave.
+    pub fn set_string_at(&mut self, index: i32, value: String) {
+        put_at(&mut self.strings, index, String::new(), value);
+    }
+    /// `SetVector` at an index a script gave.
+    pub fn set_vector_at(&mut self, index: i32, value: Vec3) {
+        put_at(&mut self.vectors, index, Vec3::ZERO, value);
+    }
+
+    /// The integers set from 0 up, in order, the list holding these alone: a maker's run of setters.
+    pub fn set_ints(&mut self, values: Vec<i32>) {
+        self.ints = values;
+    }
+    /// The floats set from 0 up.
+    pub fn set_floats(&mut self, values: Vec<f32>) {
+        self.floats = values;
+    }
+    /// The flags set from 0 up.
+    pub fn set_flags(&mut self, values: Vec<i32>) {
+        self.flags = values;
+    }
+    /// The objects set from 0 up.
+    pub fn set_objects(&mut self, values: Vec<u32>) {
+        self.objects = values;
+    }
+    /// The strings set from 0 up.
+    pub fn set_strings(&mut self, values: Vec<String>) {
+        self.strings = values;
+    }
+    /// The vectors set from 0 up.
+    pub fn set_vectors(&mut self, values: Vec<Vec3>) {
+        self.vectors = values;
+    }
+
+    /// The integer set at the list's end.
+    pub fn push_int(&mut self, value: i32) {
+        self.ints.push(value);
+    }
+    /// The float set at the list's end.
+    pub fn push_float(&mut self, value: f32) {
+        self.floats.push(value);
+    }
+    /// The object set at the list's end.
+    pub fn push_object(&mut self, value: u32) {
+        self.objects.push(value);
+    }
+
+    /// The objects set at the list's end, in order.
+    pub fn extend_objects(&mut self, values: impl IntoIterator<Item = u32>) {
+        self.objects.extend(values);
+    }
+    /// The vectors set at the list's end, in order.
+    pub fn extend_vectors(&mut self, values: impl IntoIterator<Item = Vec3>) {
+        self.vectors.extend(values);
+    }
+}

@@ -185,8 +185,8 @@ impl Functions<'_> {
         let mut e = EventData::new(kind);
         e.creator = recipient;
         e.target = recipient;
-        e.objects = vec![item];
-        e.ints = vec![i32::from(now)];
+        e.data.set_objects(vec![item]);
+        e.data.set_ints(vec![i32::from(now)]);
         if now {
             if let Err(error) = self.run_on_object(recipient, e) {
                 self.game.print(format!("event {kind} of {recipient}: {error}"));

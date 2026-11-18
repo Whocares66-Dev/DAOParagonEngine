@@ -995,7 +995,7 @@ pub(super) fn cast_record(w: &mut World, c: u32, record: CastRecord) {
 /// The events due now, in order, taken: (to whom, kind, objects).
 pub(super) fn due(w: &mut World) -> Vec<(u32, i32, Vec<u32>)> {
     std::iter::from_fn(|| w.next_due_to())
-        .map(|(to, q)| (to, q.event.kind, q.event.objects))
+        .map(|(to, q)| (to, q.event.kind, q.event.data.objects().to_vec()))
         .collect()
 }
 
@@ -1211,14 +1211,11 @@ pub(super) fn effect_listed(w: &World, c: u32, id: i32) -> bool {
 /// the first and a script the second.
 pub(super) fn with_effect_ints(w: &mut World, c: u32, id: i32, engine_row: i32, script_int0: i32) {
     for e in w.get_mut(c).unwrap().effects.iter_mut().filter(|e| e.id == id) {
-        if e.engine.ints.len() < 3 {
-            e.engine.ints.resize(3, 0);
+        e.engine.set_int(2, engine_row);
+        if e.script.ints().is_empty() {
+            e.script.push_int(0);
         }
-        e.engine.ints[2] = engine_row;
-        if e.script.ints.is_empty() {
-            e.script.ints.push(0);
-        }
-        e.script.ints[0] = script_int0;
+        e.script.set_int(0, script_int0);
     }
 }
 

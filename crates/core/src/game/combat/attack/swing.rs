@@ -152,8 +152,8 @@ pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: b
     let mut e = EventData::new(COMMAND_PENDING);
     e.creator = attacker;
     e.target = attacker;
-    e.ints = vec![crate::game::commands::ATTACK, 1];
-    e.objects = vec![attacker, target];
+    e.data.set_ints(vec![crate::game::commands::ATTACK, 1]);
+    e.data.set_objects(vec![attacker, target]);
     if let Err(error) = delivery::run_on_object(game, attacker, e) {
         game.print(format!("COMMAND_PENDING of {attacker}: {error}"));
     }
@@ -476,8 +476,8 @@ pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swin
         let mut e = EventData::new(ATTACK_IMPACT);
         e.creator = attacker;
         e.target = target;
-        e.objects = vec![attacker, target];
-        e.ints = vec![hand.result, hand.effect];
+        e.data.set_objects(vec![attacker, target]);
+        e.data.set_ints(vec![hand.result, hand.effect]);
         let at = world.now;
         world.queue_delayed_to(
             attacker,

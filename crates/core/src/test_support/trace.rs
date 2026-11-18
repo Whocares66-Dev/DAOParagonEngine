@@ -120,7 +120,7 @@ pub(crate) fn seen(world: &mut World) -> Vec<Seen> {
             to,
             kind: e.kind,
             creator: e.creator,
-            ints: e.ints,
+            ints: e.data.ints().to_vec(),
         })
         .collect();
     let queued = world.take_due_for_test();
@@ -128,7 +128,7 @@ pub(crate) fn seen(world: &mut World) -> Vec<Seen> {
         to,
         kind: e.kind,
         creator: e.creator,
-        ints: e.ints,
+        ints: e.data.ints().to_vec(),
     }));
     out
 }

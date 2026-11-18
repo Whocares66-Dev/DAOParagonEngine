@@ -14,22 +14,10 @@ use super::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, PLAY_ANIMATION, Subaction,
     TURN, USE_ABILITY, WAIT,
 };
+use crate::game::data_arrays::{DataArrays, Lists};
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-
-/// The exe's parameter block as a save holds it (`CDataArrays`): each array whole, by index, as the constructors' setters
-/// left it. Its quaternions, which no command made here uses, are not carried.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DataArrays {
-    pub ints: Vec<i32>,
-    pub floats: Vec<f32>,
-    /// The flags, each the int the save's list holds (0x4103).
-    pub flags: Vec<i32>,
-    pub objects: Vec<u32>,
-    pub strings: Vec<String>,
-    pub vectors: Vec<Vec3>,
-}
 
 /// A command of an object's queue, or the one it has under way, as a save holds it (`CMD1`): commands.gda's row, the
 /// static byte (0x4154), the player-issued word (0x4156, where the save has it) and the parameter block (0x4155).
@@ -54,8 +42,8 @@ impl CommandData {
     /// and a vector again.
     pub fn from_saved(c: &SavedCommand, area: u32, facing: f32) -> Self {
         let d = &c.data;
-        let int = |i: usize| d.ints.get(i).copied().unwrap_or(0);
-        let flag = |i: usize| d.flags.get(i).is_some_and(|b| *b != 0);
+        let int = |i: usize| d.ints().get(i).copied().unwrap_or(0);
+        let flag = |i: usize| d.flags().get(i).is_some_and(|b| *b != 0);
         let at = |position: Vec3, toward: Option<Vec3>| {
             let place = Location {
                 area,
@@ -70,11 +58,11 @@ impl CommandData {
         };
         let mut out = CommandData {
             kind: i32::from(c.kind),
-            ints: d.ints.clone(),
-            floats: d.floats.clone(),
-            objects: d.objects.clone(),
-            strings: d.strings.clone(),
-            flags: d.flags.iter().map(|b| *b != 0).collect(),
+            ints: d.ints().to_vec(),
+            floats: d.floats().to_vec(),
+            objects: d.objects().to_vec(),
+            strings: d.strings().to_vec(),
+            flags: d.flags().iter().map(|b| *b != 0).collect(),
             is_static: c.is_static,
             // The record's player-issued word, field 0x4156 where the save has it (`Command::Read` 0x00744DF0, read at
             // 0x00744E6C).
@@ -94,36 +82,36 @@ impl CommandData {
                 out.floats.clear();
             }
             // Vector 0 the direction (0x0066E9D0).
-            TURN => out.vectors.clone_from(&d.vectors),
+            TURN => out.vectors = d.vectors().to_vec(),
             // Int 2 the forced result, object 0 the target (0x0066E710).
             ATTACK => out.ints = vec![int(2)],
             // Int 0 the ability, object 0 the target, vector 0 the point, float 0 the conjure time, string 0 the item.
             USE_ABILITY => {
                 out.ints = vec![int(0)];
-                out.floats = vec![d.floats.first().copied().unwrap_or(-1.0)];
-                out.location = d.vectors.first().map(|p| at(*p, None));
+                out.floats = vec![d.floats().first().copied().unwrap_or(-1.0)];
+                out.location = d.vectors().first().map(|p| at(*p, None));
                 out.objects.truncate(1);
             }
             // Vector 0 the position and vector 1 the orientation, flag 1 the run (0x0066F080); the run is also int 0
             // for the host.
             MOVE_TO_LOCATION => {
                 out.ints = vec![i32::from(flag(1))];
-                out.location = d.vectors.first().map(|p| at(*p, d.vectors.get(1).copied()));
+                out.location = d.vectors().first().map(|p| at(*p, d.vectors().get(1).copied()));
             }
-            FLY => out.location = d.vectors.first().map(|p| at(*p, d.vectors.get(1).copied())),
+            FLY => out.location = d.vectors().first().map(|p| at(*p, d.vectors().get(1).copied())),
             // The same, and object 0 the location's area (0x00670010).
             JUMP_TO_LOCATION => {
                 let area = out.objects.first().copied().unwrap_or(area);
                 out.objects.clear();
-                out.location = d.vectors.first().map(|p| Location {
+                out.location = d.vectors().first().map(|p| Location {
                     area,
-                    ..at(*p, d.vectors.get(1).copied())
+                    ..at(*p, d.vectors().get(1).copied())
                 });
             }
             // Vector 5 + i the places' positions alone (0x00673280).
             MOVE_TO_POINTS => {
                 out.locations = d
-                    .vectors
+                    .vectors()
                     .iter()
                     .skip(POINTS_FIRST_VECTOR)
                     .map(|p| Location {
@@ -146,14 +134,14 @@ impl CommandData {
     /// [`Location::unoriented`]: a click's move, which `QueueMoveToLocation` 0x0069EF30 builds with vector 0 alone) writes
     /// none.
     pub fn to_saved(&self) -> SavedCommand {
-        let mut d = DataArrays {
+        let mut d = DataArrays::from(Lists {
             ints: self.ints.clone(),
             floats: self.floats.clone(),
             flags: self.flags.iter().map(|b| i32::from(*b)).collect(),
             objects: self.objects.clone(),
             strings: self.strings.clone(),
-            vectors: Vec::new(),
-        };
+            ..Lists::default()
+        });
         let int = |i: usize| self.ints.get(i).copied().unwrap_or(0);
         let float = |i: usize| self.floats.get(i).copied().unwrap_or(0.0);
         let place = |l: &Location| {
@@ -162,8 +150,10 @@ impl CommandData {
         };
         match self.kind {
             WAIT => {
-                d.ints = vec![(float(0).max(0.0) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32];
-                d.floats.clear();
+                d.set_ints(vec![
+                    (float(0).max(0.0) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32
+                ]);
+                d.set_floats(Vec::new());
             }
             // The explicit next and the lead are the data's ints 4 and 5 (the idle twitch's lead of 400, `UpdateIdleTwitch`
             // 0x006AB6E0 at 0x006AB890), and a queued block's blend its int 7 (`QueuePlayAnimation` 0x0073D150), which
@@ -177,28 +167,31 @@ impl CommandData {
                 } else {
                     0
                 };
-                d.ints = vec![int(0), 0, int(1), 0, int(4), int(5), 0, blend];
-                d.flags = vec![0, 0, 0, 0, i32::from(int(2) != 0)];
-                d.floats.clear();
+                d.set_ints(vec![int(0), 0, int(1), 0, int(4), int(5), 0, blend]);
+                d.set_flags(vec![0, 0, 0, 0, i32::from(int(2) != 0)]);
+                d.set_floats(Vec::new());
             }
-            TURN => d.vectors.clone_from(&self.vectors),
-            ATTACK => d.ints = vec![0, 0, int(0)],
+            TURN => d.set_vectors(self.vectors.clone()),
+            ATTACK => d.set_ints(vec![0, 0, int(0)]),
             USE_ABILITY => {
-                d.ints = vec![int(0)];
-                d.vectors = vec![self.location.map_or(Vec3::ZERO, |l| l.position)];
-                d.floats = vec![self.floats.first().copied().unwrap_or(-1.0)];
-                d.objects = vec![self.objects.first().copied().unwrap_or(OBJECT_INVALID), OBJECT_INVALID];
+                d.set_ints(vec![int(0)]);
+                d.set_vectors(vec![self.location.map_or(Vec3::ZERO, |l| l.position)]);
+                d.set_floats(vec![self.floats.first().copied().unwrap_or(-1.0)]);
+                d.set_objects(vec![
+                    self.objects.first().copied().unwrap_or(OBJECT_INVALID),
+                    OBJECT_INVALID,
+                ]);
             }
             MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => {
-                d.ints.clear();
-                d.vectors = self.location.iter().flat_map(place).collect();
+                d.set_ints(Vec::new());
+                d.set_vectors(self.location.iter().flat_map(place).collect());
                 if self.kind == JUMP_TO_LOCATION {
-                    d.objects = self.location.iter().map(|l| l.area).collect();
+                    d.set_objects(self.location.iter().map(|l| l.area).collect());
                 }
             }
             MOVE_TO_POINTS => {
-                d.vectors = vec![Vec3::ZERO; POINTS_FIRST_VECTOR];
-                d.vectors.extend(self.locations.iter().map(|l| l.position));
+                d.set_vectors(vec![Vec3::ZERO; POINTS_FIRST_VECTOR]);
+                d.extend_vectors(self.locations.iter().map(|l| l.position));
             }
             _ => {}
         }

@@ -51,7 +51,7 @@ use super::sync_pair;
 use super::totals::{self, Change};
 use super::visuals::{self, VisualApplied};
 use super::{
-    DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_TEMPORARY, EffectData, TABLE_EFFECTS, TYPE_UPKEEP, put,
+    DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_TEMPORARY, EffectData, TABLE_EFFECTS, TYPE_UPKEEP,
 };
 use crate::game::Game;
 use crate::scripting::events::EventData;
@@ -249,7 +249,7 @@ fn follow_with_camera(world: &mut World, tables: Option<&dyn Data>, holder: u32,
         .is_some_and(|f| f != 0);
     if follows {
         world.interface.camera_followed.push(holder);
-        put(&mut e.engine.flags, CAMERA_FOLLOWS_MARK, 0, 1);
+        e.engine.set_flag(CAMERA_FOLLOWS_MARK, 1);
     }
 }
 
@@ -320,11 +320,11 @@ fn apply_visual(world: &mut World, holder: u32, e: &mut EffectData, applying: Ap
 fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify, applying: Applying) -> Applied {
     e.duration_type = DURATION_DEATH;
     e.priority = DEATH_PRIORITY;
-    let row = e.script.ints.first().copied().unwrap_or(0);
-    let unsync = e.script.ints.get(1).copied().unwrap_or(0) == 0;
+    let row = e.script.ints().first().copied().unwrap_or(0);
+    let unsync = e.script.ints().get(1).copied().unwrap_or(0) == 0;
     e.animation = get_death_animation(game.tables, row, unsync, false);
     if unsync {
-        put(&mut e.engine.ints, super::death::ENGINE_INT_UNSYNC, 0, 1);
+        e.engine.set_int(super::death::ENGINE_INT_UNSYNC, 1);
     }
     raise_apply_effect(game, holder, e, notify);
     if e.invalid {
@@ -461,7 +461,7 @@ pub(super) fn remove(game: &mut Game<'_>, holder: u32, id: i32, at: usize, notif
     let Some(e) = listed(game.world, holder, id, at).cloned() else {
         return;
     };
-    if e.engine.flags.get(CAMERA_FOLLOWS_MARK) == Some(&1) {
+    if e.engine.flags().get(CAMERA_FOLLOWS_MARK) == Some(&1) {
         game.world.interface.camera_followed.retain(|&c| c != holder); // 0x007A0928
     }
     match EngineType::of(e.kind) {
@@ -493,7 +493,7 @@ fn remove_engine_type(
             let mut unlinked = e.clone();
             crate::game::combat::aoe::remove_area_of_effect(game.world, &mut unlinked);
             if let Some(listed) = listed_mut(game.world, holder, id, at) {
-                listed.script.objects = unlinked.script.objects;
+                listed.script.set_objects(unlinked.script.objects().to_vec());
             }
         }
         // `RemoveDeathEffectHandler` 0x007A1410: the script told, then the holder's innate visuals shown again.
@@ -514,7 +514,7 @@ fn remove_scripted_type(game: &mut Game<'_>, holder: u32, id: i32, at: usize, mu
     raise_remove_effect(game, holder, &e, notify);
     sync_pair::release(game.world, game.tables, holder, &mut e);
     if let Some(listed) = listed_mut(game.world, holder, id, at) {
-        listed.engine.flags.clone_from(&e.engine.flags);
+        listed.engine.set_flags(e.engine.flags().to_vec());
     }
     if e.kind == TYPE_SIMULATE_DEATH && game.world.get(holder).is_some_and(|o| !holds_death_state(o)) {
         super::death::on_revive(game.world, holder);

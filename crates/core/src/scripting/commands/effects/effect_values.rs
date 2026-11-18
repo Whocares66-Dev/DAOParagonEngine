@@ -1,10 +1,9 @@
 //! The script commands' handlers of an effect value (its constructors, its fields' getters and setters, the local and current effect), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::effects::script_commands::{null_effect, put_at};
+use crate::game::effects::script_commands::null_effect;
 use crate::game::effects::{
-    EffectData, TYPE_AOE, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_MODIFY_PROPERTY, put,
+    EffectData, TYPE_AOE, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_MODIFY_PROPERTY,
 };
-use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     EFFECT_MODIFY_PROPERTY_HOSTILE, GET_EFFECT_ABILITY_ID, GET_EFFECT_ANIMATION, GET_EFFECT_CREATOR,
@@ -75,10 +74,10 @@ impl Functions<'_> {
             return Ok(());
         };
         m.push(match command {
-            GET_EFFECT_INTEGER => Value::Int(e.script.ints.get(i).copied().unwrap_or(0)),
-            GET_EFFECT_FLOAT => Value::Float(e.script.floats.get(i).copied().unwrap_or(0.0)),
-            GET_EFFECT_OBJECT => Value::Object(e.script.objects.get(i).copied().unwrap_or(OBJECT_INVALID)),
-            _ => Value::String(e.script.strings.get(i).cloned().unwrap_or_default().into()),
+            GET_EFFECT_INTEGER => Value::Int(e.script.ints().get(i).copied().unwrap_or(0)),
+            GET_EFFECT_FLOAT => Value::Float(e.script.floats().get(i).copied().unwrap_or(0.0)),
+            GET_EFFECT_OBJECT => Value::Object(e.script.objects().get(i).copied().unwrap_or(OBJECT_INVALID)),
+            _ => Value::String(e.script.strings().get(i).cloned().unwrap_or_default().into()),
         });
         Ok(())
     }
@@ -185,11 +184,11 @@ impl Functions<'_> {
         let ints = vec![m.pop_int()?, m.pop_int()?, m.pop_int()?];
         let creator = crate::game::effects::script_commands::self_creator(self.game.world, m);
         let e = EffectData {
-            script: crate::game::effects::Arguments {
+            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 ints,
                 floats: vec![amount],
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..crate::game::effects::record::new_effect(self.game.world, self.game.tables, TYPE_DAMAGE, creator) // EffectDamage 0x00662870: creator set at 0x006629A6
         };
         let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
@@ -206,12 +205,12 @@ impl Functions<'_> {
         let ints = vec![m.pop_int()?, m.pop_int()?, m.pop_int()?];
         let creator = crate::game::effects::script_commands::self_creator(self.game.world, m);
         let e = EffectData {
-            script: crate::game::effects::Arguments {
+            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 ints,
                 floats: vec![damage],
                 objects: vec![weapon],
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..crate::game::effects::record::new_effect(self.game.world, self.game.tables, TYPE_IMPACT, creator)
         };
         let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
@@ -238,8 +237,8 @@ impl Functions<'_> {
             let change = m.pop_float()?;
             taking &= slot == 0 || property > 0;
             if taking {
-                e.script.ints.push(property);
-                e.script.floats.push(change);
+                e.script.push_int(property);
+                e.script.push_float(change);
             }
         }
         let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
@@ -277,16 +276,16 @@ impl Functions<'_> {
             OBJECT_INVALID
         };
         let mut e = EffectData {
-            script: crate::game::effects::Arguments {
+            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 ints: vec![id],
                 // String::ToLowerAscii first (0x0066271C), so a ".NCS" is cut too and the name is kept in lower case.
                 strings: vec![script.to_ascii_lowercase().replacen(".ncs", "", 1)],
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..crate::game::effects::record::new_effect(self.game.world, self.game.tables, TYPE_AOE, creator)
         };
         if vfx > 0 {
-            put(&mut e.engine.ints, 2, 0, vfx);
+            e.engine.set_int(2, vfx);
         }
         let v = crate::game::effects::script_commands::keep_effect(self.game.world, e);
         m.push(v);
@@ -333,8 +332,8 @@ impl Functions<'_> {
     /// number's own typed pop (`StackPopInteger`, `StackPopFloat`, `StackPopObject`, `StackPopString`), which fails
     /// the command for a value of another type before the effect is looked at, a null effect's too. The value goes
     /// into the script's arguments of the effect (`CDataArrays::SetInteger` and its like: the list grows to the index;
-    /// -1 empties it, [`put_at`]) and the effect is pushed back; for a null effect nothing is written and the null is
-    /// pushed back.
+    /// -1 empties it, [`DataArrays::set_int_at`](crate::game::data_arrays::DataArrays::set_int_at) and its kin) and
+    /// the effect is pushed back; for a null effect nothing is written and the null is pushed back.
     pub(crate) fn set_effect_value(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut e = crate::game::effects::script_commands::pop_effect_or_null(self.game.world, m)?;
         let i = m.pop_int()?;
@@ -342,30 +341,25 @@ impl Functions<'_> {
             SET_EFFECT_INTEGER => {
                 let v = m.pop_int()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(&mut e.script.ints, i, 0, v);
+                    e.script.set_int_at(i, v);
                 }
             }
             SET_EFFECT_FLOAT => {
                 let v = m.pop_float()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(&mut e.script.floats, i, 0.0, v);
+                    e.script.set_float_at(i, v);
                 }
             }
             SET_EFFECT_OBJECT => {
                 let v = m.pop_object()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(
-                        &mut e.script.objects,
-                        i,
-                        crate::scripting::commands::EVENT_OBJECT_FILL,
-                        v,
-                    );
+                    e.script.set_object_at(i, v);
                 }
             }
             _ => {
                 let v = m.pop_string()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(&mut e.script.strings, i, String::new(), v.to_string());
+                    e.script.set_string_at(i, v.to_string());
                 }
             }
         }
@@ -391,30 +385,25 @@ impl Functions<'_> {
             SET_EFFECT_ENGINE_INTEGER => {
                 let v = m.pop_int()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(&mut e.engine.ints, i, 0, v);
+                    e.engine.set_int_at(i, v);
                 }
             }
             SET_EFFECT_ENGINE_VECTOR => {
                 let v = m.pop_vector()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(&mut e.engine.vectors, i, Vec3::ZERO, v);
+                    e.engine.set_vector_at(i, v);
                 }
             }
             SET_EFFECT_ENGINE_FLOAT => {
                 let v = m.pop_float()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(&mut e.engine.floats, i, 0.0, v);
+                    e.engine.set_float_at(i, v);
                 }
             }
             _ => {
                 let v = m.pop_object()?;
                 if let Some(e) = e.as_mut() {
-                    put_at(
-                        &mut e.engine.objects,
-                        i,
-                        crate::scripting::commands::EVENT_OBJECT_FILL,
-                        v,
-                    );
+                    e.engine.set_object_at(i, v);
                 }
             }
         }
@@ -474,7 +463,7 @@ mod tests {
         fn effectdamage_0x00662870_keeps_the_amount_in_float_0() {
             let (mut w, _) = world();
             let hero = w.hero();
-            assert_eq!(made(&mut w, hero).script.floats, [12.5]);
+            assert_eq!(made(&mut w, hero).script.floats(), [12.5]);
         }
 
         /// SetInteger(0), (1), (2) at 0x00662958, 0x00662966, 0x00662974: the ints in the order popped.
@@ -483,8 +472,8 @@ mod tests {
             let (mut w, _) = world();
             let hero = w.hero();
             let e = made(&mut w, hero);
-            assert_eq!(e.script.ints, [3, 4, 5]);
-            assert!(e.script.objects.is_empty() && e.script.strings.is_empty());
+            assert_eq!(e.script.ints(), [3, 4, 5]);
+            assert!(e.script.objects().is_empty() && e.script.strings().is_empty());
         }
 
         /// GetGameObject (0x0066298E) found: SetCreatorFromObjectId (0x006629A6) stores the caller's id, an area's and the
@@ -598,7 +587,7 @@ mod tests {
         fn effectimpact_0x00662a00_keeps_the_damage_in_float_0() {
             let (mut w, _) = world();
             let hero = w.hero();
-            assert_eq!(made(&mut w, hero).script.floats, [7.5]);
+            assert_eq!(made(&mut w, hero).script.floats(), [7.5]);
         }
 
         /// SetObject(0) at 0x00662AF2: the weapon in object 0 as given, an object that exists or not.
@@ -607,9 +596,12 @@ mod tests {
             let (mut w, area) = world();
             let hero = w.hero();
             let weapon = w.add(ObjectType::Item, "w", "w", area, Vec3::ZERO);
-            assert_eq!(made_with(&mut w, hero, weapon).script.objects, [weapon]);
-            assert_eq!(made_with(&mut w, hero, 9999).script.objects, [9999]);
-            assert_eq!(made_with(&mut w, hero, OBJECT_INVALID).script.objects, [OBJECT_INVALID]);
+            assert_eq!(made_with(&mut w, hero, weapon).script.objects(), [weapon]);
+            assert_eq!(made_with(&mut w, hero, 9999).script.objects(), [9999]);
+            assert_eq!(
+                made_with(&mut w, hero, OBJECT_INVALID).script.objects(),
+                [OBJECT_INVALID]
+            );
         }
 
         /// SetInteger(0), (1), (2) at 0x00662B00, 0x00662B0E, 0x00662B1C: the ints in the order popped.
@@ -618,8 +610,8 @@ mod tests {
             let (mut w, _) = world();
             let hero = w.hero();
             let e = made(&mut w, hero);
-            assert_eq!(e.script.ints, [8, 9, 2]);
-            assert!(e.script.strings.is_empty());
+            assert_eq!(e.script.ints(), [8, 9, 2]);
+            assert!(e.script.strings().is_empty());
         }
 
         /// GetGameObject (0x00662B35) found: SetCreatorFromObjectId (0x00662B4E) stores the caller's id.
@@ -708,7 +700,7 @@ mod tests {
             let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY_HOSTILE, [5, 6, 7]);
             assert_eq!(e.kind, TYPE_DECREASE_PROPERTY);
             assert_eq!(
-                (e.script.ints.as_slice(), e.script.floats.as_slice()),
+                (e.script.ints(), e.script.floats()),
                 (&[5, 6, 7][..], &[1.5, 2.5, 3.5][..])
             );
         }
@@ -720,10 +712,7 @@ mod tests {
             let hero = w.hero();
             for first in [5, 0, -3] {
                 let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [first, 0, 0]);
-                assert_eq!(
-                    (e.script.ints.as_slice(), e.script.floats.as_slice()),
-                    (&[first][..], &[1.5][..])
-                );
+                assert_eq!((e.script.ints(), e.script.floats()), (&[first][..], &[1.5][..]));
             }
         }
 
@@ -734,16 +723,10 @@ mod tests {
             let (mut w, _) = world();
             let hero = w.hero();
             let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, 6, 0]);
-            assert_eq!(
-                (e.script.ints.as_slice(), e.script.floats.as_slice()),
-                (&[5, 6][..], &[1.5, 2.5][..])
-            );
+            assert_eq!((e.script.ints(), e.script.floats()), (&[5, 6][..], &[1.5, 2.5][..]));
             for second in [0, -1] {
                 let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, second, 0]);
-                assert_eq!(
-                    (e.script.ints.as_slice(), e.script.floats.as_slice()),
-                    (&[5][..], &[1.5][..])
-                );
+                assert_eq!((e.script.ints(), e.script.floats()), (&[5][..], &[1.5][..]));
             }
         }
 
@@ -755,19 +738,13 @@ mod tests {
             let hero = w.hero();
             let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, 6, 7]);
             assert_eq!(
-                (e.script.ints.as_slice(), e.script.floats.as_slice()),
+                (e.script.ints(), e.script.floats()),
                 (&[5, 6, 7][..], &[1.5, 2.5, 3.5][..])
             );
             let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, 6, -7]);
-            assert_eq!(
-                (e.script.ints.as_slice(), e.script.floats.as_slice()),
-                (&[5, 6][..], &[1.5, 2.5][..])
-            );
+            assert_eq!((e.script.ints(), e.script.floats()), (&[5, 6][..], &[1.5, 2.5][..]));
             let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, 0, 7]);
-            assert_eq!(
-                (e.script.ints.as_slice(), e.script.floats.as_slice()),
-                (&[5][..], &[1.5][..])
-            );
+            assert_eq!((e.script.ints(), e.script.floats()), (&[5][..], &[1.5][..]));
         }
 
         /// GetGameObject (0x00662D3A) found: SetCreatorFromObjectId (0x00662D53) stores the caller's id.
@@ -1011,7 +988,7 @@ mod tests {
         fn effectareaofeffect_0x00662610_keeps_the_id_in_int_0() {
             let (mut w, _) = world();
             let hero = w.hero();
-            assert_eq!(made(&mut w, hero, "s", 0).script.ints, [7]);
+            assert_eq!(made(&mut w, hero, "s", 0).script.ints(), [7]);
         }
 
         /// ToLowerAscii (0x0066271C) before ReplaceFirst (0x00662765): string 0 the lower-cased name, its ".ncs" cut.
@@ -1019,7 +996,7 @@ mod tests {
         fn effectareaofeffect_0x00662610_lowercases_then_cuts_the_ncs() {
             let (mut w, _) = world();
             let hero = w.hero();
-            assert_eq!(made(&mut w, hero, "My_Script.NCS", 0).script.strings, ["my_script"]);
+            assert_eq!(made(&mut w, hero, "My_Script.NCS", 0).script.strings(), ["my_script"]);
         }
 
         /// ReplaceFirst replaces one occurrence only; a name without one is kept, lower-cased.
@@ -1027,8 +1004,8 @@ mod tests {
         fn effectareaofeffect_0x00662610_cuts_only_the_first_ncs() {
             let (mut w, _) = world();
             let hero = w.hero();
-            assert_eq!(made(&mut w, hero, "a.ncs.ncs", 0).script.strings, ["a.ncs"]);
-            assert_eq!(made(&mut w, hero, "Fire_AoE", 0).script.strings, ["fire_aoe"]);
+            assert_eq!(made(&mut w, hero, "a.ncs.ncs", 0).script.strings(), ["a.ncs"]);
+            assert_eq!(made(&mut w, hero, "Fire_AoE", 0).script.strings(), ["fire_aoe"]);
         }
 
         /// 0x006627CA `JLE`: a visual effect above 0 goes to engine int 2 (SetInteger(2) on +0x54 at 0x006627D4); 0 or below
@@ -1038,10 +1015,10 @@ mod tests {
             let (mut w, _) = world();
             let hero = w.hero();
             let e = made(&mut w, hero, "s", 9);
-            assert_eq!(e.engine.ints.get(2), Some(&9));
-            assert_eq!(e.script.ints, [7]);
+            assert_eq!(e.engine.ints().get(2), Some(&9));
+            assert_eq!(e.script.ints(), [7]);
             for vfx in [0, -3] {
-                assert!(made(&mut w, hero, "s", vfx).engine.ints.is_empty());
+                assert!(made(&mut w, hero, "s", vfx).engine.ints().is_empty());
             }
         }
 
@@ -1055,8 +1032,8 @@ mod tests {
             assert_eq!(stack.len(), 2);
             assert_eq!(stack[0], I(77));
             let e = effect(&w, &stack[1]);
-            assert_eq!(e.script.ints, [7]);
-            assert!(e.engine.ints.is_empty());
+            assert_eq!(e.script.ints(), [7]);
+            assert!(e.engine.ints().is_empty());
         }
 
         /// GetGameObjectById (0x005D5840 at 0x006627B2) then SetCreator (0x00A65250): the caller's own id, an area, the
@@ -1114,6 +1091,7 @@ mod tests {
 
     /// `ScriptCommand::SetEffectEngineValue` (0x00660650): SetEffectEngineInteger, Vector, Float and Object.
     mod set_effect_engine_value {
+
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::script_commands::null_effect;
@@ -1123,7 +1101,6 @@ mod tests {
         };
         use crate::scripting::machine::{Machine, Op, Script};
         use crate::scripting::value::Engine;
-        use crate::scripting::value::OBJECT_INVALID;
         use crate::scripting::value::Value;
         use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, call_counted};
@@ -1169,7 +1146,7 @@ mod tests {
             let e = handle(&mut w, EffectData::default());
             let out = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(1), I(42)]);
             assert_eq!(out.len(), 1);
-            assert_eq!(read(&w, &out[0]).engine.ints, [0, 42]);
+            assert_eq!(read(&w, &out[0]).engine.ints(), [0, 42]);
             let e = handle(&mut w, EffectData::default());
             let out = call_counted(
                 &mut w,
@@ -1179,7 +1156,7 @@ mod tests {
                 3,
             );
             assert_eq!(out.len(), 1);
-            assert_eq!(read(&w, &out[0]).engine.vectors, [Vec3::new(1.0, 2.0, 3.0)]);
+            assert_eq!(read(&w, &out[0]).engine.vectors(), [Vec3::new(1.0, 2.0, 3.0)]);
         }
 
         /// SetInteger at 0x00660776 on effect+0x54: the engine's int list, the script's left as it was.
@@ -1190,19 +1167,16 @@ mod tests {
             let e = handle(
                 &mut w,
                 EffectData {
-                    script: crate::game::effects::Arguments {
+                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                         ints: vec![5],
-                        ..crate::game::effects::Arguments::default()
-                    },
+                        ..crate::game::data_arrays::Lists::default()
+                    }),
                     ..EffectData::default()
                 },
             );
             let out = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(0), I(9)]);
             let d = read(&w, &out[0]);
-            assert_eq!(
-                (d.engine.ints.as_slice(), d.script.ints.as_slice()),
-                (&[9][..], &[5][..])
-            );
+            assert_eq!((d.engine.ints(), d.script.ints()), (&[9][..], &[5][..]));
         }
 
         /// SetFloat at 0x0066078A on effect+0x54: the engine's float list, the script's left as it was.
@@ -1213,19 +1187,16 @@ mod tests {
             let e = handle(
                 &mut w,
                 EffectData {
-                    script: crate::game::effects::Arguments {
+                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                         floats: vec![5.0],
-                        ..crate::game::effects::Arguments::default()
-                    },
+                        ..crate::game::data_arrays::Lists::default()
+                    }),
                     ..EffectData::default()
                 },
             );
             let out = call(&mut w, me, SET_EFFECT_ENGINE_FLOAT, &[e, I(0), F(2.5)]);
             let d = read(&w, &out[0]);
-            assert_eq!(
-                (d.engine.floats.as_slice(), d.script.floats.as_slice()),
-                (&[2.5][..], &[5.0][..])
-            );
+            assert_eq!((d.engine.floats(), d.script.floats()), (&[2.5][..], &[5.0][..]));
         }
 
         /// SetObject at 0x0066079B on effect+0x54: the engine's object list, the script's left as it was.
@@ -1236,19 +1207,16 @@ mod tests {
             let e = handle(
                 &mut w,
                 EffectData {
-                    script: crate::game::effects::Arguments {
+                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                         objects: vec![7],
-                        ..crate::game::effects::Arguments::default()
-                    },
+                        ..crate::game::data_arrays::Lists::default()
+                    }),
                     ..EffectData::default()
                 },
             );
             let out = call(&mut w, me, SET_EFFECT_ENGINE_OBJECT, &[e, I(0), O(33)]);
             let d = read(&w, &out[0]);
-            assert_eq!(
-                (d.engine.objects.as_slice(), d.script.objects.as_slice()),
-                (&[33][..], &[7][..])
-            );
+            assert_eq!((d.engine.objects(), d.script.objects()), (&[33][..], &[7][..]));
         }
 
         /// SetVector at 0x006607AC on effect+0x54: the engine's vector list, the script's left as it was.
@@ -1259,10 +1227,10 @@ mod tests {
             let e = handle(
                 &mut w,
                 EffectData {
-                    script: crate::game::effects::Arguments {
+                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                         vectors: vec![Vec3::new(9.0, 9.0, 9.0)],
-                        ..crate::game::effects::Arguments::default()
-                    },
+                        ..crate::game::data_arrays::Lists::default()
+                    }),
                     ..EffectData::default()
                 },
             );
@@ -1274,8 +1242,8 @@ mod tests {
                 3,
             );
             let d = read(&w, &out[0]);
-            assert_eq!(d.engine.vectors, [Vec3::new(4.0, 5.0, 6.0)]);
-            assert_eq!(d.script.vectors, [Vec3::new(9.0, 9.0, 9.0)]);
+            assert_eq!(d.engine.vectors(), [Vec3::new(4.0, 5.0, 6.0)]);
+            assert_eq!(d.script.vectors(), [Vec3::new(9.0, 9.0, 9.0)]);
         }
 
         /// SetSize(index + 1) (0x00A5AA28): past the end the list grows, the slots between the zero, earlier entries kept;
@@ -1287,11 +1255,11 @@ mod tests {
             let e = handle(&mut w, EffectData::default());
             let e = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(0), I(4)]).remove(0);
             let e = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(3), I(8)]).remove(0);
-            assert_eq!(read(&w, &e).engine.ints, [4, 0, 0, 8]);
+            assert_eq!(read(&w, &e).engine.ints(), [4, 0, 0, 8]);
             let e = call(&mut w, me, SET_EFFECT_ENGINE_OBJECT, &[e, I(2), O(5)]).remove(0);
-            assert_eq!(read(&w, &e).engine.objects, [0, 0, 5]);
+            assert_eq!(read(&w, &e).engine.objects(), [0, 0, 5]);
             let e = call(&mut w, me, SET_EFFECT_ENGINE_FLOAT, &[e, I(1), F(1.5)]).remove(0);
-            assert_eq!(read(&w, &e).engine.floats, [0.0, 1.5]);
+            assert_eq!(read(&w, &e).engine.floats(), [0.0, 1.5]);
         }
 
         /// `JZ` at 0x00660754: a null effect has its index and value popped, nothing written, and the null pushed back
@@ -1424,7 +1392,7 @@ mod tests {
             assert_eq!(
                 (
                     e.creator,
-                    e.script.ints.clone(),
+                    e.script.ints().to_vec(),
                     e.duration_type,
                     e.duration_ms,
                     e.ability
@@ -1443,7 +1411,7 @@ mod tests {
             let on = visuals(&w, target);
             assert_eq!(on.len(), 1);
             assert_eq!(
-                (on[0].kind, on[0].script.ints.first().copied()),
+                (on[0].kind, on[0].script.ints().first().copied()),
                 (TYPE_VISUAL_EFFECT, Some(1514))
             );
         }
@@ -1560,7 +1528,7 @@ mod tests {
                 let on = visuals(&w, target);
                 assert_eq!(on.len(), 1);
                 assert_eq!(
-                    (on[0].duration_type, on[0].script.ints.clone()),
+                    (on[0].duration_type, on[0].script.ints().to_vec()),
                     (DURATION_INNATE, vec![3006])
                 );
             }
@@ -1569,6 +1537,7 @@ mod tests {
 
     /// `ScriptCommand::GETCURRENTEFFECT` (0x006604D0): GetCurrentEffect.
     mod get_current_effect {
+
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::life::{EVENT_APPLY, EVENT_REMOVE};
@@ -1590,10 +1559,10 @@ mod tests {
             EffectData {
                 kind: 1013,
                 id: 42,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![3, 4],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             }
         }
@@ -1649,7 +1618,7 @@ mod tests {
             with_event(&mut w, me, EVENT_APPLY, vec![applied(), second]);
             let out = current(&mut w, me);
             let e = read(&w, &out[0]).expect("an effect, not the null one");
-            assert_eq!((e.kind, e.id, e.script.ints), (1013, 42, vec![3, 4]));
+            assert_eq!((e.kind, e.id, e.script.ints().to_vec()), (1013, 42, vec![3, 4]));
         }
 
         /// `CMP EAX,0x22` at 0x0066054A: a REMOVE_EFFECT event's effect 0 too.
@@ -1938,6 +1907,7 @@ mod tests {
 
     /// `ScriptCommand::GETEFFECTVALID` (0x0065D290): IsEffectValid.
     mod get_effect_valid {
+
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::script_commands::null_effect;
@@ -2028,10 +1998,10 @@ mod tests {
             let e = EffectData {
                 kind: 1000,
                 ability: 5,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![3],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             };
             let v = handle(&mut w, e.clone());
@@ -2042,14 +2012,15 @@ mod tests {
                 panic!("the effect is still kept");
             };
             assert_eq!(
-                (kept.kind, kept.ability, &kept.script.ints, kept.invalid),
-                (e.kind, e.ability, &e.script.ints, false)
+                (kept.kind, kept.ability, &kept.script.ints(), kept.invalid),
+                (e.kind, e.ability, &e.script.ints(), false)
             );
         }
     }
 
     /// `ScriptCommand::GetEffectValue` (0x00651270): GetEffectInteger, Float, Object and String.
     mod get_effect_value {
+
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::script_commands::null_effect;
@@ -2068,13 +2039,13 @@ mod tests {
         fn effect(w: &mut World) -> Value {
             let e = EffectData {
                 kind: 1000,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![5, 6],
                     floats: vec![1.5, 2.5],
                     objects: vec![7, 8],
                     strings: vec!["a".into(), "b".into()],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             };
             let id = w.keep(EngineData::Effect(e));
@@ -2217,6 +2188,7 @@ mod tests {
 
     /// `ScriptCommand::SetEffectValue` (0x00651430): SetEffectInteger, Float, Object and String.
     mod set_effect_value {
+
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::script_commands::null_effect;
@@ -2224,7 +2196,6 @@ mod tests {
             SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT, SET_EFFECT_STRING,
         };
         use crate::scripting::value::Engine;
-        use crate::scripting::value::OBJECT_INVALID;
         use crate::scripting::value::Value;
         use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, world};
@@ -2235,13 +2206,13 @@ mod tests {
         fn effect(w: &mut World) -> Value {
             let e = EffectData {
                 kind: 1000,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![5, 6],
                     floats: vec![1.5, 2.5],
                     objects: vec![7, 8],
                     strings: vec!["a".into(), "b".into()],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             };
             let id = w.keep(EngineData::Effect(e));
@@ -2278,7 +2249,7 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let out = set(&mut w, SET_EFFECT_INTEGER, e, 1, I(9));
-            assert_eq!(read(&w, &out).script.ints, [5, 9]);
+            assert_eq!(read(&w, &out).script.ints(), [5, 9]);
         }
 
         /// 0x006514D1 (`CDataArrays::SetInteger` 0x00A5B710): the int at the index.
@@ -2287,7 +2258,7 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let out = set(&mut w, SET_EFFECT_INTEGER, e, 0, I(-3));
-            assert_eq!(read(&w, &out).script.ints, [-3, 6]);
+            assert_eq!(read(&w, &out).script.ints(), [-3, 6]);
         }
 
         /// 0x00651513 (`CDataArrays::SetFloat` 0x00A5B7D0): the float at the index.
@@ -2296,7 +2267,7 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let out = set(&mut w, SET_EFFECT_FLOAT, e, 1, F(4.25));
-            assert_eq!(read(&w, &out).script.floats, [1.5, 4.25]);
+            assert_eq!(read(&w, &out).script.floats(), [1.5, 4.25]);
         }
 
         /// 0x0065154A (`CDataArrays::SetObject` 0x00A5B950): the object at the index.
@@ -2305,7 +2276,7 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let out = set(&mut w, SET_EFFECT_OBJECT, e, 0, O(42));
-            assert_eq!(read(&w, &out).script.objects, [42, 8]);
+            assert_eq!(read(&w, &out).script.objects(), [42, 8]);
         }
 
         /// 0x006515A7 (`CDataArrays::SetString` 0x00A5BA10): the string at the index.
@@ -2314,7 +2285,7 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let out = set(&mut w, SET_EFFECT_STRING, e, 1, s("z"));
-            assert_eq!(read(&w, &out).script.strings, ["a", "z"]);
+            assert_eq!(read(&w, &out).script.strings(), ["a", "z"]);
         }
 
         /// The resize to index + 1 (0x00A5B84F): past the end the array grows, the entries between zeroed, those there kept;
@@ -2324,13 +2295,13 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 4, I(1));
-            assert_eq!(read(&w, &out).script.ints, [5, 6, 0, 0, 1]);
+            assert_eq!(read(&w, &out).script.ints(), [5, 6, 0, 0, 1]);
             let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), 3, F(1.0));
-            assert_eq!(read(&w, &out).script.floats, [1.5, 2.5, 0.0, 1.0]);
+            assert_eq!(read(&w, &out).script.floats(), [1.5, 2.5, 0.0, 1.0]);
             let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), 3, O(1));
-            assert_eq!(read(&w, &out).script.objects, [7, 8, 0, 1]);
+            assert_eq!(read(&w, &out).script.objects(), [7, 8, 0, 1]);
             let out = set(&mut w, SET_EFFECT_STRING, e, 3, s("d"));
-            assert_eq!(read(&w, &out).script.strings, ["a", "b", "", "d"]);
+            assert_eq!(read(&w, &out).script.strings(), ["a", "b", "", "d"]);
         }
 
         /// An index inside the array (the JC at 0x00A5B849 skips the resize) replaces that entry alone.
@@ -2339,7 +2310,7 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let out = set(&mut w, SET_EFFECT_OBJECT, e, 1, O(3));
-            assert_eq!(read(&w, &out).script.objects, [7, 3]);
+            assert_eq!(read(&w, &out).script.objects(), [7, 3]);
         }
 
         /// An index of -1: the resize to 0 empties the array; the value goes to the shared default slot (0x00A5B86F).
@@ -2348,13 +2319,13 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), -1, I(9));
-            assert!(read(&w, &out).script.ints.is_empty());
+            assert!(read(&w, &out).script.ints().is_empty());
             let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), -1, F(9.0));
-            assert!(read(&w, &out).script.floats.is_empty());
+            assert!(read(&w, &out).script.floats().is_empty());
             let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), -1, O(9));
-            assert!(read(&w, &out).script.objects.is_empty());
+            assert!(read(&w, &out).script.objects().is_empty());
             let out = set(&mut w, SET_EFFECT_STRING, e, -1, s("x"));
-            assert!(read(&w, &out).script.strings.is_empty());
+            assert!(read(&w, &out).script.strings().is_empty());
         }
 
         /// The null effect: the value popped, nothing written (the JZ to 0x006515BD), the null pushed back (0x006515CA).
@@ -2375,9 +2346,9 @@ mod tests {
             let e = effect(&mut w);
             let before = read(&w, &e);
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(42));
-            assert_eq!(read(&w, &out).script.ints, [42, 6]);
+            assert_eq!(read(&w, &out).script.ints(), [42, 6]);
             assert_eq!(read(&w, &e), before);
-            assert_eq!(read(&w, &e).script.ints, [5, 6]);
+            assert_eq!(read(&w, &e).script.ints(), [5, 6]);
         }
 
         /// Each command writes its own array alone.
@@ -2389,26 +2360,34 @@ mod tests {
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(0));
             let out = read(&w, &out);
             assert_eq!(
-                (&out.script.floats, &out.script.objects, &out.script.strings),
-                (&before.script.floats, &before.script.objects, &before.script.strings)
+                (&out.script.floats(), &out.script.objects(), &out.script.strings()),
+                (
+                    &before.script.floats(),
+                    &before.script.objects(),
+                    &before.script.strings()
+                )
             );
             let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), 0, F(0.0));
             let out = read(&w, &out);
             assert_eq!(
-                (&out.script.ints, &out.script.objects, &out.script.strings),
-                (&before.script.ints, &before.script.objects, &before.script.strings)
+                (&out.script.ints(), &out.script.objects(), &out.script.strings()),
+                (
+                    &before.script.ints(),
+                    &before.script.objects(),
+                    &before.script.strings()
+                )
             );
             let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), 0, O(0));
             let out = read(&w, &out);
             assert_eq!(
-                (&out.script.ints, &out.script.floats, &out.script.strings),
-                (&before.script.ints, &before.script.floats, &before.script.strings)
+                (&out.script.ints(), &out.script.floats(), &out.script.strings()),
+                (&before.script.ints(), &before.script.floats(), &before.script.strings())
             );
             let out = set(&mut w, SET_EFFECT_STRING, e, 0, s(""));
             let out = read(&w, &out);
             assert_eq!(
-                (&out.script.ints, &out.script.floats, &out.script.objects),
-                (&before.script.ints, &before.script.floats, &before.script.objects)
+                (&out.script.ints(), &out.script.floats(), &out.script.objects()),
+                (&before.script.ints(), &before.script.floats(), &before.script.objects())
             );
         }
 
@@ -2420,12 +2399,13 @@ mod tests {
             let before = read(&w, &e);
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(77));
             assert_eq!(read(&w, &e), before);
-            assert_eq!(read(&w, &out).script.ints, [77, 6]);
+            assert_eq!(read(&w, &out).script.ints(), [77, 6]);
         }
     }
 
     /// `ScriptCommand::GETLOCALEFFECT` (0x00657670).
     mod get_local_effect {
+
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::script_commands::null_effect;
@@ -2448,10 +2428,10 @@ mod tests {
                 id: 7,
                 kind: 1000,
                 creator: 5,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![3],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             }
         }
@@ -2529,7 +2509,7 @@ mod tests {
             assert_eq!(ask(&mut w, GET_EFFECT_TYPE, v.clone()), I(1000));
             assert_eq!(ask(&mut w, GET_EFFECT_ID, v.clone()), I(7));
             assert_eq!(ask(&mut w, GET_EFFECT_CREATOR, v.clone()), O(5));
-            assert_eq!(read(&w, &v).script.ints, [3]);
+            assert_eq!(read(&w, &v).script.ints(), [3]);
         }
 
         /// No variable of that name: a new `CGameEffect(0)` (0x0070328B), type 0, id 0 (no id taken, `JZ` at 0x00A6531F),
@@ -2563,16 +2543,16 @@ mod tests {
                 duration_ms: 4500,
                 flags: 6,
                 animation: 12,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![1, 2],
                     floats: vec![0.5],
                     objects: vec![area],
                     strings: vec!["s".into()],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             };
-            full.engine.ints = vec![0, 0, 8];
+            full.engine.set_ints(vec![0, 0, 8]);
             set_local(&mut w, c, "E", full.clone());
             let v = get(&mut w, c, "E");
             assert_eq!(read(&w, &v), full);
@@ -2608,7 +2588,7 @@ mod tests {
             call(&mut w, hero, SET_EFFECT_INTEGER, &[v, I(0), I(99)]);
             assert_eq!(w.get(c).unwrap().locals.effects["E"], stored());
             let again = get(&mut w, c, "E");
-            assert_eq!(read(&w, &again).script.ints, [3]);
+            assert_eq!(read(&w, &again).script.ints(), [3]);
         }
 
         /// Each object its own table: a name set on one is not found on another.
@@ -2639,6 +2619,7 @@ mod tests {
 
     /// `ScriptCommand::SETLOCALEFFECT` (0x00657800).
     mod set_local_effect {
+
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::math::Vec3;
@@ -2676,10 +2657,10 @@ mod tests {
                 id: 7,
                 kind: 1000,
                 creator: 5,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![3],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             }
         }
@@ -2821,7 +2802,7 @@ mod tests {
             set(&mut w, c, "E", &e, None);
             let hero = w.hero();
             call(&mut w, hero, SET_EFFECT_INTEGER, &[e, I(0), I(99)]);
-            assert_eq!(get(&mut w, c, "E").script.ints, [3]);
+            assert_eq!(get(&mut w, c, "E").script.ints(), [3]);
         }
 
         /// ForScript_SetLocalEffect (0x007040C0): the copy (`CGameEffect_copy` 0x00A65130 at 0x00704120) keeps every
@@ -2839,16 +2820,16 @@ mod tests {
                 duration_ms: 4500,
                 flags: 6,
                 animation: 12,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![1, 2],
                     floats: vec![0.5],
                     objects: vec![area],
                     strings: vec!["s".into()],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             };
-            full.engine.ints = vec![0, 0, 8];
+            full.engine.set_ints(vec![0, 0, 8]);
             let e = handle(&mut w, full.clone());
             set(&mut w, c, "E", &e, None);
             assert_eq!(w.get(c).unwrap().locals.effects["E"], full);
@@ -2863,11 +2844,11 @@ mod tests {
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             let old = EffectData {
                 ability: 9,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     floats: vec![1.0, 2.0],
                     strings: vec!["old".into()],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..effect()
             };
             let first = handle(&mut w, old);
@@ -3123,16 +3104,17 @@ mod tests {
             let e = read(&w, &typed);
             assert_eq!((e.duration_type, e.ability), (0, 0));
             assert!(
-                e.script.ints.is_empty()
-                    && e.script.floats.is_empty()
-                    && e.script.objects.is_empty()
-                    && e.script.strings.is_empty()
+                e.script.ints().is_empty()
+                    && e.script.floats().is_empty()
+                    && e.script.objects().is_empty()
+                    && e.script.strings().is_empty()
             );
         }
     }
 
     /// `ScriptCommand::SetEffectProperty` (0x0065C360), the handler of the four effect setters.
     mod set_effect_property {
+
         use crate::game::effects::EFFECT;
         use crate::game::effects::EffectData;
         use crate::game::effects::script_commands::null_effect;
@@ -3156,10 +3138,10 @@ mod tests {
                 creator: 55,
                 id: 66,
                 ability: 77,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![1],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             }
         }

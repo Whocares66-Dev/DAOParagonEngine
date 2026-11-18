@@ -1371,8 +1371,8 @@ mod tests {
         );
         assert_eq!((e.creator, e.ability, e.flags), (77, 10_001, 0x30));
         assert_eq!((e.animation, e.priority), (148, 981));
-        assert_eq!(e.script.ints, [7, 8]);
-        assert_eq!(e.engine.ints, [1, 2, 3]);
+        assert_eq!(e.script.ints(), [7, 8]);
+        assert_eq!(e.engine.ints(), [1, 2, 3]);
     }
 
     /// The loop only reads and lists (0x00A64BDE, 0x00A64BE6): an effect read back is not applied, and comes back valid
@@ -1384,7 +1384,7 @@ mod tests {
         let e = &o.effects.with_invalid()[0];
         assert!(!e.invalid && !e.top_skipped);
         assert_eq!(
-            e.engine.flags,
+            e.engine.flags(),
             [1],
             "its engine flags are the save's, none set by an apply"
         );

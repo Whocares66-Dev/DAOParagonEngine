@@ -9,10 +9,8 @@
 
 use std::collections::HashSet;
 
-use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued, gated};
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
@@ -116,7 +114,7 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
     let mut e = EventData::new(PLACEABLE_COLLISION);
     e.target = placeable;
     e.creator = placeable;
-    e.objects = vec![creature];
+    e.data.set_objects(vec![creature]);
     let at = world.now;
     world.queue_delayed(Queued {
         at,
@@ -137,14 +135,9 @@ pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32
     let mut e = EventData::new(TRAP_TRIGGERED);
     e.target = placeable;
     e.creator = placeable;
-    e.objects = vec![object];
+    e.data.set_objects(vec![object]);
     // An event's vector is a location's position alone (`SetEventLocation` 0x006585F0 keeps no area or facing).
-    e.locations = vec![Location {
-        area: OBJECT_INVALID,
-        position,
-        facing: 0.0,
-        orientation: None,
-    }];
+    e.data.set_vectors(vec![position]);
     let at = world.now;
     world.queue_delayed(Queued {
         at,

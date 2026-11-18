@@ -12,10 +12,10 @@ use crate::world::objects::placeables::IS_BODY_BAG;
 fn executed_death() -> crate::game::effects::EffectData {
     crate::game::effects::EffectData {
         duration_type: crate::game::effects::DURATION_DEATH,
-        engine: crate::game::effects::Arguments {
+        engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             flags: vec![0, 0, 0, 1],
-            ..crate::game::effects::Arguments::default()
-        },
+            ..crate::game::data_arrays::Lists::default()
+        }),
         ..Default::default()
     }
 }

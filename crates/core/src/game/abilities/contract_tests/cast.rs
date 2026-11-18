@@ -294,9 +294,9 @@ fn the_use_step_raises_the_impact_itself_only_with_no_cast_row() {
         (caster, caster, OBJECT_INVALID),
         "the caster's, from itself"
     );
-    assert_eq!(e.objects, [caster, OBJECT_INVALID, target]);
-    assert_eq!(e.ints, [1, RESULT], "the ability and the record's result");
-    assert_eq!(e.locations[0].position, RECORD_POINT);
+    assert_eq!(e.data.objects(), [caster, OBJECT_INVALID, target]);
+    assert_eq!(e.data.ints(), [1, RESULT], "the ability and the record's result");
+    assert_eq!(e.data.vectors()[0], RECORD_POINT);
 }
 
 /// When a use plays its cast, the use-ability command shall immediately make it last the creature's step length less a

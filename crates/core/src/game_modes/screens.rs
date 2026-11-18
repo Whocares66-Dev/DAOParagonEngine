@@ -292,7 +292,7 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     let mut e = EventData::new(kind);
     e.creator = module;
     e.target = module;
-    e.objects = object.into_iter().collect();
+    e.data.set_objects(object.into_iter().collect());
     let at = world.now;
     world.queue_delayed(Queued {
         at,
@@ -334,9 +334,9 @@ pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &st
     let mut e = EventData::new(POPUP_RESULT);
     e.creator = crate::game::party::selection::controlled(world);
     e.target = module;
-    e.objects = vec![owner];
-    e.ints = vec![row, button];
-    e.strings = vec![input.to_owned()];
+    e.data.set_objects(vec![owner]);
+    e.data.set_ints(vec![row, button]);
+    e.data.set_strings(vec![input.to_owned()]);
     Some(e)
 }
 

@@ -156,8 +156,8 @@ pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Resu
     let mut e = EventData::new(COMMAND_PENDING);
     e.creator = owner;
     e.target = owner;
-    e.ints = vec![crate::game::commands::ATTACK, 1];
-    e.objects = vec![owner, target];
+    e.data.set_ints(vec![crate::game::commands::ATTACK, 1]);
+    e.data.set_objects(vec![owner, target]);
     if let Err(error) = delivery::run_on_object(game, owner, e) {
         game.print(format!("COMMAND_PENDING of {owner}: {error}"));
     }

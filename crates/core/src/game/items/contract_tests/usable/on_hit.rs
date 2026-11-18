@@ -124,8 +124,8 @@ fn a_landed_blow_queues_attack_impact_to_the_attacker() {
     };
     assert_eq!(*to, c);
     assert_eq!((e.creator, e.target), (c, d));
-    assert_eq!(e.objects, [c, d]);
-    assert_eq!(e.ints, [HIT, DAMAGE_EFFECT]);
+    assert_eq!(e.data.objects(), [c, d]);
+    assert_eq!(e.data.ints(), [HIT, DAMAGE_EFFECT]);
 }
 
 /// When a hand's blow lands, the creature shall queue ATTACK_IMPACT, then the weapon's on-hit events, then the struck
@@ -247,8 +247,8 @@ fn the_struck_creatures_chest_raises_its_own_on_hit_events() {
             panic!("{case}: {events:?}");
         };
         assert_eq!((e.kind, e.creator, e.target), (EVENT_ITEM_ONHIT, d, d), "{case}");
-        assert_eq!(e.objects, [d, robe], "{case}");
-        assert_eq!(e.ints, [ON_HIT_PROPERTY, ROBE_POWER], "{case}");
+        assert_eq!(e.data.objects(), [d, robe], "{case}");
+        assert_eq!(e.data.ints(), [ON_HIT_PROPERTY, ROBE_POWER], "{case}");
     }
 }
 
@@ -305,7 +305,16 @@ fn a_landed_shot_raises_the_ammunitions_on_hit_events_only() {
             struck(&mut g, c, d, &one_blow(result, d, MAIN_SWING), true)
                 .into_iter()
                 .filter(|(_, e)| e.kind == EVENT_ITEM_ONHIT)
-                .map(|(to, e)| (to, e.kind, e.creator, e.target, e.objects, e.ints))
+                .map(|(to, e)| {
+                    (
+                        to,
+                        e.kind,
+                        e.creator,
+                        e.target,
+                        e.data.objects().to_vec(),
+                        e.data.ints().to_vec(),
+                    )
+                })
                 .collect();
         let want = if raised {
             vec![(

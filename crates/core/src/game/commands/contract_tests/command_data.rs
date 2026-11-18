@@ -173,28 +173,30 @@ impl Rec {
         self
     }
     fn ints(mut self, v: &[i32]) -> Self {
-        self.0.data.ints = v.to_vec();
+        self.0.data.set_ints(v.to_vec());
         self
     }
     fn floats(mut self, v: &[f32]) -> Self {
-        self.0.data.floats = v.to_vec();
+        self.0.data.set_floats(v.to_vec());
         self
     }
     /// `len` flags, those at `on` set.
     fn flags_on(mut self, len: usize, on: &[usize]) -> Self {
-        self.0.data.flags = (0..len).map(|i| i32::from(on.contains(&i))).collect();
+        self.0
+            .data
+            .set_flags((0..len).map(|i| i32::from(on.contains(&i))).collect());
         self
     }
     fn objects(mut self, v: &[u32]) -> Self {
-        self.0.data.objects = v.to_vec();
+        self.0.data.set_objects(v.to_vec());
         self
     }
     fn strings(mut self, v: &[&str]) -> Self {
-        self.0.data.strings = v.iter().map(|s| (*s).to_owned()).collect();
+        self.0.data.set_strings(v.iter().map(|s| (*s).to_owned()).collect());
         self
     }
     fn vectors(mut self, v: &[Vec3]) -> Self {
-        self.0.data.vectors = v.to_vec();
+        self.0.data.set_vectors(v.to_vec());
         self
     }
 }
@@ -546,7 +548,8 @@ fn a_turn_keeps_the_script_facings_direction_as_its_vector_0() {
         let v = made(&mut f.w, f.c, COMMAND_TURN, &[F(facing)]);
         let mut got = record(&f.w, &v);
         assert_eq!((got.kind, got.is_static), (TURN as u8, false), "{case}");
-        let vectors = std::mem::take(&mut got.data.vectors);
+        let vectors = got.data.vectors().to_vec();
+        got.data.set_vectors(Vec::new());
         assert!(
             matches!(vectors[..], [d] if (d - way).length() <= DIRECTION_TOLERANCE),
             "{case}: {vectors:?}"
@@ -592,13 +595,13 @@ fn a_move_through_places_keeps_its_count_its_first_place_and_each_position() {
         );
         let got = record(&f.w, &v);
         assert_eq!(got.kind, MOVE_TO_POINTS as u8, "{case}");
-        assert_eq!(got.data.ints[4..7], ints, "{case}");
-        let on = |i: usize| got.data.flags.get(i).copied().unwrap_or(0);
+        assert_eq!(got.data.ints()[4..7], ints, "{case}");
+        let on = |i: usize| got.data.flags().get(i).copied().unwrap_or(0);
         assert_eq!((on(1), on(crate::ai::multi_move::LOOP_FLAG)), (run, looped), "{case}");
         let mut vectors = vec![Vec3::ZERO; 5];
         vectors.extend_from_slice(&places[..count]);
-        assert_eq!(got.data.vectors, vectors, "{case}");
-        assert!(got.data.floats.is_empty() && got.data.objects.is_empty(), "{case}");
+        assert_eq!(got.data.vectors(), vectors, "{case}");
+        assert!(got.data.floats().is_empty() && got.data.objects().is_empty(), "{case}");
     }
 }
 
@@ -1048,7 +1051,7 @@ fn set_command_float_pushes_a_copy_with_the_float_set() {
     for (case, value, index, floats) in cases {
         let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[v.clone(), F(value), I(index)]);
         let mut want = before.clone();
-        want.data.floats = floats.to_vec();
+        want.data.set_floats(floats.to_vec());
         assert_eq!(record(&f.w, &copy), want, "{case}");
         assert_eq!(held(&f.w, &copy).id, held(&f.w, &v).id, "{case}: the same number");
         assert_eq!(record(&f.w, &v), before, "{case}: the command passed is unchanged");

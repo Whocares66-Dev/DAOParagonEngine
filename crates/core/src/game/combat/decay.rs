@@ -345,6 +345,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, seconds: f32) {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use crate::math::Vec3;
 
@@ -375,10 +376,10 @@ mod tests {
         // Its death effect, DEATH raised (flag 3): what `HasTopDeathEffect(true)` asks before any decay (0x006BC691).
         w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
             duration_type: crate::game::effects::DURATION_DEATH,
-            engine: crate::game::effects::Arguments {
+            engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 flags: vec![0, 0, 0, 1],
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..Default::default()
         });
         c
@@ -1095,7 +1096,7 @@ mod tests {
     fn update_corpse_decay_counts_nothing_before_death_is_raised() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().effects[0].engine.flags[3] = 0;
+        w.get_mut(c).unwrap().effects[0].engine.set_flag(3, 0);
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
         assert!(w.decay.pending.is_empty());
@@ -1446,6 +1447,7 @@ mod tests {
 /// `SEffectsHolder::HasTopDeathEffect` 0x0079F4A0): when a corpse's clock runs, when it fades and when it is gone.
 #[cfg(test)]
 mod corpse_tests {
+
     use crate::math::Vec3;
     use crate::test_support::{creature, set_health, world};
     use crate::{
@@ -1466,10 +1468,10 @@ mod corpse_tests {
         EffectData {
             duration_type: DURATION_DEATH,
             invalid,
-            engine: crate::game::effects::Arguments {
+            engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 flags: vec![0, 0, 0, i32::from(raised)],
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..EffectData::default()
         }
     }
@@ -1505,7 +1507,7 @@ mod corpse_tests {
         let c = corpse(&mut w, area, vec![death_effect(false, false)]);
         run(&mut w, 1.0, 70);
         assert_eq!(w.get(c).unwrap().creature.decay.dead_ms, 0.0);
-        w.get_mut(c).unwrap().effects[0].engine.flags[3] = 1;
+        w.get_mut(c).unwrap().effects[0].engine.set_flag(3, 1);
         run(&mut w, 1.0, 70);
         assert!(w.get(c).is_none(), "decayed once its DEATH was raised");
     }

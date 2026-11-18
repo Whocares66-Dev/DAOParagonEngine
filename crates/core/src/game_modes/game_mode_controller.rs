@@ -675,8 +675,8 @@ impl World {
         let mut event = EventData::new(GAMEMODE_CHANGE);
         event.target = self.module;
         event.creator = self.module;
-        event.objects = vec![self.module];
-        event.ints = vec![mode as i32, old as i32];
+        event.data.set_objects(vec![self.module]);
+        event.data.set_ints(vec![mode as i32, old as i32]);
         let module = self.module;
         self.deliver_now(module, event, None); // AIMaster::DeliverNow, CALL at 0x00641F72
     }

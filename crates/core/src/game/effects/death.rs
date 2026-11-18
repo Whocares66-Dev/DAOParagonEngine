@@ -31,7 +31,7 @@
 
 use super::life::Notify;
 use super::manager::{EffectFilter, Test};
-use super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_DEATH, TYPE_VISUAL_EFFECT, put};
+use super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_DEATH, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::events::EventData;
@@ -144,7 +144,7 @@ pub fn finish_death(game: &mut Game<'_>, creature: u32) {
             .iter_mut()
             .find(|e| e.duration_type == DURATION_DEATH && !e.invalid)
     }) {
-        put(&mut e.engine.flags, DEATH_RAISED_MARK, 0, 1);
+        e.engine.set_flag(DEATH_RAISED_MARK, 1);
     }
     let mut event = EventData::new(EVENT_DEATH);
     event.creator = killer;
@@ -225,7 +225,7 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
         .find(|e| e.kind == TYPE_DEATH && !e.invalid)
         .map(|e| {
             let unsync =
-                e.engine.ints.get(ENGINE_INT_UNSYNC) == Some(&1) || e.script.ints.get(1).copied().unwrap_or(0) == 0;
+                e.engine.ints().get(ENGINE_INT_UNSYNC) == Some(&1) || e.script.ints().get(1).copied().unwrap_or(0) == 0;
             (e.animation, !unsync)
         })
 }
@@ -309,7 +309,7 @@ pub fn death_step(world: &mut World, data: &dyn Data, creature: u32, current: i3
             .get_mut(creature)
             .and_then(|o| o.effects.list.iter_mut().find(|e| e.kind == TYPE_DEATH && !e.invalid))
     {
-        put(&mut e.engine.flags, 0, 0, 0);
+        e.engine.set_flag(0, 0);
     }
     Some(step)
 }
@@ -354,7 +354,7 @@ fn death_step_of(
     let o = world.get(creature)?;
     let e = o.effects.list.iter().find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
     let (animation, sync) = death_shown(world, creature)?;
-    let held = e.engine.flags.first().copied().unwrap_or(0) != 0;
+    let held = e.engine.flags().first().copied().unwrap_or(0) != 0;
     let loops = |r: i32| super::animation::animation_loops(world, tables, creature, r);
     let rows = crate::animation::StateRows {
         // -1 where the row has no State (`GetAnimState`), as `SkipToStateLoop` (0x00696080) compares it.
@@ -440,7 +440,7 @@ pub fn has_top_death_effect(o: &crate::world::state::object::Object, require_fla
     super::animation::top_animation_effect(o).is_some_and(|t| {
         t.duration_type == DURATION_DEATH
             && !t.invalid
-            && (!require_flag3 || t.engine.flags.get(DEATH_RAISED_MARK) == Some(&1))
+            && (!require_flag3 || t.engine.flags().get(DEATH_RAISED_MARK) == Some(&1))
     })
 }
 
@@ -503,13 +503,13 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
             // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
             let has = game.world.get(o).is_some_and(|c| {
                 c.effects.list.iter().any(|e| {
-                    e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.engine.flags.get(SPAWNED_DEAD_MARK) == Some(&1)
+                    e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.engine.flags().get(SPAWNED_DEAD_MARK) == Some(&1)
                 })
             });
             if !has {
                 let mut e = super::record::new_effect(game.world, game.tables, TYPE_SIMULATE_DEATH, o);
                 e.duration_type = DURATION_PERMANENT;
-                put(&mut e.engine.flags, SPAWNED_DEAD_MARK, 0, 1);
+                e.engine.set_flag(SPAWNED_DEAD_MARK, 1);
                 super::life::hold_effect(game, o, e); // CALL 0x007A1A20 at 0x006BF80A
                 on_death(game.world, o); // slot 0x78, CALL at 0x006BF816
             }
@@ -532,7 +532,7 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
 pub(crate) fn apply_death_effect(game: &mut Game<'_>, o: u32) {
     let mut death = super::record::new_effect(game.world, game.tables, TYPE_DEATH, o);
     death.duration_type = DURATION_DEATH;
-    death.script.ints = vec![1];
+    death.script.set_ints(vec![1]);
     super::life::hold_effect(game, o, death);
 }
 
@@ -552,9 +552,9 @@ pub fn deathblow_death(game: &mut Game<'_>, attacker: u32, target: u32, row: i32
     }
     let mut death = super::record::new_effect(game.world, game.tables, TYPE_DEATH, attacker);
     death.duration_type = DURATION_DEATH;
-    death.script.ints = if row != 0 { vec![row, 1] } else { vec![1, 0] };
+    death.script.set_ints(if row != 0 { vec![row, 1] } else { vec![1, 0] });
     if placement != 0 {
-        super::put(&mut death.engine.ints, ENGINE_INT_UNSYNC, 0, 1);
+        death.engine.set_int(ENGINE_INT_UNSYNC, 1);
     }
     super::life::hold_effect(game, target, death);
 }

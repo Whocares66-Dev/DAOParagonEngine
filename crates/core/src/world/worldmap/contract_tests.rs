@@ -280,9 +280,13 @@ fn begin_travel_carries_the_start_and_the_destination() {
         } else {
             ("", 0, OBJECT_INVALID)
         };
-        assert_eq!(e.strings, [area, "arl100ar_redcliffe_village", "wp_arrive"], "{from}");
-        assert_eq!(e.ints, [terrain, 5, 7], "{from}");
-        assert_eq!(e.objects, [object], "{from}");
+        assert_eq!(
+            e.data.strings(),
+            [area, "arl100ar_redcliffe_village", "wp_arrive"],
+            "{from}"
+        );
+        assert_eq!(e.data.ints(), [terrain, 5, 7], "{from}");
+        assert_eq!(e.data.objects(), [object], "{from}");
         assert_eq!(w.world_map.last_clicked_pin(), REDCLIFFE as u32);
     }
 }
@@ -465,7 +469,7 @@ fn the_pre_transition_goes_to_the_encounter_or_runs_the_modules_pretransition() 
     assert_eq!(raised.len(), 1);
     let (to, e) = &raised[0];
     assert_eq!((*to, e.kind, e.target), (w.module(), PRE_TRANSITION, w.module()));
-    assert!(e.ints.is_empty() && e.strings.is_empty() && e.objects.is_empty());
+    assert!(e.data.ints().is_empty() && e.data.strings().is_empty() && e.data.objects().is_empty());
     assert_eq!(w.transition_asked(), None);
 }
 
@@ -540,7 +544,7 @@ fn closing_the_map_ends_the_journey_and_runs_the_modules_closed_event() {
         let raised = w.take_raised_now();
         let (_, e) = &raised[0];
         assert_eq!(
-            (e.kind, e.creator, e.ints.as_slice()),
+            (e.kind, e.creator, e.data.ints()),
             (WORLD_MAP_CLOSED, w.module(), [n].as_slice())
         );
     }

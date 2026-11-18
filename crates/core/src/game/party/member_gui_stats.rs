@@ -24,7 +24,7 @@ pub fn announce_money(world: &mut World, member: u32) {
     let mut event = crate::scripting::events::EventData::new(PARTY_MONEY_CHANGED);
     event.creator = module;
     event.target = module;
-    event.ints = vec![world.money(member)];
+    event.data.set_ints(vec![world.money(member)]);
     let at = world.now;
     world.queue_delayed(crate::scripting::events::Queued {
         at,

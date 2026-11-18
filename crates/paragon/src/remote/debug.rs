@@ -208,13 +208,13 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
                 flags,
                 animation,
                 // With `row`, a visual effect of that row: permanent, or for `seconds`.
-                script: paragon_core::game::effects::Arguments {
+                script: paragon_core::game::data_arrays::DataArrays::from(paragon_core::game::data_arrays::Lists {
                     ints: row.map(|r| vec![r]).unwrap_or_default(),
                     vectors: at
                         .map(|a| vec![paragon_core::math::Vec3::from_array(a)])
                         .unwrap_or_default(),
                     ..Default::default()
-                },
+                }),
                 duration_type: if seconds.is_some() {
                     paragon_core::game::effects::DURATION_TEMPORARY
                 } else {

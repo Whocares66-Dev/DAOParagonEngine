@@ -19,38 +19,21 @@ fn record(c: &SavedCommand) -> paragon_core::game::commands::saved::SavedCommand
         kind: c.kind,
         is_static: c.is_static,
         player_issued: c.player_issued,
-        data: paragon_core::game::commands::saved::DataArrays {
-            ints: d.ints.clone(),
-            floats: d.floats.clone(),
-            flags: d.bools.clone(),
-            objects: d.objects.clone(),
-            strings: d.strings.clone(),
-            vectors: d
-                .vectors
-                .iter()
-                .copied()
-                .map(paragon_core::math::Vec3::from_array)
-                .collect(),
+        data: {
+            let mut lists = paragon_data::saved_effects::core_arrays(d).to_lists();
+            lists.quaternions.clear();
+            lists.into()
         },
     }
 }
 
 /// Core's record as the shim's.
 fn saved(c: paragon_core::game::commands::saved::SavedCommand) -> SavedCommand {
-    let d = c.data;
     SavedCommand {
         kind: c.kind,
         is_static: c.is_static,
         player_issued: c.player_issued,
-        data: DataArrays {
-            ints: d.ints,
-            floats: d.floats,
-            bools: d.flags,
-            objects: d.objects,
-            strings: d.strings,
-            vectors: d.vectors.iter().map(|v| v.to_array()).collect(),
-            ..DataArrays::default()
-        },
+        data: paragon_data::saved_effects::saved_arrays(&c.data),
     }
 }
 
@@ -73,19 +56,11 @@ pub(crate) fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
         last_ms: s.last_ms,
         length_ms: s.length_ms,
         delay_ms: s.delay_ms,
-        ints: s.data.ints.clone(),
-        flags: s.data.bools.iter().map(|b| *b != 0).collect(),
-        floats: s.data.floats.clone(),
-        objects: s.data.objects.clone(),
-        strings: s.data.strings.clone(),
-        vectors: s
-            .data
-            .vectors
-            .iter()
-            .copied()
-            .map(paragon_core::math::Vec3::from_array)
-            .collect(),
-        quaternions: s.data.quaternions.clone(),
+        data: {
+            let mut data = paragon_data::saved_effects::core_arrays(&s.data);
+            data.set_flags(s.data.bools.iter().map(|b| i32::from(*b != 0)).collect());
+            data
+        },
     }
 }
 
@@ -125,7 +100,7 @@ pub fn commands_of(
 }
 
 fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
-    let bools = paragon_core::game::carry_out::saved_subaction_flags(s.kind, &s.flags);
+    let bools = paragon_core::game::carry_out::saved_subaction_flags(s.kind, s.data.flags());
     SavedSubaction {
         kind: s.kind,
         flag: s.flag,
@@ -135,13 +110,8 @@ fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
         length_ms: s.length_ms,
         delay_ms: s.delay_ms,
         data: DataArrays {
-            ints: s.ints.clone(),
             bools,
-            floats: s.floats.clone(),
-            objects: s.objects.clone(),
-            strings: s.strings.clone(),
-            vectors: s.vectors.iter().map(|v| v.to_array()).collect(),
-            quaternions: s.quaternions.clone(),
+            ..paragon_data::saved_effects::saved_arrays(&s.data)
         },
     }
 }
@@ -249,13 +219,16 @@ mod tests {
             last_ms: 90,
             length_ms: 2000,
             delay_ms: 50,
-            ints: vec![2000, 7],
-            flags: vec![true, false],
-            floats: vec![1.5],
-            objects: vec![9],
-            strings: vec!["a".into()],
-            vectors: vec![paragon_core::math::Vec3::new(1.0, 2.0, 3.0)],
-            quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
+            data: paragon_core::game::data_arrays::Lists {
+                ints: vec![2000, 7],
+                flags: [true, false].map(i32::from).to_vec(),
+                floats: vec![1.5],
+                objects: vec![9],
+                strings: vec!["a".into()],
+                vectors: vec![paragon_core::math::Vec3::new(1.0, 2.0, 3.0)],
+                quaternions: vec![paragon_core::math::Quat::from_array([0.0, 0.0, 0.0, 1.0])],
+            }
+            .into(),
         };
         let saved = subaction_to_saved(&sub);
         assert_eq!(
@@ -280,11 +253,18 @@ mod tests {
     fn subaction_write_0x00743c70_a_saved_walk_has_flag_0_clear() {
         let sub = Subaction {
             kind: paragon_core::game::commands::SUBACTION_MOVE_POINTS,
-            flags: vec![true, true],
+            data: paragon_core::game::data_arrays::Lists {
+                flags: [true, true].map(i32::from).to_vec(),
+                ..paragon_core::game::data_arrays::Lists::default()
+            }
+            .into(),
             ..Subaction::default()
         };
         assert_eq!(subaction_to_saved(&sub).data.bools, [0, 1]);
-        assert_eq!(sub.flags, [true, true]);
+        assert_eq!(
+            sub.data.flags().iter().map(|f| *f != 0).collect::<Vec<_>>(),
+            [true, true]
+        );
     }
 
     /// A save's tactics table read onto a creature and written back is the same table, each follower word as stored (0, a

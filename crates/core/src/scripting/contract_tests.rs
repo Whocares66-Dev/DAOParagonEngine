@@ -593,8 +593,8 @@ pub(crate) fn local_int(w: &World, o: u32, name: &str) -> Option<i32> {
 /// A save's engine event 24 as `AIMaster::Load` queues it: its time, the place it puts `mover` at, and the creature.
 pub(crate) fn location_event(at: f64, place: Vec3, mover: u32) -> Queued {
     let mut event = EventData::new(1001);
-    event.floats = place.to_array().to_vec();
-    event.objects = vec![mover];
+    event.data.set_floats(place.to_array().to_vec());
+    event.data.set_objects(vec![mover]);
     Queued {
         at,
         event,

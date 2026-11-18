@@ -1,7 +1,7 @@
 //! What the effect script commands' handlers (scripting/commands/effects) share: the null effect, an effect popped and
 //! kept, a value put at an index of an effect's list. `CGameEffect::Prepare` is the record's ([`super::record::prepare`]).
 
-use super::{EFFECT, EffectData, creator_of, put};
+use super::{EFFECT, EffectData, creator_of};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
@@ -13,14 +13,6 @@ pub(crate) const CREATOR_ANY: u32 = u32::MAX;
 /// The null effect handle, as RSADD reserves it for an `effect` variable (effect_access.md "The factory returns null").
 pub(crate) fn null_effect() -> Value {
     Value::Engine(Engine { kind: EFFECT, id: 0 })
-}
-
-pub(crate) fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
-    match usize::try_from(index) {
-        Ok(i) => put(list, i, zero, value),
-        Err(_) if index == -1 => list.clear(),
-        Err(_) => {}
-    }
 }
 
 /// OBJECT_SELF as an engine constructor's creator (EffectDamage, whose caller test is at 0x00662999; EffectImpact

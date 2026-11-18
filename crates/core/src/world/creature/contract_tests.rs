@@ -1110,10 +1110,10 @@ pub(super) fn stopped_visual(holder: u32, id: i32) -> crate::game::effects::Effe
         kind: crate::game::effects::TYPE_VISUAL_EFFECT,
         duration_type: PERMANENT,
         creator: holder,
-        script: crate::game::effects::Arguments {
+        script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             ints: vec![VISUAL_ROW],
-            ..crate::game::effects::Arguments::default()
-        },
+            ..crate::game::data_arrays::Lists::default()
+        }),
         visual: crate::game::effects::Visual::None,
         ..Default::default()
     }

@@ -357,7 +357,7 @@ fn a_due_event_is_handed_as_queued_to_its_object() {
             w.hero()
         };
         let mut event = script_event(1001, 7, 8);
-        event.ints = vec![1, 2];
+        event.data.set_ints(vec![1, 2]);
         assert!(
             queue_event(&mut w, to, (0, row.delay_ms), event, Some("s")),
             "{}",
@@ -375,7 +375,7 @@ fn a_due_event_is_handed_as_queued_to_its_object() {
             "{}",
             row.name
         );
-        assert_eq!(q.event.ints, [1, 2], "{}", row.name);
+        assert_eq!(q.event.data.ints(), [1, 2], "{}", row.name);
         assert_eq!(q.script.as_deref(), Some("s"), "{}", row.name);
     }
 }
@@ -878,7 +878,7 @@ fn a_loaded_record_is_queued_for_its_object_with_its_event() {
         );
         assert_eq!(script.as_deref(), row.script, "{}", row.name);
         let floats: &[f32] = if row.data && row.id != 6 { &[1.5] } else { &[] };
-        assert_eq!(event.floats, floats, "{}", row.name);
+        assert_eq!(event.data.floats(), floats, "{}", row.name);
         assert_eq!(
             written(&w)[0].caller,
             CALLER,

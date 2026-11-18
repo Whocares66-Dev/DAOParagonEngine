@@ -101,32 +101,24 @@ fn a_constructor_gives_the_effect_its_type_creator_and_arguments() {
     let damage = effect_of(&world, &stack[0]);
     assert_eq!((damage.kind, damage.creator), (TYPE_DAMAGE, c), "damage");
     assert_eq!(
-        (damage.script.floats.as_slice(), damage.script.ints.as_slice()),
+        (damage.script.floats(), damage.script.ints()),
         (&[12.5][..], &[3, 4, 5][..]),
         "damage"
     );
     let impact = effect_of(&world, &stack[1]);
     assert_eq!(impact.kind, TYPE_IMPACT, "impact");
     assert_eq!(
-        (
-            impact.script.floats.as_slice(),
-            impact.script.objects.as_slice(),
-            impact.script.ints.as_slice()
-        ),
+        (impact.script.floats(), impact.script.objects(), impact.script.ints()),
         (&[7.0][..], &[weapon][..], &[8, 9, 2][..]),
         "impact"
     );
     let aoe = effect_of(&world, &stack[2]);
-    assert_eq!(
-        (aoe.kind, aoe.script.ints.as_slice()),
-        (TYPE_AOE, &[11][..]),
-        "area of effect"
-    );
-    assert_eq!(aoe.script.strings, ["aoe_test"], "area of effect");
+    assert_eq!((aoe.kind, aoe.script.ints()), (TYPE_AOE, &[11][..]), "area of effect");
+    assert_eq!(aoe.script.strings(), ["aoe_test"], "area of effect");
     let hostile = effect_of(&world, &stack[3]);
     assert_eq!(hostile.kind, TYPE_DECREASE_PROPERTY, "hostile property");
     assert_eq!(
-        (hostile.script.ints.as_slice(), hostile.script.floats.as_slice()),
+        (hostile.script.ints(), hostile.script.floats()),
         (&[5][..], &[1.0][..]),
         "a pair whose property is 0 and the pairs after it are left out"
     );
@@ -298,7 +290,7 @@ fn an_effects_integer_is_written_at_its_index_of_its_own_list() {
         .remove(0);
     let d = effect_of(&w, &e);
     assert_eq!(
-        (d.script.ints.as_slice(), d.engine.ints.as_slice()),
+        (d.script.ints(), d.engine.ints()),
         (&[0, 0, 5][..], &[0, 0, 9][..]),
         "each list its own, padded"
     );
@@ -308,10 +300,10 @@ fn an_effects_integer_is_written_at_its_index_of_its_own_list() {
         "the script's read back"
     );
     let e = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[e, I(-2), I(1)]).0.remove(0);
-    assert_eq!(effect_of(&w, &e).script.ints, [0, 0, 5], "index -2 writes nothing");
+    assert_eq!(effect_of(&w, &e).script.ints(), [0, 0, 5], "index -2 writes nothing");
     let e = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[e, I(-1), I(1)]).0.remove(0);
     assert!(
-        effect_of(&w, &e).script.ints.is_empty(),
+        effect_of(&w, &e).script.ints().is_empty(),
         "index -1 empties the list, the write lost"
     );
 }
@@ -333,7 +325,10 @@ fn an_effects_engine_vector_is_one_argument_of_three_floats() {
         Op::Retn,
     ]);
     let e = run(&mut w, None, c, ops).0.remove(0);
-    assert_eq!(effect_of(&w, &e).engine.vectors, [Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)]);
+    assert_eq!(
+        effect_of(&w, &e).engine.vectors(),
+        [Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)]
+    );
 }
 
 /// When a script makes EffectImpact, the effect commands shall immediately make its caller the effect's creator when
@@ -746,7 +741,7 @@ fn a_temporary_shake_is_handed_to_the_camera_with_its_holder() {
     let (mut w, c) = holder("");
     let mut shake = fx(2, TYPE_CAMERA_SHAKE, DURATION_TEMPORARY);
     shake.duration_ms = 1500;
-    shake.script.floats = vec![1.0, 2.0, 0.5, 0.25];
+    shake.script.set_floats(vec![1.0, 2.0, 0.5, 0.25]);
     rule(&mut w, None, |f| {
         crate::game::effects::life::hold_effect(&mut f.game, c, shake)
     });
@@ -757,7 +752,7 @@ fn a_temporary_shake_is_handed_to_the_camera_with_its_holder() {
         "the holder and the effect"
     );
     assert_eq!(
-        handed.script.floats,
+        handed.script.floats(),
         [1.0, 2.0, 0.5, 0.25],
         "the shake's time and strengths"
     );
@@ -795,7 +790,7 @@ fn a_refused_effect_has_no_visual_and_no_animation() {
         "refused: no animation"
     );
     assert_eq!(
-        list_of(&w, c)[0].engine.ints.get(2),
+        list_of(&w, c)[0].engine.ints().get(2),
         Some(&0),
         "refused: its visual row cleared"
     );
@@ -976,12 +971,12 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
         "no creator: the area is the creator"
     );
     assert_eq!(
-        on[0].script.vectors[0],
+        on[0].script.vectors()[0],
         Vec3::new(1.0, 2.0, 3.0),
         "vector 0 the position"
     );
     // A facing of 90's orientation vector is (-1, 0, 0).
-    let v = on[0].script.vectors[1];
+    let v = on[0].script.vectors()[1];
     assert!(
         (v.x + 1.0).abs() < 1e-5 && v.y.abs() < 1e-5 && v.z == 0.0,
         "vector 1 the orientation: {v:?}"
@@ -1112,7 +1107,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
     )
     .0;
     assert_eq!(
-        effect_of(&world, &stack[0]).script.ints,
+        effect_of(&world, &stack[0]).script.ints(),
         [5],
         "the constructor keeps -1000 out: it is above 0 for none"
     );
@@ -1124,8 +1119,8 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         "one property"
     );
     let mut all = effect_of(&world, &stack[0]);
-    all.script.ints.push(ALL_ATTRIBUTES);
-    all.script.floats.push(1.5);
+    all.script.push_int(ALL_ATTRIBUTES);
+    all.script.push_float(1.5);
     let all = Value::Engine(Engine {
         kind: EFFECT_KIND,
         id: world.keep(EngineData::Effect(all)),
@@ -1197,7 +1192,7 @@ fn a_camera_follow_types_holder_is_appended_to_the_follow_list() {
     apply_kind(&mut w, Some(&FOLLOWED), c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     assert!(w.interface.camera_followed.is_empty(), "a type without the column");
     assert!(
-        list_of(&w, c).iter().all(|e| e.engine.flags.get(3) != Some(&1)),
+        list_of(&w, c).iter().all(|e| e.engine.flags().get(3) != Some(&1)),
         "its flag 3 clear"
     );
     apply_kind(&mut w, Some(&FOLLOWED), c, SCRIPTED, DURATION_PERMANENT, 0.0);
@@ -1287,7 +1282,7 @@ fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
             creature(&mut w, area, 0, Vec3::ZERO),
         );
         apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-        w.get_mut(c).unwrap().effects[0].engine.flags = vec![0, 0, 0, 1];
+        w.get_mut(c).unwrap().effects[0].engine.set_flags(vec![0, 0, 0, 1]);
         w.interface.camera_followed = before(c, a, b);
         remove(&mut w, c);
         assert_eq!(w.interface.camera_followed, after(c, a, b), "{case}");
@@ -1326,10 +1321,10 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     );
 
     let with_cost = |c: u32, id: i32, cost: f32| EffectData {
-        script: crate::game::effects::Arguments {
+        script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             floats: vec![cost],
             ..Default::default()
-        },
+        }),
         ..held(TYPE_UPKEEP, DURATION_PERMANENT, 0, c, id)
     };
     let mut w = World::default();
@@ -1404,7 +1399,7 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
     let c = drawn(&mut w, "");
     let rate = |kind: i32, id: i32, by: f32| {
         let mut e = held(kind, DURATION_PERMANENT, 0, c, id);
-        e.engine.floats = vec![0.0, by];
+        e.engine.set_floats(vec![0.0, by]);
         e
     };
     let moves = |w: &World| crate::ai::movement::get_speed(w, c, RUN);
@@ -1457,13 +1452,13 @@ fn alpha_effects_multiply_the_holders_fade() {
 
     let alpha = |id: i32, floats: &[f32], invalid: bool| {
         let mut e = fx(id, TYPE_ALPHA, DURATION_PERMANENT);
-        e.engine.floats = floats.to_vec();
+        e.engine.set_floats(floats.to_vec());
         e.invalid = invalid;
         e
     };
     let other = |id: i32, kind: i32| {
         let mut e = fx(id, kind, DURATION_PERMANENT);
-        e.engine.floats = vec![0.0, 0.25];
+        e.engine.set_floats(vec![0.0, 0.25]);
         e
     };
     let ended_and_others = vec![
@@ -1521,7 +1516,7 @@ fn a_placeables_movement_rate_effects_change_nothing() {
     let fade = fade_of(&w, p);
     let rate = |id: i32, kind: i32, by: f32| {
         let mut e = held(kind, DURATION_PERMANENT, 0, p, id);
-        e.engine.floats = vec![0.0, by];
+        e.engine.set_floats(vec![0.0, by]);
         e
     };
     // (case, the effect handed)
@@ -1785,14 +1780,14 @@ fn an_effect_whose_visual_has_not_begun_waits() {
     let mut held_ints = vec![0; crate::game::effects::HELD + 1];
     held_ints[crate::game::effects::HELD] = 1;
     let instant = EffectData {
-        engine: crate::game::effects::Arguments {
+        engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             ints: held_ints,
             ..Default::default()
-        },
-        script: crate::game::effects::Arguments {
+        }),
+        script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             ints: vec![12],
             ..Default::default()
-        },
+        }),
         creator: c,
         ..fx(1, TYPE_VISUAL_EFFECT, DURATION_INSTANT)
     };
@@ -2019,10 +2014,10 @@ fn the_walk_tests_each_effect_when_it_reaches_it() {
     let crust = EffectData {
         creator: c,
         visual: crate::game::effects::Visual::None,
-        script: crate::game::effects::Arguments {
+        script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             ints: vec![VISUAL],
             ..Default::default()
-        },
+        }),
         ..fx(1, TYPE_VISUAL_EFFECT, DURATION_INNATE)
     };
     w.get_mut(c).unwrap().effects = vec![death, crust].into();
@@ -2084,10 +2079,10 @@ fn a_quiet_drop_empties_the_holder() {
 /// A summon link (type 0x3F1) holding the objects given.
 fn link(id: i32, objects: Vec<u32>) -> EffectData {
     EffectData {
-        script: crate::game::effects::Arguments {
+        script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             objects,
             ..Default::default()
-        },
+        }),
         ..fx(id, crate::game::effects::holder::SUMMON_LINK, DURATION_PERMANENT)
     }
 }
@@ -2191,8 +2186,8 @@ fn aoe_script_kept(script: &str) -> String {
     )
     .0;
     let e = effect_of(&world, &stack[0]);
-    assert_eq!(e.script.strings.len(), 1);
-    e.script.strings[0].clone()
+    assert_eq!(e.script.strings().len(), 1);
+    e.script.strings()[0].clone()
 }
 
 /// effects.gda's CameraFollow, set on rows 1014 and 10.

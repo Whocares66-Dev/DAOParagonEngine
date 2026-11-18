@@ -18,7 +18,7 @@
 //! 0x0065C760, `SetCreatorFromObjectId` 0x0079F410), its two `CDataArrays` (the base class and +0x54), `EffectList`
 //! (0x00A64880) and the counter `s_nextEffectId` (0x00C1CF10).
 
-use crate::math::Vec3;
+use crate::game::data_arrays::DataArrays;
 use crate::world::World;
 
 use super::visuals::Visual;
@@ -64,25 +64,6 @@ pub(crate) const TYPE_MODIFY_PROPERTY: i32 = 1012;
 pub(crate) const TYPE_DAMAGE: i32 = 1013;
 pub(crate) const TYPE_IMPACT: i32 = 1024;
 pub(crate) const TYPE_DECREASE_PROPERTY: i32 = 1058;
-
-/// One set of an effect's arguments, each a list read and written by index: the exe's `CDataArrays` (`SetInteger`,
-/// `GetFlag` 0x00A5A280, `SetFlag` 0x00A5B890 and their kin), which a save writes whole, list by list
-/// (`CDataArrays::WriteToSave` 0x00A5AA60, the flags as the save's bools). An effect has two: the script's
-/// ([`EffectData::script`], the class's base) and the engine's ([`EffectData::engine`], its +0x54).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Arguments {
-    pub ints: Vec<i32>,
-    pub floats: Vec<f32>,
-    /// The flags, each the int a save's list holds (+0xC). The engine's: the sync flags at 0 to 2, the camera and death
-    /// flag at 3, the spawned-dead mark at 4, the held flag at 5.
-    pub flags: Vec<i32>,
-    pub objects: Vec<u32>,
-    pub strings: Vec<String>,
-    /// An effect applied at a location has the location's position in the script's vector 0 and its orientation in 1
-    /// (here `[facing, 0, 0]`, a location keeping a facing).
-    pub vectors: Vec<Vec3>,
-    pub quaternions: Vec<[f32; 4]>,
-}
 
 /// One holder's effects in the order added: the exe's `EffectList` (0x14 bytes, 0x00A64880; an object's at +0x158, an
 /// area's behind its holder at +0xCC). An effect stays listed after it is refused or ended, invalid (+0x48), until its
@@ -207,9 +188,9 @@ pub struct EffectData {
     /// 0x00A656F0); [`super::animation::animation_priority`] answers from it.
     pub priority: i32,
     /// The script's arguments (the class's base `CDataArrays`): what the scripts' `GetEffect*`/`SetEffect*` read and write.
-    pub script: Arguments,
+    pub script: DataArrays,
     /// The engine's arguments (`SetEffectEngine*`; the `CDataArrays` at +0x54).
-    pub engine: Arguments,
+    pub engine: DataArrays,
     /// Its invalid word (+0x48): set by `SetIsCurrentEffectValid(FALSE)`, by a refusal and by its removal, as its
     /// REMOVE_EFFECT begins; every query passes over an invalid one.
     pub invalid: bool,
@@ -307,15 +288,4 @@ pub(crate) fn creator_of(world: &World, creator: u32) -> u32 {
         .get(creator)
         .and_then(|o| o.aoe.as_ref())
         .map_or(creator, |a| a.creator)
-}
-
-/// An argument list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties the list and loses
-/// the write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4 the static dummy):
-/// the exe's resize (0x005AE960 → 0x004A66D0) is asked for 2^31 entries or more, which it cannot make, and here nothing is
-/// written.
-pub(crate) fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
-    if list.len() <= index {
-        list.resize(index + 1, zero);
-    }
-    list[index] = value;
 }

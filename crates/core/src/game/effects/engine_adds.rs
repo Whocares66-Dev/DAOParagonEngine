@@ -3,8 +3,9 @@
 //! the creature's animation events) handing an effect to a holder through the area's ordinary apply ([`super::life`]).
 
 use super::visuals::HELD;
-use super::{Arguments, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT, put};
+use super::{DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT};
 use crate::game::Game;
+use crate::game::data_arrays::{DataArrays, Lists};
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -24,10 +25,10 @@ pub fn apply_visual_effect(
         ability,
         duration_type,
         duration_ms,
-        script: Arguments {
+        script: DataArrays::from(Lists {
             ints: vec![row],
-            ..Arguments::default()
-        },
+            ..Lists::default()
+        }),
         ..EffectData::default()
     };
     super::life::apply_effect_on_object(game, target, e);
@@ -48,9 +49,9 @@ pub fn add_conjure_effect(game: &mut Game<'_>, caster: u32, row: i32, ability: i
     e.duration_type = DURATION_TEMPORARY;
     e.duration_ms = duration_ms;
     e.ability = ability;
-    e.script.ints = vec![row];
-    put(&mut e.engine.flags, HELD, 0, 1);
-    put(&mut e.engine.ints, HELD, 0, 1);
+    e.script.set_ints(vec![row]);
+    e.engine.set_flag(HELD, 1);
+    e.engine.set_int(HELD, 1);
     let id = e.id;
     super::life::apply_effect_on_object(game, caster, e);
     id
@@ -87,7 +88,7 @@ pub fn on_anim_event_deathblow_damage(game: &mut Game<'_>, object: u32, text: &s
     };
     let mut e = super::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, object);
     e.duration_type = DURATION_INSTANT;
-    e.script.ints = vec![row];
+    e.script.set_ints(vec![row]);
     super::life::apply_effect_on_object(game, object, e);
 }
 
@@ -124,6 +125,6 @@ pub fn remove_visual_effects(game: &mut Game<'_>, target: u32, row: i32, ability
     super::life::remove_effects_where(game, target, |e| {
         e.kind == TYPE_VISUAL_EFFECT
             && e.ability == ability
-            && e.engine.ints.get(VFX_IS_INT).copied().unwrap_or(0) == row
+            && e.engine.ints().get(VFX_IS_INT).copied().unwrap_or(0) == row
     });
 }

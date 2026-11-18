@@ -120,8 +120,8 @@ fn a_switch_gives_the_module_event_60_with_the_mode_entered_and_left() {
     let (to, q) = w.next_given_to().expect("event 60");
     assert_eq!((to, q.event.kind), (module, GAMEMODE_CHANGE));
     assert_eq!((q.event.target, q.event.creator), (module, module));
-    assert_eq!(q.event.objects, [module]);
-    assert_eq!(q.event.ints, [GameMode::Movie as i32, GameMode::Explore as i32]);
+    assert_eq!(q.event.data.objects(), [module]);
+    assert_eq!(q.event.data.ints(), [GameMode::Movie as i32, GameMode::Explore as i32]);
 }
 
 /// When the controller switches modes, it shall immediately record the mode left as the previous mode.

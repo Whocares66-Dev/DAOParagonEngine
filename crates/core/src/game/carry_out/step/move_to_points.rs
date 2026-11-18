@@ -68,7 +68,7 @@ impl PointsWalk {
     /// start handler is not called"). None for a command with no place.
     pub(in crate::game::carry_out) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
         let mut from = command.clone();
-        let place = record.ints.get(PLACE_INT).copied().unwrap_or(0).max(0);
+        let place = record.data.ints().get(PLACE_INT).copied().unwrap_or(0).max(0);
         match from.ints.get_mut(1) {
             Some(first) => *first = place,
             None => {
@@ -76,7 +76,7 @@ impl PointsWalk {
                 from.ints[1] = place;
             }
         }
-        let mode = record.ints.get(MODE_INT).copied().unwrap_or(0);
+        let mode = record.data.ints().get(MODE_INT).copied().unwrap_or(0);
         Points::of(&from, mode).map(Self::new)
     }
 }

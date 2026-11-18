@@ -79,7 +79,7 @@ impl Functions<'_> {
         prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
         // The location's two vectors as they are: its position (+0x0, `SetVector(0)` at 0x0065C986) and its orientation
         // (+0x10, `SetVector(1)` at 0x0065C9AF), (0, 0, 0) for a location whose orientation was never set.
-        e.script.vectors = vec![l.position, l.vector()];
+        e.script.set_vectors(vec![l.position, l.vector()]);
         crate::game::effects::life::hold_effect(&mut self.game, l.area, e);
         Ok(())
     }
@@ -261,7 +261,7 @@ impl Functions<'_> {
         e.duration_type = duration_type;
         e.duration_ms = crate::ai::ai_slice::ms_of(duration) as i32;
         e.ability = ability;
-        e.script.ints = vec![vfx];
+        e.script.set_ints(vec![vfx]);
         if self.game.world.get(target).is_some_and(|o| o.kind.is_object()) {
             crate::game::effects::life::hold_effect(&mut self.game, target, e);
         }
@@ -387,6 +387,7 @@ mod tests {
     /// `ScriptCommand::ApplyOrRemoveEffectModifyProperty` (0x0066B3C0): ApplyEffectModifyProperty and
     /// RemoveEffectModifyProperty (eEffect), on OBJECT_SELF.
     mod apply_or_remove_effect_modify_property {
+
         use crate::game::combat::HEALTH;
         use crate::game::effects::modify_property::ALL_ATTRIBUTES;
         use crate::game::effects::script_commands::null_effect;
@@ -417,11 +418,11 @@ mod tests {
         fn effect(w: &mut World, kind: i32, ints: &[i32], floats: &[f32]) -> Value {
             let e = EffectData {
                 kind,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: ints.to_vec(),
                     floats: floats.to_vec(),
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             };
             Value::Engine(Engine {
@@ -550,11 +551,11 @@ mod tests {
             let invalid = EffectData {
                 kind: TYPE_MODIFY_PROPERTY,
                 invalid: true,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     ints: vec![6],
                     floats: vec![1.0],
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..EffectData::default()
             };
             let v = Value::Engine(Engine {
@@ -1282,7 +1283,7 @@ mod tests {
             );
             let e = w.get(area).unwrap().effects.last().cloned().unwrap();
             assert_eq!(
-                e.script.vectors,
+                e.script.vectors(),
                 vec![Vec3::new(4.0, 5.0, 6.0), Vec3::new(0.6, -0.8, 0.0)]
             );
         }

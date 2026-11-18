@@ -30,7 +30,7 @@ fn delivered(steps: &[SelectStep]) -> Vec<(i32, Vec<i32>)> {
     steps
         .iter()
         .filter_map(|s| match s {
-            SelectStep::DeliverNow(e) => Some((e.kind, e.ints.clone())),
+            SelectStep::DeliverNow(e) => Some((e.kind, e.data.ints().to_vec())),
             _ => None,
         })
         .collect()
@@ -201,17 +201,26 @@ fn every_event_is_for_the_messages_creature_as_its_word() {
     let objects = |message: &str, words: &[&str]| -> Vec<u32> {
         match message {
             "gender" => match &Select::parse(SelectKind::Gender, words).handle_message(MODULE, true)[0] {
-                SelectStep::DeliverNow(e) => e.objects.clone(),
+                SelectStep::DeliverNow(e) => e.data.objects().to_vec(),
                 other => panic!("{other:?}"),
             },
             "background" => match &Select::parse(SelectKind::Background, words).handle_message(MODULE, true)[0] {
-                SelectStep::DeliverNow(e) => e.objects.clone(),
+                SelectStep::DeliverNow(e) => e.data.objects().to_vec(),
                 other => panic!("{other:?}"),
             },
-            "attribute" => AssignAttribute::parse(words).handle_message(MODULE).objects,
-            "ability" => AssignAbility::parse(words).handle_message(&w).unwrap().objects,
-            "voice" => voice(&w, words, Doll::Without).objects,
-            "end" => end_event(&w, &CharGenEnd::parse(words)).objects,
+            "attribute" => AssignAttribute::parse(words)
+                .handle_message(MODULE)
+                .data
+                .objects()
+                .to_vec(),
+            "ability" => AssignAbility::parse(words)
+                .handle_message(&w)
+                .unwrap()
+                .data
+                .objects()
+                .to_vec(),
+            "voice" => voice(&w, words, Doll::Without).data.objects().to_vec(),
+            "end" => end_event(&w, &CharGenEnd::parse(words)).data.objects().to_vec(),
             other => panic!("{other}"),
         }
     };
@@ -239,11 +248,15 @@ fn every_event_is_for_the_messages_creature_as_its_word() {
     }
     // A missing or unreadable number in a word after the creature is 0 as well.
     assert_eq!(
-        AssignAttribute::parse(&["130", "x"]).handle_message(MODULE).ints,
+        AssignAttribute::parse(&["130", "x"]).handle_message(MODULE).data.ints(),
         [0, 0]
     );
     assert_eq!(
-        AssignAbility::parse(&["130", "x"]).handle_message(&w).unwrap().ints,
+        AssignAbility::parse(&["130", "x"])
+            .handle_message(&w)
+            .unwrap()
+            .data
+            .ints(),
         [0, 0]
     );
     struct End {
@@ -306,8 +319,8 @@ fn an_attribute_assigned_delivers_assign_attributes_with_the_points_as_given() {
         let mut want = EventData::new(CHARGEN_ASSIGN_ATTRIBUTES);
         want.creator = MODULE;
         want.target = MODULE;
-        want.objects = vec![130];
-        want.ints = ints.to_vec();
+        want.data.set_objects(vec![130]);
+        want.data.set_ints(ints.to_vec());
         assert_eq!(AssignAttribute::parse(&words).handle_message(MODULE), want, "{case}");
     }
 }
@@ -336,8 +349,8 @@ fn an_ability_assigned_delivers_assign_abilities_where_there_is_a_module() {
         let mut want = EventData::new(CHARGEN_ASSIGN_ABILITIES);
         want.creator = w.module();
         want.target = w.module();
-        want.objects = vec![130];
-        want.ints = ints.to_vec();
+        want.data.set_objects(vec![130]);
+        want.data.set_ints(ints.to_vec());
         assert_eq!(AssignAbility::parse(&words).handle_message(&w), Some(want), "{case}");
     }
     let mut w = world();
@@ -357,8 +370,8 @@ fn an_ability_assigned_delivers_assign_abilities_where_there_is_a_module() {
 fn an_auto_level_up_delivers_chargen_autolevel_for_the_creature() {
     let e = handle_message_auto_level_up_message(7, 42);
     assert_eq!((e.kind, e.creator, e.target), (CHARGEN_AUTOLEVEL, 7, 7));
-    assert_eq!(e.objects, [42]);
-    assert!(e.ints.is_empty() && e.floats.is_empty() && e.strings.is_empty());
+    assert_eq!(e.data.objects(), [42]);
+    assert!(e.data.ints().is_empty() && e.data.floats().is_empty() && e.data.strings().is_empty());
 }
 
 /// When the level-up screen starts or its class is chosen, the level-up screen shall immediately make CHARGEN_START
@@ -367,10 +380,10 @@ fn an_auto_level_up_delivers_chargen_autolevel_for_the_creature() {
 fn the_level_up_screens_start_and_class_are_one_event_each() {
     let start = level_up_handle_message_char_gen_start_message(7, 42, 1);
     assert_eq!((start.kind, start.creator, start.target), (CHARGEN_START, 7, 7));
-    assert_eq!((start.objects.as_slice(), start.ints.as_slice()), (&[42][..], &[1][..]));
+    assert_eq!((start.data.objects(), start.data.ints()), (&[42][..], &[1][..]));
     let class = level_up_handle_message_char_gen_select_levelup_class_message(7, 42, 3);
     assert_eq!(
-        (class.kind, class.objects.as_slice(), class.ints.as_slice()),
+        (class.kind, class.data.objects(), class.data.ints()),
         (CHARGEN_SPECIALIZATION, &[42][..], &[3][..])
     );
 }
@@ -428,8 +441,8 @@ fn creations_start_refreshes_the_paperdoll_then_delivers_chargen_start() {
     let mut e = EventData::new(CHARGEN_START);
     e.creator = w.module();
     e.target = w.module();
-    e.objects = vec![42];
-    e.ints = vec![0];
+    e.data.set_objects(vec![42]);
+    e.data.set_ints(vec![0]);
     assert_eq!(
         handle_message_char_gen_start_message(&w, 42, 0, true),
         [
@@ -453,8 +466,8 @@ fn a_name_chosen_is_delivered_then_its_creature_made_the_hero() {
         let mut e = EventData::new(CHARGEN_NAME);
         e.creator = w.module();
         e.target = w.module();
-        e.objects = vec![42];
-        e.strings = vec![name.into()];
+        e.data.set_objects(vec![42]);
+        e.data.set_strings(vec![name.into()]);
         SelectNameStep::DeliverNow(Box::new(e))
     };
 
@@ -501,13 +514,13 @@ fn a_voice_chosen_is_delivered_then_the_portrait_saved_and_the_head_committed() 
                 panic!("{case}: {steps:?}")
             };
             assert_eq!(e.kind, CHARGEN_VOICE, "{case}");
-            assert_eq!(e.strings, ["pc_m_b"], "{case}");
-            assert!(e.ints.is_empty(), "{case}: the second word goes nowhere");
+            assert_eq!(e.data.strings(), ["pc_m_b"], "{case}");
+            assert!(e.data.ints().is_empty(), "{case}: the second word goes nowhere");
             assert_eq!(steps[1..], after, "{case}");
         }
     }
     assert_eq!(
-        voice(&w, &[], Doll::Without).strings,
+        voice(&w, &[], Doll::Without).data.strings(),
         [String::new()],
         "no words: an empty set, still delivered"
     );

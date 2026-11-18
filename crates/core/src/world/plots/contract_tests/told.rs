@@ -638,7 +638,10 @@ fn a_codex_update_queues_event_100_to_the_module() {
     set(&mut w, CODEX, 1, true);
     set(&mut w, CODEX, 0, true);
     let events = queued(&w, crate::world::codex::CODEX_UPDATED_EVENT);
-    let got: Vec<(&str, i32, u32)> = events.iter().map(|e| (&*e.strings[0], e.ints[0], e.target)).collect();
+    let got: Vec<(&str, i32, u32)> = events
+        .iter()
+        .map(|e| (&*e.data.strings()[0], e.data.ints()[0], e.target))
+        .collect();
     assert_eq!(got, [("codex_art", 1, w.module()), ("codex_art", 0, w.module())]);
     let mut w = one_article(CODEX_TUTORIAL);
     set_by(&mut w, &codex_tables(), "cod_a", 2, true);

@@ -347,8 +347,9 @@ impl Functions<'_> {
             let mut e = EventData::new(CODEX_UPDATED_EVENT);
             e.creator = module;
             e.target = module;
-            e.strings = vec![resref.to_owned()];
-            e.ints = vec![i32::from(update.was_locked), update.name as i32, text as i32];
+            e.data.set_strings(vec![resref.to_owned()]);
+            e.data
+                .set_ints(vec![i32::from(update.was_locked), update.name as i32, text as i32]);
             let at = self.game.world.now;
             self.game.world.queue_delayed_to(
                 module,
@@ -818,10 +819,10 @@ mod tests {
         f.update_codex_entry("cod_a", 1, 6, true, true, false);
         let events = codex_events(&w);
         assert_eq!(events.len(), 2);
-        let mut ints: Vec<Vec<i32>> = events.iter().map(|(_, e)| e.ints.clone()).collect();
+        let mut ints: Vec<Vec<i32>> = events.iter().map(|(_, e)| e.data.ints().to_vec()).collect();
         ints.sort();
         assert_eq!(ints, [vec![0, 10, 6], vec![1, 10, 5]]);
-        assert!(events.iter().all(|(_, e)| e.strings == ["cod_a"]));
+        assert!(events.iter().all(|(_, e)| e.data.strings() == ["cod_a"]));
     }
 
     /// `Journal::UpdateCodexEntry` (0x006F42D0) through `Notifications::AddCodexAlert` (0x00629D00): in the loading mode the

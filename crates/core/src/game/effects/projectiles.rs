@@ -693,33 +693,17 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
 /// events, which its load gathered from the owner's ranged slot (0x007E8942..0x007E895B,
 /// [`crate::game::items::item_props::landed_blow`]).
 fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &Projectile, receiver: u32, hits: Option<&[u32]>) {
-    let (area, at) = game
-        .world
-        .get(id)
-        .map_or((OBJECT_INVALID, p.flying.at), |o| (o.area, o.position));
+    let at = game.world.get(id).map_or(p.flying.at, |o| o.position);
     let mut e = EventData::new(ATTACK_IMPACT);
     e.creator = id;
     e.target = receiver;
-    e.objects = vec![receiver];
+    e.data.set_objects(vec![receiver]);
     match hits {
-        Some(ids) => e.objects.extend(ids),
-        None => e.objects.push(p.record.target),
+        Some(ids) => e.data.extend_objects(ids.iter().copied()),
+        None => e.data.push_object(p.record.target),
     }
-    e.ints = vec![p.record.result, p.record.effect, p.base_item];
-    e.locations = vec![
-        crate::game::commands::Location {
-            area,
-            position: at,
-            facing: 0.0,
-            orientation: None,
-        },
-        crate::game::commands::Location {
-            area,
-            position: p.flying.heading(),
-            facing: 0.0,
-            orientation: None,
-        },
-    ];
+    e.data.set_ints(vec![p.record.result, p.record.effect, p.base_item]);
+    e.data.set_vectors(vec![at, p.flying.heading()]);
     queue_now(game.world, receiver, e);
     if p.from_ammunition {
         let blow = Swing {

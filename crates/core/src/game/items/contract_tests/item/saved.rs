@@ -37,7 +37,7 @@ fn queued_added(b: &Bench) -> Vec<(u32, u32)> {
     b.w.pending_events()
         .iter()
         .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_ADDED)
-        .filter_map(|(to, q)| q.event.objects.first().map(|&item| (*to, item)))
+        .filter_map(|(to, q)| q.event.data.objects().first().map(|&item| (*to, item)))
         .collect()
 }
 

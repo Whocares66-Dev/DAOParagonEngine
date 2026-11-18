@@ -180,8 +180,8 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
     }
     let mut e = EventData::new(crate::game::combat::attack::COMMAND_PENDING);
     e.creator = creature;
-    e.ints = vec![crate::game::commands::USE_ABILITY, ability];
-    e.objects = vec![creature, creature];
+    e.data.set_ints(vec![crate::game::commands::USE_ABILITY, ability]);
+    e.data.set_objects(vec![creature, creature]);
     if let Err(error) = delivery::run_on_object(game, creature, e) {
         game.print(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
     }

@@ -26,7 +26,7 @@
 //! as `GameModes::ClearType2EffectVisualsInArea` 0x007F2FF0 calls it.
 
 use super::visuals::{self, VisualApplied};
-use super::{DURATION_INNATE, EffectData, put};
+use super::{DURATION_INNATE, EffectData};
 use crate::game::Game;
 use crate::world::World;
 use crate::world::game::Data;
@@ -120,7 +120,7 @@ pub(super) enum MarkerApplied {
 /// shimmer's row whatever the option says (0x007A01B5, before the option is read), and its visual is made only with the
 /// LootShimmer option on (the option's byte tested at 0x007A01CD).
 pub(super) fn apply_marker(world: &mut World, holder: u32, marker: &mut EffectData) -> MarkerApplied {
-    put(&mut marker.script.ints, VISUAL_ROW_INT, 0, SHIMMER_ROW);
+    marker.script.set_int(VISUAL_ROW_INT, SHIMMER_ROW);
     if world.interface.loot_shimmer && visuals::make(world, holder, marker) == VisualApplied::Refused {
         return MarkerApplied::Refused;
     }

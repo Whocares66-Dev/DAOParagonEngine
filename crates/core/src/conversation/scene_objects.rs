@@ -39,7 +39,7 @@ pub fn send_ambient_continue(f: &mut crate::scripting::commands::Functions<'_>, 
     let mut e = crate::scripting::events::EventData::new(AMBIENT_CONTINUE);
     e.target = creature;
     e.creator = creature;
-    e.objects = vec![creature];
+    e.data.set_objects(vec![creature]);
     f.run_event_script(creature, e);
     crate::frame::update_out_of_turn(f.game.world, creature); // CALL EDX at 0x007F27B3
 }

@@ -74,7 +74,7 @@ fn add_property_vfx_effect(game: &mut Game<'_>, holder: u32, outer: u32, row: i3
         crate::game::effects::creator_of(game.world, outer),
     );
     e.duration_type = DURATION_EQUIPPED;
-    e.script.ints = vec![row];
+    e.script.set_ints(vec![row]);
     e.ability = property;
     let id = e.id;
     super::life::hold_effect(game, holder, e);
@@ -246,7 +246,7 @@ pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
     };
     let mut e = super::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, item);
     e.duration_type = DURATION_PERMANENT;
-    e.script.ints = vec![vfx];
+    e.script.set_ints(vec![vfx]);
     // ADDITEMVFX (0x0065D4A0) makes a type-4 effect of duration type 3 and tests the item's +0x4A8, its owner
     // (the CCItem virtual 0x00753E70 answers it): its only stores are the on-equip's creature id (0x006C17B0) and -1
     // from the on-unequip (0x006C1A28) and the item's set-up (0x00752F5C, 0x00758B7F). The on-equip and on-unequip

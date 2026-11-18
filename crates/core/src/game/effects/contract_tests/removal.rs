@@ -314,7 +314,7 @@ fn removing_by_creator_stops_the_visuals_holder_by_holder_in_x_order() {
     let left = w.add(ObjectType::Creature, "l", "", area, Vec3::new(1.0, 0.0, 0.0));
     for (holder, id) in [(right, FIRST_ID), (left, SECOND_ID)] {
         let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, id);
-        e.engine.ints = vec![0, 0, START_ROW];
+        e.engine.set_ints(vec![0, 0, START_ROW]);
         e.visual = Visual::Made;
         w.get_mut(holder).unwrap().effects.push(e);
     }
@@ -604,8 +604,8 @@ fn the_item_visual_removals_pop_their_arguments_and_push_nothing() {
 /// A visual effect of the ability whose engine int 2 and script int 0 are the given rows.
 fn visual(id: i32, ability: i32, engine_row: i32, script_row: i32) -> EffectData {
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, ability, OBJECT_INVALID, id);
-    e.engine.ints = vec![0, 0, engine_row];
-    e.script.ints = vec![script_row];
+    e.engine.set_ints(vec![0, 0, engine_row]);
+    e.script.set_ints(vec![script_row]);
     e
 }
 

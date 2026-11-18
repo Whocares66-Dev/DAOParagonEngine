@@ -94,7 +94,7 @@ pub fn message(
     else {
         return true;
     };
-    let id = e.ints[0];
+    let id = e.data.ints()[0];
     info!("gui: plot action {id} (slot {slot:?}) used");
     if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), area, e) {
         warn!("gui: plot action {id}: {err}");

@@ -1867,23 +1867,39 @@ mod tests {
     fn read_from_save_the_script_data_and_the_engine_data_are_kept_apart() {
         use paragon_core::math::Vec3;
         let e = effect_of(&saved_effect());
-        assert_eq!(e.script.ints, [7, 8]);
-        assert_eq!(e.script.floats, [1.5, 2.5]);
-        assert_eq!(e.script.objects, [21, 22]);
-        assert_eq!(e.script.strings, ["script"]);
+        assert_eq!(e.script.ints(), [7, 8]);
+        assert_eq!(e.script.floats(), [1.5, 2.5]);
+        assert_eq!(e.script.objects(), [21, 22]);
+        assert_eq!(e.script.strings(), ["script"]);
         assert_eq!(
-            e.script.vectors,
+            e.script.vectors(),
             [Vec3::from_array([4.0, 5.0, 6.0]), Vec3::from_array([0.25, 0.0, 0.0])]
         );
-        assert_eq!(e.engine.ints, [1, 2, 3]);
-        assert_eq!(e.engine.floats, [0.5]);
-        assert_eq!(e.engine.objects, [9]);
-        assert_eq!(e.engine.vectors, [Vec3::from_array([1.0, 2.0, 3.0])]);
-        assert_eq!(e.script.flags, [0, 1]);
-        assert_eq!(e.script.quaternions, [[1.0, 0.0, 0.0, 0.0]]);
-        assert_eq!(e.engine.flags, [1], "the engine set's bools are its flag list");
-        assert_eq!(e.engine.strings, ["engine"]);
-        assert_eq!(e.engine.quaternions, [[0.0, 0.0, 0.0, 1.0]]);
+        assert_eq!(e.engine.ints(), [1, 2, 3]);
+        assert_eq!(e.engine.floats(), [0.5]);
+        assert_eq!(e.engine.objects(), [9]);
+        assert_eq!(e.engine.vectors(), [Vec3::from_array([1.0, 2.0, 3.0])]);
+        assert_eq!(e.script.flags(), [0, 1]);
+        assert_eq!(
+            e.script
+                .to_lists()
+                .quaternions
+                .iter()
+                .map(|q| q.to_array())
+                .collect::<Vec<_>>(),
+            [[1.0, 0.0, 0.0, 0.0]]
+        );
+        assert_eq!(e.engine.flags(), [1], "the engine set's bools are its flag list");
+        assert_eq!(e.engine.strings(), ["engine"]);
+        assert_eq!(
+            e.engine
+                .to_lists()
+                .quaternions
+                .iter()
+                .map(|q| q.to_array())
+                .collect::<Vec<_>>(),
+            [[0.0, 0.0, 0.0, 1.0]]
+        );
     }
 
     /// The read only fills the effect (the function calls field readers, `SetCreator` and `CDataArrays::ReadFromSave`
@@ -1892,7 +1908,7 @@ mod tests {
     fn read_from_save_the_effect_is_only_filled() {
         let e = effect_of(&saved_effect());
         assert!(!e.invalid && !e.top_skipped && !e.visual.is_made());
-        assert_eq!(e.engine.flags, saved_effect().engine.bools);
+        assert_eq!(e.engine.flags(), saved_effect().engine.bools);
     }
 
     /// The engine set's flags are one list (`CDataArrays` +0xC of the effect's second set at +0x54): `CDataArrays::ReadFromSave`
@@ -1925,8 +1941,7 @@ mod tests {
     fn write_to_save_a_flag_set_after_a_load_is_in_the_next_save() {
         const FLAG: usize = 3;
         let mut e = effect_of(&saved_effect());
-        e.engine.flags.resize(FLAG + 1, 0);
-        e.engine.flags[FLAG] = 1;
+        e.engine.set_flag(FLAG, 1);
         let written = crate::save::capture::object_records::effects_of(&vec![e].into());
         assert_eq!(written[0].engine.bools, [1, 0, 0, 1]);
     }

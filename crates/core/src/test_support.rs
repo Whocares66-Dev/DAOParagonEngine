@@ -84,8 +84,8 @@ pub(crate) fn objects_cell() -> Value {
 pub(crate) fn events(w: &mut World) -> Vec<(u32, i32, u32, Vec<i32>)> {
     std::iter::from_fn(|| w.next_given_to())
         .map(|(to, q)| {
-            let object = q.event.objects.first().copied().unwrap_or(u32::MAX);
-            (to, q.event.kind, object, q.event.ints)
+            let object = q.event.data.objects().first().copied().unwrap_or(u32::MAX);
+            (to, q.event.kind, object, q.event.data.ints().to_vec())
         })
         .collect()
 }

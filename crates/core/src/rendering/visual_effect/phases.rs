@@ -719,8 +719,8 @@ mod tests {
         };
         assert!(!visual.keeps_its_duration());
         let mut held = visual.clone();
-        held.engine.flags = vec![0; crate::game::effects::HELD + 1];
-        held.engine.flags[crate::game::effects::HELD] = 1;
+        held.engine.set_flags(vec![0; crate::game::effects::HELD + 1]);
+        held.engine.set_flag(crate::game::effects::HELD, 1);
         assert!(held.keeps_its_duration());
         let other = crate::game::effects::EffectData {
             kind: crate::game::effects::TYPE_VISUAL_EFFECT + 1,

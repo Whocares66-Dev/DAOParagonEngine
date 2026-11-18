@@ -743,16 +743,16 @@ pub(crate) fn aoe_effect(row: i32) -> EffectData {
         duration_type: crate::game::effects::DURATION_TEMPORARY,
         creator: OBJECT_INVALID,
         ability: ABILITY,
-        engine: crate::game::effects::Arguments {
+        engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             ints: vec![0, 0, VISUAL_ROW],
             ..Default::default()
-        },
+        }),
         visual: crate::game::effects::Visual::None,
-        script: crate::game::effects::Arguments {
+        script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             ints: vec![row],
             strings: vec!["plate".into()],
-            ..crate::game::effects::Arguments::default()
-        },
+            ..crate::game::data_arrays::Lists::default()
+        }),
         ..Default::default()
     }
 }

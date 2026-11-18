@@ -92,7 +92,7 @@ fn a_bound_creature_is_told_to_the_module_before_its_commands_go() {
                     t.to,
                     t.event.creator,
                     t.event.target,
-                    t.event.objects.clone(),
+                    t.event.data.objects().to_vec(),
                     t.commands,
                 )
             })

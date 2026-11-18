@@ -70,7 +70,7 @@ fn a_model_built_for_a_changed_appearance_resumes_the_creatures_and_items_effect
     use crate::gui::GameMode::{Explore, Loading};
     let unmade = |holder| {
         let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, FIRST_ID);
-        e.script.ints = vec![VISUAL];
+        e.script.set_ints(vec![VISUAL]);
         e
     };
     struct Case {

@@ -127,8 +127,8 @@ impl Select {
                 let mut e = crate::scripting::events::EventData::new(self.kind.event());
                 e.creator = module;
                 e.target = module;
-                e.objects = vec![self.creature];
-                e.ints = ints;
+                e.data.set_objects(vec![self.creature]);
+                e.data.set_ints(ints);
                 SelectStep::DeliverNow(Box::new(e))
             })
             .collect();
@@ -201,8 +201,8 @@ impl AssignAttribute {
         let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES);
         e.creator = module;
         e.target = module;
-        e.objects = vec![self.creature];
-        e.ints = vec![self.attribute, self.points];
+        e.data.set_objects(vec![self.creature]);
+        e.data.set_ints(vec![self.attribute, self.points]);
         e
     }
 }
@@ -242,8 +242,8 @@ impl AssignAbility {
         let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES);
         e.creator = module;
         e.target = module;
-        e.objects = vec![self.creature];
-        e.ints = vec![self.ability, self.specialization];
+        e.data.set_objects(vec![self.creature]);
+        e.data.set_ints(vec![self.ability, self.specialization]);
         Some(e)
     }
 }
@@ -313,7 +313,7 @@ pub fn handle_message_auto_level_up_message(module: u32, creature: u32) -> crate
     let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_AUTOLEVEL);
     e.creator = module;
     e.target = module;
-    e.objects = vec![creature];
+    e.data.set_objects(vec![creature]);
     e
 }
 
@@ -352,8 +352,8 @@ pub fn handle_message_char_gen_end_message(
         let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_END);
         e.creator = module;
         e.target = module;
-        e.objects = vec![message.creature];
-        e.ints = vec![message.mode, message.exit];
+        e.data.set_objects(vec![message.creature]);
+        e.data.set_ints(vec![message.mode, message.exit]);
         steps.push(CharGenEndStep::DeliverNow(Box::new(e)));
         let hero_creature = world
             .get(hero)

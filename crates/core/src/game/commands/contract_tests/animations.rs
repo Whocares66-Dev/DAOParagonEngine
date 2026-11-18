@@ -18,6 +18,7 @@ use crate::game::commands::interact::{
 };
 use crate::game::commands::queue::{PLAY_INTERRUPTIBLE_FLAG, queue_command_back};
 use crate::game::commands::{INTERACT, INVALID_DATA, LOOPING, Subaction};
+use crate::game::data_arrays::Lists;
 use crate::scripting::commands::names::INTERACT_WITH_OBJECT;
 use crate::test_support::TableRows;
 use crate::world::creature::tests_support::tree_orders;
@@ -600,8 +601,12 @@ fn a_plays_tree_is_applied_before_it_or_after_it_by_its_kind() {
 fn a_loaded_play_goes_on_with_its_records_lead() {
     let model = Model { rows: play_rows() };
     let record = Subaction {
-        ints: vec![KNEEL, 0, 1, 0, 0, 0, 0, 0],
-        flags: vec![true, false, false, false, true],
+        data: Lists {
+            ints: vec![KNEEL, 0, 1, 0, 0, 0, 0, 0],
+            flags: [true, false, false, false, true].map(i32::from).to_vec(),
+            ..Lists::default()
+        }
+        .into(),
         ..Subaction::default()
     };
     let mut p = PlayingAnimation::read(&record);

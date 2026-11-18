@@ -453,7 +453,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
     let mut marks = vec![0; crate::game::effects::death::DEATH_RAISED_MARK + 1];
     marks[crate::game::effects::death::DEATH_RAISED_MARK] = 1;
-    w.get_mut(c).unwrap().effects[0].engine.flags = marks;
+    w.get_mut(c).unwrap().effects[0].engine.set_flags(marks);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(1)]);
     w.get_mut(c).unwrap().effects[0].invalid = true;
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
@@ -2152,7 +2152,7 @@ fn rank_strength_permanent_death_and_the_cast_record() {
     );
     crate::game::combat::ability::cast_impact(&mut crate::scripting::delivery::functions(&mut w).game, c);
     let (_, q) = w.next_due_to().unwrap();
-    assert_eq!(q.event.ints, [10500, 3]);
+    assert_eq!(q.event.data.ints(), [10500, 3]);
 }
 
 fn can_die_permanently(w: &mut World, caller: u32, o: u32) -> Vec<Value> {

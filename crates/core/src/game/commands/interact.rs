@@ -396,14 +396,15 @@ impl Interacting {
 
     /// The data a save writes: object 0 the partner. Its phases begin again at a load.
     pub(crate) fn write(&self, record: &mut crate::game::commands::Subaction) {
-        record.objects = vec![self.partner];
+        record.data.set_objects(vec![self.partner]);
     }
 
     /// The sync animation a save's record holds, from its first phase.
     pub(crate) fn read(record: &crate::game::commands::Subaction) -> Self {
         Self::new(
             record
-                .objects
+                .data
+                .objects()
                 .first()
                 .copied()
                 .unwrap_or(crate::scripting::value::OBJECT_INVALID),

@@ -598,6 +598,7 @@ pub(crate) mod fixture {
 
 #[cfg(test)]
 mod tests {
+
     use super::fixture::*;
     use super::*;
 
@@ -981,10 +982,10 @@ mod tests {
     fn shake_effect(ms: i32, floats: &[f32]) -> crate::game::effects::EffectData {
         crate::game::effects::EffectData {
             duration_ms: ms,
-            script: crate::game::effects::Arguments {
+            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 floats: floats.to_vec(),
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..Default::default()
         }
     }
@@ -1026,7 +1027,7 @@ mod tests {
     #[test]
     fn apply_camera_shake_0x00695fe0_reads_the_effects_own_floats() {
         let mut e = shake_effect(1000, &[1.0, 2.0, 3.0, 4.0]);
-        e.engine.floats = vec![9.0, 9.0, 9.0, 9.0];
+        e.engine.set_floats(vec![9.0, 9.0, 9.0, 9.0]);
         let mut applied = CameraShake::default();
         let mut expected = CameraShake::default();
         assert!(applied.apply_camera_shake(&e));

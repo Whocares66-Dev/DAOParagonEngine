@@ -83,8 +83,8 @@ pub(super) fn module_event(module: u32, kind: i32, creature: u32, int: i32) -> c
     let mut e = crate::scripting::events::EventData::new(kind);
     e.creator = module;
     e.target = module;
-    e.objects = vec![creature];
-    e.ints = vec![int];
+    e.data.set_objects(vec![creature]);
+    e.data.set_ints(vec![int]);
     e
 }
 
@@ -130,8 +130,8 @@ pub fn handle_message_char_gen_select_name_message(
     let mut e = crate::scripting::events::EventData::new(CHARGEN_NAME);
     e.creator = module;
     e.target = module;
-    e.objects = vec![creature];
-    e.strings = vec![name];
+    e.data.set_objects(vec![creature]);
+    e.data.set_strings(vec![name]);
     steps.push(SelectNameStep::DeliverNow(Box::new(e)));
     steps.push(SelectNameStep::SetHero(creature));
     steps
@@ -155,8 +155,8 @@ pub fn handle_message_char_gen_select_appearance_and_sound_set(
     let mut e = crate::scripting::events::EventData::new(CHARGEN_VOICE);
     e.creator = module;
     e.target = module;
-    e.objects = vec![message.creature];
-    e.strings = vec![message.sound_set.clone()];
+    e.data.set_objects(vec![message.creature]);
+    e.data.set_strings(vec![message.sound_set.clone()]);
     let mut steps = vec![AppearanceAndSoundSetStep::DeliverNow(Box::new(e))];
     if paperdoll {
         steps.push(AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar);

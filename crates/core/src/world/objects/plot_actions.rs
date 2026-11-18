@@ -242,7 +242,7 @@ pub const USE_PLOT_ACTION: i32 = 0x44;
 pub fn use_plot_action_event(controlled: u32, id: i32) -> crate::scripting::events::EventData {
     let mut e = crate::scripting::events::EventData::new(USE_PLOT_ACTION);
     e.creator = controlled;
-    e.ints = vec![id];
+    e.data.set_ints(vec![id]);
     e
 }
 
@@ -310,7 +310,7 @@ impl Functions<'_> {
             }
             let mut e = crate::scripting::events::EventData::new(c.event);
             e.creator = controlled;
-            e.ints = vec![id];
+            e.data.set_ints(vec![id]);
             let script = c.script.clone();
             let target = c.target;
             // `AIMaster::DeliverNow(+0xC4, +0xC8, 10, event)` (0x006FCA11): processed before it returns, not queued.
@@ -1639,8 +1639,14 @@ mod tests {
     #[test]
     fn use_plot_action_message_0x006fc480_int_0_is_the_slots_action() {
         let (w, _, _) = clicking();
-        assert_eq!(handle_message_use_plot_action_message(&w, 0).unwrap().1.ints, [3]);
-        assert_eq!(handle_message_use_plot_action_message(&w, 2).unwrap().1.ints, [7]);
+        assert_eq!(
+            handle_message_use_plot_action_message(&w, 0).unwrap().1.data.ints(),
+            [3]
+        );
+        assert_eq!(
+            handle_message_use_plot_action_message(&w, 2).unwrap().1.data.ints(),
+            [7]
+        );
     }
 
     /// The target is the constructor's invalid (0x0069BAC0); this function never sets it.
@@ -1701,7 +1707,10 @@ mod tests {
         w.plot_actions.set_state(2, 1);
         w.plot_actions.set_state(1, 0);
         assert!(handle_message_use_plot_action_message(&w, 0).is_none());
-        assert_eq!(handle_message_use_plot_action_message(&w, 1).unwrap().1.ints, [2]);
+        assert_eq!(
+            handle_message_use_plot_action_message(&w, 1).unwrap().1.data.ints(),
+            [2]
+        );
     }
 
     /// The events given (`DeliverNow`'s are delivered at once).
@@ -1857,7 +1866,7 @@ mod tests {
         assert_eq!(*to, target);
         assert_eq!(q.event.kind, 1001);
         assert_eq!(q.event.creator, hero);
-        assert_eq!(q.event.ints, [1]);
+        assert_eq!(q.event.data.ints(), [1]);
         assert_eq!(q.event.target, crate::scripting::value::OBJECT_INVALID);
     }
 
@@ -1869,7 +1878,7 @@ mod tests {
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         let q = queued(&w);
         assert_eq!(q[0].script.as_deref(), Some("named"));
-        assert!(q[0].event.strings.is_empty(), "not string 0");
+        assert!(q[0].event.data.strings().is_empty(), "not string 0");
         let (mut w, _, target) = army();
         w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);

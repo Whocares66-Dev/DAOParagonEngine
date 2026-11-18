@@ -243,7 +243,7 @@ fn held(kind: i32, duration_type: i32, ability: i32, creator: u32, id: i32) -> E
 /// A permanent visual effect (type 4) of row [`VISUAL`] on a holder, made as its add makes it.
 fn hold_visual(world: &mut World, holder: u32, id: i32) {
     let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, holder, id);
-    vfx.script.ints = vec![VISUAL];
+    vfx.script.set_ints(vec![VISUAL]);
     rule(world, None, |f| {
         crate::game::effects::life::hold_effect(&mut f.game, holder, vfx)
     });
@@ -252,7 +252,7 @@ fn hold_visual(world: &mut World, holder: u32, id: i32) {
 /// Lists on `holder` a permanent effect of `kind` whose visual `StartEffectVisual` made of [`START_ROW`] (engine int 2).
 fn hold_started_visual(world: &mut World, holder: u32, kind: i32, id: i32) {
     let mut e = held(kind, DURATION_PERMANENT, 0, holder, id);
-    e.engine.ints = vec![0, 0, START_ROW];
+    e.engine.set_ints(vec![0, 0, START_ROW]);
     e.visual = Visual::Made;
     world.get_mut(holder).unwrap().effects.push(e);
 }
@@ -283,7 +283,7 @@ fn alphas(valid: &[bool]) -> (World, u32) {
         .map(|(&valid, id)| {
             let mut e = held(TYPE_ALPHA, DURATION_TEMPORARY, 0, 0, id);
             e.duration_ms = 1000;
-            e.engine.floats = vec![0.0, 0.5];
+            e.engine.set_floats(vec![0.0, 0.5]);
             e.invalid = !valid;
             e
         })

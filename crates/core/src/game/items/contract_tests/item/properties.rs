@@ -131,7 +131,7 @@ fn willpower_effects(b: &Bench, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
     effects
         .iter()
         .filter(|e| e.kind == MODIFY_PROPERTY && !e.invalid)
-        .map(|e| (e.duration_type, e.script.ints.clone(), e.script.floats.clone()))
+        .map(|e| (e.duration_type, e.script.ints().to_vec(), e.script.floats().to_vec()))
         .collect()
 }
 
@@ -409,7 +409,7 @@ fn a_passive_property_is_an_effect_of_the_rows_type_scaled_by_its_power() {
             "{case}"
         );
         assert_eq!(
-            (e.script.ints, e.script.floats),
+            (e.script.ints().to_vec(), e.script.floats().to_vec()),
             (ints.to_vec(), floats.to_vec()),
             "{case}"
         );
@@ -443,7 +443,7 @@ fn a_passive_propertys_visual_is_on_the_item_made_by_the_item() {
     assert_eq!(effects.len(), 1);
     let e = &effects[0];
     assert_eq!(
-        (e.kind, e.duration_type, e.script.ints.clone()),
+        (e.kind, e.duration_type, e.script.ints().to_vec()),
         (TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, vec![6000])
     );
     assert_eq!((e.ability, e.creator), (FULL_ROW, item));
@@ -622,7 +622,7 @@ fn an_on_hit_visual_is_a_visual_effect_on_the_item_and_the_old_one_is_taken_off(
     assert_eq!(valid.len(), 1, "the old visual is taken off");
     let e = &valid[0];
     assert_eq!(
-        (e.kind, e.duration_type, e.script.ints.clone()),
+        (e.kind, e.duration_type, e.script.ints().to_vec()),
         (TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, vec![STRONGER_VFX])
     );
     assert_eq!((e.ability, e.creator), (STRONGER_ON_HIT, item));
@@ -744,7 +744,16 @@ fn a_landed_blow_queues_one_event_to_the_item_for_each_on_hit_property() {
         let events = b.w.take_due_for_test();
         let got: Vec<(u32, i32, u32, u32, Vec<u32>, Vec<i32>)> = events
             .into_iter()
-            .map(|(to, e)| (to, e.kind, e.creator, e.target, e.objects, e.ints))
+            .map(|(to, e)| {
+                (
+                    to,
+                    e.kind,
+                    e.creator,
+                    e.target,
+                    e.data.objects().to_vec(),
+                    e.data.ints().to_vec(),
+                )
+            })
             .collect();
         let want: Vec<_> = ints
             .iter()
@@ -775,7 +784,7 @@ fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held(
     let order: Vec<(u32, i32)> =
         b.w.take_due_for_test()
             .into_iter()
-            .map(|(to, e)| (to, e.ints.first().copied().unwrap_or(0)))
+            .map(|(to, e)| (to, e.data.ints().first().copied().unwrap_or(0)))
             .collect();
     assert_eq!(order, [(hero, 0), (item, ON_HIT), (item, ON_HIT_NO_VISUAL)]);
     b.w.set_held(true);
@@ -806,7 +815,7 @@ fn a_landed_blow_queues_the_runes_events_after_the_items_own() {
     let got: Vec<(u32, u32, u32, Vec<i32>)> =
         b.w.take_due_for_test()
             .into_iter()
-            .map(|(to, e)| (to, e.creator, e.target, e.ints))
+            .map(|(to, e)| (to, e.creator, e.target, e.data.ints().to_vec()))
             .collect();
     assert_eq!(
         got,
@@ -871,12 +880,12 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
         assert_eq!(effects.len(), 1, "{case}");
         let e = &effects[0];
         assert_eq!(
-            (e.kind, e.duration_type, e.creator, e.script.ints.clone()),
+            (e.kind, e.duration_type, e.creator, e.script.ints().to_vec()),
             (TYPE_VISUAL_EFFECT, DURATION_PERMANENT, item, vec![row]),
             "{case}"
         );
         if matches!(placed, Placed::Worn) {
-            assert_eq!((e.script.objects.clone(), e.invalid), (vec![item], false), "{case}");
+            assert_eq!((e.script.objects().to_vec(), e.invalid), (vec![item], false), "{case}");
             assert_eq!(b.w.visuals.shown(), [(item, e.id, row)], "{case}");
             assert!(
                 b.w.get(c).unwrap().effects.iter().all(|e| e.kind != TYPE_VISUAL_EFFECT),
@@ -884,7 +893,7 @@ fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_ite
             );
         } else {
             assert!(
-                e.script.objects.is_empty() && b.w.visuals.shown().is_empty(),
+                e.script.objects().is_empty() && b.w.visuals.shown().is_empty(),
                 "{case}: stored, not started"
             );
         }
@@ -914,11 +923,11 @@ fn an_items_stored_visual_effects_are_replayed_on_equip_and_removed_by_id() {
     let boots = b.create("boots", c, 1);
     b.call(c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
     let first = b.w.get(boots).unwrap().effects[0].id;
-    assert!(b.w.get(boots).unwrap().effects[0].script.objects.is_empty() && b.w.visuals.shown().is_empty());
+    assert!(b.w.get(boots).unwrap().effects[0].script.objects().is_empty() && b.w.visuals.shown().is_empty());
     assert!(b.equip(c, boots, BOOTS_SLOT, ACTIVE));
     assert_eq!(b.w.get(boots).unwrap().effects.len(), 1);
     assert_eq!(
-        b.w.get(boots).unwrap().effects[0].script.objects,
+        b.w.get(boots).unwrap().effects[0].script.objects(),
         [boots],
         "the item the effect's holder"
     );
@@ -1174,7 +1183,7 @@ fn a_ghosts_hand_item_wears_the_ghost_visual_beside_what_it_holds() {
     assert_eq!(effects.len(), 2, "beside what the item holds");
     for e in &effects {
         assert_eq!(
-            (e.kind, e.duration_type, e.script.ints.first().copied()),
+            (e.kind, e.duration_type, e.script.ints().first().copied()),
             (TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, Some(GHOST_VFX))
         );
         assert_eq!((e.ability, e.creator), (GHOST_ABILITY, item));

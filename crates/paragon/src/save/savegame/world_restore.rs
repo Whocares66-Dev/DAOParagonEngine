@@ -515,22 +515,8 @@ pub fn saved_events(save: &Save) -> Vec<paragon_core::world::state::ai_master::R
                 event.creator = s.creator;
                 // The event's own target, apart from the object it is delivered to (a perception event names another).
                 event.target = s.target;
-                event.ints = s.data.ints.clone();
-                event.floats = s.data.floats.clone();
-                event.objects = s.data.objects.clone();
-                event.strings = s.data.strings.clone();
-                // Every list of the event's base, as `CScriptEvent::ReadFromSave` (0x0069CDC0) reads them: a vector is a
-                // location's position, all of a location `GetEventLocation` (0x00658470) reads.
-                event.flags = s.data.bools.clone();
-                event.locations = s
-                    .data
-                    .vectors
-                    .iter()
-                    .map(|v| paragon_core::game::commands::Location {
-                        position: paragon_core::math::Vec3::from_array(*v),
-                        ..Default::default()
-                    })
-                    .collect();
+                // Every list of the event's base, as `CScriptEvent::ReadFromSave` (0x0069CDC0) reads them.
+                event.data = paragon_data::saved_effects::core_arrays(&s.data);
                 paragon_core::world::state::ai_master::ReadScriptEvent {
                     event,
                     script: (!s.script.is_empty()).then(|| s.script.clone()),
@@ -653,7 +639,7 @@ mod tests {
         world.now = 52.6;
         let due = world.next_due().expect("due 2.5 s after the load");
         assert_eq!((due.event.kind, due.event.creator, due.event.target), (81, 7, 9));
-        assert_eq!(due.event.floats, vec![1.013]);
+        assert_eq!(due.event.data.floats(), vec![1.013]);
         assert_eq!(due.script.as_deref(), Some("gen00pt_test"));
     }
 

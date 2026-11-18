@@ -40,7 +40,9 @@ fn an_item_added_is_held_told_and_makes_the_placeable_interactive() {
         let mut added = 0;
         while let Some((to, q)) = w.next_due_to() {
             added += usize::from(
-                q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED && to == p && q.event.objects.contains(&item),
+                q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED
+                    && to == p
+                    && q.event.data.objects().contains(&item),
             );
         }
         assert_eq!((added, interactive(&w, p)), (1, true), "before {before:?}");

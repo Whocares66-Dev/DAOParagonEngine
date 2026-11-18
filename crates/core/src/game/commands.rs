@@ -157,17 +157,10 @@ pub struct Subaction {
     pub last_ms: i32,
     pub length_ms: i32,
     pub delay_ms: i32,
-    pub ints: Vec<i32>,
-    /// The data's flags array (saved as 0x4103; the shim's `bools`): flag 0 is the handlers' "set up done" (DAOLib
-    /// dev/SAVES.md :98).
-    pub flags: Vec<bool>,
-    /// The rest of the data's arrays as a save holds them, kept as read and written back as they are (an animation's four
-    /// floats, a move's vectors): the host's own sub-actions have none, the engine's handlers' use of them is not read.
-    pub floats: Vec<f32>,
-    pub objects: Vec<u32>,
-    pub strings: Vec<String>,
-    pub vectors: Vec<Vec3>,
-    pub quaternions: Vec<[f32; 4]>,
+    /// The sub-action's data, the exe's `CDataArrays`: flag 0 is the handlers' "set up done" (DAOLib dev/SAVES.md :98); the
+    /// lists the host's sub-actions do not use are kept as a save held them and written back as they are (an animation's
+    /// four floats, a move's vectors).
+    pub data: crate::game::data_arrays::DataArrays,
 }
 
 /// The sub-action types the host resumes (`CSSubActionHandler`'s numbers: DAOLib dev/script_commands/commands.md):
@@ -334,7 +327,7 @@ impl CommandData {
     /// `CommandMoveToMultiLocations` (0x00673280) never sets (it sets ints 4, 5 and 6 alone): it reads that place, not
     /// the exe's 0. The layout is [`Self::to_saved`]'s to correct, with the save's.
     pub fn get_integer(&self, index: usize) -> i32 {
-        self.to_saved().data.ints.get(index).copied().unwrap_or(0)
+        self.to_saved().data.ints().get(index).copied().unwrap_or(0)
     }
 
     /// Its float `index` as the exe's parameter block holds it (`CDataArrays::GetFloat` 0x00A5A250): the floats of
@@ -342,7 +335,7 @@ impl CommandData {
     /// and an animation keep none; 0.0 at or past the list's end, the index compared unsigned (`JNC` at 0x00A5A26C, `FLDZ`
     /// at 0x00A5A279). `GetCommandFloat` (0x0066EDB0) reads it.
     pub fn get_float(&self, index: usize) -> f32 {
-        self.to_saved().data.floats.get(index).copied().unwrap_or(0.0)
+        self.to_saved().data.floats().get(index).copied().unwrap_or(0.0)
     }
 
     /// Sets its float `index` (`CDataArrays::SetFloat` 0x00A5B7D0), as `SetCommandFloat` (0x0066EE60) does: the floats

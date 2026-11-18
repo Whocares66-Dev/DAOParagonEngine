@@ -81,21 +81,22 @@ impl Turning {
     /// The data a save writes: vector 0 the way or the point, or object 0 the object; flag 0.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
         match self.toward {
-            Toward::Facing(v) | Toward::Point(v) => record.vectors = vec![v],
-            Toward::Object(o) => record.objects = vec![o],
+            Toward::Facing(v) | Toward::Point(v) => record.data.set_vectors(vec![v]),
+            Toward::Object(o) => record.data.set_objects(vec![o]),
         }
-        record.flags = vec![self.begun];
+        record.data.set_flags(vec![i32::from(self.begun)]);
     }
 
     /// The turn a save's record of `kind` holds; none for a type that is no turn.
     pub(in crate::game::carry_out) fn read(kind: u32, record: &Subaction) -> Option<Self> {
-        let vector = record.vectors.first().copied().unwrap_or_default();
+        let vector = record.data.vectors().first().copied().unwrap_or_default();
         let toward = match kind {
             SUBACTION_TURN_FACING => Toward::Facing(vector),
             SUBACTION_TURN_POINT => Toward::Point(vector),
             SUBACTION_TURN_OBJECT => Toward::Object(
                 record
-                    .objects
+                    .data
+                    .objects()
                     .first()
                     .copied()
                     .unwrap_or(crate::scripting::value::OBJECT_INVALID),
@@ -104,7 +105,7 @@ impl Turning {
         };
         Some(Self {
             toward,
-            begun: record.flags.first().copied().unwrap_or(false),
+            begun: record.data.is_flag_set(0),
         })
     }
 }

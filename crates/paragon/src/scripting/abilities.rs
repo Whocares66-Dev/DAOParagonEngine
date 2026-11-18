@@ -1149,7 +1149,7 @@ mod cast_end_tests {
     /// The events due now, as the next frame's dispatcher takes them: (kind, ints).
     fn due(world: &mut World) -> Vec<(i32, Vec<i32>)> {
         std::iter::from_fn(|| world.next_due_to())
-            .map(|(_, q)| (q.event.kind, q.event.ints))
+            .map(|(_, q)| (q.event.kind, q.event.data.ints().to_vec()))
             .collect()
     }
 

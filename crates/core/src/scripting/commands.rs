@@ -819,7 +819,7 @@ mod tests {
         );
         let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_given())
             .filter(|q| q.event.kind == crate::game::commands::COMMAND_COMPLETE && q.event.target == chest)
-            .map(|q| q.event.ints)
+            .map(|q| q.event.data.ints().to_vec())
             .collect();
         assert_eq!(
             completions,
@@ -1277,7 +1277,7 @@ mod tests {
             let Some(EngineData::Effect(effect)) = w.engine(e.id) else {
                 panic!("no effect")
             };
-            assert_eq!(effect.script.strings, ["my_script"]);
+            assert_eq!(effect.script.strings(), ["my_script"]);
             assert_eq!(effect.creator, hero);
         }
 

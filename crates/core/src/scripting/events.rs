@@ -21,18 +21,12 @@ pub struct EventData {
     pub kind: i32,
     pub creator: u32,
     pub target: u32,
-    pub ints: Vec<i32>,
-    pub floats: Vec<f32>,
-    pub objects: Vec<u32>,
-    pub strings: Vec<String>,
-    /// Its vectors (the base `CDataArrays`' +0x18, `SetVector` 0x00A5A9B0), each a location's position: the one part of a
-    /// location `GetEventLocation` (0x00658470) reads, the area being the creator's as it asks.
-    pub locations: Vec<crate::game::commands::Location>,
-    /// Its flags (the base `CDataArrays`' +0xC, `SetFlag` 0x00A5B890): no script command reads or writes them, and a save's
-    /// are kept as read, since `CScriptEvent::WriteToSave` (0x0069BF70) writes every list of the base
-    /// (`CDataArrays::WriteToSave` 0x00A5AA60). The base's quaternions (+0x1C) are not held: `CDataArrays` has no setter of
-    /// them, so an event's list is empty and the save writes it empty.
-    pub flags: Vec<i32>,
+    /// Its arguments by index: the event's base class, the exe's `CDataArrays` (`CScriptEvent::CScriptEvent` 0x0069BAC0
+    /// constructs it first). A location's place is a vector (`SetEventLocation` 0x006585F0, `SetVector`), which is all of
+    /// a location `GetEventLocation` (0x00658470) reads, the area being the creator's as it asks. Its flags no script
+    /// command reads or writes (two raise sites set flag 0); a save writes every list (`CScriptEvent::WriteToSave`
+    /// 0x0069BF70, `CDataArrays::WriteToSave` 0x00A5AA60).
+    pub data: crate::game::data_arrays::DataArrays,
     pub resources: Vec<String>,
     /// Its effects: an APPLY_EFFECT or REMOVE_EFFECT event's effect is effect 0
     /// (`GetCurrentEffect`, effects.rs).
@@ -506,7 +500,7 @@ pub(crate) fn event_handler_runs_named_script(
     object: u32,
     event: EventData,
 ) {
-    let Some(name) = event.strings.first().filter(|s| !s.is_empty()).cloned() else {
+    let Some(name) = event.data.strings().first().filter(|s| !s.is_empty()).cloned() else {
         return;
     };
     run_logged(world, scripts, data, done, &name, object, event);
@@ -1141,6 +1135,6 @@ mod events_tests {
         assert_eq!(e.kind, 0x44);
         assert_eq!(e.creator, hero, "0x006FC535");
         assert_eq!(e.target, crate::scripting::value::OBJECT_INVALID);
-        assert_eq!(e.ints, [9]);
+        assert_eq!(e.data.ints(), [9]);
     }
 }

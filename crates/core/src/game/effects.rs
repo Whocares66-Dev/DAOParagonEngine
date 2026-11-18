@@ -47,13 +47,13 @@ pub(crate) use hand_items::set_stealth_enabled;
 #[cfg(test)]
 pub(crate) use hand_items::{GHOST_ABILITY, STEALTH_ABILITY};
 pub use record::{
-    Arguments, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EFFECT, EffectData, EffectList,
+    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EFFECT, EffectData, EffectList,
     FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS,
     FLAG_DISABLE_TALENTS, TYPE_VISUAL_EFFECT, effect_counter, restore_effect_counter,
 };
 pub(crate) use record::{
     DURATION_EQUIPPED, DURATION_PERMANENT, LAST_NATIVE, TABLE_EFFECTS, TYPE_AOE, TYPE_DAMAGE, TYPE_DEATH,
-    TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_MODIFY_PROPERTY, TYPE_UPKEEP, creator_of, put,
+    TYPE_DECREASE_PROPERTY, TYPE_IMPACT, TYPE_MODIFY_PROPERTY, TYPE_UPKEEP, creator_of,
 };
 pub(crate) use visuals::stop_all_effect_visuals;
 pub use visuals::{

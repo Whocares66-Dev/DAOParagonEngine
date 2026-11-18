@@ -20,7 +20,7 @@ enum Holder {
 fn told_of(w: &World, kind: i32, item: u32) -> Vec<u32> {
     w.pending_events()
         .into_iter()
-        .filter(|(_, q)| q.event.kind == kind && q.event.objects == [item])
+        .filter(|(_, q)| q.event.kind == kind && q.event.data.objects() == [item])
         .map(|(to, _)| to)
         .collect()
 }

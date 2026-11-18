@@ -16,7 +16,7 @@ pub fn summon_effect_object(effects: &[EffectData]) -> u32 {
     match (links.next(), links.next()) {
         (Some(only), None) => only
             .script
-            .objects
+            .objects()
             .first()
             .copied()
             .unwrap_or(crate::scripting::value::OBJECT_INVALID),
@@ -34,7 +34,7 @@ pub fn summoned_creature_id(effects: &[EffectData], creature: u32) -> Option<u32
         (Some(only), None)
             if only
                 .script
-                .objects
+                .objects()
                 .first()
                 .copied()
                 .unwrap_or(crate::scripting::value::OBJECT_INVALID)
@@ -42,7 +42,7 @@ pub fn summoned_creature_id(effects: &[EffectData], creature: u32) -> Option<u32
         {
             Some(
                 only.script
-                    .objects
+                    .objects()
                     .get(1)
                     .copied()
                     .unwrap_or(crate::scripting::value::OBJECT_INVALID),
@@ -58,7 +58,7 @@ pub fn summoned_creature_id(effects: &[EffectData], creature: u32) -> Option<u32
 pub fn is_summoned_creature(effects: &[EffectData], creature: u32) -> bool {
     let mut links = effects.iter().filter(|e| e.kind == SUMMON_LINK);
     matches!((links.next(), links.next()), (Some(only), None)
-        if only.script.objects.first().copied().unwrap_or(crate::scripting::value::OBJECT_INVALID) != creature)
+        if only.script.objects().first().copied().unwrap_or(crate::scripting::value::OBJECT_INVALID) != creature)
 }
 
 /// The creature the screens select by default instead of the controlled one (`GUI::DragonAgeGUISystem::SelectDefaultCharacter`

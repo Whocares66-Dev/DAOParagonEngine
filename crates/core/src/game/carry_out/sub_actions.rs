@@ -173,11 +173,13 @@ impl SubAction {
     /// fields at the indices its handler reads them from; the steps that read only their command's data have none.
     fn write(&self, command: &CommandData, record: &mut Subaction) {
         match self {
-            Self::Wait { ms } => record.ints = vec![*ms],
+            Self::Wait { ms } => record.data.set_ints(vec![*ms]),
             Self::DrawOrSheathe { begun, on } => {
-                record.flags = vec![*begun];
+                record.data.set_flags(vec![i32::from(*begun)]);
                 if *on == DrawOn::Draw {
-                    record.ints = vec![crate::game::carry_out::step::sheathing::DRAW];
+                    record
+                        .data
+                        .set_ints(vec![crate::game::carry_out::step::sheathing::DRAW]);
                 }
             }
             Self::MoveToLocation(step) => step.write(record),
@@ -185,49 +187,53 @@ impl SubAction {
             Self::ApproachMelee(step) => step.write(record),
             Self::MoveToMultiLocations(walk) => *record = walk.saved(command),
             Self::Turn(turning) => turning.write(record),
-            Self::UseObject { target } => record.objects = vec![*target],
+            Self::UseObject { target } => record.data.set_objects(vec![*target]),
             Self::Talk { target, waited } => {
-                record.objects = vec![*target];
-                record.flags = vec![*waited];
+                record.data.set_objects(vec![*target]);
+                record.data.set_flags(vec![i32::from(*waited)]);
             }
             Self::InteractWithObject(st) => st.write(record),
             Self::PlayAnimation(step) => step.playing.write(record),
             // `ApplyOrRemoveAnimationTree` (0x007A2110) reads the kind at int 1 and the name at string 0.
             Self::ApplyTree(TreeOrder::Apply { kind, name }) => {
-                record.ints = vec![0, *kind];
-                record.strings = vec![name.clone()];
+                record.data.set_ints(vec![0, *kind]);
+                record.data.set_strings(vec![name.clone()]);
             }
-            Self::SwitchWeaponSet { set } => record.ints = vec![*set],
+            Self::SwitchWeaponSet { set } => record.data.set_ints(vec![*set]),
             Self::ExecuteEffect { kept: Some(kept) } => *record = (**kept).clone(),
-            Self::CountedDown { .. } => record.flags = vec![true],
+            Self::CountedDown { .. } => record.data.set_flags(vec![1]),
             // `AttackStart` (0x00742FD0): object 0 the target on each; the ranged approach's float 0 the range and float 1
             // both spaces (0x00743110), the melee one's float 3 the attacker's space (0x007431B5); 50's int 1 the choice,
             // 2 the shot (read by `AttackPrepare` 0x007A6150 at 0x007A61FE).
             Self::AttackApproach(step) => {
-                record.objects = vec![step.order.target];
-                record.floats = match step.order.ranged {
+                record.data.set_objects(vec![step.order.target]);
+                record.data.set_floats(match step.order.ranged {
                     Some(range) => vec![range, step.order.spaces],
                     None => vec![0.0, 0.0, 0.0, step.order.spaces],
-                };
+                });
             }
             Self::AttackPrepare(order) => {
-                record.objects = vec![order.target];
-                record.ints = vec![0, i32::from(order.ranged.is_some()) * ATTACK_SHOT_CHOICE];
-                record.floats = order.ranged.map(|range| vec![range]).unwrap_or_default();
+                record.data.set_objects(vec![order.target]);
+                record
+                    .data
+                    .set_ints(vec![0, i32::from(order.ranged.is_some()) * ATTACK_SHOT_CHOICE]);
+                record
+                    .data
+                    .set_floats(order.ranged.map(|range| vec![range]).unwrap_or_default());
             }
             Self::AttackTurn { order, turning } => {
-                record.objects = vec![order.target];
-                record.flags = vec![*turning];
+                record.data.set_objects(vec![order.target]);
+                record.data.set_flags(vec![i32::from(*turning)]);
             }
             Self::Strike(strike) => {
-                record.objects = vec![strike.order.target];
-                record.flags = vec![strike.swing.is_some()];
+                record.data.set_objects(vec![strike.order.target]);
+                record.data.set_flags(vec![i32::from(strike.swing.is_some())]);
             }
             // A use's step: object 0 its target, int 0 its ability, flag 0 set once the conjure or the use is set up.
             Self::Use(step) => {
-                record.objects = vec![step.casting.target];
-                record.ints = vec![step.casting.ability];
-                record.flags = vec![match step.step {
+                record.data.set_objects(vec![step.casting.target]);
+                record.data.set_ints(vec![step.casting.ability]);
+                record.data.set_flags(vec![i32::from(match step.step {
                     crate::game::cast::use_ability::UseStep::Conjure => {
                         matches!(
                             step.casting.phase,
@@ -240,7 +246,7 @@ impl SubAction {
                             | crate::game::cast::use_ability::CastPhase::Conjure { .. }
                     ),
                     _ => false,
-                }];
+                })]);
             }
             Self::ApplyTree(TreeOrder::WeaponTrees { .. })
             | Self::Fly
@@ -259,12 +265,13 @@ impl SubAction {
     fn read_attack(command: &CommandData, record: &Subaction) -> Option<Self> {
         use crate::game::commands::{SUBACTION_PENDING, SUBACTION_TURN_OBJECT};
         let target = record
-            .objects
+            .data
+            .objects()
             .first()
             .copied()
             .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-        let float = |i: usize| record.floats.get(i).copied().unwrap_or(0.0);
-        let flag = record.flags.first().copied().unwrap_or(false);
+        let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
+        let flag = record.data.is_flag_set(0);
         let order = |ranged: Option<f32>, spaces: f32| AttackOrder { target, ranged, spaces };
         Some(match record.kind {
             SUBACTION_APPROACH_MELEE | SUBACTION_APPROACH_OBJECT => {
@@ -282,7 +289,7 @@ impl SubAction {
                 }))
             }
             SUBACTION_PENDING => {
-                let ranged = record.ints.get(1).copied() == Some(ATTACK_SHOT_CHOICE);
+                let ranged = record.data.ints().get(1).copied() == Some(ATTACK_SHOT_CHOICE);
                 Self::AttackPrepare(order(ranged.then(|| float(0)), 0.0))
             }
             SUBACTION_TURN_OBJECT => Self::AttackTurn {
@@ -315,12 +322,13 @@ impl SubAction {
             return Self::read_attack(command, record);
         }
         let object = record
-            .objects
+            .data
+            .objects()
             .first()
             .copied()
             .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-        let flag = record.flags.first().copied().unwrap_or(false);
-        let int = |i: usize| record.ints.get(i).copied().unwrap_or(0);
+        let flag = record.data.is_flag_set(0);
+        let int = |i: usize| record.data.ints().get(i).copied().unwrap_or(0);
         Some(match record.kind {
             SUBACTION_WAIT => Self::Wait { ms: int(0) },
             SUBACTION_DRAW_OR_SHEATHE => Self::DrawOrSheathe {
@@ -346,7 +354,7 @@ impl SubAction {
             SUBACTION_ANIMATION => Self::PlayAnimation(Box::new(PlayAnimationStep::read(record, added_by(command)))),
             SUBACTION_APPLY_TREE => Self::ApplyTree(TreeOrder::Apply {
                 kind: int(1),
-                name: record.strings.first().cloned().unwrap_or_default(),
+                name: record.data.strings().first().cloned().unwrap_or_default(),
             }),
             SUBACTION_FLY => Self::Fly,
             SUBACTION_JUMP_TO_OBJECT => Self::JumpToObject,
@@ -789,7 +797,7 @@ pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
     if command.kind == crate::game::commands::USE_ABILITY {
         let set_up = saved
             .iter()
-            .find(|s| s.kind == SUBACTION_CONJURE && s.flags.first().copied().unwrap_or(false));
+            .find(|s| s.kind == SUBACTION_CONJURE && s.data.is_flag_set(0));
         return vec![match set_up {
             Some(s) => Entry {
                 action: SubAction::CountedDown { kind: s.kind },

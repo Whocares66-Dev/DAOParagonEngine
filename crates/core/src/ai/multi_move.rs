@@ -227,39 +227,24 @@ impl MultiMove {
     /// (`saved_subaction_flags`), so a load sets the walk up again from its int 5 (DAOLib dev/SAVES.md, "Moves ... always set
     /// up again"). The move update's own scratch beyond these, which that set-up writes afresh, is not modelled.
     pub fn saved(&self, command: &crate::game::commands::CommandData, mode: i32) -> crate::game::commands::Subaction {
-        fn put<T: Clone + Default>(array: &mut Vec<T>, index: usize, value: T) {
-            if array.len() <= index {
-                array.resize(index + 1, T::default());
-            }
-            array[index] = value;
-        }
-        let data = command.to_saved().data;
-        let mut ints = data.ints;
-        let mut flags: Vec<bool> = data.flags.iter().map(|f| *f != 0).collect();
-        let mut floats = data.floats;
-        let mut vectors = data.vectors;
-        put(&mut ints, 2, mode);
-        put(&mut ints, 5, self.current as i32);
-        put(&mut ints, 6, self.ahead as i32);
-        put(&mut flags, 0, self.begun);
-        put(&mut flags, 3, self.new_goal);
-        put(&mut flags, 4, self.searching);
-        put(&mut flags, 14, self.ahead_ready);
-        put(&mut flags, LOOP_FLAG, self.looped);
-        put(&mut floats, 2, self.radius);
-        put(&mut vectors, 1, self.goal);
-        put(&mut vectors, 4, self.ahead_from);
+        let mut data = command.to_saved().data;
+        data.set_int(2, mode);
+        data.set_int(5, self.current as i32);
+        data.set_int(6, self.ahead as i32);
+        data.set_flag(0, i32::from(self.begun));
+        data.set_flag(3, i32::from(self.new_goal));
+        data.set_flag(4, i32::from(self.searching));
+        data.set_flag(14, i32::from(self.ahead_ready));
+        data.set_flag(LOOP_FLAG, i32::from(self.looped));
+        data.set_float(2, self.radius);
+        data.set_vector(1, self.goal);
+        data.set_vector(4, self.ahead_from);
         for (i, place) in self.places.iter().enumerate() {
-            put(&mut vectors, PLACES_FIRST_VECTOR + i, *place);
+            data.set_vector(PLACES_FIRST_VECTOR + i, *place);
         }
         crate::game::commands::Subaction {
             kind: crate::game::commands::SUBACTION_MOVE_POINTS,
-            ints,
-            flags,
-            floats,
-            objects: data.objects,
-            strings: data.strings,
-            vectors,
+            data,
             ..crate::game::commands::Subaction::default()
         }
     }
@@ -373,7 +358,7 @@ pub fn reached_event(object: u32, index: usize, count: usize) -> crate::scriptin
     let mut event = crate::scripting::events::EventData::new(EVENT_REACHED);
     event.creator = object;
     event.target = object;
-    event.ints = vec![index as i32, count as i32];
+    event.data.set_ints(vec![index as i32, count as i32]);
     event
 }
 
@@ -859,16 +844,16 @@ mod tests {
         assert_eq!(saved.kind, crate::game::commands::SUBACTION_MOVE_POINTS);
         assert!(!saved.flag, "AddSubAction's core byte, 0");
         assert_eq!((saved.length_ms, saved.elapsed_ms), (0, 0));
-        assert_eq!(saved.ints[2], 1, "int 2: the start's GetMovementMode");
-        assert_eq!(saved.ints[4], 3, "int 4: the command's count, copied");
-        assert_eq!(saved.ints[5], 1, "past the first place, walking to the second");
-        assert_eq!(saved.ints[6], walk.ahead as i32);
-        assert!(saved.flags[0], "begun");
-        assert!(!saved.flags[LOOP_FLAG]);
-        assert_eq!(saved.floats[2], walk.radius);
-        assert_eq!(saved.vectors[1], walk.goal);
-        assert_eq!(saved.vectors[PLACES_FIRST_VECTOR..], walk.places[..]);
-        let flags = crate::game::carry_out::saved_subaction_flags(saved.kind, &saved.flags);
+        assert_eq!(saved.data.ints()[2], 1, "int 2: the start's GetMovementMode");
+        assert_eq!(saved.data.ints()[4], 3, "int 4: the command's count, copied");
+        assert_eq!(saved.data.ints()[5], 1, "past the first place, walking to the second");
+        assert_eq!(saved.data.ints()[6], walk.ahead as i32);
+        assert!(saved.data.is_flag_set(0), "begun");
+        assert!(!saved.data.is_flag_set(LOOP_FLAG));
+        assert_eq!(saved.data.floats()[2], walk.radius);
+        assert_eq!(saved.data.vectors()[1], walk.goal);
+        assert_eq!(saved.data.vectors()[PLACES_FIRST_VECTOR..], walk.places[..]);
+        let flags = crate::game::carry_out::saved_subaction_flags(saved.kind, saved.data.flags());
         assert_eq!(flags[0], 0, "set up again on a load");
         // Read back, the walk goes on from the place it was walking to, with the start's mode.
         let list = crate::game::carry_out::sub_actions::loaded(&command, vec![saved]);
@@ -1094,7 +1079,7 @@ mod tests {
         let e = reached_event(7, 1, 3);
         assert_eq!(e.kind, EVENT_REACHED);
         assert_eq!(e.creator, 7);
-        assert_eq!(e.ints, vec![1, 3]);
+        assert_eq!(e.data.ints(), vec![1, 3]);
     }
 
     /// After the last place of a loop the first is the next (0x007AA13C-0x007AA142); the run answers 0.
@@ -1291,9 +1276,9 @@ mod tests {
         let command = points_command();
         let (walk, _) = MultiMove::of_command(&command).expect("a walk");
         let saved = walk.saved(&command, 0);
-        assert_eq!(saved.ints[4], 3);
-        assert_eq!(saved.objects, vec![7]);
-        assert_eq!(saved.strings, vec!["s".to_string()]);
+        assert_eq!(saved.data.ints()[4], 3);
+        assert_eq!(saved.data.objects(), vec![7]);
+        assert_eq!(saved.data.strings(), vec!["s".to_string()]);
     }
 
     /// `AddSubAction` (0x0073D4D0) stores the caller's byte at +4: `MoveToPointsStart` passes 0, so the walk's core byte is
@@ -2027,7 +2012,7 @@ mod tests {
         );
         for (i, event) in run.iter().enumerate() {
             assert_eq!((event.creator, event.target), (42, 42));
-            assert_eq!(event.ints, vec![i as i32, 3]);
+            assert_eq!(event.data.ints(), vec![i as i32, 3]);
         }
     }
 }

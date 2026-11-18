@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::animation::character::slot_of_inventory_slot;
-use crate::game::effects::{Arguments, EffectData, TYPE_VISUAL_EFFECT, Visual};
+use crate::game::data_arrays::{DataArrays, Lists};
+use crate::game::effects::{EffectData, TYPE_VISUAL_EFFECT, Visual};
 use crate::gui::GameMode;
 use crate::rendering::model_lod_level::{LOD_CLASS_LEFT, LOD_CLASS_PARTY};
 use crate::world::creature::set_sound_set::{DEFAULT_SOUND_SET, set_sound_set, sound_set};
@@ -149,15 +150,15 @@ fn shown_visual(w: &mut World, c: u32, row: i32) {
         id: VISUAL_EFFECT_ID,
         kind: TYPE_VISUAL_EFFECT,
         creator: c,
-        engine: Arguments {
+        engine: DataArrays::from(Lists {
             ints: vec![0, 0, row],
             ..Default::default()
-        },
+        }),
         visual: Visual::Made,
-        script: Arguments {
+        script: DataArrays::from(Lists {
             ints: vec![row],
-            ..Arguments::default()
-        },
+            ..Lists::default()
+        }),
         ..Default::default()
     });
 }

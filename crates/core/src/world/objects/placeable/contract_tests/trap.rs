@@ -37,7 +37,11 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
     assert_eq!(w.waiting(), 1);
     let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
     assert_eq!((queued.event.creator, queued.event.target), (hero, p));
-    assert!(queued.event.objects.is_empty() && queued.event.ints.is_empty() && queued.event.locations.is_empty());
+    assert!(
+        queued.event.data.objects().is_empty()
+            && queued.event.data.ints().is_empty()
+            && queued.event.data.vectors().is_empty()
+    );
     #[rustfmt::skip]
     let cases = [("no flag", None, false), ("flag 0", Some(0), false), ("a user that is no creature", Some(1), true)];
     for (case, flag, other_user) in cases {
@@ -84,12 +88,9 @@ fn a_triggered_trap_queues_its_own_event_16_with_the_object_and_place() {
         (queued.event.kind, queued.event.creator, queued.event.target),
         (TRAP_TRIGGERED, p, p)
     );
-    assert_eq!(queued.event.objects, [hero]);
-    assert_eq!(
-        queued.event.locations.iter().map(|l| l.position).collect::<Vec<_>>(),
-        [at]
-    );
-    assert!(queued.event.ints.is_empty());
+    assert_eq!(queued.event.data.objects(), [hero]);
+    assert_eq!(queued.event.data.vectors(), [at]);
+    assert!(queued.event.data.ints().is_empty());
 }
 
 /// The trapped placeable's state, the patched type's shut one.
@@ -188,8 +189,8 @@ fn a_placeable_collision_queues_event_77_with_the_creature() {
         .take_last_queued(p, PLACEABLE_COLLISION)
         .expect("queued to the placeable");
     assert_eq!((queued.event.creator, queued.event.target, queued.at), (p, p, w.now));
-    assert_eq!(queued.event.objects, [hero]);
-    assert!(queued.event.ints.is_empty() && queued.event.locations.is_empty() && queued.script.is_none());
+    assert_eq!(queued.event.data.objects(), [hero]);
+    assert!(queued.event.data.ints().is_empty() && queued.event.data.vectors().is_empty() && queued.script.is_none());
 }
 
 /// When a placeable's model enters the scene, the placeable shall immediately grow each box of its trigger twins by 0.2.

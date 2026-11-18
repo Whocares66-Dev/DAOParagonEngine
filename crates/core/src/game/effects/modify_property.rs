@@ -24,11 +24,11 @@ pub(crate) const VALUE_MODIFIER: crate::world::properties::PropertyValue = crate
 /// 0x0066B3C0), so a health modifier that takes the creature to 0 applies its death effect as a script's write does.
 pub(crate) fn modify_properties(game: &mut Game<'_>, object: u32, e: &EffectData, sign: f32) {
     for slot in 0..3 {
-        let property = e.script.ints.get(slot).copied().unwrap_or(0);
+        let property = e.script.ints().get(slot).copied().unwrap_or(0);
         if slot > 0 && property == 0 {
             break;
         }
-        let change = sign * e.script.floats.get(slot).copied().unwrap_or(0.0);
+        let change = sign * e.script.floats().get(slot).copied().unwrap_or(0.0);
         let properties: Vec<i32> = if property == ALL_ATTRIBUTES {
             (1..=6).collect()
         } else {

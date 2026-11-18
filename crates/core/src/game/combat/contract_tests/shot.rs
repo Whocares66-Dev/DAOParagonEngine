@@ -134,18 +134,18 @@ fn a_shots_attack_impact_comes_from_its_arrow_when_it_arrives() {
         panic!("one ATTACK_IMPACT at the arrival: {given:?}");
     };
     assert_eq!(impact.creator, arrow);
-    assert_eq!(impact.objects, [shooter, target]);
+    assert_eq!(impact.data.objects(), [shooter, target]);
     // The ammunition's base item: none here, 0.
-    assert_eq!(impact.ints, [1, EFFECT, 0]);
+    assert_eq!(impact.data.ints(), [1, EFFECT, 0]);
     // It flies straight from the shooter's hand height to where the target stands.
     let aim = Vec3::new(5.0, 0.0, 0.0);
     assert!(
-        impact.locations[0].position.distance(aim) < 0.011,
+        impact.data.vectors()[0].distance(aim) < 0.011,
         "{:?}",
-        impact.locations[0]
+        impact.data.vectors()
     );
     let way = (aim - Vec3::Z * crate::game::swing::ARROW_LAUNCH_HEIGHT).normalized();
-    let heading = impact.locations[1].position;
+    let heading = impact.data.vectors()[1];
     assert!(heading.distance(way) < 1e-4, "{heading:?}");
     assert!(matches!(level.ended[..], [Some(_)]));
 }
@@ -213,7 +213,7 @@ fn a_stopped_arrow_is_blocked_unless_it_missed() {
         let [impact] = &given[..] else {
             panic!("{case}: one impact: {given:?}");
         };
-        assert_eq!(impact.ints[0], wanted, "{case}");
+        assert_eq!(impact.data.ints()[0], wanted, "{case}");
     }
 }
 

@@ -352,10 +352,10 @@ mod tests {
     fn shake_effect(app: &mut App, floats: [f32; 4], seconds: f32) {
         let effect = EffectData {
             duration_ms: (seconds * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32,
-            script: paragon_core::game::effects::Arguments {
+            script: paragon_core::game::data_arrays::DataArrays::from(paragon_core::game::data_arrays::Lists {
                 floats: floats.to_vec(),
-                ..paragon_core::game::effects::Arguments::default()
-            },
+                ..paragon_core::game::data_arrays::Lists::default()
+            }),
             ..EffectData::default()
         };
         app.world_mut()

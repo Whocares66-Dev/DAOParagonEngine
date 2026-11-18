@@ -296,11 +296,18 @@ mod tests {
         let d = press(&tree, &mut world, 3, 2, Some(a as i64));
         let e = &d[0].1;
         assert_eq!(
-            (e.objects.clone(), e.ints.clone(), e.strings.clone()),
+            (
+                e.data.objects().to_vec(),
+                e.data.ints().to_vec(),
+                e.data.strings().to_vec()
+            ),
             (vec![a], vec![3, 2], vec!["Barkspawn".to_owned()])
         );
         let d = press(&tree, &mut world, 1, 1, Some(-1));
-        assert_eq!(d[0].1.objects, vec![paragon_core::scripting::value::OBJECT_INVALID]);
+        assert_eq!(
+            d[0].1.data.objects(),
+            vec![paragon_core::scripting::value::OBJECT_INVALID]
+        );
     }
 
     /// 0x00709996: the event is delivered inside the handler (DeliverNow), once.
@@ -371,7 +378,7 @@ mod tests {
                 .unwrap()
                 .written
                 .insert("GUIPopupLayer.InputText".into(), "second".into());
-            seen = e.strings.first().cloned();
+            seen = e.data.strings().first().cloned();
         });
         assert_eq!(seen.as_deref(), Some("first"));
     }

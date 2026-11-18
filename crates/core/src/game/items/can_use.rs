@@ -174,8 +174,8 @@ pub fn item_restriction_answer(f: &mut Functions<'_>, creature: u32, item: u32, 
         .unwrap_or_default();
     let mut e = EventData::new(EVENT_RESTRICTION);
     e.creator = creature;
-    e.objects = vec![item, creature];
-    e.ints = vec![property];
+    e.data.set_objects(vec![item, creature]);
+    e.data.set_ints(vec![property]);
     if f.game.scripts.is_some() {
         if let Err(error) = f.deliver(creature, e, &script) {
             f.game.print(format!("an item's restriction: {error}"));

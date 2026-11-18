@@ -50,10 +50,9 @@
 use super::death::has_top_death_effect;
 use super::life::EngineType;
 use super::manager::{EffectFilter, Test};
-use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, TYPE_VISUAL_EFFECT, put};
+use super::{DURATION_INNATE, DURATION_INSTANT, EffectData, TYPE_VISUAL_EFFECT};
 use crate::math::Vec3;
 use crate::rendering::visual_effect::phases::ClipLengths;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::object::{Object, ObjectType};
 
@@ -212,7 +211,7 @@ impl HolderNow {
 impl EffectData {
     /// The row its engine arguments name for its visual, 0 for none.
     fn visual_row_named(&self) -> i32 {
-        self.engine.ints.get(VISUAL_ROW).copied().unwrap_or(0)
+        self.engine.ints().get(VISUAL_ROW).copied().unwrap_or(0)
     }
 
     /// The row of the visual the host draws for it while it is on its holder, none where it shows nothing: its visual
@@ -225,19 +224,19 @@ impl EffectData {
     /// The scale its visual is made at (`CGameEffect::GetVisualParams` 0x0079F540: engine float 3, stored at
     /// params+8): 1.0 where it is below 1e-6 (the compare at 0x0079F592; an unset float reads 0).
     pub fn visual_scale(&self) -> f32 {
-        let scale = self.engine.floats.get(VISUAL_SCALE_FLOAT).copied().unwrap_or(0.0);
+        let scale = self.engine.floats().get(VISUAL_SCALE_FLOAT).copied().unwrap_or(0.0);
         if scale < VISUAL_SCALE_MINIMUM { 1.0 } else { scale }
     }
 
     /// The tint its visual is made with (`GetVisualParams`, the branch at 0x0079F55B): engine vector 3 with w = 1.0
     /// (`SetFromVector3W`, CALL 0x004D4E90 at 0x0079F571) when engine int 4 is not 0, else none.
     pub fn visual_tint(&self) -> Option<[f32; 4]> {
-        if self.engine.ints.get(VISUAL_TINT_INT).copied().unwrap_or(0) == 0 {
+        if self.engine.ints().get(VISUAL_TINT_INT).copied().unwrap_or(0) == 0 {
             return None;
         }
         let Vec3 { x: r, y: g, z: b } = self
             .engine
-            .vectors
+            .vectors()
             .get(VISUAL_TINT_VECTOR)
             .copied()
             .unwrap_or(Vec3::ZERO);
@@ -248,7 +247,7 @@ impl EffectData {
     /// engine int 5 to the visual's creation as its held argument (`GetVisualParams` 0x0079F540), and the start
     /// clears it ([`start_held_visual_effect`]).
     pub fn held(&self) -> bool {
-        self.engine.ints.get(HELD).copied() == Some(1)
+        self.engine.ints().get(HELD).copied() == Some(1)
     }
 
     /// Whether its visual is made and has not begun (`EffectsManager::IsVisualUnstarted` 0x0079F330: the handle not -1,
@@ -265,7 +264,7 @@ impl EffectData {
     /// false only for a visual effect (the type test at 0x0079F398) whose engine flag [`HELD`] is not 1 (`GetFlag(5)`,
     /// CALL at 0x0079F38D; a flag never set reads 0).
     pub fn keeps_its_duration(&self) -> bool {
-        self.kind != TYPE_VISUAL_EFFECT || self.engine.flags.get(HELD).copied() == Some(1)
+        self.kind != TYPE_VISUAL_EFFECT || self.engine.flags().get(HELD).copied() == Some(1)
     }
 
     /// The effect's share of [`make`]: its visual made unless it has one, is innate under its holder's death, or is
@@ -283,11 +282,11 @@ impl EffectData {
         if !near_enough_to_show(self.duration_type, now.model_level) {
             return VisualApplied::Refused;
         }
-        let row = self.script.ints.first().copied().unwrap_or(0);
-        put(&mut self.engine.ints, VISUAL_ROW, 0, row);
+        let row = self.script.ints().first().copied().unwrap_or(0);
+        self.engine.set_int(VISUAL_ROW, row);
         self.visual = Visual::Made;
         self.started = false;
-        put(&mut self.script.objects, 0, OBJECT_INVALID, holder);
+        self.script.set_object(0, holder);
         VisualApplied::Made
     }
 }
@@ -343,7 +342,7 @@ pub(crate) fn make_named(world: &mut World, holder: u32, e: &mut EffectData) -> 
     let near_enough = near_enough_to_show(e.duration_type, world.get_model_lod_level(holder));
     let row = e.visual_row_named();
     if row <= 0 || e.invalid || !near_enough {
-        put(&mut e.engine.ints, VISUAL_ROW, 0, 0);
+        e.engine.set_int(VISUAL_ROW, 0);
         return None;
     }
     if !e.visual.is_made() {
@@ -365,7 +364,7 @@ pub fn start_held_visual_effect(world: &mut World, holder: u32, id: i32) {
     let mut begun = Orders::default();
     for e in o.effects.list.iter_mut().filter(|e| e.id == id) {
         if e.visual_row_named() != 0 && e.held() {
-            e.engine.ints[HELD] = 0;
+            e.engine.set_int(HELD, 0);
             if e.visual.is_made() {
                 begun.show(holder, e);
             }

@@ -178,17 +178,17 @@ impl World {
         let mut event = EventData::new(BEGIN_TRAVEL);
         event.creator = OBJECT_INVALID;
         event.target = self.module();
-        event.strings = vec![
+        event.data.set_strings(vec![
             from_pin.map_or_else(String::new, |p| p.area().to_owned()),
             destination.area().to_owned(),
             destination.waypoint().to_owned(),
-        ];
-        event.ints = vec![
+        ]);
+        event.data.set_ints(vec![
             from_pin.map_or(0, |p| p.terrain()),
             destination.terrain(),
             wm.map(destination.map()).map_or(0, |m| m.kind),
-        ];
-        event.objects = vec![from.unwrap_or(OBJECT_INVALID)];
+        ]);
+        event.data.set_objects(vec![from.unwrap_or(OBJECT_INVALID)]);
         self.world_map.last_clicked_pin = index as u32;
         Some(event)
     }
@@ -229,7 +229,7 @@ impl World {
         let mut event = EventData::new(WORLD_MAP_CLOSED);
         event.creator = module;
         event.target = module;
-        event.ints = vec![kind];
+        event.data.set_ints(vec![kind]);
         event
     }
 }

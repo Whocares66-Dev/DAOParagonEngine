@@ -476,8 +476,8 @@ pub fn use_ability(
         let mut event = EventData::new(process);
         event.creator = creature;
         event.target = creature;
-        event.ints = vec![ability];
-        event.objects = vec![item];
+        event.data.set_ints(vec![ability]);
+        event.data.set_objects(vec![item]);
         f.run_event_script(creature, event);
         return AbilityOrder::Event;
     }
@@ -1316,14 +1316,14 @@ mod tests {
         let events = due(&mut w);
         let e = events.iter().find(|e| e.kind == IMMEDIATE).expect("the event");
         assert_eq!((e.creator, e.target), (hero, hero));
-        assert_eq!(e.ints, [CRAFT]);
-        assert_eq!(e.objects, [kit]);
+        assert_eq!(e.data.ints(), [CRAFT]);
+        assert_eq!(e.data.objects(), [kit]);
         assert!(kinds(&w, hero).is_empty());
         // No item: object 0 is the id as passed.
         order(&mut w, CRAFT, hero, OBJECT_INVALID, foe, None);
         let events = due(&mut w);
         assert_eq!(
-            events.iter().find(|e| e.kind == IMMEDIATE).unwrap().objects,
+            events.iter().find(|e| e.kind == IMMEDIATE).unwrap().data.objects(),
             [OBJECT_INVALID]
         );
     }

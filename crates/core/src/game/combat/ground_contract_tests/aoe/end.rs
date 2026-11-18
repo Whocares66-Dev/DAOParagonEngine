@@ -51,7 +51,7 @@ fn an_area_effects_first_update_runs_its_one_heartbeat() {
     let (mut w, area) = scan_world();
     let mut e = aoe_effect(SPHERE_ROW);
     apply(&mut w, area, &mut e);
-    let aoe = e.script.objects[0];
+    let aoe = e.script.objects()[0];
     assert_eq!(
         frame(&mut w, 16),
         printed(HEARTBEAT, OBJECT_INVALID, aoe, ABILITY, aoe, WhileUnlisted)
@@ -189,7 +189,7 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
                     crate::scripting::delivery::functions(&mut w).game.world,
                     &mut e,
                 );
-                assert_eq!(e.script.objects, [OBJECT_INVALID], "{ending:?}: object 0 none");
+                assert_eq!(e.script.objects(), [OBJECT_INVALID], "{ending:?}: object 0 none");
             }
             Ending::RemoveEffect => {
                 crate::game::effects::life::remove_effect(
@@ -237,12 +237,12 @@ fn an_effects_removal_naming_no_area_effect_destroys_nothing() {
         ("none", Vec::new()),
     ] {
         let mut e = aoe_effect(SPHERE_ROW);
-        e.script.objects = objects;
+        e.script.set_objects(objects);
         crate::game::combat::aoe::remove_area_of_effect(
             crate::scripting::delivery::functions(&mut w).game.world,
             &mut e,
         );
-        assert_eq!(e.script.objects, [OBJECT_INVALID], "{case}");
+        assert_eq!(e.script.objects(), [OBJECT_INVALID], "{case}");
     }
     frame(&mut w, 16);
     frame(&mut w, 16);
@@ -269,12 +269,12 @@ fn a_kept_effect_applied_again_makes_a_new_area_effect() {
         plate,
     );
     let mut kept = w.get(plate).unwrap().effects[0].clone();
-    assert_eq!(kept.script.objects, [OBJECT_INVALID]);
+    assert_eq!(kept.script.objects(), [OBJECT_INVALID]);
     frame(&mut w, 16);
     assert!(w.get(first).is_none());
     assert_eq!(apply(&mut w, plate, &mut kept), AreaOfEffectApplied::Made);
     let second = the_aoe(&w).unwrap();
-    assert!(second != first && kept.script.objects == [second]);
+    assert!(second != first && kept.script.objects() == [second]);
 }
 
 /// The destroy event's case in [`the_destroy_event_removes_a_standing_effect_before_the_area_effect`].
@@ -489,7 +489,7 @@ fn a_script_destroying_an_area_effect_ends_its_effect_then_it() {
         (a.shape, a.radius, a.creator, a.owner, a.ability, a.stationary),
         (b'S', 3.0, OBJECT_INVALID, area, ABILITY, true)
     );
-    assert_eq!(w.get(area).unwrap().effects[0].script.objects, [aoe]);
+    assert_eq!(w.get(area).unwrap().effects[0].script.objects(), [aoe]);
     let listed_now = |w: &World| [inside, outside, dead, asleep].map(|c| listed(w, c, aoe));
     assert_eq!(
         listed_now(&w),

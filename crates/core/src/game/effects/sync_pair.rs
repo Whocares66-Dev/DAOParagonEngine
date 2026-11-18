@@ -53,7 +53,7 @@
 //! apply has asked.
 
 use super::animation::{animation_priority, top_animation_effect};
-use super::{EffectData, TYPE_DEATH, put};
+use super::{EffectData, TYPE_DEATH};
 use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::Game;
 use crate::game::effects::life::Notify;
@@ -76,7 +76,7 @@ const UNCOLLIDE: i32 = 1;
 /// has a row in the sync abilities' table with `Percentage` above 0 (the column's hash 0x414A699C).
 pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
     if e.kind == TYPE_DEATH {
-        return e.script.ints.first().copied().unwrap_or(0) > 0;
+        return e.script.ints().first().copied().unwrap_or(0) > 0;
     }
     e.ability != 0
         && animation_priority(e) > 0
@@ -91,7 +91,7 @@ pub fn is_sync(data: &dyn Data, e: &EffectData) -> bool {
 /// victim's half: the attacker).
 pub fn partner(holder: u32, e: &EffectData) -> u32 {
     if e.creator == holder {
-        e.script.objects.get(1).copied().unwrap_or(OBJECT_INVALID)
+        e.script.objects().get(1).copied().unwrap_or(OBJECT_INVALID)
     } else {
         e.creator
     }
@@ -187,15 +187,15 @@ impl EffectData {
     /// Whether the effect's start took this of its holder and it has not been given back (the flag is 1, as the
     /// release asks it: 0x006B9373, 0x006B93E9, 0x006B941A).
     pub fn took(&self, what: Taken) -> bool {
-        self.engine.flags.get(what as usize) == Some(&1)
+        self.engine.flags().get(what as usize) == Some(&1)
     }
 
     fn take(&mut self, what: Taken) {
-        put(&mut self.engine.flags, what as usize, 0, 1);
+        self.engine.set_flag(what as usize, 1);
     }
 
     fn give_back(&mut self, what: Taken) {
-        put(&mut self.engine.flags, what as usize, 0, 0);
+        self.engine.set_flag(what as usize, 0);
     }
 }
 
@@ -275,7 +275,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
         crate::game::sync::creator_dwarf_offset(world, data, holder, e);
     }
     e.take(Taken::Clip);
-    if e.engine.ints.get(UNCOLLIDE_INT).copied() == Some(UNCOLLIDE) {
+    if e.engine.ints().get(UNCOLLIDE_INT).copied() == Some(UNCOLLIDE) {
         e.take(Taken::Controller);
         crate::ai::movement::set_controller_interaction_count(world, holder, 0);
         if let Some(o) = world.get_mut(holder) {
@@ -307,7 +307,11 @@ pub fn taken_over_by_its_command(world: &mut World, holder: u32, kind: i32, loop
     if looping {
         return;
     }
-    if e.engine.flags.get(Taken::Clip as usize).is_some_and(|&mark| mark != 0) {
+    if e.engine
+        .flags()
+        .get(Taken::Clip as usize)
+        .is_some_and(|&mark| mark != 0)
+    {
         e.give_back(Taken::Clip);
     }
     if e.took(Taken::Controller) {

@@ -6,7 +6,7 @@ use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{GET_EVENT_LOCATION, SET_EVENT_LOCATION, UNREGISTER_EVENT_LISTENER};
 use crate::scripting::machine::Machine;
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::Value;
 
 impl Functions<'_> {
     // EnablevEvent 0x00658CC0: handler (DAOLib dev/script_commands)
@@ -112,7 +112,7 @@ impl Functions<'_> {
             // the module, an area or the party; the orientation (0, 0, 0, w) the empty one, which
             // GetFacingFromLocation reads back as -90 (0x00658577).
             let area = self.game.world.object(e.creator).map_or(0, |o| o.area);
-            let position = e.locations.get(i).map_or(Vec3::ZERO, |l| l.position);
+            let position = e.data.vectors().get(i).copied().unwrap_or(Vec3::ZERO);
             let v = self.keep_location(Location {
                 area,
                 position,
@@ -143,22 +143,8 @@ impl Functions<'_> {
         let i = usize::try_from(index).ok();
         if command == SET_EVENT_LOCATION {
             let l = self.pop_location(m)?;
-            let kept = Location {
-                area: OBJECT_INVALID,
-                position: l.position,
-                facing: 0.0,
-                orientation: None,
-            };
             if let Some(i) = i {
-                put(
-                    &mut e.locations,
-                    i,
-                    Location {
-                        area: OBJECT_INVALID,
-                        ..Location::default()
-                    },
-                    kept,
-                );
+                e.data.set_vector(i, l.position);
             }
         } else {
             let r = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x0065925F

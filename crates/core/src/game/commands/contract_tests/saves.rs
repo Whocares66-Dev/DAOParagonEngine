@@ -7,7 +7,7 @@ use super::*;
 use crate::game::carry_out::sub_actions::{loaded, started};
 use crate::game::carry_out::{Entry, SubAction, SubActionList, Toward, Turning, saved_subaction_flags};
 use crate::game::commands::animation::{BLOCK_BLEND_FOLLOW_ON, PlayingAnimation, block_ints};
-use crate::game::commands::saved::{DataArrays, SavedCommand};
+use crate::game::commands::saved::SavedCommand;
 use crate::game::commands::{
     ATTACK, CommandData, FLAG_RUN, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
     PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE,
@@ -15,6 +15,7 @@ use crate::game::commands::{
     SUBACTION_MOVE_POINTS, SUBACTION_PENDING, SUBACTION_SWING, SUBACTION_WAIT, SUCCESSFUL, SWITCH_WEAPON_SETS,
     Subaction, TURN, USE_ABILITY, USE_OBJECT, WAIT,
 };
+use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::swing::AttackOrder;
 use crate::game::swing::carry_out::{AttackApproach, Strike, StrikeKind};
 use crate::math::Vec3;
@@ -56,10 +57,10 @@ fn record(kind: i32, data: DataArrays) -> SavedCommand {
 fn saved_wait(ms: i32) -> SavedCommand {
     record(
         WAIT,
-        DataArrays {
+        DataArrays::from(Lists {
             ints: vec![ms],
-            ..DataArrays::default()
-        },
+            ..Lists::default()
+        }),
     )
 }
 
@@ -153,14 +154,15 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
 /// 0x00744E3E, +0xC 0x00744E62, HasField 0x00744E65, field 0x4156 0x00744E6C, CDataArrays::ReadFromSave 0x00744F97)]
 #[test]
 fn a_load_takes_a_commands_type_words_and_block_as_saved() {
-    let block = DataArrays {
+    let block = DataArrays::from(Lists {
         ints: vec![3, -7],
         floats: vec![0.5],
         flags: vec![0, 1],
         objects: vec![4, 9],
         strings: vec!["a".into(), "b".into()],
         vectors: Vec::new(),
-    };
+        ..Lists::default()
+    });
     // (case, the record, the type, static, the player's)
     let cases = [
         ("a Wait", record(WAIT, DataArrays::default()), WAIT, false, false),
@@ -233,7 +235,7 @@ fn a_load_takes_a_commands_type_words_and_block_as_saved() {
         ..CommandData::default()
     };
     let saved = order.to_saved();
-    assert!(saved.player_issued && saved.data.flags.is_empty());
+    assert!(saved.player_issued && saved.data.flags().is_empty());
     assert!(round_trip(order).player_issued);
     let quiet = CommandData {
         kind: SHEATHING,
@@ -254,8 +256,8 @@ fn a_saved_wait_holds_its_whole_milliseconds() {
         ..CommandData::default()
     };
     let saved = wait.to_saved();
-    assert_eq!(saved.data.ints, [1500]);
-    assert!(saved.data.floats.is_empty());
+    assert_eq!(saved.data.ints(), [1500]);
+    assert!(saved.data.floats().is_empty());
     assert_eq!(round_trip(wait.clone()), wait);
     // A save of the original: a hero's Wait with int 0 = 1000.
     assert_eq!(CommandData::from_saved(&saved_wait(1000), AREA, FACING).floats, [1.0]);
@@ -269,11 +271,11 @@ fn a_saved_animation_holds_the_exes_layout() {
     // A creature of a real save plays animation 800, 15 loops, play next off, blend on.
     let original = record(
         PLAY_ANIMATION,
-        DataArrays {
+        DataArrays::from(Lists {
             ints: vec![800, 0, 15, 0, 0, 0, 0, 0],
             flags: vec![0, 0, 0, 0, 1],
-            ..DataArrays::default()
-        },
+            ..Lists::default()
+        }),
     );
     assert_eq!(CommandData::from_saved(&original, AREA, FACING).ints, [800, 15, 1, 1]);
     let played = CommandData {
@@ -283,7 +285,7 @@ fn a_saved_animation_holds_the_exes_layout() {
     };
     let saved = played.to_saved();
     assert_eq!(
-        (saved.data.ints[0], saved.data.ints[2], saved.data.ints[7]),
+        (saved.data.ints()[0], saved.data.ints()[2], saved.data.ints()[7]),
         (640, -1, 2)
     );
     assert_eq!(round_trip(played.clone()).ints, played.ints);
@@ -301,14 +303,17 @@ fn a_new_plays_record_holds_the_commands_loops_next_lead_and_blend() {
     };
     let twitch = crate::animation::idle_twitch::queued_commands(false, 640).remove(0);
     let r = written(&twitch);
-    assert_eq!(r.ints, [640, 0, -1, 0, 0, 400, 0, 0]);
-    assert!(!r.flags[0] && r.flags[4], "not set up, play next");
+    assert_eq!(r.data.ints(), [640, 0, -1, 0, 0, 400, 0, 0]);
+    assert!(!r.data.is_flag_set(0) && r.data.is_flag_set(4), "not set up, play next");
     let block = CommandData {
         kind: PLAY_ANIMATION,
         ints: block_ints(181, 1, BLOCK_BLEND_FOLLOW_ON),
         ..CommandData::default()
     };
-    assert_eq!(written(&block).ints, [181, 0, 0, 0, 0, 0, 0, BLOCK_BLEND_FOLLOW_ON]);
+    assert_eq!(
+        written(&block).data.ints(),
+        [181, 0, 0, 0, 0, 0, 0, BLOCK_BLEND_FOLLOW_ON]
+    );
     let script = |blend_in: i32| CommandData {
         kind: PLAY_ANIMATION,
         ints: vec![5, 3, 0, blend_in],
@@ -320,7 +325,7 @@ fn a_new_plays_record_holds_the_commands_loops_next_lead_and_blend() {
         ("no blend in", 0, [5, 0, 3, 0, 0, 0, 0, 2]),
     ];
     for (case, blend_in, ints) in cases {
-        assert_eq!(written(&script(blend_in)).ints, ints, "{case}");
+        assert_eq!(written(&script(blend_in)).data.ints(), ints, "{case}");
     }
 }
 
@@ -348,7 +353,7 @@ fn a_saved_moves_places_come_back_as_written() {
     // A facing is written as its direction, and a second save writes the same bits.
     let first = go.to_saved();
     assert_eq!(
-        first.data.vectors,
+        first.data.vectors(),
         vec![Vec3::new(1.0, 2.0, 3.0), Vec3::from_angle(90.0)]
     );
     assert_eq!(CommandData::from_saved(&first, AREA, FACING).to_saved(), first);
@@ -358,7 +363,7 @@ fn a_saved_moves_places_come_back_as_written() {
         location: Some(at([4.0, 5.0, 6.0], -45.0)),
         ..CommandData::default()
     };
-    assert_eq!(jump.to_saved().data.objects, [AREA]);
+    assert_eq!(jump.to_saved().data.objects(), [AREA]);
     let back = round_trip(jump);
     assert!(back.objects.is_empty());
     assert_eq!(back.location.map(|l| l.area), Some(AREA));
@@ -370,7 +375,7 @@ fn a_saved_moves_places_come_back_as_written() {
         flags: vec![false; 16],
         ..CommandData::default()
     };
-    assert_eq!(points.to_saved().data.vectors.len(), 7);
+    assert_eq!(points.to_saved().data.vectors().len(), 7);
     assert_eq!(round_trip(points.clone()).locations, points.locations);
     // A tilted orientation vector that is not unit, which a facing could not carry, for each command with a place.
     const TILTED: Vec3 = Vec3::new(0.6, 0.0, 1.6);
@@ -378,30 +383,30 @@ fn a_saved_moves_places_come_back_as_written() {
     for kind in [MOVE_TO_LOCATION, FLY, JUMP_TO_LOCATION] {
         let original = record(
             kind,
-            DataArrays {
+            DataArrays::from(Lists {
                 objects: vec![AREA],
                 vectors: vec![position, TILTED],
-                ..DataArrays::default()
-            },
+                ..Lists::default()
+            }),
         );
         let c = CommandData::from_saved(&original, AREA, FACING);
         let l = c.location.expect("a place");
         assert_eq!((l.orientation, l.vector()), (Some(TILTED), TILTED), "kind {kind}");
         // Its facing is the vector's as GetFacingFromLocation (0x0065B630) reads it.
         assert_eq!(l.facing, TILTED.normalized().to_angle(), "kind {kind}");
-        assert_eq!(c.to_saved().data.vectors, vec![position, TILTED], "kind {kind}");
+        assert_eq!(c.to_saved().data.vectors(), vec![position, TILTED], "kind {kind}");
     }
     // One straight up is kept, and is a turn (TurnToward 0x007A51F0 measures it in 3-D).
     let up = record(
         MOVE_TO_LOCATION,
-        DataArrays {
+        DataArrays::from(Lists {
             vectors: vec![position, Vec3::Z],
-            ..DataArrays::default()
-        },
+            ..Lists::default()
+        }),
     );
     let c = CommandData::from_saved(&up, AREA, FACING);
     assert_eq!(c.location.and_then(|l| l.turn()), Some(Vec3::Z));
-    assert_eq!(c.to_saved().data.vectors, vec![position, Vec3::Z]);
+    assert_eq!(c.to_saved().data.vectors(), vec![position, Vec3::Z]);
 }
 
 /// If a saved move holds no orientation vector, then the load shall give it the creature's facing and no turn, and a
@@ -410,18 +415,18 @@ fn a_saved_moves_places_come_back_as_written() {
 fn a_saved_move_with_no_orientation_keeps_the_creatures_facing() {
     let original = record(
         MOVE_TO_LOCATION,
-        DataArrays {
+        DataArrays::from(Lists {
             ints: vec![0],
             floats: vec![1e-6],
             flags: vec![0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
             vectors: vec![Vec3::new(16.25, 233.3, 31.0)],
-            ..DataArrays::default()
-        },
+            ..Lists::default()
+        }),
     );
     let c = CommandData::from_saved(&original, AREA, FACING);
     assert_eq!(c.location, Some(at([16.25, 233.3, 31.0], FACING).unoriented()));
     assert_eq!(c.location.and_then(|l| l.turn()), None);
-    assert_eq!(c.to_saved().data.vectors, vec![Vec3::new(16.25, 233.3, 31.0)]);
+    assert_eq!(c.to_saved().data.vectors(), vec![Vec3::new(16.25, 233.3, 31.0)]);
     assert!(c.flag(FLAG_RUN) && c.flag(12));
 }
 
@@ -549,7 +554,11 @@ fn a_saved_command_under_way_comes_back_under_way_with_its_list() {
         let hero = world.hero();
         let saved = Subaction {
             flag,
-            ints: vec![3000],
+            data: Lists {
+                ints: vec![3000],
+                ..Lists::default()
+            }
+            .into(),
             ..sub(SUBACTION_WAIT, elapsed_ms, length_ms)
         };
         world.load_commands(hero, Some(&saved_wait(3000)), &[], Some(vec![saved]));
@@ -619,7 +628,11 @@ fn a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
     let back = loaded(
         &wait,
         vec![Subaction {
-            ints: vec![3000],
+            data: Lists {
+                ints: vec![3000],
+                ..Lists::default()
+            }
+            .into(),
             ..sub(SUBACTION_WAIT, 0, 0)
         }],
     );
@@ -646,11 +659,11 @@ fn a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
 fn a_saved_command_under_way_with_no_list_ends_at_the_next_step() {
     let animation = record(
         PLAY_ANIMATION,
-        DataArrays {
+        DataArrays::from(Lists {
             ints: vec![800, 0, 15, 0, 0, 0, 0, 0],
             flags: vec![0, 0, 0, 0, 1],
-            ..DataArrays::default()
-        },
+            ..Lists::default()
+        }),
     );
     for (case, current) in [("a wait", saved_wait(500)), ("an animation", animation)] {
         let (mut s, c) = alone();
@@ -706,8 +719,12 @@ fn a_save_writes_a_walks_flag_0_clear() {
         SUBACTION_MOVE_POINTS,
     ];
     for kind in WALKS {
-        let live = vec![true, true, false, true];
-        assert_eq!(saved_subaction_flags(kind, &live), [0, 1, 0, 1], "type {kind}");
+        let live = [true, true, false, true];
+        assert_eq!(
+            saved_subaction_flags(kind, &live.map(i32::from)),
+            [0, 1, 0, 1],
+            "type {kind}"
+        );
         assert_eq!(live, [true, true, false, true], "type {kind}: the live flags stay");
         assert_eq!(saved_subaction_flags(kind, &[]), [0], "type {kind}: flag 0 made");
     }
@@ -719,7 +736,7 @@ fn a_save_writes_a_walks_flag_0_clear() {
         0,
     ] {
         assert_eq!(
-            saved_subaction_flags(kind, &[true, false, true]),
+            saved_subaction_flags(kind, &[true, false, true].map(i32::from)),
             [1, 0, 1],
             "type {kind}"
         );
@@ -735,7 +752,14 @@ fn a_save_writes_a_walks_flag_0_clear() {
 /// [SubAction::RemainingMs 0x007A1AE0 (the signed `JLE` 0x007A1AED), DAOLib dev/SAVES.md]
 #[test]
 fn a_swing_or_conjure_saved_set_up_counts_down_what_was_left() {
-    let flagged = |s: Subaction| Subaction { flags: vec![true], ..s };
+    let flagged = |s: Subaction| Subaction {
+        data: Lists {
+            flags: vec![i32::from(true)],
+            ..Lists::default()
+        }
+        .into(),
+        ..s
+    };
     // (case, the command, the saved list, what is left of the list's last step: none where it is not counting down)
     let cases: [(&str, i32, Vec<Subaction>, Option<i32>); 9] = [
         (
@@ -815,7 +839,11 @@ fn a_swing_or_conjure_saved_set_up_counts_down_what_was_left() {
 fn a_loaded_walk_searches_again_and_a_loaded_turn_goes_on() {
     let begun = |kind: u32, command: i32| -> Option<bool> {
         let saved = Subaction {
-            flags: vec![true],
+            data: Lists {
+                flags: vec![i32::from(true)],
+                ..Lists::default()
+            }
+            .into(),
             ..sub(kind, 700, 0)
         };
         let list = loaded(&of(command), vec![saved]);
@@ -855,7 +883,11 @@ fn a_loaded_walk_searches_again_and_a_loaded_turn_goes_on() {
     let mut through = of(MOVE_TO_POINTS);
     through.locations = vec![Location::default(); 3];
     let points = Subaction {
-        ints: vec![0, 0, 1, 0, 0, 2],
+        data: Lists {
+            ints: vec![0, 0, 1, 0, 0, 2],
+            ..Lists::default()
+        }
+        .into(),
         ..sub(SUBACTION_MOVE_POINTS, 0, 0)
     };
     let list = loaded(&through, vec![points]);
@@ -877,8 +909,12 @@ fn a_play_saved_mid_way_comes_back_at_its_phase_and_time() {
         ..CommandData::default()
     };
     let saved_record = Subaction {
-        ints: vec![9, 0, 3, 2, 0, 0, 0, 0],
-        flags: vec![true, false, false, false, true, false],
+        data: Lists {
+            ints: vec![9, 0, 3, 2, 0, 0, 0, 0],
+            flags: [true, false, false, false, true, false].map(i32::from).to_vec(),
+            ..Lists::default()
+        }
+        .into(),
         ..sub(SUBACTION_ANIMATION, 0, 0)
     };
     let playing = PlayingAnimation::read(&saved_record);

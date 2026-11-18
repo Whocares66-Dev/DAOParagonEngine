@@ -728,7 +728,7 @@ fn a_refused_template_entry_is_added_to_a_pool_members_backpack_as_any_add_is() 
     assert!(b.data(packed[0]).newly_acquired);
     assert!(crate::gui::interface_queues::take_items_alert(&mut b.w));
     let added = std::iter::from_fn(|| b.w.next_given_to())
-        .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_ADDED && q.event.objects == [packed[0]])
+        .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_ADDED && q.event.data.objects() == [packed[0]])
         .count();
     assert!(added > 0);
 }

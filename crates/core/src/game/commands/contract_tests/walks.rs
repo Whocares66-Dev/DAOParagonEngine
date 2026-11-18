@@ -1418,8 +1418,8 @@ fn a_walk_barred_by_a_shut_door_fails_with_minus_nine_naming_the_door() {
         let [e] = ended.as_slice() else {
             panic!("{case}: {ended:?}");
         };
-        assert_eq!(e.ints[..2], [MOVE_TO_LOCATION, PATH_ACTION_REQUIRED], "{case}");
-        assert_eq!(e.objects[2], door, "{case}");
+        assert_eq!(e.data.ints()[..2], [MOVE_TO_LOCATION, PATH_ACTION_REQUIRED], "{case}");
+        assert_eq!(e.data.objects()[2], door, "{case}");
         assert!(away(&s, c, GOAL) > 1.0, "{case}: short of the wall");
     }
 }
@@ -1453,8 +1453,8 @@ fn a_creature_in_a_drawn_walkers_way_holds_its_move_and_never_fails_it_with_minu
     let [e] = ended.as_slice() else {
         panic!("{ended:?}");
     };
-    assert_eq!(e.ints[..2], [MOVE_TO_LOCATION, SUCCESSFUL]);
-    assert_eq!(e.objects[2], OBJECT_INVALID);
+    assert_eq!(e.data.ints()[..2], [MOVE_TO_LOCATION, SUCCESSFUL]);
+    assert_eq!(e.data.objects()[2], OBJECT_INVALID);
     assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
 }
 
@@ -1693,7 +1693,7 @@ fn a_walk_through_places_keeps_the_movement_mode_as_its_int_2() {
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
         let current = w.get(c).unwrap().current.clone().expect("under way");
         let saved = w.get(c).unwrap().sub_actions.saved(&current);
-        assert_eq!(saved[0].ints[2], mode, "{case}: the save's int 2");
+        assert_eq!(saved[0].data.ints()[2], mode, "{case}: the save's int 2");
         assert_eq!(points_walk(&w, c).expect("the walk").points.mode, mode, "{case}");
     }
 }

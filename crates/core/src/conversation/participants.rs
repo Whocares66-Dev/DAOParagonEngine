@@ -277,7 +277,7 @@ pub fn enters_dialogue(world: &mut crate::world::World, scripts: &mut dyn crate:
     let mut e = crate::scripting::events::EventData::new(crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
     e.target = module;
     e.creator = object;
-    e.objects = vec![object];
+    e.data.set_objects(vec![object]);
     scripts.deliver_now(world, module, e);
 }
 

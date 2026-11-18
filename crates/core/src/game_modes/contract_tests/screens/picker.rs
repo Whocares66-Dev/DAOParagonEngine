@@ -629,7 +629,7 @@ fn accept_queues_the_dropped_then_the_added_in_slot_order_then_closed() {
         let pending = w.pending_events();
         let queued: Vec<(i32, Vec<u32>)> = pending
             .iter()
-            .map(|(_, q)| (q.event.kind, q.event.objects.clone()))
+            .map(|(_, q)| (q.event.kind, q.event.data.objects().to_vec()))
             .collect();
         assert_eq!(queued, expected, "{}", case.case);
         for (to, q) in pending {

@@ -64,8 +64,8 @@ fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: 
     let mut event = crate::scripting::events::EventData::new(ABILITY_ACQUIRED);
     event.creator = creature;
     event.target = creature;
-    event.objects = vec![creature, item];
-    event.ints = vec![sign, ability];
+    event.data.set_objects(vec![creature, item]);
+    event.data.set_ints(vec![sign, ability]);
     let at = world.now;
     world.queue_delayed(crate::scripting::events::Queued {
         at,

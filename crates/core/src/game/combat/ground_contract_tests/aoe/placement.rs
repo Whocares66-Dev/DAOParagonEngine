@@ -57,10 +57,10 @@ fn an_applied_area_effect_stands_where_its_holder_says() {
         let c = w.add(ObjectType::Creature, "c", "c", area, xyz(4.0, 5.0, 0.0));
         w.get_mut(c).unwrap().set_facing(30.0);
         let mut e = aoe_effect(SPHERE_ROW);
-        e.script.vectors = vec![xyz(2.0, 3.0, 0.0), xyz(45.0, 0.0, 0.0)];
+        e.script.set_vectors(vec![xyz(2.0, 3.0, 0.0), xyz(45.0, 0.0, 0.0)]);
         let holder = if at_area { area } else { c };
         assert_eq!(apply(&mut w, holder, &mut e), AreaOfEffectApplied::Made, "{case}");
-        let o = w.get(e.script.objects[0]).unwrap();
+        let o = w.get(e.script.objects()[0]).unwrap();
         assert_eq!((o.area, o.position), (area, place), "{case}");
         assert!((o.facing() - facing).abs() < 1e-3, "{case}: {}", o.facing());
         assert_eq!(o.aoe.as_ref().unwrap().stationary, stationary, "{case}");
@@ -132,7 +132,7 @@ fn a_holder_in_no_area_makes_no_area_effect() {
         let mut e = aoe_effect(SPHERE_ROW);
         let got = apply_with(&mut w, &PERSISTENT, holder, &mut e, notify);
         assert_eq!((got, got.refuses()), (answer, refused), "{case}");
-        assert!(e.script.objects.is_empty(), "{case}: object 0 untouched");
+        assert!(e.script.objects().is_empty(), "{case}: object 0 untouched");
         assert_eq!(areas_of_effect(&w), 0, "{case}");
         assert!(!e.visual.is_made(), "{case}: no StartEffectVisual");
     }
@@ -241,7 +241,7 @@ fn an_area_effect_is_shaped_and_tagged_by_its_row() {
             apply_with(&mut w, &ROWS, area, &mut e, Notify::Told),
             AreaOfEffectApplied::Made
         );
-        let id = e.script.objects[0];
+        let id = e.script.objects()[0];
         let a = record(&w, id);
         assert_eq!(
             (a.row, a.shape, a.radius, a.width, a.length),
@@ -299,13 +299,13 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
     {
         let mut e = aoe_effect(SPHERE_ROW);
         e.creator = creator;
-        e.script.strings = vec![string.into()];
+        e.script.set_strings(vec![string.into()]);
         apply(&mut w, area, &mut e);
-        let o = w.get(e.script.objects[0]).unwrap();
+        let o = w.get(e.script.objects()[0]).unwrap();
         let a = o.aoe.as_ref().unwrap();
         assert_eq!((a.creator, a.ability, a.effect), (held, ABILITY, EFFECT_ID), "{case}");
         assert_eq!(o.script, script, "{case}");
-        assert_eq!(e.script.objects.len(), 1, "{case}: object 0 names it");
+        assert_eq!(e.script.objects().len(), 1, "{case}: object 0 names it");
     }
     // A script's apply: "plate.ncs" kept as "plate".
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(30.0, 0.0, 0.0));
@@ -318,7 +318,7 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
         crate::game::effects::DURATION_TEMPORARY,
         30.0,
     );
-    let made = w.get(plate).unwrap().effects[0].script.objects[0];
+    let made = w.get(plate).unwrap().effects[0].script.objects()[0];
     assert_eq!(w.get(made).unwrap().script, "plate");
 }
 
@@ -368,14 +368,14 @@ fn an_effect_makes_its_area_effect_once() {
             e.visual.is_made() && e.shown_row() == Some(VISUAL_ROW),
             "{case}: the first starts it"
         );
-        let first = e.script.objects.clone();
+        let first = e.script.objects().to_vec();
         if leaves {
             let module = w.module();
             w.put_in_area(c, module);
         }
         e.visual = crate::game::effects::Visual::None;
         assert_eq!(apply(&mut w, c, &mut e), AreaOfEffectApplied::MadeAlready, "{case}");
-        assert_eq!((areas_of_effect(&w), &e.script.objects), (1, &first), "{case}");
+        assert_eq!((areas_of_effect(&w), e.script.objects()), (1, &first[..]), "{case}");
         assert_eq!(e.visual.is_made(), again, "{case}");
     }
 }
@@ -417,20 +417,28 @@ fn a_placed_area_effect_lists_those_inside_and_tells_them_when_told() {
         let caster = w.hero();
         let mut e = aoe_effect(SPHERE_ROW);
         e.creator = caster;
-        e.script.vectors = vec![Vec3::ZERO, Vec3::ZERO];
+        e.script.set_vectors(vec![Vec3::ZERO, Vec3::ZERO]);
         crossings(&mut w);
         assert_eq!(
             apply_with(&mut w, &PERSISTENT, area, &mut e, notify),
             AreaOfEffectApplied::Made
         );
-        let aoe = e.script.objects[0];
+        let aoe = e.script.objects()[0];
         assert_eq!(crate::game::combat::aoe::creatures_in(&w, aoe), [inside], "{case}");
         assert!(!listed(&w, outside, aoe), "{case}");
         let due = queued_events(&mut w);
         let enters: Vec<_> = due
             .iter()
             .filter(|(_, e)| e.kind == ENTER)
-            .map(|(to, e)| (*to, e.creator, e.target, e.ints.clone(), e.objects.clone()))
+            .map(|(to, e)| {
+                (
+                    *to,
+                    e.creator,
+                    e.target,
+                    e.data.ints().to_vec(),
+                    e.data.objects().to_vec(),
+                )
+            })
             .collect();
         let want = if told {
             vec![(aoe, caster, inside, vec![ABILITY], vec![aoe])]
@@ -568,7 +576,7 @@ fn an_area_effects_flags_are_the_scripts() {
     let c = creature_at(&mut w, area, 0.0);
     let mut e = aoe_effect(SPHERE_ROW);
     apply(&mut w, area, &mut e);
-    let aoe = e.script.objects[0];
+    let aoe = e.script.objects()[0];
     assert_eq!(call(&mut w, c, GET_AOE_FLAGS, &[O(aoe)]), [I(0)]);
     call(&mut w, c, SET_AOE_FLAGS, &[O(aoe), I(1)]);
     assert_eq!(call(&mut w, c, GET_AOE_FLAGS, &[O(aoe)]), [I(1)]);

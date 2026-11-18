@@ -306,7 +306,7 @@ impl Functions<'_> {
         let controlled = crate::game::party::selection::controlled(self.game.world);
         if self.game.world.get(controlled).is_some() {
             let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
-            event.ints = vec![mode];
+            event.data.set_ints(vec![mode]);
             // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
             if let Err(error) = self.deliver(controlled, event, crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT) {
                 self.game.print(format!("training begin {mode}: {error}"));

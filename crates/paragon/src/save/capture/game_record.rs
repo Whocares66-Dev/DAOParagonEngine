@@ -469,15 +469,7 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
                     creator: e.creator,
                     target: e.target,
                     script: q.script.clone().unwrap_or_default(),
-                    data: DataArrays {
-                        ints: e.ints.clone(),
-                        floats: e.floats.clone(),
-                        bools: e.flags.clone(),
-                        objects: e.objects.clone(),
-                        strings: e.strings.clone(),
-                        vectors: e.locations.iter().map(|l| l.position.to_array()).collect(),
-                        quaternions: Vec::new(),
-                    },
+                    data: paragon_data::saved_effects::saved_arrays(&e.data),
                 }
             }),
         })
@@ -869,7 +861,7 @@ mod tests {
         let mut event = paragon_core::scripting::events::EventData::new(1001);
         event.creator = hero;
         event.target = hero;
-        event.ints = vec![5];
+        event.data.set_ints(vec![5]);
         world.queue(Queued {
             at: 53.5,
             event,
@@ -1562,10 +1554,10 @@ mod tests {
             kind: 4,
             duration_type: 3,
             creator: id,
-            script: paragon_core::game::effects::Arguments {
+            script: paragon_core::game::data_arrays::DataArrays::from(paragon_core::game::data_arrays::Lists {
                 ints: vec![77],
-                ..paragon_core::game::effects::Arguments::default()
-            },
+                ..paragon_core::game::data_arrays::Lists::default()
+            }),
             ..Default::default()
         };
         world
@@ -1614,7 +1606,7 @@ mod tests {
         assert_eq!(
             (
                 item.effects.with_invalid()[0].id,
-                item.effects.with_invalid()[0].script.ints.clone()
+                item.effects.with_invalid()[0].script.ints().to_vec()
             ),
             (900, vec![77])
         );
@@ -2084,10 +2076,10 @@ mod tests {
         let mut event = paragon_core::scripting::events::EventData::new(kind);
         event.creator = creator;
         event.target = to;
-        event.ints = vec![3];
-        event.floats = vec![1.0, 2.0, 3.0];
-        event.objects = vec![42];
-        event.strings = vec!["s".into()];
+        event.data.set_ints(vec![3]);
+        event.data.set_floats(vec![1.0, 2.0, 3.0]);
+        event.data.set_objects(vec![42]);
+        event.data.set_strings(vec!["s".into()]);
         paragon_core::scripting::events::Queued {
             at: w.now + 2.0,
             event,

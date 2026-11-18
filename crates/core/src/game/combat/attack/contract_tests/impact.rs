@@ -38,7 +38,7 @@ fn impact_event(world: &mut World, attacker: u32, text: &str) -> Vec<(u32, i32, 
     std::iter::from_fn(|| world.next_given_to())
         .map(|(_, q)| q.event)
         .filter(|e| e.kind == ATTACK_IMPACT)
-        .map(|e| (e.target, e.ints[0], e.ints[1]))
+        .map(|e| (e.target, e.data.ints()[0], e.data.ints()[1]))
         .collect()
 }
 
@@ -94,7 +94,7 @@ fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
     );
     assert_eq!(w.get(a).unwrap().creature.combat.attack_duration_ms(), 1250);
     assert_eq!(
-        impact_effect(&mut w, a, kept).script.floats,
+        impact_effect(&mut w, a, kept).script.floats(),
         [5.0],
         "the main hand's impact"
     );
@@ -105,7 +105,7 @@ fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut scripts);
     let mut e = EventData::new(COMMAND_PENDING);
-    e.objects = vec![a, t];
+    e.data.set_objects(vec![a, t]);
     let _ = f.run_on_object(a, e);
     assert_eq!(w.get(a).unwrap().creature.attack.hands, [Hand::RESET; 2]);
 }
@@ -128,8 +128,8 @@ fn the_clips_impact_event_queues_attack_impact_from_the_main_hands_record() {
     assert_eq!(raised.len(), 1);
     let (to, e) = &raised[0];
     assert_eq!((*to, e.creator, e.target), (a, a, t));
-    assert_eq!(e.objects, [a, t]);
-    assert_eq!(e.ints, [HIT, record.effect]);
+    assert_eq!(e.data.objects(), [a, t]);
+    assert_eq!(e.data.ints(), [HIT, record.effect]);
     assert_eq!(s.ran(a, ATTACK_IMPACT), 0, "queued, not run");
 }
 
@@ -163,10 +163,10 @@ fn an_impact_event_named_left_raises_the_off_hands_record() {
     attack(&mut s, a, t, 0);
     let began = until_swing(&mut s, a);
     until(&mut s, began, LEFT_IMPACT + FRAME_MS / 1000.0);
-    let left: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.ints[0]).collect();
+    let left: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.data.ints()[0]).collect();
     assert_eq!(left, [HIT], "the off hand's at the Left event");
     until(&mut s, began, IMPACT + FRAME_MS / 1000.0);
-    let plain: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.ints[0]).collect();
+    let plain: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.data.ints()[0]).collect();
     assert_eq!(plain, [RESULT_MISS], "the main hand's at the plain event");
 }
 
@@ -231,7 +231,7 @@ fn an_impact_carries_the_record_as_it_stands_at_the_event() {
     );
     s.cmd(a, SET_ATTACK_RESULT, &[O(a), I(RESULT_MISS), first, I(0), second]);
     until(&mut s, began, IMPACT + FRAME_MS / 1000.0);
-    let raised: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.ints[0]).collect();
+    let raised: Vec<i32> = impacts(&mut s).iter().map(|(_, e)| e.data.ints()[0]).collect();
     assert_eq!(raised, [RESULT_MISS]);
     // A forced result's swing, no script having written its records, raises none at its clip's events.
     let (mut s, a, t) = fight(CLOSE);

@@ -15,7 +15,7 @@ pub fn gift_item(f: &mut Functions<'_>, follower: u32, item: u32) {
     let mut event = crate::scripting::events::EventData::new(GIFT_ITEM);
     event.creator = f.game.world.hero();
     event.target = follower;
-    event.objects.push(item);
+    event.data.push_object(item);
     f.run_event_script(follower, event);
     crate::scripting::delivery::drain_due(&mut f.game);
 }
@@ -38,12 +38,12 @@ mod tests {
         let events = w.take_due_events_for_test();
         assert_eq!(events.len(), 1);
         assert_eq!(
-            (events[0].kind, events[0].target, events[0].objects.clone()),
+            (events[0].kind, events[0].target, events[0].data.objects().to_vec()),
             (GIFT_ITEM, f, vec![item])
         );
         assert_eq!(events[0].creator, w.hero());
         assert!(
-            events[0].ints.is_empty() && events[0].strings.is_empty(),
+            events[0].data.ints().is_empty() && events[0].data.strings().is_empty(),
             "object 0 the only argument"
         );
     }

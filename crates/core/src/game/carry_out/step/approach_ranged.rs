@@ -81,30 +81,31 @@ impl ApproachRanged {
     /// The data a save writes: object 0, floats 0, 1, 4 and 5, flag 13; flag 0 written cleared (`SubAction::Write`
     /// 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
-        record.objects = vec![self.target];
-        record.floats = vec![0.0; TIMEOUT_FLOAT + 1];
-        record.floats[0] = self.range.0;
-        record.floats[1] = self.range.1;
-        record.floats[AWAY_FLOAT] = self.away;
-        record.floats[TIMEOUT_FLOAT] = self.timeout.unwrap_or(0.0);
-        record.flags = vec![false; FLAG_ALLOW_DEAD + 1];
-        record.flags[FLAG_ALLOW_DEAD] = self.allow_dead;
+        record.data.set_objects(vec![self.target]);
+        record.data.set_floats(vec![0.0; TIMEOUT_FLOAT + 1]);
+        record.data.set_float(0, self.range.0);
+        record.data.set_float(1, self.range.1);
+        record.data.set_float(AWAY_FLOAT, self.away);
+        record.data.set_float(TIMEOUT_FLOAT, self.timeout.unwrap_or(0.0));
+        record.data.set_flags(vec![0; FLAG_ALLOW_DEAD + 1]);
+        record.data.set_flag(FLAG_ALLOW_DEAD, i32::from(self.allow_dead));
     }
 
     /// The walk a save's record holds, to be set up again from where its creature stands.
     pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
-        let float = |i: usize| record.floats.get(i).copied().unwrap_or(0.0);
+        let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
         Self {
             away: float(AWAY_FLOAT),
             timeout: Some(float(TIMEOUT_FLOAT)).filter(|t| *t > 0.0),
             ..Self::new(
                 record
-                    .objects
+                    .data
+                    .objects()
                     .first()
                     .copied()
                     .unwrap_or(crate::scripting::value::OBJECT_INVALID),
                 (float(0), float(1)),
-                record.flags.get(FLAG_ALLOW_DEAD).copied().unwrap_or(false),
+                record.data.is_flag_set(FLAG_ALLOW_DEAD),
             )
         }
     }

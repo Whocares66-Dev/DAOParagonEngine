@@ -195,15 +195,15 @@ impl Functions<'_> {
             v => return Err(format!("an effect wanted, {v:?} found")),
         };
         let none = Location::empty();
-        let holder = e.script.objects.first().copied().unwrap_or(OBJECT_INVALID);
+        let holder = e.script.objects().first().copied().unwrap_or(OBJECT_INVALID);
         let l = match self.game.world.get(holder) {
             _ if e.kind != crate::game::effects::TYPE_VISUAL_EFFECT => none, // CMP [ECX + 0x24], 4 at 0x00664745
             Some(a) if a.kind == ObjectType::Area => Location {
                 area: holder,
-                position: e.script.vectors.first().copied().unwrap_or_default(),
+                position: e.script.vectors().first().copied().unwrap_or_default(),
                 ..Location::default()
             }
-            .with_vector(e.script.vectors.get(1).copied().unwrap_or_default()),
+            .with_vector(e.script.vectors().get(1).copied().unwrap_or_default()),
             _ => match self.game.world.object(holder) {
                 Some(o) if o.area != 0 => Location::of(o), // TEST ESI, ESI at 0x006647C1
                 _ => none,

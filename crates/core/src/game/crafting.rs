@@ -115,7 +115,7 @@ pub fn craft_item(f: &mut Functions<'_>, recipe: i32, character: u32) -> bool {
     let mut e = EventData::new(EVENT_CRAFT_ITEM);
     e.creator = module;
     e.target = module;
-    e.objects = vec![character];
+    e.data.set_objects(vec![character]);
     if let Err(error) = f.run_on_object(module, e) {
         f.game.print(format!("CRAFT_ITEM {recipe}: {error}"));
     }

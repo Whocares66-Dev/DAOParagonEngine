@@ -661,15 +661,17 @@ impl World {
         } else {
             0
         };
-        event.ints = vec![done.kind, status, third];
+        event.data.set_ints(vec![done.kind, status, third]);
         // SetObject(0, the owner) and SetObject(1, the command's object 0 when it has any, else -1).
-        event.objects = vec![
+        event.data.set_objects(vec![
             object,
             done.objects.first().copied().unwrap_or(OBJECT_INVALID),
             OBJECT_INVALID,
-        ];
+        ]);
         if status == PATH_ACTION_REQUIRED {
-            event.objects[2] = self.path_blockers.get(&object).copied().unwrap_or(OBJECT_INVALID);
+            event
+                .data
+                .set_object(2, self.path_blockers.get(&object).copied().unwrap_or(OBJECT_INVALID));
         }
         let queued = Queued {
             at: self.now,
@@ -761,8 +763,8 @@ pub(crate) fn player_command_event(object: u32, kind: i32) -> crate::scripting::
     let mut event = crate::scripting::events::EventData::new(PLAYER_COMMAND_ADDED);
     event.creator = object;
     event.target = object;
-    event.objects = vec![object];
-    event.ints = vec![kind];
+    event.data.set_objects(vec![object]);
+    event.data.set_ints(vec![kind]);
     event
 }
 
@@ -882,6 +884,7 @@ pub(crate) fn queue_command(
 /// way a script's or the engine's clear ends, and the COMMAND_COMPLETE (36) the object's script then receives.
 #[cfg(test)]
 mod commands_tests {
+
     use crate::math::Vec3;
     use crate::scripting::commands::names::ENGINE_APPLY_EFFECT_ON_OBJECT;
     use crate::test_support::{call, creature, world};
@@ -905,10 +908,10 @@ mod commands_tests {
             let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
                 crate::game::effects::EffectData {
                     kind: 2,
-                    script: crate::game::effects::Arguments {
+                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                         ints: vec![77],
-                        ..crate::game::effects::Arguments::default()
-                    },
+                        ..crate::game::data_arrays::Lists::default()
+                    }),
                     ..Default::default()
                 },
             ));
@@ -928,14 +931,14 @@ mod commands_tests {
                 .find(|e| e.kind == 2)
                 .unwrap()
                 .clone();
-            assert_eq!(e.script.ints.first(), Some(&SHIMMER_ROW));
+            assert_eq!(e.script.ints().first(), Some(&SHIMMER_ROW));
             let handed = {
                 let shown = w.visuals.shown();
                 w.visuals.forget_shown();
                 shown
             };
             (
-                e.engine.ints.get(2).copied().unwrap_or(0),
+                e.engine.ints().get(2).copied().unwrap_or(0),
                 handed == [(c, e.id, SHIMMER_ROW)],
             )
         };

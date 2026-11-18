@@ -565,8 +565,8 @@ fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>
     let mut event = EventData::new(kind);
     event.creator = perceiver;
     event.target = other;
-    event.objects = vec![other];
-    event.ints = ints;
+    event.data.set_objects(vec![other]);
+    event.data.set_ints(ints);
     let at = world.now;
     world.queue_delayed_to(
         perceiver,

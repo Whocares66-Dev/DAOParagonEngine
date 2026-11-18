@@ -139,10 +139,10 @@ pub(crate) fn kept_effect(id: i32, mark: f32) -> EffectData {
     EffectData {
         id,
         kind: 1,
-        script: crate::game::effects::Arguments {
+        script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             floats: vec![mark],
-            ..crate::game::effects::Arguments::default()
-        },
+            ..crate::game::data_arrays::Lists::default()
+        }),
         ..EffectData::default()
     }
 }

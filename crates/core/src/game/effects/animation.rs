@@ -29,6 +29,7 @@
 use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LAST_NATIVE};
 use crate::game::Game;
 use crate::game::commands::EXECUTE_EFFECT;
+use crate::game::data_arrays::Lists;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -283,7 +284,7 @@ pub const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
 /// Its type, animation, ability, partner and creator.
 pub fn top_effect(world: &World, object: u32) -> Option<(i32, i32, i32, u32, u32)> {
     let e = top_shown(world, object)?;
-    let partner = e.script.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
+    let partner = e.script.objects().get(1).copied().unwrap_or(OBJECT_INVALID);
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
     Some((e.kind, animation, e.ability, partner, e.creator))
 }
@@ -316,7 +317,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn Data, current: i3
     // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, 0x0069607E, the compare and the
     // zero test at 0x00696080 and 0x00696084).
     let state = |r| crate::animation::rows::get_anim_state(data, r);
-    let row = if e.engine.flags.first().copied().unwrap_or(0) != 0 {
+    let row = if e.engine.flags().first().copied().unwrap_or(0) != 0 {
         animation
     } else {
         let rows = crate::animation::StateRows {
@@ -372,12 +373,16 @@ pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::gam
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
     let raised =
-        shown.duration_type == DURATION_DEATH && shown.engine.flags.get(super::death::DEATH_RAISED_MARK) == Some(&1);
+        shown.duration_type == DURATION_DEATH && shown.engine.flags().get(super::death::DEATH_RAISED_MARK) == Some(&1);
     Some(crate::game::commands::Subaction {
         kind: crate::game::commands::SUBACTION_EXECUTE_EFFECT,
-        ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
-        flags: vec![false, raised, false, raised],
-        objects: vec![none, none, none, shown.creator],
+        data: Lists {
+            ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
+            flags: [false, raised, false, raised].map(i32::from).to_vec(),
+            objects: vec![none, none, none, shown.creator],
+            ..Lists::default()
+        }
+        .into(),
         ..crate::game::commands::Subaction::default()
     })
 }
@@ -539,6 +544,6 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
         .get(object)?
         .sub_actions
         .kept_effect()
-        .filter(|s| s.kind == shown.kind && s.ints.first() == shown.ints.first());
+        .filter(|s| s.kind == shown.kind && s.data.ints().first() == shown.data.ints().first());
     Some(vec![kept.cloned().unwrap_or(shown)])
 }

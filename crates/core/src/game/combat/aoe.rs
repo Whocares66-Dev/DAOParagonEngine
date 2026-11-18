@@ -279,8 +279,8 @@ fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Optio
     let mut e = EventData::new(kind);
     e.creator = creator;
     e.target = creature;
-    e.ints = vec![ability];
-    e.objects = vec![region];
+    e.data.set_ints(vec![ability]);
+    e.data.set_objects(vec![region]);
     Some(e)
 }
 
@@ -658,14 +658,14 @@ pub(crate) fn apply_area_of_effect(
     let at_location = h.kind == ObjectType::Area;
     let in_area = |area: u32| world.get(area).is_some_and(|a| a.kind == ObjectType::Area);
     let (area, centre, facing) = if at_location {
-        let v = |i: usize| e.script.vectors.get(i).copied().unwrap_or(Vec3::ZERO);
+        let v = |i: usize| e.script.vectors().get(i).copied().unwrap_or(Vec3::ZERO);
         (Some(holder), v(0), v(1).x)
     } else if h.kind.is_object() && in_area(h.area) {
         (Some(h.area), h.position, h.facing())
     } else {
         (None, Vec3::ZERO, 0.0)
     };
-    if let Some(&made) = e.script.objects.first()
+    if let Some(&made) = e.script.objects().first()
         && world.get(made).is_some_and(|o| o.aoe.is_some())
     {
         if area.is_some() {
@@ -677,7 +677,7 @@ pub(crate) fn apply_area_of_effect(
         return AreaOfEffectApplied::NoArea(notify);
     };
     visuals::make_named(world, holder, e); // CALL 0x0079FC10 at 0x007A0396
-    let row = e.script.ints.first().copied().unwrap_or(0);
+    let row = e.script.ints().first().copied().unwrap_or(0);
     let (mut a, tag) = AoeData::shaped(tables, row);
     // The effect's creator stays when no object has that id (a destroyed caster); only one found that is not a CCObject
     // (an area, slot 0x18 answering 0) is reset to -1 (`ApplyAreaOfEffect` 0x007A04BA).
@@ -694,15 +694,12 @@ pub(crate) fn apply_area_of_effect(
         o.set_facing(facing);
         // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
         // writes it); else none, the constructor's.
-        if let Some(s) = e.script.strings.first().filter(|s| !s.is_empty()) {
+        if let Some(s) = e.script.strings().first().filter(|s| !s.is_empty()) {
             o.script = s.clone();
         }
         o.aoe = Some(a);
     }
-    match e.script.objects.first_mut() {
-        Some(o) => *o = id,
-        None => e.script.objects.push(id),
-    }
+    e.script.set_object(0, id);
     attach_to_object(world, id, holder); // CALL 0x007E64D0 at 0x007A0430
     count_on_walk_grid(world, id); // slot 62, 0x007E6286
     // The join's ENTERs pass only with the holder's events byte set: the type is switched to it for the join and put
@@ -729,13 +726,10 @@ pub(crate) fn apply_area_of_effect(
 /// (the CMP at 0x007A0AB9: the holder's slot 0x34 and the effect kept invalid, `end_effect`) and `RemoveEffectKeep` (the
 /// CMP at 0x007A0C64: the holder's slot 0x34), so nothing is answered here.
 pub(crate) fn remove_area_of_effect(world: &mut World, e: &mut EffectData) {
-    match e.script.objects.first_mut() {
-        Some(o) => {
-            area_of_effect_effect_ended(world, *o);
-            *o = OBJECT_INVALID;
-        }
-        None => e.script.objects.push(OBJECT_INVALID),
+    if let Some(o) = e.script.objects().first().copied() {
+        area_of_effect_effect_ended(world, o);
     }
+    e.script.set_object(0, OBJECT_INVALID);
 }
 
 /// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): the EXITs
@@ -1008,8 +1002,8 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
     if std::mem::take(&mut a.heartbeat_pending) {
         let mut e = EventData::new(HEARTBEAT);
         e.creator = a.creator;
-        e.objects = vec![aoe];
-        e.ints = vec![a.ability];
+        e.data.set_objects(vec![aoe]);
+        e.data.set_ints(vec![a.ability]);
         if let Err(error) = delivery::run_on_object(game, aoe, e) {
             game.print(format!("area of effect {aoe}: event {HEARTBEAT}: {error}"));
         }
@@ -1054,7 +1048,7 @@ fn attach_loaded(world: &mut World, aoe: u32) {
         world.get(id).is_some_and(|h| {
             h.effects
                 .valid()
-                .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.script.objects.first() == Some(&aoe))
+                .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.script.objects().first() == Some(&aoe))
         })
     });
     if let Some(holder) = holder {

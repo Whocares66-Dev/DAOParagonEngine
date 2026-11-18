@@ -55,10 +55,10 @@ impl Functions<'_> {
         if self.game.world.get(me).is_some() && i64::from(time_of_day) + i64::from(delay) >= 0 {
             let mut e = EventData::new(1066);
             (e.creator, e.target) = (me, me);
-            e.ints = vec![ability];
-            e.objects = vec![caster, target, l.area];
-            e.floats = l.position.to_array().to_vec();
-            e.strings = vec![m.script.clone()];
+            e.data.set_ints(vec![ability]);
+            e.data.set_objects(vec![caster, target, l.area]);
+            e.data.set_floats(l.position.to_array().to_vec());
+            e.data.set_strings(vec![m.script.clone()]);
             e.plain = Some(crate::world::state::ai_master::NAMED_SCRIPT_EVENT);
             let script = Some(m.script.clone());
             self.game.world.add_event_delta_time(me, 0, delay, e, script);
@@ -133,10 +133,10 @@ mod tests {
             let mut e = EventData::new(kind);
             e.creator = 11;
             e.target = 12;
-            e.ints = vec![1, 2];
-            e.floats = vec![0.5];
-            e.objects = vec![13];
-            e.strings = vec!["s".into()];
+            e.data.set_ints(vec![1, 2]);
+            e.data.set_floats(vec![0.5]);
+            e.data.set_objects(vec![13]);
+            e.data.set_strings(vec!["s".into()]);
             e
         }
 

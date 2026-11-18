@@ -148,8 +148,8 @@ fn the_pending_step_runs_command_pending_on_the_casters_script() {
             (COMMAND_PENDING, caster, caster),
             "{what:?}"
         );
-        assert_eq!(event.ints[..2], [USE_ABILITY, ability], "{what:?}");
-        assert_eq!(event.objects, [caster, target, item], "{what:?}");
+        assert_eq!(event.data.ints()[..2], [USE_ABILITY, ability], "{what:?}");
+        assert_eq!(event.data.objects(), [caster, target, item], "{what:?}");
     }
 }
 
@@ -161,8 +161,8 @@ fn the_pending_events_location_is_the_steps_vector() {
     let at = Vec3::new(3.0, 4.0, 0.5);
     let (_, event, _, _, _, _) = pending_of(Use::Bolt, at);
     let event = event.unwrap();
-    assert_eq!(event.locations.len(), 1);
-    assert_eq!(event.locations[0].position, at, "not the target's place (10, 0, 0)");
+    assert_eq!(event.data.vectors().len(), 1);
+    assert_eq!(event.data.vectors()[0], at, "not the target's place (10, 0, 0)");
 }
 
 /// When the caster's script has answered COMMAND_PENDING, the use-ability command shall immediately allow the use only
@@ -254,9 +254,9 @@ fn the_cast_start_runs_on_ability_core_with_the_item() {
             (ABILITY_CAST_START, caster, caster),
             "{what:?}"
         );
-        assert_eq!(e.objects, [caster, item, target], "{what:?}");
-        assert_eq!(e.ints, [ability], "{what:?}");
-        assert!(e.locations.is_empty(), "{what:?}: {:?}", e.locations);
+        assert_eq!(e.data.objects(), [caster, item, target], "{what:?}");
+        assert_eq!(e.data.ints(), [ability], "{what:?}");
+        assert!(e.data.vectors().is_empty(), "{what:?}: {:?}", e.data.vectors());
     }
 }
 
@@ -287,8 +287,8 @@ fn the_launch_runs_on_ability_core_with_the_caster_alone() {
         });
         let e = local_event(&w, caster, "e").expect("ability_core ran it");
         assert_eq!(e.kind, PROJECTILE_LAUNCHED, "{what:?}");
-        assert_eq!(e.ints.first(), Some(&ability), "{what:?}");
-        assert_eq!(e.objects, [caster], "{what:?}");
+        assert_eq!(e.data.ints().first(), Some(&ability), "{what:?}");
+        assert_eq!(e.data.objects(), [caster], "{what:?}");
     }
 }
 

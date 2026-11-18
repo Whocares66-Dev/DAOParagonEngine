@@ -624,7 +624,7 @@ fn a_deathblow_kills_its_victim_with_the_row_or_the_plain_death() {
         assert_eq!(choice.victim, Some(t), "{case}");
         let d = deaths(&w, t);
         assert_eq!(d.len(), 1, "{case}");
-        assert_eq!((d[0].creator, d[0].script.ints.clone()), (a, ints), "{case}");
+        assert_eq!((d[0].creator, d[0].script.ints().to_vec()), (a, ints), "{case}");
     }
     // Through the whole command: a script's CommandDeathBlow given and the attacker's first frame stepped.
     use crate::game::commands::contract_tests::{FRAME_MS, Stage, open_body};
@@ -688,7 +688,7 @@ fn a_placed_kill_is_marked_unsync() {
         let (a, t) = pair(&mut w, HUMAN, PLAIN);
         let (choice, ..) = begun(start(&mut w, a, t, kind, BLADE));
         assert_eq!(choice.placement != 0, placed, "{case}");
-        assert_eq!(deaths(&w, t)[0].engine.ints.get(3) == Some(&1), placed, "{case}");
+        assert_eq!(deaths(&w, t)[0].engine.ints().get(3) == Some(&1), placed, "{case}");
         assert_eq!(
             crate::game::effects::death::death_shown(&w, t).map(|s| s.1),
             Some(!placed),

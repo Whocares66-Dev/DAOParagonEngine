@@ -3111,7 +3111,7 @@ fn a_queued_move_carries_what_it_was_given() {
         assert_eq!(q.iter().map(|c| c.kind).collect::<Vec<_>>(), kinds, "{case}");
         let c = q.iter().find(|c| c.kind == MOVE_TO_LOCATION).unwrap();
         assert_eq!(
-            c.to_saved().data.vectors,
+            c.to_saved().data.vectors(),
             vec![Vec3::new(5.0, 0.0, 0.0)],
             "{case}: the place alone"
         );

@@ -1651,7 +1651,8 @@ mod animation_tests {
         use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
         use crate::game::commands::CommandData;
         use crate::game::commands::EXECUTE_EFFECT;
-        use crate::game::effects::Arguments;
+        use crate::game::data_arrays::DataArrays;
+        use crate::game::data_arrays::Lists;
         use crate::game::effects::EffectData;
         use crate::game::effects::sync_pair::Taken;
         use crate::math::Vec3;
@@ -1701,10 +1702,10 @@ mod animation_tests {
                 kind: SCRIPTED_TYPE,
                 priority: PRIORITY,
                 animation: ANIMATION,
-                engine: Arguments {
+                engine: DataArrays::from(Lists {
                     ints: vec![int0],
                     ..Default::default()
-                },
+                }),
                 ..Default::default()
             }));
             let effect = E(Engine {

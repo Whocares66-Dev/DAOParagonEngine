@@ -229,9 +229,10 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         };
     }
     if let Some(list) = param(&params, "objects").and_then(Value::as_array) {
-        e.objects = list.iter().filter_map(Value::as_u64).map(|id| id as u32).collect();
+        e.data
+            .set_objects(list.iter().filter_map(Value::as_u64).map(|id| id as u32).collect());
     }
-    e.ints = ints;
+    e.data.set_ints(ints);
     if delay == 0.0 {
         // As a script's SignalEvent with its immediate flag (`AIMaster::DeliverNow` 0x0064AD80): the handler has run when
         // this answers, in a paused game and in a mode that does not run the world too.

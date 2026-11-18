@@ -239,6 +239,7 @@ pub mod commands;
 pub mod crafting;
 pub mod creature_throttle;
 pub mod creature_update;
+pub mod data_arrays;
 pub mod effects;
 pub mod end_shared;
 pub mod items;

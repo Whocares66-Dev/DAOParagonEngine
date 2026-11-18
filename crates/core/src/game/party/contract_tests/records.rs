@@ -179,8 +179,8 @@ fn source(w: &World, who: u32, ability: i32, tag: &str) -> Option<u32> {
 fn told(w: &World, who: u32, which: i32) -> Vec<(Vec<u32>, Vec<i32>)> {
     w.pending_events()
         .into_iter()
-        .filter(|(to, q)| *to == who && q.event.kind == ABILITY_ACQUIRED && q.event.ints.first() == Some(&which))
-        .map(|(_, q)| (q.event.objects.clone(), q.event.ints.clone()))
+        .filter(|(to, q)| *to == who && q.event.kind == ABILITY_ACQUIRED && q.event.data.ints().first() == Some(&which))
+        .map(|(_, q)| (q.event.data.objects().to_vec(), q.event.data.ints().to_vec()))
         .collect()
 }
 

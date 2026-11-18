@@ -76,20 +76,20 @@ impl MoveToLocation {
     /// The data a save writes: int 2 the mode, floats 0 and 1, vector 0 an own place; flag 0 written cleared
     /// (`SubAction::Write` 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
-        record.ints = vec![0; MODE_INT + 1];
-        record.ints[MODE_INT] = self.mode;
-        record.floats = vec![self.range.0, self.range.1];
-        record.vectors = self.place.into_iter().collect();
-        record.flags = vec![false];
+        record.data.set_ints(vec![0; MODE_INT + 1]);
+        record.data.set_int(MODE_INT, self.mode);
+        record.data.set_floats(vec![self.range.0, self.range.1]);
+        record.data.set_vectors(self.place.into_iter().collect());
+        record.data.set_flags(vec![0]);
     }
 
     /// The walk a save's record holds, to be set up again from where its creature stands.
     pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
-        let float = |i: usize| record.floats.get(i).copied().unwrap_or(0.0);
+        let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
         Self::new(
-            record.vectors.first().copied(),
+            record.data.vectors().first().copied(),
             (float(0), float(1)),
-            record.ints.get(MODE_INT).copied().unwrap_or(0),
+            record.data.ints().get(MODE_INT).copied().unwrap_or(0),
         )
     }
 }

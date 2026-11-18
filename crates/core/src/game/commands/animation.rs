@@ -253,7 +253,7 @@ impl PlayingAnimation {
         } else {
             0
         };
-        record.ints = vec![
+        record.data.set_ints(vec![
             self.animation,
             0,
             self.loops,
@@ -262,30 +262,38 @@ impl PlayingAnimation {
             self.lead,
             0,
             blend,
-        ];
+        ]);
         let placement = self.placement.unwrap_or(crate::game::sync::Placement {
             position: None,
             facing: None,
             percentage: 0.0,
         });
-        record.floats = vec![0.0, placement.percentage, placement.facing.unwrap_or(0.0), 0.0];
-        record.flags = vec![
-            self.phase.is_some(),
-            placement.position.is_some(),
-            placement.facing.is_some(),
-            false,
-            self.next,
-            self.counted_out,
-        ];
-        record.vectors = vec![crate::math::Vec3::ZERO, placement.position.unwrap_or_default()];
+        record
+            .data
+            .set_floats(vec![0.0, placement.percentage, placement.facing.unwrap_or(0.0), 0.0]);
+        record.data.set_flags(
+            [
+                self.phase.is_some(),
+                placement.position.is_some(),
+                placement.facing.is_some(),
+                false,
+                self.next,
+                self.counted_out,
+            ]
+            .map(i32::from)
+            .to_vec(),
+        );
+        record
+            .data
+            .set_vectors(vec![crate::math::Vec3::ZERO, placement.position.unwrap_or_default()]);
     }
 
     /// The play a save's record holds ([`Self::write`]'s indices; `CurrentActionQueue::Read` 0x00747100 puts it back as
     /// written): set up where its flag 0 is, at the animation and the phase the record names.
     pub fn read(record: &crate::game::commands::Subaction) -> Self {
-        let int = |i: usize| record.ints.get(i).copied().unwrap_or(0);
-        let flag = |i: usize| record.flags.get(i).copied().unwrap_or(false);
-        let float = |i: usize| record.floats.get(i).copied().unwrap_or(0.0);
+        let int = |i: usize| record.data.ints().get(i).copied().unwrap_or(0);
+        let flag = |i: usize| record.data.is_flag_set(i);
+        let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
         let placed = flag(1) || flag(2);
         Self {
             animation: int(0),
@@ -298,7 +306,7 @@ impl PlayingAnimation {
             phase: flag(0).then(|| int(3).clamp(0, 2) as u8),
             counted_out: flag(5),
             placement: placed.then(|| crate::game::sync::Placement {
-                position: flag(1).then(|| record.vectors.get(1).copied().unwrap_or_default()),
+                position: flag(1).then(|| record.data.vectors().get(1).copied().unwrap_or_default()),
                 facing: flag(2).then(|| float(2)),
                 percentage: float(1),
             }),

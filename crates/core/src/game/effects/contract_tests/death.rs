@@ -9,13 +9,14 @@ use super::*;
 use crate::ai::ai_level::{ai_level, update_ai_level};
 use crate::game::combat::aoe::{ENTER, EXIT, refresh_trigger_membership};
 use crate::game::commands::{CommandData, WAIT};
+use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::effects::animation::{DEATH_PRIORITY, TYPE_PARALYZE, executing_effect, update_execute_effect};
 use crate::game::effects::death::{
     DEAD, DIE_ANIMATION, DeathPlay, SPAWN_DEAD, SPAWNED_DEAD_MARK, death_placement, death_shown, death_step,
     execute_effect_holds_dead, get_death_animation, play_death,
 };
 use crate::game::effects::engine_adds::{DEATHBLOW_BLOOD_EFFECT, DECAPITATE_BLOOD_VFX};
-use crate::game::effects::{Arguments, DURATION_EQUIPPED, DURATION_INSTANT, TYPE_VISUAL_EFFECT, Visual};
+use crate::game::effects::{DURATION_EQUIPPED, DURATION_INSTANT, TYPE_VISUAL_EFFECT, Visual};
 use crate::game::party::membership::{ACTIVE, join_new_game};
 use crate::game::party::selection::selection;
 use crate::math::Vec2;
@@ -185,7 +186,7 @@ fn give_death(w: &mut World, c: u32, ints: Vec<i32>) -> Vec<String> {
         let mut e = crate::game::effects::record::new_effect(f.game.world, f.game.tables, TYPE_DEATH, c);
         e.duration_type = DURATION_PERMANENT;
         e.priority = 5;
-        e.script.ints = ints;
+        e.script.set_ints(ints);
         crate::game::effects::life::hold_effect(&mut f.game, c, e);
     })
     .1
@@ -199,7 +200,7 @@ fn the_death(w: &World, c: u32) -> EffectData {
 /// An effect of `kind` and `duration_type` whose visual is made from [`CRUST`], with id `id`.
 fn made_visual(kind: i32, duration_type: i32, c: u32, id: i32) -> EffectData {
     let mut e = held(kind, duration_type, 0, c, id);
-    e.engine.ints = vec![0, 0, CRUST];
+    e.engine.set_ints(vec![0, 0, CRUST]);
     e.visual = Visual::Made;
     e
 }
@@ -207,7 +208,7 @@ fn made_visual(kind: i32, duration_type: i32, c: u32, id: i32) -> EffectData {
 /// An effect of `kind` and `duration_type` with no visual made yet, its script row [`CRUST`].
 fn unmade_visual(kind: i32, duration_type: i32, c: u32, id: i32) -> EffectData {
     let mut e = held(kind, duration_type, 0, c, id);
-    e.script.ints = vec![CRUST];
+    e.script.set_ints(vec![CRUST]);
     e.visual = Visual::None;
     e
 }
@@ -430,7 +431,7 @@ fn an_unsync_death_is_marked_in_its_engine_int_3() {
         let mut w = World::default();
         let c = drawn(&mut w, "keeper");
         give(&mut w, c);
-        assert_eq!(the_death(&w, c).engine.ints.get(3).copied(), int3, "{case}");
+        assert_eq!(the_death(&w, c).engine.ints().get(3).copied(), int3, "{case}");
     }
 }
 
@@ -473,10 +474,10 @@ fn deathblow(w: &mut World, attacker: u32, target: u32, row: i32, placement: i32
 
 /// A death effect a save of an older Paragon keeps: animation 250, script int 0 alone, no engine int 3.
 fn kept_death(w: &mut World, c: u32) {
-    let script = Arguments {
+    let script = DataArrays::from(Lists {
         ints: vec![1],
-        ..Arguments::default()
-    };
+        ..Lists::default()
+    });
     let death = EffectData {
         kind: TYPE_DEATH,
         animation: 250,
@@ -542,7 +543,7 @@ fn a_deathblow_applies_a_death_created_by_the_attacker() {
         );
         let e = the_death(&w, target);
         assert_eq!(
-            (e.creator, e.script.ints.as_slice(), e.invalid),
+            (e.creator, e.script.ints(), e.invalid),
             (attacker, ints, false),
             "{case}"
         );
@@ -560,7 +561,7 @@ fn health_reaching_0_applies_the_creatures_own_death() {
     assert_eq!(log[..2], [APPLY_EFFECT, "7"]);
     let death = the_death(&w, c);
     assert_eq!(
-        (death.creator, death.script.ints.as_slice(), death.invalid),
+        (death.creator, death.script.ints(), death.invalid),
         (c, &[1][..], false)
     );
 }
@@ -1047,13 +1048,13 @@ fn first_tick_death(animation: i32, sync: bool, flag0: bool, flags: i32) -> Effe
         ..EffectData::default()
     };
     if sync {
-        death.engine.ints = vec![0, 0, 0, 0];
-        death.script.ints = vec![5, 1];
+        death.engine.set_ints(vec![0, 0, 0, 0]);
+        death.script.set_ints(vec![5, 1]);
     } else {
-        death.engine.ints = vec![0, 0, 0, 1];
+        death.engine.set_ints(vec![0, 0, 0, 1]);
     }
     if flag0 {
-        death.engine.flags = vec![1];
+        death.engine.set_flags(vec![1]);
     }
     death
 }
@@ -1564,8 +1565,9 @@ fn death_of(invalid: bool, flag3: Option<i32>) -> EffectData {
         ..EffectData::default()
     };
     if let Some(v) = flag3 {
-        e.engine.flags = vec![0; crate::game::effects::death::DEATH_RAISED_MARK + 1];
-        e.engine.flags[crate::game::effects::death::DEATH_RAISED_MARK] = v;
+        e.engine
+            .set_flags(vec![0; crate::game::effects::death::DEATH_RAISED_MARK + 1]);
+        e.engine.set_flag(crate::game::effects::death::DEATH_RAISED_MARK, v);
     }
     e
 }
@@ -1579,7 +1581,8 @@ fn death_of_duration(duration_type: i32) -> EffectData {
 
 fn short_flags() -> EffectData {
     let mut e = death_of(false, None);
-    e.engine.flags = vec![1; crate::game::effects::death::DEATH_RAISED_MARK];
+    e.engine
+        .set_flags(vec![1; crate::game::effects::death::DEATH_RAISED_MARK]);
     e
 }
 
@@ -1635,14 +1638,14 @@ fn a_spawn_playing_dead_holds_one_marked_simulated_death() {
         let (mut w, c) = spawned(2);
         if let Some(marks) = marks {
             simulating(&mut w, c, 700);
-            w.get_mut(c).unwrap().effects[0].engine.flags = marks.to_vec();
+            w.get_mut(c).unwrap().effects[0].engine.set_flags(marks.to_vec());
         }
         assert!(spawn_dead(&mut w, c), "{case}");
         let held = simulated(&w, c);
         assert_eq!(held.len(), after, "{case}");
         let added = held.last().unwrap();
         assert_eq!(
-            added.engine.flags.get(SPAWNED_DEAD_MARK),
+            added.engine.flags().get(SPAWNED_DEAD_MARK),
             Some(&1),
             "{case}: the spawn's mark"
         );
@@ -1861,7 +1864,7 @@ fn a_deathblows_blood_is_an_instant_visual_of_the_creatures_own() {
             .visuals
             .played_once()
             .iter()
-            .map(|(o, e)| (*o, e.script.ints[0]))
+            .map(|(o, e)| (*o, e.script.ints()[0]))
             .collect();
         assert_eq!(played, row.map(|r| (c, r)).into_iter().collect::<Vec<_>>(), "{case}");
         assert!(effect_on(&w, other).is_empty(), "{case}: on no other");

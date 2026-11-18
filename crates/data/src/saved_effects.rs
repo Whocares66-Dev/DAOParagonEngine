@@ -14,8 +14,9 @@
 //! (`ApplyAreaOfEffect` 0x007A0230 at 0x007A049A and 0x007A04A6) and which comes back with the script's arguments.
 
 use daolib_sys::save::{DataArrays, SavedEffect};
-use paragon_core::game::effects::{Arguments, EffectData, EffectList, animation, queries};
-use paragon_core::math::Vec3;
+use paragon_core::game::data_arrays::Lists;
+use paragon_core::game::effects::{EffectData, EffectList, animation, queries};
+use paragon_core::math::{Quat, Vec3};
 
 /// The effects a save writes for a holder, in its list's order.
 pub fn saved_effects(effects: &EffectList) -> Vec<SavedEffect> {
@@ -35,8 +36,8 @@ pub fn saved_effect(e: &EffectData) -> SavedEffect {
         creator: e.creator,
         ability: e.ability,
         flags: e.flags,
-        engine: saved_arguments(&e.engine),
-        data: saved_arguments(&e.script),
+        engine: saved_arrays(&e.engine),
+        data: saved_arrays(&e.script),
     }
 }
 
@@ -53,34 +54,40 @@ pub fn effect(e: &SavedEffect) -> EffectData {
         flags: e.flags,
         animation: e.animation,
         priority: e.priority, // 0x40EC into +0x38
-        script: arguments(&e.data),
-        engine: arguments(&e.engine),
+        script: core_arrays(&e.data),
+        engine: core_arrays(&e.engine),
         ..EffectData::default()
     }
 }
 
-fn saved_arguments(a: &Arguments) -> DataArrays {
+/// A block of core's (`CDataArrays`) as a save writes it (`CDataArrays::WriteToSave` 0x00A5AA60): each list whole, the
+/// flags as the save's bools list (0x4103). The one conversion for every holder: an effect's, a command's, a
+/// sub-action's, a queued event's.
+pub fn saved_arrays(a: &paragon_core::game::data_arrays::DataArrays) -> DataArrays {
+    let l = a.to_lists();
     DataArrays {
-        ints: a.ints.clone(),
-        floats: a.floats.clone(),
-        bools: a.flags.clone(),
-        objects: a.objects.clone(),
-        strings: a.strings.clone(),
-        vectors: a.vectors.iter().map(|v| v.to_array()).collect(),
-        quaternions: a.quaternions.clone(),
+        ints: l.ints,
+        floats: l.floats,
+        bools: l.flags,
+        objects: l.objects,
+        strings: l.strings,
+        vectors: l.vectors.iter().map(|v| v.to_array()).collect(),
+        quaternions: l.quaternions.iter().map(|q| q.to_array()).collect(),
     }
 }
 
-fn arguments(d: &DataArrays) -> Arguments {
-    Arguments {
+/// A save's block as core's (`CDataArrays::ReadFromSave` 0x00A5BAD0), each list whole.
+pub fn core_arrays(d: &DataArrays) -> paragon_core::game::data_arrays::DataArrays {
+    Lists {
         ints: d.ints.clone(),
         floats: d.floats.clone(),
         flags: d.bools.clone(),
         objects: d.objects.clone(),
         strings: d.strings.clone(),
         vectors: d.vectors.iter().copied().map(Vec3::from_array).collect(),
-        quaternions: d.quaternions.clone(),
+        quaternions: d.quaternions.iter().copied().map(Quat::from_array).collect(),
     }
+    .into()
 }
 
 #[cfg(test)]
@@ -89,14 +96,16 @@ mod tests {
     use paragon_core::game::effects::{DURATION_DEATH, DURATION_TEMPORARY, Visual};
 
     fn full() -> EffectData {
-        let args = |n: i32| Arguments {
-            ints: vec![n, n + 1],
-            floats: vec![n as f32 * 0.5],
-            flags: vec![0, 1],
-            objects: vec![n as u32 + 100],
-            strings: vec![format!("s{n}")],
-            vectors: vec![Vec3::new(1.0, 2.0, n as f32)],
-            quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
+        let args = |n: i32| {
+            paragon_core::game::data_arrays::DataArrays::from(Lists {
+                ints: vec![n, n + 1],
+                floats: vec![n as f32 * 0.5],
+                flags: vec![0, 1],
+                objects: vec![n as u32 + 100],
+                strings: vec![format!("s{n}")],
+                vectors: vec![Vec3::new(1.0, 2.0, n as f32)],
+                quaternions: vec![Quat::from_array([0.0, 0.0, 0.0, 1.0])],
+            })
         };
         EffectData {
             id: 7,

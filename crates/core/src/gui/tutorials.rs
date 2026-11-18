@@ -47,7 +47,7 @@ impl Functions<'_> {
             return false;
         }
         let mut posted = crate::scripting::events::EventData::new(kind);
-        posted.ints = vec![mode];
+        posted.data.set_ints(vec![mode]);
         if let Err(error) = self.deliver(controlled, posted, TUTORIAL_EVENT_SCRIPT) {
             self.game.print(format!("training event {kind}: {error}"));
         }
@@ -213,7 +213,7 @@ pub fn queue_training_event(world: &mut World, kind: i32) {
     }
     let mut event = crate::scripting::events::EventData::new(kind);
     event.target = controlled;
-    event.ints = vec![mode];
+    event.data.set_ints(vec![mode]);
     world.deliver_now(controlled, event, Some(TUTORIAL_EVENT_SCRIPT.to_string()));
 }
 

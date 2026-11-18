@@ -47,7 +47,7 @@ pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     let mut e = EventData::new(GUI_OPENED);
     e.creator = module;
     e.target = module;
-    e.ints = vec![gui_opened_int(scene, container)];
+    e.data.set_ints(vec![gui_opened_int(scene, container)]);
     if let Err(error) = f.run_on_object(module, e) {
         f.game.print(format!("GUI_OPENED {scene}: {error}"));
     }

@@ -232,7 +232,10 @@ fn the_effect_flags_are_the_class_default_ored_with_every_valid_effects() {
         crate::game::effects::death::spawn_dead(&mut f.game, faker)
     });
     let e = &list_of(&w, faker)[0];
-    assert_eq!((e.kind, e.engine.flags.get(4).copied()), (TYPE_SIMULATE_DEATH, Some(1)));
+    assert_eq!(
+        (e.kind, e.engine.flags().get(4).copied()),
+        (TYPE_SIMULATE_DEATH, Some(1))
+    );
     assert_eq!(flags(&mut w, None, faker), 0, "the spawned-dead mark is no flag");
 }
 

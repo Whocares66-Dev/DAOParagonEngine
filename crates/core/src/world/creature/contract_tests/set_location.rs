@@ -7,7 +7,8 @@
 use super::*;
 use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, remove_from_area, set_location};
 use crate::game::commands::{CLEARED, COMMAND_COMPLETE};
-use crate::game::effects::{Arguments, EffectData, Visual};
+use crate::game::data_arrays::{DataArrays, Lists};
+use crate::game::effects::{EffectData, Visual};
 use crate::math::Vec2;
 use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_PLAY_ANIMATION, SET_LOCATION};
 use crate::scripting::events::SPAWN;
@@ -101,10 +102,10 @@ fn a_creature_set_into_no_area_switches_its_items_effects_off_and_on() {
         p.w.get_mut(c).unwrap().equipped.insert(SLOT, item);
         p.w.get_mut(item).unwrap().effects.push(EffectData {
             // Its visual made: `ApplyVisualEffect` 0x007A00A0 wrote the row into engine int 2.
-            engine: Arguments {
+            engine: DataArrays::from(Lists {
                 ints: vec![0, 0, VISUAL_ROW],
                 ..Default::default()
-            },
+            }),
             visual: Visual::Made,
             ..stopped_visual(item, 1)
         });
@@ -392,7 +393,7 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
         p.w.advance_step();
         let completes: Vec<i32> = std::iter::from_fn(|| p.w.next_given())
             .filter(|q| q.event.kind == COMMAND_COMPLETE)
-            .map(|q| q.event.ints[1])
+            .map(|q| q.event.data.ints()[1])
             .collect();
         let want: &[i32] = if in_area { &[CLEARED] } else { &[] };
         assert_eq!(completes, want, "{case}");

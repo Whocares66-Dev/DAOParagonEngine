@@ -10,6 +10,7 @@ use self::Asked::{Coming, Going, Nothing};
 use self::Mark::{Invalid, Shown, Unmade};
 use self::Tree::{Impact, Lasting, NoFiles};
 use super::*;
+use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::effects::animation::{DEATH_PRIORITY, TYPE_PARALYZE};
 use crate::game::effects::life::Notify;
 use crate::game::effects::shimmer::{SHIMMER_ROW, TYPE_INTERACTIVE_MARKER};
@@ -17,7 +18,7 @@ use crate::game::effects::visuals::{
     Clips as VisualClips, HELD, INSTANT_VISUAL_LAST_LEVEL, Visual, covering_visual, draws_its_visuals, make_loaded,
     start_held_visual_effect, stop,
 };
-use crate::game::effects::{Arguments, TYPE_VISUAL_EFFECT, put, stop_all_effect_visuals};
+use crate::game::effects::{TYPE_VISUAL_EFFECT, stop_all_effect_visuals};
 use crate::rendering::visual_effect::phases::Phase;
 
 /// Fixture: the row of the visual effects table the effects here name.
@@ -92,16 +93,16 @@ fn naming(kind: i32, duration_type: i32, row: i32) -> EffectData {
         ..EffectData::default()
     };
     if kind == VFX || kind == MARKER {
-        e.script.ints = vec![row];
+        e.script.set_ints(vec![row]);
     } else {
-        e.engine.ints = vec![0, 0, row];
+        e.engine.set_ints(vec![0, 0, row]);
     }
     e
 }
 
 /// The effect with its visual held (engine integer [`HELD`] 1), as the conjure's use makes it.
 fn with_visual_held(mut e: EffectData) -> EffectData {
-    put(&mut e.engine.ints, HELD, 0, 1);
+    e.engine.set_int(HELD, 1);
     e
 }
 
@@ -112,7 +113,7 @@ fn add(w: &mut World, c: u32, e: EffectData) {
 
 /// The row the effect's engine integer 2 names (what `EffectMatcher::VfxIs` and a save read), 0 for none.
 fn engine_row(e: &EffectData) -> i32 {
-    e.engine.ints.get(2).copied().unwrap_or(0)
+    e.engine.ints().get(2).copied().unwrap_or(0)
 }
 
 /// What the host was told of visuals to make since it last took them.
@@ -181,7 +182,7 @@ fn an_added_visual_effect_or_marker_has_its_visual_made() {
         let e = added(&w, c);
         assert!(!e.invalid && e.visual.is_made(), "{name}");
         assert_eq!(engine_row(&e), row, "{name}: the row in its engine integer 2");
-        assert_eq!(e.script.objects, [c], "{name}: its holder in its script object 0");
+        assert_eq!(e.script.objects(), [c], "{name}: its holder in its script object 0");
     }
 }
 
@@ -213,7 +214,7 @@ fn a_held_visual_is_told_to_the_host_only_at_its_start() {
     for mode in [0, 2] {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(VFX, TEMPORARY, ROW);
-        put(&mut e.engine.ints, HELD, 0, mode);
+        e.engine.set_int(HELD, mode);
         add(&mut w, c, e);
         assert_eq!(told(&w), Told::Keep(ROW), "held mode {mode}");
     }
@@ -228,7 +229,7 @@ fn a_held_visual_effect_is_fitted_once_begun_unless_a_conjures() {
     // An engine integer 5 of 1 (and a script integer 5 of 1) alone: it waits unstarted, and is fitted once begun.
     let (mut w, c) = standing(Stands::Near, "");
     let mut e = with_visual_held(naming(VFX, TEMPORARY, ROW));
-    e.script.ints.extend([0, 0, 0, 0, 1]);
+    e.script.set_ints([e.script.ints(), &[0, 0, 0, 0, 1]].concat());
     add(&mut w, c, e);
     update(&mut w, Some(&files), c);
     assert_eq!(added(&w, c).duration_ms, DURATION_MS, "it waits for its visual's start");
@@ -341,7 +342,7 @@ fn an_added_marker_shows_the_shimmer_while_the_option_is_on() {
         w.interface.loot_shimmer = option;
         add(&mut w, c, naming(MARKER, duration_type, ROW));
         let e = added(&w, c);
-        assert_eq!(e.script.ints.first(), Some(&SHIMMER_ROW), "{name}: the shimmer's row");
+        assert_eq!(e.script.ints().first(), Some(&SHIMMER_ROW), "{name}: the shimmer's row");
         assert_eq!(!e.invalid, stands, "{name}");
         let made = host != Told::Nothing;
         assert_eq!(told(&w), host, "{name}");
@@ -423,10 +424,10 @@ fn an_effect_that_cannot_show_its_row_has_it_cleared() {
     {
         let (mut w, c) = standing(how, script);
         let mut e = naming(kind, duration_type, ROW);
-        e.engine.ints = ints.to_vec();
+        e.engine.set_ints(ints.to_vec());
         add(&mut w, c, e);
         let e = added(&w, c);
-        assert_eq!(e.engine.ints.get(2), Some(&0), "{name}: the row written 0");
+        assert_eq!(e.engine.ints().get(2), Some(&0), "{name}: the row written 0");
         assert!(!e.visual.is_made(), "{name}");
         assert_eq!(told(&w), Told::Nothing, "{name}");
         assert!(held_pictures(&w, c).is_empty(), "{name}");
@@ -472,7 +473,7 @@ fn a_visuals_scale_is_the_effects_engine_float_3() {
     for Case { name, floats, scale } in cases {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(SCRIPTED_TYPE, TEMPORARY, ROW);
-        e.engine.floats = floats.to_vec();
+        e.engine.set_floats(floats.to_vec());
         add(&mut w, c, e);
         assert_eq!(added(&w, c).visual_scale(), scale, "{name}");
     }
@@ -499,9 +500,9 @@ fn a_visuals_tint_is_the_effects_engine_vector_3() {
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(SCRIPTED_TYPE, TEMPORARY, ROW);
         if let Some(int_4) = int_4 {
-            e.engine.ints.extend([0, int_4]);
+            e.engine.set_ints([e.engine.ints(), &[0, int_4]].concat());
         }
-        e.engine.vectors = vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, TINT];
+        e.engine.set_vectors(vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, TINT]);
         add(&mut w, c, e);
         assert_eq!(told(&w), Told::Keep(ROW), "{name}");
         assert_eq!(added(&w, c).visual_tint(), tint, "{name}");
@@ -589,14 +590,14 @@ fn the_pictures_of_a_placed_holder_are_its_shown_visuals() {
                 duration_type,
                 invalid,
                 visual: if made { Visual::Made } else { Visual::None },
-                script: Arguments {
+                script: DataArrays::from(Lists {
                     ints: vec![row],
-                    ..Arguments::default()
-                },
-                engine: Arguments {
+                    ..Lists::default()
+                }),
+                engine: DataArrays::from(Lists {
                     ints: vec![0, 0, row, 0, 0, mode],
-                    ..Arguments::default()
-                },
+                    ..Lists::default()
+                }),
                 ..EffectData::default()
             },
         )
@@ -724,7 +725,7 @@ fn a_holders_effect_picture_is_owned_by_the_holder() {
 fn a_loaded_holder_makes_the_visuals_its_effects_name() {
     let saved = |kind: i32, duration_type: i32| {
         let mut e = naming(kind, duration_type, ROW);
-        e.engine.ints = vec![0, 0, ROW];
+        e.engine.set_ints(vec![0, 0, ROW]);
         e
     };
     struct Case {
@@ -876,7 +877,7 @@ fn a_visual_effects_first_update_fits_its_duration_to_its_visual() {
         let data = files.as_ref().map(|f| f as &dyn crate::world::game::Data);
         let (mut w, c) = standing(Stands::Near, "");
         let mut e = naming(kind, duration_type, ROW);
-        e.engine.flags = flags.to_vec();
+        e.engine.set_flags(flags.to_vec());
         add(&mut w, c, e);
         update(&mut w, data, c);
         assert_eq!(after(&w, c), left, "{name}");
@@ -929,7 +930,7 @@ fn a_visual_made_again_is_fitted_again_at_the_next_update() {
     // A loaded one: a save keeps neither the started byte nor the visual.
     let (mut w, c) = standing(Stands::Near, "");
     let mut e = naming(VFX, TEMPORARY, ROW);
-    e.engine.ints = vec![0, 0, ROW];
+    e.engine.set_ints(vec![0, 0, ROW]);
     let o = w.get_mut(c).unwrap();
     o.effects.with_invalid_mut().push(e);
     make_loaded(o);
@@ -993,7 +994,7 @@ fn a_removed_effect_without_a_visual_stops_nothing() {
     let mut w = World::default();
     let c = drawn(&mut w, "keeper");
     let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, ID);
-    e.engine.ints = vec![0, 0, 0];
+    e.engine.set_ints(vec![0, 0, 0]);
     w.get_mut(c).unwrap().effects.push(e);
     let log = rule(&mut w, None, |f| {
         crate::game::effects::life::remove_effect(&mut f.game, c, ID)
@@ -1052,7 +1053,7 @@ fn a_conversations_start_hides_the_markers_of_its_area() {
             ..EffectData::default()
         };
         if made {
-            e.engine.ints = vec![0, 0, ROW];
+            e.engine.set_ints(vec![0, 0, ROW]);
             e.visual = Visual::Made;
         }
         e
@@ -1168,7 +1169,7 @@ fn the_covering_visual_is_the_highest_priority_made_one() {
             .iter()
             .map(|&(id, row, mark)| {
                 let mut e = top_candidate(id, row);
-                e.script.ints = vec![SCRIPT_ROW];
+                e.script.set_ints(vec![SCRIPT_ROW]);
                 e.invalid = matches!(mark, Invalid);
                 if matches!(mark, Unmade) {
                     e.visual = Visual::None;
@@ -1284,17 +1285,17 @@ fn apply_effect_visual_effect_lists_a_visual_effect_on_any_object() {
             (VFX, duration_type, ABILITY),
             "{name}"
         );
-        assert_eq!(on[0].script.ints, [ROW], "{name}");
+        assert_eq!(on[0].script.ints(), [ROW], "{name}");
         if duration_type == DURATION_INSTANT {
             let played = w.visuals.played_once();
             assert_eq!(
-                (played[0].1.script.ints.as_slice(), played[0].1.ability),
+                (played[0].1.script.ints(), played[0].1.ability),
                 (&[ROW][..], ABILITY),
                 "{name}"
             );
         } else if !dead {
             assert_eq!(
-                (on[0].script.objects.as_slice(), engine_row(&on[0])),
+                (on[0].script.objects(), engine_row(&on[0])),
                 (&[target][..], ROW),
                 "{name}"
             );
@@ -1316,7 +1317,7 @@ fn priority_rows(rows: &[(i32, i32)]) -> crate::test_support::TableRows {
 /// A visual effect of this id whose visual is made from `row` (its engine int 2, the one `VfxIs` and the Priority read).
 fn top_candidate(id: i32, row: i32) -> EffectData {
     let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, OBJECT_INVALID, id);
-    e.engine.ints = vec![0, 0, row];
+    e.engine.set_ints(vec![0, 0, row]);
     e.visual = crate::game::effects::Visual::Made;
     e
 }

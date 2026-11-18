@@ -336,7 +336,7 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
     let mut click = EventData::new(PLACEABLE_ONCLICK);
     click.target = object;
     click.creator = user;
-    click.ints = vec![action];
+    click.data.set_ints(vec![action]);
     f.run_event_script(user, click);
     crate::gui::explore_actions::order_received(f, user, object);
 }

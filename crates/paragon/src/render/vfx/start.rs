@@ -627,10 +627,10 @@ pub(crate) fn start_effects(
             // 0x0065C9AF: vector 0 the place, vector 1 the orientation).
             let place = located.then(|| o.effects.valid_of(id)).flatten().and_then(|e| {
                 e.script
-                    .vectors
+                    .vectors()
                     .first()
                     // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
-                    .map(|&at| (at, e.script.vectors.get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
+                    .map(|&at| (at, e.script.vectors().get(1).map_or(0.0, |&v| v.to_angle()))) // CALL 0x0065B697
             });
             starts.push((object, Some(id), row, place));
         };
@@ -680,10 +680,10 @@ pub(crate) fn start_effects(
             }
             let place = e
                 .script
-                .vectors
+                .vectors()
                 .first()
-                .map(|&at| (at, e.script.vectors.get(1).map_or(0.0, |&v| v.to_angle())));
-            Some((target, i64::from(*e.script.ints.first()?), place, VisualLook::of(&e)))
+                .map(|&at| (at, e.script.vectors().get(1).map_or(0.0, |&v| v.to_angle())));
+            Some((target, i64::from(*e.script.ints().first()?), place, VisualLook::of(&e)))
         })
         .collect();
     // What each picture gives its visual besides the row (`GetVisualParams` 0x0079F540): read from the effect it was made for,
@@ -1307,14 +1307,14 @@ mod tests {
         let none = VisualLook::of(&paragon_core::game::effects::EffectData::default());
         assert_eq!(none, VisualLook::default());
         let mut e = paragon_core::game::effects::EffectData::default();
-        e.engine.floats = vec![0.0, 0.0, 0.0, FIXTURE_SCALE];
-        e.engine.ints = vec![0, 0, 0, 0, 1];
-        e.engine.vectors = vec![
+        e.engine.set_floats(vec![0.0, 0.0, 0.0, FIXTURE_SCALE]);
+        e.engine.set_ints(vec![0, 0, 0, 0, 1]);
+        e.engine.set_vectors(vec![
             Vec3::ZERO.core(),
             Vec3::ZERO.core(),
             Vec3::ZERO.core(),
             paragon_core::math::Vec3::from_array(FIXTURE_TINT),
-        ];
+        ]);
         let look = VisualLook::of(&e);
         assert_eq!(look.scale, FIXTURE_SCALE);
         assert_eq!(look.tint, Some(Vec3::from_array(FIXTURE_TINT).extend(1.0)));
@@ -1341,8 +1341,8 @@ mod tests {
             kind: paragon_core::game::effects::TYPE_VISUAL_EFFECT,
             ..Default::default()
         };
-        shown.script.ints = vec![ROW];
-        shown.engine.ints = vec![0, 0, ROW];
+        shown.script.set_ints(vec![ROW]);
+        shown.engine.set_ints(vec![0, 0, ROW]);
         shown.visual = paragon_core::game::effects::Visual::Made;
         let mut stopped = shown.clone();
         stopped.id = STOPPED_ID;

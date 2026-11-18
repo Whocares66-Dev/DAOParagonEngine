@@ -458,7 +458,7 @@ pub(super) fn saved_data(
     let mut event = crate::scripting::events::EventData::new(kind);
     event.creator = creator;
     event.target = target;
-    event.floats = vec![1.5];
+    event.data.set_floats(vec![1.5]);
     crate::world::state::ai_master::ReadScriptEvent {
         event,
         script: Some(script.to_owned()),
@@ -1094,7 +1094,7 @@ pub(super) fn effects_of(w: &World, o: u32) -> Vec<(i32, u32, i32, Vec<i32>, i32
                 e.kind,
                 e.creator,
                 e.duration_type,
-                e.script.ints.clone(),
+                e.script.ints().to_vec(),
                 e.duration_ms,
                 e.elapsed_ms,
             )
@@ -3163,10 +3163,10 @@ pub(super) fn decayed(w: &mut World, c: u32) {
     o.creature.decay.dead_ms = 59_000.0;
     o.effects.push(crate::game::effects::EffectData {
         duration_type: crate::game::effects::DURATION_DEATH,
-        engine: crate::game::effects::Arguments {
+        engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
             flags: vec![0, 0, 0, 1],
-            ..crate::game::effects::Arguments::default()
-        },
+            ..crate::game::data_arrays::Lists::default()
+        }),
         ..Default::default()
     });
     w.now += 2.0;

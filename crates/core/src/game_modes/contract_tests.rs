@@ -135,7 +135,7 @@ pub(super) fn mode(w: &World) -> GameMode {
 pub(super) fn due_events(w: &mut World) -> Vec<(i32, Vec<i32>)> {
     let mut due = Vec::new();
     while let Some((_, q)) = w.next_given_to() {
-        due.push((q.event.kind, q.event.ints));
+        due.push((q.event.kind, q.event.data.ints().to_vec()));
     }
     due
 }

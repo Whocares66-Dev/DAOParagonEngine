@@ -653,14 +653,14 @@ impl Functions<'_> {
         let mut e = EventData::new(kind);
         e.creator = creature;
         e.target = creature;
-        e.objects = vec![item];
+        e.data.set_objects(vec![item]);
         // EQUIP's int 1 is bit 7 of the global inventory flags (0x006C194B); UNEQUIP carries the slot alone (`OnItemUnequipped`
         // 0x006C19F0 sets int 0 at 0x006C1B59 and no int 1).
-        e.ints = if kind == EVENT_EQUIP {
+        e.data.set_ints(if kind == EVENT_EQUIP {
             vec![slot, i32::from(self.game.world.inventory_flags & EQUIP_EVENT_FLAG != 0)]
         } else {
             vec![slot]
-        };
+        });
         if let Err(error) = self.run_on_object(creature, e) {
             self.game.print(format!("event {kind} of {creature}: {error}"));
         }

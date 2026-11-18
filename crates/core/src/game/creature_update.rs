@@ -175,7 +175,7 @@ pub(crate) fn raise(world: &mut World, creature: u32, kind: i32, floats: Vec<f32
     let mut event = EventData::new(kind);
     event.creator = creature;
     event.target = creature;
-    event.floats = floats;
+    event.data.set_floats(floats);
     let at = world.now;
     world.queue_delayed(Queued {
         at,
@@ -368,7 +368,7 @@ pub fn ambient(
     let mut event = EventData::new(AMBIENT_CONTINUE);
     event.target = id;
     event.creator = id;
-    event.objects = vec![member];
+    event.data.set_objects(vec![member]);
     crate::scripting::events::run_event_now(world, scripts, data, done, id, event);
 }
 
@@ -612,6 +612,7 @@ pub fn refresh_shown_level(world: &mut World, id: u32) {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     fn drained(w: &mut World) -> Vec<i32> {
@@ -696,10 +697,10 @@ mod tests {
             id,
             kind,
             flags,
-            script: crate::game::effects::Arguments {
+            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 objects,
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..Default::default()
         }
     }

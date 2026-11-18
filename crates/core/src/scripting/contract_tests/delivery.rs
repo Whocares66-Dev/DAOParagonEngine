@@ -507,10 +507,10 @@ fn an_event_delivered_now_runs_before_the_call_returns() {
     .concat();
     let mut book = Book::default().with("d_core", int_printer);
     let mut queued_event = event(SCRIPTS_OTHER, OBJECT_INVALID, OBJECT_INVALID);
-    queued_event.ints = vec![7];
+    queued_event.data.set_ints(vec![7]);
     queue(&mut w, c, 0, queued_event);
     let mut now = event(SCRIPTS_OWN, OBJECT_INVALID, OBJECT_INVALID);
-    now.ints = vec![42];
+    now.data.set_ints(vec![42]);
     assert_eq!(delivered_now(&mut w, &mut book, c, now), ["42"]);
     assert_eq!(queued(&w), [(c, SCRIPTS_OTHER)]);
     assert_eq!(drain(&mut w, &mut book).log, ["7"]);
@@ -792,7 +792,7 @@ fn a_named_script_event_runs_the_script_it_names() {
         }
         let mut book = reporters(&["own", "heard"]).with("named", target_printer());
         let mut e = event(1066, OBJECT_INVALID, other);
-        e.strings = name.map(str::to_owned).into_iter().collect();
+        e.data.set_strings(name.map(str::to_owned).into_iter().collect());
         e.plain = Some(NAMED_SCRIPT_EVENT);
         let at = w.now;
         w.queue_to(

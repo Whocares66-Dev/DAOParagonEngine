@@ -415,6 +415,7 @@ mod gui_host_tests {
 //
 // The game mode controller's contracts: what a request does when it is made, and what a mode's enter or leave does.
 mod game_modes_tests {
+
     use crate::game::effects::EffectData;
     use crate::gui::GameMode;
     use crate::gui::mode_effects::leave_resets_camera;
@@ -508,10 +509,10 @@ mod game_modes_tests {
             kind: 2,
             invalid,
             // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0): only a made one is stopped (0x007A0162).
-            engine: crate::game::effects::Arguments {
+            engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 ints: vec![0, 0, 77],
                 ..Default::default()
-            },
+            }),
             visual: crate::game::effects::Visual::Made,
             ..EffectData::default()
         };
@@ -549,10 +550,10 @@ mod game_modes_tests {
         w.set_money(prop, 5);
         w.get_mut(prop).unwrap().effects.push(EffectData {
             kind: 2,
-            engine: crate::game::effects::Arguments {
+            engine: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 ints: vec![0, 0, 77],
                 ..Default::default()
-            },
+            }),
             visual: crate::game::effects::Visual::Made,
             ..EffectData::default()
         });
@@ -968,7 +969,7 @@ mod game_modes_tests {
         assert_eq!(world.game_mode_controller.mode(), GameMode::Pregame);
         let mut told = Vec::new();
         while let Some((_, q)) = world.next_given_to() {
-            told.push(q.event.ints);
+            told.push(q.event.data.ints().to_vec());
         }
         assert_eq!(
             told.last(),

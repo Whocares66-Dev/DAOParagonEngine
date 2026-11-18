@@ -16,7 +16,7 @@ fn a_ghosts_hand_items_wear_the_ghost_visual_until_it_stops_being_one() {
     });
     assert_eq!(marks(&w, item), [GHOST_ABILITY]);
     let e = &list_of(&w, item)[0];
-    let mark = (e.kind, e.duration_type, e.script.ints.first().copied());
+    let mark = (e.kind, e.duration_type, e.script.ints().first().copied());
     assert_eq!(mark, (TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, Some(GHOST_VFX)));
     rule(&mut w, None, |f| {
         crate::game::effects::hand_items::ghost_changed(&mut f.game, creature, false)

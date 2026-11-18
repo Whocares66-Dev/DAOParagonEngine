@@ -1041,7 +1041,7 @@ impl CameraShake {
     ///
     /// [`EffectData::duration_ms`]: crate::game::effects::EffectData::duration_ms
     pub fn apply_camera_shake(&mut self, effect: &crate::game::effects::EffectData) -> bool {
-        let float = |i: usize| effect.script.floats.get(i).copied().unwrap_or(0.0);
+        let float = |i: usize| effect.script.floats().get(i).copied().unwrap_or(0.0);
         let seconds = effect.duration_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
         self.start([float(0), float(1)], [float(2), float(3)], seconds)
     }
@@ -2744,6 +2744,7 @@ mod tests {
     /// The orbit, the pull-in and its release, the look-at and the rig's whole update: rules of one exe function each,
     /// asked at the function that holds them.
     mod orbit_and_pull_in {
+
         use super::super::*;
         use crate::camera::fixture::{Asked, Stage};
         use crate::camera::{CLOSE_RADIUS, FAR_RADIUS};
@@ -3552,10 +3553,10 @@ mod tests {
         fn shake_effect(seconds: f32, floats: &[f32]) -> crate::game::effects::EffectData {
             crate::game::effects::EffectData {
                 duration_ms: (seconds * crate::ai::ai_slice::MS_PER_SECOND) as i32,
-                script: crate::game::effects::Arguments {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                     floats: floats.to_vec(),
-                    ..crate::game::effects::Arguments::default()
-                },
+                    ..crate::game::data_arrays::Lists::default()
+                }),
                 ..Default::default()
             }
         }

@@ -811,7 +811,7 @@ impl Stage {
         self.queued()
             .into_iter()
             .filter(|(to, e)| *to == o && e.kind == COMMAND_COMPLETE)
-            .map(|(_, e)| (e.ints[0], e.ints[1]))
+            .map(|(_, e)| (e.data.ints()[0], e.data.ints()[1]))
             .collect()
     }
 

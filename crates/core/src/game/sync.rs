@@ -331,11 +331,16 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     if dont_interpolate(e) {
         return None;
     }
-    let int1 = e.engine.ints.get(RECORD_INT_FACING).copied().unwrap_or(0);
+    let int1 = e.engine.ints().get(RECORD_INT_FACING).copied().unwrap_or(0);
     let request = ClipRequest {
-        float2: e.engine.floats.get(RECORD_FLOAT_DISTANCE).copied().unwrap_or(0.0),
-        float0: e.engine.floats.first().copied().unwrap_or(0.0),
-        point: e.engine.vectors.get(RECORD_VECTOR_POINT).copied().unwrap_or(Vec3::ZERO),
+        float2: e.engine.floats().get(RECORD_FLOAT_DISTANCE).copied().unwrap_or(0.0),
+        float0: e.engine.floats().first().copied().unwrap_or(0.0),
+        point: e
+            .engine
+            .vectors()
+            .get(RECORD_VECTOR_POINT)
+            .copied()
+            .unwrap_or(Vec3::ZERO),
         face_float0: int1 == FACE_FLOAT0,
         face_point: int1 == FACE_POINT,
         ..ClipRequest::new(partner(holder, e), e.creator == holder, TABLE_SYNC_ABILITIES, e.ability)
@@ -396,7 +401,7 @@ pub fn sync_effect_record(world: &mut World, data: &dyn Data, holder: u32, kind:
 /// Whether the effect has `EFFECT_INTEGER_DONT_INTERPOLATE` (its engine int 3) set: its holder is not placed as its clip begins
 /// (`GetInteger(3)` at 0x006B9242 in `OnSyncEffectApplied`, and sub-action 51's at 0x007AB1A5).
 pub fn dont_interpolate(e: &EffectData) -> bool {
-    e.engine.ints.get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0
+    e.engine.ints().get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0
 }
 
 /// The dwarf offset of a sync effect's creator, as its clip begins: its record's dwarf offset set back to 1.0 where it has one
@@ -466,6 +471,7 @@ pub fn deathblow_request(target: u32, placement: i32, appearance: Option<i32>, s
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     /// Fixture: how far along +x the target stands in the stand-off test.
     const TARGET_X: f32 = 4.0;
@@ -549,10 +555,10 @@ mod tests {
             ability,
             animation: ROWS.m2da_int(TABLE_EFFECTS, "Animation", kind, "").unwrap_or(0),
             priority: ROWS.m2da_int(TABLE_EFFECTS, "Priority", kind, "").unwrap_or(0),
-            script: crate::game::effects::Arguments {
+            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 objects: vec![OBJECT_INVALID, victim],
-                ..crate::game::effects::Arguments::default()
-            },
+                ..crate::game::data_arrays::Lists::default()
+            }),
             ..EffectData::default()
         }
     }
@@ -578,7 +584,7 @@ mod tests {
         assert!((p.percentage - 0.1).abs() < 1e-6);
         // The overwhelmer's own effect carries DONT_INTERPOLATE: it stays where it is.
         let mut own = effect(TYPE_OVERWHELMING, spider, 90133, hero);
-        own.engine.ints = vec![0, 0, 0, 1];
+        own.engine.set_ints(vec![0, 0, 0, 1]);
         assert_eq!(placement(&w, &ROWS, spider, &own), None);
     }
 
@@ -638,11 +644,11 @@ mod tests {
         assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
         assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
         // EFFECT_FLOAT_KNOCKBACK_DISTANCE 2.0: 2 m back from the ogre, along +y.
-        knock.engine.floats = vec![0.0, 0.0, 2.0];
+        knock.engine.set_floats(vec![0.0, 0.0, 2.0]);
         let at = placement(&w, &ROWS, hero, &knock).unwrap().position.unwrap();
         assert!(at.x.abs() < 1e-4 && (at.y - 5.0).abs() < 1e-4);
         // The revenant's pull, -0.5: half a metre from it, on the line between them.
-        knock.engine.floats = vec![0.0, 0.0, -0.5];
+        knock.engine.set_floats(vec![0.0, 0.0, -0.5]);
         let at = placement(&w, &ROWS, hero, &knock).unwrap().position.unwrap();
         assert!(at.x.abs() < 1e-4 && (at.y - 0.5).abs() < 1e-4);
         // Its own effect with no partner places nothing.
@@ -851,22 +857,23 @@ mod tests {
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
         // Facing float 0 replaces the row's facing; the row still places it.
         let mut e = effect(TYPE_GRABBED, ogre, 90036, hero);
-        e.engine.ints = vec![0, FACE_FLOAT0];
-        e.engine.floats = vec![degrees(EIGHTH)];
+        e.engine.set_ints(vec![0, FACE_FLOAT0]);
+        e.engine.set_floats(vec![degrees(EIGHTH)]);
         let p = placement(&w, &ROWS, hero, &e).unwrap();
         assert_eq!(p.facing, Some(degrees(EIGHTH)));
         assert!(p.position.is_some());
         assert_eq!(p.percentage, 0.001);
         // Facing the point: the row is skipped, so not moved, over the default share.
         let mut e = effect(TYPE_GRABBED, ogre, 90036, hero);
-        e.engine.ints = vec![0, FACE_POINT];
-        e.engine.vectors = vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)];
+        e.engine.set_ints(vec![0, FACE_POINT]);
+        e.engine
+            .set_vectors(vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)]);
         let p = placement(&w, &ROWS, hero, &e).unwrap();
         assert!(near(p.facing.unwrap(), -degrees(1.0)), "faces +x: {p:?}");
         assert_eq!((p.position, p.percentage), (None, DEFAULT_PERCENTAGE));
         // Float 2 of 2.0 with no row: turned to the ogre (along -y), then 2 m back, along +y.
         let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
-        e.engine.floats = vec![0.0, 0.0, SPOT];
+        e.engine.set_floats(vec![0.0, 0.0, SPOT]);
         let at = placement(&w, &ROWS, hero, &e).unwrap().position.unwrap();
         assert!(near(at.x, 0.0) && near(at.y, 2.0 + SPOT), "{at:?}");
     }
@@ -920,7 +927,7 @@ mod tests {
         let mut death = effect(TYPE_DEATH, killer, 0, OBJECT_INVALID);
         death.animation = DEATH_ROW;
         // Int 0 above 0 (a deathblow's) and script int 1 set: a sync death, its engine int 3 clear.
-        death.script.ints = vec![1, 1];
+        death.script.set_ints(vec![1, 1]);
         w.get_mut(victim).unwrap().effects.push(death);
         assert_eq!(
             crate::game::effects::death::death_shown(&w, victim),
@@ -988,7 +995,7 @@ mod tests {
         assert!(play.placement.is_some() && play.fades);
         // Int 3 set: not this function's play.
         let mut own = effect(TYPE_GRABBING, ogre, 90036, hero);
-        own.engine.ints = vec![0, 0, 0, 1];
+        own.engine.set_ints(vec![0, 0, 0, 1]);
         assert_eq!(play_effect_one_shot_placed(&w, &ROWS, ogre, &own), None);
     }
 
@@ -1154,8 +1161,8 @@ mod tests {
         let mut w = World::default();
         let actor = creature(&mut w, Vec3::new(0.0, FAR, 1.0), 0.0);
         let mut e = effect(1014, actor, 1, OBJECT_INVALID);
-        e.engine.floats = vec![degrees(EIGHTH), 0.0, SPOT];
-        e.engine.ints = vec![0, FACE_FLOAT0];
+        e.engine.set_floats(vec![degrees(EIGHTH), 0.0, SPOT]);
+        e.engine.set_ints(vec![0, FACE_FLOAT0]);
         w.get_mut(actor).unwrap().effects.push(e);
         assert_eq!(
             play_clip_once(&w, &ROWS, actor, OBJECT_INVALID, false, false).placement,
@@ -1218,7 +1225,7 @@ mod tests {
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, FAR, 1.0), 0.0);
         let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
-        e.engine.floats = vec![0.0, 0.0, SPOT];
+        e.engine.set_floats(vec![0.0, 0.0, SPOT]);
         let at = placement(&w, &Slope, hero, &e).unwrap().position.unwrap();
         assert!(near(at.y, FAR + SPOT) && at.z == 1.0, "{at:?}");
     }
@@ -1265,8 +1272,8 @@ mod tests {
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
         let facing = |int1: i32| {
             let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
-            e.engine.ints = vec![0, int1];
-            e.engine.floats = vec![degrees(EIGHTH)];
+            e.engine.set_ints(vec![0, int1]);
+            e.engine.set_floats(vec![degrees(EIGHTH)]);
             placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap()
         };
         assert_eq!(facing(FACE_FLOAT0), degrees(EIGHTH));
@@ -1287,8 +1294,9 @@ mod tests {
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
         let facing = |int1: i32| {
             let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
-            e.engine.ints = vec![0, int1];
-            e.engine.vectors = vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)];
+            e.engine.set_ints(vec![0, int1]);
+            e.engine
+                .set_vectors(vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)]);
             placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap()
         };
         assert!(near(facing(FACE_POINT), -degrees(1.0)), "faces the point, along +x");

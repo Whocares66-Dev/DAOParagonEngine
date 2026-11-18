@@ -79,7 +79,7 @@ pub fn gui_character_record_on_show(world: &World, selected_char: Option<u32>) -
     let mut event = crate::scripting::events::EventData::new(CHAR_RECORD_OPENED);
     event.creator = module;
     event.target = module;
-    event.objects = vec![selected];
+    event.data.set_objects(vec![selected]);
     event
 }
 
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(event.kind, CHAR_RECORD_OPENED);
         assert_eq!(event.kind, 95);
         assert_eq!((event.creator, event.target), (w.module(), w.module()));
-        assert_eq!(event.objects, vec![a]);
+        assert_eq!(event.data.objects(), vec![a]);
         assert!(char_record_opened(&w, false, a).is_none());
     }
 
@@ -310,8 +310,8 @@ mod tests {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[hero], true));
         assert_eq!(crate::game::party::selection::controlled(&w), hero);
-        assert_eq!(gui_character_record_on_show(&w, Some(a)).objects, vec![a]);
-        assert_eq!(gui_character_record_on_show(&w, Some(b)).objects, vec![b]);
+        assert_eq!(gui_character_record_on_show(&w, Some(a)).data.objects(), vec![a]);
+        assert_eq!(gui_character_record_on_show(&w, Some(b)).data.objects(), vec![b]);
     }
 
     /// 0x0073C250: `GetCreatureById`'s answer goes only to the paperdoll's `Refresh` (0x0073C37E). The event's object 0 is
@@ -325,7 +325,7 @@ mod tests {
         let event = gui_character_record_on_show(&w, Some(GONE));
         assert_eq!(event.kind, CHAR_RECORD_OPENED);
         assert_eq!(event.target, w.module());
-        assert_eq!(event.objects, vec![GONE]);
+        assert_eq!(event.data.objects(), vec![GONE]);
     }
 
     /// With nobody picked apart from the controlled creature, +0x15C is the controlled creature, and so is object 0.
@@ -333,10 +333,10 @@ mod tests {
     fn gui_character_record_on_show_0x0073c1d0_with_nobody_picked_object_0_is_the_controlled() {
         let (mut w, hero, a, _) = party_of_three();
         assert!(set_selection_list(&mut w, &[hero], true));
-        assert_eq!(gui_character_record_on_show(&w, None).objects, vec![hero]);
+        assert_eq!(gui_character_record_on_show(&w, None).data.objects(), vec![hero]);
         assert!(set_selection_list(&mut w, &[a], true));
         assert_eq!(crate::game::party::selection::controlled(&w), a);
-        assert_eq!(gui_character_record_on_show(&w, None).objects, vec![a]);
+        assert_eq!(gui_character_record_on_show(&w, None).data.objects(), vec![a]);
     }
 
     /// The record's show (0x0073C2AD) and the arrows with the record up (0x0060F07D) send the same event.
@@ -346,8 +346,8 @@ mod tests {
         let shown = gui_character_record_on_show(&w, Some(a));
         let stepped = char_record_opened(&w, true, a).unwrap();
         assert_eq!(
-            (shown.kind, shown.creator, shown.target, shown.objects),
-            (stepped.kind, stepped.creator, stepped.target, stepped.objects)
+            (shown.kind, shown.creator, shown.target, shown.data.objects()),
+            (stepped.kind, stepped.creator, stepped.target, stepped.data.objects())
         );
     }
 }

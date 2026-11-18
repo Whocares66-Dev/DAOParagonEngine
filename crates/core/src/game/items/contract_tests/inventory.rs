@@ -37,7 +37,7 @@ fn queued(g: &Bench, kind: i32) -> Vec<(u32, u32, i32)> {
     g.w.pending_events()
         .into_iter()
         .filter(|(_, q)| q.event.kind == kind)
-        .map(|(to, q)| (to, q.event.objects[0], q.event.ints[0]))
+        .map(|(to, q)| (to, q.event.data.objects()[0], q.event.data.ints()[0]))
         .collect()
 }
 
@@ -46,7 +46,7 @@ fn raised(g: &Bench, kind: i32) -> Vec<(u32, u32, u32, i32)> {
     g.w.pending_events()
         .into_iter()
         .filter(|(_, q)| q.event.kind == kind)
-        .map(|(to, q)| (to, q.event.creator, q.event.objects[0], q.event.ints[0]))
+        .map(|(to, q)| (to, q.event.creator, q.event.data.objects()[0], q.event.data.ints()[0]))
         .collect()
 }
 

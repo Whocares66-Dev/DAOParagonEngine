@@ -119,10 +119,10 @@ fn product<'a>(effects: impl Iterator<Item = &'a EffectData>, effect_type: i32, 
 /// effect's engine arguments, +0x54, read at 0x0079F9F3). An effect made without one multiplies by 0: the exe reads 0.0
 /// for a float that was never set (0x00A5A279), so such a creature stands still and such an object is not drawn.
 fn multiplier(e: &EffectData) -> f32 {
-    e.engine.floats.get(1).copied().unwrap_or(0.0)
+    e.engine.floats().get(1).copied().unwrap_or(0.0)
 }
 
 /// What an upkeep effect costs: its script float 0, which the ability's script gives it; 0 where it gave none.
 fn upkeep_cost(e: &EffectData) -> f32 {
-    e.script.floats.first().copied().unwrap_or(0.0)
+    e.script.floats().first().copied().unwrap_or(0.0)
 }

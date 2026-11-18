@@ -79,25 +79,26 @@ impl ApproachMelee {
     /// The data a save writes: object 0, int 2, float 5; flag 0 written cleared (`SubAction::Write` 0x00743C70 at
     /// 0x00743C9F), so a load sets the walk up again and asks its spot afresh.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
-        record.objects = vec![self.target];
-        record.ints = vec![0; RENEW_INT + 1];
-        record.ints[MODE_INT] = self.mode;
-        record.ints[RENEW_INT] = self.renew_ms;
-        record.floats = vec![0.0; TIMEOUT_FLOAT + 1];
-        record.floats[TIMEOUT_FLOAT] = self.timeout.unwrap_or(0.0);
-        record.flags = vec![false];
+        record.data.set_objects(vec![self.target]);
+        record.data.set_ints(vec![0; RENEW_INT + 1]);
+        record.data.set_int(MODE_INT, self.mode);
+        record.data.set_int(RENEW_INT, self.renew_ms);
+        record.data.set_floats(vec![0.0; TIMEOUT_FLOAT + 1]);
+        record.data.set_float(TIMEOUT_FLOAT, self.timeout.unwrap_or(0.0));
+        record.data.set_flags(vec![0]);
     }
 
     /// The walk a save's record holds, to be set up again from where its creature stands.
     pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
         Self::new(
             record
-                .objects
+                .data
+                .objects()
                 .first()
                 .copied()
                 .unwrap_or(crate::scripting::value::OBJECT_INVALID),
-            record.floats.get(TIMEOUT_FLOAT).copied().filter(|t| *t > 0.0),
-            record.ints.get(MODE_INT).copied().unwrap_or(0),
+            record.data.floats().get(TIMEOUT_FLOAT).copied().filter(|t| *t > 0.0),
+            record.data.ints().get(MODE_INT).copied().unwrap_or(0),
         )
     }
 }

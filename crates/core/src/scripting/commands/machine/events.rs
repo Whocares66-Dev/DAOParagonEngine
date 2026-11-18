@@ -4,7 +4,7 @@ use crate::scripting::commands::names::{
     GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_INTEGER,
     SET_EVENT_OBJECT,
 };
-use crate::scripting::commands::{EVENT, EVENT_OBJECT_FILL, Functions, text};
+use crate::scripting::commands::{EVENT, Functions, text};
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
@@ -148,18 +148,18 @@ impl Functions<'_> {
         }
         let e = e.unwrap_or_else(|| EventData::new(0));
         m.push(match command {
-            GET_EVENT_INTEGER => Value::Int(e.ints.get(index).copied().unwrap_or(0)),
-            GET_EVENT_FLOAT => Value::Float(e.floats.get(index).copied().unwrap_or(0.0)),
+            GET_EVENT_INTEGER => Value::Int(e.data.ints().get(index).copied().unwrap_or(0)),
+            GET_EVENT_FLOAT => Value::Float(e.data.floats().get(index).copied().unwrap_or(0.0)),
             // GetEventObject (handler 0x00650990, its CALL of CDataArrays::GetObject at 0x006509CF): GetObject answers -1, not
             // OBJECT_INVALID, for an index outside the list, and the handler pushes it as it is (0x006509DB).
-            GET_EVENT_OBJECT => Value::Object(e.objects.get(index).copied().unwrap_or(u32::MAX)),
+            GET_EVENT_OBJECT => Value::Object(e.data.objects().get(index).copied().unwrap_or(u32::MAX)),
             // GetEventString (handler 0x00650AB0, its CALL of CDataArrays::GetString 0x00A5A2E0 at 0x00650B3A): the
             // string GetString answers is copied (0x00650B44) and pushed (0x00650B54). Outside the list that is
             // GetString's own static empty string (`s_emptyString` 0x00C4C12C, freed at exit by 0x00AD93C0), not the
             // shared s_default (0x00C1D23C) SetEventString(-1) overwrites: always "". Left: the null event, which
             // the handler hands GetString unchecked (ECX from [ESP+4] at 0x00650B35), a fault in the exe; here
             // it reads as the empty event.
-            _ => text(e.strings.get(index).cloned().unwrap_or_default()),
+            _ => text(e.data.strings().get(index).cloned().unwrap_or_default()),
         });
         Ok(())
     }
@@ -194,29 +194,17 @@ impl Functions<'_> {
                 m.push(Value::Engine(Engine { kind: EVENT, id: 0 }));
                 return Ok(());
             };
-            put(&mut e.ints, index, 0, value);
+            e.data.set_int_at(index, value);
             let v = self.event_value(e);
             m.push(v);
             return Ok(());
         }
         let mut e = self.pop_event(m)?;
         let index = m.pop_int()?;
-        fn put<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
-            let Ok(index) = usize::try_from(index) else {
-                if index == -1 {
-                    list.clear();
-                }
-                return;
-            };
-            if list.len() <= index {
-                list.resize(index + 1, zero);
-            }
-            list[index] = value;
-        }
         match (command, m.pop()?) {
-            (116, Value::Float(v)) => put(&mut e.floats, index, 0.0, v),
-            (SET_EVENT_OBJECT, Value::Object(v)) => put(&mut e.objects, index, EVENT_OBJECT_FILL, v),
-            (120, Value::String(v)) => put(&mut e.strings, index, String::new(), v.to_string()),
+            (116, Value::Float(v)) => e.data.set_float_at(index, v),
+            (SET_EVENT_OBJECT, Value::Object(v)) => e.data.set_object_at(index, v),
+            (120, Value::String(v)) => e.data.set_string_at(index, v.to_string()),
             (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
         }
         let v = self.event_value(e);

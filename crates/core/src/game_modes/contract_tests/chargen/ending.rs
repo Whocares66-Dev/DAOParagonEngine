@@ -184,9 +184,9 @@ fn an_end_delivers_one_chargen_end_with_the_messages_words() {
         );
         let e = end_event(&w, &m);
         assert_eq!((e.kind, e.creator, e.target), (CHARGEN_END, module, module), "{case}");
-        assert_eq!(e.objects, [m.creature], "{case}");
-        assert_eq!(e.ints, [m.mode, m.exit], "{case}");
-        assert!(e.strings.is_empty(), "{case}");
+        assert_eq!(e.data.objects(), [m.creature], "{case}");
+        assert_eq!(e.data.ints(), [m.mode, m.exit], "{case}");
+        assert!(e.data.strings().is_empty(), "{case}");
     }
 }
 

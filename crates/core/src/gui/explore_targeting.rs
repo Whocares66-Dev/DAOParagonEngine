@@ -18,7 +18,6 @@
 //! dev/script_commands/events.md), not string 0 of the data arrays; the calling object (+0x60) is `DeliverNow`'s sender
 //! (0x0070D97A, the argument pushed first), which the script event does not carry.
 
-use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::world::World;
@@ -53,13 +52,8 @@ impl ScriptTarget {
         let mut e = EventData::new(self.event);
         e.creator = crate::game::party::selection::controlled(world);
         e.target = self.receiver;
-        e.objects = vec![target];
-        e.locations = vec![Location {
-            area: crate::scripting::value::OBJECT_INVALID,
-            position: point,
-            facing: 0.0,
-            orientation: None,
-        }];
+        e.data.set_objects(vec![target]);
+        e.data.set_vectors(vec![point]);
         e
     }
 
@@ -987,9 +981,9 @@ mod tests {
     #[test]
     fn deliver_target_event_0x0070d8d0_object_0_is_the_target_as_given() {
         let (w, _, _, foe, ask) = with_request();
-        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).objects, vec![foe]);
+        assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).data.objects(), vec![foe]);
         assert_eq!(
-            ask.build_target_event(&w, OBJECT_INVALID, Vec3::ZERO).objects,
+            ask.build_target_event(&w, OBJECT_INVALID, Vec3::ZERO).data.objects(),
             vec![OBJECT_INVALID]
         );
     }
@@ -1001,12 +995,8 @@ mod tests {
         let point = Vec3::new(3.0, 4.0, 5.0);
         for target in [foe, OBJECT_INVALID] {
             let e = ask.build_target_event(&w, target, point);
-            assert_eq!(e.locations.len(), 1);
-            let l = &e.locations[0];
-            assert_eq!(l.position, point);
-            assert_eq!(l.area, OBJECT_INVALID, "no area from the target");
-            assert_eq!(l.facing, 0.0);
-            assert!(l.orientation.is_none());
+            assert_eq!(e.data.vectors().len(), 1);
+            assert_eq!(e.data.vectors()[0], point);
         }
     }
 
@@ -1016,16 +1006,16 @@ mod tests {
     fn deliver_target_event_0x0070d8d0_the_string_is_the_events_own_script() {
         let (w, _, _, foe, ask) = with_request();
         let e = ask.build_target_event(&w, foe, Vec3::ZERO);
-        assert!(e.strings.is_empty());
-        assert!(e.ints.is_empty());
-        assert!(e.floats.is_empty());
+        assert!(e.data.strings().is_empty());
+        assert!(e.data.ints().is_empty());
+        assert!(e.data.floats().is_empty());
         assert_eq!(ask.own_script(), Some("tag"));
         let plain = ScriptTarget {
             text: String::new(),
             ..ask
         };
         assert!(plain.own_script().is_none());
-        assert!(plain.build_target_event(&w, foe, Vec3::ZERO).strings.is_empty());
+        assert!(plain.build_target_event(&w, foe, Vec3::ZERO).data.strings().is_empty());
     }
 
     /// A world with `n` creatures made active members of the party, in that order.
@@ -1115,7 +1105,7 @@ mod tests {
                 (e.kind, e.creator, e.target),
                 (crate::gui::levelup::CHARGEN_AUTOLEVEL, module, module)
             );
-            assert_eq!(e.objects, vec![c]);
+            assert_eq!(e.data.objects(), vec![c]);
         }
     }
 
@@ -2174,8 +2164,8 @@ mod tests {
         let picked = perform_ability_on_player_message(&w, Some(request.target_type), a).unwrap();
         let at = w.get(picked).unwrap().position;
         let event = request.build_target_event(&w, picked, at);
-        assert_eq!(event.objects, vec![a]);
-        assert_eq!(event.locations[0].position, Vec3::new(4.0, 0.0, 0.0));
+        assert_eq!(event.data.objects(), vec![a]);
+        assert_eq!(event.data.vectors()[0], Vec3::new(4.0, 0.0, 0.0));
         let mut aim = Some(request);
         assert_eq!(end_targeting(&mut aim), crate::input::cursor::STANDARD);
         assert_eq!(aim, None);

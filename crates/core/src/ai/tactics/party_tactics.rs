@@ -249,8 +249,8 @@ impl PartyTactics {
         let mut event = crate::scripting::events::EventData::new(LOAD_TACTICS_PRESET);
         // The creator alone is set (0x007ADC4E); the delivery makes the creature the event's target (0x007ADC8F).
         event.creator = creature;
-        event.objects = vec![creature];
-        event.ints = vec![id];
+        event.data.set_objects(vec![creature]);
+        event.data.set_ints(vec![id]);
         if let Err(error) = f.run_on_object(creature, event) {
             f.game.print(format!("LOAD_TACTICS_PRESET of {creature}: {error}"));
         }

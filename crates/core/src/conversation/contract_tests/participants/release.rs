@@ -252,7 +252,7 @@ fn ambient_continue_is_delivered_to_the_creature_inside_the_call() {
         (to, q.event.kind, q.event.creator, q.event.target),
         (c, AMBIENT_CONTINUE, c, c)
     );
-    assert_eq!(q.event.objects, [c]);
+    assert_eq!(q.event.data.objects(), [c]);
     assert!(w.next_given_to().is_none(), "one event");
 
     let area = w.get(w.hero()).unwrap().area;

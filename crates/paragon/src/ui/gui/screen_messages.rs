@@ -297,8 +297,8 @@ pub(super) fn screen_message(
             let mut event = paragon_core::scripting::events::EventData::new(kind);
             event.creator = module;
             event.target = module;
-            event.objects = vec![creature as u32];
-            event.ints = vec![a, b];
+            event.data.set_objects(vec![creature as u32]);
+            event.data.set_ints(vec![a, b]);
             run_event(world, install, cache, talks, event);
         }
         // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
@@ -734,7 +734,7 @@ fn run_event(
     talks: &Talks,
     event: paragon_core::scripting::events::EventData,
 ) {
-    let (kind, ints, module) = (event.kind, event.ints.clone(), event.creator);
+    let (kind, ints, module) = (event.kind, event.data.ints().to_vec(), event.creator);
     match crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
         Ok(_) => info!("level-up: event {kind} {ints:?}"),
         Err(e) => warn!("level-up: event {kind}: {e}"),
