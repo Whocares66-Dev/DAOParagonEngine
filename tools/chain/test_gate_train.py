@@ -89,6 +89,22 @@ class GateTrain(unittest.TestCase):
                                  text=True).stdout
             self.assertEqual(open(os.path.join(d, "pushed")).read().split(), ["c3"], out)
 
+    def test_a_line_with_a_trailing_space_is_gated_once(self):
+        # The keeper's lines end with a space (the commits joined by tr); train_pick.py gives them back without it, so a
+        # record compared whole never matched and the train ran the batch again and again.
+        with tempfile.TemporaryDirectory() as d:
+            queue = os.path.join(d, "queue.txt")
+            with open(queue, "w", newline="\n") as f:
+                f.write("a c1 \nb c2 \n")
+            fake = os.path.join(d, "fake.sh")
+            with open(fake, "w", newline="\n") as f:
+                f.write(FAKE)
+            env = dict(os.environ, GATE_QUEUE=queue.replace("\\", "/"), GATE_ONCE=fake.replace("\\", "/"),
+                       DAOLIB_REPO=os.path.join(d, "no-daolib"))
+            out = subprocess.run([shutil.which("bash"), os.path.join(HERE, "gate.sh"), "train"], env=env, capture_output=True,
+                                 text=True).stdout
+            self.assertEqual(len(open(os.path.join(d, "runs")).read().split()), 1, out)
+
 
 if __name__ == "__main__":
     unittest.main()

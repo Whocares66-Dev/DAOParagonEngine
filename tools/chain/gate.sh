@@ -347,7 +347,10 @@ train)
             'BEGIN {n = split(dl, a, " "); for (i = 1; i <= n; i++) d[a[i]]} NR <= g || (NR in d)' "$GATE_QUEUE" \
             > "$done_text.tmp" && mv "$done_text.tmp" "$done_text"
     fi
-    pending() { touch "$GATE_QUEUE" "$done_text"; awk 'FILENAME == ARGV[1] {d[$0]; next} !($0 in d) {print FNR, $0}' "$done_text" "$GATE_QUEUE"; }
+    # A line is compared with its trailing blanks cut: a queue line written with a trailing space comes back from
+    # train_pick.py without it, and a record kept with it never matched, so the train ran one batch again and again.
+    pending() { touch "$GATE_QUEUE" "$done_text"; awk 'function k(s) {sub(/[ \t\r]+$/, "", s); return s}
+        FILENAME == ARGV[1] {d[k($0)]; next} !(k($0) in d) {print FNR, $0}' "$done_text" "$GATE_QUEUE"; }
     mark() {  # <file of tried rows "N text">: their texts gated (only the runner writes the record)
         cut -d' ' -f2- "$1" >> "$done_text"
     }
