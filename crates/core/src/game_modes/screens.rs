@@ -1633,4 +1633,15 @@ mod tests {
         assert_eq!(chosen, [hero, alistair, morrigan, leliana]);
         assert!(w.interface.portraits_to_render.is_empty());
     }
+
+    /// `GameModePartyPicker::HandleMessage_ClearPartyPickerMessage` (0x00767230) runs the unselect of slots 0 to 3 (0x00767284), and
+    /// each that deselects nothing plays the Click (`PlayGUISound(0x40, "Click")`, `HandleMessage_UnselectPartyMemberMessage`
+    /// 0x00767100): while the picker's status is not 2, all four.
+    #[test]
+    fn clear_party_picker_0x00767230_clicks_for_each_slot_left_alone() {
+        let (w, _) = crate::test_support::world();
+        let (mut chosen, locked) = picker_start(&w);
+        assert_eq!(picker_clear(&w, &mut chosen, &locked, 1), 4);
+        assert_eq!(PICKER_CLICK, 0x40);
+    }
 }

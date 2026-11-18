@@ -26,7 +26,6 @@ pub mod party_bar;
 pub mod picker_entry;
 pub mod picker_stage;
 pub mod player;
-pub mod script_commands;
 pub mod selection;
 pub mod stored_items;
 #[cfg(test)]

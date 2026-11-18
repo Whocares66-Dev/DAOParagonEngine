@@ -1095,4 +1095,24 @@ mod tests {
         assert_eq!(j.orphans, before.orphans);
         assert_eq!(j.active_quest, before.active_quest);
     }
+
+    /// The journal's conversations: lines go to the newest record, none without one, the player's with speaker 0, and the
+    /// 26th record lets the oldest go (Journal+0x19C = 25, 0x006F4A40).
+    #[test]
+    fn the_journal_keeps_25_conversations_newest_first() {
+        let mut j = Journal::default();
+        j.add_conversation_line(5, 6);
+        assert!(j.conversations.is_empty());
+        j.begin_conversation();
+        j.add_conversation_line(100, 7);
+        j.add_player_line(8);
+        assert_eq!(j.conversations, [vec![[100, 7, 0], [0, 8, 1]]]);
+        for i in 0..30 {
+            j.begin_conversation();
+            j.add_conversation_line(i, i);
+        }
+        assert_eq!(j.conversations.len(), 25);
+        assert_eq!(j.conversations[0], [[29, 29, 0]]);
+        assert_eq!(j.conversations[24], [[5, 5, 0]]);
+    }
 }

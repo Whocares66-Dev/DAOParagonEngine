@@ -18,14 +18,6 @@ use crate::test_support::world;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// Whether `a` stands before `b` in the active party.
-pub(crate) fn before(w: &World, a: u32, b: u32) -> bool {
-    let order = members(w);
-    let at = |o: u32| order.iter().position(|&m| m == o).unwrap();
-    at(a) < at(b)
-}
-
-/// A world whose active party is the hero and one follower `f`, made ACTIVE by `SetFollowerState` (0x0063B9A0).
 /// A creature of the default world given a follower state.
 pub(crate) fn tagged_follower(w: &mut World, tag: &str, state: i32) -> u32 {
     let f = w.add(ObjectType::Creature, tag, "", w.module(), Vec3::ZERO);
@@ -33,6 +25,7 @@ pub(crate) fn tagged_follower(w: &mut World, tag: &str, state: i32) -> u32 {
     f
 }
 
+/// A world whose active party is the hero and one follower `f`, made ACTIVE by `SetFollowerState` (0x0063B9A0).
 pub(crate) fn hero_and_follower() -> (World, u32, u32) {
     let mut w = World::default();
     let hero = w.hero();
