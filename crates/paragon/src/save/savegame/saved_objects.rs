@@ -507,8 +507,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
             h.container.lootable_object = Some(creature);
         }
         // Its corpse's appearance (+0x668, LootableCreatureAppearanceType): what names the model a decayed bag is drawn
-        // and met by (`level::corpse_model_of`), kept by the save as the engine's is.
-        if let Some(appearance) = p.lootable_appearance.filter(|&a| a != 0)
+        // and met by (`level::corpse_model_of`), kept by the save as the engine's is: stored as read, 0 too, where the
+        // struct has the field (`HasField` at 0x0074FFB1, `GetUInt16` stored at 0x0074FFCD).
+        if let Some(appearance) = p.lootable_appearance
             && let Some(h) = o.placeable.as_mut()
         {
             h.container.body_bag_appearance = appearance.into();
@@ -1232,6 +1233,30 @@ mod tests {
         assert!(
             !o.effects.valid().any(|e| e.kind == MARKER_TYPE),
             "the marker is taken away"
+        );
+    }
+
+    /// When a saved placeable is loaded, its body bag's appearance shall be the struct's where the struct has the field, 0
+    /// included. [CCPlaceable::LoadFromStruct 0x0074FE30: HasField 0x3F81 at 0x0074FFB1, stored at 0x0074FFCD]
+    #[test]
+    fn a_loaded_placeables_body_bag_appearance_of_0_is_stored() {
+        let (mut world, id) = placeable_in_world();
+        if let Some(h) = world.get_mut(id).unwrap().placeable.as_mut() {
+            h.container.body_bag_appearance = 4;
+        }
+        let saved = SavedPlaceable {
+            active: true,
+            lootable_appearance: Some(0),
+            ..Default::default()
+        };
+        apply_placeable(
+            &mut paragon_core::scripting::delivery::functions(&mut world),
+            id,
+            &saved,
+        );
+        assert_eq!(
+            state_of(&world, id, paragon_core::world::doors::BODY_BAG_APPEARANCE),
+            Some(0)
         );
     }
 
