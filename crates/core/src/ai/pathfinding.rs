@@ -24,6 +24,8 @@
 pub mod area_effect_marks;
 pub mod area_grids;
 #[cfg(test)]
+pub(crate) mod contract_support;
+#[cfg(test)]
 mod contract_tests;
 pub mod grid;
 pub mod is_free;
@@ -36,8 +38,6 @@ pub mod request_path;
 pub mod search_environment;
 mod stamps;
 pub mod stopwatch;
-#[cfg(test)]
-pub(crate) mod tests_support;
 
 pub use crate::ai::movement::path_search::{Mover, UseRing};
 pub use stamps::CreatureStamp;

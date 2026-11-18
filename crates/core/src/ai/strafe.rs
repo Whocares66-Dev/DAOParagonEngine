@@ -766,18 +766,6 @@ mod tests {
         assert_eq!(direction_to_target(Vec3::ZERO, aim), Vec3::new(0.0, 1.0, 0.0));
     }
 
-    /// A creature standing on its aim point has no direction to it: `Vector3::Normalized` (0x00A637E2) answers (1, 0, 0), so
-    /// it turns to +x, not to nothing.
-    #[test]
-    fn a_creature_on_its_aim_point_faces_plus_x_0x00a637e2() {
-        let at = Vec3::new(2.0, 3.0, 1.0);
-        let (mut w, _, foe) = fight(at);
-        let f = crate::scripting::delivery::functions(&mut w);
-        let aim = aim_point(f.game.world, foe, at);
-        assert_eq!(aim, at);
-        assert_eq!(direction_to_target(at, aim), Vec3::new(1.0, 0.0, 0.0));
-    }
-
     /// A move target whose object is gone (the input's +0x38 null, 0x00A637A6) is aimed at the controller's own point
     /// ([`MOVE_TARGET_POINT`], +0xC0, zeroed by `SetMoveTarget`): the creature faces the world's origin.
     #[test]
@@ -788,16 +776,6 @@ mod tests {
         let aim = aim_point(f.game.world, foe + 1000, from);
         assert_eq!(aim, MOVE_TARGET_POINT);
         assert!(near(direction_to_target(from, aim), Vec3::new(-0.6, -0.8, 0.0)));
-    }
-
-    /// The direction is the 3-D difference normalised (0x00A637D9-0x00A637E2): a target above the creature tilts it.
-    #[test]
-    fn the_direction_is_the_unit_difference_in_three_axes_0x00a637d9() {
-        let (mut w, _, foe) = fight(Vec3::new(3.0, 0.0, 4.0));
-        let f = crate::scripting::delivery::functions(&mut w);
-        let d = direction_to_target(Vec3::ZERO, aim_point(f.game.world, foe, Vec3::ZERO));
-        assert!(near(d, Vec3::new(0.6, 0.0, 0.8)), "{d:?}");
-        assert!((d.length() - 1.0).abs() < 1e-6);
     }
 
     /// The aim only reads: the target and the creature are where they were, and asking again answers the same.

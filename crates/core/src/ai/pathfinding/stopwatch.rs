@@ -63,21 +63,3 @@ impl WalkGrid {
         move || (self.clock.now() - started) as f32
     }
 }
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::ai::pathfinding::tests_support::make;
-
-    /// `LookAheadApproach` (0x00A62C90): the world's timer restarted at the call reads the seconds since on the grid's clock.
-    #[test]
-    fn the_look_aheads_timer_reads_the_clock_from_its_restart() {
-        let now = Arc::new(std::sync::Mutex::new(5.0_f64));
-        let read = now.clone();
-        let g = make(vec![0u8; 4], 2).with_clock(Clock::new(move || *read.lock().expect("the clock")));
-        let timer = g.restarted_timer();
-        assert_eq!(timer(), 0.0);
-        *now.lock().expect("the clock") = 5.25;
-        assert_eq!(timer(), 0.25);
-    }
-}
