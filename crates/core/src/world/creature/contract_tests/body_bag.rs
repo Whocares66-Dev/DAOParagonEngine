@@ -1,5 +1,5 @@
-//! The creature's requirements: the corpse's body bag, made, filled, shown and emptied (`CCCreature::ForScript_SpawnBodyBag`,
-//! `DecayCorpse`, `MoveLootToBag`, `HandleEmptiedBodyBag`).
+//! The creature's requirements: the corpse's body bag, made, filled, shown and emptied
+//! (`CCCreature::ForScript_SpawnBodyBag`, `DecayCorpse`, `MoveLootToBag`, `HandleEmptiedBodyBag`).
 
 use super::*;
 use crate::game::combat::decay::decay_corpses;
@@ -28,8 +28,8 @@ fn bag_of(w: &mut World, c: u32) -> u32 {
     }
 }
 
-/// When a script spawns a creature's body bag, the corpse shall immediately make one, unforced, only for a dead creature
-/// with loot (money, or a droppable item), and forced for any creature. [ForScript_SpawnBodyBag 0x006A91E0;
+/// When a script spawns a creature's body bag, the corpse shall immediately make one, unforced, only for a dead
+/// creature with loot (money, or a droppable item), and forced for any creature. [ForScript_SpawnBodyBag 0x006A91E0;
 /// HasLootableItems 0x006A90D0; GETCREATUREBODYBAG 0x0065F3D0]
 #[test]
 fn a_body_bag_is_made_for_a_dead_creature_with_loot_or_forced() {

@@ -1,5 +1,5 @@
-//! The creature's requirements: its sound set and its default, the projects the host's audio loads and unloads for them,
-//! the message that sets them, and the set a model rebuild leaves (`CCCreature::ForScript_SetSoundSet`,
+//! The creature's requirements: its sound set and its default, the projects the host's audio loads and unloads for
+//! them, the message that sets them, and the set a model rebuild leaves (`CCCreature::ForScript_SetSoundSet`,
 //! `HandleMessage_SetSoundSetMessage`, `BuildModel`).
 
 use super::*;
@@ -131,8 +131,9 @@ fn the_disable_2da_probabilities_flag_is_never_lowered() {
 }
 
 /// When the creature is sent SetSoundSetMessage with a name, the creature shall immediately make it its set as
-/// SetSoundSet without `default` does, then its default whatever that did, and answer it handled. [HandleMessage_SetSoundSetMessage
-/// 0x006BE480: 0x006BE48E, 0x006BE49A, 0x006BE4A0; Messages::Send 0x004D20C0: 0x004D20DA; Dispatch 0x004D8330: 0x004D836C]
+/// SetSoundSet without `default` does, then its default whatever that did, and answer it handled.
+/// [HandleMessage_SetSoundSetMessage 0x006BE480: 0x006BE48E, 0x006BE49A, 0x006BE4A0; Messages::Send 0x004D20C0:
+/// 0x004D20DA; Dispatch 0x004D8330: 0x004D836C]
 #[test]
 fn the_set_sound_set_message_sets_the_set_and_the_default() {
     struct Row {

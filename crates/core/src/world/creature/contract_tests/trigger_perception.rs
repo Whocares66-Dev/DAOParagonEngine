@@ -1,5 +1,6 @@
 //! The creature's requirements: the scripts' TriggerPerception (166), a perceiver made to perceive another at once
-//! (`ScriptCommand::TRIGGERPERCEPTION` 0x0065A7B0, `CCCreature::TriggerPerception` 0x006B32A0, `CanPerceive` 0x006A2BB0).
+//! (`ScriptCommand::TRIGGERPERCEPTION` 0x0065A7B0, `CCCreature::TriggerPerception` 0x006B32A0, `CanPerceive`
+//! 0x006A2BB0).
 
 use super::*;
 use crate::scripting::commands::names::TRIGGER_PERCEPTION;
@@ -78,11 +79,11 @@ fn no_perceiver(_: &mut World, _: u32, b: u32, _: u32) -> (u32, u32) {
     (OBJECT_INVALID, b)
 }
 
-/// When a script calls TriggerPerception on one the creature may perceive and does not, perception shall immediately take
-/// it in, queue APPEAR and answer 1; in a refused row, answer 0 alone. [ScriptCommand::TRIGGERPERCEPTION 0x0065A7B0: no
-/// creature 0x0065A7FC, its room 0x0065A827; TriggerPerception 0x006B32A0: itself 0x006B32B5; CanPerceive 0x006A2BB0: no
-/// area 0x006A2BB9, the other's kind and area 0x006A2BDD-0x006A2BF2, dead 0x006A2C14-0x006A2C42, inactive 0x006A2C32,
-/// under 60.0 by Distance2D 0x006A2C8D; no sight asked]
+/// When a script calls TriggerPerception on one the creature may perceive and does not, perception shall immediately
+/// take it in, queue APPEAR and answer 1; in a refused row, answer 0 alone. [ScriptCommand::TRIGGERPERCEPTION
+/// 0x0065A7B0: no creature 0x0065A7FC, its room 0x0065A827; TriggerPerception 0x006B32A0: itself 0x006B32B5;
+/// CanPerceive 0x006A2BB0: no area 0x006A2BB9, the other's kind and area 0x006A2BDD-0x006A2BF2, dead
+/// 0x006A2C14-0x006A2C42, inactive 0x006A2C32, under 60.0 by Distance2D 0x006A2C8D; no sight asked]
 #[test]
 fn trigger_perception_takes_the_other_in_at_once() {
     use Answer::*;
@@ -120,9 +121,9 @@ fn trigger_perception_takes_the_other_in_at_once() {
     }
 }
 
-/// When a script calls TriggerPerception for one already perceived, perception shall answer 0 and queue nothing; the
-/// next update keeps it within 60 m, though past the range. [TriggerPerception 0x006B32A0 through AddPerceived
-/// 0x006B3240, 0x008704D0; IsStillPerceived 0x006A8D60]
+/// When a script calls TriggerPerception for one already perceived, perception shall immediately answer 0 and queue
+/// nothing; the next update keeps it within 60 m, though past the range. [TriggerPerception 0x006B32A0 through
+/// AddPerceived 0x006B3240, 0x008704D0; IsStillPerceived 0x006A8D60]
 #[test]
 fn trigger_perception_of_one_perceived_answers_0() {
     let (mut w, area) = world();
@@ -136,8 +137,8 @@ fn trigger_perception_of_one_perceived_answers_0() {
     assert!(told(&mut w, me).iter().all(|e| e.0 != DISAPPEAR));
 }
 
-/// When a script calls TriggerPerception, perception shall take the first argument as the perceiver and the second as the
-/// one it perceives. [ScriptCommand::TRIGGERPERCEPTION 0x0065A7B0: the pops 0x0065A7BD, 0x0065A7DC]
+/// When a script calls TriggerPerception, perception shall immediately take the first argument as the perceiver and the
+/// second as the one it perceives. [ScriptCommand::TRIGGERPERCEPTION 0x0065A7B0: the pops 0x0065A7BD, 0x0065A7DC]
 #[test]
 fn trigger_perception_takes_the_perceiver_first() {
     let (mut w, area) = world();
@@ -147,8 +148,8 @@ fn trigger_perception_takes_the_perceiver_first() {
     assert_eq!(told(&mut w, foe), [(APPEAR, me, vec![1, 0, 0, 0])]);
 }
 
-/// TriggerPerception run in a script with `args` (the first on top) and `data` as the install's: the stack it leaves, or
-/// none where the script aborted.
+/// TriggerPerception run in a script with `args` (the first on top) and `data` as the install's: the stack it leaves,
+/// or none where the script aborted.
 fn run(w: &mut World, data: Option<&dyn crate::world::game::Data>, args: &[Value]) -> Option<Vec<Value>> {
     use crate::scripting::machine::{Machine, Op, Script};
     let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
@@ -165,8 +166,8 @@ fn run(w: &mut World, data: Option<&dyn crate::world::game::Data>, args: &[Value
     Some(machine.stack().to_vec())
 }
 
-/// If a script calls TriggerPerception with an argument that is no object, then perception shall take no one in, the
-/// script aborted. [ScriptCommand::TRIGGERPERCEPTION 0x0065A7B0: a failed pop returns -0x27F, 0x0065A7C6]
+/// If a script calls TriggerPerception with an argument that is no object, then perception shall immediately take no
+/// one in, the script aborted. [ScriptCommand::TRIGGERPERCEPTION 0x0065A7B0: a failed pop returns -0x27F, 0x0065A7C6]
 #[test]
 fn trigger_perception_without_an_object_aborts() {
     let (mut w, area) = world();

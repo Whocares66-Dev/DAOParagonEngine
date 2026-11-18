@@ -1,5 +1,5 @@
-//! The creature's requirements: its class list (+0x544), as SetClassRank writes it (`ForScript_SetClassRank` 0x006B6120,
-//! which a save's load calls once for each saved entry, 0x006BEF48) and GetClassRank reads it.
+//! The creature's requirements: its class list (+0x544), as SetClassRank writes it (`ForScript_SetClassRank`
+//! 0x006B6120, which a save's load calls once for each saved entry, 0x006BEF48) and GetClassRank reads it.
 
 use super::*;
 use crate::scripting::commands::names::{GET_CLASS_RANK, SET_CLASS_RANK};

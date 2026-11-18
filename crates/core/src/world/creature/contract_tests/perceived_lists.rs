@@ -18,8 +18,8 @@ fn list(w: &mut World, c: u32, filter: i32) -> Vec<Value> {
     }
 }
 
-/// What a row adds to the set it fills: nothing, a hostile standing past the range, an override on the first taken in or
-/// on the perceiver, the first killed before the question.
+/// What a row adds to the set it fills: nothing, a hostile standing past the range, an override on the first taken in
+/// or on the perceiver, the first killed before the question.
 #[derive(Clone, Copy, PartialEq)]
 enum Then {
     Nothing,

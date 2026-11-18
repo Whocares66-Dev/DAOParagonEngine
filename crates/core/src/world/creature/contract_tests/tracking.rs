@@ -1,7 +1,7 @@
 //! The creature's requirements: the party's tracking, its Survival numbers worked out from the living members
 //! (`CCParty::UpdateSurvival` 0x00631F30, party +0x414..0x430, held in game/combat/perception.rs) and the leader's
-//! perception update that holds what it tracks in the party's tracked set (+0x418, `FindPerceptionNewcomers` 0x006B8540)
-//! without perceiving it.
+//! perception update that holds what it tracks in the party's tracked set (+0x418, `FindPerceptionNewcomers`
+//! 0x006B8540) without perceiving it.
 
 use super::*;
 use crate::scripting::commands::names::SET_FOLLOWER_STATE;
@@ -86,9 +86,10 @@ enum Flags {
 }
 
 /// When the party works out its tracking, perception shall immediately store its living members' best Survival rank,
-/// the threshold, the range and the flags as the case row says. [UpdateSurvival 0x00631F30: the rank 0x00631FD0, the dead
-/// 0x00631FBE, the level 0x00632008-0x0063203E, Sense Darkspawn 0x00632048-0x006320A1, no rank 0x006320A7-0x006320DB,
-/// row 1 for Sense Darkspawn 0x0063211B-0x00632141, Stealth 0x006321C8, the threshold 0x006321E2, the range 0x0063222C]
+/// the threshold, the range and the flags as the case row says. [UpdateSurvival 0x00631F30: the rank 0x00631FD0, the
+/// dead 0x00631FBE, the level 0x00632008-0x0063203E, Sense Darkspawn 0x00632048-0x006320A1, no rank
+/// 0x006320A7-0x006320DB, row 1 for Sense Darkspawn 0x0063211B-0x00632141, Stealth 0x006321C8, the threshold
+/// 0x006321E2, the range 0x0063222C]
 #[test]
 fn the_partys_tracking_is_worked_out_from_its_living_members() {
     use Flags::*;
@@ -204,8 +205,9 @@ fn the_tracking_is_worked_out_again_only_where_the_exe_does() {
     }
 }
 
-/// When the party's tracking is worked out with no table at hand (a join from the host), perception shall take the rows
-/// its last working out with the tables kept. [UpdateSurvival 0x00631F30; survival.gda and ranges.gda are static]
+/// When the party's tracking is worked out with no table at hand (a join from the host), perception shall immediately
+/// take the rows its last working out with the tables kept. [UpdateSurvival 0x00631F30; survival.gda and ranges.gda are
+/// static]
 #[test]
 fn a_join_without_the_tables_takes_the_rows_kept() {
     let (mut w, area) = world();
@@ -385,9 +387,9 @@ fn only_the_leader_tracks() {
     }
 }
 
-/// When the leader's update runs, perception shall make the party's tracked set afresh: one past the Survival range is
-/// let go, and one in the leader's own range is perceived with its APPEAR. [FindPerceptionNewcomers 0x006B8540: the set
-/// cleared at the leader's pass 0x006B8619]
+/// When the leader's update runs, perception shall immediately make the party's tracked set afresh: one past the
+/// Survival range is let go, and one in the leader's own range is perceived with its APPEAR. [FindPerceptionNewcomers
+/// 0x006B8540: the set cleared at the leader's pass 0x006B8619]
 #[test]
 fn the_tracked_set_is_made_afresh_at_each_of_the_leaders_updates() {
     let (mut w, area, hero) = tracking_leader(10.0, &[S4]);

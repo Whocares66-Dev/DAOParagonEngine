@@ -1,4 +1,5 @@
-//! The creature's requirements: the world update, its parts and the blocks a creature's kind skips (`CCCreature::Update`).
+//! The creature's requirements: the world update, its parts and the blocks a creature's kind skips
+//! (`CCCreature::Update`).
 
 use super::*;
 use crate::game::creature_update::HEARTBEAT2;
@@ -45,9 +46,9 @@ fn the_world_update_skips_the_blocks_a_creatures_kind_has_not() {
     }
 }
 
-/// Whenever an active creature's world update runs, the world update shall beat its heartbeat when due and step its
-/// commands at every update, whatever its combatant type and statue byte. [CCCreature::Update 0x006BE4B0: 0x006BE889,
-/// 0x006BE904, 0x006BE958; StepCommands 0x0073D320]
+/// Whenever an active creature's world update runs, the world update shall immediately beat its heartbeat when due and
+/// step its commands at every update, whatever its combatant type and statue byte. [CCCreature::Update 0x006BE4B0:
+/// 0x006BE889, 0x006BE904, 0x006BE958; StepCommands 0x0073D320]
 #[test]
 fn the_world_update_beats_and_steps_every_creature() {
     for row in &ROWS {

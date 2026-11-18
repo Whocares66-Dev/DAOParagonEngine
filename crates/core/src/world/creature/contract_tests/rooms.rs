@@ -15,7 +15,8 @@ const FADING_IN: f32 = 0.5;
 
 /// When asked whether a creature is shown in its room, the creature shall immediately answer true exactly when its room
 /// flag is set and it is in the party or its stealth word is 0; a new object's flag is 0. [CCCreature::GetShownInRoom
-/// 0x006A0E70: 0x006A0E7A, 0x006A0E89, 0x006A0E8B, 0x006A0E92; CCObject::GetShownInRoom 0x006951C0; CCObject 0x006998B3]
+/// 0x006A0E70: 0x006A0E7A, 0x006A0E89, 0x006A0E8B, 0x006A0E92; CCObject::GetShownInRoom 0x006951C0; CCObject
+/// 0x006998B3]
 #[test]
 fn a_creature_is_shown_by_its_room_flag_and_its_stealth() {
     struct Row {
@@ -218,8 +219,9 @@ fn an_object_is_drawn_as_its_room_showing_says() {
 }
 
 /// Whenever an effect's visuals would give birth to particles, the creature shall let them emit as its holder's room
-/// showing says (a creature's GetShownInRoom, a placeable's flag), and always for no holder. [CCObject::ApplyShownInRoomFlag
-/// 0x0069A7A0: 0x0069A7CF, 0x0069A81C; VfxManager::CollectEffectsOfObject 0x0079E4C0; the emit bit's test 0x005530DC]
+/// showing says (a creature's GetShownInRoom, a placeable's flag), and always for no holder.
+/// [CCObject::ApplyShownInRoomFlag 0x0069A7A0: 0x0069A7CF, 0x0069A81C; VfxManager::CollectEffectsOfObject 0x0079E4C0;
+/// the emit bit's test 0x005530DC]
 #[test]
 fn an_effect_emits_as_its_holders_room_showing_says() {
     struct Row {
@@ -259,9 +261,9 @@ fn an_effect_emits_as_its_holders_room_showing_says() {
     }
 }
 
-/// When a cut suspends its area, the creature shall immediately turn each party member's room flag and automatic showing
-/// off, for the cut's emit 1 or 0, and leave the automatic showing of every other object. [SuspendForCutscene 0x0067C980:
-/// 0x0067CAA6, 0x0067CAA8, 0x0067CAB1]
+/// When a cut suspends its area, the creature shall immediately turn each party member's room flag and automatic
+/// showing off, for the cut's emit 1 or 0, and leave the automatic showing of every other object. [SuspendForCutscene
+/// 0x0067C980: 0x0067CAA6, 0x0067CAA8, 0x0067CAB1]
 #[test]
 fn a_cut_turns_the_party_off() {
     for emit in [true, false] {
@@ -280,8 +282,8 @@ fn a_cut_turns_the_party_off() {
 }
 
 /// When a cut suspends its area, the creature shall immediately give every object of the area outside the party,
-/// creature or placeable, the cut's emit value as its room flag, and touch no object of another area. [SuspendForCutscene
-/// 0x0067C980: 0x0067CAB1; CutscenePlayer::Update 0x007E3F76]
+/// creature or placeable, the cut's emit value as its room flag, and touch no object of another area.
+/// [SuspendForCutscene 0x0067C980: 0x0067CAB1; CutscenePlayer::Update 0x007E3F76]
 #[test]
 fn a_cut_gives_the_rest_of_its_area_the_emit_value() {
     for emit in [true, false] {

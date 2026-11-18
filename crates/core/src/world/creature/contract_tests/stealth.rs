@@ -99,10 +99,10 @@ fn a_hostile_lost_to_its_stealth_arms_the_countdown_afresh() {
     }
 }
 
-/// If an update meets no stealthed hostile and lets none go for its stealth, then perception shall zero the creature's stealth
-/// countdown at that update, so the next one met is announced at once. [UpdatePerception 0x006B8CFE, after the lost
-/// walk 0x006B8C10 and the newcomers 0x006B8CF0; FindPerceptionNewcomers passes a hostile out of sight before its stealth
-/// test, 0x006B88ED]
+/// If an update meets no stealthed hostile and lets none go for its stealth, then perception shall zero the creature's
+/// stealth countdown at that update, so the next one met is announced at once. [UpdatePerception 0x006B8CFE, after the
+/// lost walk 0x006B8C10 and the newcomers 0x006B8CF0; FindPerceptionNewcomers passes a hostile out of sight before its
+/// stealth test, 0x006B88ED]
 #[test]
 fn an_update_meeting_no_stealthed_hostile_zeroes_the_countdown() {
     // (case, the steps the hostile is out of sight, the steps it is announced at)

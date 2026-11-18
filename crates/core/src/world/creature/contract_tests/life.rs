@@ -193,8 +193,8 @@ fn set_max_health_to_0_runs_no_death() {
 }
 
 /// When a save's load ends on a creature with a death on top and health above 0, the creature shall immediately die
-/// through the notified write, its perception emptied and the host told (an immortal one held at 1). [LoadFromStruct 0x006BE980: HasTopDeathEffect(false) 0x0079F4A0, SetCurrentHealth(0, 1) 0x006A7DD0,
-/// 0x006BEBA9-0x006BEBCF]
+/// through the notified write, its perception emptied and the host told (an immortal one held at 1). [LoadFromStruct
+/// 0x006BE980: HasTopDeathEffect(false) 0x0079F4A0, SetCurrentHealth(0, 1) 0x006A7DD0, 0x006BEBA9-0x006BEBCF]
 #[test]
 fn a_creature_saved_dead_is_dead_after_the_load() {
     struct Case {

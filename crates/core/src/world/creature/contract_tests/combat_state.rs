@@ -75,9 +75,9 @@ struct Fighting {
     fighting: bool,
 }
 
-/// When a script sets a creature's combat state, the creature shall immediately be in combat exactly for 1, and fighting
-/// for any value but 0. [SetCombatState 0x006AE0A0: InCombat +0x624 to state == 1 at 0x006AE0D7-0x006AE0EC; IsInCombat
-/// 0x006A2580; the threat update's and the AI level's not-0, 0x006AB620, 0x006A53E0]
+/// When a script sets a creature's combat state, the creature shall immediately be in combat exactly for 1, and
+/// fighting for any value but 0. [SetCombatState 0x006AE0A0: InCombat +0x624 to state == 1 at 0x006AE0D7-0x006AE0EC;
+/// IsInCombat 0x006A2580; the threat update's and the AI level's not-0, 0x006AB620, 0x006A53E0]
 #[test]
 fn a_creature_is_in_combat_for_1_alone() {
     #[rustfmt::skip]

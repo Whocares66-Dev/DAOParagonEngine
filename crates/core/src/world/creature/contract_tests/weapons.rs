@@ -1,5 +1,6 @@
-//! The creature's requirements: its drawn weapons, the hands' bytes the equip events move, what a script reads of them, and
-//! the re-checks against the template (`CCCreature::UpdateWeaponTrees`, `RefreshWieldedWeapons`, `RecheckWeaponsDrawn`).
+//! The creature's requirements: its drawn weapons, the hands' bytes the equip events move, what a script reads of them,
+//! and the re-checks against the template (`CCCreature::UpdateWeaponTrees`, `RefreshWieldedWeapons`,
+//! `RecheckWeaponsDrawn`).
 
 use super::*;
 use crate::game::combat::combat_data::WeaponSet;
@@ -150,9 +151,9 @@ fn the_weapon_style_is_the_records_as_written() {
     }
 }
 
-/// When an item is equipped or unequipped, the creature shall immediately keep drawn weapons drawn for a slot other than
-/// the two weapon hands (both draws raised again), and sheathe both hands otherwise. [RefreshWieldedWeapons 0x006A6640;
-/// OnItemEquipped 0x006C16E0, OnItemUnequipped 0x006C19F0]
+/// When an item is equipped or unequipped, the creature shall immediately keep drawn weapons drawn for a slot other
+/// than the two weapon hands (both draws raised again), and sheathe both hands otherwise. [RefreshWieldedWeapons
+/// 0x006A6640; OnItemEquipped 0x006C16E0, OnItemUnequipped 0x006C19F0]
 #[test]
 fn a_change_of_gear_keeps_or_sheathes_the_weapons() {
     struct Row {
@@ -276,8 +277,8 @@ fn the_model_load_draws_a_drawn_templates_weapons() {
     }
 }
 
-/// When the instant re-check runs forced, the creature shall immediately raise both draws for a drawn template, drawn or
-/// not, answering the host Drawn (its combat trees), and move nothing for a template not drawn. [RecheckWeaponsDrawn
+/// When the instant re-check runs forced, the creature shall immediately raise both draws for a drawn template, drawn
+/// or not, answering the host Drawn (its combat trees), and move nothing for a template not drawn. [RecheckWeaponsDrawn
 /// 0x006A8580: 0x006A85B7, 0x006A85E6, 0x006A85EC]
 #[test]
 fn the_forced_instant_recheck_draws_a_drawn_template_again() {

@@ -82,9 +82,10 @@ fn a_new_gender_rebuilds_the_model() {
     }
 }
 
-/// When a script sets the party leader's gender to a new value, the creature shall immediately order the talk tables
-/// by it, female for 2; a creature not the leader leaves them as they were. [CCCreature::SetGender 0x006A68C0 at 0x0065A56E:
-/// the leader's test 0x006A68F2, 0x006A68F5; CMP 2 at 0x006A68FD; CTlkTable::SetGender 0x006A6904, 0x006A691A]
+/// When a script sets the party leader's gender to a new value, the creature shall immediately order the talk tables by
+/// it, female for 2; a creature not the leader leaves them as they were. [CCCreature::SetGender 0x006A68C0 at
+/// 0x0065A56E: the leader's test 0x006A68F2, 0x006A68F5; CMP 2 at 0x006A68FD; CTlkTable::SetGender 0x006A6904,
+/// 0x006A691A]
 #[test]
 fn the_leaders_gender_orders_the_talk_tables() {
     /// Who a call is on: the hero, the leader at first, or another creature.

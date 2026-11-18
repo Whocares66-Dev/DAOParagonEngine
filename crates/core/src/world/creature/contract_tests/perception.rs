@@ -112,9 +112,9 @@ fn a_newcomer_in_range_is_taken_in_by_the_rules_of_its_kind() {
     }
 }
 
-/// When a creature's range is the one its template gives, perception shall take in a newcomer within that range in three
-/// dimensions and pass by one past it. [FindPerceptionNewcomers 0x006B8540: 0x006B8790-0x006B879D; the stats' +0x68,
-/// LoadFromTemplate 0x0071F60D]
+/// When a creature's range is the one its template gives, perception shall at its next update take in a newcomer within
+/// that range in three dimensions and pass by one past it. [FindPerceptionNewcomers 0x006B8540: 0x006B8790-0x006B879D;
+/// the stats' +0x68, LoadFromTemplate 0x0071F60D]
 #[test]
 fn a_newcomer_is_met_within_the_creatures_own_range() {
     // (case, range, a hostile 35 m off at (0, 28, 21) taken in or not)
@@ -143,8 +143,8 @@ fn a_creature_is_taken_in_once_and_never_itself() {
 }
 
 /// In a mode other than explore or combat, perception shall never take a newcomer in; at the creature's first update in
-/// explore or combat it shall take each in with its APPEAR. [UpdatePerception 0x006B89B0, called through the mode's slot
-/// +0x4C at 0x006BE786: GameModeExplore and GameModeCombat alone]
+/// explore or combat it shall take each in with its APPEAR. [UpdatePerception 0x006B89B0, called through the mode's
+/// slot +0x4C at 0x006BE786: GameModeExplore and GameModeCombat alone]
 #[test]
 fn nothing_is_perceived_outside_explore_and_combat() {
     for held in [GameMode::Dialog, GameMode::Loading, GameMode::Cutscene] {
@@ -218,8 +218,8 @@ fn put_21_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
 
 /// When a creature's update finds one it perceives changed as the row says, perception shall immediately let it go with
 /// DISAPPEAR (26), its int 0 the hostility then, or keep it and queue nothing. [UpdatePerception 0x006B89B0: the walk
-/// 0x006B8AE1, DISAPPEAR 0x006B8BCA, 0x006B8BEA; IsStillPerceived 0x006A8D60: 60.0 on the ground (0x00ADEF18, Distance2D
-/// 0x0067A000), no range and no segment asked (0x006A8E8E)]
+/// 0x006B8AE1, DISAPPEAR 0x006B8BCA, 0x006B8BEA; IsStillPerceived 0x006A8D60: 60.0 on the ground (0x00ADEF18,
+/// Distance2D 0x0067A000), no range and no segment asked (0x006A8E8E)]
 #[test]
 fn a_perceived_creature_is_let_go_by_the_rules_of_staying() {
     // (case, its group, the change, DISAPPEAR's int 0 where it is let go)
@@ -319,9 +319,9 @@ fn leaves_every_room(_: &mut World, s: &mut Sight, me: u32) {
     s.unseen_rooms.push((me, me));
 }
 
-/// Whenever a creature is dead, in no area or in no room, perception shall change nothing at its update: its set stands,
-/// it takes in no newcomer and it is told nothing. [UpdatePerception 0x006B89B0: dead 0x006B89F8, no area 0x006B8A0B, no
-/// room 0x006B8A1D, each to 0x006B8D08]
+/// Whenever a creature is dead, in no area or in no room, perception shall at its next update change nothing: its set
+/// stands, it takes in no newcomer and it is told nothing. [UpdatePerception 0x006B89B0: dead 0x006B89F8, no area
+/// 0x006B8A0B, no room 0x006B8A1D, each to 0x006B8D08]
 #[test]
 fn a_dead_arealess_or_roomless_perceiver_keeps_its_set() {
     // (case, what puts it so, the friend still in its set after: the death empties the set)
@@ -369,8 +369,8 @@ enum Role {
     Bystander = 1,
 }
 
-/// What becomes of the other: taken in with its APPEAR and later its DISAPPEAR, taken in with neither, or never taken in
-/// (the perceiver not updated).
+/// What becomes of the other: taken in with its APPEAR and later its DISAPPEAR, taken in with neither, or never taken
+/// in (the perceiver not updated).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Outcome {
     Told,
@@ -379,8 +379,8 @@ enum Outcome {
 }
 
 /// If one of two creatures has combatant type 1 and the other is no active party member, then perception shall never
-/// queue APPEAR or DISAPPEAR between them. [SendPerceptionAppear 0x006AFCF0; UpdatePerception 0x006B8B3B-0x006B8B88, the
-/// member's exception 0x006B8B53; CCCreature::Update's combatant block 0x006BE77F]
+/// queue APPEAR or DISAPPEAR between them. [SendPerceptionAppear 0x006AFCF0; UpdatePerception 0x006B8B3B-0x006B8B88,
+/// the member's exception 0x006B8B53; CCCreature::Update's combatant block 0x006BE77F]
 #[test]
 fn a_non_combatant_outside_the_party_is_neither_told_of_nor_told() {
     use {Outcome::*, Role::*, Side::*};
@@ -579,9 +579,9 @@ fn hostile_walks_off(w: &mut World, foe: u32) {
     w.get_mut(foe).unwrap().position = Vec3::new(60.5, 0.0, 0.0);
 }
 
-/// While a party member perceives a hostile, perception shall answer IsPartyPerceivingHostiles 1, and 0 from the update
-/// that lets the last one go. [IsPartyPerceivingHostiles 0x0062F9F0 over the members' sets; IsStillPerceived 0x006A8D60
-/// with its 60.0]
+/// While a party member perceives a hostile, perception shall immediately answer IsPartyPerceivingHostiles 1, and 0
+/// from the update that lets the last one go. [IsPartyPerceivingHostiles 0x0062F9F0 over the members' sets;
+/// IsStillPerceived 0x006A8D60 with its 60.0]
 #[test]
 fn the_party_perceives_a_hostile_until_its_last_is_let_go() {
     const CASES: [(&str, End); 2] = [("dies", hostile_dies), ("walks 60.5 m off", hostile_walks_off)];
@@ -608,9 +608,9 @@ fn the_party_perceives_a_hostile_until_its_last_is_let_go() {
     }
 }
 
-/// When a perceiver's room sees no room under a branch of its area's creature tree, perception shall take in no one under
-/// it; once its room sees one of them, it shall. [the branch masks KDCreatureBranch::GetNodeMasks 0x0067E420;
-/// FindPerceptionNewcomers' query with the perceiver's room's mask 0x006B8674]
+/// When a perceiver's room sees no room under a branch of its area's creature tree, perception shall at its next update
+/// take in no one under it; once its room sees one of them, it shall. [the branch masks KDCreatureBranch::GetNodeMasks
+/// 0x0067E420; FindPerceptionNewcomers' query with the perceiver's room's mask 0x006B8674]
 #[test]
 fn a_perceivers_query_passes_by_a_branch_of_rooms_its_room_cannot_see() {
     use crate::world::rooms::RoomMask;
@@ -644,8 +644,8 @@ enum Blocks {
     Clear,
 }
 
-/// Whenever a door is active and its state controller's row for its state has BlockVis, perception shall find it
-/// blocking sight; open or inactive, it shall not. [0x0074BCC0; statecnt_door's BlockVis column]
+/// Whenever a door is active and its state controller's row for its state has BlockVis, perception shall immediately
+/// find it blocking sight; open or inactive, it shall not. [0x0074BCC0; statecnt_door's BlockVis column]
 #[test]
 fn a_door_blocks_sight_while_closed_and_active() {
     let rows = crate::test_support::Placeables::default()

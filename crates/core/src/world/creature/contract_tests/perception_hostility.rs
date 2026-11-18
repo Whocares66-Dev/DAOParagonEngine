@@ -1,6 +1,6 @@
 //! The creature's requirements: perception and hostility, the APPEAR announced again when a change of group or of group
-//! hostility changes how two creatures stand (`OnGroupChanged` 0x006B8250, `RefreshPerceptionForGroupChange` 0x0064B750,
-//! `QueuePerceivedOfGroup` 0x006B8470, the pending list +0xC28), and the hostility APPEAR carries.
+//! hostility changes how two creatures stand (`OnGroupChanged` 0x006B8250, `RefreshPerceptionForGroupChange`
+//! 0x0064B750, `QueuePerceivedOfGroup` 0x006B8470, the pending list +0xC28), and the hostility APPEAR carries.
 
 use super::*;
 use crate::scripting::commands::names::SET_REACTION_OVERRIDE;
@@ -21,7 +21,8 @@ enum Override {
     OfOne,
 }
 
-/// The APPEARs told again (int 2 = 1) since the last look, taken for every creature at once: (to, of), in the order told.
+/// The APPEARs told again (int 2 = 1) since the last look, taken for every creature at once: (to, of), in the order
+/// told.
 struct ToldAgain(Vec<(u32, u32)>);
 
 impl ToldAgain {
@@ -177,9 +178,9 @@ fn a_reaction_override_is_announced_to_no_one() {
     assert!(again.to(me).is_empty() && again.to(other).is_empty());
 }
 
-/// When a creature first perceives another, perception shall queue APPEAR with int 0 the hostility: between two groups
-/// an override on either side decides (1 hostile), else the matrix. [SendPerceptionAppear 0x006AFDAE; IsObjectHostile
-/// 0x006A2B80 to 0x0064BB40]
+/// When a creature first perceives another, perception shall immediately queue APPEAR with int 0 the hostility: between
+/// two groups an override on either side decides (1 hostile), else the matrix. [SendPerceptionAppear 0x006AFDAE;
+/// IsObjectHostile 0x006A2B80 to 0x0064BB40]
 #[test]
 fn appear_carries_the_perceivers_hostility() {
     // (case, the other's group, an override on `me`, an override on the other, int 0)

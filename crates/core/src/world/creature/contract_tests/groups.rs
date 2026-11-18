@@ -89,9 +89,9 @@ struct Ask {
 }
 
 /// When a script asks GetGroupHostility of two groups, the creature shall immediately answer one int: 1 if the higher
-/// group's row holds the lower, else 0, whichever is given first. [GETGROUPHOSTILITY 0x0065B920: 0x0065B931, 0x0065B951,
-/// 0x0065B982; ForScript_GetGroupHostility 0x0064B9A0: itself 0x0064B9AA, the higher's row 0x0064B9AE-0x0064B9C2, no row
-/// 0x0064B9BC; HostilityRow::IsHostileTo 0x0064B810; FindGroupIndex 0x0064B5B0]
+/// group's row holds the lower, else 0, whichever is given first. [GETGROUPHOSTILITY 0x0065B920: 0x0065B931,
+/// 0x0065B951, 0x0065B982; ForScript_GetGroupHostility 0x0064B9A0: itself 0x0064B9AA, the higher's row
+/// 0x0064B9AE-0x0064B9C2, no row 0x0064B9BC; HostilityRow::IsHostileTo 0x0064B810; FindGroupIndex 0x0064B5B0]
 #[test]
 fn group_hostility_answers_whether_the_higher_groups_row_holds_the_lower() {
     #[rustfmt::skip]
@@ -140,8 +140,8 @@ fn group_hostility_answers_whether_the_higher_groups_row_holds_the_lower() {
 }
 
 /// In a new game, the creature shall immediately answer GetGroupHostility 1 for GROUP_HOSTILE with GROUP_PC and with
-/// GROUP_FRIENDLY, and 0 for every other pair. [AIMaster::InitHostilityTable 0x0064BDE0: group 0's row empty, 0x0064BE4E;
-/// module_core's MODULE_LOAD sets the two pairs through ForScript_SetGroupHostility 0x0064C060]
+/// GROUP_FRIENDLY, and 0 for every other pair. [AIMaster::InitHostilityTable 0x0064BDE0: group 0's row empty,
+/// 0x0064BE4E; module_core's MODULE_LOAD sets the two pairs through ForScript_SetGroupHostility 0x0064C060]
 #[test]
 fn a_new_game_holds_the_module_loads_two_hostile_pairs() {
     let (mut w, _) = world();
@@ -162,8 +162,8 @@ struct Set {
 }
 
 /// When a script sets two different groups' hostility, the creature shall immediately answer them hostile for the value
-/// 1 and not hostile for any other, asked either way round. [ForScript_SetGroupHostility 0x0064C060: the higher group's row
-/// 0x0064C092-0x0064C0C9, AddHostileGroup 0x0064BC00 at 0x0064C0D3, RemoveHostileGroup 0x0064BB10 at 0x0064C0DA]
+/// 1 and not hostile for any other, asked either way round. [ForScript_SetGroupHostility 0x0064C060: the higher group's
+/// row 0x0064C092-0x0064C0C9, AddHostileGroup 0x0064BC00 at 0x0064C0D3, RemoveHostileGroup 0x0064BB10 at 0x0064C0DA]
 #[test]
 fn setting_group_hostility_makes_the_pair_hostile_for_1_alone() {
     #[rustfmt::skip]
@@ -267,9 +267,10 @@ struct Held {
     value: i32,
 }
 
-/// If a script sets a pair's hostility to the 0 or 1 it already answers, then the creature shall never file a row for it
-/// nor tell a perceiver of either group anything at the next update. [ForScript_SetGroupHostility 0x0064C060: the raw
-/// compare with GetGroupHostility 0x0064C085, the return 0x0064C087 before RefreshPerceptionForGroupChange 0x0064C0DF]
+/// If a script sets a pair's hostility to the 0 or 1 it already answers, then the creature shall never file a row for
+/// it nor tell a perceiver of either group anything at the next update. [ForScript_SetGroupHostility 0x0064C060: the
+/// raw compare with GetGroupHostility 0x0064C085, the return 0x0064C087 before RefreshPerceptionForGroupChange
+/// 0x0064C0DF]
 #[test]
 fn the_hostility_held_files_no_row_and_tells_no_one() {
     #[rustfmt::skip]
@@ -333,9 +334,9 @@ struct Saved {
 }
 
 /// When a game is saved, the creature shall immediately write a row for groups 0, 1 and 2 and for each group a script
-/// filed as the higher of a pair, each listing in ascending order the lower groups it is hostile to. [GroupHostility::Save
-/// 0x0064C260; HostilityRow::Save 0x0064B690: the group 0x0064B6A4, the list sized 0x0064B6E3-0x0064B6F4, element i
-/// 0x0064B718, an empty row 0x0064B6FD; FindGroupIndex 0x0064B5B0's sorted row]
+/// filed as the higher of a pair, each listing in ascending order the lower groups it is hostile to.
+/// [GroupHostility::Save 0x0064C260; HostilityRow::Save 0x0064B690: the group 0x0064B6A4, the list sized
+/// 0x0064B6E3-0x0064B6F4, element i 0x0064B718, an empty row 0x0064B6FD; FindGroupIndex 0x0064B5B0's sorted row]
 #[test]
 fn a_save_holds_a_row_for_groups_0_to_2_and_each_group_filed() {
     #[rustfmt::skip]
@@ -357,8 +358,8 @@ fn a_save_holds_a_row_for_groups_0_to_2_and_each_group_filed() {
 }
 
 /// When a game is saved, the creature shall immediately write its group rows in ascending order of the group read as
-/// unsigned, a negative group's last. [AIMaster::FindOrCreateHostilityRow 0x0064BF00: JNC and JBE at 0x0064BFD6, 0x0064BFDC; the
-/// push after the last 0x0064C00A, the insert before the first greater 0x0064C041]
+/// unsigned, a negative group's last. [AIMaster::FindOrCreateHostilityRow 0x0064BF00: JNC and JBE at 0x0064BFD6,
+/// 0x0064BFDC; the push after the last 0x0064C00A, the insert before the first greater 0x0064C041]
 #[test]
 fn a_saves_group_rows_are_in_unsigned_order() {
     let (mut w, _) = world();
@@ -378,9 +379,9 @@ struct Loaded {
 }
 
 /// When a save's group rows are loaded, the creature shall immediately answer hostile exactly the pairs whose higher
-/// group's row lists the lower, nothing held before kept. [GroupHostility::Load 0x0064C310: ClearHostility 0x0064BE80 at
-/// 0x0064C343, a row each element 0x0064C3AA; HostilityRow::Load 0x0064BD20: 0x0064BD53, AddHostileGroup at 0x0064BD80;
-/// AIMaster::IsCreatureHostileToGroup 0x0064B9E0]
+/// group's row lists the lower, nothing held before kept. [GroupHostility::Load 0x0064C310: ClearHostility 0x0064BE80
+/// at 0x0064C343, a row each element 0x0064C3AA; HostilityRow::Load 0x0064BD20: 0x0064BD53, AddHostileGroup at
+/// 0x0064BD80; AIMaster::IsCreatureHostileToGroup 0x0064B9E0]
 #[test]
 fn a_load_makes_the_matrix_of_the_saved_rows_alone() {
     #[rustfmt::skip]
@@ -450,9 +451,9 @@ struct Override {
     hostile: i32,
 }
 
-/// When a script gives a creature a reaction override, the creature shall immediately answer IsObjectHostile of it 1 for
-/// a last override of 1 and 0 for any other, whatever the groups. [SETREACTIONOVERRIDE 0x0065BB70: the flag at 0x0065BBB8,
-/// the raw value at 0x0065BBC6; IsObjectHostile 0x0064B900]
+/// When a script gives a creature a reaction override, the creature shall immediately answer IsObjectHostile of it 1
+/// for a last override of 1 and 0 for any other, whatever the groups. [SETREACTIONOVERRIDE 0x0065BB70: the flag at
+/// 0x0065BBB8, the raw value at 0x0065BBC6; IsObjectHostile 0x0064B900]
 #[test]
 fn a_reaction_override_of_1_is_hostile_and_any_other_value_not() {
     #[rustfmt::skip]
@@ -481,8 +482,9 @@ fn a_reaction_override_of_1_is_hostile_and_any_other_value_not() {
 }
 
 /// When a script sets a reaction override, the creature shall immediately store the value raw on the object its id
-/// names, any kind found, and on no other, pushing nothing. [SETREACTIONOVERRIDE 0x0065BB70: the object popped 0x0065BB7D,
-/// the int 0x0065BB9C, GetObjectById 0x005D5BE0 and no object 0x0065BBB6, the stores 0x0065BBB8, 0x0065BBC6]
+/// names, any kind found, and on no other, pushing nothing. [SETREACTIONOVERRIDE 0x0065BB70: the object popped
+/// 0x0065BB7D, the int 0x0065BB9C, GetObjectById 0x005D5BE0 and no object 0x0065BBB6, the stores 0x0065BBB8,
+/// 0x0065BBC6]
 #[test]
 fn a_reaction_override_is_stored_on_the_object_named() {
     let (mut w, area) = world();

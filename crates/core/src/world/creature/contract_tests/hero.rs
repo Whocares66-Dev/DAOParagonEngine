@@ -92,9 +92,10 @@ fn a_destroy_spares_a_char_type_1_creature() {
     }
 }
 
-/// When a creature is made, the creature shall immediately answer a script's reads with its constructor's values: IsHero
-/// 0, GetCombatState 0, GetStealthEnabled 0, and IsPerceiving 0 for any creature. [CCCreature::InitMembers 0x006B4070:
-/// CharType 0x006B453E, SetCombatState(0) 0x006B4597, stealth +0x7F0 0x006B4545, the perceived set +0xC18 0x006B457F]
+/// When a creature is made, the creature shall immediately answer a script's reads with its constructor's values:
+/// IsHero 0, GetCombatState 0, GetStealthEnabled 0, and IsPerceiving 0 for any creature. [CCCreature::InitMembers
+/// 0x006B4070: CharType 0x006B453E, SetCombatState(0) 0x006B4597, stealth +0x7F0 0x006B4545, the perceived set +0xC18
+/// 0x006B457F]
 #[test]
 fn a_creature_made_answers_its_constructors_values() {
     struct Case {
@@ -151,7 +152,8 @@ fn restore_state_makes_the_heros_backpack_droppable() {
 }
 
 /// When RestoreState runs on a creature, the creature shall immediately hold the AI level its chooser gives, 4 for the
-/// controlled creature and 1 for one in its area, less 1 while dead. [CCCreature::RestoreState 0x006A8AC0: UpdateAILevel (slot +0x154) 0x006A53E0 at 0x006A8B5D; 0x007C49B0]
+/// controlled creature and 1 for one in its area, less 1 while dead. [CCCreature::RestoreState 0x006A8AC0:
+/// UpdateAILevel (slot +0x154) 0x006A53E0 at 0x006A8B5D; 0x007C49B0]
 #[test]
 fn restore_state_chooses_the_ai_level() {
     struct Case {

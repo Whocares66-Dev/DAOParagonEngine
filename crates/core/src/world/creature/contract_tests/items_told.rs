@@ -60,9 +60,9 @@ fn case(name: &'static str, who: Holder, party: bool, told: bool, to_controlled:
 }
 
 /// When an item leaves a creature, the creature shall immediately queue INVENTORY_REMOVED to itself only with no party
-/// or as a member of the active party, the flags put back after. [CCCreature::OnItemRemoved 0x006A2FA0: GetParty 0x006A2CC0, the JZ at 0x006A2FD4, IsInParty 0x00631830, the
-/// JNZ at 0x006A2FF2, the flag 0x2 at 0x006A2FFB, put back at 0x006A301B; RaiseInventoryRemovedEvent 0x00763240 at
-/// 0x00763263; CCPlaceable::OnItemRemoved 0x0074FC60]
+/// or as a member of the active party, the flags put back after. [CCCreature::OnItemRemoved 0x006A2FA0: GetParty
+/// 0x006A2CC0, the JZ at 0x006A2FD4, IsInParty 0x00631830, the JNZ at 0x006A2FF2, the flag 0x2 at 0x006A2FFB, put back
+/// at 0x006A301B; RaiseInventoryRemovedEvent 0x00763240 at 0x00763263; CCPlaceable::OnItemRemoved 0x0074FC60]
 #[test]
 fn a_removal_is_told_to_a_member_or_with_no_party() {
     let cases = [
@@ -91,10 +91,11 @@ fn a_removal_is_told_to_a_member_or_with_no_party() {
     }
 }
 
-/// When an item is added to a creature, the creature shall immediately place it and queue INVENTORY_ADDED to itself only
-/// as a member of the active party (to the controlled creature for a member at camp). [CCCreature::OnItemAdded 0x006A2EE0: GetParty 0x006A2CC0, the JZ at 0x006A2F14, IsInParty 0x00631830, the JZ at
-/// 0x006A2F32, the flag 0x2 at 0x006A2F5B put back at 0x006A2F7B; RaiseInventoryAddedEvent 0x00763100 at 0x00763123;
-/// CCParty::OnItemAdded 0x006313A0 telling the controlled creature at 0x00631415]
+/// When an item is added to a creature, the creature shall immediately place it and queue INVENTORY_ADDED to itself
+/// only as a member of the active party (to the controlled creature for a member at camp). [CCCreature::OnItemAdded
+/// 0x006A2EE0: GetParty 0x006A2CC0, the JZ at 0x006A2F14, IsInParty 0x00631830, the JZ at 0x006A2F32, the flag 0x2 at
+/// 0x006A2F5B put back at 0x006A2F7B; RaiseInventoryAddedEvent 0x00763100 at 0x00763123; CCParty::OnItemAdded
+/// 0x006313A0 telling the controlled creature at 0x00631415]
 #[test]
 fn an_add_is_told_to_an_active_member_alone() {
     let cases = [

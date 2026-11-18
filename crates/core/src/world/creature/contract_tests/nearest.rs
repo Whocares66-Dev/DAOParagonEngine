@@ -145,9 +145,10 @@ fn get_nearest_objects_answers_what_its_filters_pass() {
     }
 }
 
-/// When a script asks GetNearestObject of a source, the creature shall immediately answer the first `count` found, those
-/// at one distance in the order the walk outward over the area's x-sorted list meets them. [GetNearestObjects 0x006849C0: the walk 0x00684D71-0x00684DA3, the tie 0x00684D2F;
-/// FindObjectIndexByX 0x0067CD00 at 0x0067CD83; the caller's cut 0x00671828]
+/// When a script asks GetNearestObject of a source, the creature shall immediately answer the first `count` found,
+/// those at one distance in the order the walk outward over the area's x-sorted list meets them. [GetNearestObjects
+/// 0x006849C0: the walk 0x00684D71-0x00684DA3, the tie 0x00684D2F; FindObjectIndexByX 0x0067CD00 at 0x0067CD83; the
+/// caller's cut 0x00671828]
 #[test]
 fn get_nearest_object_orders_ties_by_the_walk() {
     struct Case {
@@ -193,9 +194,9 @@ fn get_nearest_object_orders_ties_by_the_walk() {
     }
 }
 
-/// When a script asks UT_GetNearestObjectByTag of two objects of the tag at one distance, the creature shall immediately
-/// answer the one the x-sorted walk meets first, the greater x, not the lower id. [UT_GetNearestObjectByTag 0x0066DB20:
-/// GetNearestObjects called at 0x0066DC0A]
+/// When a script asks UT_GetNearestObjectByTag of two objects of the tag at one distance, the creature shall
+/// immediately answer the one the x-sorted walk meets first, the greater x, not the lower id. [UT_GetNearestObjectByTag
+/// 0x0066DB20: GetNearestObjects called at 0x0066DC0A]
 #[test]
 fn ut_get_nearest_object_by_tag_breaks_a_tie_by_the_walk() {
     let (mut w, area) = world();

@@ -1,6 +1,6 @@
 //! The creature's requirements: its selection ring, the row chosen and when it is placed again or taken away
-//! (`CCCreature::UpdateSelectionRing`, `SetSelectionVfx`, `SetActive`, `SetLocation`, `SetCursorTargeted`, and the explore
-//! mode's slot 0x40 that lets the rings show).
+//! (`CCCreature::UpdateSelectionRing`, `SetSelectionVfx`, `SetActive`, `SetLocation`, `SetCursorTargeted`, and the
+//! explore mode's slot 0x40 that lets the rings show).
 
 use super::*;
 use crate::world::creature::selection_ring::{
@@ -142,9 +142,9 @@ fn activation_and_a_move_place_the_ring_again() {
     }
 }
 
-/// In the explore mode, the creature shall show its ring only while the mode is combat, the camera is in the tactical
-/// view, or RadialPartySelectMode (input 0x3A) is held. [GameModeExplore slot 0x40 0x0070B540: 0x0070B545, 0x0070B55E,
-/// 0x0070B573, 0x0070B57A, 0x0070B57C, 0x0070B580]
+/// In the explore mode, the creature shall immediately show its ring only while the mode is combat, the camera is in
+/// the tactical view, or RadialPartySelectMode (input 0x3A) is held. [GameModeExplore slot 0x40 0x0070B540: 0x0070B545,
+/// 0x0070B55E, 0x0070B573, 0x0070B57A, 0x0070B57C, 0x0070B580]
 #[test]
 fn the_explore_mode_shows_the_rings_in_combat_the_tactical_view_or_the_radial() {
     for combat in [false, true] {
