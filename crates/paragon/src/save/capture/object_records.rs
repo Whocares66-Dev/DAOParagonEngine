@@ -245,7 +245,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         module_overrides: String::new(),
         appearance: SavedAppearance {
             kind: (o.appearance > 0).then_some(o.appearance),
-            gender: state("gender"),
+            gender: Some(o.creature.identity.gender),
             // The appearance's original row (+0x5A, SavegameAppearanceOriginalType 16327, written always by
             // 0x00748E90): as SetAppearanceType last made it, else the row itself. [I] That +0x5A starts as the
             // template's row (the template load's write of it is not read).
