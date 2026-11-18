@@ -354,7 +354,7 @@ fn modify_property_applied_and_removed() {
         .get_mut(c)
         .unwrap()
         .properties
-        .insert((5, crate::game::effects::modify_property::VALUE_BASE), 10.0);
+        .store(5, crate::game::effects::modify_property::VALUE_BASE, 10.0);
     // e = EffectModifyProperty(5, 2.0, -1000, 1.5, 0, 0.0); ApplyEffectModifyProperty(e).
     let stack = run(
         &mut world,
@@ -384,7 +384,8 @@ fn modify_property_applied_and_removed() {
     let total = crate::game::combat::property(o, 5, crate::game::effects::modify_property::VALUE_TOTAL);
     assert_eq!(
         (
-            o.properties[&(5, crate::game::effects::modify_property::VALUE_MODIFIER)],
+            o.properties
+                .value(5, crate::game::effects::modify_property::VALUE_MODIFIER),
             total
         ),
         (2.0, 12.0)
@@ -412,9 +413,9 @@ fn modify_property_applied_and_removed() {
     let p = &world.get(c).unwrap().properties;
     assert_eq!(
         (
-            p[&(5, crate::game::effects::modify_property::VALUE_MODIFIER)],
-            p[&(1, crate::game::effects::modify_property::VALUE_MODIFIER)],
-            p[&(6, crate::game::effects::modify_property::VALUE_MODIFIER)]
+            p.value(5, crate::game::effects::modify_property::VALUE_MODIFIER),
+            p.value(1, crate::game::effects::modify_property::VALUE_MODIFIER),
+            p.value(6, crate::game::effects::modify_property::VALUE_MODIFIER)
         ),
         (5.5, 1.5, 1.5)
     );
@@ -440,9 +441,9 @@ fn modify_property_applied_and_removed() {
     let p = &o.properties;
     assert_eq!(
         (
-            p[&(5, crate::game::effects::modify_property::VALUE_MODIFIER)],
+            p.value(5, crate::game::effects::modify_property::VALUE_MODIFIER),
             crate::game::combat::property(o, 5, crate::game::effects::modify_property::VALUE_TOTAL),
-            p[&(1, crate::game::effects::modify_property::VALUE_MODIFIER)]
+            p.value(1, crate::game::effects::modify_property::VALUE_MODIFIER)
         ),
         (0.0, 10.0, 0.0)
     );
@@ -2189,8 +2190,12 @@ fn a_death_effect_makes_an_immortal_creature_mortal() {
     apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
     assert_eq!(crate::world::creature::immortal::is_immortal(&world, victim), 0);
     assert_eq!(
-        world.get(victim).unwrap().state[crate::world::creature::immortal::HEALTH_MINIMUM],
-        0
+        world
+            .get(victim)
+            .unwrap()
+            .properties
+            .minimum_current(crate::game::combat::HEALTH),
+        0.0
     );
 }
 

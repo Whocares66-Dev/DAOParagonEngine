@@ -1554,7 +1554,7 @@ fn a_taken_corpse_is_reset() {
         o.state.insert("team", 7);
         o.state.insert("team_original", 2);
         o.properties
-            .insert((crate::game::combat::HEALTH, crate::world::properties::TOTAL), 30.0);
+            .store(crate::game::combat::HEALTH, crate::world::properties::TOTAL, 30.0);
     }
     w.set_dead_for_test(first, true);
     assert!(w.creature_dead(first));
@@ -6476,8 +6476,8 @@ mod pooled_creature {
             let x = w.get_mut(id).unwrap();
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
-            x.properties.insert((crate::game::combat::HEALTH, BASE), 50.0);
-            x.properties.insert((crate::game::combat::HEALTH, CURRENT), 5.0);
+            x.properties.store(crate::game::combat::HEALTH, BASE, 50.0);
+            x.properties.store(crate::game::combat::HEALTH, CURRENT, 5.0);
         }
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
@@ -6494,8 +6494,8 @@ mod pooled_creature {
         let (mut w, _, id) = pooled_world();
         {
             let x = w.get_mut(id).unwrap();
-            x.properties.insert((crate::game::combat::HEALTH, BASE), 50.0);
-            x.properties.insert((crate::game::combat::HEALTH, CURRENT), 5.0);
+            x.properties.store(crate::game::combat::HEALTH, BASE, 50.0);
+            x.properties.store(crate::game::combat::HEALTH, CURRENT, 5.0);
         }
         w.set_pool_available(id, false);
         let mut f = Functions::new(&mut w);
@@ -6511,8 +6511,8 @@ mod pooled_creature {
         let (mut w, _, id) = pooled_world();
         {
             let x = w.get_mut(id).unwrap();
-            x.properties.insert((8, BASE), 12.0);
-            x.properties.insert((8, CURRENT), 3.0);
+            x.properties.store(8, BASE, 12.0);
+            x.properties.store(8, CURRENT, 3.0);
         }
         w.set_pool_available(id, false);
         let mut f = Functions::new(&mut w);
@@ -6525,7 +6525,9 @@ mod pooled_creature {
     /// set to its total, and the team and the idle play go on.
     #[test]
     fn reset_pooled_creature_0x006ab9c1_stores_nothing_for_a_property_it_lacks() {
-        use crate::world::properties::{BASE, CURRENT, Kind, Row};
+        use crate::world::properties::definitions::Row;
+        use crate::world::properties::property::Kind;
+        use crate::world::properties::{BASE, CURRENT};
         let (mut w, _, id) = pooled_world();
         // The table read, with a health row and none for property 8.
         let health = Row {
@@ -6536,13 +6538,11 @@ mod pooled_creature {
             regen: 0,
             regen_combat: 0,
         };
-        w.property_rows = Some(std::sync::Arc::new(
-            [(crate::game::combat::HEALTH, health)].into_iter().collect(),
-        ));
+        w.set_property_rows([(crate::game::combat::HEALTH, health)].into_iter().collect());
         {
             let x = w.get_mut(id).unwrap();
-            x.properties.insert((crate::game::combat::HEALTH, BASE), 50.0);
-            x.properties.insert((crate::game::combat::HEALTH, CURRENT), 5.0);
+            x.properties.store(crate::game::combat::HEALTH, BASE, 50.0);
+            x.properties.store(crate::game::combat::HEALTH, CURRENT, 5.0);
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
         }
@@ -6550,7 +6550,7 @@ mod pooled_creature {
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
         let x = f.world.get(id).unwrap();
-        assert!(x.properties.keys().all(|(p, _)| *p != 8));
+        assert!(x.properties.property(8).is_none());
         assert_eq!(x.state["team"], 2);
         assert_eq!(f.world.idle_plays, [id]);
         assert_eq!(f.property(id, crate::game::combat::HEALTH, CURRENT), Some(50.0));

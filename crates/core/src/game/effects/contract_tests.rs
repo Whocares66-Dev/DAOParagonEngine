@@ -243,12 +243,11 @@ fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
     use crate::world::properties::CURRENT;
     let old = w
         .get(c)
-        .unwrap()
-        .properties
-        .get(&(HEALTH, CURRENT))
+        .map(|o| o.properties.value(HEALTH, CURRENT))
+        .as_ref()
         .copied()
         .unwrap_or(0.0);
-    w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), value);
+    w.get_mut(c).unwrap().properties.store(HEALTH, CURRENT, value);
     let mut scripts = table();
     let mut f = Functions::new(w);
     f.scripts = Some(&mut scripts);

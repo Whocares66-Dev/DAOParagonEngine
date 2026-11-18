@@ -1,0 +1,6398 @@
+//! The properties' tests over the set's interface: a script's or the engine's write and read, the save's lists and their
+//! load, regeneration, the passives and cooldowns that ride on the stats.
+
+use std::sync::Arc;
+
+use super::definitions::{Row, Rows};
+use super::property::{Kind, SavedProperty};
+use super::save::{load, party_properties_saved, write_to_save};
+use super::set::{HEROIC_FIRST, List, PARTY_FIRST};
+use super::*;
+use crate::world::state::object::Object;
+
+use super::definitions::{TABLE, TABLE_HEROIC, TABLE_HEROIC_PARTY, made_row};
+
+/// The numbers `GetCreaturePropertyType` answers for each kind.
+const PROPERTY_TYPE_ATTRIBUTE: i32 = 1;
+const PROPERTY_TYPE_SIMPLE: i32 = 2;
+const PROPERTY_TYPE_DEPLETABLE: i32 = 3;
+const PROPERTY_TYPE_DERIVED: i32 = 4;
+/// What a read of the current of a property that is not depletable answers.
+const NON_DEPLETABLE_CURRENT: f32 = -1.0;
+
+/// `GetCreaturePropertyType`'s answer for a property of the hero: 0 for one it has no property for, or before the tables
+/// are read.
+fn property_kind(w: &World, id: i32) -> i32 {
+    w.property_kind(w.hero(), id).map_or(0, Kind::script_number)
+}
+
+/// What a read of a property answers for an id the set holds no property for.
+const MISSING_PROPERTY: f32 = 0.0;
+
+/// A property's value as a script reads it.
+fn property(w: &World, o: u32, id: i32, value: PropertyValue) -> f32 {
+    w.property(o, id, value)
+}
+
+/// A property's fields as a save's element puts them back, routed by id to the own or heroic list.
+fn restore_property(w: &mut World, o: u32, id: i32, base: f32, modifier: f32, current: Option<f32>) {
+    let Some((list, index)) = List::of(id) else { return };
+    let saved = SavedProperty {
+        index: index as i32,
+        base,
+        modifier,
+        current,
+        ..Default::default()
+    };
+    match list {
+        List::Own => load(w, o, &[saved], &[], &[]),
+        List::Heroic => load(w, o, &[], &[saved], &[]),
+        List::Party => {}
+    }
+}
+
+/// A heroic property put back by its index in the heroic list.
+fn restore_heroic_property(w: &mut World, o: u32, index: i32, base: f32, modifier: f32, current: Option<f32>) {
+    let saved = SavedProperty {
+        index,
+        base,
+        modifier,
+        current,
+        ..Default::default()
+    };
+    load(w, o, &[], &[saved], &[]);
+}
+
+/// A party-wide property put back by its index.
+fn restore_party_property(w: &mut World, index: i32, base: f32) {
+    let saved = SavedProperty {
+        index,
+        base,
+        ..Default::default()
+    };
+    super::save::restore_party_property(w, &saved);
+}
+
+/// A depletable's regeneration ids put back as a save's element holds them, its other fields as they are.
+fn restore_regeneration(w: &mut World, o: u32, id: i32, regen: Option<i32>, combat_regen: Option<i32>) {
+    let saved = SavedProperty {
+        index: id,
+        base: w.property(o, id, BASE),
+        modifier: w.property(o, id, MODIFIER),
+        current: Some(w.property(o, id, CURRENT)),
+        regen,
+        combat_regen,
+    };
+    load(w, o, &[saved], &[], &[]);
+}
+
+/// The element a save writes for an own property, whether or not the list gets it.
+fn saved_element(o: &Object, id: i32) -> Option<SavedProperty> {
+    o.properties.property(id).map(|p| p.saved(id))
+}
+
+fn saved_base(_: &World, o: &Object, id: i32) -> f32 {
+    saved_element(o, id).map_or(0.0, |s| s.base)
+}
+
+fn saved_modifier(o: &Object, id: i32) -> f32 {
+    saved_element(o, id).map_or(0.0, |s| s.modifier)
+}
+
+fn saved_current(_: &World, o: &Object, id: i32) -> Option<f32> {
+    saved_element(o, id).and_then(|s| s.current)
+}
+
+fn regeneration_of(_: &World, o: &Object, id: i32) -> Option<(i32, i32)> {
+    let s = saved_element(o, id)?;
+    Some((s.regen?, s.combat_regen?))
+}
+
+/// The ids of the own properties a save's list gets.
+fn saved_own_properties(w: &World, o: &Object) -> Vec<i32> {
+    write_to_save(w, o, false).own.iter().map(|s| s.index).collect()
+}
+
+/// The heroic list a save gets: index, base and modifier.
+fn heroic_properties_saved(w: &World, o: &Object) -> Vec<(i32, f32, f32)> {
+    triples(&write_to_save(w, o, false).heroic)
+}
+
+/// A saved list's indices.
+fn indices(list: &[SavedProperty]) -> Vec<i32> {
+    list.iter().map(|s| s.index).collect()
+}
+
+/// A saved list's index, base and modifier.
+fn triples(list: &[SavedProperty]) -> Vec<(i32, f32, f32)> {
+    list.iter().map(|s| (s.index, s.base, s.modifier)).collect()
+}
+
+/// A saved list's index and base.
+fn pairs(list: &[SavedProperty]) -> Vec<(i32, f32)> {
+    list.iter().map(|s| (s.index, s.base)).collect()
+}
+
+/// The party-wide list the hero's record gets: index and base.
+fn party_bases_saved(w: &World) -> Vec<(i32, f32)> {
+    pairs(&party_properties_saved(w))
+}
+
+/// passive_abilities among the rules tables.
+const TABLE_PASSIVES: i32 = 117;
+use crate::TABLE_ABILITIES;
+use crate::game::combat::HEALTH;
+use crate::game::combat::MANA_STAMINA;
+use crate::gui::GameMode;
+use crate::math::Vec3;
+use crate::scripting::commands::names::{
+    ADD_ABILITY, CLEAR_CREATURE_PROPERTIES, CREATE_ITEM_ON_OBJECT, ENGINE_SET_IMMORTAL, EQUIP_ITEM, IS_IMMORTAL,
+    IS_PLOT, REMOVE_ABILITY, SET_CREATURE_PROPERTY, SET_PLOT, UPDATE_CREATURE_PROPERTY,
+};
+use crate::scripting::value::Value;
+use crate::test_support::{events, world};
+
+fn rows() -> Rows {
+    let attribute = |link| Row {
+        kind: Kind::Attribute,
+        min: 0.0,
+        max: 1000.0,
+        link,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let mut rows: Rows = (1..=6).map(|id| (id, attribute(0))).collect();
+    rows.insert(9, attribute(1));
+    rows.insert(10, attribute(2));
+    rows.insert(
+        7,
+        Row {
+            kind: Kind::Depletable,
+            min: 1.0,
+            max: 9999.0,
+            link: 6,
+            regen: 14,
+            regen_combat: 28,
+        },
+    );
+    rows.insert(14, attribute(0));
+    rows.insert(28, attribute(0));
+    rows.insert(
+        15,
+        Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max: 99.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    rows
+}
+
+fn creature(world: &mut World) -> u32 {
+    // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
+    let (hero, module) = (world.hero(), world.module());
+    world.put_in_area(hero, module);
+    world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO)
+}
+
+/// Fixture: a property id table 98 has no row for.
+const NO_ROW: i32 = 99;
+/// Fixture: a party id table 270 has no row for, in the party array's index space.
+const NO_PARTY_ROW: i32 = PARTY_FIRST + 40;
+
+/// Fixture: a derived property's id in mirrored()'s rows.
+const DERIVED: i32 = 40;
+/// Fixture: a depletable heroic property's id in mirrored()'s rows.
+const HEROIC_DEPLETABLE: i32 = HEROIC_FIRST + 6;
+/// Fixture: a party-wide property's id in mirrored()'s rows.
+const PARTY_SIMPLE: i32 = PARTY_FIRST + 3;
+
+/// A creature with rows() and a derived, a depletable heroic and a simple party-wide row besides, and a base 20, a
+/// current 5 and a modifier 3 stored for an attribute (1), the depletable (7), the simple one (15), the derived and the
+/// heroic one, the party-wide base 7: every field set, so a field the mirror leaves at 0 is told from one it copies.
+fn mirrored() -> (World, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let row = |kind| Row {
+        kind,
+        min: 0.0,
+        max: 100.0,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let mut r = rows();
+    r.insert(DERIVED, row(Kind::Derived));
+    r.insert(HEROIC_DEPLETABLE, row(Kind::Depletable));
+    r.insert(PARTY_SIMPLE, row(Kind::Simple));
+    w.set_property_rows(r);
+    let o = w.get_mut(c).unwrap();
+    for p in [1, 7, 15, DERIVED, HEROIC_DEPLETABLE] {
+        o.properties.store(p, BASE, 20.0);
+        o.properties.store(p, CURRENT, 5.0);
+        o.properties.store(p, MODIFIER, 3.0);
+    }
+    w.store_property(0, PARTY_SIMPLE, BASE, 7.0);
+    (w, c)
+}
+
+/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) writes a depletable property (type 3, 0x0071E409) its
+/// Current (0x0071E449), Total (0x0071E49A) and Modifier (0x0071E4EE); its Base is not written and stays 0.
+#[test]
+fn refresh_creature_attributes_0x0071e300_gives_a_depletable_current_total_and_modifier() {
+    let (w, c) = mirrored();
+    let total = property(&w, c, 7, TOTAL);
+    assert!(
+        total >= 23.0,
+        "fixture: the total holds the base and the modifier, {total}"
+    );
+    assert_eq!(
+        refresh_creature_attribute(&w, c, 7),
+        CreatureAttribute {
+            base: 0.0,
+            current: 5.0,
+            total,
+            modifier: 3.0,
+        }
+    );
+}
+
+/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) writes an attribute (type 1, 0x0071E509) its Base
+/// (0x0071E534), Total (0x0071E49A) and Modifier (0x0071E4EE); its Current is not written and stays 0, not the
+/// getter's -1.
+#[test]
+fn refresh_creature_attributes_0x0071e300_gives_an_attribute_base_total_and_modifier() {
+    let (w, c) = mirrored();
+    assert_eq!(
+        refresh_creature_attribute(&w, c, 1),
+        CreatureAttribute {
+            base: 20.0,
+            current: 0.0,
+            total: 23.0,
+            modifier: 3.0,
+        }
+    );
+}
+
+/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) writes a property of any other type its Total alone
+/// (0x0071E581): a simple one (its total the base), a derived one (its total its engine share alone, held between its
+/// limits, `CreaturePropertyDerived::GetTotal` 0x0079C970: no base or modifier is kept, so 0 with no link), and an index
+/// with no property, whose type is 0 (0x0066C862) and whose total is 0.
+#[test]
+fn refresh_creature_attributes_0x0071e300_gives_any_other_type_its_total_alone() {
+    let (w, c) = mirrored();
+    let total_alone = |total| CreatureAttribute {
+        total,
+        ..Default::default()
+    };
+    assert_eq!(refresh_creature_attribute(&w, c, 15), total_alone(20.0));
+    assert_eq!(refresh_creature_attribute(&w, c, DERIVED), total_alone(0.0));
+    assert_eq!(refresh_creature_attribute(&w, c, NO_ROW), total_alone(0.0));
+}
+
+/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) mirrors a heroic property (1000 on, 0x0071E6B9) with Base
+/// (0x0071E6C9) and Total (0x0071E71C) alone, whatever its type: a depletable one's Current and Modifier stay 0.
+#[test]
+fn refresh_creature_attributes_0x0071e300_gives_a_heroic_property_base_and_total_alone() {
+    let (w, c) = mirrored();
+    assert_eq!(
+        refresh_creature_attribute(&w, c, HEROIC_DEPLETABLE),
+        CreatureAttribute {
+            base: 20.0,
+            current: 0.0,
+            total: 23.0,
+            modifier: 0.0,
+        }
+    );
+}
+
+/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) mirrors a party-wide property (2000 on, 0x0071E891) with
+/// Base (0x0071E8A1) and Total (0x0071E8F6) alone, read from the one party-wide set: any creature's mirror has it, its
+/// Current 0 and not the getter's -1.
+#[test]
+fn refresh_creature_attributes_0x0071e300_gives_a_party_wide_property_base_and_total_alone() {
+    let (mut w, c) = mirrored();
+    let other = creature(&mut w);
+    for creature in [c, other] {
+        assert_eq!(
+            refresh_creature_attribute(&w, creature, PARTY_SIMPLE),
+            CreatureAttribute {
+                base: 7.0,
+                current: 0.0,
+                total: 7.0,
+                modifier: 0.0,
+            }
+        );
+    }
+}
+
+#[test]
+fn get_current_of_a_missing_property_is_zero() {
+    // GetCurrent 0x006437A0: a miss ends at FLDZ (0x0064381E -> 0x00643881).
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    assert_eq!(property_current(&w, c, NO_ROW), 0.0);
+    assert_eq!(property_total(&w, c, NO_ROW), 0.0);
+    // A simple or attribute property that exists answers CreatureProperty::GetCurrent's -1.0 (0x00795940).
+    /// Fixture: a property id rows() gives a simple or attribute row.
+    const PRESENT: i32 = 15;
+    assert_eq!(property_current(&w, c, PRESENT), -1.0);
+}
+
+#[test]
+fn get_total_and_get_current_of_a_party_id_read_the_party_set() {
+    // GetTotal 0x006435C0 (JNC 0x00643646 at 0x0064360C) and GetCurrent: id 2000 and up reads s_partyProperties,
+    // past its array 0.0 (0x00643849).
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let mut r = rows();
+    /// Fixture: how far into the party set the test's id is.
+    const PARTY_OFFSET: i32 = 3;
+    /// Fixture: the test row's maximum.
+    const ROW_MAX: f32 = 100.0;
+    let party = PARTY_FIRST + PARTY_OFFSET;
+    r.insert(
+        party,
+        Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max: ROW_MAX,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    w.set_property_rows(r);
+    /// Fixture: the party property's stored value.
+    const STORED: f32 = 42.0;
+    w.store_property(0, party, BASE, STORED);
+    assert_eq!(property_total(&w, c, party), STORED);
+    assert_eq!(property_current(&w, c, party), -1.0);
+    assert_eq!(property_total(&w, c, NO_PARTY_ROW), 0.0);
+    assert_eq!(property_current(&w, c, NO_PARTY_ROW), 0.0);
+}
+
+/// Fixture: rows() with a simple heroic row (`HEROIC_FIRST + 5`, Max 1000) and a simple party row (`PARTY_FIRST + 3`,
+/// Max 100), read into the world.
+fn set_base_world() -> (World, i32, i32) {
+    let mut w = World::default();
+    let simple = |max| Row {
+        kind: Kind::Simple,
+        min: 0.0,
+        max,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let (heroic, party) = (HEROIC_FIRST + 5, PARTY_FIRST + 3);
+    let mut r = rows();
+    r.insert(heroic, simple(1000.0));
+    r.insert(party, simple(100.0));
+    w.set_property_rows(r);
+    (w, heroic, party)
+}
+
+/// `CreatureProperties::SetBase` (0x0066C870): an own id (below 1000) the set holds has its base set as given, not clamped
+/// (`CreaturePropertySimple::SetBase` 0x0079C6B0 stores +0x4C); only the total is clamped on the read.
+#[test]
+fn set_base_0x0066c870_sets_an_own_base_unclamped() {
+    let (mut w, _, _) = set_base_world();
+    let c = creature(&mut w);
+    /// Fixture: rows()'s simple property, Min 0 and Max 99.
+    const SIMPLE: i32 = 15;
+    Functions::new(&mut w).set_property(c, SIMPLE, BASE, 150.0);
+    assert_eq!(property(&w, c, SIMPLE, BASE), 150.0);
+    assert_eq!(property_total(&w, c, SIMPLE), 99.0);
+    Functions::new(&mut w).set_property(c, SIMPLE, BASE, -5.0);
+    assert_eq!(property(&w, c, SIMPLE, BASE), -5.0);
+    assert_eq!(property_total(&w, c, SIMPLE), 0.0);
+}
+
+/// `CreatureProperties::SetBase` (0x0066C870): an id from 1000 to 1999 sets the creature's own heroic property (+0x10, index
+/// id - 1000, 0x0066C8DE), so another creature's and the party set are left as they were.
+#[test]
+fn set_base_0x0066c870_sets_a_heroic_base_on_the_creature_alone() {
+    let (mut w, heroic, _) = set_base_world();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    Functions::new(&mut w).set_property(a, heroic, BASE, 1500.0);
+    assert_eq!(property(&w, a, heroic, BASE), 1500.0);
+    assert_eq!(property_total(&w, a, heroic), 1000.0);
+    assert_eq!(property(&w, b, heroic, BASE), 0.0);
+}
+
+/// `CreatureProperties::SetBase` (0x0066C870): an id of 2000 or more sets `s_partyProperties` (index id - 2000,
+/// 0x0066C91D), one base every creature reads, kept off the creature itself.
+#[test]
+fn set_base_0x0066c870_sets_the_one_party_base() {
+    let (mut w, _, party) = set_base_world();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    Functions::new(&mut w).set_property(a, party, BASE, 42.0);
+    assert_eq!(property(&w, a, party, BASE), 42.0);
+    assert_eq!(property(&w, b, party, BASE), 42.0);
+    Functions::new(&mut w).set_property(b, party, BASE, 7.0);
+    assert_eq!(property_total(&w, a, party), 7.0);
+}
+
+/// `CreatureProperties::SetBase` (0x0066C870): an id its routed set holds no property for, in the own (0x0066C893),
+/// heroic (0x0066C8E6) or party (0x0066C925) range, is written nowhere, so every later read still answers the miss.
+#[test]
+fn set_base_0x0066c870_writes_nothing_for_an_id_the_set_lacks() {
+    let (mut w, _, _) = set_base_world();
+    let c = creature(&mut w);
+    for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW] {
+        Functions::new(&mut w).set_property(c, id, BASE, 7.0);
+        assert_eq!(property(&w, c, id, BASE), MISSING_PROPERTY);
+        assert_eq!(property_total(&w, c, id), MISSING_PROPERTY);
+    }
+}
+
+/// Fixture: rows() with a depletable heroic row (`HEROIC_FIRST + 6`, Min 0, Max 100) and a simple party row
+/// (`PARTY_FIRST + 3`), read into the world; rows() has no row 8. Health's total is its base (CON 10, no share).
+fn set_current_world() -> (World, i32, i32) {
+    let (heroic, party) = (HEROIC_FIRST + 6, PARTY_FIRST + 3);
+    let row = |kind| Row {
+        kind,
+        min: 0.0,
+        max: 100.0,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let mut r = rows();
+    r.insert(heroic, row(Kind::Depletable));
+    r.insert(party, row(Kind::Simple));
+    let mut w = World::default();
+    w.set_property_rows(r);
+    (w, heroic, party)
+}
+
+/// A creature in `set_current_world` with CON 10 and Health's base 50, so its total is 50.
+fn health_fifty(w: &mut World) -> u32 {
+    let c = creature(w);
+    let mut f = Functions::new(w);
+    f.set_property(c, 6, BASE, 10.0);
+    f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
+    c
+}
+
+/// `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0) sets the sum through SetCurrent (slot +0x2C, 0x0079C8D0, the
+/// CALL EDX at 0x0079C4C0): a sum past the total is held at the total.
+#[test]
+fn add_current_0x0079c4a0_holds_a_sum_past_the_total_at_the_total() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    let health = crate::game::combat::HEALTH;
+    Functions::new(&mut w).set_property(c, health, CURRENT, 40.0);
+    Functions::new(&mut w).update_property(c, health, CURRENT, 25.0);
+    assert_eq!(property_current(&w, c, health), 50.0);
+}
+
+/// `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0) through SetCurrent (0x0079C8D0): a sum below the minimum (0
+/// for a mortal creature) is held at the minimum.
+#[test]
+fn add_current_0x0079c4a0_holds_a_sum_below_the_minimum_at_the_minimum() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    let health = crate::game::combat::HEALTH;
+    Functions::new(&mut w).set_property(c, health, CURRENT, 20.0);
+    Functions::new(&mut w).update_property(c, health, CURRENT, -30.0);
+    assert_eq!(property_current(&w, c, health), 0.0);
+}
+
+/// `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0) adds to the stored current (slot +0x24, `Stub::GetFloat_0x5C`),
+/// not the total: a current loaded above its total of 50 (80) less 10 is 70, then held at the total, 50.
+#[test]
+fn add_current_0x0079c4a0_adds_to_the_stored_current_not_the_total() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    let health = crate::game::combat::HEALTH;
+    restore_property(&mut w, c, health, 50.0, 0.0, Some(80.0));
+    assert_eq!(property_current(&w, c, health), 80.0, "fixture: stored as read");
+    Functions::new(&mut w).update_property(c, health, CURRENT, -10.0);
+    assert_eq!(property_current(&w, c, health), 50.0);
+    Functions::new(&mut w).update_property(c, health, CURRENT, -10.0);
+    assert_eq!(property_current(&w, c, health), 40.0);
+}
+
+/// Fixture: rows() with a simple property `SIMPLE_TOTAL` of the given limits and engine link, read into a world, and a
+/// creature of it.
+fn simple_total_world(min: f32, max: f32, link: i32) -> (World, u32) {
+    let mut rows = rows();
+    rows.insert(
+        SIMPLE_TOTAL,
+        Row {
+            kind: Kind::Simple,
+            min,
+            max,
+            link,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows);
+    (w, c)
+}
+
+/// Fixture: the simple property of `simple_total_world`.
+const SIMPLE_TOTAL: i32 = 50;
+
+/// `CreaturePropertySimple::GetTotal` (0x0079C6D0): `DerivedFunctionality::Evaluate` (0x0079C5B0, the engine link's
+/// formula) plus the base (FADD +0x4C at 0x0079C6FE), no modifier: link 6 (`Formula_Health` 0x0079CEA0) gives CON 14's
+/// (14 - 10) * 5 = 20, so base 5 totals 25 whatever modifier is stored.
+#[test]
+fn get_total_0x0079c6d0_adds_the_engine_links_share_to_the_base_alone() {
+    let (mut w, c) = simple_total_world(0.0, 1000.0, 6);
+    restore_property(&mut w, c, 6, 14.0, 0.0, None);
+    restore_property(&mut w, c, SIMPLE_TOTAL, 5.0, 10.0, None);
+    assert_eq!(property_total(&w, c, SIMPLE_TOTAL), 25.0);
+}
+
+/// `CreaturePropertySimple::GetTotal` (0x0079C6D0) through `Math::Clamp` (0x0079C2D0, CALL at 0x0079C70D) with the Max
+/// (+0x34) and the Min (+0x2C): a sum between them as it is, past either the limit.
+#[test]
+fn get_total_0x0079c6d0_holds_the_sum_within_min_and_max() {
+    let (mut w, c) = simple_total_world(2.0, 9.0, 0);
+    let total = |w: &mut World, base| {
+        restore_property(w, c, SIMPLE_TOTAL, base, 0.0, None);
+        property_total(w, c, SIMPLE_TOTAL)
+    };
+    assert_eq!(total(&mut w, 5.0), 5.0);
+    assert_eq!(total(&mut w, 9.0), 9.0);
+    assert_eq!(total(&mut w, 50.0), 9.0);
+    assert_eq!(total(&mut w, 2.0), 2.0);
+    assert_eq!(total(&mut w, -50.0), 2.0);
+}
+
+/// `Math::Clamp` (0x0079C2D0) with the Min above the Max answers the Max whatever the value: the value raised to the
+/// Min (0x0079C2DF) is never below the Max (0x0079C300).
+#[test]
+fn get_total_0x0079c6d0_answers_the_max_for_limits_the_wrong_way_round() {
+    let (mut w, c) = simple_total_world(10.0, 5.0, 0);
+    for base in [0.0, 7.0, 20.0] {
+        restore_property(&mut w, c, SIMPLE_TOTAL, base, 0.0, None);
+        assert_eq!(property_total(&w, c, SIMPLE_TOTAL), 5.0, "base {base}");
+    }
+}
+
+/// `Math::Clamp` (0x0079C2D0) on a NaN: the unordered compare with the Min takes the Min (JP at 0x0079C2DF), which is
+/// below the Max, and the value not above the Min answers it (0x0079C30B).
+#[test]
+fn get_total_0x0079c6d0_answers_the_min_for_a_nan_sum() {
+    let (mut w, c) = simple_total_world(2.0, 9.0, 0);
+    restore_property(&mut w, c, SIMPLE_TOTAL, f32::NAN, 0.0, None);
+    assert_eq!(property_total(&w, c, SIMPLE_TOTAL), 2.0);
+}
+
+/// `CreaturePropertySimple::GetTotal` (0x0079C6D0) on a party-wide simple property (`s_partyProperties`, ids 2000 up):
+/// its base through the same clamp.
+#[test]
+fn get_total_0x0079c6d0_clamps_a_party_wide_base() {
+    let mut rows = rows();
+    let party = PARTY_FIRST + 1;
+    rows.insert(
+        party,
+        Row {
+            kind: Kind::Simple,
+            min: 2.0,
+            max: 9.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows);
+    w.party_rows_loaded = true;
+    for (base, total) in [(5.0, 5.0), (50.0, 9.0), (-50.0, 2.0)] {
+        restore_party_property(&mut w, 1, base);
+        assert_eq!(property_total(&w, c, party), total, "base {base}");
+    }
+}
+
+/// `CreatureProperties::SetCurrent` (0x0066C960): an own depletable id the set holds has its current set through its slot
+/// +0x2C (`CreaturePropertyDepletable::SetCurrent` 0x0079C8D0), the value as given when within its minimum and total.
+#[test]
+fn set_current_0x0066c960_sets_an_own_depletables_current() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 20.0);
+    assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 20.0);
+    Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 50.0);
+    assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 50.0);
+}
+
+/// `CreatureProperties::SetCurrent` (0x0066C960) into `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): `Math::Clamp`
+/// (0x0079C2D0) of the value within the minimum (+0x78) and the total, the minimum 1 for an immortal creature's Health.
+#[test]
+fn set_current_0x0066c960_clamps_within_the_minimum_and_the_total() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 80.0);
+    assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 50.0);
+    crate::world::creature::immortal::set_immortal(&mut w, c, 1);
+    Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, -5.0);
+    assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 1.0);
+    crate::world::creature::immortal::set_immortal(&mut w, c, 0);
+    Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, -5.0);
+    assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 0.0);
+}
+
+/// `CreatureProperties::SetCurrent` (0x0066C960): an id from 1000 to 1999 sets the creature's own heroic property (+0x10,
+/// index id - 1000, 0x0066C9B6), another creature's left at its default; an id of 2000 or more goes to the party set
+/// (0x0066C9F5), whose properties are all simple, so no current is stored.
+#[test]
+fn set_current_0x0066c960_routes_heroic_ids_to_the_creature_and_party_ids_to_the_party_set() {
+    let (mut w, heroic, party) = set_current_world();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    Functions::new(&mut w).set_property(a, heroic, BASE, 60.0);
+    Functions::new(&mut w).set_property(a, heroic, CURRENT, 30.0);
+    assert_eq!(property_current(&w, a, heroic), 30.0);
+    assert_eq!(property_current(&w, b, heroic), 0.0);
+    Functions::new(&mut w).set_property(a, party, CURRENT, 30.0);
+    assert_eq!(property_current(&w, a, party), -1.0);
+}
+
+/// `CreatureProperties::SetCurrent` (0x0066C960): an id its routed set holds no property for, own (0x0066C983), heroic
+/// (0x0066C9BE) or party (0x0066C9FD), is written nowhere and still reads 0.0; so is Mana/Stamina (8) where the table has
+/// no row for it, though `row` makes up a depletable for it without a table.
+#[test]
+fn set_current_0x0066c960_writes_nothing_for_an_id_the_set_lacks() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW, MANA_STAMINA] {
+        Functions::new(&mut w).set_property(c, id, CURRENT, 7.0);
+        assert_eq!(property_current(&w, c, id), MISSING_PROPERTY);
+    }
+}
+
+/// `CreatureProperties::SetModifier` (0x0071A620): an own attribute the set holds takes the value as its modifier (slot
+/// +0x20, `CreaturePropertyAttribute::SetModifier` 0x00795A40 stores +0x54); its total reads base + modifier within Max.
+#[test]
+fn set_modifier_0x0071a620_sets_an_attributes_modifier() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+    const ATTRIBUTE: i32 = 3;
+    Functions::new(&mut w).set_property(c, ATTRIBUTE, BASE, 10.0);
+    Functions::new(&mut w).set_property(c, ATTRIBUTE, MODIFIER, 5.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 5.0);
+    assert_eq!(property_total(&w, c, ATTRIBUTE), 15.0);
+    // The value replaces the modifier and is stored as given; only the total is clamped on the read.
+    Functions::new(&mut w).set_property(c, ATTRIBUTE, MODIFIER, 2000.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 2000.0);
+    assert_eq!(property_total(&w, c, ATTRIBUTE), 1000.0);
+}
+
+/// Fixture: the property of `total_world`.
+const TOTAL_PROPERTY: i32 = 51;
+
+/// Fixture: rows() with `TOTAL_PROPERTY` of the given kind, limits and engine link, read into a world, and a creature
+/// of it.
+fn total_world(kind: Kind, min: f32, max: f32, link: i32) -> (World, u32) {
+    let mut rows = rows();
+    rows.insert(
+        TOTAL_PROPERTY,
+        Row {
+            kind,
+            min,
+            max,
+            link,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows);
+    (w, c)
+}
+
+/// `CreaturePropertyAttribute::GetTotal` (0x0079C760): the base (slot 5, `GetBase` 0x00795A10, +0x4C) plus the modifier
+/// (FADD +0x54 at 0x0079C7A0).
+#[test]
+fn get_total_0x0079c760_adds_the_modifier_to_the_base() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 10.0, 5.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 15.0);
+}
+
+/// `CreaturePropertyAttribute::GetTotal` (0x0079C760) adds `DerivedFunctionality::Evaluate`'s share (0x0079C5B0, FADD at
+/// 0x0079C79B): link 6 (`Formula_Health` 0x0079CEA0) gives CON 14's (14 - 10) * 5 = 20, so base 5 and modifier 3 total 28.
+#[test]
+fn get_total_0x0079c760_adds_the_engine_links_share() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 6);
+    restore_property(&mut w, c, 6, 14.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 5.0, 3.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 28.0);
+}
+
+/// `DerivedFunctionality::Evaluate` (0x0079C5B0) answers 0 for a link of 12 or more (JGE at 0x0079C5C1) and a link
+/// whose formula shares nothing (link 3, 0x0083A430): the total is base plus modifier alone.
+#[test]
+fn get_total_0x0079c760_adds_nothing_for_a_link_with_no_formula() {
+    for link in [3, 12, 40] {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, link);
+        for id in 1..=6 {
+            restore_property(&mut w, c, id, 30.0, 0.0, None);
+        }
+        restore_property(&mut w, c, TOTAL_PROPERTY, 5.0, 3.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 8.0, "link {link}");
+    }
+}
+
+/// `Math::Clamp` (0x0079C2D0, CALL at 0x0079C7AE) with the Max (+0x34, 0x0079C770): a sum above it answers the Max.
+#[test]
+fn get_total_0x0079c760_holds_the_sum_at_the_max() {
+    let (mut w, c) = total_world(Kind::Attribute, 2.0, 9.0, 0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 8.0, 5.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 9.0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 5.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 9.0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 3.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 7.0);
+}
+
+/// `Math::Clamp` (0x0079C2D0) with the Min (+0x2C, 0x0079C766): a sum below it answers the Min, a negative modifier
+/// lowering the total down to it and no further.
+#[test]
+fn get_total_0x0079c760_holds_the_sum_at_the_min() {
+    let (mut w, c) = total_world(Kind::Attribute, 2.0, 9.0, 0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 1.0, -5.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 6.0, -4.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 6.0, -3.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 3.0);
+}
+
+/// `Math::Clamp` (0x0079C2D0) with the Min above the Max answers the Max whatever the attribute's sum: the value raised
+/// to the Min (0x0079C2DF) is never below the Max (0x0079C300).
+#[test]
+fn get_total_0x0079c760_answers_the_max_for_limits_the_wrong_way_round() {
+    let (mut w, c) = total_world(Kind::Attribute, 10.0, 5.0, 0);
+    for (base, modifier) in [(0.0, 0.0), (4.0, 3.0), (20.0, 5.0), (3.0, -10.0)] {
+        restore_property(&mut w, c, TOTAL_PROPERTY, base, modifier, None);
+        assert_eq!(
+            property_total(&w, c, TOTAL_PROPERTY),
+            5.0,
+            "base {base} modifier {modifier}"
+        );
+    }
+}
+
+/// `CreaturePropertyDepletable` inherits `CreaturePropertyAttribute::GetTotal` (0x0079C760): its total is base plus
+/// modifier plus the share, through the same clamp, whatever its current holds.
+#[test]
+fn get_total_0x0079c760_is_a_depletables_total() {
+    let (mut w, c) = total_world(Kind::Depletable, 1.0, 30.0, 6);
+    restore_property(&mut w, c, 6, 14.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 5.0, 3.0, Some(2.0));
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 28.0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 5.0, 10.0, Some(2.0));
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 30.0);
+}
+
+/// `DerivedFunctionality::Formula_Defense` (0x0079CC90): DEX's (property 2) total less 10 (FSUB at 0x0079CD23), read of
+/// its total, base plus modifier, and not floored: DEX 12 + 3 shares 5, DEX 10.5 shares 0.5.
+#[test]
+fn formula_defense_0x0079cc90_shares_dex_total_less_ten() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 2);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    restore_property(&mut w, c, 2, 12.0, 3.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 9.0);
+    restore_property(&mut w, c, 2, 10.5, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.5);
+}
+
+/// `DerivedFunctionality::Formula_Defense` (0x0079CC90) with DEX at 10: total - 10 is not above 0 (FCOM at 0x0079CCDA,
+/// JP at 0x0079CCE3), so the share is the 0 of FLDZ (0x0079CCD8).
+#[test]
+fn formula_defense_0x0079cc90_shares_nothing_at_dex_ten() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 2);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    restore_property(&mut w, c, 2, 10.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+}
+
+/// `DerivedFunctionality::Formula_Defense` (0x0079CC90) with DEX below 10 shares 0, never a negative share that would
+/// lower the total (0x0079CCE0-0x0079CCE3).
+#[test]
+fn formula_defense_0x0079cc90_shares_nothing_below_dex_ten() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 2);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    for (base, modifier) in [(9.0, 0.0), (3.0, 0.0), (12.0, -5.0)] {
+        restore_property(&mut w, c, 2, base, modifier, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0, "DEX {base} + {modifier}");
+    }
+}
+
+/// `DerivedFunctionality::Formula_ApBonus` (0x0079CD40): CUN's (property 5) total less 10 (FSUB at 0x0079CDD3), over 7
+/// (FDIV at 0x0079CDE1), read of its total and not floored: CUN 20 + 4 shares 2, CUN 13.5 shares 0.5.
+#[test]
+fn formula_ap_bonus_0x0079cd40_shares_cun_less_ten_over_seven() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 4);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    restore_property(&mut w, c, 5, 20.0, 4.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 6.0);
+    restore_property(&mut w, c, 5, 13.5, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.5);
+}
+
+/// `DerivedFunctionality::Formula_ApBonus` (0x0079CD40) with CUN at 10 or below: total - 10 is not above 0 (FCOM at
+/// 0x0079CD8A, JP at 0x0079CD93), so the share is 0 over 7, never a negative share lowering the total.
+#[test]
+fn formula_ap_bonus_0x0079cd40_shares_nothing_at_or_below_cun_ten() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 4);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    for (base, modifier) in [(10.0, 0.0), (3.0, 0.0), (17.0, -10.0)] {
+        restore_property(&mut w, c, 5, base, modifier, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0, "CUN {base} + {modifier}");
+    }
+}
+
+/// `DerivedFunctionality::Formula_ApBonus` (0x0079CD40) on a creature holding no CUN (no slot 5 in its array,
+/// 0x0079CD49-0x0079CD62) reads CUN as 0 (FLDZ at 0x0079CD78), so it shares 0.
+#[test]
+fn formula_ap_bonus_0x0079cd40_shares_nothing_without_cun() {
+    let mut table = rows();
+    table.remove(&5);
+    table.insert(
+        TOTAL_PROPERTY,
+        Row {
+            kind: Kind::Attribute,
+            min: 0.0,
+            max: 1000.0,
+            link: 4,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(table);
+    restore_property(&mut w, c, 5, 31.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+}
+
+/// Fixture: `TOTAL_PROPERTY` linked to `Formula_ResistanceMind` (EngineLink 8), down to -1000 so a negative share shows,
+/// its base 0, and MAG (4), WIL (3) and CUN (5) at the totals given, each as a base with no modifier.
+fn resistance_mind_world(magic: f32, willpower: f32, cunning: f32) -> (World, u32) {
+    let (mut w, c) = total_world(Kind::Attribute, -1000.0, 1000.0, 8);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 0.0, 0.0, None);
+    restore_property(&mut w, c, 4, magic, 0.0, None);
+    restore_property(&mut w, c, 3, willpower, 0.0, None);
+    restore_property(&mut w, c, 5, cunning, 0.0, None);
+    (w, c)
+}
+
+/// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) reads each attribute's total through slot +0xc (GetTotal,
+/// 0x0079D036, 0x0079D06E, 0x0079D0A6): MAG 8 + 4 counts as 12, so the share is 1, and so do WIL's and CUN's modifiers.
+#[test]
+fn formula_resistance_mind_0x0079d000_reads_the_attributes_totals() {
+    let (mut w, c) = resistance_mind_world(8.0, 10.0, 10.0);
+    restore_property(&mut w, c, 4, 8.0, 4.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 1.0);
+    restore_property(&mut w, c, 3, 6.0, 6.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0);
+    restore_property(&mut w, c, 5, 20.0, -8.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 3.0);
+}
+
+/// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000): ((WIL - 10) + (MAG - 10) + CUN - 10) * 0.5
+/// (0x0079D0B1-0x0079D0D4): all at 10 share 0, each point above 10 in any one adds 0.5, MAG 12, WIL 14, CUN 16 share 6.
+#[test]
+fn formula_resistance_mind_0x0079d000_halves_the_three_attributes_less_ten() {
+    for (magic, willpower, cunning, share) in [
+        (10.0, 10.0, 10.0, 0.0),
+        (12.0, 10.0, 10.0, 1.0),
+        (10.0, 12.0, 10.0, 1.0),
+        (10.0, 10.0, 12.0, 1.0),
+        (12.0, 14.0, 16.0, 6.0),
+    ] {
+        let (w, c) = resistance_mind_world(magic, willpower, cunning);
+        assert_eq!(
+            property_total(&w, c, TOTAL_PROPERTY),
+            share,
+            "MAG {magic} WIL {willpower} CUN {cunning}"
+        );
+    }
+}
+
+/// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) is neither floored nor kept above 0: all three at 4 share
+/// -9, and an odd sum keeps its half (MAG 11 shares 0.5; MAG 11, WIL 9, CUN 9 shares -0.5).
+#[test]
+fn formula_resistance_mind_0x0079d000_is_not_floored_or_bounded_below() {
+    for (magic, willpower, cunning, share) in [(4.0, 4.0, 4.0, -9.0), (11.0, 10.0, 10.0, 0.5), (11.0, 9.0, 9.0, -0.5)] {
+        let (w, c) = resistance_mind_world(magic, willpower, cunning);
+        assert_eq!(
+            property_total(&w, c, TOTAL_PROPERTY),
+            share,
+            "MAG {magic} WIL {willpower} CUN {cunning}"
+        );
+    }
+}
+
+/// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) on a creature holding no CUN (no slot 5 in its array,
+/// 0x0079D07B-0x0079D094) reads CUN as 0 (FLDZ at 0x0079D0AA), not 10: with MAG and WIL at 10 it shares -5.
+#[test]
+fn formula_resistance_mind_0x0079d000_reads_a_missing_attribute_as_zero() {
+    let mut table = rows();
+    table.remove(&5);
+    table.insert(
+        TOTAL_PROPERTY,
+        Row {
+            kind: Kind::Attribute,
+            min: -1000.0,
+            max: 1000.0,
+            link: 8,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(table);
+    restore_property(&mut w, c, 4, 10.0, 0.0, None);
+    restore_property(&mut w, c, 3, 10.0, 0.0, None);
+    restore_property(&mut w, c, 5, 31.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 20.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 15.0);
+}
+
+/// `DerivedFunctionality::Formula_ResistanceMind` (0x0079D000) as EngineLink 8, through Evaluate (0x0079C5B0) into the
+/// attribute's GetTotal (0x0079C760): its share is added to the property's base and modifier (6 + 3 + 2 = 11), and the
+/// sum is then clamped to the row's Max (0x0079C2D0).
+#[test]
+fn formula_resistance_mind_0x0079d000_adds_to_the_linked_total_before_its_clamp() {
+    let (mut w, c) = resistance_mind_world(12.0, 14.0, 16.0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 3.0, 2.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 11.0);
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 8.0, 8);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 3.0, 2.0, None);
+    restore_property(&mut w, c, 4, 12.0, 0.0, None);
+    restore_property(&mut w, c, 3, 14.0, 0.0, None);
+    restore_property(&mut w, c, 5, 16.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 8.0);
+}
+
+/// Fixture: `TOTAL_PROPERTY` linked to `Formula_ResistancePhysical` (EngineLink 9), down to -1000 so a negative share
+/// shows, its base 0, and STR (1), CON (6) and DEX (2) at the totals given, each as a base with no modifier.
+fn resistance_physical_world(strength: f32, constitution: f32, dexterity: f32) -> (World, u32) {
+    let (mut w, c) = total_world(Kind::Attribute, -1000.0, 1000.0, 9);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 0.0, 0.0, None);
+    restore_property(&mut w, c, 1, strength, 0.0, None);
+    restore_property(&mut w, c, 6, constitution, 0.0, None);
+    restore_property(&mut w, c, 2, dexterity, 0.0, None);
+    (w, c)
+}
+
+/// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) reads each attribute's total through slot +0xc
+/// (GetTotal, 0x0079D126, 0x0079D15E, 0x0079D196): STR 8 + 4 counts as 12, so the share is 1, and so do CON's and DEX's
+/// modifiers.
+#[test]
+fn formula_resistance_physical_0x0079d0f0_reads_the_attributes_totals() {
+    let (mut w, c) = resistance_physical_world(8.0, 10.0, 10.0);
+    restore_property(&mut w, c, 1, 8.0, 4.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 1.0);
+    restore_property(&mut w, c, 6, 6.0, 6.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 2.0);
+    restore_property(&mut w, c, 2, 20.0, -8.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 3.0);
+}
+
+/// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0): ((CON - 10) + (STR - 10) + (DEX - 10)) * 0.5
+/// (0x0079D1A1-0x0079D1C2): all at 10 share 0, each point above 10 in any one adds 0.5, STR 12, CON 14, DEX 16 share 6.
+#[test]
+fn formula_resistance_physical_0x0079d0f0_halves_the_three_attributes_less_ten() {
+    for (strength, constitution, dexterity, share) in [
+        (10.0, 10.0, 10.0, 0.0),
+        (12.0, 10.0, 10.0, 1.0),
+        (10.0, 12.0, 10.0, 1.0),
+        (10.0, 10.0, 12.0, 1.0),
+        (12.0, 14.0, 16.0, 6.0),
+    ] {
+        let (w, c) = resistance_physical_world(strength, constitution, dexterity);
+        assert_eq!(
+            property_total(&w, c, TOTAL_PROPERTY),
+            share,
+            "STR {strength} CON {constitution} DEX {dexterity}"
+        );
+    }
+}
+
+/// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) is neither floored nor kept above 0: all three at 4
+/// share -9, and an odd sum keeps its half (STR 11 shares 0.5; STR 11, CON 9, DEX 9 shares -0.5).
+#[test]
+fn formula_resistance_physical_0x0079d0f0_is_not_floored_or_bounded_below() {
+    for (strength, constitution, dexterity, share) in
+        [(4.0, 4.0, 4.0, -9.0), (11.0, 10.0, 10.0, 0.5), (11.0, 9.0, 9.0, -0.5)]
+    {
+        let (w, c) = resistance_physical_world(strength, constitution, dexterity);
+        assert_eq!(
+            property_total(&w, c, TOTAL_PROPERTY),
+            share,
+            "STR {strength} CON {constitution} DEX {dexterity}"
+        );
+    }
+}
+
+/// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) on a creature holding no DEX (no slot 2 in its array,
+/// 0x0079D16B-0x0079D184) reads DEX as 0 (FLDZ at 0x0079D19A), not 10: with STR and CON at 10 it shares -5.
+#[test]
+fn formula_resistance_physical_0x0079d0f0_reads_a_missing_attribute_as_zero() {
+    let mut table = rows();
+    table.remove(&2);
+    table.insert(
+        TOTAL_PROPERTY,
+        Row {
+            kind: Kind::Attribute,
+            min: -1000.0,
+            max: 1000.0,
+            link: 9,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(table);
+    restore_property(&mut w, c, 1, 10.0, 0.0, None);
+    restore_property(&mut w, c, 6, 10.0, 0.0, None);
+    restore_property(&mut w, c, 2, 31.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 20.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 15.0);
+}
+
+/// `DerivedFunctionality::Formula_ResistancePhysical` (0x0079D0F0) as EngineLink 9, through Evaluate (0x0079C5B0) into the
+/// attribute's GetTotal (0x0079C760): its share is added to the property's base and modifier (6 + 3 + 2 = 11), and the
+/// sum is then clamped to the row's Max (0x0079C2D0).
+#[test]
+fn formula_resistance_physical_0x0079d0f0_adds_to_the_linked_total_before_its_clamp() {
+    let (mut w, c) = resistance_physical_world(12.0, 14.0, 16.0);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 3.0, 2.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 11.0);
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 8.0, 9);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 3.0, 2.0, None);
+    restore_property(&mut w, c, 1, 12.0, 0.0, None);
+    restore_property(&mut w, c, 6, 14.0, 0.0, None);
+    restore_property(&mut w, c, 2, 16.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 8.0);
+}
+
+/// `DerivedFunctionality::Formula_SpellPower` (0x0079CDF0): MAG's (property 4) total less 10 (FSUB at 0x0079CE83), read
+/// of its total, base plus modifier, and not floored: MAG 14 + 2 shares 6, MAG 10.25 shares 0.25.
+#[test]
+fn formula_spell_power_0x0079cdf0_shares_mag_total_less_ten() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 5);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    restore_property(&mut w, c, 4, 14.0, 2.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 10.0);
+    restore_property(&mut w, c, 4, 10.25, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.25);
+}
+
+/// `DerivedFunctionality::Formula_SpellPower` (0x0079CDF0) with MAG at 10 or below: total - 10 is not above 0 (FCOM at
+/// 0x0079CE3A, JP at 0x0079CE43), so the share is the 0 of FLDZ (0x0079CE38), never a negative share.
+#[test]
+fn formula_spell_power_0x0079cdf0_shares_nothing_at_or_below_mag_ten() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 5);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    for (base, modifier) in [(10.0, 0.0), (2.0, 0.0), (15.0, -8.0)] {
+        restore_property(&mut w, c, 4, base, modifier, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0, "MAG {base} + {modifier}");
+    }
+}
+
+/// `DerivedFunctionality::Formula_SpellPower` (0x0079CDF0) on a creature holding no MAG (no slot 4 in its array,
+/// 0x0079CDF9-0x0079CE12) reads MAG as 0 (FLDZ at 0x0079CE28), so it shares 0.
+#[test]
+fn formula_spell_power_0x0079cdf0_shares_nothing_without_mag() {
+    let mut table = rows();
+    table.remove(&4);
+    table.insert(
+        TOTAL_PROPERTY,
+        Row {
+            kind: Kind::Attribute,
+            min: 0.0,
+            max: 1000.0,
+            link: 5,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(table);
+    restore_property(&mut w, c, 4, 30.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+}
+
+/// `DerivedFunctionality::Formula_Health` (0x0079CEA0): CON's (property 6) total less 10 (FSUB at 0x0079CF33), times 5
+/// (FMUL at 0x0079CF41), read of its total and not floored: CON 12 + 3 shares 25, CON 10.5 shares 2.5.
+#[test]
+fn formula_health_0x0079cea0_shares_con_less_ten_times_five() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 6);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    restore_property(&mut w, c, 6, 12.0, 3.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 29.0);
+    restore_property(&mut w, c, 6, 10.5, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 6.5);
+}
+
+/// `DerivedFunctionality::Formula_Health` (0x0079CEA0) with CON at 10 or below: total - 10 is not above 0 (FCOM at
+/// 0x0079CEEA, JP at 0x0079CEF3), so the share is 0 times 5, never a negative share lowering the total.
+#[test]
+fn formula_health_0x0079cea0_shares_nothing_at_or_below_con_ten() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 6);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    for (base, modifier) in [(10.0, 0.0), (1.0, 0.0), (14.0, -6.0)] {
+        restore_property(&mut w, c, 6, base, modifier, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0, "CON {base} + {modifier}");
+    }
+}
+
+/// `DerivedFunctionality::Formula_Health` (0x0079CEA0) on a creature holding no CON (no slot 6 in its array,
+/// 0x0079CEA9-0x0079CEC2) reads CON as 0 (FLDZ at 0x0079CED8), so it shares 0.
+#[test]
+fn formula_health_0x0079cea0_shares_nothing_without_con() {
+    let mut table = rows();
+    table.remove(&6);
+    table.insert(
+        TOTAL_PROPERTY,
+        Row {
+            kind: Kind::Attribute,
+            min: 0.0,
+            max: 1000.0,
+            link: 6,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(table);
+    restore_property(&mut w, c, 6, 30.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+}
+
+/// `DerivedFunctionality::Formula_ManaStamina` (0x0079CF50): WIL's (property 3) total less 10 (FSUB at 0x0079CFE3),
+/// times 5 (FMUL at 0x0079CFF1), read of its total and not floored: WIL 13 + 1 shares 20, WIL 10.25 shares 1.25.
+#[test]
+fn formula_mana_stamina_0x0079cf50_shares_wil_less_ten_times_five() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 7);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    restore_property(&mut w, c, 3, 13.0, 1.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 24.0);
+    restore_property(&mut w, c, 3, 10.25, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 5.25);
+}
+
+/// `DerivedFunctionality::Formula_ManaStamina` (0x0079CF50) with WIL at 10 or below: total - 10 is not above 0 (FCOM at
+/// 0x0079CF9A, JP at 0x0079CFA3), so the share is 0 times 5, never a negative share lowering the total.
+#[test]
+fn formula_mana_stamina_0x0079cf50_shares_nothing_at_or_below_wil_ten() {
+    let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 7);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    for (base, modifier) in [(10.0, 0.0), (5.0, 0.0), (13.0, -7.0)] {
+        restore_property(&mut w, c, 3, base, modifier, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0, "WIL {base} + {modifier}");
+    }
+}
+
+/// `DerivedFunctionality::Formula_ManaStamina` (0x0079CF50) on a creature holding no WIL (no slot 3 in its array,
+/// 0x0079CF59-0x0079CF72) reads WIL as 0 (FLDZ at 0x0079CF88), so it shares 0.
+#[test]
+fn formula_mana_stamina_0x0079cf50_shares_nothing_without_wil() {
+    let mut table = rows();
+    table.remove(&3);
+    table.insert(
+        TOTAL_PROPERTY,
+        Row {
+            kind: Kind::Attribute,
+            min: 0.0,
+            max: 1000.0,
+            link: 7,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(table);
+    restore_property(&mut w, c, 3, 30.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+}
+
+/// `DerivedFunctionality::Formula_Defense` (0x0079CC90) on a creature holding no DEX (no slot 2 in its array,
+/// 0x0079CC99-0x0079CCB2) reads DEX as 0 (FLDZ at 0x0079CCC8), so it shares 0.
+#[test]
+fn formula_defense_0x0079cc90_shares_nothing_without_dex() {
+    let mut table = rows();
+    table.remove(&2);
+    table.insert(
+        TOTAL_PROPERTY,
+        Row {
+            kind: Kind::Attribute,
+            min: 0.0,
+            max: 1000.0,
+            link: 2,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(table);
+    restore_property(&mut w, c, 2, 30.0, 0.0, None);
+    restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+    assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+}
+
+/// Fixture: rows() with `property` a depletable of no engine link and the given limits, and a creature.
+fn depletable_world(property: i32, min: f32, max: f32) -> (World, u32) {
+    let mut rows = rows();
+    rows.insert(
+        property,
+        Row {
+            kind: Kind::Depletable,
+            min,
+            max,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    w.set_property_rows(rows);
+    let c = creature(&mut w);
+    (w, c)
+}
+
+/// `CreaturePropertyDepletable::SetBase` (0x0079C860) through `CreaturePropertySimple::SetBase` (FSTP +0x4C at
+/// 0x0079C6B4): the base is stored as given, past the Max too; the total alone is clamped.
+#[test]
+fn set_base_0x0079c860_stores_the_base_unclamped() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 30.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 50.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, BASE), 50.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, TOTAL), 30.0);
+}
+
+/// `CreaturePropertyDepletable::SetBase` (0x0079C860) writes the base alone: the modifier (+0x54) held stays, and the
+/// total is the new base plus it.
+#[test]
+fn set_base_0x0079c860_keeps_the_modifier() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 4.0);
+    o.properties.set(TOTAL_PROPERTY, BASE, 10.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, MODIFIER), 4.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, TOTAL), 14.0);
+}
+
+/// `CreaturePropertyDepletable::SetBase` (0x0079C860) then sets the current again (slot +0x2C with +0x5C, 0x0079C86F to
+/// 0x0079C87D): a current above the new, lower total is pulled down to it.
+#[test]
+fn set_base_0x0079c860_pulls_the_current_down_to_a_lowered_total() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 20.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 18.0);
+    o.properties.set(TOTAL_PROPERTY, BASE, 12.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 12.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0), as SetBase (0x0079C860) calls it, only holds the current within
+/// the total: a raised total leaves it where it was.
+#[test]
+fn set_base_0x0079c860_leaves_the_current_under_a_raised_total() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 20.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 15.0);
+    o.properties.set(TOTAL_PROPERTY, BASE, 25.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 15.0);
+}
+
+/// `CreaturePropertyDepletable::SetBase` (0x0079C860) passes +0x5C, which holds the template load's default where nothing
+/// set the current (`ResetToDefaults` 0x00795C10), to SetCurrent: an immortal's health of default 0 (Min 0) is raised to
+/// the minimum +0x78 of 1, and a mortal's stays 0.
+#[test]
+fn set_base_0x0079c860_clamps_a_current_nothing_stored() {
+    let health = crate::game::combat::HEALTH;
+    let (mut w, c) = depletable_world(health, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(health, BASE, 50.0);
+    assert_eq!(o.properties.value(health, CURRENT), 0.0);
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set_minimum_current(HEALTH, 1.0);
+    o.properties.set(health, BASE, 50.0);
+    assert_eq!(o.properties.value(health, CURRENT), 1.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) is `Math::Clamp` (0x0079C2D0) with the total as the Max and
+/// +0x78 as the Min: a total below the minimum answers the total. A base of -5 (row Min -10) takes a current of 3, and the
+/// default 0 nothing stored, to -5, not 0; an immortal's health at a total of 0 takes 0, not its minimum of 1.
+#[test]
+fn set_base_0x0079c860_takes_a_total_below_the_minimum_as_the_current() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, -10.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 5.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 3.0);
+    o.properties.set(TOTAL_PROPERTY, BASE, -5.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), -5.0);
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, -5.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), -5.0);
+    let health = crate::game::combat::HEALTH;
+    let (mut w, c) = depletable_world(health, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set_minimum_current(HEALTH, 1.0);
+    o.properties.set(health, BASE, 10.0);
+    o.properties.set(health, CURRENT, 5.0);
+    o.properties.set(health, BASE, 0.0);
+    assert_eq!(o.properties.value(health, CURRENT), 0.0);
+}
+
+/// `CreaturePropertyDepletable::SetModifier` (0x0079C890, FSTP +0x54 at 0x0079C899): the value replaces the modifier,
+/// not added to it and not clamped, past the Max too; the total alone is clamped.
+#[test]
+fn set_modifier_0x0079c890_replaces_the_modifier_unclamped() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 30.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 10.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 5.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 50.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, MODIFIER), 50.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, TOTAL), 30.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 3.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, MODIFIER), 3.0);
+}
+
+/// `CreaturePropertyDepletable::SetModifier` (0x0079C890) writes +0x54 alone: the base stays, and the total is it plus
+/// the new modifier.
+#[test]
+fn set_modifier_0x0079c890_keeps_the_base() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 10.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 7.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, BASE), 10.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, TOTAL), 17.0);
+}
+
+/// `CreaturePropertyDepletable::SetModifier` (0x0079C890) then sets the current again (slot +0x2C with +0x5C,
+/// 0x0079C89C to 0x0079C8A3): a modifier lowering the total under the current pulls the current down to it.
+#[test]
+fn set_modifier_0x0079c890_pulls_the_current_down_to_a_lowered_total() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 20.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 10.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 28.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, -5.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 15.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0), as SetModifier (0x0079C890) calls it, does not raise the
+/// current: a raised total leaves it where it was.
+#[test]
+fn set_modifier_0x0079c890_leaves_the_current_under_a_raised_total() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 20.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 12.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 30.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 12.0);
+}
+
+/// `CreaturePropertyDepletable::SetModifier` (0x0079C890) passes +0x5C, the template load's default where nothing set
+/// the current, to SetCurrent: an immortal's health of default 0 (Min 0) is raised to the minimum +0x78 of 1, and a
+/// mortal's stays 0.
+#[test]
+fn set_modifier_0x0079c890_clamps_a_current_nothing_stored() {
+    let health = crate::game::combat::HEALTH;
+    let (mut w, c) = depletable_world(health, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(health, MODIFIER, 40.0);
+    assert_eq!(o.properties.value(health, CURRENT), 0.0);
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set_minimum_current(HEALTH, 1.0);
+    o.properties.set(health, MODIFIER, 40.0);
+    assert_eq!(o.properties.value(health, CURRENT), 1.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) is `Math::Clamp` (0x0079C2D0) with the total as the Max over
+/// +0x78 as the Min: a modifier taking the total to -4 (row Min -10) makes the current -4, not 0.
+#[test]
+fn set_modifier_0x0079c890_takes_a_total_below_the_minimum_as_the_current() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, -10.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 6.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 3.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, -10.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, TOTAL), -4.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), -4.0);
+}
+
+/// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0, FADD +0x54 at 0x0079C8B6, FSTP at 0x0079C8BD): the value is
+/// added to the modifier held, not clamped, past the Max too; the total alone is clamped.
+#[test]
+fn add_modifier_0x0079c8b0_adds_to_the_modifier_unclamped() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 30.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 10.0);
+    o.properties.add(TOTAL_PROPERTY, MODIFIER, 5.0);
+    o.properties.add(TOTAL_PROPERTY, MODIFIER, 5.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, MODIFIER), 10.0);
+    o.properties.add(TOTAL_PROPERTY, MODIFIER, 40.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, MODIFIER), 50.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, TOTAL), 30.0);
+}
+
+/// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0) on a modifier nothing set: +0x54 holds 0, so the first add
+/// makes the modifier the value.
+#[test]
+fn add_modifier_0x0079c8b0_adds_to_zero_where_nothing_was_set() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.add(TOTAL_PROPERTY, MODIFIER, 6.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, MODIFIER), 6.0);
+}
+
+/// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0) writes +0x54 alone: the base stays, and the total is it plus
+/// the new modifier.
+#[test]
+fn add_modifier_0x0079c8b0_keeps_the_base() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 10.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 2.0);
+    o.properties.add(TOTAL_PROPERTY, MODIFIER, 5.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, BASE), 10.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, TOTAL), 17.0);
+}
+
+/// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0) then sets the current again (slot +0x2C with +0x5C,
+/// 0x0079C8C0 to 0x0079C8C6): a negative add lowering the total under the current pulls the current down to it.
+#[test]
+fn add_modifier_0x0079c8b0_pulls_the_current_down_to_a_lowered_total() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 20.0);
+    o.properties.set(TOTAL_PROPERTY, MODIFIER, 10.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 28.0);
+    o.properties.add(TOTAL_PROPERTY, MODIFIER, -15.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 15.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0), as AddModifier (0x0079C8B0) calls it, does not raise the
+/// current: a raised total leaves it where it was.
+#[test]
+fn add_modifier_0x0079c8b0_leaves_the_current_under_a_raised_total() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 20.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 12.0);
+    o.properties.add(TOTAL_PROPERTY, MODIFIER, 30.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 12.0);
+}
+
+/// `CreaturePropertyDepletable::AddModifier` (0x0079C8B0) passes +0x5C, the template load's default where nothing set
+/// the current, to SetCurrent: an immortal's health of default 0 (Min 0) is raised to the minimum +0x78 of 1, and a
+/// mortal's stays 0.
+#[test]
+fn add_modifier_0x0079c8b0_clamps_a_current_nothing_stored() {
+    let health = crate::game::combat::HEALTH;
+    let (mut w, c) = depletable_world(health, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.add(health, MODIFIER, 40.0);
+    assert_eq!(o.properties.value(health, CURRENT), 0.0);
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set_minimum_current(HEALTH, 1.0);
+    o.properties.add(health, MODIFIER, 40.0);
+    assert_eq!(o.properties.value(health, CURRENT), 1.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) is `Math::Clamp` (0x0079C2D0) with the total as the Max over
+/// +0x78 as the Min: an add taking the total to -4 (row Min -10) makes the current -4, not 0.
+#[test]
+fn add_modifier_0x0079c8b0_takes_a_total_below_the_minimum_as_the_current() {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, -10.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, 6.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 3.0);
+    o.properties.add(TOTAL_PROPERTY, MODIFIER, -10.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, TOTAL), -4.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), -4.0);
+}
+
+/// Fixture: a creature of `depletable_world` with `TOTAL_PROPERTY`'s base at 20 (total 20, Max 100), and its rows.
+fn current_of_twenty_world() -> (World, u32) {
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+    (w.get_mut(c).unwrap()).properties.set(TOTAL_PROPERTY, BASE, 20.0);
+    (w, c)
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): a value between the minimum and the total is stored as given
+/// (FSTP +0x5C at 0x0079C8F4).
+#[test]
+fn set_current_0x0079c8d0_stores_a_value_within_the_range() {
+    let (mut w, c) = current_of_twenty_world();
+    let o = w.get_mut(c).unwrap();
+    for value in [0.0, 7.5, 20.0] {
+        o.properties.set(TOTAL_PROPERTY, CURRENT, value);
+        assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), value);
+    }
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): `Math::Clamp` (0x0079C2D0) with the total (slot +0xC) as its
+/// Max: a value above it is stored as the total.
+#[test]
+fn set_current_0x0079c8d0_holds_the_value_at_the_total() {
+    let (mut w, c) = current_of_twenty_world();
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 35.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 20.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): +0x78 (0 for a mortal) is the clamp's Min, so a negative
+/// value is stored as 0.
+#[test]
+fn set_current_0x0079c8d0_holds_the_value_at_the_minimum() {
+    let (mut w, c) = current_of_twenty_world();
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, CURRENT, -8.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 0.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) on an immortal's health: `Engine_SetImmortal` (0x006AD130) makes
+/// +0x78 1, so a value of 0 or less is stored as 1; a mortal's 0 stays 0.
+#[test]
+fn set_current_0x0079c8d0_holds_an_immortals_health_at_one() {
+    let health = crate::game::combat::HEALTH;
+    let (mut w, c) = depletable_world(health, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(health, BASE, 50.0);
+    o.properties.set(health, CURRENT, 0.0);
+    assert_eq!(o.properties.value(health, CURRENT), 0.0);
+    o.properties.set_minimum_current(HEALTH, 1.0);
+    for value in [0.0, -30.0] {
+        o.properties.set(health, CURRENT, value);
+        assert_eq!(o.properties.value(health, CURRENT), 1.0, "value {value}");
+    }
+}
+
+/// `Math::Clamp` (0x0079C2D0) with the total under the minimum answers the total (the Max): an immortal's health of total
+/// 0 takes 0, not 1, and a total of -4 (row Min -10) takes -4, not 0.
+#[test]
+fn set_current_0x0079c8d0_takes_a_total_below_the_minimum() {
+    let health = crate::game::combat::HEALTH;
+    let (mut w, c) = depletable_world(health, 0.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set_minimum_current(HEALTH, 1.0);
+    o.properties.set(health, BASE, 0.0);
+    o.properties.set(health, CURRENT, 5.0);
+    assert_eq!(o.properties.value(health, CURRENT), 0.0);
+    let (mut w, c) = depletable_world(TOTAL_PROPERTY, -10.0, 100.0);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, BASE, -4.0);
+    o.properties.set(TOTAL_PROPERTY, CURRENT, 3.0);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), -4.0);
+}
+
+/// `Math::Clamp` (0x0079C2D0) on a NaN value: the unordered compare with the Min takes the Min (JP at 0x0079C2DF), which
+/// is below the total, so the current is the minimum +0x78.
+#[test]
+fn set_current_0x0079c8d0_stores_the_minimum_for_a_nan() {
+    let (mut w, c) = current_of_twenty_world();
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(TOTAL_PROPERTY, CURRENT, f32::NAN);
+    assert_eq!(o.properties.value(TOTAL_PROPERTY, CURRENT), 0.0);
+}
+
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) caps the value at the whole `GetTotal` (0x0079C760): base 20
+/// plus modifier 5 plus `Formula_Health`'s share of CON 14, (14 - 10) * 5 = 20, so 45; past the row's Max of 40, 40.
+#[test]
+fn set_current_0x0079c8d0_caps_at_the_total_with_modifier_and_share() {
+    let health = crate::game::combat::HEALTH;
+    for (max, current) in [(1000.0, 45.0), (40.0, 40.0)] {
+        let mut rows = rows();
+        rows.insert(
+            health,
+            Row {
+                kind: Kind::Depletable,
+                min: 0.0,
+                max,
+                link: 6,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        w.set_property_rows(rows);
+        let c = creature(&mut w);
+        let o = w.get_mut(c).unwrap();
+        o.properties.set(6, BASE, 14.0);
+        o.properties.set(health, BASE, 20.0);
+        o.properties.set(health, MODIFIER, 5.0);
+        o.properties.set(health, CURRENT, 100.0);
+        assert_eq!(o.properties.value(health, CURRENT), current, "Max {max}");
+    }
+}
+
+/// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+const PLAIN_ATTRIBUTE: i32 = 3;
+
+/// A creature of [`set_current_world`] with [`PLAIN_ATTRIBUTE`]'s base at 10.
+fn attribute_at_10() -> (World, u32) {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, BASE, 10.0);
+    (w, c)
+}
+
+/// `CreaturePropertyAttribute::SetModifier` 0x00795A44 (`FSTP [ECX+0x54]`): the value replaces the modifier held, it is
+/// not added to it.
+#[test]
+fn set_modifier_0x00795a40_replaces_the_modifier() {
+    let (mut w, c) = attribute_at_10();
+    Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, 5.0);
+    Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, 3.0);
+    assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, MODIFIER), 3.0);
+    assert_eq!(property_total(&w, c, PLAIN_ATTRIBUTE), 13.0);
+}
+
+/// `CreaturePropertyAttribute::SetModifier` 0x00795A40-0x00795A44: no compare between the load and the store: a modifier
+/// past Max or below Min is kept as given and read back unchanged.
+#[test]
+fn set_modifier_0x00795a40_stores_the_value_unclamped() {
+    let (mut w, c) = attribute_at_10();
+    Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, 5000.0);
+    assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, MODIFIER), 5000.0);
+    Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, -500.0);
+    assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, MODIFIER), -500.0);
+}
+
+/// `CreaturePropertyAttribute::SetModifier` writes +0x54 alone: the base stays, and the total (`GetTotal` 0x0079C760, base
+/// plus modifier) follows the new modifier.
+#[test]
+fn set_modifier_0x00795a40_leaves_the_base_and_moves_the_total() {
+    let (mut w, c) = attribute_at_10();
+    Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, 5.0);
+    assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, BASE), 10.0);
+    assert_eq!(property_total(&w, c, PLAIN_ATTRIBUTE), 15.0);
+}
+
+/// `CreaturePropertyAttribute::SetModifier`: a negative modifier is stored as given and lowers the total, which reads
+/// within the property's Min (0).
+#[test]
+fn set_modifier_0x00795a40_a_negative_modifier_lowers_the_total_to_no_less_than_min() {
+    let (mut w, c) = attribute_at_10();
+    Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, -4.0);
+    assert_eq!(property_total(&w, c, PLAIN_ATTRIBUTE), 6.0);
+    Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, -30.0);
+    assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, MODIFIER), -30.0);
+    assert_eq!(property_total(&w, c, PLAIN_ATTRIBUTE), 0.0);
+}
+
+/// `CreatureProperties::SetModifier` (0x0071A620) into `CreaturePropertyDepletable::SetModifier` (0x0079C890): the modifier
+/// stored, then the current set again through slot +0x2C, so a modifier lowered under the current clamps it to the total.
+#[test]
+fn set_modifier_0x0071a620_of_a_depletable_keeps_the_current_within_the_new_total() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    let health = crate::game::combat::HEALTH;
+    Functions::new(&mut w).set_property(c, health, MODIFIER, 30.0);
+    Functions::new(&mut w).set_property(c, health, CURRENT, 80.0);
+    assert_eq!(property_current(&w, c, health), 80.0);
+    Functions::new(&mut w).set_property(c, health, MODIFIER, 10.0);
+    assert_eq!(property(&w, c, health, MODIFIER), 10.0);
+    assert_eq!(property_total(&w, c, health), 60.0);
+    assert_eq!(property_current(&w, c, health), 60.0);
+}
+
+/// `CreatureProperties::SetModifier` (0x0071A620): an id its routed set holds no property for, own (0x0071A643,
+/// 0x0071A64E), heroic (0x0071A67E, 0x0071A68B) or party (0x0071A6BD, 0x0071A6D9), is written nowhere and still reads
+/// the miss.
+#[test]
+fn set_modifier_0x0071a620_writes_nothing_for_an_id_the_set_lacks() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW] {
+        Functions::new(&mut w).set_property(c, id, MODIFIER, 7.0);
+        assert_eq!(property(&w, c, id, MODIFIER), MISSING_PROPERTY);
+    }
+}
+
+/// `CreatureProperties::SetModifier` (0x0071A620): an id from 1000 to 1999 is the creature's own heroic property (index
+/// id - 1000, 0x0071A676), its modifier read back under the same id; another creature's is left at 0.
+#[test]
+fn set_modifier_0x0071a620_sets_a_heroic_modifier_on_the_creature_alone() {
+    let (mut w, heroic, _) = set_current_world();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    Functions::new(&mut w).set_property(a, heroic, BASE, 60.0);
+    Functions::new(&mut w).set_property(a, heroic, MODIFIER, 20.0);
+    assert_eq!(property(&w, a, heroic, MODIFIER), 20.0);
+    assert_eq!(property_total(&w, a, heroic), 80.0);
+    assert_eq!(property(&w, b, heroic, MODIFIER), 0.0);
+}
+
+/// `CreatureProperties::SetModifier` (0x0071A620): an id of 2000 or more goes to `s_partyProperties` (0x00C3896C, index
+/// id - 2000, 0x0071A69A-0x0071A6DC), not to the creature. Its properties are simple, which keep no modifier: the
+/// party's base stays and its modifier still reads 0.
+#[test]
+fn set_modifier_0x0071a620_of_a_party_id_goes_to_the_party_set_and_keeps_none() {
+    let (mut w, _, party) = set_current_world();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    Functions::new(&mut w).set_property(a, party, BASE, 42.0);
+    Functions::new(&mut w).set_property(a, party, MODIFIER, 9.0);
+    for c in [a, b] {
+        assert_eq!(property(&w, c, party, MODIFIER), 0.0);
+        assert_eq!(property(&w, c, party, BASE), 42.0);
+        assert_eq!(property_total(&w, c, party), 42.0);
+    }
+    assert_eq!(party_bases_saved(&w), [(party - PARTY_FIRST, 42.0)]);
+}
+
+/// `CreatureProperties::SetModifier` (0x0071A620) on a simple property: the class is made 0x54 bytes
+/// (`CreatureProperty::Create` 0x00796339), with no modifier field (an attribute's is +0x54), so nothing is kept: the
+/// modifier reads 0, the total is the base, and a heroic one's saved modifier is 0.
+#[test]
+fn set_modifier_0x0071a620_of_a_simple_property_keeps_no_modifier() {
+    let (mut w, heroic, _) = set_base_world();
+    let c = creature(&mut w);
+    /// Fixture: rows()'s simple property, Min 0 and Max 99.
+    const SIMPLE: i32 = 15;
+    for id in [SIMPLE, heroic] {
+        Functions::new(&mut w).set_property(c, id, BASE, 3.0);
+        Functions::new(&mut w).set_property(c, id, MODIFIER, 7.0);
+        assert_eq!(property(&w, c, id, MODIFIER), 0.0);
+        assert_eq!(property(&w, c, id, BASE), 3.0);
+        assert_eq!(property_total(&w, c, id), 3.0);
+    }
+    assert_eq!(
+        heroic_properties_saved(&w, w.get(c).unwrap()),
+        [(heroic - HEROIC_FIRST, 3.0, 0.0)]
+    );
+}
+
+/// `CreatureProperties::SetModifier` (0x0071A620): the id is compared unsigned (JNC at 0x0071A630 and 0x0071A65E), so a
+/// negative one falls in the party range far past its array (0x0071A6BD) and is written nowhere.
+#[test]
+fn set_modifier_0x0071a620_of_a_negative_id_writes_nothing() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    Functions::new(&mut w).set_property(c, -1, MODIFIER, 7.0);
+    assert_eq!(property(&w, c, -1, MODIFIER), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::AddCurrent` (0x0071A710) into `CreaturePropertyDepletable::AddCurrent` (0x0079C4A0): an own
+/// depletable's current becomes its current plus the value (GetCurrent slot +0x24, FADD, SetCurrent slot +0x2C).
+#[test]
+fn add_current_0x0071a710_adds_to_an_own_depletables_current() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    let health = crate::game::combat::HEALTH;
+    Functions::new(&mut w).set_property(c, health, CURRENT, 20.0);
+    Functions::new(&mut w).update_property(c, health, CURRENT, 15.0);
+    assert_eq!(property_current(&w, c, health), 35.0);
+    Functions::new(&mut w).update_property(c, health, CURRENT, -10.0);
+    assert_eq!(property_current(&w, c, health), 25.0);
+}
+
+/// `CreatureProperties::AddCurrent` (0x0071A710): the sum goes through SetCurrent (0x0079C8D0), so it is held within the
+/// minimum and the total: at most the total, at least 0, or 1 for an immortal creature's Health.
+#[test]
+fn add_current_0x0071a710_clamps_the_sum_within_the_minimum_and_the_total() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    let health = crate::game::combat::HEALTH;
+    Functions::new(&mut w).set_property(c, health, CURRENT, 40.0);
+    Functions::new(&mut w).update_property(c, health, CURRENT, 30.0);
+    assert_eq!(property_current(&w, c, health), 50.0);
+    crate::world::creature::immortal::set_immortal(&mut w, c, 1);
+    Functions::new(&mut w).update_property(c, health, CURRENT, -100.0);
+    assert_eq!(property_current(&w, c, health), 1.0);
+    crate::world::creature::immortal::set_immortal(&mut w, c, 0);
+    Functions::new(&mut w).update_property(c, health, CURRENT, -100.0);
+    assert_eq!(property_current(&w, c, health), 0.0);
+}
+
+/// `CreatureProperties::AddCurrent` (0x0071A710): an id its routed set holds no property for, own (0x0071A733,
+/// 0x0071A73E), heroic (0x0071A76E, 0x0071A77B) or party (0x0071A7AD, 0x0071A7C9), is written nowhere and still reads
+/// the miss.
+#[test]
+fn add_current_0x0071a710_writes_nothing_for_an_id_the_set_lacks() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW, MANA_STAMINA] {
+        Functions::new(&mut w).update_property(c, id, CURRENT, 7.0);
+        assert_eq!(property_current(&w, c, id), MISSING_PROPERTY);
+    }
+}
+
+/// `CreatureProperties::AddCurrent` (0x0071A710): an id from 1000 to 1999 adds to the creature's own heroic property (index
+/// id - 1000, 0x0071A766); another creature's current for it is left as it was.
+#[test]
+fn add_current_0x0071a710_adds_to_a_heroic_current_on_the_creature_alone() {
+    let (mut w, heroic, _) = set_current_world();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    for c in [a, b] {
+        Functions::new(&mut w).set_property(c, heroic, BASE, 60.0);
+        Functions::new(&mut w).set_property(c, heroic, CURRENT, 30.0);
+    }
+    Functions::new(&mut w).update_property(a, heroic, CURRENT, 12.0);
+    assert_eq!(property_current(&w, a, heroic), 42.0);
+    assert_eq!(property_current(&w, b, heroic), 30.0);
+}
+
+/// `CreatureProperties::AddModifier` (0x0071A800) into `CreaturePropertyAttribute::AddModifier` (0x00795A30): an own
+/// attribute's modifier gains the value (FADD into +0x54), adds accumulating and a negative one taking off; its total
+/// follows.
+#[test]
+fn add_modifier_0x0071a800_adds_to_an_attributes_modifier() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+    const ATTRIBUTE: i32 = 3;
+    Functions::new(&mut w).set_property(c, ATTRIBUTE, BASE, 10.0);
+    Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 5.0);
+    Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 3.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 8.0);
+    assert_eq!(property_total(&w, c, ATTRIBUTE), 18.0);
+    Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, -6.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 2.0);
+    assert_eq!(property_total(&w, c, ATTRIBUTE), 12.0);
+}
+
+/// `CreaturePropertyAttribute::AddModifier` (0x00795A30): the sum is stored as it is (FSTP into +0x54), not kept within
+/// the row's Min and Max: past Max 1000 and below Min 0 it reads back as the plain sum.
+#[test]
+fn add_modifier_0x00795a30_stores_the_sum_unclamped() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+    const ATTRIBUTE: i32 = 3;
+    Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 800.0);
+    Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 700.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 1500.0);
+    Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, -1600.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), -100.0);
+}
+
+/// `CreaturePropertyAttribute::AddModifier` (0x00795A30): only the modifier (+0x54) is written; the base is untouched.
+#[test]
+fn add_modifier_0x00795a30_leaves_the_base() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+    const ATTRIBUTE: i32 = 3;
+    Functions::new(&mut w).set_property(c, ATTRIBUTE, BASE, 10.0);
+    Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, 5.0);
+    Functions::new(&mut w).update_property(c, ATTRIBUTE, MODIFIER, -20.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, BASE), 10.0);
+}
+
+/// `CreatureProperties::AddModifier` (0x0071A800) into `CreaturePropertyDepletable::AddModifier` (0x0079C8B0): the modifier
+/// added to, then the current set again through slot +0x2C, so a modifier taken off under the current clamps it.
+#[test]
+fn add_modifier_0x0071a800_of_a_depletable_keeps_the_current_within_the_new_total() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    let health = crate::game::combat::HEALTH;
+    Functions::new(&mut w).update_property(c, health, MODIFIER, 30.0);
+    Functions::new(&mut w).set_property(c, health, CURRENT, 80.0);
+    assert_eq!(property_current(&w, c, health), 80.0);
+    Functions::new(&mut w).update_property(c, health, MODIFIER, -20.0);
+    assert_eq!(property(&w, c, health, MODIFIER), 10.0);
+    assert_eq!(property_total(&w, c, health), 60.0);
+    assert_eq!(property_current(&w, c, health), 60.0);
+}
+
+/// `CreatureProperties::AddModifier` (0x0071A800): an id its routed set holds no property for, own (0x0071A823,
+/// 0x0071A82E), heroic (0x0071A85E, 0x0071A86B) or party (0x0071A89D, 0x0071A8B9), is written nowhere and still reads
+/// the miss.
+#[test]
+fn add_modifier_0x0071a800_writes_nothing_for_an_id_the_set_lacks() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW] {
+        Functions::new(&mut w).update_property(c, id, MODIFIER, 7.0);
+        assert_eq!(property(&w, c, id, MODIFIER), MISSING_PROPERTY);
+    }
+}
+
+/// `CreatureProperties::AddModifier` (0x0071A800): an id from 1000 to 1999 adds to the creature's own heroic property
+/// (index id - 1000, 0x0071A856); another creature's modifier for it is left as it was.
+#[test]
+fn add_modifier_0x0071a800_adds_to_a_heroic_modifier_on_the_creature_alone() {
+    let (mut w, heroic, _) = set_current_world();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    for c in [a, b] {
+        Functions::new(&mut w).set_property(c, heroic, BASE, 50.0);
+        Functions::new(&mut w).set_property(c, heroic, MODIFIER, 10.0);
+    }
+    Functions::new(&mut w).update_property(a, heroic, MODIFIER, 15.0);
+    assert_eq!(property(&w, a, heroic, MODIFIER), 25.0);
+    assert_eq!(property_total(&w, a, heroic), 75.0);
+    assert_eq!(property(&w, b, heroic, MODIFIER), 10.0);
+}
+
+/// `CreatureProperties::SetCurrent` (0x0066C960) on a simple or attribute property: no current is kept, so its current
+/// still reads `CreatureProperty::GetCurrent`'s -1 (0x00795940).
+#[test]
+fn set_current_0x0066c960_of_a_property_not_depletable_stores_nothing() {
+    let (mut w, _, _) = set_current_world();
+    let c = creature(&mut w);
+    /// Fixture: rows()'s simple property.
+    const SIMPLE: i32 = 15;
+    /// Fixture: rows()'s attribute with no engine link.
+    const ATTRIBUTE: i32 = 3;
+    for id in [SIMPLE, ATTRIBUTE] {
+        Functions::new(&mut w).set_property(c, id, CURRENT, 7.0);
+        assert_eq!(property_current(&w, c, id), NON_DEPLETABLE_CURRENT);
+    }
+}
+
+/// `CreatureProperties::SetCurrent` (0x0066C960): only the current (+0x5C, 0x0079C8F4) is written; the base, the modifier
+/// and so the total are as they were.
+#[test]
+fn set_current_0x0066c960_leaves_the_base_modifier_and_total() {
+    let (mut w, _, _) = set_current_world();
+    let c = health_fifty(&mut w);
+    Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, MODIFIER, 5.0);
+    Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 10.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 50.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 5.0);
+    assert_eq!(property_total(&w, c, crate::game::combat::HEALTH), 55.0);
+}
+
+/// `CreatureProperties::SetBase` (0x0066C870) on a depletable: `CreaturePropertyDepletable::SetBase` (0x0079C860) sets the
+/// current again (slot +0x2C with +0x5C), so a lowered total pulls the current down and a raised one leaves it.
+#[test]
+fn set_base_0x0066c870_of_a_depletable_keeps_the_current_within_the_new_total() {
+    let (mut w, _, _) = set_base_world();
+    let c = creature(&mut w);
+    let mut f = Functions::new(&mut w);
+    // CON 10: no engine share in health's total.
+    f.set_property(c, 6, BASE, 10.0);
+    f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
+    f.set_property(c, crate::game::combat::HEALTH, CURRENT, 40.0);
+    f.set_property(c, crate::game::combat::HEALTH, BASE, 30.0);
+    assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 30.0);
+    Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, BASE, 60.0);
+    assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 30.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 60.0);
+}
+
+/// `CreatureProperties::GetProperty` (0x00642E20): an index inside the array yields its slot (LEA EAX,[EAX+EDI*4] at
+/// 0x00642E3D), so what is set on a property with a row is what its getters read back.
+#[test]
+fn get_property_0x00642e20_finds_a_property_inside_the_array() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: an attribute rows() holds, with no engine link.
+    const ATTRIBUTE: i32 = 3;
+    (w.get_mut(c).unwrap()).properties.set(ATTRIBUTE, BASE, 12.0);
+    (w.get_mut(c).unwrap()).properties.set(ATTRIBUTE, MODIFIER, 4.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, BASE), 12.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 4.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, TOTAL), 16.0);
+}
+
+/// `CreatureProperties::GetProperty` (0x00642E20): an index past the array yields the null default slot (0x00642E46), and
+/// every getter's miss answers 0.0, whatever the value kind.
+#[test]
+fn get_property_0x00642e20_past_the_array_answers_the_miss_for_every_kind() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    for kind in [TOTAL, BASE, CURRENT, MODIFIER] {
+        assert_eq!(property(&w, c, NO_ROW, kind), MISSING_PROPERTY);
+    }
+}
+
+/// `CreatureProperties::GetProperty` (0x00642E20) under SetBase (0x0066C870): an id past the array has no property to write,
+/// so a later read of it still answers 0.0.
+#[test]
+fn get_property_0x00642e20_past_the_array_gives_set_base_nothing_to_write() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    (w.get_mut(c).unwrap()).properties.set(NO_ROW, BASE, 7.0);
+    (w.get_mut(c).unwrap()).properties.set(NO_ROW, TOTAL, 7.0);
+    assert_eq!(property(&w, c, NO_ROW, BASE), MISSING_PROPERTY);
+    assert_eq!(property(&w, c, NO_ROW, TOTAL), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::GetTotal` (0x006435C0): an own id (below 1000) answers its property's slot +0xc, an attribute's
+/// base + modifier + the engine's share by its link, within the row's Min and Max.
+#[test]
+fn get_total_0x006435c0_of_an_attribute_adds_the_modifier_and_the_engine_share_within_the_limits() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s attribute linked to the attack formula (link 1: half of STR and of DEX above 10).
+    const ATTACK: i32 = 9;
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(1, BASE, 20.0);
+    o.properties.set(2, BASE, 14.0);
+    o.properties.set(ATTACK, BASE, 3.0);
+    o.properties.set(ATTACK, MODIFIER, 1.0);
+    assert_eq!(property_total(&w, c, ATTACK), 3.0 + 1.0 + 5.0 + 2.0);
+    (w.get_mut(c).unwrap()).properties.set(ATTACK, BASE, 2000.0);
+    assert_eq!(property_total(&w, c, ATTACK), 1000.0);
+    (w.get_mut(c).unwrap()).properties.set(ATTACK, BASE, -50.0);
+    assert_eq!(property_total(&w, c, ATTACK), 0.0);
+}
+
+/// `CreatureProperties::GetTotal` (0x006435C0) on a simple property: `CreaturePropertySimple::GetTotal` (0x0079C6D0), the
+/// base within Min and Max, its modifier not added.
+#[test]
+fn get_total_0x006435c0_of_a_simple_property_is_its_base_within_the_limits() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s simple property, Min 0 and Max 99.
+    const SIMPLE: i32 = 15;
+    restore_property(&mut w, c, SIMPLE, 50.0, 10.0, None);
+    assert_eq!(property_total(&w, c, SIMPLE), 50.0);
+    restore_property(&mut w, c, SIMPLE, 150.0, 0.0, None);
+    assert_eq!(property_total(&w, c, SIMPLE), 99.0);
+}
+
+/// `CreatureProperties::GetTotal` (0x006435C0): an id from 1000 to 1999 reads the creature's own heroic set (+0x14, index
+/// id - 1000, 0x00643624), so two creatures keep their own totals.
+#[test]
+fn get_total_0x006435c0_of_a_heroic_id_reads_the_creatures_own_set() {
+    let mut w = World::default();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    let heroic = HEROIC_FIRST + 5;
+    let mut r = rows();
+    r.insert(
+        heroic,
+        Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max: 1000.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    w.set_property_rows(r);
+    restore_heroic_property(&mut w, a, 5, 3.0, 0.0, None);
+    restore_heroic_property(&mut w, b, 5, 8.0, 0.0, None);
+    assert_eq!(property_total(&w, a, heroic), 3.0);
+    assert_eq!(property_total(&w, b, heroic), 8.0);
+}
+
+/// `CreatureProperties::GetTotal` (0x006435C0): an id its set holds no property for answers 0.0 (FLDZ at 0x006436A1) in
+/// the own (0x006435E2), heroic (0x0064362C) and party (0x00643669) ranges, whatever was stored under it.
+#[test]
+fn get_total_0x006435c0_of_an_id_past_its_set_is_zero_in_every_range() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    let heroic_missing = HEROIC_FIRST + 40;
+    for id in [NO_ROW, heroic_missing] {
+        restore_property(&mut w, c, id, 5.0, 1.0, None);
+        assert_eq!(property_total(&w, c, id), MISSING_PROPERTY);
+    }
+    w.store_property(0, NO_PARTY_ROW, BASE, 5.0);
+    assert_eq!(property_total(&w, c, NO_PARTY_ROW), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::GetTotal` (0x006435C0): the id is compared unsigned (JNC at 0x006435CF and 0x0064360C), so a
+/// negative one falls in the party range far past its array and answers 0.0.
+#[test]
+fn get_total_0x006435c0_of_a_negative_id_is_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    restore_property(&mut w, c, -1, 5.0, 1.0, None);
+    assert_eq!(property_total(&w, c, -1), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::GetBase` (0x006436B0): an own id answers slot +0x14, `CreaturePropertySimple::GetBase`
+/// (0x00795A10, FLD [ECX+0x4C]): the stored base, not clamped, with no modifier and no engine share.
+#[test]
+fn get_base_0x006436b0_of_an_attribute_is_the_stored_base_unclamped() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s attribute linked to the attack formula, Min 0 and Max 1000.
+    const ATTACK: i32 = 9;
+    restore_property(&mut w, c, 1, 20.0, 0.0, None);
+    restore_property(&mut w, c, 2, 20.0, 0.0, None);
+    restore_property(&mut w, c, ATTACK, 2000.0, 5.0, None);
+    assert_eq!(property(&w, c, ATTACK, BASE), 2000.0);
+    restore_property(&mut w, c, ATTACK, -50.0, 5.0, None);
+    assert_eq!(property(&w, c, ATTACK, BASE), -50.0);
+}
+
+/// `CreatureProperties::GetBase` (0x006436B0) on a simple property: the same stored base, its modifier ignored and not
+/// clamped.
+#[test]
+fn get_base_0x006436b0_of_a_simple_property_is_the_stored_base() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s simple property, Max 99.
+    const SIMPLE: i32 = 15;
+    restore_property(&mut w, c, SIMPLE, 150.0, 10.0, None);
+    assert_eq!(property(&w, c, SIMPLE, BASE), 150.0);
+}
+
+/// `CreatureProperties::GetBase` (0x006436B0): an id from 1000 to 1999 reads the creature's own heroic set (index
+/// id - 1000, 0x00643714).
+#[test]
+fn get_base_0x006436b0_of_a_heroic_id_reads_the_creatures_own_set() {
+    let mut w = World::default();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    let heroic = HEROIC_FIRST + 5;
+    let mut r = rows();
+    r.insert(
+        heroic,
+        Row {
+            kind: Kind::Attribute,
+            min: 0.0,
+            max: 10.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    w.set_property_rows(r);
+    restore_heroic_property(&mut w, a, 5, 3.0, 1.0, None);
+    restore_heroic_property(&mut w, b, 5, 30.0, 1.0, None);
+    assert_eq!(property(&w, a, heroic, BASE), 3.0);
+    assert_eq!(property(&w, b, heroic, BASE), 30.0);
+}
+
+/// `CreatureProperties::GetBase` (0x006436B0): an id its set holds no property for answers 0.0 (FLDZ at 0x00643791) in the
+/// own (0x006436D2), heroic (0x0064371C) and party (0x00643759) ranges, whatever was stored under it.
+#[test]
+fn get_base_0x006436b0_of_an_id_past_its_set_is_zero_in_every_range() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    for id in [NO_ROW, HEROIC_FIRST + 40] {
+        restore_property(&mut w, c, id, 5.0, 0.0, None);
+        assert_eq!(property(&w, c, id, BASE), MISSING_PROPERTY);
+    }
+    w.store_property(0, NO_PARTY_ROW, BASE, 5.0);
+    assert_eq!(property(&w, c, NO_PARTY_ROW, BASE), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::GetBase` (0x006436B0): the id is compared unsigned (JNC at 0x006436BF and 0x006436FC), so a
+/// negative one falls in the party range far past its array and answers 0.0.
+#[test]
+fn get_base_0x006436b0_of_a_negative_id_is_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    restore_property(&mut w, c, -1, 5.0, 0.0, None);
+    assert_eq!(property(&w, c, -1, BASE), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890): an own id answers slot +0x18 (the CALL at 0x006438CE), an attribute's
+/// `CreaturePropertyAttribute::GetModifier` (0x00795A20, FLD [ECX+0x54]): the stored modifier, not clamped to the row's
+/// Min and Max, with no base and no engine share.
+#[test]
+fn get_modifier_0x00643890_of_an_attribute_is_the_stored_modifier_unclamped() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s attribute linked to the attack formula, Min 0 and Max 1000.
+    const ATTACK: i32 = 9;
+    restore_property(&mut w, c, 1, 20.0, 0.0, None);
+    restore_property(&mut w, c, 2, 20.0, 0.0, None);
+    restore_property(&mut w, c, ATTACK, 30.0, 2000.0, None);
+    assert_eq!(property(&w, c, ATTACK, MODIFIER), 2000.0);
+    restore_property(&mut w, c, ATTACK, 30.0, -50.0, None);
+    assert_eq!(property(&w, c, ATTACK, MODIFIER), -50.0);
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890): a depletable inherits `CreaturePropertyAttribute::GetModifier`
+/// (0x00795A20), its stored modifier, whatever its base and current are.
+#[test]
+fn get_modifier_0x00643890_of_a_depletable_is_its_stored_modifier() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    restore_property(&mut w, c, crate::game::combat::HEALTH, 100.0, 25.0, Some(60.0));
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 25.0);
+    restore_property(&mut w, c, crate::game::combat::HEALTH, 100.0, -300.0, Some(60.0));
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), -300.0);
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890): an attribute's or a depletable's modifier (+0x54) that nothing has set
+/// reads 0.0, whatever the base is.
+#[test]
+fn get_modifier_0x00643890_of_a_modifier_never_set_is_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s attribute with no engine link.
+    const ATTRIBUTE: i32 = 3;
+    for id in [ATTRIBUTE, crate::game::combat::HEALTH] {
+        assert_eq!(property(&w, c, id, MODIFIER), 0.0);
+        (w.get_mut(c).unwrap()).properties.set(id, BASE, 40.0);
+        assert_eq!(property(&w, c, id, MODIFIER), 0.0);
+    }
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890) on a simple property: its slot +0x18 (vtable 0x00B21064) is
+/// `Stub::ReturnZeroFloat` (0x0083A430, FLDZ), 0.0 whatever is stored under it.
+#[test]
+fn get_modifier_0x00643890_of_a_simple_property_is_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s simple property.
+    const SIMPLE: i32 = 15;
+    restore_property(&mut w, c, SIMPLE, 50.0, 10.0, None);
+    assert_eq!(property(&w, c, SIMPLE, MODIFIER), 0.0);
+    // The base still reads: the property is there, it is its modifier that is none.
+    assert_eq!(property(&w, c, SIMPLE, BASE), 50.0);
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890): an id from 1000 to 1999 reads the creature's own heroic set (+0x14,
+/// index id - 1000, 0x006438DE-0x0064390C) and answers by the property's class: an attribute's stored modifier, each
+/// creature its own.
+#[test]
+fn get_modifier_0x00643890_of_a_heroic_id_reads_the_creatures_own_set() {
+    let mut w = World::default();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    let heroic = HEROIC_FIRST + 5;
+    let mut r = rows();
+    r.insert(
+        heroic,
+        Row {
+            kind: Kind::Attribute,
+            min: 0.0,
+            max: 10.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    w.set_property_rows(r);
+    restore_heroic_property(&mut w, a, 5, 3.0, 1.0, None);
+    restore_heroic_property(&mut w, b, 5, 3.0, 30.0, None);
+    assert_eq!(property(&w, a, heroic, MODIFIER), 1.0);
+    assert_eq!(property(&w, b, heroic, MODIFIER), 30.0);
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890): an id of 2000 or more reads the one party-wide set (`s_partyProperties`
+/// 0x00C3896C, index id - 2000, 0x00643916-0x00643969) whichever creature is asked. Its properties are simple, so a
+/// present one answers `Stub::ReturnZeroFloat` (0x0083A430), 0.0, whatever is kept under the id.
+#[test]
+fn get_modifier_0x00643890_of_a_party_id_reads_the_party_set_and_is_zero() {
+    let mut w = World::default();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    let party = PARTY_FIRST + 3;
+    let mut r = rows();
+    r.insert(
+        party,
+        Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max: 100.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    w.set_property_rows(r);
+    w.store_property(0, party, BASE, 42.0);
+    w.store_property(0, party, MODIFIER, 9.0);
+    // What a creature keeps under the id is not the party's property.
+    restore_property(&mut w, a, party, 5.0, 7.0, None);
+    for c in [a, b] {
+        assert_eq!(property(&w, c, party, MODIFIER), 0.0);
+        assert_eq!(property(&w, c, party, BASE), 42.0);
+    }
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890): an id its set holds no property for answers 0.0 (FLDZ at 0x00643971)
+/// in the own (0x006438A6-0x006438BD), heroic (0x006438FC, 0x00643909) and party (0x00643939, 0x00643955) ranges,
+/// whatever was stored under it.
+#[test]
+fn get_modifier_0x00643890_of_an_id_past_its_set_is_zero_in_every_range() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    for id in [NO_ROW, HEROIC_FIRST + 40] {
+        restore_property(&mut w, c, id, 5.0, 3.0, None);
+        assert_eq!(property(&w, c, id, MODIFIER), MISSING_PROPERTY);
+    }
+    w.store_property(0, NO_PARTY_ROW, MODIFIER, 3.0);
+    assert_eq!(property(&w, c, NO_PARTY_ROW, MODIFIER), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890): the id is compared unsigned (JNC at 0x0064389F and 0x006438DC), so a
+/// negative one falls in the party range far past its array and answers 0.0.
+#[test]
+fn get_modifier_0x00643890_of_a_negative_id_is_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    restore_property(&mut w, c, -1, 5.0, 3.0, None);
+    assert_eq!(property(&w, c, -1, MODIFIER), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::GetModifier` (0x00643890) after the setter: what `set` stores as an attribute's modifier is what
+/// the getter reads, and the total (GetTotal 0x006435C0) adds it to the base while the modifier itself stays as set.
+#[test]
+fn get_modifier_0x00643890_reads_back_what_the_setter_stored_apart_from_the_total() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s attribute with no engine link, Max 1000.
+    const ATTRIBUTE: i32 = 3;
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(ATTRIBUTE, BASE, 900.0);
+    o.properties.set(ATTRIBUTE, MODIFIER, 400.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 400.0);
+    assert_eq!(property_total(&w, c, ATTRIBUTE), 1000.0);
+    (w.get_mut(c).unwrap()).properties.add(ATTRIBUTE, MODIFIER, -150.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 250.0);
+}
+
+/// `CreatureProperties::GetCurrent` (0x006437A0): a depletable answers slot +0x24, 0x0054F7B0 (FLD [ECX+0x5C]), its
+/// stored current as it is, not clamped to its total.
+#[test]
+fn get_current_0x006437a0_of_a_depletable_is_its_stored_current_unclamped() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    restore_property(&mut w, c, crate::game::combat::HEALTH, 100.0, 0.0, Some(500.0));
+    assert!(property_total(&w, c, crate::game::combat::HEALTH) < 500.0);
+    assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 500.0);
+}
+
+/// `CreatureProperties::GetCurrent` (0x006437A0): an attribute or a simple property answers `CreatureProperty::GetCurrent`
+/// (0x00795940, the float at 0x00AE2E00), -1.0, whatever is stored under it.
+#[test]
+fn get_current_0x006437a0_of_an_attribute_or_simple_property_is_minus_one() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s attribute and simple property.
+    const ATTRIBUTE: i32 = 3;
+    const SIMPLE: i32 = 15;
+    for id in [ATTRIBUTE, SIMPLE] {
+        restore_property(&mut w, c, id, 12.0, 2.0, Some(7.0));
+        assert_eq!(property_current(&w, c, id), NON_DEPLETABLE_CURRENT);
+    }
+}
+
+/// `CreaturePropertySimple::GetBase` (0x00795A10, FLD [ECX+0x4C]) is the one base getter of the simple, attribute and
+/// depletable kinds: each answers its stored base, a simple one past its Max, with no modifier and no current in it.
+#[test]
+fn get_base_0x00795a10_of_a_simple_attribute_or_depletable_is_its_stored_base() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s simple property (Max 99), an attribute with no engine link and the depletable.
+    const SIMPLE: i32 = 15;
+    const ATTRIBUTE: i32 = 3;
+    const DEPLETABLE: i32 = 7;
+    restore_property(&mut w, c, SIMPLE, 150.0, 0.0, None);
+    restore_property(&mut w, c, ATTRIBUTE, 12.0, 5.0, None);
+    restore_property(&mut w, c, DEPLETABLE, 40.0, 5.0, Some(10.0));
+    assert_eq!(property(&w, c, SIMPLE, BASE), 150.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, BASE), 12.0);
+    assert_eq!(property(&w, c, DEPLETABLE, BASE), 40.0);
+}
+
+/// `CreaturePropertySimple::GetBase` (0x00795A10) is FLD [ECX+0x4C] and RET, with no compare: a base above the row's
+/// Max or below its Min is answered as stored, where the total is held within them.
+#[test]
+fn get_base_0x00795a10_is_not_clamped_to_the_rows_min_and_max() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s simple property, Min 0 and Max 99.
+    const SIMPLE: i32 = 15;
+    restore_property(&mut w, c, SIMPLE, 150.0, 0.0, None);
+    assert_eq!(property(&w, c, SIMPLE, BASE), 150.0);
+    assert_eq!(property(&w, c, SIMPLE, TOTAL), 99.0);
+    restore_property(&mut w, c, SIMPLE, -20.0, 0.0, None);
+    assert_eq!(property(&w, c, SIMPLE, BASE), -20.0);
+    assert_eq!(property(&w, c, SIMPLE, TOTAL), 0.0);
+}
+
+/// `CreaturePropertySimple::GetBase` (0x00795A10) reads the base field alone: a depletable's modifier (+0x54), its
+/// current (+0x5C) and its engine link's share (health's, from constitution) are in the total and not in the base.
+#[test]
+fn get_base_0x00795a10_leaves_out_the_modifier_the_current_and_the_engine_share() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    /// Fixture: rows()'s constitution and its depletable, linked to the health formula (5 a point above 10).
+    const CONSTITUTION: i32 = 6;
+    const HEALTH: i32 = 7;
+    restore_property(&mut w, c, CONSTITUTION, 20.0, 0.0, None);
+    restore_property(&mut w, c, HEALTH, 40.0, 5.0, Some(10.0));
+    assert_eq!(property(&w, c, HEALTH, BASE), 40.0);
+    assert_eq!(property(&w, c, HEALTH, MODIFIER), 5.0);
+    assert_eq!(property(&w, c, HEALTH, CURRENT), 10.0);
+    assert_eq!(property(&w, c, HEALTH, TOTAL), 95.0);
+}
+
+/// `CreaturePropertySimple::GetBase` (0x00795A10) of a base never set reads the default the property was reset to
+/// (0x00795C10): max(Min, 0) within Max.
+#[test]
+fn get_base_0x00795a10_of_a_base_never_set_is_the_default() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let row = |min| Row {
+        kind: Kind::Simple,
+        min,
+        max: 10.0,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let mut r = rows();
+    r.insert(50, row(4.0));
+    r.insert(51, row(-3.0));
+    r.insert(52, row(25.0));
+    w.set_property_rows(r);
+    assert_eq!(property(&w, c, 50, BASE), 4.0);
+    assert_eq!(property(&w, c, 51, BASE), 0.0);
+    assert_eq!(property(&w, c, 52, BASE), 10.0);
+}
+
+/// `CreatureProperty::GetCurrent` (0x00795940, FLD [0x00AE2E00]): a property that does not override slot 0x24 (simple,
+/// attribute, derived, the party-wide simple ones) answers -1.0, a current stored under it notwithstanding.
+#[test]
+fn get_current_0x00795940_of_a_property_not_depletable_is_minus_one() {
+    let (w, c) = mirrored();
+    for id in [1, 15, DERIVED, PARTY_SIMPLE] {
+        assert_eq!(property_current(&w, c, id), -1.0, "property {id}");
+    }
+    // Only the depletable overrides it with its stored current.
+    assert_eq!(property_current(&w, c, 7), 5.0);
+}
+
+/// `CreatureProperties::GetCurrent` (0x006437A0): an id from 1000 to 1999 reads the creature's own heroic set (index
+/// id - 1000, 0x00643804), a heroic depletable answering that creature's current.
+#[test]
+fn get_current_0x006437a0_of_a_heroic_id_reads_the_creatures_own_set() {
+    let mut w = World::default();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    let heroic = HEROIC_FIRST + 5;
+    let mut r = rows();
+    r.insert(
+        heroic,
+        Row {
+            kind: Kind::Depletable,
+            min: 0.0,
+            max: 100.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    w.set_property_rows(r);
+    restore_heroic_property(&mut w, a, 5, 50.0, 0.0, Some(4.0));
+    restore_heroic_property(&mut w, b, 5, 50.0, 0.0, Some(9.0));
+    assert_eq!(property_current(&w, a, heroic), 4.0);
+    assert_eq!(property_current(&w, b, heroic), 9.0);
+}
+
+/// `CreatureProperties::GetCurrent` (0x006437A0): an id its set holds no property for answers 0.0, not -1.0 (FLDZ at
+/// 0x00643881), in the own (0x006437C2), heroic (0x0064380C) and party (0x00643849) ranges, whatever was stored.
+#[test]
+fn get_current_0x006437a0_of_an_id_past_its_set_is_zero_in_every_range() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    for id in [NO_ROW, HEROIC_FIRST + 40] {
+        restore_property(&mut w, c, id, 5.0, 0.0, Some(5.0));
+        assert_eq!(property_current(&w, c, id), MISSING_PROPERTY);
+    }
+    w.store_property(0, NO_PARTY_ROW, BASE, 5.0);
+    assert_eq!(property_current(&w, c, NO_PARTY_ROW), MISSING_PROPERTY);
+}
+
+/// `CreatureProperties::GetCurrent` (0x006437A0): the id is compared unsigned (JNC at 0x006437AF and 0x006437EC), so a
+/// negative one falls in the party range far past its array and answers 0.0.
+#[test]
+fn get_current_0x006437a0_of_a_negative_id_is_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    restore_property(&mut w, c, -1, 5.0, 0.0, Some(5.0));
+    assert_eq!(property_current(&w, c, -1), MISSING_PROPERTY);
+}
+
+#[test]
+fn totals_take_the_engines_share_and_the_limits() {
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    // Defaults: attributes 0, health 1 (its Min).
+    assert_eq!(o.properties.value(1, TOTAL), 0.0);
+    assert_eq!(o.properties.value(7, TOTAL), 1.0);
+    // STR 16, DEX 14: attack 3 + 2 on its base of 60; defense 4.
+    o.properties.set(1, BASE, 16.0);
+    o.properties.set(2, BASE, 14.0);
+    o.properties.set(9, BASE, 60.0);
+    assert_eq!(o.properties.value(9, TOTAL), 65.0);
+    assert_eq!(o.properties.value(10, TOTAL), 4.0);
+    // A modifier counts; the limits hold.
+    o.properties.add(9, MODIFIER, 10.0);
+    o.properties.add(9, MODIFIER, 5.0);
+    assert_eq!(o.properties.value(9, MODIFIER), 15.0);
+    assert_eq!(o.properties.value(9, TOTAL), 80.0);
+    o.properties.set(9, BASE, 5000.0);
+    assert_eq!(o.properties.value(9, TOTAL), 1000.0);
+    // A simple property takes no modifier and has no current.
+    o.properties.set(15, BASE, 3.0);
+    o.properties.set(15, MODIFIER, 7.0);
+    assert_eq!(o.properties.value(15, TOTAL), 3.0);
+    assert_eq!(o.properties.value(15, CURRENT), -1.0);
+    // TOTAL sets the base; UpdateCreatureProperty leaves a base be.
+    o.properties.set(1, TOTAL, 12.0);
+    o.properties.add(1, BASE, 4.0);
+    assert_eq!(o.properties.value(1, BASE), 12.0);
+}
+
+#[test]
+fn a_depletables_current_stays_within_its_total() {
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    // CON 14: health's total 40 on a base of 20; filled as the scripts' AS_SetDepletable does.
+    o.properties.set(6, BASE, 14.0);
+    o.properties.set(7, BASE, 20.0);
+    let total = o.properties.value(7, TOTAL);
+    assert_eq!(total, 40.0);
+    o.properties.set(7, CURRENT, total);
+    o.properties.add(7, CURRENT, -15.0);
+    assert_eq!(o.properties.value(7, CURRENT), 25.0);
+    // Not above the total, not below 0.
+    o.properties.add(7, CURRENT, 100.0);
+    assert_eq!(o.properties.value(7, CURRENT), 40.0);
+    o.properties.add(7, CURRENT, -100.0);
+    assert_eq!(o.properties.value(7, CURRENT), 0.0);
+    // A lowered total pulls the current down; a raised one leaves it.
+    o.properties.set(7, CURRENT, 40.0);
+    o.properties.set(6, BASE, 10.0);
+    o.properties.set(7, BASE, 20.0);
+    assert_eq!(o.properties.value(7, CURRENT), 20.0);
+    o.properties.set(7, BASE, 30.0);
+    assert_eq!(o.properties.value(7, CURRENT), 20.0);
+}
+
+/// A total that falls through the engine link (CON's modifier removed) does not pull the current down: nothing sets the
+/// health, so its stored current stands above the total (GetCurrent 0x0054F7B0 reads +0x5C; CCCreatureStats::SetModifier
+/// 0x0071B280 only notifies). The next set of the health's own base or modifier (0x0079C860, 0x0079C890) clamps it.
+#[test]
+fn a_total_lowered_by_the_engine_link_leaves_the_current_until_the_property_is_set() {
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(6, BASE, 14.0);
+    o.properties.set(7, BASE, 20.0);
+    o.properties.set(7, CURRENT, 40.0);
+    o.properties.set(6, MODIFIER, -2.0);
+    assert_eq!(o.properties.value(7, TOTAL), 30.0);
+    assert_eq!(o.properties.value(7, CURRENT), 40.0);
+    o.properties.set(7, MODIFIER, 0.0);
+    assert_eq!(o.properties.value(7, CURRENT), 30.0);
+}
+
+/// A creature whose stamina or mana falls from above 0 to 0 is told once, if it has the event enabled
+/// (CCCreature::OnManaStaminaChanged 0x006AFB90, by NotifyPropertyChanged 0x00719A00); a write that leaves it at 0, or a
+/// creature that switched the event off, raises nothing.
+#[test]
+fn mana_running_out_raises_the_depleted_event_once_when_enabled() {
+    let mut rows = rows();
+    rows.insert(
+        8,
+        Row {
+            kind: Kind::Depletable,
+            min: 0.0,
+            max: 999.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    w.set_property_rows(rows);
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    w.get_mut(b).unwrap().disabled_events.insert(64);
+    let raised = |w: &World, who| {
+        w.queue
+            .iter()
+            .filter(|(to, q, ..)| *to == who && q.event.kind == 64)
+            .count()
+    };
+    let mut f = Functions::new(&mut w);
+    for who in [a, b] {
+        f.set_property(who, 8, BASE, 30.0);
+        f.set_property(who, 8, CURRENT, 30.0);
+        f.update_property(who, 8, CURRENT, -10.0);
+        f.set_property(who, 8, CURRENT, 0.0);
+        f.set_property(who, 8, CURRENT, 0.0);
+    }
+    assert_eq!(raised(&w, a), 1);
+    assert_eq!(raised(&w, b), 0);
+}
+
+/// SetPlot on a creature holds its health's regeneration; Engine_SetImmortal keeps its current
+/// health at 1 or more until made mortal again (DAOLib dev/script_commands/objects.md).
+#[test]
+fn plot_holds_regeneration_and_immortal_keeps_one_health() {
+    use crate::game::combat::tests::call;
+    use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let c = creature(&mut w);
+    {
+        let o = w.get_mut(c).unwrap();
+        o.properties.set(7, BASE, 50.0);
+        o.properties.set(7, CURRENT, 10.0);
+        o.properties.set(14, BASE, 4.0);
+    }
+    call(&mut w, c, SET_PLOT, &[O(c), I(3)]);
+    assert_eq!(call(&mut w, c, IS_PLOT, &[O(c)]), [I(1)]);
+    super::regeneration::regenerate(&mut Functions::new(&mut w), 3.0);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 10.0);
+    call(&mut w, c, SET_PLOT, &[O(c), I(0)]);
+    super::regeneration::regenerate(&mut Functions::new(&mut w), 3.0);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 14.0);
+
+    call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(5)]);
+    assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(7), F(-100.0), I(CURRENT.number())],
+    );
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 1.0);
+    call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(0)]);
+    assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(0)]);
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(7), F(-100.0), I(CURRENT.number())],
+    );
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 0.0);
+}
+
+#[test]
+fn health_regenerates_each_three_seconds_and_two_in_combat() {
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let regenerate = |w: &mut World, seconds| super::regeneration::regenerate(&mut Functions::new(w), seconds);
+    let c = creature(&mut w);
+    {
+        let o = w.get_mut(c).unwrap();
+        o.properties.set(7, BASE, 50.0);
+        o.properties.set(7, CURRENT, 10.0);
+        o.properties.set(14, BASE, 4.0);
+        o.properties.set(28, BASE, 1.0);
+    }
+    regenerate(&mut w, 2.9);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 10.0);
+    regenerate(&mut w, 0.2);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 14.0);
+    // In combat: each 2 s, by the combat rate.
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+    regenerate(&mut w, 4.0);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 16.0);
+    // Only a combat state of exactly 1 is in combat (0x006BE810 CMP [[+0xC60]],1): another value
+    // regenerates as out of combat, each 3 s by the explore rate.
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
+    regenerate(&mut w, 3.0);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 20.0);
+    // The dead do not.
+    w.set_dead_for_test(c, true);
+    regenerate(&mut w, 10.0);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 0.0);
+}
+
+/// A conversation's participant: `CCCreature::Update` returns before its `ObjectTimer` is read (0x006BE500-0x006BE51C,
+/// then 0x006BE58D), so it neither regenerates nor ages its effects while it talks, and its first update after is given
+/// the whole conversation at once. Its cooldowns tick all along (slot 0x160 asks nothing of the dialogue). Branches:
+/// 0x006BE51C (the participant's return), 0x0071B17D and 0x0071B1EE (strictly past the period).
+#[test]
+fn a_participants_clocks_stand_through_a_conversation_and_catch_up_after() {
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let c = creature(&mut w);
+    {
+        let o = w.get_mut(c).unwrap();
+        o.properties.set(7, BASE, 50.0);
+        o.properties.set(7, CURRENT, 10.0);
+        o.properties.set(14, BASE, 4.0);
+        o.effects.push(crate::game::effects::EffectData {
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
+            duration_ms: 5000,
+            ..Default::default()
+        });
+        o.abilities.cooldowns_mut().running(1, "", 20.0, 20.0);
+    }
+    let frame = |w: &mut World| {
+        crate::ai::ai_slice::run_pass(w, 1000.0, false, &mut |_, _| {});
+        super::regeneration::regenerate(&mut Functions::new(w), 1.0);
+    };
+    // The first update only sets the timer.
+    frame(&mut w);
+    w.frozen.insert(c);
+    for _ in 0..5 {
+        frame(&mut w);
+    }
+    let o = w.get(c).unwrap();
+    assert_eq!(o.properties.value(7, CURRENT), 10.0, "no regeneration while it talks");
+    assert_eq!(
+        o.effects[0].elapsed_ms, 0,
+        "its effects count no time: they age at its next update"
+    );
+    assert_eq!(
+        o.abilities.cooldowns().remaining(1, ""),
+        14.0,
+        "its cooldowns ran with the world"
+    );
+    w.frozen.clear();
+    frame(&mut w);
+    // Six seconds at once: one step of 3 s, the rest kept (the period is passed strictly, 0x0071B0E0).
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 14.0);
+    frame(&mut w);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 18.0);
+}
+
+/// In a cutscene (the world held, `World::update_held`) no creature regenerates and no effect's end moves: the
+/// creature update does not run and the clock the effect ends by stands. After it, regeneration goes on.
+#[test]
+fn no_creature_regenerates_in_a_cutscene() {
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let c = creature(&mut w);
+    {
+        let o = w.get_mut(c).unwrap();
+        o.properties.set(7, BASE, 50.0);
+        o.properties.set(7, CURRENT, 10.0);
+        o.properties.set(14, BASE, 4.0);
+        o.effects.push(crate::game::effects::EffectData {
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
+            duration_ms: 5000,
+            ..Default::default()
+        });
+    }
+    w.switch_mode_at_once(GameMode::Cutscene, true);
+    super::regeneration::regenerate(&mut Functions::new(&mut w), 6.0);
+    let o = w.get(c).unwrap();
+    assert_eq!(o.properties.value(7, CURRENT), 10.0);
+    assert_eq!(o.effects[0].elapsed_ms, 0);
+    w.switch_mode_at_once(GameMode::Explore, true);
+    // Strictly past the period (0x0071B0E0: `period < accumulated`).
+    super::regeneration::regenerate(&mut Functions::new(&mut w), 3.1);
+    assert_eq!((w.get(c).unwrap()).properties.value(7, CURRENT), 14.0);
+}
+
+/// abi_base's Passive_ID and passive_abilities' rows as the game has them: GOLEM_PROPERTIES
+/// (90103, passive 17: armour +10, defense −10, physical resistance +50), a conditional row
+/// (5200, Conditional 8) and an ability with no passive.
+struct Passives;
+
+impl crate::world::game::Data for Passives {
+    /// Every placeable's state offers a primary action (a body bag's use, which `HasLootableBodyBag` 0x006AB100 asks).
+    fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+        Some([3, 0, 0, 0, 0, 0, 0])
+    }
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (TABLE_ABILITIES, "Passive_ID", 90103) => Some(17),
+            // Two abilities that want the same animation tree (guitypes row 5).
+            (TABLE_ABILITIES, "GUIType", 90103 | 90200) => Some(5),
+            (TABLE_ABILITIES, "Passive_ID", 7000) => Some(5200),
+            (TABLE_ABILITIES, "Passive_ID", 200254) => Some(0),
+            (TABLE_PASSIVES, "Prop1", 17) => Some(11),
+            (TABLE_PASSIVES, "Prop2", 17) => Some(10),
+            (TABLE_PASSIVES, "Prop3", 17) => Some(33),
+            (TABLE_PASSIVES, "Conditional", 17) => Some(0),
+            (TABLE_PASSIVES, "Prop1", 5200) => Some(9),
+            (TABLE_PASSIVES, "Conditional", 5200) => Some(8),
+            // A row conditional on two bits (5300, Conditional 12: attack +3).
+            (TABLE_ABILITIES, "Passive_ID", 7100) => Some(5300),
+            (TABLE_PASSIVES, "Conditional", 5300) => Some(12),
+            (TABLE_PASSIVES, "Prop1", 5300) => Some(9),
+            // A row whose first Modifier is missing (5400: Prop1 9, Prop2 10 with Modifier2 2).
+            (TABLE_ABILITIES, "Passive_ID", 7200) => Some(5400),
+            (TABLE_PASSIVES, "Prop1", 5400) => Some(9),
+            (TABLE_PASSIVES, "Prop2", 5400) => Some(10),
+            // GOLEM_PROPERTIES taken as an item's ability (AbilityType 4) by 90104.
+            (TABLE_ABILITIES, "Passive_ID", 90104) => Some(17),
+            (TABLE_ABILITIES, "AbilityType", 90104) => Some(4),
+            // Finesse's passive (5200) as an item's ability (7300, AbilityType 4).
+            (TABLE_ABILITIES, "Passive_ID", 7300) => Some(5200),
+            (TABLE_ABILITIES, "AbilityType", 7300) => Some(4),
+            // Every other ability a row of its own kind (RemoveAbility needs one).
+            (TABLE_ABILITIES, "AbilityType", _) => Some(1),
+            // A passive of health +20 (18).
+            (TABLE_ABILITIES, "Passive_ID", 90200) => Some(18),
+            (TABLE_PASSIVES, "Prop1", 18) => Some(7),
+            // TRAIT_FRAGILE (150001), passive 1001: health -20, defense -10, physical resistance -5.
+            (TABLE_ABILITIES, "Passive_ID", 150001) => Some(1001),
+            (TABLE_PASSIVES, "Prop1", 1001) => Some(7),
+            (TABLE_PASSIVES, "Prop2", 1001) => Some(10),
+            (TABLE_PASSIVES, "Prop3", 1001) => Some(33),
+            // bitm_base: a longsword (2: Type 2, EquippableSlots 3), a kite shield (6: 3, 2).
+            (6, "Type", 2) => Some(2),
+            (6, "EquippableSlots", 2) => Some(3),
+            (6, "Type", 6) => Some(3),
+            (6, "EquippableSlots", 6) => Some(2),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        match (table, column, row) {
+            (TABLE_PASSIVES, "Modifier1", 17) => Some(10.0),
+            (TABLE_PASSIVES, "Modifier2", 17) => Some(-10.0),
+            (TABLE_PASSIVES, "Modifier3", 17) => Some(50.0),
+            (TABLE_PASSIVES, "Modifier1", 5200) => Some(5.0),
+            (TABLE_PASSIVES, "Modifier1", 5300) => Some(3.0),
+            (TABLE_PASSIVES, "Modifier2", 5400) => Some(2.0),
+            (TABLE_PASSIVES, "Modifier1", 18) => Some(20.0),
+            (TABLE_PASSIVES, "Modifier1", 1001) => Some(-20.0),
+            (TABLE_PASSIVES, "Modifier2", 1001) => Some(-10.0),
+            (TABLE_PASSIVES, "Modifier3", 1001) => Some(-5.0),
+            _ => None,
+        }
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        (table == 111 && column == "BlendTree" && row == 5).then(|| "tree_a".to_owned())
+    }
+    fn item_template(&self, resref: &str) -> Option<crate::game::items::ItemTemplate> {
+        let base_item = match resref {
+            "sword" => 2,
+            "shield" => 6,
+            _ => return None,
+        };
+        Some(crate::game::items::ItemTemplate {
+            base_item,
+            stack: 1,
+            ability: -1,
+            ..Default::default()
+        })
+    }
+}
+
+fn run(w: &mut World, command: u16, args: Vec<crate::scripting::value::Value>) -> Vec<crate::scripting::value::Value> {
+    use crate::scripting::machine::{Machine, Op, Script};
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut f = Functions::new(w);
+    f.data = Some(&Passives);
+    let mut machine = Machine::default();
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
+#[test]
+fn a_conditional_passive_follows_the_hands_on_equip_and_unequip() {
+    use crate::scripting::value::Value::{Int as I, Object as O, String as S};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
+    // Dual-Weapon Finesse's passive (5200, Conditional 8: attack +5) with nothing in hand:
+    // none.
+    run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
+    assert_eq!(modifier(&w, 9), 0.0);
+    let make = |w: &mut World, resref: &str| {
+        let made = run(
+            w,
+            CREATE_ITEM_ON_OBJECT,
+            vec![
+                crate::scripting::value::Value::Resource(Arc::from(resref)),
+                O(c),
+                I(1),
+                S(Arc::from("")),
+                I(0),
+                I(1),
+            ],
+        );
+        let [O(item)] = made[..] else { panic!("{made:?}") };
+        item
+    };
+    let (sword, second, shield) = (make(&mut w, "sword"), make(&mut w, "sword"), make(&mut w, "shield"));
+    run(&mut w, EQUIP_ITEM, vec![O(c), O(sword), I(0), I(-1)]);
+    assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
+    assert_eq!(modifier(&w, 9), 0.0);
+    // A second sword in the off hand: dual weapons (8), on.
+    run(&mut w, EQUIP_ITEM, vec![O(c), O(second), I(1), I(-1)]);
+    assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(8));
+    assert_eq!(modifier(&w, 9), 5.0);
+    // A shield instead: weapon and shield (2), off.
+    run(&mut w, EQUIP_ITEM, vec![O(c), O(shield), I(1), I(-1)]);
+    assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(2));
+    assert_eq!(modifier(&w, 9), 0.0);
+    // The swords again, then the talent removed while dual-wielding: off.
+    run(&mut w, EQUIP_ITEM, vec![O(c), O(second), I(1), I(-1)]);
+    assert_eq!(modifier(&w, 9), 5.0);
+    run(&mut w, REMOVE_ABILITY, vec![O(c), I(7000)]);
+    assert_eq!(modifier(&w, 9), 0.0);
+    // Gained while dual-wielding: on at once.
+    run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
+    assert_eq!(modifier(&w, 9), 5.0);
+}
+
+/// `CCCreature::OnItemUnequipped` (0x006C19F0) reapplies the passives for the weapon condition (`ReapplyPassivesForCondition`
+/// 0x0071B970, CALL at 0x006C1AD5) after the block a lootable corpse skips (0x006C1A76 jumps to 0x006C1ACC, before the
+/// call): the off hand's sword taken off ends the dual-weapon passive, for the living and for a dead creature with loot
+/// in its body bag, whose appearance slot keeps the sword's look.
+#[test]
+fn on_item_unequipped_0x006c19f0_reapplies_the_passives_lootable_corpse_or_not() {
+    use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
+    use crate::scripting::value::Value::{Int as I, Object as O, String as S};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
+    run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
+    let make = |w: &mut World| {
+        let made = run(
+            w,
+            CREATE_ITEM_ON_OBJECT,
+            vec![
+                crate::scripting::value::Value::Resource(Arc::from("sword")),
+                O(c),
+                I(1),
+                S(Arc::from("")),
+                I(0),
+                I(1),
+            ],
+        );
+        let [O(item)] = made[..] else { panic!("{made:?}") };
+        item
+    };
+    let (sword, second) = (make(&mut w), make(&mut w));
+    let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
+    let loot = w.add(
+        ObjectType::Item,
+        "i",
+        "i",
+        crate::scripting::value::OBJECT_INVALID,
+        Vec3::ZERO,
+    );
+    w.get_mut(loot).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+        base_item: 2,
+        stack: 1,
+        ..Default::default()
+    }));
+    let look = |w: &World| {
+        w.get(c)
+            .unwrap()
+            .creature
+            .slot_looks
+            .get_slot_base_item(slot_of_inventory_slot(1))
+    };
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Passives);
+    assert!(f.equip(c, sword, 0, -1));
+    assert!(f.equip(c, second, 1, -1));
+    assert_eq!(modifier(f.world, 9), 5.0);
+    assert!(f.unequip(c, second));
+    assert_eq!(f.world.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
+    assert_eq!(modifier(f.world, 9), 0.0);
+    assert_eq!(look(f.world), NO_BASE_ITEM);
+    // Dead, with an item in its bag.
+    assert!(f.equip(c, second, 1, -1));
+    assert_eq!(modifier(f.world, 9), 5.0);
+    let worn = look(f.world);
+    assert_ne!(worn, NO_BASE_ITEM);
+    f.world.set_dead_for_test(c, true);
+    f.world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    f.put_in(bag, loot);
+    assert!(f.unequip(c, second));
+    assert_eq!(look(f.world), worn, "the skipped block");
+    assert_eq!(f.world.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
+    assert_eq!(modifier(f.world, 9), 0.0);
+}
+
+/// A save's modifiers hold the unconditional passives and not the conditional ones (the save `0x0071BA40`); the
+/// restored equipment's on-equips put the conditional ones on for the hands (`0x006C16E0` → `0x0071B970`), and
+/// nothing is applied twice (#303: the hero dual-wielding with Dual-Weapon Finesse, attack and defense +5 short).
+#[test]
+fn a_restored_creature_takes_its_conditional_passives_from_its_restored_weapons() {
+    use crate::game::items::saved::{Holding, SavedItem, restore_item};
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
+    // Restored as the save has it: Finesse (7000, conditional) and GOLEM_PROPERTIES (90103: armour +10, defense
+    // −10, physical resistance +50, unconditional, so already inside the saved modifiers); attack's modifier 6
+    // from elsewhere.
+    for (p, m) in [(9, 6.0), (10, -10.0), (11, 10.0), (33, 50.0)] {
+        restore_property(&mut w, c, p, 0.0, m, None);
+    }
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Passives);
+    for a in [7000, 90103] {
+        f.add_ability(c, a, None, crate::game::abilities::giving::Acquisition::FromSave);
+    }
+    crate::game::abilities::passives::properties_loaded(f.world, c);
+    for slot in [0, 1] {
+        let sword = SavedItem {
+            resref: "sword".into(),
+            stack: 1,
+            ..Default::default()
+        };
+        restore_item(&mut f, c, &sword, Holding::Slot { slot, set: 0 });
+    }
+    assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(8));
+    assert_eq!(modifier(&w, 9), 11.0);
+    assert_eq!(modifier(&w, 11), 10.0);
+    assert_eq!(modifier(&w, 10), -10.0);
+    // An ability added afterwards gives its own passive only: the restored ones are not applied again.
+    run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
+    assert_eq!(modifier(&w, 11), 10.0);
+    assert_eq!(modifier(&w, 9), 11.0);
+}
+
+/// `AddAbility` 0x0071EC8C: a newly added ability's passive is put on (`ApplyPassive(ability, stats +0x1B8, 1)`
+/// 0x0071B600) for the creature's current weapon condition: an unconditional row gives its modifier at once, a row
+/// conditional on dual weapons gives nothing to empty hands; an ability already held puts nothing on again
+/// (0x0071EB21).
+#[test]
+fn add_ability_0x0071eac0_puts_a_new_abilitys_passive_on_for_the_current_condition() {
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
+    run(&mut w, ADD_ABILITY, vec![O(c), I(90103), I(0)]);
+    assert_eq!(modifier(&w, 11), 10.0);
+    run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
+    assert_eq!(
+        modifier(&w, 9),
+        0.0,
+        "conditional on dual weapons: none for empty hands"
+    );
+    run(&mut w, ADD_ABILITY, vec![O(c), I(90103), I(0)]);
+    assert_eq!(modifier(&w, 11), 10.0, "held: not put on twice");
+}
+
+/// An animation tree is applied for the first ability that wants it and removed with the last (`AddAbility` 0x0071EAC0 and
+/// `RemoveAbility` 0x0071EF00 count them by name), so abilities sharing one never apply or drop it twice.
+#[test]
+fn a_shared_animation_tree_is_applied_once_and_removed_with_the_last_ability() {
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let orders = |w: &World| -> Vec<(i32, String)> {
+        w.get(c)
+            .unwrap()
+            .creature
+            .tree_orders
+            .iter()
+            .filter_map(|t| match t {
+                TreeOrder::Apply { kind, name } if name == "tree_a" => Some((*kind, name.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    run(&mut w, ADD_ABILITY, vec![O(c), I(90103), I(0)]);
+    run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
+    assert_eq!(orders(&w), [(0, "tree_a".to_owned())], "applied once for two abilities");
+    run(&mut w, REMOVE_ABILITY, vec![O(c), I(90103)]);
+    assert_eq!(orders(&w).len(), 1, "still wanted by the other");
+    run(&mut w, REMOVE_ABILITY, vec![O(c), I(90200)]);
+    assert_eq!(orders(&w), [(0, "tree_a".to_owned()), (2, "tree_a".to_owned())]);
+}
+
+#[test]
+fn an_items_ability_keeps_its_passive_and_clearing_keeps_the_modifiers() {
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
+    // An item's ability is given by the equipment, not by AddAbility (the command refuses AbilityType 4, 0x00669AB0).
+    run(&mut w, ADD_ABILITY, vec![O(c), I(90104), I(0)]);
+    assert!(!w.get(c).unwrap().abilities.holds(90104));
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Passives);
+        f.add_ability(
+            c,
+            90104,
+            Some(crate::scripting::value::OBJECT_INVALID),
+            crate::game::abilities::giving::Acquisition::Live,
+        );
+    }
+    assert_eq!(modifier(&w, 11), 10.0);
+    // RemoveAbility of an item's ability: refused, the passive kept.
+    run(&mut w, REMOVE_ABILITY, vec![O(c), I(90104)]);
+    assert!(w.get(c).unwrap().abilities.holds(90104));
+    assert_eq!(modifier(&w, 11), 10.0);
+    // ClearCreatureProperties: the bases back to their defaults, the modifiers kept.
+    run(
+        &mut w,
+        SET_CREATURE_PROPERTY,
+        vec![
+            O(c),
+            I(11),
+            crate::scripting::value::Value::Float(4.0),
+            I(BASE.number()),
+        ],
+    );
+    assert_eq!(w.get(c).unwrap().properties.value(11, BASE), 4.0);
+    run(&mut w, CLEAR_CREATURE_PROPERTIES, vec![O(c)]);
+    assert_eq!(w.get(c).unwrap().properties.value(11, BASE), 0.0);
+    assert_eq!(modifier(&w, 11), 10.0);
+    assert_eq!(modifier(&w, 33), 50.0);
+    // A health passive put on at full health raises the current with the maximum; at less
+    // than full, not.
+    let health = |w: &World, kind| w.get(c).unwrap().properties.value(7, kind);
+    run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
+    assert_eq!((health(&w, CURRENT), health(&w, TOTAL)), (21.0, 21.0));
+    run(&mut w, REMOVE_ABILITY, vec![O(c), I(90200)]);
+    run(
+        &mut w,
+        SET_CREATURE_PROPERTY,
+        vec![
+            O(c),
+            I(7),
+            crate::scripting::value::Value::Float(10.0),
+            I(BASE.number()),
+        ],
+    );
+    run(
+        &mut w,
+        SET_CREATURE_PROPERTY,
+        vec![
+            O(c),
+            I(7),
+            crate::scripting::value::Value::Float(5.0),
+            I(CURRENT.number()),
+        ],
+    );
+    run(&mut w, ADD_ABILITY, vec![O(c), I(90200), I(0)]);
+    assert_eq!((health(&w, CURRENT), health(&w, TOTAL)), (5.0, 30.0));
+}
+
+/// Fixture: an attribute whose Min (5) is above 0.
+const RESET_MIN_ABOVE_ZERO: i32 = 1;
+/// Fixture: an attribute whose Min (-10) is below 0.
+const RESET_MIN_BELOW_ZERO: i32 = 2;
+/// Fixture: an attribute whose Max (10) is below its Min (20).
+const RESET_MAX_BELOW_MIN: i32 = 3;
+/// Fixture: a depletable with Min 50 and no engine link.
+const RESET_DEPLETABLE: i32 = 8;
+/// Fixture: a heroic attribute of the creature's own heroic set.
+const RESET_HEROIC: i32 = HEROIC_FIRST + 1;
+
+/// Rows for `ResetToDefaults` (0x00795C10): attributes with Min above 0, below 0 and above Max, health (Min 1) and a
+/// depletable of Min 50, both with no engine link, and a heroic attribute.
+fn reset_rows() -> Rows {
+    let row = |kind, min, max| Row {
+        kind,
+        min,
+        max,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    Rows::from([
+        (RESET_MIN_ABOVE_ZERO, row(Kind::Attribute, 5.0, 100.0)),
+        (RESET_MIN_BELOW_ZERO, row(Kind::Attribute, -10.0, 100.0)),
+        (RESET_MAX_BELOW_MIN, row(Kind::Attribute, 20.0, 10.0)),
+        (crate::game::combat::HEALTH, row(Kind::Depletable, 1.0, 9999.0)),
+        (RESET_DEPLETABLE, row(Kind::Depletable, 50.0, 9999.0)),
+        (RESET_HEROIC, row(Kind::Attribute, 0.0, 100.0)),
+        (PARTY_FIRST + 3, row(Kind::Simple, 0.0, 100.0)),
+    ])
+}
+
+/// A creature over `reset_rows()`, with no modifiers, cleared by ClearCreatureProperties (0x0066BE50 into 0x00795C10)
+/// after `seed` set its properties.
+fn reset_creature(seed: impl FnOnce(&mut World, u32)) -> (World, u32) {
+    use crate::scripting::value::Value::Object as O;
+    let mut w = World::default();
+    w.set_property_rows(reset_rows());
+    let c = creature(&mut w);
+    seed(&mut w, c);
+    run(&mut w, CLEAR_CREATURE_PROPERTIES, vec![O(c)]);
+    (w, c)
+}
+
+/// `CreatureProperties::ResetToDefaults` (0x00795C10, 0x00795C43-0x00795D27): each base becomes max(Min, 0) and then no
+/// more than Max, by the property's SetBase (slot +0x10, 0x00795D5A).
+#[test]
+fn reset_to_defaults_0x00795c10_sets_each_base_to_max_of_min_and_zero_within_max() {
+    let (w, c) = reset_creature(|w, c| {
+        for p in [RESET_MIN_ABOVE_ZERO, RESET_MIN_BELOW_ZERO, RESET_MAX_BELOW_MIN] {
+            restore_property(w, c, p, 70.0, 0.0, None);
+        }
+    });
+    assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, BASE), 5.0);
+    assert_eq!(property(&w, c, RESET_MIN_BELOW_ZERO, BASE), 0.0);
+    assert_eq!(property(&w, c, RESET_MAX_BELOW_MIN, BASE), 10.0);
+}
+
+/// `CreatureProperties::ResetToDefaults` (0x00795C10): a depletable's current is set to its default (SetCurrent, slot
+/// +0x2C at 0x00795D88), from above or below it.
+#[test]
+fn reset_to_defaults_0x00795c10_sets_a_depletables_current_to_its_default() {
+    let (w, c) = reset_creature(|w, c| {
+        restore_property(w, c, crate::game::combat::HEALTH, 200.0, 0.0, Some(150.0));
+        restore_property(w, c, RESET_DEPLETABLE, 200.0, 0.0, Some(10.0));
+    });
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 1.0);
+    assert_eq!(property(&w, c, RESET_DEPLETABLE, BASE), 50.0);
+    assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 50.0);
+}
+
+/// `CreatureProperties::ResetToDefaults` (0x00795C10): the current is set through the depletable's SetCurrent
+/// (0x0079C8D0), within its minimum and its new total. A modifier below 0 does not take it under the default: the
+/// total holds at the row's Min, which the default is.
+#[test]
+fn reset_to_defaults_0x00795c10_puts_a_depletables_current_at_its_default_under_a_negative_modifier() {
+    let (w, c) = reset_creature(|w, c| {
+        restore_property(w, c, RESET_DEPLETABLE, 200.0, -30.0, Some(150.0));
+    });
+    assert_eq!(property(&w, c, RESET_DEPLETABLE, MODIFIER), -30.0);
+    assert_eq!(property_total(&w, c, RESET_DEPLETABLE), 50.0, "50 less 30, held at Min");
+    assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 50.0);
+}
+
+/// `CreatureProperties::ResetToDefaults` (0x00795C10) calls only SetBase and SetCurrent: each modifier is kept, and the
+/// total is the default base plus it.
+#[test]
+fn reset_to_defaults_0x00795c10_keeps_the_modifiers() {
+    let (w, c) = reset_creature(|w, c| {
+        restore_property(w, c, RESET_MIN_ABOVE_ZERO, 70.0, 8.0, None);
+        restore_property(w, c, crate::game::combat::HEALTH, 200.0, 40.0, Some(150.0));
+    });
+    assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, MODIFIER), 8.0);
+    assert_eq!(property_total(&w, c, RESET_MIN_ABOVE_ZERO), 13.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 40.0);
+    assert_eq!(property_total(&w, c, crate::game::combat::HEALTH), 41.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 1.0);
+}
+
+/// ClearCreatureProperties resets the stats' own set (+0x190, 0x0066BE50 into 0x00795C10) alone: a heroic property
+/// (1000 and up) and a party-wide one (2000 and up) keep their values.
+#[test]
+fn reset_to_defaults_0x00795c10_leaves_the_heroic_and_party_properties() {
+    let party = PARTY_FIRST + 3;
+    let (w, c) = reset_creature(|w, c| {
+        w.get_mut(c).unwrap().properties.store(RESET_HEROIC, BASE, 42.0);
+        w.store_property(0, party, BASE, 7.0);
+        restore_property(w, c, RESET_MIN_ABOVE_ZERO, 70.0, 0.0, None);
+    });
+    assert_eq!(w.get(c).unwrap().properties.value(RESET_HEROIC, BASE), 42.0);
+    assert_eq!(w.property(w.hero(), party, BASE), 7.0);
+    assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, BASE), 5.0);
+}
+
+/// `CreatureProperties::ResetToDefaultsFromTemplate` (0x00795E20, the template and context dropped, into 0x00795C10):
+/// a creature made from a template holds each own property at its default before anything sets it, max(Min, 0) within
+/// Max, a depletable's current the same.
+#[test]
+fn reset_to_defaults_from_template_0x00795e20_starts_each_property_at_its_default() {
+    let mut w = World::default();
+    w.set_property_rows(reset_rows());
+    let c = creature(&mut w);
+    assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, BASE), 5.0);
+    assert_eq!(property(&w, c, RESET_MIN_BELOW_ZERO, BASE), 0.0);
+    assert_eq!(property(&w, c, RESET_MAX_BELOW_MIN, BASE), 10.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 1.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 1.0);
+    assert_eq!(property(&w, c, RESET_DEPLETABLE, BASE), 50.0);
+    assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 50.0);
+}
+
+/// `CreatureProperties::ResetToDefaultsFromTemplate` (0x00795E20): a creature made from a template has no modifier, so
+/// each total is its default base (with no engine link here).
+#[test]
+fn reset_to_defaults_from_template_0x00795e20_leaves_no_modifier() {
+    let mut w = World::default();
+    w.set_property_rows(reset_rows());
+    let c = creature(&mut w);
+    for (p, total) in [
+        (RESET_MIN_ABOVE_ZERO, 5.0),
+        (RESET_MIN_BELOW_ZERO, 0.0),
+        (crate::game::combat::HEALTH, 1.0),
+        (RESET_DEPLETABLE, 50.0),
+    ] {
+        assert_eq!(property(&w, c, p, MODIFIER), 0.0);
+        assert_eq!(property_total(&w, c, p), total);
+    }
+}
+
+/// `CreatureProperties::ResetToDefaults` (0x00795C10): an attribute's SetCurrent stores nothing, so its current still
+/// reads `CreatureProperty::GetCurrent`'s -1 (0x00795940).
+#[test]
+fn reset_to_defaults_0x00795c10_gives_a_non_depletable_no_current() {
+    let (w, c) = reset_creature(|w, c| restore_property(w, c, RESET_MIN_ABOVE_ZERO, 70.0, 0.0, None));
+    assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, CURRENT), NON_DEPLETABLE_CURRENT);
+}
+
+#[test]
+fn an_abilitys_passive_goes_on_the_modifiers_and_off_again() {
+    use crate::scripting::machine::{Machine, Op, Script};
+    use crate::scripting::value::Value;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // A template's ability (as a placed creature has it before its spawn), synced once:
+    // Valor's armour 13 from his items, defense +4 from his shield, as in play.
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Passives);
+    f.update_property(c, 11, MODIFIER, 13.0);
+    f.update_property(c, 10, MODIFIER, 4.0);
+    f.add_ability(c, 90103, None, crate::game::abilities::giving::Acquisition::Live);
+    let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
+    assert_eq!(modifier(&w, 11), 23.0);
+    assert_eq!(modifier(&w, 10), -6.0);
+    assert_eq!(modifier(&w, 33), 50.0);
+    // AddAbility of one with no passive, and of a conditional one: nothing more;
+    // RemoveAbility of the golem's: its passive off.
+    let run = |w: &mut World, command, args: Vec<Value>| {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        f.data = Some(&Passives);
+        Machine::default().run(&script, &mut f).unwrap();
+    };
+    run(
+        &mut w,
+        ADD_ABILITY,
+        vec![Value::Object(c), Value::Int(200254), Value::Int(0)],
+    );
+    run(
+        &mut w,
+        ADD_ABILITY,
+        vec![Value::Object(c), Value::Int(7000), Value::Int(0)],
+    );
+    assert_eq!(modifier(&w, 11), 23.0);
+    assert_eq!(modifier(&w, 9), 0.0);
+    run(&mut w, REMOVE_ABILITY, vec![Value::Object(c), Value::Int(90103)]);
+    assert_eq!(modifier(&w, 11), 13.0);
+    assert_eq!(modifier(&w, 10), 4.0);
+    assert_eq!(modifier(&w, 33), 0.0);
+    // Added again: on again, once.
+    run(
+        &mut w,
+        ADD_ABILITY,
+        vec![Value::Object(c), Value::Int(90103), Value::Int(0)],
+    );
+    assert_eq!(modifier(&w, 11), 23.0);
+}
+
+/// A creature holding `ability`, its weapon condition `condition`, with its passive synced (`ApplyPassive(ability,
+/// condition, 1)`); `setup` runs on it first.
+fn passive_synced(w: &mut World, ability: i32, condition: i32, setup: impl FnOnce(&mut Object)) -> u32 {
+    let c = creature(w);
+    let o = w.get_mut(c).unwrap();
+    let style = match condition {
+        1 => crate::game::abilities::passives::WeaponStyle::OneWeapon,
+        2 => crate::game::abilities::passives::WeaponStyle::WeaponAndShield,
+        4 => crate::game::abilities::passives::WeaponStyle::TwoHanded,
+        8 => crate::game::abilities::passives::WeaponStyle::DualWeapons,
+        16 => crate::game::abilities::passives::WeaponStyle::RangedOrStaff,
+        _ => crate::game::abilities::passives::WeaponStyle::NoStyle,
+    };
+    o.abilities.stand_at(style);
+    setup(o);
+    let mut f = Functions::new(w);
+    f.data = Some(&Passives);
+    f.add_ability(c, ability, None, crate::game::abilities::giving::Acquisition::Live);
+    c
+}
+
+/// Takes `ability` off a creature (`ApplyPassive(ability, condition, 0)`, as `RemoveAbility` 0x0071EF00 does).
+fn passive_removed(w: &mut World, c: u32, ability: i32) {
+    let mut f = Functions::new(w);
+    f.data = Some(&Passives);
+    let kind = crate::game::abilities::held::AbilityType::of_ability(Some(&Passives), ability).unwrap();
+    f.remove_ability(c, ability, kind, "", crate::game::abilities::giving::Removal::Whole);
+}
+
+/// Health with a Min of 0 and no engine link, so a passive can take its total to 0.
+fn health_from_zero() -> Arc<Rows> {
+    let mut rows = Rows::new();
+    rows.insert(
+        HEALTH,
+        Row {
+            kind: Kind::Depletable,
+            min: 0.0,
+            max: 9999.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    Arc::new(rows)
+}
+
+/// abi_base's Passive_ID 0, or no cell (`CRules::GetInt` leaves its 0), ends `ApplyPassive` at 0x0071B664: no modifier.
+#[test]
+fn apply_passive_0x0071b600_gives_nothing_for_an_ability_with_no_passive() {
+    let mut w = World::default();
+    for ability in [200254, 999] {
+        let c = passive_synced(&mut w, ability, 0xFF, |_| {});
+        for p in [9, 10, 11, 33] {
+            assert_eq!(property(&w, c, p, MODIFIER), 0.0);
+        }
+    }
+}
+
+/// The loop also leaves at the first Modifier that cannot be read (0x0071B7F8), so the pairs after it give nothing.
+#[test]
+fn apply_passive_0x0071b600_gives_nothing_past_an_unreadable_modifier() {
+    let mut w = World::default();
+    let c = passive_synced(&mut w, 7200, 0xFF, |_| {});
+    assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
+    assert_eq!(property(&w, c, 10, MODIFIER), 0.0);
+}
+
+/// A row with Conditional 0 gives its modifiers for every condition (0x0071B6B5 to 0x0071B6E8). A conditional row gives
+/// them only for a condition of 1, 2, 4, 8 or 16 whose bit Conditional has: every other condition is the jump table's
+/// default (0x0071B6C4), which leaves the factor at 0.
+#[test]
+fn apply_passive_0x0071b600_gives_a_conditional_row_only_for_a_single_bit_it_has() {
+    let mut w = World::default();
+    for condition in [1, 2, 4, 8, 16, 12, 0xFF] {
+        let c = passive_synced(&mut w, 90103, condition, |_| {});
+        assert_eq!(property(&w, c, 11, MODIFIER), 10.0, "condition {condition}");
+        // Finesse (5200, Conditional 8: attack +5).
+        let d = passive_synced(&mut w, 7000, condition, |_| {});
+        let expected = if condition == 8 { 5.0 } else { 0.0 };
+        assert_eq!(property(&w, d, 9, MODIFIER), expected, "condition {condition}");
+        // Conditional 12 (attack +3): bits 4 and 8, each alone; 12 itself is no single bit.
+        let e = passive_synced(&mut w, 7100, condition, |_| {});
+        let expected = if matches!(condition, 4 | 8) { 3.0 } else { 0.0 };
+        assert_eq!(property(&w, e, 9, MODIFIER), expected, "condition {condition}");
+    }
+}
+
+/// `AddModifier(p, v, 1)` (flag pushed at 0x0071B82F): a passive that takes health from above 0 to 0 kills, with the
+/// death effect the flag asks for (`OnHealthChanged` 0x006BC4B0). Taking one off adds with the same flag.
+#[test]
+fn apply_passive_0x0071b600_kills_with_a_health_it_takes_to_zero() {
+    let mut w = World::default();
+    w.set_property_rows((*health_from_zero()).clone());
+    // TRAIT_FRAGILE's health -20 on a health of 20.
+    let c = passive_synced(&mut w, 150001, 0xFF, |o| {
+        o.properties.set(HEALTH, BASE, 20.0);
+        o.properties.set(HEALTH, CURRENT, 20.0);
+    });
+    assert_eq!(property(&w, c, HEALTH, CURRENT), 0.0);
+    assert!(w.is_dead(c));
+    assert_eq!(death_effects(&w, c), 1);
+    // A health +20 passive, the base then 0 and the current 20: taken off, the total and current fall to 0.
+    let d = passive_synced(&mut w, 90200, 0xFF, |o| {
+        o.properties.set(HEALTH, BASE, 20.0);
+        o.properties.set(HEALTH, CURRENT, 20.0);
+    });
+    (w.get_mut(d).unwrap()).properties.set(HEALTH, BASE, 0.0);
+    assert_eq!(property(&w, d, HEALTH, CURRENT), 20.0);
+    assert_eq!(death_effects(&w, d), 0);
+    passive_removed(&mut w, d, 90200);
+    assert_eq!(property(&w, d, HEALTH, CURRENT), 0.0);
+    assert_eq!(death_effects(&w, d), 1);
+}
+
+/// A health passive put on a creature at full health raises its current with its maximum (`SetCurrent(7, current +
+/// Modifier, 0)` at 0x0071B8C3, where the truncated current is the old maximum, 0x0071B897). One short of full is not.
+#[test]
+fn apply_passive_0x0071b600_keeps_a_full_health_full() {
+    let mut w = World::default();
+    let full = passive_synced(&mut w, 90200, 0xFF, |o| {
+        o.properties.set(HEALTH, BASE, 100.0);
+        o.properties.set(HEALTH, CURRENT, 100.0);
+    });
+    assert_eq!(property(&w, full, HEALTH, TOTAL), 120.0);
+    assert_eq!(property(&w, full, HEALTH, CURRENT), 120.0);
+    let short = passive_synced(&mut w, 90200, 0xFF, |o| {
+        o.properties.set(HEALTH, BASE, 100.0);
+        o.properties.set(HEALTH, CURRENT, 50.0);
+    });
+    assert_eq!(property(&w, short, HEALTH, TOTAL), 120.0);
+    assert_eq!(property(&w, short, HEALTH, CURRENT), 50.0);
+}
+
+/// Taking a passive off never moves the current with the maximum (`apply` tested at 0x0071B873): TRAIT_FRAGILE taken
+/// off a creature full at 80 raises its maximum to 100 and leaves its current at 80.
+#[test]
+fn apply_passive_0x0071b600_taken_off_leaves_the_current() {
+    let mut w = World::default();
+    let c = passive_synced(&mut w, 150001, 0xFF, |o| o.properties.set(HEALTH, BASE, 100.0));
+    (w.get_mut(c).unwrap()).properties.set(HEALTH, CURRENT, 80.0);
+    assert_eq!(property(&w, c, HEALTH, TOTAL), 80.0);
+    passive_removed(&mut w, c, 150001);
+    assert_eq!(property(&w, c, HEALTH, TOTAL), 100.0);
+    assert_eq!(property(&w, c, HEALTH, CURRENT), 80.0);
+}
+
+/// Puts a longsword (bitm_base 2) in `c`'s main hand and, with `dual`, another in its off hand: condition 1 or 8.
+fn hold_swords(w: &mut World, c: u32, dual: bool) {
+    let main = hand_item(w, 2);
+    w.get_mut(c)
+        .unwrap()
+        .equipped
+        .insert(crate::game::items::SLOT_MAIN, main);
+    if dual {
+        let off = hand_item(w, 2);
+        w.get_mut(c)
+            .unwrap()
+            .equipped
+            .insert(crate::game::items::SLOT_OFFHAND, off);
+    } else {
+        w.get_mut(c).unwrap().equipped.remove(&crate::game::items::SLOT_OFFHAND);
+    }
+}
+
+/// `ReapplyPassivesForCondition` (0x0071B970), as the on-equip and on-unequip call it.
+fn reapply(w: &mut World, c: u32) {
+    let mut f = Functions::new(w);
+    f.data = Some(&Passives);
+    f.reapply_passives_for_weapons(c);
+}
+
+/// The hands' condition the same as the stored one: nothing is walked (JZ at 0x0071B982). An ability held whose
+/// passive is not on stays off.
+#[test]
+fn reapply_passives_for_condition_0x0071b970_does_nothing_for_the_same_condition() {
+    let mut w = World::default();
+    let c = passive_synced(&mut w, 7000, 8, |_| {});
+    hold_swords(&mut w, c, true);
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Talent, 90103);
+    reapply(&mut w, c);
+    assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+    assert_eq!(property(&w, c, 11, MODIFIER), 0.0);
+    assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(8));
+}
+
+/// At a change of condition each passive comes off for the old one and on for the new (0x0071B9DD, 0x0071BA09): Finesse
+/// (Conditional 8, attack +5) goes on with dual swords and off with one.
+#[test]
+fn reapply_passives_for_condition_0x0071b970_moves_a_conditional_passive_with_the_hands() {
+    let mut w = World::default();
+    let c = passive_synced(&mut w, 7000, 0xFF, |_| {});
+    assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
+    hold_swords(&mut w, c, true);
+    reapply(&mut w, c);
+    assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+    hold_swords(&mut w, c, false);
+    reapply(&mut w, c);
+    assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
+}
+
+/// An unconditional passive taken off and put on again at a change of condition nets to what it was.
+#[test]
+fn reapply_passives_for_condition_0x0071b970_leaves_an_unconditional_passive_as_it_was() {
+    let mut w = World::default();
+    let c = passive_synced(&mut w, 90103, 0xFF, |_| {});
+    for dual in [true, false] {
+        hold_swords(&mut w, c, dual);
+        reapply(&mut w, c);
+        assert_eq!(property(&w, c, 11, MODIFIER), 10.0);
+        assert_eq!(property(&w, c, 10, MODIFIER), -10.0);
+        assert_eq!(property(&w, c, 33, MODIFIER), 50.0);
+    }
+}
+
+/// The new condition is stored after the walk (0x0071BA2B): a second call with the same hands changes nothing, and the
+/// next change takes off what this one put on.
+#[test]
+fn reapply_passives_for_condition_0x0071b970_stores_the_new_condition() {
+    let mut w = World::default();
+    let c = passive_synced(&mut w, 7000, 0xFF, |_| {});
+    hold_swords(&mut w, c, true);
+    reapply(&mut w, c);
+    assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(8));
+    reapply(&mut w, c);
+    assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+    hold_swords(&mut w, c, false);
+    reapply(&mut w, c);
+    assert_eq!(w.get(c).unwrap().abilities.weapon_style().bit(), Some(1));
+    assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
+}
+
+/// The fourth vector, the item abilities (stats +0x180), is walked too: an item's ability with a conditional passive
+/// follows the hands.
+#[test]
+fn reapply_passives_for_condition_0x0071b970_walks_the_item_abilities() {
+    let mut w = World::default();
+    let c = passive_synced(&mut w, 7300, 0xFF, |_| {});
+    hold_swords(&mut w, c, true);
+    reapply(&mut w, c);
+    assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+}
+
+/// Each ability's passive comes off and goes on again before the next's (0x0071B9B0 to 0x0071BA1A): a full creature with
+/// an unconditional health +20 (a talent) and a conditional attack +5 (an item's) stays full at its maximum when
+/// the condition changes.
+#[test]
+fn reapply_passives_for_condition_0x0071b970_keeps_a_full_health_full() {
+    let mut w = World::default();
+    let c = passive_synced(&mut w, 90200, 0xFF, |o| {
+        o.properties.set(HEALTH, BASE, 100.0);
+        o.properties.set(HEALTH, CURRENT, 100.0);
+    });
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Passives);
+    f.add_ability(c, 7300, None, crate::game::abilities::giving::Acquisition::Live);
+    assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0);
+    hold_swords(&mut w, c, true);
+    reapply(&mut w, c);
+    assert_eq!(property(&w, c, HEALTH, TOTAL), 120.0);
+    assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0);
+    assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+}
+
+/// TRAIT_FRAGILE's health -20 on a template creature (health at its Min, 1, before its spawn's
+/// scaling) leaves it alive: ApplyPassive (0x0071B600) moves the current only where the
+/// maximum (vtable +0x128, the TOTAL truncated) changed and the current after the modifier is
+/// the old maximum. The bec210 estate's guards (#223) carry it and died at their placing.
+#[test]
+fn a_fragile_template_creature_lives_to_be_scaled() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let health = |w: &World, kind| w.get(c).unwrap().properties.value(7, kind);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Passives);
+    f.add_ability(c, 150001, None, crate::game::abilities::giving::Acquisition::Live);
+    assert_eq!(
+        (health(&w, MODIFIER), health(&w, TOTAL), health(&w, CURRENT)),
+        (-20.0, 1.0, 1.0)
+    );
+    assert!(!w.is_dead(c));
+    // The spawn's AS_SetDepletable: the base, then the current filled to the total.
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(7, BASE, 100.0);
+    let total = o.properties.value(7, TOTAL);
+    o.properties.set(7, CURRENT, total);
+    assert_eq!((health(&w, TOTAL), health(&w, CURRENT)), (80.0, 80.0));
+    // Put on a creature at full health: the maximum falls, the current is pulled down to it by
+    // the modifier's clamp, which is no longer the old maximum, so it is not lowered again.
+    let d = creature(&mut w);
+    let o = w.get_mut(d).unwrap();
+    o.properties.set(7, BASE, 100.0);
+    o.properties.set(7, CURRENT, 100.0);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Passives);
+    f.add_ability(d, 150001, None, crate::game::abilities::giving::Acquisition::Live);
+    let o = w.get(d).unwrap();
+    assert_eq!(
+        (o.properties.value(7, TOTAL), o.properties.value(7, CURRENT)),
+        (80.0, 80.0)
+    );
+}
+
+/// The derived model: IsDead is health at or below 0 (0x00695300), so health set above 0 on a
+/// dead creature (the scripts' resurrection) brings it back with nothing to clear, health set
+/// to 0 reads dead at once, and a base change leaves a dead creature's current at 0.
+#[test]
+fn health_above_zero_brings_the_dead_back() {
+    let rows = rows();
+    let mut w = World::default();
+    w.set_property_rows(rows.clone());
+    let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    let o = w.get_mut(c).unwrap();
+    o.properties.store(7, BASE, 100.0);
+    o.properties.store(7, CURRENT, 0.0);
+    assert!(w.is_dead(c));
+    (w.get_mut(c).unwrap()).properties.set(7, CURRENT, 25.0);
+    assert!(!w.is_dead(c));
+    assert_eq!(w.health_of(c), 25);
+    (w.get_mut(c).unwrap()).properties.set(7, CURRENT, 0.0);
+    assert!(w.is_dead(c));
+    // A base change on the dead does not revive them.
+    (w.get_mut(c).unwrap()).properties.set(7, BASE, 120.0);
+    assert!(w.is_dead(c));
+    // Under 1 truncates to 0: dead.
+    (w.get_mut(c).unwrap()).properties.set(7, CURRENT, 0.4);
+    assert!(w.is_dead(c));
+}
+
+/// A world with properties.gda's rows() read, and a creature in it whose Health's total is 50 (CON 10, base 50).
+fn is_dead_world() -> (World, u32) {
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(6, BASE, 10.0);
+    o.properties.set(crate::game::combat::HEALTH, BASE, 50.0);
+    (w, c)
+}
+
+/// `CCObject::ForScript_IsDead` (0x00695300): a creature's slot +0x120 is its health current as an int, truncated, and
+/// dead is that int at or below 0 (SETLE at 0x0069530E): any current under 1 is dead.
+#[test]
+fn for_script_is_dead_0x00695300_of_a_creature_truncates_its_health() {
+    let (mut w, c) = is_dead_world();
+    for current in [0.0, 0.4, 0.99] {
+        (w.get_mut(c).unwrap())
+            .properties
+            .set(crate::game::combat::HEALTH, CURRENT, current);
+        assert!(w.is_dead(c), "current {current}");
+    }
+}
+
+/// `CCObject::ForScript_IsDead` (0x00695300): the test is the int at or below 0, so a health current of exactly 1 (or
+/// more) is alive.
+#[test]
+fn for_script_is_dead_0x00695300_of_a_creature_at_one_health_is_alive() {
+    let (mut w, c) = is_dead_world();
+    for current in [1.0, 1.5, 50.0] {
+        (w.get_mut(c).unwrap())
+            .properties
+            .set(crate::game::combat::HEALTH, CURRENT, current);
+        assert!(!w.is_dead(c), "current {current}");
+    }
+}
+
+/// `CCObject::ForScript_IsDead` (0x00695300) on a placeable: its slot +0x120 is `CCPlaceable::GetHealth` (0x00750F50, the
+/// health at +0x66C), so one with no health set (0) or a negative one is dead and one with health above 0 is not.
+#[test]
+fn for_script_is_dead_0x00695300_of_a_placeable_reads_its_health() {
+    let mut w = World::default();
+    let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+    assert!(w.is_dead(p));
+    for (health, dead) in [(1, false), (0, true), (-3, true), (20, false)] {
+        w.get_mut(p).unwrap().state.insert("health", health);
+        assert_eq!(w.is_dead(p), dead, "health {health}");
+    }
+}
+
+/// `CCPlaceable::GetHealth` (0x00750F50): the int at +0x66C as it was set, with no clamping.
+#[test]
+fn get_health_0x00750f50_answers_the_placeable_health_as_set() {
+    let mut w = World::default();
+    let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+    for health in [30, 1, 0, -2, 40000] {
+        w.get_mut(p).unwrap().state.insert("health", health);
+        assert_eq!(w.health_of(p), health);
+    }
+}
+
+/// `CCPlaceable::GetHealth` (0x00750F50) of a placeable with no health set: `InitFields` zeroes +0x66C (0x0074EEC4).
+#[test]
+fn get_health_0x00750f50_of_a_placeable_with_none_set_is_0() {
+    let mut w = World::default();
+    let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+    assert_eq!(w.health_of(p), 0);
+}
+
+/// `CCPlaceable::GetHealth` (0x00750F50) reads +0x66C only: the maximum (+0x670) neither replaces nor bounds it.
+#[test]
+fn get_health_0x00750f50_is_apart_from_the_maximum() {
+    use crate::world::objects::MAX_HEALTH;
+    let mut w = World::default();
+    let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+    w.get_mut(p).unwrap().state.insert(MAX_HEALTH, 70);
+    assert_eq!(w.health_of(p), 0);
+    w.get_mut(p).unwrap().state.insert("health", 90);
+    assert_eq!(w.health_of(p), 90);
+}
+
+/// A creature's maximum health as the scripts read it: Deprecated_GetMaxHealth (0x0065A2C0), the creature's slot +0x128,
+/// `CCCreature::GetMaxHealth` (0x006AB530).
+fn max_health(w: &mut World, c: u32) -> Vec<Value> {
+    crate::test_support::call(
+        w,
+        c,
+        crate::scripting::commands::names::DEPRECATED_GET_MAX_HEALTH,
+        &[Value::Object(c)],
+    )
+}
+
+/// `CCCreature::GetMaxHealth` (0x006AB530): Health's (7) total through its slot +0xC, the base, the modifier and the
+/// CON share (5 a point above 10), as an int.
+#[test]
+fn get_max_health_0x006ab530_is_healths_total() {
+    let (mut w, c) = is_dead_world();
+    let o = w.get_mut(c).unwrap();
+    o.properties.set(6, BASE, 14.0);
+    o.properties.set(crate::game::combat::HEALTH, BASE, 20.0);
+    o.properties.set(crate::game::combat::HEALTH, MODIFIER, 3.0);
+    assert_eq!(max_health(&mut w, c), [Value::Int(20 + 3 + 4 * 5)]);
+}
+
+/// `CCCreature::GetMaxHealth` (0x006AB530): the total is truncated toward zero (`_ftol2_sse` 0x008E34F0), not rounded.
+#[test]
+fn get_max_health_0x006ab530_truncates_the_total() {
+    let (mut w, c) = is_dead_world();
+    (w.get_mut(c).unwrap())
+        .properties
+        .set(crate::game::combat::HEALTH, BASE, 40.9);
+    assert_eq!(max_health(&mut w, c), [Value::Int(40)]);
+    (w.get_mut(c).unwrap())
+        .properties
+        .set(crate::game::combat::HEALTH, BASE, 41.5);
+    assert_eq!(max_health(&mut w, c), [Value::Int(41)]);
+}
+
+/// `CCCreature::GetMaxHealth` (0x006AB530): a set with no Health property (7 slots or fewer, 0x006AB567, or a null slot 7,
+/// 0x006AB571) answers 0 (FLDZ at 0x006AB596), whatever was stored for it.
+#[test]
+fn get_max_health_0x006ab530_of_a_set_without_health_is_zero() {
+    let mut r = rows();
+    r.remove(&crate::game::combat::HEALTH);
+    let mut w = World::default();
+    w.set_property_rows(r);
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .store(crate::game::combat::HEALTH, BASE, 50.0);
+    assert_eq!(max_health(&mut w, c), [Value::Int(0)]);
+}
+
+/// `CCCreature::GetMaxHealth` (0x006AB530) under a passive's Health modifier (`ApplyPassive` 0x0071B600 reads it before and
+/// after): TRAIT_FRAGILE's -20 lowers the maximum by 20, but not below Health's Min of 1.
+#[test]
+fn get_max_health_0x006ab530_follows_a_passives_modifier_within_min() {
+    let mut w = World::default();
+    for (base, expected) in [(100.0, 80), (10.0, 1)] {
+        let c = creature(&mut w);
+        (w.get_mut(c).unwrap())
+            .properties
+            .set(crate::game::combat::HEALTH, BASE, base);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Passives);
+        f.add_ability(c, 150001, None, crate::game::abilities::giving::Acquisition::Live);
+        assert_eq!(max_health(&mut w, c), [Value::Int(expected)], "base {base}");
+    }
+}
+
+/// `CCCreature::GetHealth` (0x006AB4B0): Health's (7) current through its slot +0x24 (0x006AB503), truncated toward zero
+/// by `_ftol2_sse` (0x006AB511), not rounded.
+#[test]
+fn get_health_0x006ab4b0_is_healths_current_truncated() {
+    let (mut w, c) = is_dead_world();
+    for (current, expected) in [(25.9, 25), (25.0, 25), (0.4, 0), (49.5, 49)] {
+        (w.get_mut(c).unwrap())
+            .properties
+            .set(crate::game::combat::HEALTH, CURRENT, current);
+        assert_eq!(w.health_of(c), expected, "current {current}");
+    }
+}
+
+/// `CCCreature::GetHealth` (0x006AB4B0): a creature whose Health current was never stored answers the current its
+/// property holds from its row, max(Min, 0) within Max (0x00795C10): rows()'s Min 1, so alive.
+#[test]
+fn get_health_0x006ab4b0_of_a_current_never_set_is_the_rows_default() {
+    let mut w = World::default();
+    w.set_property_rows(rows());
+    let c = creature(&mut w);
+    assert_eq!(w.health_of(c), 1);
+    assert!(!w.is_dead(c));
+}
+
+/// `CCCreature::GetHealth` (0x006AB4B0): a set with no Health property (7 slots or fewer, 0x006AB4E7, or a null slot 7,
+/// 0x006AB4F1) answers 0 (FLDZ at 0x006AB516), whatever was stored for it.
+#[test]
+fn get_health_0x006ab4b0_of_a_set_without_health_is_zero() {
+    let mut r = rows();
+    r.remove(&crate::game::combat::HEALTH);
+    let mut w = World::default();
+    w.set_property_rows(r);
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.properties.store(crate::game::combat::HEALTH, BASE, 50.0);
+    o.properties.store(crate::game::combat::HEALTH, CURRENT, 30.0);
+    assert_eq!(w.health_of(c), 0);
+}
+
+/// `CCCreature::GetHealth` (0x006AB4B0): `_ftol2_sse` (0x006AB511) truncates a negative current toward zero, so -0.5
+/// answers 0 and -3.7 answers -3.
+#[test]
+fn get_health_0x006ab4b0_truncates_a_negative_current_toward_zero() {
+    let (mut w, c) = is_dead_world();
+    for (current, expected) in [(-0.5, 0), (-3.7, -3)] {
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .store(crate::game::combat::HEALTH, CURRENT, current);
+        assert_eq!(w.health_of(c), expected, "current {current}");
+    }
+}
+
+/// `CCObject::ForScript_IsDead` (0x00695300) on a waypoint: its slot +0x120 answers 1, so it is never dead.
+#[test]
+fn for_script_is_dead_0x00695300_of_a_waypoint_is_never_dead() {
+    let mut w = World::default();
+    let wp = w.add(ObjectType::Waypoint, "w", "w", 0, Vec3::ZERO);
+    assert!(!w.is_dead(wp));
+}
+
+/// `CCObject::ForScript_IsDead` (0x00695300) on any other object: the plain CCObject's slot +0x120 is
+/// `Stub::ReturnMinusOne` (0x004E13D0), -1, so an item or a trigger reads dead.
+#[test]
+fn for_script_is_dead_0x00695300_of_an_object_with_no_health_is_dead() {
+    let mut w = World::default();
+    for kind in [ObjectType::Item, ObjectType::Trigger] {
+        let o = w.add(kind, "o", "o", 0, Vec3::ZERO);
+        assert_eq!(w.health_of(o), -1);
+        assert!(w.is_dead(o));
+    }
+}
+
+/// `CreatureProperties::Load` (0x00795E30) restores a heroic element into the creature's second vector by its index
+/// (0x00795F85) and skips an index past it (0x00795F35); a save writes them back from there.
+#[test]
+fn heroic_properties_are_restored_by_index_and_skipped_past_the_vector() {
+    let mut rows = rows();
+    rows.insert(
+        1001,
+        Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max: 99999.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let a = creature(&mut w);
+    w.set_property_rows(rows);
+    restore_heroic_property(&mut w, a, 1, 7.0, 0.0, None);
+    restore_heroic_property(&mut w, a, 5, 9.0, 0.0, None);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.property(a, 1001, BASE), Some(7.0));
+    assert_eq!(heroic_properties_saved(&w, w.get(a).unwrap()), [(1, 7.0, 0.0)]);
+}
+
+/// `CreatureProperties::CloneDefaultProperties` (0x00796170): a new creature holds a clone of every default property (one
+/// per row of properties.gda, CALL 0x007961C3), each of its row's kind.
+#[test]
+fn clone_default_properties_0x00796170_gives_a_new_creature_every_row() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    let mut ids = property_ids(&w);
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 9, 10, 14, 15, 28]);
+    assert_eq!(property_kind(&w, 1), PROPERTY_TYPE_ATTRIBUTE);
+    assert_eq!(property_kind(&w, crate::game::combat::HEALTH), PROPERTY_TYPE_DEPLETABLE);
+    assert_eq!(property_kind(&w, 15), PROPERTY_TYPE_SIMPLE);
+    // The clone keeps its row's limits: a base set past Max totals Max.
+    let mut f = Functions::new(&mut w);
+    f.set_property(c, 15, BASE, 150.0);
+    assert_eq!(f.property(c, 15, TOTAL), Some(99.0));
+}
+
+/// `CreatureProperties::CloneDefaultProperties` (0x00796170): a cloned property nothing has set holds its default,
+/// max(Min, 0) within Max, in its base, its total and a depletable's current.
+#[test]
+fn clone_default_properties_0x00796170_reads_each_unset_property_at_its_default() {
+    let mut rows = rows();
+    let attribute = |min, max| Row {
+        kind: Kind::Attribute,
+        min,
+        max,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    rows.insert(20, attribute(5.0, 3.0));
+    rows.insert(21, attribute(-5.0, 10.0));
+    rows.insert(22, attribute(4.0, 10.0));
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows);
+    assert_eq!(property(&w, c, 20, BASE), 3.0);
+    assert_eq!(property(&w, c, 21, BASE), 0.0);
+    assert_eq!(property(&w, c, 22, BASE), 4.0);
+    assert_eq!(property(&w, c, 22, TOTAL), 4.0);
+    // Health: Min 1, so its base, total and current are 1.
+    for kind in [BASE, TOTAL, CURRENT] {
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, kind), 1.0, "{kind:?}");
+    }
+}
+
+/// `CreatureProperties::CloneDefaultProperties` (0x00796170): an id with no default property is never cloned into the
+/// vector, so it reads as the missing-property 0.0 whatever its kind.
+#[test]
+fn clone_default_properties_0x00796170_clones_nothing_for_an_id_with_no_row() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows());
+    assert!(!property_ids(&w).contains(&NO_ROW));
+    for kind in [BASE, TOTAL, CURRENT, MODIFIER] {
+        assert_eq!(property(&w, c, NO_ROW, kind), MISSING_PROPERTY, "{kind:?}");
+    }
+}
+
+/// `CreatureProperties::CloneDefaultProperties` (0x00796170): each creature's properties are its own clones, so a set
+/// on one leaves another's at its default.
+#[test]
+fn clone_default_properties_0x00796170_gives_each_creature_its_own_copy() {
+    let mut w = World::default();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    w.set_property_rows(rows());
+    let mut f = Functions::new(&mut w);
+    f.set_property(a, 1, BASE, 12.0);
+    assert_eq!(f.property(a, 1, BASE), Some(12.0));
+    assert_eq!(f.property(b, 1, BASE), Some(0.0));
+}
+
+/// Fixture: a heroic and a party-wide index the load tests' rows hold a simple row for.
+const LOAD_INDEX: i32 = 1;
+
+/// Fixture: rows() with a simple heroic row and a simple party-wide row (Max 99) at `LOAD_INDEX`, read into a world
+/// whose party rows are read; the world's hero and another creature.
+/// rows() with a simple heroic and a simple party-wide row at `LOAD_INDEX`, Min 0 and Max 99.
+fn load_rows() -> Rows {
+    let simple = Row {
+        kind: Kind::Simple,
+        min: 0.0,
+        max: 99.0,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let mut rows = rows();
+    rows.insert(HEROIC_FIRST + LOAD_INDEX, simple);
+    rows.insert(PARTY_FIRST + LOAD_INDEX, simple);
+    rows
+}
+
+fn load_world() -> (World, u32, u32) {
+    let rows = load_rows();
+    let mut w = World::default();
+    let other = creature(&mut w);
+    w.set_property_rows(rows);
+    w.party_rows_loaded = true;
+    let hero = w.hero();
+    assert!(w.is_hero(hero) && !w.is_hero(other), "fixture: the hero flag");
+    (w, hero, other)
+}
+
+/// Fixture: a saved list element of an index and a base.
+fn element(index: i32, base: f32) -> SavedProperty {
+    SavedProperty {
+        index,
+        base,
+        ..Default::default()
+    }
+}
+
+/// Fixture: the simple property rows() holds (Min 0, Max 99).
+const SIMPLE_PROPERTY: i32 = 15;
+
+/// `CreaturePropertySimple::ReadFromSave` (0x0079D1E0): the base +0x4C is field 16300 (0x3FAC) as read (FSTP at
+/// 0x0079D1F3), not clamped to the row's Min and Max: a saved 250 and a saved -5 are bases of 250 and -5 for a property
+/// whose limits are 0 and 99; only the total read of it is clamped.
+#[test]
+fn read_from_save_0x0079d1e0_stores_the_saved_base_unclamped() {
+    let (mut w, _, c) = load_world();
+    load(&mut w, c, &[element(SIMPLE_PROPERTY, 250.0)], &[], &[]);
+    assert_eq!(property(&w, c, SIMPLE_PROPERTY, BASE), 250.0);
+    assert_eq!(property(&w, c, SIMPLE_PROPERTY, TOTAL), 99.0);
+    load(&mut w, c, &[element(SIMPLE_PROPERTY, -5.0)], &[], &[]);
+    assert_eq!(property(&w, c, SIMPLE_PROPERTY, BASE), -5.0);
+    assert_eq!(property(&w, c, SIMPLE_PROPERTY, TOTAL), 0.0);
+}
+
+/// `CreaturePropertySimple::ReadFromSave` (0x0079D1E0) stores the base alone, nothing derived: the attack property 9
+/// (EngineLink 1) loaded with base 3 keeps base 3, and its total is worked out from it when read, 3 plus half of STR 14's
+/// 4 above 10 = 5, following STR loaded after it.
+#[test]
+fn read_from_save_0x0079d1e0_stores_the_base_alone_and_the_total_follows_it() {
+    let (mut w, _, c) = load_world();
+    load(&mut w, c, &[element(9, 3.0), element(1, 14.0)], &[], &[]);
+    assert_eq!(property(&w, c, 9, BASE), 3.0);
+    assert_eq!(property(&w, c, 9, TOTAL), 5.0);
+    load(&mut w, c, &[element(1, 18.0)], &[], &[]);
+    assert_eq!(property(&w, c, 9, BASE), 3.0);
+    assert_eq!(property(&w, c, 9, TOTAL), 7.0);
+}
+
+/// Fixture: an attribute rows() holds (Min 0, Max 1000, no engine link).
+const ATTRIBUTE_PROPERTY: i32 = 3;
+
+/// Fixture: a saved list element of an index, a base and a modifier.
+fn attribute_element(index: i32, base: f32, modifier: f32) -> SavedProperty {
+    SavedProperty {
+        index,
+        base,
+        modifier,
+        ..Default::default()
+    }
+}
+
+/// `CreaturePropertyAttribute::ReadFromSave` (0x0079D200) reads the base first, through the simple property's
+/// ReadFromSave (CALL 0x0079D209, field 16300): a saved base 14 with modifier 2 is a base of 14, the modifier apart.
+#[test]
+fn read_from_save_0x0079d200_reads_the_base_through_the_simple_read() {
+    let (mut w, _, c) = load_world();
+    load(&mut w, c, &[attribute_element(ATTRIBUTE_PROPERTY, 14.0, 2.0)], &[], &[]);
+    assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, BASE), 14.0);
+    assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, MODIFIER), 2.0);
+}
+
+/// `CreaturePropertyAttribute::ReadFromSave` (0x0079D200): the modifier +0x54 is field 16301 (0x3FAD) as read (FSTP at
+/// 0x0079D21E), replacing the one held (7 before, -3 after, not 4) and not clamped (2000 kept past the Max 1000, only
+/// the total clamped).
+#[test]
+fn read_from_save_0x0079d200_replaces_the_modifier_unclamped() {
+    let (mut w, _, c) = load_world();
+    restore_property(&mut w, c, ATTRIBUTE_PROPERTY, 10.0, 7.0, None);
+    load(
+        &mut w,
+        c,
+        &[attribute_element(ATTRIBUTE_PROPERTY, 10.0, -3.0)],
+        &[],
+        &[],
+    );
+    assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, MODIFIER), -3.0);
+    assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, TOTAL), 7.0);
+    load(
+        &mut w,
+        c,
+        &[attribute_element(ATTRIBUTE_PROPERTY, 10.0, 2000.0)],
+        &[],
+        &[],
+    );
+    assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, MODIFIER), 2000.0);
+    assert_eq!(property(&w, c, ATTRIBUTE_PROPERTY, TOTAL), 1000.0);
+}
+
+/// `CreaturePropertyAttribute::ReadFromSave` (0x0079D200) stores the base and modifier alone: the attack property 9
+/// (EngineLink 1) loaded with base 3 and modifier 2, with STR 14, totals 3 + 2 + half of 4 = 7 when read; a modifier
+/// of -50 keeps -50 and its total is clamped to the Min 0 only when read.
+#[test]
+fn read_from_save_0x0079d200_total_is_worked_from_the_loaded_base_and_modifier() {
+    let (mut w, _, c) = load_world();
+    load(
+        &mut w,
+        c,
+        &[attribute_element(9, 3.0, 2.0), attribute_element(1, 14.0, 0.0)],
+        &[],
+        &[],
+    );
+    assert_eq!(property(&w, c, 9, BASE), 3.0);
+    assert_eq!(property(&w, c, 9, MODIFIER), 2.0);
+    assert_eq!(property(&w, c, 9, TOTAL), 7.0);
+    load(&mut w, c, &[attribute_element(9, 3.0, -50.0)], &[], &[]);
+    assert_eq!(property(&w, c, 9, MODIFIER), -50.0);
+    assert_eq!(property(&w, c, 9, TOTAL), 0.0);
+}
+
+/// Fixture: Health as a save element of a base, a modifier and a current.
+fn health_element(base: f32, modifier: f32, current: f32) -> SavedProperty {
+    SavedProperty {
+        index: crate::game::combat::HEALTH,
+        base,
+        modifier,
+        current: Some(current),
+        ..Default::default()
+    }
+}
+
+/// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230) reads the base and modifier first, through the attribute's
+/// ReadFromSave (CALL 0x0079D23A): Health saved with base 40 and modifier 5 has them back, its total 45 (CON 0 shares 0).
+#[test]
+fn read_from_save_0x0079d230_reads_the_base_and_modifier_through_the_attribute_read() {
+    let (mut w, _, c) = load_world();
+    load(&mut w, c, &[health_element(40.0, 5.0, 20.0)], &[], &[]);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 40.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 5.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, TOTAL), 45.0);
+}
+
+/// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230): the current +0x5C is field 0x3FAE as read (FSTP at
+/// 0x0079D24F), clamped neither to its total (10000 above the 45) nor to the row's Min (-50 below Health's 1).
+#[test]
+fn read_from_save_0x0079d230_stores_the_current_unclamped() {
+    let (mut w, _, c) = load_world();
+    load(&mut w, c, &[health_element(40.0, 5.0, 10_000.0)], &[], &[]);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 10_000.0);
+    load(&mut w, c, &[health_element(40.0, 5.0, -50.0)], &[], &[]);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), -50.0);
+}
+
+/// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230): the out-of-combat regeneration property (+0x64, kind 0) is
+/// field 0x3FB0's dword (0x0079D26C) and the in-combat one (+0x6C, kind 1) field 0x3FAF's (0x0079D274), each as read in
+/// place of the row's NonCombatEffect 14 and CombatEffect 28.
+#[test]
+fn read_from_save_0x0079d230_reads_both_regeneration_properties_in_place_of_the_rows() {
+    let (mut w, _, c) = load_world();
+    assert_eq!(
+        regeneration_of(&w, w.get(c).unwrap(), crate::game::combat::HEALTH),
+        Some((14, 28)),
+        "fixture: the row's"
+    );
+    let health = SavedProperty {
+        regen: Some(3),
+        combat_regen: Some(5),
+        ..health_element(40.0, 0.0, 20.0)
+    };
+    load(&mut w, c, &[health], &[], &[]);
+    assert_eq!(
+        regeneration_of(&w, w.get(c).unwrap(), crate::game::combat::HEALTH),
+        Some((3, 5))
+    );
+}
+
+/// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230) reads no "don't regenerate" flag (+0x74, kind 2, SetPlot's):
+/// a creature whose Health held its regeneration before the load still holds it after.
+#[test]
+fn read_from_save_0x0079d230_leaves_the_dont_regenerate_flag() {
+    let (mut w, _, c) = load_world();
+    w.get_mut(c).unwrap().properties.set_regenerates(HEALTH, false);
+    load(&mut w, c, &[health_element(40.0, 5.0, 20.0)], &[], &[]);
+    assert!(!w.get(c).unwrap().properties.regenerates(HEALTH));
+}
+
+/// `CreatureProperties::Load` (0x00795E30): an own-list (0x3FDE) element whose index is within the own vector is read by
+/// its property's ReadFromSave (CALL 0x00795F23): its base, modifier and current as saved, nothing derived or clamped.
+#[test]
+fn load_0x00795e30_restores_an_own_element_within_the_vector() {
+    let (mut w, _, c) = load_world();
+    let health = SavedProperty {
+        index: crate::game::combat::HEALTH,
+        base: 40.0,
+        modifier: 5.0,
+        current: Some(10_000.0),
+        ..Default::default()
+    };
+    load(&mut w, c, &[health], &[], &[]);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 40.0);
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 5.0);
+    // Above the total and the row's Max: stored as read.
+    assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 10_000.0);
+}
+
+/// `CreatureProperties::Load` (0x00795E30): an own element's ReadFromSave (0x00795F23, the depletable's 0x0079D230)
+/// puts back its regeneration properties (0x3FB0, 0x3FAF) as read, not its row's, and without a clamp.
+#[test]
+fn load_0x00795e30_restores_an_own_depletables_regeneration_as_read() {
+    let (mut w, _, c) = load_world();
+    assert_eq!(
+        regeneration_of(&w, w.get(c).unwrap(), crate::game::combat::HEALTH),
+        Some((14, 28)),
+        "fixture: the row's"
+    );
+    let health = SavedProperty {
+        index: crate::game::combat::HEALTH,
+        regen: Some(-3),
+        combat_regen: Some(500),
+        ..Default::default()
+    };
+    load(&mut w, c, &[health], &[], &[]);
+    assert_eq!(
+        regeneration_of(&w, w.get(c).unwrap(), crate::game::combat::HEALTH),
+        Some((-3, 500))
+    );
+}
+
+/// `CreatureProperties::Load` (0x00795E30): an own-list element whose index is past the own vector is skipped whole (the
+/// unsigned JNC at 0x00795EF4), its regeneration properties with it: an id properties.gda has no row for, a heroic or
+/// party-wide id, and a negative one. The list's later elements are still read.
+#[test]
+fn load_0x00795e30_skips_an_own_element_past_the_vector() {
+    let (mut w, _, c) = load_world();
+    let past = |index| SavedProperty {
+        index,
+        base: 5.0,
+        modifier: 2.0,
+        current: Some(3.0),
+        regen: Some(4),
+        combat_regen: Some(6),
+    };
+    let own = [
+        past(NO_ROW),
+        past(HEROIC_FIRST + LOAD_INDEX),
+        past(PARTY_FIRST + LOAD_INDEX),
+        past(-1),
+        element(1, 12.0),
+    ];
+    load(&mut w, c, &own, &[], &[]);
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_own_properties(&w, o), [1]);
+    assert_eq!(property(&w, c, 1, BASE), 12.0);
+    assert!(heroic_properties_saved(&w, o).is_empty());
+    assert_eq!(
+        w.property(w.hero(), PARTY_FIRST + LOAD_INDEX, BASE),
+        0.0,
+        "nothing read into the party-wide set"
+    );
+}
+
+/// `CreatureProperties::Load` (0x00795E30): a heroic-list (0x3FDF) element whose index is within the creature's second
+/// vector restores the heroic property at 1000 plus the index (CALL 0x00796032), on that creature alone.
+#[test]
+fn load_0x00795e30_restores_a_heroic_element_within_the_vector() {
+    let (mut w, hero, c) = load_world();
+    load(&mut w, c, &[], &[element(LOAD_INDEX, 7.0)], &[]);
+    assert_eq!(property(&w, c, HEROIC_FIRST + LOAD_INDEX, BASE), 7.0);
+    assert_eq!(heroic_properties_saved(&w, w.get(c).unwrap()), [(LOAD_INDEX, 7.0, 0.0)]);
+    assert_eq!(
+        property(&w, hero, HEROIC_FIRST + LOAD_INDEX, BASE),
+        0.0,
+        "the hero's own heroic set"
+    );
+    // Not the own property of the same index.
+    assert!(saved_own_properties(&w, w.get(c).unwrap()).is_empty());
+}
+
+/// `CreatureProperties::Load` (0x00795E30): a heroic-list element whose index is past the second vector, or negative,
+/// is skipped (the unsigned JNC at 0x00796005).
+#[test]
+fn load_0x00795e30_skips_a_heroic_element_past_the_vector() {
+    let (mut w, _, c) = load_world();
+    load(&mut w, c, &[], &[element(LOAD_INDEX + 40, 7.0), element(-1, 7.0)], &[]);
+    let o = w.get(c).unwrap();
+    assert!(heroic_properties_saved(&w, o).is_empty());
+    assert!(saved_own_properties(&w, o).is_empty());
+}
+
+/// `CreatureProperties::Load` (0x00795E30): the party-wide list (0x3FE0) is read only for a creature whose hero flag is set
+/// (`CMP byte [EBP+0xC], 1` at 0x00796058); another creature's leaves the party's set as it is, its own and heroic
+/// lists still read.
+#[test]
+fn load_0x00795e30_reads_the_party_list_for_the_hero_only() {
+    let (mut w, hero, other) = load_world();
+    let (own, heroic, party) = (
+        [element(1, 12.0)],
+        [element(LOAD_INDEX, 7.0)],
+        [element(LOAD_INDEX, 5.0)],
+    );
+    load(&mut w, other, &own, &heroic, &party);
+    assert_eq!(
+        w.property(w.hero(), PARTY_FIRST + LOAD_INDEX, BASE),
+        0.0,
+        "nothing read into the party-wide set"
+    );
+    assert_eq!(property(&w, other, 1, BASE), 12.0);
+    assert_eq!(property(&w, other, HEROIC_FIRST + LOAD_INDEX, BASE), 7.0);
+    load(&mut w, hero, &own, &heroic, &party);
+    assert_eq!(party_bases_saved(&w), [(LOAD_INDEX, 5.0)]);
+}
+
+/// `CreatureProperties::Load` (0x00795E30): for the hero, a party-wide element within `s_partyProperties` restores the
+/// base of the property at 2000 plus the index (CALL 0x0079614B), as read and not clamped to the row's Max.
+#[test]
+fn load_0x00795e30_restores_a_party_element_within_the_array() {
+    let (mut w, hero, other) = load_world();
+    load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 150.0)]);
+    assert_eq!(party_bases_saved(&w), [(LOAD_INDEX, 150.0)]);
+    // The one set, whichever creature asks.
+    assert_eq!(property(&w, other, PARTY_FIRST + LOAD_INDEX, BASE), 150.0);
+    assert!(saved_own_properties(&w, w.get(hero).unwrap()).is_empty());
+}
+
+/// `CreatureProperties::Load` (0x00795E30): for the hero, a party-wide element whose index is past `s_partyProperties`,
+/// or negative, is skipped (the unsigned JNC at 0x00796124).
+#[test]
+fn load_0x00795e30_skips_a_party_element_past_the_array() {
+    let (mut w, hero, _) = load_world();
+    let party = [element(NO_PARTY_ROW - PARTY_FIRST, 5.0), element(-1, 6.0)];
+    load(&mut w, hero, &[], &[], &party);
+    assert_eq!(
+        w.property(w.hero(), PARTY_FIRST + LOAD_INDEX, BASE),
+        0.0,
+        "nothing read into the party-wide set"
+    );
+}
+
+/// Fixture: a heroic and a party-wide index whose row's Min and Max are both 0, the heroic one an attribute.
+const WRITE_NO_LIMITS: i32 = 2;
+
+/// Fixture: `load_world` with a derived own row (`DERIVED`) and, at `WRITE_NO_LIMITS`, a heroic attribute and a simple
+/// party-wide row with Min 0 and Max 0.
+fn write_world() -> (World, u32, u32) {
+    let (mut w, hero, c) = load_world();
+    let row = |kind, max| Row {
+        kind,
+        min: 0.0,
+        max,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let mut rows = load_rows();
+    rows.insert(DERIVED, row(Kind::Derived, 1000.0));
+    rows.insert(HEROIC_FIRST + WRITE_NO_LIMITS, row(Kind::Attribute, 0.0));
+    rows.insert(PARTY_FIRST + WRITE_NO_LIMITS, row(Kind::Simple, 0.0));
+    w.set_property_rows(rows);
+    (w, hero, c)
+}
+
+/// Fixture: the own-list ids of a new creature of `write_world` after `set` has stored its values.
+fn own_written(set: impl FnOnce(&mut World, u32)) -> Vec<i32> {
+    let (mut w, _, c) = write_world();
+    set(&mut w, c);
+    saved_own_properties(&w, w.get(c).unwrap())
+}
+
+/// `CreatureProperties::WriteToSaveList` (0x00796CD0): a property whose `IsModified` (slot 0x40, CALL 0x00796E6C)
+/// answers false is not pushed (JZ at 0x00796E70): one holding what the template load's reset and
+/// `ClearAllModified` (0x00795DA0) left, the base and a depletable's current at the default, no modifier and the
+/// row's regeneration properties.
+#[test]
+fn write_to_save_list_0x00796cd0_skips_an_own_property_at_its_defaults() {
+    let written = own_written(|w, c| {
+        restore_property(w, c, 1, 0.0, 0.0, None);
+        restore_property(w, c, 7, 1.0, 0.0, Some(1.0));
+        restore_regeneration(w, c, 7, Some(14), Some(28));
+        restore_property(w, c, 15, 0.0, 0.0, None);
+    });
+    assert!(written.is_empty(), "{written:?}");
+}
+
+/// `CreaturePropertySimple::IsModified` (0x0079C430, slot 0x40 of 0x00796E6C): a simple property is written for a base
+/// off its default (+0x4C against +0x50) and for nothing else: it has no modifier field to compare.
+#[test]
+fn write_to_save_list_0x00796cd0_writes_a_simple_property_for_its_base_alone() {
+    assert_eq!(own_written(|w, c| restore_property(w, c, 15, 4.0, 0.0, None)), [15]);
+    assert!(own_written(|w, c| restore_property(w, c, 15, 0.0, 3.0, None)).is_empty());
+}
+
+/// `CreaturePropertySimple::SetBase` (0x0079C6B0) stores +0x4C, which `IsModified` (0x0079C430) compares with the
+/// template load's copy +0x50: a base set off the default makes the property written, a base set back to it does not.
+#[test]
+fn set_base_0x0079c6b0_makes_a_base_off_its_default_written() {
+    /// Fixture: rows()'s simple property, Min 0 and Max 99, so its default is 0.
+    const SIMPLE: i32 = 15;
+    let set_base = |base: f32| move |w: &mut World, c: u32| Functions::new(w).set_property(c, SIMPLE, BASE, base);
+    assert_eq!(own_written(set_base(4.0)), [SIMPLE]);
+    assert!(own_written(set_base(0.0)).is_empty());
+    let (mut w, _, c) = write_world();
+    Functions::new(&mut w).set_property(c, SIMPLE, BASE, 4.0);
+    Functions::new(&mut w).set_property(c, SIMPLE, BASE, 0.0);
+    assert!(saved_own_properties(&w, w.get(c).unwrap()).is_empty());
+}
+
+/// `CreaturePropertyAttribute::IsModified` (0x0079C460): an attribute is written for a base off its default or a
+/// modifier that is not 0 (+0x54 against +0x58).
+#[test]
+fn write_to_save_list_0x00796cd0_writes_an_attribute_for_its_base_or_modifier() {
+    assert_eq!(own_written(|w, c| restore_property(w, c, 1, 12.0, 0.0, None)), [1]);
+    assert_eq!(own_written(|w, c| restore_property(w, c, 1, 0.0, 2.0, None)), [1]);
+    assert_eq!(own_written(|w, c| restore_property(w, c, 1, 0.0, -2.0, None)), [1]);
+}
+
+/// `CreaturePropertyDepletable::IsModified` (0x0079C510): a depletable is written for its base, its modifier, its
+/// current (+0x5C against +0x60) or either regeneration property (+0x64 against +0x68, +0x6C against +0x70) off what
+/// the template load left.
+#[test]
+fn write_to_save_list_0x00796cd0_writes_a_depletable_for_any_of_its_fields() {
+    assert_eq!(own_written(|w, c| restore_property(w, c, 7, 2.0, 0.0, Some(1.0))), [7]);
+    assert_eq!(own_written(|w, c| restore_property(w, c, 7, 1.0, 5.0, Some(1.0))), [7]);
+    assert_eq!(own_written(|w, c| restore_property(w, c, 7, 1.0, 0.0, Some(0.5))), [7]);
+    assert_eq!(own_written(|w, c| restore_regeneration(w, c, 7, Some(15), None)), [7]);
+    assert_eq!(own_written(|w, c| restore_regeneration(w, c, 7, None, Some(29))), [7]);
+}
+
+/// `CreatureProperty::IsModified` (0x0079C3F0), a derived property's slot 0x40: the Min and Max alone (+0x2C against
+/// +0x30, +0x34 against +0x38), which the template load's clear made equal, so a derived property is never written
+/// whatever base and modifier it holds.
+#[test]
+fn write_to_save_list_0x00796cd0_never_writes_an_own_derived_property() {
+    assert!(own_written(|w, c| restore_property(w, c, DERIVED, 20.0, 3.0, Some(5.0))).is_empty());
+}
+
+/// `CreatureProperties::WriteToSaveList` (0x00796CD0): the kept indices are pushed as the vector is walked from 0
+/// (0x00796E7B, the index stepped at 0x00796E84) and added in that order (0x00796F07), each once, its index the
+/// element's 0x3FE1 (0x00796F93).
+#[test]
+fn write_to_save_list_0x00796cd0_adds_the_kept_properties_in_index_order() {
+    let written = own_written(|w, c| {
+        restore_property(w, c, 6, 12.0, 1.0, None);
+        restore_property(w, c, 15, 4.0, 0.0, None);
+        restore_property(w, c, 2, 11.0, 0.0, None);
+        restore_property(w, c, 7, 30.0, 2.0, Some(9.0));
+    });
+    assert_eq!(written, [2, 6, 7, 15]);
+}
+
+/// `CreatureProperties::WriteToSaveList` (0x00796CD0): a null slot of the vector is passed over (`CMP dword [EAX], 0`
+/// at 0x00796D82), so a value under an id the vector has no property for gets no element.
+#[test]
+fn write_to_save_list_0x00796cd0_passes_over_an_id_the_vector_has_no_property_for() {
+    let written = own_written(|w, c| {
+        restore_property(w, c, NO_ROW, 5.0, 2.0, None);
+        restore_property(w, c, 1, 12.0, 0.0, None);
+    });
+    assert_eq!(written, [1]);
+}
+
+/// `CreatureProperties::WriteToSaveList` (0x00796CD0) over the heroic vector (0x00797069), whose properties no
+/// `ClearAllModified` reaches: each is tested against its constructor's zeros (0x0079C660), so one whose row's limits
+/// are both 0 is written only for a base or a modifier that is not 0.
+#[test]
+fn write_to_save_list_0x00796cd0_tests_a_heroic_property_against_zeros() {
+    let heroic = |base, modifier| {
+        let (mut w, _, c) = write_world();
+        restore_heroic_property(&mut w, c, WRITE_NO_LIMITS, base, modifier, None);
+        let saved = heroic_properties_saved(&w, w.get(c).unwrap());
+        saved.into_iter().filter(|e| e.0 == WRITE_NO_LIMITS).collect::<Vec<_>>()
+    };
+    assert!(heroic(0.0, 0.0).is_empty());
+    assert_eq!(heroic(3.0, 0.0), [(WRITE_NO_LIMITS, 3.0, 0.0)]);
+    assert_eq!(heroic(0.0, 1.0), [(WRITE_NO_LIMITS, 0.0, 1.0)]);
+}
+
+/// `CreatureProperty::IsModified` (0x0079C3F0) on a property never cleared: `SetLimits` (0x0079C370) wrote its Min and
+/// Max but not their copies, so limits that are not both 0 make a heroic or party-wide property written even at base
+/// 0.
+#[test]
+fn write_to_save_list_0x00796cd0_writes_an_uncleared_property_for_its_limits() {
+    let (mut w, hero, c) = write_world();
+    restore_heroic_property(&mut w, c, LOAD_INDEX, 0.0, 0.0, None);
+    load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 0.0)]);
+    assert_eq!(heroic_properties_saved(&w, w.get(c).unwrap()), [(LOAD_INDEX, 0.0, 0.0)]);
+    assert_eq!(party_bases_saved(&w), [(LOAD_INDEX, 0.0)]);
+}
+
+/// `CreatureProperty::SetLimits` (0x0079C370, from `SetLimitsFromRow` 0x0079C390 with the row's Max and Min): the
+/// maximum goes to +0x34 and the minimum to +0x2C, and the total is held between them: a base past either reads as it.
+#[test]
+fn set_limits_0x0079c370_holds_the_total_between_the_rows_min_and_max() {
+    let mut rows = rows();
+    rows.insert(
+        HEROIC_FIRST + LOAD_INDEX,
+        Row {
+            kind: Kind::Attribute,
+            min: 2.0,
+            max: 9.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_property_rows(rows);
+    let total = |w: &mut World, base| {
+        restore_heroic_property(w, c, LOAD_INDEX, base, 0.0, None);
+        property(w, c, HEROIC_FIRST + LOAD_INDEX, TOTAL)
+    };
+    assert_eq!(total(&mut w, 5.0), 5.0);
+    assert_eq!(total(&mut w, 50.0), 9.0);
+    assert_eq!(total(&mut w, -50.0), 2.0);
+}
+
+/// `CreatureProperties::WriteToSaveList` (0x00796CD0) over `s_partyProperties` (0x007970B6): a party-wide simple
+/// property whose row's limits are both 0 is written only for a base that is not 0.
+#[test]
+fn write_to_save_list_0x00796cd0_tests_a_party_property_against_zeros() {
+    let (mut w, _, _) = write_world();
+    let no_limits = |w: &World| {
+        let saved = party_bases_saved(w);
+        saved.into_iter().filter(|e| e.0 == WRITE_NO_LIMITS).collect::<Vec<_>>()
+    };
+    restore_party_property(&mut w, WRITE_NO_LIMITS, 0.0);
+    assert!(no_limits(&w).is_empty());
+    restore_party_property(&mut w, WRITE_NO_LIMITS, 4.0);
+    assert_eq!(no_limits(&w), [(WRITE_NO_LIMITS, 4.0)]);
+}
+
+/// `CreatureProperties::WriteToSave` (0x00797000) hands `WriteToSaveList` one vector with each list (the own at
+/// 0x00797024, the heroic +0x10 at 0x00797069, `s_partyProperties` at 0x007970B6): each list holds its own vector's
+/// properties by their index in it and none of another's.
+#[test]
+fn write_to_save_list_0x00796cd0_writes_each_list_from_its_own_vector() {
+    let (mut w, hero, _) = write_world();
+    let (own, heroic, party) = (
+        [element(1, 12.0)],
+        [element(LOAD_INDEX, 7.0)],
+        [element(LOAD_INDEX, 5.0)],
+    );
+    load(&mut w, hero, &own, &heroic, &party);
+    let o = w.get(hero).unwrap();
+    assert_eq!(saved_own_properties(&w, o), [1]);
+    assert_eq!(heroic_properties_saved(&w, o), [(LOAD_INDEX, 7.0, 0.0)]);
+    assert_eq!(party_bases_saved(&w), [(LOAD_INDEX, 5.0)]);
+}
+
+/// `CreatureProperties::WriteToSave` (0x00797000): the own list 0x3FDE is written from the own vector whatever
+/// `isHero` (0x00797017-0x00797024, before any test), and holds none of the heroic or party-wide ids.
+#[test]
+fn write_to_save_0x00797000_writes_the_own_list_from_the_own_vector() {
+    let (mut w, hero, c) = write_world();
+    load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 5.0)]);
+    load(&mut w, c, &[element(1, 12.0)], &[element(LOAD_INDEX, 7.0)], &[]);
+    let o = w.get(c).unwrap();
+    assert_eq!(indices(&write_to_save(&w, o, false).own), [1]);
+    assert_eq!(indices(&write_to_save(&w, o, true).own), [1]);
+}
+
+/// `CreatureProperties::WriteToSave` (0x00797000): the heroic list 0x3FDF is the vector at +0x10's (0x00797069), by the
+/// id less 1000, and holds none of the own or party-wide properties; it is written for a creature not the hero too.
+#[test]
+fn write_to_save_0x00797000_writes_the_heroic_list_from_the_heroic_vector() {
+    let (mut w, hero, c) = write_world();
+    load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 5.0)]);
+    load(&mut w, c, &[element(1, 12.0)], &[element(LOAD_INDEX, 7.0)], &[]);
+    let written = write_to_save(&w, w.get(c).unwrap(), false);
+    assert_eq!(triples(&written.heroic), [(LOAD_INDEX, 7.0, 0.0)]);
+}
+
+/// `CreatureProperties::WriteToSave` (0x00797000): `s_partyProperties` goes to the list 0x3FE0 only where `isHero`
+/// (`CMP byte ptr [ESP + 0x28], 0x0` / JZ at 0x0079707E); any other record's party list is empty though the set holds
+/// a modified property.
+#[test]
+fn write_to_save_0x00797000_writes_the_party_list_for_the_hero_alone() {
+    let (mut w, hero, c) = write_world();
+    load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 5.0)]);
+    assert_eq!(
+        pairs(&write_to_save(&w, w.get(hero).unwrap(), true).party),
+        [(LOAD_INDEX, 5.0)]
+    );
+    assert!(write_to_save(&w, w.get(c).unwrap(), false).party.is_empty());
+    // The flag decides, not the object: the hero's own record written as not the hero has no party list.
+    assert!(write_to_save(&w, w.get(hero).unwrap(), false).party.is_empty());
+}
+
+/// `CreatureProperties::WriteToSave` (0x00797000) reads all three lists from the one `this` (ECX = ESI at each
+/// `WriteToSaveList` call), which `CCCreatureStats::SaveToStruct` (0x0071BA40) hands it with its passives swapped
+/// (0x0071BB0D, 0x0071BB3D): a conditional passive's heroic modifier is not in the heroic list.
+#[test]
+fn write_to_save_0x00797000_writes_the_heroic_list_as_save_to_struct_leaves_it() {
+    let (mut w, _, c) = write_world();
+    let heroic = HEROIC_FIRST + WRITE_NO_LIMITS;
+    restore_heroic_property(&mut w, c, WRITE_NO_LIMITS, 3.0, 5.0, None);
+    let o = w.get_mut(c).unwrap();
+    o.abilities
+        .give(crate::game::abilities::held::AbilityType::Talent, 7000);
+    o.abilities
+        .stand_at(crate::game::abilities::passives::WeaponStyle::DualWeapons);
+    let rows = crate::test_support::TableRows::default()
+        .int(crate::TABLE_ABILITIES, "Passive_ID", 7000, 1)
+        .int(117, "Conditional", 1, 8)
+        .int(117, "Prop1", 1, heroic)
+        .float(117, "Modifier1", 1, 5.0);
+    let saved = crate::game::abilities::passives::saved_properties(Some(&rows), w.get(c).unwrap());
+    assert_eq!(
+        triples(&write_to_save(&w, &saved, false).heroic),
+        [(LOAD_INDEX, 0.0, 0.0), (WRITE_NO_LIMITS, 3.0, 0.0)]
+    );
+}
+
+/// `CreatureProperties::WriteToSave` (0x00797000) for the hero with nothing set but an own property: its heroic list,
+/// made as it joined the pool, and the party-wide set were never cleared since `Create` made them, so each writes every
+/// property whose limits are not both 0 (`IsModified` 0x0079C3F0 against the constructor's zero copies); its modified own
+/// property is written beside them.
+#[test]
+fn write_to_save_0x00797000_writes_the_uncleared_heroic_and_party_lists_whole() {
+    let (mut w, hero, _) = write_world();
+    load(&mut w, hero, &[element(1, 12.0)], &[], &[]);
+    let written = write_to_save(&w, w.get(hero).unwrap(), true);
+    assert_eq!(indices(&written.own), [1]);
+    assert_eq!(triples(&written.heroic), [(LOAD_INDEX, 0.0, 0.0)]);
+    assert_eq!(pairs(&written.party), [(LOAD_INDEX, 0.0)]);
+}
+
+/// `CreaturePropertySimple::WriteToSave` (0x0079C9E0, slot 0x44 at 0x00796FC1) writes the base field +0x4C: for a
+/// property written for another field alone (here a regeneration property) that is the default the template load
+/// left, not 0.
+#[test]
+fn write_to_save_list_0x00796cd0_writes_the_default_base_of_a_property_kept_for_another_field() {
+    let (mut w, _, c) = write_world();
+    restore_regeneration(&mut w, c, 7, Some(15), None);
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_own_properties(&w, o), [7]);
+    assert_eq!(saved_base(&w, o, 7), 1.0);
+}
+
+/// `CreaturePropertySimple::WriteToSave` (0x0079C9E0): the base field +0x4C as a set of the base left it, handed to
+/// `Gff4::BlockRef::SetFloat` (0x0079C9ED).
+#[test]
+fn write_to_save_0x0079c9e0_writes_the_base_a_set_left() {
+    let (mut w, _, c) = write_world();
+    Functions::new(&mut w).set_property(c, 1, BASE, 12.0);
+    Functions::new(&mut w).set_property(c, 15, BASE, 4.0);
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_base(&w, o, 1), 12.0);
+    assert_eq!(saved_base(&w, o, 15), 4.0);
+}
+
+/// `CreaturePropertySimple::WriteToSave` (0x0079C9E0): a property nothing set writes the default the template load
+/// left in +0x4C (a depletable's Min of 1 here), not 0.
+#[test]
+fn write_to_save_0x0079c9e0_writes_the_default_base_of_a_property_nothing_set() {
+    let (w, _, c) = write_world();
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_base(&w, o, 7), 1.0);
+}
+
+/// `CreaturePropertySimple::WriteToSave` (0x0079C9E0): only +0x4C is read before the SetFloat, so the saved base adds
+/// no modifier and is not clamped to the row's Max (99 for the simple property 15).
+#[test]
+fn write_to_save_0x0079c9e0_writes_the_base_alone_unclamped() {
+    let (mut w, _, c) = write_world();
+    restore_property(&mut w, c, 1, 12.0, 3.0, None);
+    restore_property(&mut w, c, 15, 150.0, 0.0, None);
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_base(&w, o, 1), 12.0);
+    assert_eq!(saved_base(&w, o, 15), 150.0);
+}
+
+/// `CreaturePropertyAttribute::WriteToSave` (0x0079CA00): the base first, by the simple property's write (CALL
+/// 0x0079C9E0 at 0x0079CA09), then the modifier +0x54, each as a set left it.
+#[test]
+fn write_to_save_0x0079ca00_writes_an_attributes_base_and_modifier() {
+    let (mut w, _, c) = write_world();
+    Functions::new(&mut w).set_property(c, 1, BASE, 12.0);
+    Functions::new(&mut w).set_property(c, 1, MODIFIER, 3.0);
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_base(&w, o, 1), 12.0);
+    assert_eq!(saved_modifier(o, 1), 3.0);
+}
+
+/// `CreaturePropertyAttribute::WriteToSave` (0x0079CA00): the modifier +0x54 goes to SetFloat as stored, not added to
+/// the base nor clamped with it to the row's Max (1000 for attribute 1).
+#[test]
+fn write_to_save_0x0079ca00_writes_the_modifier_as_stored() {
+    let (mut w, _, c) = write_world();
+    restore_property(&mut w, c, 1, 900.0, 500.0, None);
+    restore_property(&mut w, c, 2, 5.0, -8.0, None);
+    let o = w.get(c).unwrap();
+    assert_eq!((saved_base(&w, o, 1), saved_modifier(o, 1)), (900.0, 500.0));
+    assert_eq!((saved_base(&w, o, 2), saved_modifier(o, 2)), (5.0, -8.0));
+}
+
+/// `CreaturePropertyAttribute::WriteToSave` (0x0079CA00): an attribute whose modifier nothing set writes 0, and its
+/// base the default.
+#[test]
+fn write_to_save_0x0079ca00_writes_a_modifier_nothing_set_as_0() {
+    let (w, _, c) = write_world();
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_modifier(o, 1), 0.0);
+    assert_eq!(saved_base(&w, o, 1), 0.0);
+}
+
+/// Only an attribute writes a modifier (0x0079CA00): a simple property's write is 0x0079C9E0's base alone, and a set of
+/// its modifier stores nothing, so the save's modifier for it stays 0.
+#[test]
+fn write_to_save_0x0079ca00_a_simple_property_writes_no_modifier() {
+    let (mut w, _, c) = write_world();
+    Functions::new(&mut w).set_property(c, 15, MODIFIER, 3.0);
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_modifier(o, 15), 0.0);
+}
+
+/// Fixture: rows()'s depletable (Min 1, NonCombatEffect 14, CombatEffect 28).
+const WRITE_DEPLETABLE: i32 = crate::game::combat::HEALTH;
+
+/// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the base and modifier first, by the attribute's write (CALL
+/// 0x0079CA00 at 0x0079CA89).
+#[test]
+fn write_to_save_0x0079ca80_writes_a_depletables_base_and_modifier() {
+    let (mut w, _, c) = write_world();
+    restore_property(&mut w, c, WRITE_DEPLETABLE, 40.0, 5.0, Some(20.0));
+    let o = w.get(c).unwrap();
+    assert_eq!(saved_base(&w, o, WRITE_DEPLETABLE), 40.0);
+    assert_eq!(saved_modifier(o, WRITE_DEPLETABLE), 5.0);
+}
+
+/// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the current +0x5C is written with no test (SetFloat at
+/// 0x0079CA99): as stored, or the default (the row's Min) where nothing set it.
+#[test]
+fn write_to_save_0x0079ca80_always_writes_the_current() {
+    let (mut w, _, c) = write_world();
+    assert_eq!(saved_current(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some(1.0));
+    restore_property(&mut w, c, WRITE_DEPLETABLE, 40.0, 0.0, Some(20.0));
+    assert_eq!(saved_current(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some(20.0));
+}
+
+/// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the out-of-combat regeneration property +0x64 (kind 0 of
+/// SetRegenerationParameter 0x0079C4D0; SetInt32 at 0x0079CAA9): a load's, else the row's NonCombatEffect.
+#[test]
+fn write_to_save_0x0079ca80_writes_the_out_of_combat_regeneration() {
+    let (mut w, _, c) = write_world();
+    assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((14, 28)));
+    restore_regeneration(&mut w, c, WRITE_DEPLETABLE, Some(3), None);
+    assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 28)));
+}
+
+/// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the in-combat regeneration property +0x6C (kind 1; SetInt32
+/// at 0x0079CAB9): a load's, else the row's CombatEffect.
+#[test]
+fn write_to_save_0x0079ca80_writes_the_in_combat_regeneration() {
+    let (mut w, _, c) = write_world();
+    restore_regeneration(&mut w, c, WRITE_DEPLETABLE, None, Some(9));
+    assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((14, 9)));
+}
+
+/// `SetRegenerationParameter` (0x0079C4D0): each kind writes its own field and no other (kind 0 +0x64, kind 1 +0x6C,
+/// kind 2 +0x74; any other kind falls through to the RET at 0x0079C501): setting one regeneration id leaves the other,
+/// and the "don't regenerate" flag leaves both.
+#[test]
+fn set_regeneration_parameter_0x0079c4d0_each_kind_writes_its_own_field() {
+    let (mut w, _, c) = write_world();
+    restore_regeneration(&mut w, c, WRITE_DEPLETABLE, Some(3), None);
+    assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 28)));
+    restore_regeneration(&mut w, c, WRITE_DEPLETABLE, None, Some(9));
+    assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 9)));
+    w.get_mut(c).unwrap().properties.set_regenerates(HEALTH, false);
+    assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 9)));
+    restore_regeneration(&mut w, c, WRITE_DEPLETABLE, None, None);
+    assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 9)));
+}
+
+/// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): nothing reads the "don't regenerate" flag +0x74 (kind 2,
+/// SetPlot's): a creature's Health saves the same with it set as without.
+#[test]
+fn write_to_save_0x0079ca80_saves_no_dont_regenerate_flag() {
+    let (mut w, _, c) = write_world();
+    restore_property(&mut w, c, WRITE_DEPLETABLE, 40.0, 5.0, Some(20.0));
+    let saved = |w: &World| {
+        let o = w.get(c).unwrap();
+        (
+            saved_own_properties(w, o),
+            saved_base(w, o, WRITE_DEPLETABLE),
+            saved_modifier(o, WRITE_DEPLETABLE),
+            saved_current(w, o, WRITE_DEPLETABLE),
+            regeneration_of(w, o, WRITE_DEPLETABLE),
+        )
+    };
+    let without = saved(&w);
+    w.get_mut(c).unwrap().properties.set_regenerates(HEALTH, false);
+    assert_eq!(saved(&w), without);
+}
+
+/// An id of 2000 or more is the party's one set (0x00643746-0x0064377D), the same whichever creature asks.
+#[test]
+fn party_wide_properties_are_one_shared_set() {
+    let mut rows = rows();
+    rows.insert(
+        2001,
+        Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max: 99999.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    let (a, b) = (creature(&mut w), creature(&mut w));
+    w.set_property_rows(rows);
+    let mut f = Functions::new(&mut w);
+    f.set_property(a, 2001, TOTAL, 7.0);
+    assert_eq!(f.property(b, 2001, TOTAL), Some(7.0));
+    f.set_property(b, 2001, BASE, 100000.0);
+    assert_eq!(f.property(a, 2001, BASE), Some(100000.0));
+    assert_eq!(f.property(a, 2001, TOTAL), Some(99999.0));
+    // No object, no answer.
+    assert_eq!(f.property(crate::scripting::value::OBJECT_INVALID, 2001, TOTAL), None);
+}
+
+/// `TickCooldowns` (0x0071CA70) is the client update's (slot 0x160): a creature off `ClientAIMaster`'s list or throttled
+/// this frame keeps its remaining time, the throttle's gathered time is taken off when it passes, and a creature whose
+/// Combatant byte is set is never ticked.
+#[test]
+fn cooldowns_run_with_the_client_update() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(1, "", 20.0, 20.0);
+    let left = |w: &World| w.get(c).unwrap().abilities.cooldowns().remaining(1, "");
+    // Throttled two frames, then given the three seconds at once: the remaining time is as if ticked each frame.
+    for _ in 0..2 {
+        w.slice.set_client_pass([(c, None)]);
+        super::tick_cooldowns(&mut w, 1.0);
+    }
+    assert_eq!(left(&w), 20.0, "nothing was taken off");
+    w.slice.set_client_pass([(c, Some(3.0))]);
+    super::tick_cooldowns(&mut w, 1.0);
+    assert_eq!(left(&w), 17.0);
+    // A conversation does not stop it.
+    w.frozen.insert(c);
+    w.slice.set_client_pass([(c, Some(1.0))]);
+    super::tick_cooldowns(&mut w, 1.0);
+    assert_eq!(left(&w), 16.0);
+    w.get_mut(c).unwrap().state.insert("combatant", 1);
+    super::tick_cooldowns(&mut w, 1.0);
+    assert_eq!(left(&w), 16.0, "a non-combatant's cooldowns stand");
+}
+
+/// A frame of `secs` on the world's clock with `c`'s client update run for those seconds (`CooldownManager::Tick`
+/// 0x0071C840 through `TickCooldowns` 0x0071CA70).
+fn tick_frame(w: &mut World, c: u32, secs: f32) {
+    w.slice.set_client_pass([(c, Some(secs))]);
+    super::tick_cooldowns(w, secs);
+}
+
+/// `c`'s cooldown under (ability, tag), if one is kept.
+fn cooling(w: &World, c: u32, ability: i32, tag: &str) -> Option<crate::game::abilities::cooldowns::CooldownEntry> {
+    w.get(c)
+        .unwrap()
+        .abilities
+        .cooldowns()
+        .entries()
+        .iter()
+        .find(|e| e.ability() == ability && e.tag().eq_ignore_ascii_case(tag))
+        .cloned()
+}
+
+/// The seconds left of `c`'s cooldown under (ability, tag): 0 for none, as `Find` (0x0071C250) finding no entry reads.
+fn left(w: &World, c: u32, ability: i32, tag: &str) -> f64 {
+    cooling(w, c, ability, tag).map_or(0.0, |cd| f64::from(cd.left()))
+}
+
+/// The fraction left of `c`'s cooldown under (ability, tag): 0 for none.
+fn fraction_left(w: &World, c: u32, ability: i32, tag: &str) -> f32 {
+    cooling(w, c, ability, tag).map_or(0.0, |cd| cd.fraction())
+}
+
+/// A creature with ability 10 set cooling for `secs` (`CooldownManager::SetCooldown` 0x0071D630).
+fn cooling_creature(w: &mut World, secs: f32) -> u32 {
+    let c = creature(w);
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Talent, 10);
+    w.get_mut(c).unwrap().abilities.cooldowns_mut().set(10, "", secs);
+    c
+}
+
+/// `CooldownManager::Tick` 0x0071C879-0x0071C8AE: the tick's seconds are taken off the entry's remaining time (+0x24).
+#[test]
+fn tick_0x0071c840_takes_the_seconds_off_the_remaining_time() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, 4.0);
+    tick_frame(&mut w, c, 1.0);
+    assert_eq!(left(&w, c, 10, ""), 3.0);
+    tick_frame(&mut w, c, 0.5);
+    assert_eq!(left(&w, c, 10, ""), 2.5);
+}
+
+/// `CooldownManager::Tick` 0x0071C88A-0x0071C899: a remaining time that would fall below 0 is 0, never negative.
+#[test]
+fn tick_0x0071c840_floors_the_remaining_time_at_0() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, 2.0);
+    tick_frame(&mut w, c, 5.0);
+    assert_eq!(left(&w, c, 10, ""), 0.0);
+    assert_eq!(fraction_left(&w, c, 10, ""), 0.0);
+}
+
+/// `CooldownManager::Tick` 0x0071C893: the `JP` is taken for an unordered compare too, so a NaN remaining time is made 0
+/// and the cooldown ends at the tick.
+#[test]
+fn tick_0x0071c840_makes_a_nan_remaining_time_0() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, f32::NAN);
+    tick_frame(&mut w, c, 1.0);
+    let l = left(&w, c, 10, "");
+    assert_eq!(l, 0.0, "{l}");
+    assert_eq!(fraction_left(&w, c, 10, ""), 0.0);
+}
+
+/// `CooldownManager::Tick` 0x0071C8C8-0x0071C8DA: the fraction left (+0x34) is the new remaining time over the duration
+/// set (+0x20) where 0 < duration.
+#[test]
+fn tick_0x0071c840_makes_the_fraction_the_remaining_time_over_the_duration() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, 4.0);
+    tick_frame(&mut w, c, 1.0);
+    assert_eq!(fraction_left(&w, c, 10, ""), 0.75);
+    tick_frame(&mut w, c, 0.5);
+    assert_eq!(fraction_left(&w, c, 10, ""), 0.625);
+}
+
+/// `CooldownManager::Tick` 0x0071C8C4: a duration of 0, below 0 or NaN gives a fraction left of 0 (the `FLDZ` is passed
+/// on), whatever the remaining time.
+#[test]
+fn tick_0x0071c840_gives_a_fraction_of_0_for_a_duration_not_above_0() {
+    for duration in [0.0, -1.0, f32::NAN] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c)
+            .unwrap()
+            .abilities
+            .cooldowns_mut()
+            .running(10, "", 3.0, duration);
+        tick_frame(&mut w, c, 1.0);
+        assert_eq!(left(&w, c, 10, ""), 2.0);
+        assert_eq!(fraction_left(&w, c, 10, ""), 0.0, "duration {duration}");
+    }
+}
+
+/// `CooldownManager::Tick` 0x0071C8DC-0x0071C909: an entry reaching 0 is taken off the cooling list and reads as no
+/// cooldown from then on; frames the creature is not ticked do not bring it back.
+#[test]
+fn tick_0x0071c840_ends_an_entry_reaching_0() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, 2.0);
+    tick_frame(&mut w, c, 2.0);
+    assert_eq!(left(&w, c, 10, ""), 0.0);
+    assert_eq!(fraction_left(&w, c, 10, ""), 0.0);
+    for _ in 0..3 {
+        w.slice.set_client_pass([(c, None)]);
+        super::tick_cooldowns(&mut w, 1.0);
+    }
+    assert_eq!(left(&w, c, 10, ""), 0.0, "an ended cooldown stays ended");
+    tick_frame(&mut w, c, 1.0);
+    assert_eq!(left(&w, c, 10, ""), 0.0);
+}
+
+/// `CooldownManager::Tick` 0x0071C8F1: an entry still above 0 stays cooling and the walk goes on, so every entry of the
+/// manager is ticked in the one call, an item's under its tag as the creature's own.
+#[test]
+fn tick_0x0071c840_ticks_every_entry_still_cooling() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, 4.0);
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .cooldowns_mut()
+        .running(20, "ring", 6.0, 6.0);
+    tick_frame(&mut w, c, 1.0);
+    assert_eq!(left(&w, c, 10, ""), 3.0);
+    assert_eq!(left(&w, c, 20, "ring"), 5.0);
+    tick_frame(&mut w, c, 1.0);
+    assert_eq!(left(&w, c, 10, ""), 2.0);
+    assert_eq!(left(&w, c, 20, "ring"), 4.0);
+}
+
+/// `CooldownManager::Tick` 0x0071C90E-0x0071C95B: the erase hands back the next entry, so one entry ending neither stops
+/// the walk nor touches the others, each taking the same seconds.
+#[test]
+fn tick_0x0071c840_ends_one_entry_without_stopping_the_others() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, 2.0);
+    w.get_mut(c)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Talent, 11);
+    w.get_mut(c).unwrap().abilities.cooldowns_mut().set(11, "", 5.0);
+    tick_frame(&mut w, c, 3.0);
+    assert_eq!(left(&w, c, 10, ""), 0.0);
+    assert_eq!(left(&w, c, 11, ""), 2.0);
+    assert_eq!(fraction_left(&w, c, 11, ""), 0.4);
+    tick_frame(&mut w, c, 1.0);
+    assert_eq!(left(&w, c, 11, ""), 1.0);
+}
+
+/// `CCCreatureStats::TickCooldowns` 0x0071CA75-0x0071CA7F: the seconds given are passed on to the creature's manager as
+/// they are, each entry losing exactly those.
+#[test]
+fn tick_cooldowns_0x0071ca70_ticks_by_exactly_the_seconds_given() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, 4.0);
+    tick_frame(&mut w, c, 0.25);
+    assert_eq!(left(&w, c, 10, ""), 3.75);
+    tick_frame(&mut w, c, 1.5);
+    assert_eq!(left(&w, c, 10, ""), 2.25);
+}
+
+/// `CCCreatureStats::TickCooldowns` 0x0071CA7A: the manager ticked is this creature's own; another creature's cooldowns,
+/// its update not run this frame, keep their remaining time.
+#[test]
+fn tick_cooldowns_0x0071ca70_ticks_only_the_creatures_own_manager() {
+    let mut w = World::default();
+    let c = cooling_creature(&mut w, 4.0);
+    let d = creature(&mut w);
+    w.get_mut(d)
+        .unwrap()
+        .abilities
+        .give(crate::game::abilities::held::AbilityType::Talent, 10);
+    w.get_mut(d).unwrap().abilities.cooldowns_mut().set(10, "", 4.0);
+    w.slice.set_client_pass([(c, Some(1.0)), (d, None)]);
+    super::tick_cooldowns(&mut w, 1.0);
+    assert_eq!(left(&w, c, 10, ""), 3.0);
+    assert_eq!(left(&w, d, 10, ""), 4.0);
+}
+
+/// `CCCreatureStats::Cooldowns` 0x0071CA24-0x0071CA53 through `TickCooldowns` 0x0071CA70: a creature with no manager yet
+/// gets an empty one, so the tick changes nothing and it still has no cooldowns.
+#[test]
+fn tick_cooldowns_0x0071ca70_leaves_a_creature_without_cooldowns_without_any() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    tick_frame(&mut w, c, 1.0);
+    assert!(w.get(c).unwrap().abilities.cooldowns().entries().is_empty());
+    assert_eq!(left(&w, c, 10, ""), 0.0);
+}
+
+/// `LoadHeroicDefinitions` 0x007966D0: a heroic row takes its Type and EngineLink (0x007967C2), and table 0x10E's party rows are
+/// read only once a hero is set up (0x00796811).
+#[test]
+fn load_heroic_definitions_0x007966d0_reads_type_and_link_and_the_party_rows_only_for_a_hero() {
+    // One row in each heroic table, its ID its index.
+    let data = crate::test_support::TableRows::default()
+        .int(TABLE_HEROIC, "EngineLink", 0, 1)
+        .text(TABLE_HEROIC, "Type", 0, "DEPLETABLE")
+        .text(TABLE_HEROIC_PARTY, "Type", 0, "SIMPLE")
+        .ids(TABLE_HEROIC, &[0])
+        .ids(TABLE_HEROIC_PARTY, &[0]);
+    let mut w = World::default();
+    let hero = w.hero();
+    w.get_mut(hero)
+        .unwrap()
+        .state
+        .remove(crate::world::creature::char_type::CHAR_TYPE);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.read_property_tables();
+    let heroic = *f.world.get(hero).unwrap().properties.property(HEROIC_FIRST).unwrap();
+    assert_eq!((heroic.kind(), heroic.link), (Kind::Depletable, 1));
+    assert_eq!(property_kind(f.world, PARTY_FIRST), 0, "no hero set up: no party rows");
+    f.world
+        .get_mut(hero)
+        .unwrap()
+        .state
+        .insert(crate::world::creature::char_type::CHAR_TYPE, 1);
+    f.read_property_tables();
+    assert_eq!(property_kind(f.world, PARTY_FIRST), PROPERTY_TYPE_SIMPLE);
+}
+
+/// [`heroic_definitions`]' heroic row IDs, by index.
+const HEROIC_IDS: [i32; 3] = [5, 6, 7];
+/// [`heroic_definitions`]' party row IDs, by index.
+const PARTY_IDS: [i32; 2] = [3, 4];
+
+/// Definitions tables whose row IDs are not their indices. properties.gda: four attributes, Min 0, Max 1000. HeroicStats
+/// (IDs 5, 6, 7): an attribute linked to defense (link 2) with Max 15, one with no Type and Min -5, a depletable whose
+/// row has regeneration columns. HeroicPartyStats (IDs 3, 4): a simple one with Max 50, one with no Type.
+fn heroic_definitions() -> crate::test_support::TableRows {
+    use crate::test_support::{ANY, ANY_COLUMN};
+    crate::test_support::TableRows::default()
+        .int(TABLE_HEROIC, "EngineLink", 5, 2)
+        .int(TABLE_HEROIC, "NonCombatEffect", 7, 14)
+        .int(TABLE_HEROIC, "CombatEffect", 7, 28)
+        .int(ANY, ANY_COLUMN, ANY, 0)
+        .float(TABLE_HEROIC, "Max", 5, 15.0)
+        .float(TABLE_HEROIC, "Min", 6, -5.0)
+        .float(TABLE_HEROIC_PARTY, "Max", 3, 50.0)
+        .float(ANY, "Min", ANY, 0.0)
+        .float(ANY, "Max", ANY, 1000.0)
+        .text(TABLE, "Type", ANY, "ATTRIBUTE")
+        .text(TABLE_HEROIC, "Type", 5, "attribute")
+        .text(TABLE_HEROIC, "Type", 7, "Depletable")
+        .text(TABLE_HEROIC_PARTY, "Type", 3, "simple")
+        .ids(TABLE, &[0, 1, 2, 3])
+        .ids(TABLE_HEROIC, &HEROIC_IDS)
+        .ids(TABLE_HEROIC_PARTY, &PARTY_IDS)
+}
+
+/// A world whose properties are [`heroic_definitions`]' rows, read by `load_property_rows` with its hero set up or not,
+/// and a creature in it.
+fn heroic_defined(hero: bool) -> (World, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    if !hero {
+        let h = w.hero();
+        w.get_mut(h)
+            .unwrap()
+            .state
+            .remove(crate::world::creature::char_type::CHAR_TYPE);
+    }
+    let data = heroic_definitions();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    load_property_rows(&mut f);
+    (w, c)
+}
+
+/// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0): a heroic property per row of table 0x10D up to its row count
+/// (0x0079672D), pushed in the table's order (0x007967C2): its id is 1000 plus the row's index, not the row's ID.
+#[test]
+fn load_heroic_definitions_0x007966d0_makes_a_heroic_property_per_row_at_its_index() {
+    let (w, _) = heroic_defined(true);
+    let kinds: Vec<i32> = (0..4).map(|i| property_kind(&w, HEROIC_FIRST + i)).collect();
+    assert_eq!(
+        kinds,
+        [
+            PROPERTY_TYPE_ATTRIBUTE,
+            PROPERTY_TYPE_SIMPLE,
+            PROPERTY_TYPE_DEPLETABLE,
+            0
+        ]
+    );
+    for id in HEROIC_IDS {
+        assert_eq!(property_kind(&w, HEROIC_FIRST + id), 0, "{id}");
+    }
+}
+
+/// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0): a row with no Type is made a simple property (Create's last
+/// branch, 0x00796230) and the rows after it are still read (the loop runs to the count, 0x007967FF), in both tables.
+#[test]
+fn load_heroic_definitions_0x007966d0_makes_a_simple_property_of_a_row_with_no_type_and_reads_on() {
+    let (w, _) = heroic_defined(true);
+    assert_eq!(property_kind(&w, HEROIC_FIRST + 1), PROPERTY_TYPE_SIMPLE);
+    assert_eq!(property_kind(&w, HEROIC_FIRST + 2), PROPERTY_TYPE_DEPLETABLE);
+    assert_eq!(property_kind(&w, PARTY_FIRST + 1), PROPERTY_TYPE_SIMPLE);
+}
+
+/// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0): each heroic and party property takes its row's EngineLink
+/// (0x007967AF) and its Min and Max (`SetLimitsFromRow`, 0x007967D2 and 0x007968DC).
+#[test]
+fn load_heroic_definitions_0x007966d0_takes_each_rows_link_and_limits() {
+    let (mut w, c) = heroic_defined(true);
+    let data = heroic_definitions();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.property(c, HEROIC_FIRST, TOTAL), Some(0.0));
+    // Link 2: property 2's total above 10, within the row's Max of 15.
+    f.set_property(c, 2, BASE, 15.0);
+    assert_eq!(f.property(c, HEROIC_FIRST, TOTAL), Some(5.0));
+    f.set_property(c, 2, BASE, 40.0);
+    assert_eq!(f.property(c, HEROIC_FIRST, TOTAL), Some(15.0));
+    f.set_property(c, HEROIC_FIRST + 1, BASE, -20.0);
+    assert_eq!(f.property(c, HEROIC_FIRST + 1, TOTAL), Some(-5.0));
+    f.set_property(c, PARTY_FIRST, BASE, 100.0);
+    assert_eq!(f.property(c, PARTY_FIRST, TOTAL), Some(50.0));
+}
+
+/// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0) reads no regeneration columns: a heroic depletable whose row has
+/// NonCombatEffect and CombatEffect keeps the constructor's 0 (0x0079CA4E).
+#[test]
+fn load_heroic_definitions_0x007966d0_gives_no_regeneration() {
+    let (w, c) = heroic_defined(true);
+    assert_eq!(regeneration_of(&w, w.get(c).unwrap(), HEROIC_FIRST + 2), Some((0, 0)));
+}
+
+/// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0): only for the hero (`CMP byte [ESP+0xA4], 1` at 0x00796809) are
+/// table 0x10E's rows made the party-wide properties, 2000 plus each row's index (0x007968CC); the heroic ones are made
+/// either way.
+#[test]
+fn load_heroic_definitions_0x007966d0_makes_the_party_properties_for_the_hero_only() {
+    let (w, _) = heroic_defined(false);
+    assert_eq!(property_kind(&w, HEROIC_FIRST), PROPERTY_TYPE_ATTRIBUTE);
+    assert_eq!(property_kind(&w, PARTY_FIRST), 0);
+    let (w, _) = heroic_defined(true);
+    let kinds: Vec<i32> = (0..3).map(|i| property_kind(&w, PARTY_FIRST + i)).collect();
+    assert_eq!(kinds, [PROPERTY_TYPE_SIMPLE, PROPERTY_TYPE_SIMPLE, 0]);
+    for id in PARTY_IDS {
+        assert_eq!(property_kind(&w, PARTY_FIRST + id), 0, "{id}");
+    }
+}
+
+/// A row of `kind` with no limits, link or regeneration.
+fn row_of(kind: Kind) -> Row {
+    Row {
+        kind,
+        min: 0.0,
+        max: 100.0,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    }
+}
+
+/// `ForScript_GetCreaturePropertyType` (0x0066C770): an id below 1000 the creature's own set holds answers its property's
+/// class, vtable slot 0 (0x0066C7AD): attribute 1, simple 2, depletable 3, derived 4.
+#[test]
+fn get_creature_property_type_0x0066c770_answers_an_own_propertys_class() {
+    let mut w = World::default();
+    let rows: Rows = [
+        (0, row_of(Kind::Attribute)),
+        (1, row_of(Kind::Simple)),
+        (2, row_of(Kind::Depletable)),
+        (3, row_of(Kind::Derived)),
+    ]
+    .into_iter()
+    .collect();
+    w.set_property_rows(rows);
+    let kinds: Vec<i32> = (0..4).map(|id| property_kind(&w, id)).collect();
+    assert_eq!(
+        kinds,
+        [
+            PROPERTY_TYPE_ATTRIBUTE,
+            PROPERTY_TYPE_SIMPLE,
+            PROPERTY_TYPE_DEPLETABLE,
+            PROPERTY_TYPE_DERIVED
+        ]
+    );
+}
+
+/// 0x0066C792 then 0x0066C806: an id below 1000 past the creature's own set answers 0 (properties.gda's four rows here).
+#[test]
+fn get_creature_property_type_0x0066c770_answers_0_past_the_own_set() {
+    let (w, _) = heroic_defined(true);
+    assert_eq!(property_kind(&w, 3), PROPERTY_TYPE_ATTRIBUTE);
+    assert_eq!(property_kind(&w, 4), 0);
+    assert_eq!(property_kind(&w, HEROIC_FIRST - 1), 0);
+}
+
+/// 0x0066C7D3: an id from 1000 to 1999 reads the heroic set at index id - 1000 and answers its class (0x0066C7F8).
+#[test]
+fn get_creature_property_type_0x0066c770_answers_a_heroic_propertys_class_at_id_less_1000() {
+    let (w, _) = heroic_defined(true);
+    assert_eq!(property_kind(&w, HEROIC_FIRST), PROPERTY_TYPE_ATTRIBUTE);
+    assert_eq!(property_kind(&w, HEROIC_FIRST + 1), PROPERTY_TYPE_SIMPLE);
+    assert_eq!(property_kind(&w, HEROIC_FIRST + 2), PROPERTY_TYPE_DEPLETABLE);
+}
+
+/// 0x0066C7DB to 0x0066C800, `JC 0x0066C862` at 0x0066C806: a heroic id past the heroic set answers 0, the id below
+/// 2000 jumping to the return of 0 before the party branch at 0x0066C808, however many party properties there are.
+#[test]
+fn get_creature_property_type_0x0066c770_answers_0_past_the_heroic_set_without_reading_the_party_set() {
+    let mut w = World::default();
+    let mut rows: Rows = [(HEROIC_FIRST, row_of(Kind::Attribute))].into_iter().collect();
+    rows.extend((0..10).map(|i| (PARTY_FIRST + i, row_of(Kind::Depletable))));
+    w.set_property_rows(rows);
+    assert_eq!(property_kind(&w, HEROIC_FIRST), PROPERTY_TYPE_ATTRIBUTE);
+    for id in [HEROIC_FIRST + 1, HEROIC_FIRST + 3, PARTY_FIRST - 1] {
+        assert_eq!(property_kind(&w, id), 0, "{id}");
+    }
+    assert_eq!(property_kind(&w, PARTY_FIRST + 3), PROPERTY_TYPE_DEPLETABLE);
+}
+
+/// 0x0066C823: an id of 2000 or more reads `s_partyProperties` at index id - 2000 (0x0066C85A), 0 past it (0x0066C82B), and
+/// the set is empty, every party id 0, until the hero is set up (`LoadHeroicDefinitions` 0x007966D0, 0x00796809).
+#[test]
+fn get_creature_property_type_0x0066c770_answers_a_party_propertys_class_once_the_hero_is_set_up() {
+    let (w, _) = heroic_defined(false);
+    assert_eq!(property_kind(&w, PARTY_FIRST), 0);
+    assert_eq!(property_kind(&w, PARTY_FIRST + 1), 0);
+    let (w, _) = heroic_defined(true);
+    assert_eq!(property_kind(&w, PARTY_FIRST), PROPERTY_TYPE_SIMPLE);
+    assert_eq!(property_kind(&w, PARTY_FIRST + 1), PROPERTY_TYPE_SIMPLE);
+    assert_eq!(property_kind(&w, PARTY_FIRST + 2), 0);
+}
+
+/// The unsigned compares (0x0066C77F, 0x0066C7BB): a negative id is past every set and answers 0.
+#[test]
+fn get_creature_property_type_0x0066c770_answers_0_for_a_negative_id() {
+    let (w, _) = heroic_defined(true);
+    for id in [-1, -HEROIC_FIRST, -PARTY_FIRST, i32::MIN] {
+        assert_eq!(property_kind(&w, id), 0, "{id}");
+    }
+}
+
+/// `CreatureProperty::Create` (0x00796230): the class by the upper-cased Type string; DERIVED has its own, and a string it does
+/// not know makes a simple property (its last branch, 0x00796230).
+#[test]
+fn create_0x00796230_makes_a_derived_class_and_a_simple_one_for_an_unknown_type() {
+    let types = crate::test_support::TableRows::default()
+        .text(crate::test_support::ANY, "Type", 0, "attribute")
+        .text(crate::test_support::ANY, "Type", 1, "SIMPLE")
+        .text(crate::test_support::ANY, "Type", 2, "Depletable")
+        .text(crate::test_support::ANY, "Type", 3, "derived")
+        .text(crate::test_support::ANY, "Type", 4, "nonsense");
+    let kinds: Vec<Kind> = (0..5).map(|i| made_row(&types, TABLE, i, false).kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            Kind::Attribute,
+            Kind::Simple,
+            Kind::Depletable,
+            Kind::Derived,
+            Kind::Simple
+        ]
+    );
+    assert_eq!(
+        kinds.into_iter().map(Kind::script_number).collect::<Vec<_>>(),
+        [
+            PROPERTY_TYPE_ATTRIBUTE,
+            PROPERTY_TYPE_SIMPLE,
+            PROPERTY_TYPE_DEPLETABLE,
+            PROPERTY_TYPE_DERIVED,
+            PROPERTY_TYPE_SIMPLE
+        ]
+    );
+}
+
+/// [`definitions`]' row IDs, by index.
+const DEFINITION_IDS: [i32; 5] = [10, 20, 30, 40, 50];
+
+/// A properties.gda (table 98) of five rows whose IDs are not their indices: 10 an attribute linked to defense (link 2,
+/// the DEX share), 20 a depletable regenerating by 14 and 28, 30 with no Type and its own limits, 40 a derived one, 50
+/// a depletable with no regeneration.
+fn definitions() -> crate::test_support::TableRows {
+    use crate::test_support::{ANY, ANY_COLUMN};
+    crate::test_support::TableRows::default()
+        .int(TABLE, "EngineLink", 10, 2)
+        .int(TABLE, "NonCombatEffect", 20, 14)
+        .int(TABLE, "CombatEffect", 20, 28)
+        .int(TABLE, ANY_COLUMN, ANY, 0)
+        .float(TABLE, "Min", 30, -5.0)
+        .float(TABLE, "Max", 30, 50.0)
+        .float(TABLE, "Min", ANY, 0.0)
+        .float(TABLE, "Max", ANY, 1000.0)
+        .text(TABLE, "Type", 10, "attribute")
+        .text(TABLE, "Type", 20, "Depletable")
+        .text(TABLE, "Type", 40, "derived")
+        .text(TABLE, "Type", 50, "DEPLETABLE")
+        .ids(TABLE, &DEFINITION_IDS)
+}
+
+/// A world whose properties are [`definitions`]' rows, read by `load_property_rows`, and a creature in it.
+fn defined() -> (World, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let data = definitions();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    load_property_rows(&mut f);
+    (w, c)
+}
+
+/// `CreatureProperties::LoadDefinitions` (0x007964F0): a default property per row up to the row count (slot 0x14), pushed
+/// in the table's order (0x007965CC), so its id is the row's index, not the row's ID.
+#[test]
+fn load_definitions_0x007964f0_makes_a_property_per_row_at_its_index() {
+    let (w, _) = defined();
+    let mut ids = property_ids(&w);
+    ids.sort_unstable();
+    assert_eq!(ids, [0, 1, 2, 3, 4]);
+    for id in DEFINITION_IDS {
+        assert_eq!(property_kind(&w, id), 0, "{id}");
+    }
+}
+
+/// `CreatureProperties::LoadDefinitions` (0x007964F0): each row's Type, upper-cased, makes its class (Create 0x00796230); a
+/// row with no Type is made a simple one, as an unknown string is.
+#[test]
+fn load_definitions_0x007964f0_makes_each_class_by_type_and_a_simple_one_for_no_type() {
+    let (w, _) = defined();
+    let kinds: Vec<i32> = (0..5).map(|id| property_kind(&w, id)).collect();
+    assert_eq!(
+        kinds,
+        [
+            PROPERTY_TYPE_ATTRIBUTE,
+            PROPERTY_TYPE_DEPLETABLE,
+            PROPERTY_TYPE_SIMPLE,
+            PROPERTY_TYPE_DERIVED,
+            PROPERTY_TYPE_DEPLETABLE
+        ]
+    );
+}
+
+/// `CreatureProperties::LoadDefinitions` (0x007964F0): a property's link is its row's EngineLink (0x007965B5, handed to
+/// Create): property 0's link 2 adds property 2's total above 10 to its own.
+#[test]
+fn load_definitions_0x007964f0_takes_each_rows_engine_link() {
+    let (mut w, c) = defined();
+    let data = definitions();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.property(c, 0, TOTAL), Some(0.0));
+    f.set_property(c, 2, BASE, 15.0);
+    assert_eq!(f.property(c, 0, TOTAL), Some(5.0));
+}
+
+/// `CreatureProperties::LoadDefinitions` (0x007964F0): each property's limits are its row's Min and Max
+/// (`SetLimitsFromRow` 0x0079C390, CALL 0x007965DC), read from that row's cells.
+#[test]
+fn load_definitions_0x007964f0_limits_each_property_by_its_rows_min_and_max() {
+    let (mut w, c) = defined();
+    let data = definitions();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.set_property(c, 2, BASE, 100.0);
+    assert_eq!(f.property(c, 2, TOTAL), Some(50.0));
+    f.set_property(c, 2, BASE, -20.0);
+    assert_eq!(f.property(c, 2, TOTAL), Some(-5.0));
+    f.set_property(c, 0, BASE, 2000.0);
+    assert_eq!(f.property(c, 0, TOTAL), Some(1000.0));
+}
+
+/// `CreatureProperties::LoadDefinitions` (0x007964F0): a depletable's regeneration ids are its row's NonCombatEffect and
+/// CombatEffect (SetRegenerationParameter kinds 0 and 1, 0x00796685 and 0x00796695); both 0 leaves the constructor's 0.
+#[test]
+fn load_definitions_0x007964f0_gives_a_depletable_its_rows_regeneration() {
+    let (w, c) = defined();
+    let o = w.get(c).unwrap();
+    assert_eq!(regeneration_of(&w, o, 1), Some((14, 28)));
+    assert_eq!(regeneration_of(&w, o, 4), Some((0, 0)));
+}
+
+/// `CreatureProperties::LoadDefinitions` (0x007964F0) reads table 98 alone (FindTable 0x62, 0x0079652C): none of its rows is a
+/// heroic or party-wide property.
+#[test]
+fn load_definitions_0x007964f0_makes_no_heroic_or_party_property() {
+    let (w, _) = defined();
+    for id in [HEROIC_FIRST, HEROIC_FIRST + 1, PARTY_FIRST, PARTY_FIRST + 1] {
+        assert_eq!(property_kind(&w, id), 0, "{id}");
+    }
+    assert!(property_ids(&w).iter().all(|&id| id < HEROIC_FIRST));
+}
+
+/// properties.gda (table 98) as far as the step reads it: health (7) and mana or stamina (8) depletable, regenerating
+/// out of combat by the attributes 14 and 15.
+fn properties_gda() -> crate::test_support::TableRows {
+    use crate::test_support::{ANY, ANY_COLUMN};
+    // Rows 0 to 15, each ID its index.
+    crate::test_support::TableRows::default()
+        .int(98, "NonCombatEffect", 7, 14)
+        .int(98, "NonCombatEffect", 8, 15)
+        .int(98, ANY_COLUMN, ANY, 0)
+        .float(98, "Min", 7, 0.0)
+        .float(98, "Min", 8, 0.0)
+        .float(98, "Min", ANY, -100.0)
+        .float(98, "Max", ANY, 1000.0)
+        .text(98, "Type", 7, "DEPLETABLE")
+        .text(98, "Type", 8, "DEPLETABLE")
+        .text(98, "Type", 14, "ATTRIBUTE")
+        .text(98, "Type", 15, "ATTRIBUTE")
+        .ids(TABLE, &(0..16).collect::<Vec<i32>>())
+}
+
+/// `MANA_STAM_DEPLETED`, script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`.
+const MANA_STAM_DEPLETED: i32 = 64;
+
+/// A creature with health 10 of 50 and mana `mana` of 30, its mana regenerating by `rate` a step (property values: 2 the
+/// base, 3 the current).
+fn regenerating(rate: f32, mana: f32) -> (World, u32) {
+    let (mut w, area) = world();
+    let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+    let p = &mut w.get_mut(c).unwrap().properties;
+    p.store(7, BASE, 50.0);
+    p.store(7, CURRENT, 10.0);
+    p.store(MANA_STAMINA, BASE, 30.0);
+    p.store(MANA_STAMINA, CURRENT, mana);
+    p.store(15, BASE, rate);
+    (w, c)
+}
+
+fn step(w: &mut World, c: u32) {
+    let data = properties_gda();
+    let mut f = Functions::new(w);
+    f.data = Some(&data);
+    super::regeneration::regenerate_one(&mut f, c, 3.1);
+}
+
+/// `UpdateRegeneration` 0x0071B214: after its steps it always notifies the mana or stamina handler with the current from
+/// before them (`NotifyPropertyChanged(8, old, 1)`, 0x00719A00): a negative regeneration that takes it from above 0 to 0
+/// raises MANA_STAM_DEPLETED (`OnManaStaminaChanged` 0x006AFB90); one that leaves it above 0 raises nothing.
+#[test]
+fn update_regeneration_tells_a_creature_its_mana_ran_out() {
+    let (mut w, c) = regenerating(-5.0, 3.0);
+    step(&mut w, c);
+    let depleted = |w: &mut World, c: u32| {
+        events(w)
+            .iter()
+            .filter(|e| e.0 == c && e.1 == MANA_STAM_DEPLETED)
+            .count()
+    };
+    assert_eq!(depleted(&mut w, c), 1);
+    let (mut w, c) = regenerating(-5.0, 20.0);
+    step(&mut w, c);
+    assert_eq!(depleted(&mut w, c), 0);
+}
+
+/// Fixture: the attributes health (7) regenerates by, out of combat and in it.
+const HEALTH_REGEN: i32 = 14;
+const HEALTH_REGEN_COMBAT: i32 = 28;
+/// Fixture: the attributes mana or stamina (8) regenerates by, out of combat and in it.
+const MANA_REGEN: i32 = 15;
+const MANA_REGEN_COMBAT: i32 = 29;
+
+/// Fixture: properties.gda as `UpdateRegeneration` reads it: health and mana or stamina depletable from 0 to their
+/// base, each regenerating by its own attributes.
+fn update_regeneration_rows() -> Rows {
+    let attribute = Row {
+        kind: Kind::Attribute,
+        min: -100.0,
+        max: 1000.0,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let depletable = |regen, regen_combat| Row {
+        kind: Kind::Depletable,
+        min: 0.0,
+        max: 1000.0,
+        link: 0,
+        regen,
+        regen_combat,
+    };
+    let mut rows: Rows = [HEALTH_REGEN, HEALTH_REGEN_COMBAT, MANA_REGEN, MANA_REGEN_COMBAT]
+        .into_iter()
+        .map(|id| (id, attribute))
+        .collect();
+    rows.insert(
+        crate::game::combat::HEALTH,
+        depletable(HEALTH_REGEN, HEALTH_REGEN_COMBAT),
+    );
+    rows.insert(MANA_STAMINA, depletable(MANA_REGEN, MANA_REGEN_COMBAT));
+    rows
+}
+
+/// A creature over `rows` with health and mana or stamina of 100 at `health` and `mana`, each attribute in `rates` its
+/// base.
+fn update_regeneration_creature(rows: &Rows, health: f32, mana: f32, rates: &[(i32, f32)]) -> (World, u32) {
+    let mut w = World::default();
+    w.set_property_rows(rows.clone());
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    for (p, current) in [(crate::game::combat::HEALTH, health), (MANA_STAMINA, mana)] {
+        o.properties.set(p, BASE, 100.0);
+        o.properties.set(p, CURRENT, current);
+    }
+    for &(p, rate) in rates {
+        o.properties.set(p, BASE, rate);
+    }
+    (w, c)
+}
+
+/// One update of the creature given `seconds`.
+fn update_regeneration(w: &mut World, c: u32, seconds: f32) {
+    super::regeneration::regenerate_one(&mut Functions::new(w), c, seconds);
+}
+
+fn health(w: &World, c: u32) -> f32 {
+    property_current(w, c, crate::game::combat::HEALTH)
+}
+
+fn mana(w: &World, c: u32) -> f32 {
+    property_current(w, c, MANA_STAMINA)
+}
+
+fn accumulated(w: &World, c: u32) -> f32 {
+    w.get(c).unwrap().creature.regenerate_ms
+}
+
+fn death_effects(w: &World, c: u32) -> usize {
+    w.get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
+        .count()
+}
+
+/// 0x0071B0EB `ADD [EDI+0x58], EAX`: each update's milliseconds are added to the accumulator, and what a step leaves is
+/// kept for the next update.
+#[test]
+fn update_regeneration_0x0071b0e0_accumulates_the_updates_milliseconds() {
+    let rows = update_regeneration_rows();
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[(HEALTH_REGEN, 1.0)]);
+    update_regeneration(&mut w, c, 2.0);
+    assert_eq!(accumulated(&w, c), 2000.0);
+    assert_eq!(health(&w, c), 10.0);
+    update_regeneration(&mut w, c, 1.5);
+    assert_eq!(health(&w, c), 11.0, "3500 ms over two updates make a step");
+    assert_eq!(accumulated(&w, c), 500.0);
+    update_regeneration(&mut w, c, 2.75);
+    assert_eq!(health(&w, c), 12.0, "the 500 left over count towards the next step");
+    assert_eq!(accumulated(&w, c), 250.0);
+}
+
+/// The period is 3000 ms out of combat and 2000 ms in it (EBP 0xBB8 at 0x0071B101, 0x7D0 at 0x0071B0F5), in combat
+/// being a combat state of 1.
+#[test]
+fn update_regeneration_0x0071b0e0_steps_each_3000_ms_out_of_combat_and_2000_in_it() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 1.0), (HEALTH_REGEN_COMBAT, 1.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    update_regeneration(&mut w, c, 2.5);
+    assert_eq!(health(&w, c), 10.0, "2500 ms is not a step out of combat");
+    update_regeneration(&mut w, c, 1.0);
+    assert_eq!(health(&w, c), 11.0);
+    assert_eq!(accumulated(&w, c), 500.0);
+
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+    update_regeneration(&mut w, c, 2.5);
+    assert_eq!(health(&w, c), 11.0, "2500 ms is a step in combat");
+    assert_eq!(accumulated(&w, c), 500.0);
+}
+
+/// 0x0071B17D `JLE` and 0x0071B1EE `JG`: a step runs only while the accumulator is strictly past the period; exactly
+/// one period is not a step.
+#[test]
+fn update_regeneration_0x0071b0e0_steps_only_strictly_past_the_period() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 1.0), (HEALTH_REGEN_COMBAT, 1.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    update_regeneration(&mut w, c, 3.0);
+    assert_eq!(health(&w, c), 10.0);
+    assert_eq!(accumulated(&w, c), 3000.0);
+    update_regeneration(&mut w, c, 0.25);
+    assert_eq!(health(&w, c), 11.0);
+    assert_eq!(accumulated(&w, c), 250.0);
+
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+    update_regeneration(&mut w, c, 2.0);
+    assert_eq!(health(&w, c), 10.0, "exactly 2000 ms in combat is not a step");
+    assert_eq!(accumulated(&w, c), 2000.0);
+}
+
+/// 0x0071B186 `SUB [EDI+0x58], EBP`, back to 0x0071B186 by 0x0071B1F1: an update of several periods makes as many
+/// steps, the rest kept.
+#[test]
+fn update_regeneration_0x0071b0e0_makes_a_step_for_each_whole_period() {
+    let rows = update_regeneration_rows();
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[(HEALTH_REGEN, 1.0)]);
+    update_regeneration(&mut w, c, 9.5);
+    assert_eq!(health(&w, c), 13.0);
+    assert_eq!(accumulated(&w, c), 500.0);
+}
+
+/// 0x0071B1D2-0x0071B1DD (`FLDZ; FCOMP; TEST AH, 0x5; JP`): only a health current strictly above 0 lets a step
+/// regenerate; at 0 or NaN the step's period is still taken off and nothing regenerates.
+#[test]
+fn update_regeneration_0x0071b0e0_regenerates_nothing_while_health_is_not_above_zero() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 1.0), (MANA_REGEN, 1.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 0.0, 50.0, &rates);
+    update_regeneration(&mut w, c, 6.5);
+    assert_eq!(health(&w, c), 0.0);
+    assert_eq!(mana(&w, c), 50.0);
+    assert_eq!(accumulated(&w, c), 500.0, "the two steps' periods are taken off");
+
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .store(crate::game::combat::HEALTH, CURRENT, f32::NAN);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(mana(&w, c), 50.0, "a NaN health compares unordered and skips the step");
+    assert_eq!(accumulated(&w, c), 500.0);
+}
+
+/// 0x0071B18C-0x0071B1A4: a creature with no health property (7) never regenerates, and its periods still pass.
+#[test]
+fn update_regeneration_0x0071b0e0_without_health_regenerates_nothing() {
+    let mut rows = update_regeneration_rows();
+    rows.remove(&crate::game::combat::HEALTH);
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[(MANA_REGEN, 1.0)]);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(mana(&w, c), 50.0);
+    assert_eq!(accumulated(&w, c), 500.0);
+}
+
+/// The health is asked again at each step (0x0071B189, inside the loop): a negative regeneration that takes it to 0
+/// stops the steps after, the mana or stamina included.
+#[test]
+fn update_regeneration_0x0071b0e0_asks_the_health_at_each_step() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, -6.0), (MANA_REGEN, 1.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    update_regeneration(&mut w, c, 9.5);
+    assert_eq!(health(&w, c), 0.0, "10, 4, then 0 at its floor");
+    assert_eq!(
+        mana(&w, c),
+        52.0,
+        "the third step finds health at 0 and regenerates nothing"
+    );
+    assert_eq!(accumulated(&w, c), 500.0);
+}
+
+/// RegenerateAll's argument (EBX, 0x0071B0FA / 0x0071B106, pushed at 0x0071B1DF): in combat each depletable steps by its
+/// CombatEffect, out of it by its NonCombatEffect.
+#[test]
+fn update_regeneration_0x0071b0e0_regenerates_by_the_combat_or_non_combat_effect() {
+    let rows = update_regeneration_rows();
+    let rates = [
+        (HEALTH_REGEN, 1.0),
+        (HEALTH_REGEN_COMBAT, 5.0),
+        (MANA_REGEN, 2.0),
+        (MANA_REGEN_COMBAT, 7.0),
+    ];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!((health(&w, c), mana(&w, c)), (11.0, 52.0));
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+    update_regeneration(&mut w, c, 2.0);
+    assert_eq!((health(&w, c), mana(&w, c)), (16.0, 59.0));
+}
+
+/// `CCCreatureStats::RegenerateAll` (0x00795BA0) given 0 (out of combat): each depletable's step (slot +0x34,
+/// `CreaturePropertyDepletable::Regenerate` 0x0079CAD0) adds the total of its NonCombatEffect (+0x64, read at 0x0079CAE9
+/// for an argument of 0) alone.
+#[test]
+fn regenerate_all_0x00795ba0_out_of_combat_steps_by_the_non_combat_effect() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 3.0), (HEALTH_REGEN_COMBAT, 40.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(health(&w, c), 13.0);
+}
+
+/// `CCCreatureStats::RegenerateAll` (0x00795BA0) given 1 (in combat): each depletable's step adds its CombatEffect's
+/// total alone (+0x6C, read at 0x0079CB0D for an argument of 1).
+#[test]
+fn regenerate_all_0x00795ba0_in_combat_steps_by_the_combat_effect() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 40.0), (HEALTH_REGEN_COMBAT, 3.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+    update_regeneration(&mut w, c, 2.5);
+    assert_eq!(health(&w, c), 13.0);
+}
+
+/// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0) given 0: the current gains the total of the out-of-combat
+/// regeneration property (+0x64, GetTotal at 0x0079CAF3), not the in-combat one.
+#[test]
+fn regenerate_0x0079cad0_out_of_combat_adds_the_non_combat_total() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 2.0), (HEALTH_REGEN_COMBAT, 9.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(health(&w, c), 12.0);
+}
+
+/// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0) given 1: the current gains the total of the in-combat
+/// regeneration property (+0x6C, GetTotal at 0x0079CB17), not the out-of-combat one.
+#[test]
+fn regenerate_0x0079cad0_in_combat_adds_the_combat_total() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 2.0), (HEALTH_REGEN_COMBAT, 9.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    w.get_mut(c)
+        .unwrap()
+        .creature
+        .combat
+        .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+    update_regeneration(&mut w, c, 2.5);
+    assert_eq!(health(&w, c), 19.0);
+}
+
+/// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0): the gain goes through AddCurrent (slot +0x28, 0x0079C4A0, then
+/// SetCurrent 0x0079C8D0), so the current stays within its total above and its minimum (0 here) below.
+#[test]
+fn regenerate_0x0079cad0_keeps_the_current_within_its_limits() {
+    let rows = update_regeneration_rows();
+    let (mut w, c) = update_regeneration_creature(&rows, 95.0, 20.0, &[(HEALTH_REGEN, 30.0), (MANA_REGEN, -30.0)]);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(health(&w, c), 100.0, "95 + 30 within the total of 100");
+    assert_eq!(mana(&w, c), 0.0, "20 - 30 no lower than the minimum");
+}
+
+/// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0): while the "don't regenerate" flag (+0x74, SetPlot's on
+/// Health) is set, the step returns at once (CMP at 0x0079CADA); another depletable still steps.
+#[test]
+fn regenerate_0x0079cad0_does_nothing_while_the_dont_regenerate_flag_is_set() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 2.0), (MANA_REGEN, 3.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    w.get_mut(c).unwrap().properties.set_regenerates(HEALTH, false);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(health(&w, c), 10.0);
+    assert_eq!(mana(&w, c), 53.0);
+}
+
+/// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0): a regeneration id not above 0 runs no step (`TEST; JLE` at
+/// 0x0079CAEC and 0x0079CB10), so a current above its total keeps its value; a positive id whose total is 0 steps,
+/// and AddCurrent's SetCurrent brings the current back within the total.
+#[test]
+fn regenerate_0x0079cad0_skips_a_regeneration_id_not_above_zero() {
+    let rows = update_regeneration_rows();
+    let above_total = |regen| {
+        let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[]);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .store(crate::game::combat::HEALTH, CURRENT, 150.0);
+        restore_regeneration(&mut w, c, crate::game::combat::HEALTH, Some(regen), None);
+        update_regeneration(&mut w, c, 3.5);
+        health(&w, c)
+    };
+    assert_eq!(above_total(-1), 150.0);
+    assert_eq!(above_total(0), 150.0);
+    assert_eq!(above_total(HEALTH_REGEN), 100.0);
+}
+
+/// `CreaturePropertyDepletable::Regenerate` (0x0079CAD0) with a regeneration id above 0 that the creature holds no
+/// property for: `CreatureProperties::GetTotal` (0x006435C0) answers 0 (FLDZ at 0x006436A1) and the step still runs
+/// AddCurrent (0x0079CB01), whose SetCurrent (0x0079C8D0) brings a current above its total back within it.
+#[test]
+fn regenerate_0x0079cad0_steps_by_zero_for_an_id_with_no_property() {
+    let rows = update_regeneration_rows();
+    let no_property = 99;
+    assert!(!rows.contains_key(&no_property), "fixture: no row for the id");
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[]);
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .store(crate::game::combat::HEALTH, CURRENT, 150.0);
+    restore_regeneration(&mut w, c, crate::game::combat::HEALTH, Some(no_property), None);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(health(&w, c), 100.0);
+}
+
+/// Fixture: the EngineLink whose function is `Formula_Attack` (0x0079CB30, entry 1 of the table at 0x00C0F604).
+const ATTACK_LINK: i32 = 1;
+/// Fixture: a derived property linked to the attack formula.
+const ATTACK: i32 = 50;
+
+/// The total of `ATTACK` (its base 0, no modifier, limits wide enough) for a creature whose attributes 1 (STR) and
+/// 2 (DEX) have the bases in `attributes`; an attribute left out of `attributes` has no row at all.
+fn attack_share(attributes: &[(i32, f32)]) -> f32 {
+    let mut rows: Rows = rows()
+        .into_iter()
+        .filter(|(id, _)| ![1, 2].contains(id) || attributes.iter().any(|(a, _)| a == id))
+        .collect();
+    rows.insert(
+        ATTACK,
+        Row {
+            kind: Kind::Derived,
+            min: -1000.0,
+            max: 1000.0,
+            link: ATTACK_LINK,
+            regen: 0,
+            regen_combat: 0,
+        },
+    );
+    let mut w = World::default();
+    w.set_property_rows(rows);
+    let c = creature(&mut w);
+    for &(a, base) in attributes {
+        restore_property(&mut w, c, a, base, 0.0, None);
+    }
+    property_total(&w, c, ATTACK)
+}
+
+/// `DerivedFunctionality::Formula_Attack` (0x0079CB30): half of STR's total above 10 plus half of DEX's (the doubles 10
+/// at 0x00AE7D48 and 0.5 at 0x00AE70F8, summed at 0x0079CC7A).
+#[test]
+fn formula_attack_0x0079cb30_halves_str_and_dex_above_ten() {
+    assert_eq!(attack_share(&[(1, 14.0), (2, 20.0)]), 7.0);
+    assert_eq!(attack_share(&[(1, 10.0), (2, 10.0)]), 0.0);
+}
+
+/// `DerivedFunctionality::Formula_Attack` (0x0079CB30): an attribute at or below 10 adds 0, not a negative half
+/// (`FLDZ; FCOM; TEST AH, 0x5; JP` at 0x0079CB80 and 0x0079CC23), so it takes nothing from the other's.
+#[test]
+fn formula_attack_0x0079cb30_floors_each_term_at_zero() {
+    assert_eq!(attack_share(&[(1, 4.0), (2, 16.0)]), 3.0);
+    assert_eq!(attack_share(&[(1, 18.0), (2, 0.0)]), 4.0);
+}
+
+/// `DerivedFunctionality::Formula_Attack` (0x0079CB30): an attribute the creature holds no property for reads as 0
+/// (FLDZ at 0x0079CB6A, 0x0079CC0D), so it adds nothing.
+#[test]
+fn formula_attack_0x0079cb30_reads_a_missing_attribute_as_zero() {
+    assert_eq!(attack_share(&[(1, 14.0)]), 2.0);
+    assert_eq!(attack_share(&[(2, 16.0)]), 3.0);
+    assert_eq!(attack_share(&[]), 0.0);
+}
+
+/// `DerivedFunctionality::Formula_Attack` (0x0079CB30): the terms keep their fractions; only the sum is rounded to a
+/// float (FSTP at 0x0079CC7F), never to an integer.
+#[test]
+fn formula_attack_0x0079cb30_keeps_a_fraction() {
+    assert_eq!(attack_share(&[(1, 11.0), (2, 12.5)]), 1.75);
+}
+
+/// `CCCreatureStats::RegenerateAll` (0x00795BA0) steps every property of the array in one call: health and mana or
+/// stamina both gain their own regeneration's total, each current kept within its total (AddCurrent 0x0079C4A0 through
+/// SetCurrent 0x0079C8D0).
+#[test]
+fn regenerate_all_0x00795ba0_steps_every_depletable_within_its_limits() {
+    let rows = update_regeneration_rows();
+    let rates = [(HEALTH_REGEN, 4.0), (MANA_REGEN, 30.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 90.0, &rates);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(health(&w, c), 14.0);
+    assert_eq!(mana(&w, c), 100.0, "90 + 30 kept within the total of 100");
+}
+
+/// `CCCreatureStats::RegenerateAll` (0x00795BA0): an attribute's slot +0x34 is no depletable's step, so an attribute is
+/// not moved, even one whose row names regeneration properties.
+#[test]
+fn regenerate_all_0x00795ba0_leaves_a_non_depletable() {
+    /// Fixture: an attribute whose row names the health's regeneration properties.
+    const ATTRIBUTE: i32 = 40;
+    let mut rows = update_regeneration_rows();
+    rows.insert(
+        ATTRIBUTE,
+        Row {
+            kind: Kind::Attribute,
+            min: -100.0,
+            max: 1000.0,
+            link: 0,
+            regen: HEALTH_REGEN,
+            regen_combat: HEALTH_REGEN_COMBAT,
+        },
+    );
+    let rates = [(HEALTH_REGEN, 4.0), (ATTRIBUTE, 20.0)];
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &rates);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(health(&w, c), 14.0);
+    assert_eq!(property(&w, c, ATTRIBUTE, BASE), 20.0);
+    assert_eq!(property_total(&w, c, ATTRIBUTE), 20.0);
+}
+
+/// 0x0071B201 `NotifyPropertyChanged(7, old, 1)` with the health from before the steps: a negative regeneration that
+/// takes it from above 0 to 0 kills the creature (`OnHealthChanged` 0x006BC4B0, its death effect by the flag); an
+/// update with no step changes nothing.
+#[test]
+fn update_regeneration_0x0071b0e0_notifies_the_health_after_its_steps() {
+    let rows = update_regeneration_rows();
+    let (mut w, c) = update_regeneration_creature(&rows, 4.0, 50.0, &[(HEALTH_REGEN, -5.0)]);
+    update_regeneration(&mut w, c, 3.0);
+    assert_eq!(death_effects(&w, c), 0);
+    update_regeneration(&mut w, c, 0.5);
+    assert_eq!(health(&w, c), 0.0);
+    assert_eq!(death_effects(&w, c), 1);
+}
+
+/// FLDZ at 0x0071B143: a creature with no health property tells the health handler an old value of 0, so with its
+/// health still reading 0 nothing changes and no death effect is applied.
+#[test]
+fn update_regeneration_0x0071b0e0_counts_a_missing_health_as_zero() {
+    let mut rows = update_regeneration_rows();
+    rows.remove(&crate::game::combat::HEALTH);
+    let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[]);
+    update_regeneration(&mut w, c, 3.5);
+    assert_eq!(death_effects(&w, c), 0);
+}
+
+/// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): a depletable's current is written with no test (`PUSH 0x3fae` at
+/// 0x0079CA92), the default where nothing set it; an attribute's stored nothing to write.
+#[test]
+fn depletable_write_to_save_0x0079ca80_writes_the_current_always() {
+    /// Fixture: the mana's base.
+    const MANA: f32 = 30.0;
+    let (mut w, area) = world();
+    let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+    w.get_mut(c).unwrap().properties.store(MANA_STAMINA, BASE, MANA);
+    let data = properties_gda();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    crate::world::properties::load_property_rows(&mut f);
+    let o = w.get(c).unwrap();
+    assert_eq!(
+        saved_current(&w, o, MANA_STAMINA),
+        Some(crate::world::properties::property_current(&w, c, MANA_STAMINA))
+    );
+    /// Fixture: an attribute of the table (Type ATTRIBUTE).
+    const ATTRIBUTE: i32 = 15;
+    assert_eq!(saved_current(&w, o, ATTRIBUTE), None);
+}
+
+/// bitm_base for the weapon condition: base item 1 a bow (Type 6), 2 a staff (5), 3 a one-handed sword (2,
+/// EquippableSlots 3), 4 a two-handed sword (2, EquippableSlots 1), 5 a shield (3), 6 an item of Type 0, 7 one of Type 4.
+const HANDS: crate::test_support::Tables = crate::test_support::Tables {
+    ints: &[
+        (crate::game::items::BITM_BASE, "Type", 1, 6),
+        (crate::game::items::BITM_BASE, "Type", 2, 5),
+        (crate::game::items::BITM_BASE, "Type", 3, 2),
+        (crate::game::items::BITM_BASE, "Type", 4, 2),
+        (crate::game::items::BITM_BASE, "Type", 5, 3),
+        (crate::game::items::BITM_BASE, "Type", 6, 0),
+        (crate::game::items::BITM_BASE, "Type", 7, 4),
+        (crate::game::items::BITM_BASE, "EquippableSlots", 3, 3),
+        (crate::game::items::BITM_BASE, "EquippableSlots", 4, 1),
+        (crate::game::items::BITM_BASE, "EquippableSlots", 5, 2),
+    ],
+    ..crate::test_support::Tables::NONE
+};
+
+/// An item of base item `base`.
+fn hand_item(w: &mut World, base: i32) -> u32 {
+    let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+    w.get_mut(i).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+        base_item: base,
+        stack: 1,
+        ..Default::default()
+    }));
+    i
+}
+
+/// The weapon condition of a creature holding base items `main` and `off` (0 an empty hand) in its active set.
+fn condition_of(main: i32, off: i32) -> i32 {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for (slot, base) in [
+        (crate::game::items::SLOT_MAIN, main),
+        (crate::game::items::SLOT_OFFHAND, off),
+    ] {
+        if base != 0 {
+            let i = hand_item(&mut w, base);
+            w.get_mut(c).unwrap().equipped.insert(slot, i);
+        }
+    }
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&HANDS);
+    f.weapon_style_of_hands(c).bit().unwrap_or(0xFF)
+}
+
+/// `GetWeaponStyleCondition` (0x0071A0C0): a main hand of Type 6 or 5 is 16 whatever the off hand holds
+/// (0x0071A133-0x0071A13B).
+#[test]
+fn get_weapon_style_condition_0x0071a0c0_of_a_ranged_weapon_or_staff_is_16() {
+    for main in [1, 2] {
+        for off in [0, 3, 5, 7] {
+            assert_eq!(condition_of(main, off), 16, "main {main}, off {off}");
+        }
+    }
+}
+
+/// `GetWeaponStyleCondition` (0x0071A0C0): a melee main hand alone is 4 two-handed (`IsTwoHanded` 0x00A664C0), else 1
+/// (0x0071A142-0x0071A15C).
+#[test]
+fn get_weapon_style_condition_0x0071a0c0_of_a_melee_weapon_alone_is_4_two_handed_else_1() {
+    assert_eq!(condition_of(4, 0), 4);
+    assert_eq!(condition_of(3, 0), 1);
+}
+
+/// `GetWeaponStyleCondition` (0x0071A0C0): both types start at 0 (0x0071A0C8, 0x0071A0CA), so an off-hand item of Type 0
+/// is no off hand.
+#[test]
+fn get_weapon_style_condition_0x0071a0c0_counts_an_off_hand_of_type_0_as_empty() {
+    assert_eq!(condition_of(4, 6), 4);
+    assert_eq!(condition_of(3, 6), 1);
+}
+
+/// `GetWeaponStyleCondition` (0x0071A0C0): a melee main hand with a shield is 2 (0x0071A163), with a melee off hand 8
+/// (0x0071A173), two-handed or not.
+#[test]
+fn get_weapon_style_condition_0x0071a0c0_of_a_shield_is_2_and_of_dual_weapons_8() {
+    assert_eq!(condition_of(3, 5), 2);
+    assert_eq!(condition_of(4, 5), 2);
+    assert_eq!(condition_of(3, 3), 8);
+    assert_eq!(condition_of(4, 4), 8);
+}
+
+/// `GetWeaponStyleCondition` (0x0071A0C0): everything else is 0xFF (0x0071A186): an empty main hand, a main hand of
+/// another Type, a melee main hand with an off hand of another Type.
+#[test]
+fn get_weapon_style_condition_0x0071a0c0_of_anything_else_is_0xff() {
+    for (main, off) in [(0, 0), (0, 3), (0, 5), (5, 0), (7, 3), (6, 3), (3, 1), (3, 2), (3, 7)] {
+        assert_eq!(condition_of(main, off), 0xFF, "main {main}, off {off}");
+    }
+}
+
+/// `GetWeaponStyleCondition` (0x0071A0C0) reads the hands through `GetHandItems` (0x006A2B40): the active set's slots 0
+/// and 1. A bow in the inactive set does not count.
+#[test]
+fn get_weapon_style_condition_0x0071a0c0_reads_the_active_sets_hands() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = hand_item(&mut w, 3);
+    let bow = hand_item(&mut w, 1);
+    let o = w.get_mut(c).unwrap();
+    o.equipped.insert(crate::game::items::SLOT_MAIN, sword);
+    o.weapon_sets.insert((1, crate::game::items::SLOT_MAIN), bow);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&HANDS);
+    assert_eq!(f.weapon_style_of_hands(c).bit().unwrap_or(0xFF), 1);
+}
+
+/// A creature for `update_can_level_up`'s tests, outside the party, with the three points' bases as given.
+fn with_points(w: &mut World, [attribute, skill, talent]: [f32; 3]) -> u32 {
+    use crate::gui::levelup::{ATTRIBUTE_POINTS, SKILL_POINTS, TALENT_POINTS};
+    let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+    let props = &mut w.get_mut(c).unwrap().properties;
+    props.store(ATTRIBUTE_POINTS, BASE, attribute);
+    props.store(SKILL_POINTS, BASE, skill);
+    props.store(TALENT_POINTS, BASE, talent);
+    c
+}
+
+/// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the flag is whether the totals of the attribute, skill and talent points
+/// (34, 35, 36, through slot +0xC) add to more than 0: any one kind is enough, a sum of 0 (`TEST AH,0x41` at 0x006ACB2B)
+/// or below leaves it off, points that cancel out included.
+#[test]
+fn update_can_level_up_0x006aca10_is_whether_the_points_add_to_more_than_zero() {
+    let mut w = World::default();
+    for (points, on) in [
+        ([1.0, 0.0, 0.0], true),
+        ([0.0, 1.0, 0.0], true),
+        ([0.0, 0.0, 1.0], true),
+        ([0.0, 0.0, 0.0], false),
+        ([2.0, -2.0, 0.0], false),
+        ([-1.0, 0.0, 0.0], false),
+        ([3.0, -1.0, -1.0], true),
+    ] {
+        let c = with_points(&mut w, points);
+        update_can_level_up(&mut w, c);
+        assert_eq!(w.interface.can_level_up.contains(&c), on, "{points:?}");
+    }
+}
+
+/// 0x006ACA68, 0x006ACAB4, 0x006ACB0C: a points property the creature does not have counts 0 (FLDZ), so the others alone
+/// decide, and a creature with none of them cannot level up.
+#[test]
+fn update_can_level_up_0x006aca10_a_missing_property_counts_zero() {
+    use crate::gui::levelup::SKILL_POINTS;
+    let mut w = World::default();
+    let none = w.add(ObjectType::Creature, "n", "", w.module(), Vec3::ZERO);
+    update_can_level_up(&mut w, none);
+    assert!(!w.interface.can_level_up.contains(&none));
+    let skill = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
+    w.get_mut(skill).unwrap().properties.store(SKILL_POINTS, BASE, 1.0);
+    update_can_level_up(&mut w, skill);
+    assert!(w.interface.can_level_up.contains(&skill));
+}
+
+/// 0x006ACB4C..0x006ACBB5: a change sends `Notifications::SetLevelUp` the new flag for a party member (IsInParty
+/// 0x00631830), 0 for anyone else, and the flag is stored for both, on and off.
+#[test]
+fn update_can_level_up_0x006aca10_a_change_tells_the_alerts_and_stores_the_flag() {
+    use crate::gui::levelup::ATTRIBUTE_POINTS;
+    let mut w = World::default();
+    let member = with_points(&mut w, [1.0, 0.0, 0.0]);
+    crate::game::party::membership::set_follower_state(&mut w, member, crate::game::party::membership::ACTIVE);
+    assert!(
+        crate::game::party::membership::in_party(&w, member),
+        "fixture: a member"
+    );
+    let outsider = with_points(&mut w, [1.0, 0.0, 0.0]);
+    w.interface.level_up_notices.clear();
+    update_can_level_up(&mut w, member);
+    update_can_level_up(&mut w, outsider);
+    assert_eq!(w.interface.level_up_notices, [(member, true), (outsider, false)]);
+    assert!(w.interface.can_level_up.contains(&member));
+    assert!(
+        w.interface.can_level_up.contains(&outsider),
+        "stored though not in the party"
+    );
+    w.interface.level_up_notices.clear();
+    w.get_mut(member).unwrap().properties.store(ATTRIBUTE_POINTS, BASE, 0.0);
+    update_can_level_up(&mut w, member);
+    assert_eq!(w.interface.level_up_notices, [(member, false)]);
+    assert!(!w.interface.can_level_up.contains(&member));
+}
+
+/// `JZ` at 0x006ACB4A: a flag already right sends nothing and stores nothing, so a second call is silent.
+#[test]
+fn update_can_level_up_0x006aca10_no_change_sends_nothing() {
+    let mut w = World::default();
+    let up = with_points(&mut w, [1.0, 0.0, 0.0]);
+    let not = with_points(&mut w, [0.0, 0.0, 0.0]);
+    update_can_level_up(&mut w, up);
+    w.interface.level_up_notices.clear();
+    update_can_level_up(&mut w, up);
+    update_can_level_up(&mut w, not);
+    assert!(w.interface.level_up_notices.is_empty());
+    assert!(w.interface.can_level_up.contains(&up));
+    assert!(!w.interface.can_level_up.contains(&not));
+}
+
+/// `GetWeaponStyleCondition` (0x0071A0C0): with no creature behind the stats (JZ at 0x0071A0D3) it is 0xFF, the
+/// creature's hands unread: a placeable or no object.
+#[test]
+fn get_weapon_style_condition_0x0071a0c0_without_a_creature_is_0xff() {
+    let mut w = World::default();
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    let bow = hand_item(&mut w, 1);
+    w.get_mut(p)
+        .unwrap()
+        .equipped
+        .insert(crate::game::items::SLOT_MAIN, bow);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&HANDS);
+    assert_eq!(f.weapon_style_of_hands(p).bit().unwrap_or(0xFF), 0xFF);
+    assert_eq!(
+        f.weapon_style_of_hands(crate::scripting::value::OBJECT_INVALID)
+            .bit()
+            .unwrap_or(0xFF),
+        0xFF
+    );
+}
+
+// The passive abilities' properties: `CCCreatureStats::ApplyPassive` (0x0071B600).
+mod passives_tests {
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::ADD_ABILITY;
+    use crate::scripting::{
+        commands::Functions,
+        machine::{Machine, Op, Script},
+        value::Value,
+    };
+    use crate::test_support::{creature, world};
+    use std::sync::Arc;
+
+    /// PASSIVE 30 of the shipped table (Prop1 11, Prop2 0, Prop3 45), given by an ability that has it as its Passive_ID.
+    const PASSIVE: crate::test_support::Tables = crate::test_support::Tables {
+        ints: &[
+            (1, "Passive_ID", 90_300, 30),
+            (1, "AbilityType", crate::test_support::ANY, 1),
+            (117, "Prop1", 30, 11),
+            (117, "Prop2", 30, 0),
+            (117, "Prop3", 30, 45),
+        ],
+        floats: &[(117, "Modifier1", 30, 10.0), (117, "Modifier3", 30, 7.0)],
+        ..crate::test_support::Tables::NONE
+    };
+
+    /// The Prop/Modifier loop leaves at the first Prop that is 0 (0x0071B7DA), so a passive with Prop1 set, Prop2 empty and Prop3 set
+    /// gives its first property alone.
+    #[test]
+    fn apply_passive_0x0071b600_gives_nothing_past_an_empty_prop() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        // AddAbility (script command 253) on the creature.
+        let ops = vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(90_300)),
+            Op::Const(Value::Object(c)),
+            Op::Action {
+                command: ADD_ABILITY,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&PASSIVE);
+        machine.run(&script, &mut f).unwrap();
+        let modifier = |p| w.property(c, p, crate::world::properties::MODIFIER);
+        assert_eq!(modifier(11), 10.0);
+        assert_eq!(modifier(45), 0.0);
+    }
+}

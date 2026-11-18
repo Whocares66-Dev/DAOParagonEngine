@@ -36,7 +36,7 @@ pub(crate) fn set_health(w: &mut World, c: u32, health: f32) {
     w.get_mut(c)
         .unwrap()
         .properties
-        .insert((crate::game::combat::HEALTH, 3), health);
+        .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, health);
 }
 
 /// A script command run by `caller` with `args`, as a script's ACTION runs it; what it leaves on the stack.
@@ -619,4 +619,23 @@ pub(crate) fn give_walk_grid(world: &mut World, object: u32, grid: crate::ai::pa
         grid,
         Arc::new(crate::world::objects::walk_patch::test_types::OneType::default()),
     );
+}
+
+/// A property's value kind as a script passes it: a script's number as given, or a [`PropertyValue`]'s.
+///
+/// [`PropertyValue`]: crate::world::properties::PropertyValue
+pub(crate) trait ValueKindNumber {
+    fn number(self) -> i32;
+}
+
+impl ValueKindNumber for i32 {
+    fn number(self) -> i32 {
+        self
+    }
+}
+
+impl ValueKindNumber for crate::world::properties::PropertyValue {
+    fn number(self) -> i32 {
+        crate::world::properties::PropertyValue::number(self)
+    }
 }

@@ -6976,7 +6976,7 @@ fn setlocation_0x0065b3b0_sets_the_position_unforced_running_the_position_handle
         let o = w.get_mut(c).unwrap();
         o.active = true;
         o.properties
-            .insert((crate::game::combat::HEALTH, crate::world::properties::CURRENT), 10.0);
+            .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
         (w, area, trigger, c)
     };
     let kinds = |w: &mut World, trigger: u32| -> Vec<i32> {

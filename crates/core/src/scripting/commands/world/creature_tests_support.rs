@@ -72,7 +72,10 @@ pub(crate) mod tests {
     /// out of combat by HEALTH_REGEN and MANA_REGEN, and a creature in the hero's area with Health 10 of 50, mana 5 of 30,
     /// HEALTH_REGEN 4 and MANA_REGEN 2.
     pub(crate) fn regenerating_creature() -> (World, u32) {
-        use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+        use crate::world::properties::definitions::Row;
+        use crate::world::properties::definitions::Rows;
+        use crate::world::properties::property::Kind;
+        use crate::world::properties::{BASE, CURRENT};
         let row = |kind, regen| Row {
             kind,
             min: 0.0,
@@ -87,7 +90,7 @@ pub(crate) mod tests {
         rows.insert(HEALTH_REGEN, row(Kind::Attribute, 0));
         rows.insert(MANA_REGEN, row(Kind::Attribute, 0));
         let mut w = World::default();
-        w.property_rows = Some(std::sync::Arc::new(rows));
+        w.set_property_rows(rows);
         // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
         let (hero, module) = (w.hero(), w.module());
         w.put_in_area(hero, module);

@@ -2708,7 +2708,7 @@ fn a_pool_members_template_armour_asking_too_much_is_worn_only_if_it_ignores_req
         w.get_mut(hero)
             .unwrap()
             .properties
-            .insert((1, crate::world::properties::BASE), 11.0);
+            .store(1, crate::world::properties::BASE, 11.0);
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         give_template_items(&mut f, hero, "knight.utc");
@@ -4451,9 +4451,8 @@ fn boots_worn_of(w: &mut World, data: &Tables, material_type: i32) -> (u32, u32)
 
 fn modifier_of(w: &World, c: u32, p: i32) -> Option<f32> {
     w.get(c)
-        .unwrap()
-        .properties
-        .get(&(p, crate::world::properties::MODIFIER))
+        .map(|o| o.properties.value(p, crate::world::properties::MODIFIER))
+        .as_ref()
         .copied()
 }
 
@@ -4485,10 +4484,12 @@ fn apply_item_stats_0x0071b3c0_skips_only_a_creature_prop_of_0() {
     data.floats.insert((ITEM_STATS, "speed".into(), 1), 3.0);
     let mut w = World::default();
     let (c, boots) = boots_worn_of(&mut w, &data, 60);
-    assert_eq!(modifier_of(&w, c, -2), Some(3.0));
-    assert_eq!(modifier_of(&w, c, 0), None);
+    // The negative property is applied (only 0 is skipped); a creature holds no property of a negative id, so the
+    // modifier lands nowhere and reads 0 (the routing compares the id unsigned).
     let applied = &w.get(boots).unwrap().item.as_ref().unwrap().applied;
+    assert!(applied.iter().any(|&(p, v)| p == -2 && v == 3.0), "{applied:?}");
     assert!(applied.iter().all(|(p, _)| *p != 0), "{applied:?}");
+    assert_eq!(modifier_of(&w, c, -2), Some(0.0));
 }
 
 /// 0x0071B500..0x0071B54D: the column is the row's Label lowercased (`String::ToLowerAscii`), at the base item's row.
@@ -4574,7 +4575,10 @@ fn apply_item_stats_0x0071b3c0_a_missing_or_non_positive_multiplier_is_1() {
 /// wearer's health from above 0 to 0 kills it with the death effect (`OnHealthChanged` 0x006BC4B0).
 #[test]
 fn apply_item_stats_0x0071b3c0_adds_with_the_flag_1() {
-    use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+    use crate::world::properties::definitions::Row;
+    use crate::world::properties::definitions::Rows;
+    use crate::world::properties::property::Kind;
+    use crate::world::properties::{BASE, CURRENT};
     let mut data = Tables::new();
     stat_define(&mut data, 4, crate::game::combat::HEALTH, "Vitality");
     data.floats.insert((ITEM_STATS, "vitality".into(), 1), -60.0);
@@ -4591,7 +4595,7 @@ fn apply_item_stats_0x0071b3c0_adds_with_the_flag_1() {
         },
     );
     let mut w = World::default();
-    w.property_rows = Some(Arc::new(rows));
+    w.set_property_rows(rows);
     let c = creature(&mut w);
     let mut f = Functions::new(&mut w);
     f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);

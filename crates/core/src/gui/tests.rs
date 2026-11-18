@@ -1513,7 +1513,7 @@ fn setters_and_their_getters_agree() {
         .get_mut(hero)
         .unwrap()
         .properties
-        .insert((34, crate::world::properties::BASE), 1.0);
+        .store(34, crate::world::properties::BASE, 1.0);
     let (_, stack) = run(
         &mut world,
         vec![

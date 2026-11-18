@@ -174,7 +174,7 @@ fn p11_threat_cools_and_nears_at_each_update_in_combat_and_the_most_hated_is_fir
     w.get_mut(c)
         .unwrap()
         .properties
-        .insert((40, crate::world::properties::BASE), -0.5);
+        .store(40, crate::world::properties::BASE, -0.5);
     let update = |w: &mut World, ms: f32| crate::game::combat::threat::decay_threat(&mut Functions::new(w), ms);
     update(&mut w, 1000.0);
     assert_eq!(

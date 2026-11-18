@@ -16,7 +16,7 @@ use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::Value;
 use crate::test_support::TableRows;
 use crate::world::World;
-use crate::world::properties::{BASE, CURRENT, MODIFIER, property};
+use crate::world::properties::{BASE, CURRENT, MODIFIER};
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
@@ -130,7 +130,7 @@ fn has(w: &mut World, c: u32, ability: i32) -> bool {
 }
 
 fn modifier(w: &World, c: u32, p: i32) -> f32 {
-    property(w, c, p, MODIFIER)
+    w.property(c, p, MODIFIER)
 }
 
 fn left(w: &mut World, c: u32, ability: i32, tag: &str) -> f32 {
@@ -234,14 +234,14 @@ fn a_passive_goes_on_pair_by_pair_and_keeps_a_full_creature_full() {
     assert_eq!(modifier(&w, c, ARMOUR), 1.0);
     assert_eq!(modifier(&w, c, SPELLPOWER), 0.0, "the walk ends at Prop2's 0");
     add(&mut w, c, TOUGH);
-    assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0, "full: raised with the maximum");
+    assert_eq!(w.property(c, HEALTH, CURRENT), 120.0, "full: raised with the maximum");
     remove(&mut w, c, TOUGH);
-    assert_eq!(property(&w, c, HEALTH, CURRENT), 100.0, "the clamp alone");
+    assert_eq!(w.property(c, HEALTH, CURRENT), 100.0, "the clamp alone");
 
     let (mut w, c) = scene();
     health(&mut w, c, 100.0, 90.0);
     add(&mut w, c, TOUGH);
-    assert_eq!(property(&w, c, HEALTH, CURRENT), 90.0, "not full: the current stays");
+    assert_eq!(w.property(c, HEALTH, CURRENT), 90.0, "not full: the current stays");
 }
 
 /// Property 3: A template's lists (0x0071F1F0): each passive on as its ability is given, spells first; an ability listed twice
@@ -442,9 +442,8 @@ fn a_save_holds_the_lists_and_the_unconditional_passives_and_no_cooldown() {
     let lists = super::lists::saved_lists(&w.get(c).unwrap().abilities);
     assert_eq!(lists, [vec![DUAL_FINESSE, TOUGH], vec![SPELL], vec![SKILL]]);
     let rows = rows();
-    let saved = super::passives::saved_properties(&w, Some(&rows), w.get(c).unwrap());
-    let rows_of = w.property_rows.clone().unwrap_or_default();
-    let get = |o: &crate::world::state::object::Object, p| crate::world::properties::get(&rows_of, o, p, MODIFIER);
+    let saved = super::passives::saved_properties(Some(&rows), w.get(c).unwrap());
+    let get = |o: &crate::world::state::object::Object, p| o.properties.value(p, MODIFIER);
     assert_eq!(get(&saved, ATTACK), 0.0, "the conditional passive out");
     assert_eq!(get(&saved, ARMOUR), 11.0, "the unconditional ones in");
     assert_eq!(modifier(&w, c, ATTACK), 5.0, "the live creature as it was");

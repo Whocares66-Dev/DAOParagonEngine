@@ -8,8 +8,6 @@
 //! Every property here is exact: each result is an integer, a sum of small integers held in a float, an order, or a test
 //! of a threshold.
 
-use std::sync::Arc;
-
 use crate::frame::{CreatureHost, update_creatures};
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
@@ -22,7 +20,8 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
 use crate::test_support::{call, events};
 use crate::world::World;
-use crate::world::properties::{BASE, CURRENT, Kind, MODIFIER, Row, Rows, TOTAL};
+use crate::world::properties::definitions::{Row, Rows};
+use crate::world::properties::property::Kind;
 use crate::world::state::object::ObjectType;
 
 /// properties.gda's ids these tests use: the six attributes, health, mana or stamina, the attack (EngineLink 1), the
@@ -52,6 +51,12 @@ const ATTRIBUTE_MAX: f32 = 100.0;
 const APPEAR: i32 = 25;
 const DISAPPEAR: i32 = 26;
 const MANA_STAM_DEPLETED: i32 = 64;
+
+/// The value kinds a script names (script.ldf's `PROPERTY_VALUE_TOTAL`, `_BASE`, `_CURRENT`, `_MODIFIER`).
+const TOTAL: i32 = 1;
+const BASE: i32 = 2;
+const CURRENT: i32 = 3;
+const MODIFIER: i32 = 4;
 
 /// The rows a test's properties.gda has.
 fn rows() -> Rows {
@@ -94,7 +99,7 @@ fn rows() -> Rows {
 fn world() -> (World, u32) {
     let (mut w, area) = crate::test_support::world();
     w.slice.set_clock(|| 0);
-    w.property_rows = Some(Arc::new(rows()));
+    w.set_property_rows(rows());
     (w, area)
 }
 
@@ -329,7 +334,7 @@ fn health_written_to_zero_kills_at_once() {
 fn the_death_effect_needs_the_writers_flag_and_a_mortal_creature() {
     let (mut w, area) = world();
     let unflagged = creature(&mut w, area, 0, Vec3::ZERO);
-    Functions::new(&mut w).update_property(unflagged, HEALTH, CURRENT, -50.0);
+    Functions::new(&mut w).update_property(unflagged, HEALTH, crate::world::properties::CURRENT, -50.0);
     assert!(is_dead(&mut w, unflagged));
     assert_eq!(death_effects(&w, unflagged), 0, "no flag");
 
@@ -496,7 +501,15 @@ fn a_creature_regenerates_each_period_of_its_update_time() {
             call(&mut w, c, SET_PLOT, &[O(c), I(1)]);
         }
         if let Some((rate, combat)) = case.mana_rates {
-            crate::world::properties::restore_regeneration(&mut w, c, MANA, Some(rate), Some(combat));
+            let saved = crate::world::properties::property::SavedProperty {
+                index: MANA,
+                base: w.property(c, MANA, crate::world::properties::BASE),
+                modifier: w.property(c, MANA, crate::world::properties::MODIFIER),
+                current: Some(w.property(c, MANA, crate::world::properties::CURRENT)),
+                regen: Some(rate),
+                combat_regen: Some(combat),
+            };
+            crate::world::properties::save::load(&mut w, c, &[saved], &[], &[]);
         }
         frames(&mut w, &Sight::default(), &[16.0, case.ms]);
         let after = (get(&mut w, c, HEALTH, CURRENT), get(&mut w, c, MANA, CURRENT));
@@ -931,12 +944,97 @@ fn a_corpses_body_bag_is_made_filled_and_shown_as_the_rules_say() {
 fn a_save_keeps_the_properties_a_creature_changed() {
     let (mut w, area) = world();
     let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-    let saved = |w: &World| crate::world::properties::write_to_save(w, w.get(c).unwrap(), false).own;
+    let saved = |w: &World| {
+        let own = crate::world::properties::save::write_to_save(w, w.get(c).unwrap(), false).own;
+        own.iter().map(|s| s.index).collect::<Vec<_>>()
+    };
     assert!(saved(&w).is_empty(), "as the template left it");
     set(&mut w, c, STR, BASE, 14.0);
     assert_eq!(saved(&w), [STR]);
     set(&mut w, c, STR, BASE, 0.0);
     assert!(saved(&w).is_empty(), "back to the template's value");
+}
+
+/// 11c. A load reads each saved element back into the property at its index as the save wrote it, nothing clamped: the
+///      base, the modifier, a depletable's current (above its total too) and its regeneration ids; an index past the
+///      list is skipped (`CreatureProperties::Load` 0x00795E30, `CreaturePropertyDepletable::ReadFromSave` 0x0079D230).
+#[test]
+fn a_load_reads_the_saved_properties_back_as_written() {
+    use crate::world::properties::property::SavedProperty;
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    set(&mut w, c, HEALTH, BASE, 80.0);
+    set(&mut w, c, HEALTH, MODIFIER, 5.0);
+    set(&mut w, c, HEALTH, CURRENT, 60.0);
+    set(&mut w, c, STR, BASE, 14.0);
+    let saved = crate::world::properties::save::write_to_save(&w, w.get(c).unwrap(), false);
+    let again = creature(&mut w, area, 0, Vec3::ZERO);
+    crate::world::properties::save::load(&mut w, again, &saved.own, &[], &[]);
+    for (p, kind) in [
+        (HEALTH, BASE),
+        (HEALTH, MODIFIER),
+        (HEALTH, CURRENT),
+        (STR, BASE),
+        (STR, TOTAL),
+    ] {
+        assert_eq!(get(&mut w, again, p, kind), get(&mut w, c, p, kind), "{p} {kind}");
+    }
+    let above_total = SavedProperty {
+        index: HEALTH,
+        base: 10.0,
+        current: Some(90.0),
+        regen: Some(MANA_REGEN),
+        combat_regen: Some(0),
+        ..Default::default()
+    };
+    let past_the_list = SavedProperty {
+        index: 5000,
+        base: 1.0,
+        ..Default::default()
+    };
+    crate::world::properties::save::load(&mut w, again, &[above_total, past_the_list], &[], &[]);
+    assert_eq!(
+        get(&mut w, again, HEALTH, CURRENT),
+        90.0,
+        "not clamped to the total of 10"
+    );
+    let own = crate::world::properties::save::write_to_save(&w, w.get(again).unwrap(), false).own;
+    let health = own.iter().find(|s| s.index == HEALTH).unwrap();
+    assert_eq!((health.regen, health.combat_regen), (Some(MANA_REGEN), Some(0)));
+}
+
+/// 11d. A creature's heroic properties are made as it joins the party pool and dropped as it leaves; while it holds
+///      them a save writes each that differs from what `Create` left, which a row's limits alone do (`AddToPool`
+///      0x0063A020 into `EnsurePartyData` 0x0071CCD0 and `LoadHeroicDefinitions` 0x007966D0; `DeleteHeroicStatList`
+///      0x00796FF0; `IsModified` 0x0079C3F0).
+#[test]
+fn a_pool_members_heroic_properties_are_saved_while_it_holds_them() {
+    let (mut w, area) = world();
+    let mut rows = rows();
+    let heroic = |max| Row {
+        kind: Kind::Simple,
+        min: 0.0,
+        max,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    rows.insert(1000, heroic(0.0));
+    rows.insert(1001, heroic(9999.0));
+    rows.insert(1002, heroic(100.0));
+    w.set_property_rows(rows);
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let heroic_saved = |w: &World| {
+        let saved = crate::world::properties::save::write_to_save(w, w.get(c).unwrap(), false).heroic;
+        saved.iter().map(|s| (s.index, s.base)).collect::<Vec<_>>()
+    };
+    assert!(heroic_saved(&w).is_empty(), "no heroic properties out of the pool");
+    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
+    assert_eq!(heroic_saved(&w), [(1, 0.0), (2, 0.0)], "the rows with limits");
+    set(&mut w, c, 1002, BASE, 7.0);
+    assert_eq!(heroic_saved(&w), [(1, 0.0), (2, 7.0)]);
+    crate::game::party::membership::set_follower_state(&mut w, c, 0);
+    assert!(heroic_saved(&w).is_empty(), "dropped as it leaves");
 }
 
 /// 11b. A load leaves dead a creature with a death effect on top and health above 0, through the death (`LoadFromStruct`
