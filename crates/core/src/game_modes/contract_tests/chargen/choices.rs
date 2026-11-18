@@ -383,7 +383,7 @@ fn voice(w: &World, words: &[&str], doll: Doll) -> EventData {
         doll.is_there(),
     );
     match steps.first() {
-        Some(AppearanceAndSoundSetStep::DeliverNow(e)) => e.clone(),
+        Some(AppearanceAndSoundSetStep::DeliverNow(e)) => (**e).clone(),
         other => panic!("the first step is not the event: {other:?}"),
     }
 }
@@ -401,11 +401,11 @@ fn creations_events_are_on_the_module_or_on_object_invalid_without_one() {
         }
         let on = if module_kept.yes() { module } else { OBJECT_INVALID };
         let start = match &handle_message_char_gen_start_message(&w, 42, 0, false)[..] {
-            [CharGenStartStep::DeliverNow(e)] => e.clone(),
+            [CharGenStartStep::DeliverNow(e)] => (**e).clone(),
             other => panic!("{other:?}"),
         };
         let name = match &handle_message_char_gen_select_name_message(&w, 42, "Ana")[..] {
-            [SelectNameStep::DeliverNow(e), SelectNameStep::SetHero(42)] => e.clone(),
+            [SelectNameStep::DeliverNow(e), SelectNameStep::SetHero(42)] => (**e).clone(),
             other => panic!("{other:?}"),
         };
         let voice = voice(&w, &["130", "0", "pc_f_a"], Doll::With);
@@ -434,12 +434,12 @@ fn creations_start_refreshes_the_paperdoll_then_delivers_chargen_start() {
         handle_message_char_gen_start_message(&w, 42, 0, true),
         [
             CharGenStartStep::RefreshSourceCreature,
-            CharGenStartStep::DeliverNow(e.clone())
+            CharGenStartStep::DeliverNow(Box::new(e.clone()))
         ]
     );
     assert_eq!(
         handle_message_char_gen_start_message(&w, 42, 0, false),
-        [CharGenStartStep::DeliverNow(e)]
+        [CharGenStartStep::DeliverNow(Box::new(e))]
     );
 }
 
@@ -455,7 +455,7 @@ fn a_name_chosen_is_delivered_then_its_creature_made_the_hero() {
         e.target = w.module();
         e.objects = vec![42];
         e.strings = vec![name.into()];
-        SelectNameStep::DeliverNow(e)
+        SelectNameStep::DeliverNow(Box::new(e))
     };
 
     struct Case<'a> {

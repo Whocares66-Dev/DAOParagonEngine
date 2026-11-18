@@ -22,7 +22,7 @@ pub struct SelectAppearanceAndSoundSet {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppearanceAndSoundSetStep {
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00736EC0).
-    DeliverNow(crate::scripting::events::EventData),
+    DeliverNow(Box<crate::scripting::events::EventData>),
     /// The screen's paperdoll writes the paper creature's portrait record to the save
     /// (`GUIPaperdoll::SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x00736ECF, [`PortraitRecord::save_portrait_settings_to_player_char`]).
     SavePortraitSettingsToPlayerChar,
@@ -49,7 +49,7 @@ pub enum CharGenStartStep {
     /// 0x007366AE), where the screen has one (+0x110).
     RefreshSourceCreature,
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00736742).
-    DeliverNow(crate::scripting::events::EventData),
+    DeliverNow(Box<crate::scripting::events::EventData>),
 }
 
 /// `GUI::GUICharGen::HandleMessage_CharGenStartMessage` (0x00736680): creation's start. Where the screen has its paperdoll
@@ -69,12 +69,12 @@ pub fn handle_message_char_gen_start_message(
     if paperdoll {
         steps.push(CharGenStartStep::RefreshSourceCreature);
     }
-    steps.push(CharGenStartStep::DeliverNow(module_event(
+    steps.push(CharGenStartStep::DeliverNow(Box::new(module_event(
         module,
         CHARGEN_START,
         creature,
         mode,
-    )));
+    ))));
     steps
 }
 
@@ -98,7 +98,7 @@ pub enum SelectNameStep {
     /// name became [`UNNAMED_HERO`].
     WriteTempCharName(String),
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00737005).
-    DeliverNow(crate::scripting::events::EventData),
+    DeliverNow(Box<crate::scripting::events::EventData>),
     /// The party's hero set to the creature of that id (`GetCreatureById` 0x005D58C0 at 0x00737016, `CCParty::SetHero`
     /// 0x00630240 at 0x00737025, core's [`crate::game::party::names::set_hero`]): its first name, and the dog's by its background.
     SetHero(u32),
@@ -132,7 +132,7 @@ pub fn handle_message_char_gen_select_name_message(
     e.target = module;
     e.objects = vec![creature];
     e.strings = vec![name];
-    steps.push(SelectNameStep::DeliverNow(e));
+    steps.push(SelectNameStep::DeliverNow(Box::new(e)));
     steps.push(SelectNameStep::SetHero(creature));
     steps
 }
@@ -157,7 +157,7 @@ pub fn handle_message_char_gen_select_appearance_and_sound_set(
     e.target = module;
     e.objects = vec![message.creature];
     e.strings = vec![message.sound_set.clone()];
-    let mut steps = vec![AppearanceAndSoundSetStep::DeliverNow(e)];
+    let mut steps = vec![AppearanceAndSoundSetStep::DeliverNow(Box::new(e))];
     if paperdoll {
         steps.push(AppearanceAndSoundSetStep::SavePortraitSettingsToPlayerChar);
         steps.push(AppearanceAndSoundSetStep::CommitHeadMorph);

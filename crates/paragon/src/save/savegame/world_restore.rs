@@ -519,6 +519,18 @@ pub fn saved_events(save: &Save) -> Vec<paragon_core::world::state::ai_master::R
                 event.floats = s.data.floats.clone();
                 event.objects = s.data.objects.clone();
                 event.strings = s.data.strings.clone();
+                // Every list of the event's base, as `CScriptEvent::ReadFromSave` (0x0069CDC0) reads them: a vector is a
+                // location's position, all of a location `GetEventLocation` (0x00658470) reads.
+                event.flags = s.data.bools.clone();
+                event.locations = s
+                    .data
+                    .vectors
+                    .iter()
+                    .map(|v| paragon_core::game::commands::Location {
+                        position: paragon_core::math::Vec3::from_array(*v),
+                        ..Default::default()
+                    })
+                    .collect();
                 paragon_core::world::state::ai_master::ReadScriptEvent {
                     event,
                     script: (!s.script.is_empty()).then(|| s.script.clone()),
@@ -701,6 +713,55 @@ mod tests {
             (s.data.floats.as_slice(), s.data.objects.as_slice()),
             (&[1.0, 2.0, 3.0][..], &[42][..])
         );
+    }
+
+    /// When a save's queued script event is loaded and the game saved, the save shall immediately hold the event's lists
+    /// as they were read, each in its order. [CScriptEvent::ReadFromSave 0x0069CDC0; CScriptEvent::WriteToSave 0x0069BF70
+    /// writing its base with CDataArrays::WriteToSave 0x00A5AA60; CDataArrays has no quaternion setter, so that list is
+    /// empty]
+    #[test]
+    fn a_saved_events_lists_are_written_back_as_read() {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.world_timer = (450_162, 2_000_000);
+        let lists = daolib_sys::save::DataArrays {
+            ints: vec![3, -1],
+            floats: vec![1.5],
+            bools: vec![1, 0, 1],
+            objects: vec![42, 43],
+            strings: vec!["s".into()],
+            vectors: vec![[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]],
+            quaternions: Vec::new(),
+        };
+        save.events = vec![daolib_sys::save::SavedEvent {
+            kind: "ESCR".into(),
+            day: 450_162,
+            time: 2_001_000,
+            caller: 7,
+            target: 9,
+            id: 10,
+            script: Some(daolib_sys::save::SavedScriptEvent {
+                kind: 29,
+                creator: 7,
+                target: 9,
+                script: String::new(),
+                data: lists.clone(),
+            }),
+        }];
+        let mut world = World::default();
+        world.now = 50.0;
+        world.set_clocks(450_162, 2_000_000, 0.0);
+        restore_events(&mut world, &save);
+        let written = crate::save::capture::game_record::events_of(&world);
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].script.as_ref().expect("its data").data, lists);
     }
 
     /// A cheat used stays used (SetCheatUsedFlag 0x00643570, VERS 16007): the flag a save carries comes back on a load and

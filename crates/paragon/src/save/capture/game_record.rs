@@ -449,7 +449,8 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
 }
 
 /// The events waiting in the world's queue as the save keeps them: [`World::write_event_queue`]
-/// (`AIMaster::WriteEventQueue` 0x0064A9D0) put in the save's records.
+/// (`AIMaster::WriteEventQueue` 0x0064A9D0) put in the save's records, a script event's seven lists whole
+/// (`CScriptEvent::WriteToSave` 0x0069BF70, `CDataArrays::WriteToSave` 0x00A5AA60): its vectors its locations' positions.
 pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
     world
         .write_event_queue()
@@ -471,10 +472,10 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
                     data: DataArrays {
                         ints: e.ints.clone(),
                         floats: e.floats.clone(),
-                        bools: Vec::new(),
+                        bools: e.flags.clone(),
                         objects: e.objects.clone(),
                         strings: e.strings.clone(),
-                        vectors: Vec::new(),
+                        vectors: e.locations.iter().map(|l| l.position.to_array()).collect(),
                         quaternions: Vec::new(),
                     },
                 }

@@ -129,7 +129,7 @@ impl Select {
                 e.target = module;
                 e.objects = vec![self.creature];
                 e.ints = ints;
-                SelectStep::DeliverNow(e)
+                SelectStep::DeliverNow(Box::new(e))
             })
             .collect();
         if self.update {
@@ -146,7 +146,7 @@ impl Select {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SelectStep {
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80).
-    DeliverNow(crate::scripting::events::EventData),
+    DeliverNow(Box<crate::scripting::events::EventData>),
     /// The paper creature made again from the hero, with this kind (`RebuildPaperCreature` 0x007356F0).
     RebuildPaperCreature(i32),
     /// The paperdoll's first head preset loaded, so the sliders go back to its values (`LoadHeadPreset` 0x0080AC50).
@@ -288,7 +288,7 @@ pub enum CharGenEndStep {
     /// [`CHAR_GEN_END_TELEMETRY_VALUE`]; `ForScript_SendOnlineTelemetry` 0x0047D4D0 at 0x007FCB8E).
     SendOnlineTelemetry,
     /// The CHARGEN_END event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x007FCC16).
-    DeliverNow(crate::scripting::events::EventData),
+    DeliverNow(Box<crate::scripting::events::EventData>),
     /// The story so far recorded (`SaveGame::RecordStorySoFarLevelUp` 0x00646740, at 0x007FCCA5 or 0x007FCCBE).
     RecordStorySoFarLevelUp,
     /// The creation screen's paperdoll's portrait made again (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at 0x007FCD02).
@@ -354,7 +354,7 @@ pub fn handle_message_char_gen_end_message(
         e.target = module;
         e.objects = vec![message.creature];
         e.ints = vec![message.mode, message.exit];
-        steps.push(CharGenEndStep::DeliverNow(e));
+        steps.push(CharGenEndStep::DeliverNow(Box::new(e)));
         let hero_creature = world
             .get(hero)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);

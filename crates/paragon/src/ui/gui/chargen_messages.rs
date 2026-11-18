@@ -296,7 +296,7 @@ pub(super) fn chargen_message(
             match step {
                 SelectStep::DeliverNow(event) => {
                     let kind = event.kind;
-                    if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+                    if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, *event) {
                         warn!("character creation: event {kind}: {e}");
                     }
                 }
@@ -554,7 +554,7 @@ pub(super) fn chargen_message(
             ) {
                 if let CharGenStartStep::DeliverNow(event) = step {
                     let module = event.creator;
-                    if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+                    if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, *event) {
                         warn!("character creation: event 44: {e}");
                     }
                 }
@@ -607,7 +607,7 @@ pub(super) fn chargen_message(
                 match step {
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::DeliverNow(event) => {
                         let (kind, target) = (event.kind, event.target);
-                        if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), target, event) {
+                        if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), target, *event) {
                             warn!("character creation: event {kind}: {e}");
                         }
                     }
@@ -644,7 +644,8 @@ pub(super) fn chargen_message(
                     }
                     SelectNameStep::DeliverNow(event) => {
                         let module = event.creator;
-                        if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+                        if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, *event)
+                        {
                             warn!("character creation: event 49: {e}");
                         }
                     }

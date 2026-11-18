@@ -161,7 +161,7 @@ pub fn char_gen_end(
         match step {
             CharGenEndStep::DeliverNow(event) => {
                 let (kind, target) = (event.kind, event.target);
-                match event_now(world, install, cache, talks, target, event) {
+                match event_now(world, install, cache, talks, target, *event) {
                     Ok(ran) => {
                         log.extend(ran);
                         if let Some(after) = after_event.take() {

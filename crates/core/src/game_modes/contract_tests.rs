@@ -323,7 +323,7 @@ fn end_event(w: &World, message: &CharGenEnd) -> EventData {
     let events: Vec<&EventData> = steps
         .iter()
         .filter_map(|s| match s {
-            CharGenEndStep::DeliverNow(e) => Some(e),
+            CharGenEndStep::DeliverNow(e) => Some(e.as_ref()),
             _ => None,
         })
         .collect();

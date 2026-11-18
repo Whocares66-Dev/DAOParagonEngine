@@ -24,7 +24,14 @@ pub struct EventData {
     pub floats: Vec<f32>,
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
+    /// Its vectors (the base `CDataArrays`' +0x18, `SetVector` 0x00A5A9B0), each a location's position: the one part of a
+    /// location `GetEventLocation` (0x00658470) reads, the area being the creator's as it asks.
     pub locations: Vec<crate::game::commands::Location>,
+    /// Its flags (the base `CDataArrays`' +0xC, `SetFlag` 0x00A5B890): no script command reads or writes them, and a save's
+    /// are kept as read, since `CScriptEvent::WriteToSave` (0x0069BF70) writes every list of the base
+    /// (`CDataArrays::WriteToSave` 0x00A5AA60). The base's quaternions (+0x1C) are not held: `CDataArrays` has no setter of
+    /// them, so an event's list is empty and the save writes it empty.
+    pub flags: Vec<i32>,
     pub resources: Vec<String>,
     /// Its effects: an APPLY_EFFECT or REMOVE_EFFECT event's effect is effect 0
     /// (`GetCurrentEffect`, effects.rs).
