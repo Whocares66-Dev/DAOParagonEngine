@@ -66,4 +66,4 @@ pub use visuals::{
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
-mod tests;
+mod tests_support;
