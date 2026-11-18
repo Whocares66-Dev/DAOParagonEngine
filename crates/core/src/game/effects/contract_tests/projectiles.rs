@@ -1134,18 +1134,14 @@ fn the_impacts_objects_are_the_event_target_then_the_struck() {
     }
 }
 
-/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its location 0 where the
-/// projectile is as it raises it, in its area: for a sweep the place its step began. [RaiseAttackImpact 0x007E87C0:
-/// 0x007E8871; SweepCollision 0x007E900D before SetPosition 0x007E94BA]
+/// When a projectile raises ATTACK_IMPACT, the projectile shall immediately give it as its vector 0 where the projectile
+/// is as it raises it: for a sweep the place its step began. [RaiseAttackImpact 0x007E87C0: SetVector(0) of +0x120 at
+/// 0x007E8871, no area; SweepCollision 0x007E900D before SetPosition 0x007E94BA]
 #[test]
 fn the_impacts_place_is_where_the_projectile_is() {
-    let (mut w, id, _, area) = impacting(0);
+    let (mut w, id, _, _) = impacting(0);
     let e = land(&mut w, id).remove(0).2;
-    assert_eq!(
-        (e.locations[0].area, e.locations[0].position),
-        (area, Vec3::new(1.0, 2.0, 3.0)),
-        "a landing"
-    );
+    assert_eq!(e.locations[0].position, Vec3::new(1.0, 2.0, 3.0), "a landing");
     let (w, id, e) = turning_strike();
     assert!(near(position_of(&w, id), Vec3::new(1.0, 1.0, 0.0)), "it moved on");
     assert!(

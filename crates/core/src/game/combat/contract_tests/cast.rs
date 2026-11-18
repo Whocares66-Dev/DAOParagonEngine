@@ -525,7 +525,6 @@ fn the_fire_runs_projectile_launched_from_the_loaded_record() {
     assert_eq!(e.ints, [ARCANE_BOLT + 1], "the loaded record's ability, not the use's");
     assert_eq!(e.locations.len(), 1);
     assert_eq!(e.locations[0].position, Vec3::new(1.0, 2.0, 3.0));
-    assert_eq!(e.locations[0].area, w.get(caster).unwrap().area);
 }
 
 /// When a projectile is fired, the creature shall immediately pop its oldest loaded projectile and clear its look-at's

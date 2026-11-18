@@ -159,11 +159,10 @@ fn the_pending_step_runs_command_pending_on_the_casters_script() {
 #[test]
 fn the_pending_events_location_is_the_steps_vector() {
     let at = Vec3::new(3.0, 4.0, 0.5);
-    let (_, event, w, caster, _, _) = pending_of(Use::Bolt, at);
+    let (_, event, _, _, _, _) = pending_of(Use::Bolt, at);
     let event = event.unwrap();
     assert_eq!(event.locations.len(), 1);
     assert_eq!(event.locations[0].position, at, "not the target's place (10, 0, 0)");
-    assert_eq!(event.locations[0].area, area_of(&w, caster));
 }
 
 /// When the caster's script has answered COMMAND_PENDING, the use-ability command shall immediately allow the use only
