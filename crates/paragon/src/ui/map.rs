@@ -24,8 +24,8 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use daolib_sys::Gff4;
+use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fog::{Grid, compose};
-use paragon_core::gui::tree::Screen;
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
 use std::collections::HashMap;
@@ -644,26 +644,28 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
     }
     let mut t = tree.0.lock().unwrap();
     if want {
-        if t.front_end != 2 || t.closing || t.picker.is_some() {
+        if t.front_end != 2 || t.picker.is_some() {
             return;
         }
         *last = true;
         // OpenPrimaryWorldMap (0x006FFF40) only sends SetFullScreenGUIMessage("WorldMap"), which the handler (0x0060B260)
         // drops while the world map's GUI status is 0: the open is taken as done and nothing shows.
         let status = world.0.world_map.gui_status();
-        let refused = paragon_core::gui::screens::world_map_refused(Some(Screen::WorldMap), status); // Send, 0x006FFFB2
-        if refused {
-            // 0x006FFF40
-            return;
-        }
-        if !t.up(Screen::WorldMap) {
-            t.show_screen(Screen::WorldMap);
+        if !t.up(Screen::WorldMap)
+            && t.handle_message_set_full_screen_gui_message(
+                Screen::WorldMap.name(),
+                status,
+                world.0.game_mode_controller.mode(),
+            )
+            .is_some()
+        {
+            // Send, 0x006FFFB2
             info!("gui: world map opened (OpenPrimaryWorldMap)");
         }
     } else {
         *last = false;
-        if t.front_end == 2 && t.screen == Screen::WorldMap && !t.closing {
-            t.closing = true;
+        if t.front_end == 2 && t.up(Screen::WorldMap) {
+            t.full_screens.hide_and_unstack(Screen::WorldMap);
         }
     }
 }

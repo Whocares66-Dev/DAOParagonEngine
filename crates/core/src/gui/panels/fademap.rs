@@ -75,7 +75,7 @@ pub fn count(tree: &Tree, path: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::tree::Screen;
+    use crate::gui::full_screen::Screen;
 
     #[test]
     fn the_pins_and_their_last_state() {
@@ -87,7 +87,6 @@ mod tests {
             ..Default::default()
         };
         let mut tree = Tree {
-            screen: Screen::FadeMap,
             fademap: Some(FadeMapView {
                 pins: vec![pin("wml_fad_raw_fade", 2), pin("wml_fad_sloth", 3)],
                 last_states: vec![0, 0],
@@ -95,6 +94,7 @@ mod tests {
             }),
             ..Default::default()
         };
+        tree.full_screens.show_and_push(Screen::FadeMap);
         assert_eq!(tree.count("WorldMap.FadeMap.Locations"), 2);
         assert_eq!(tree.get("WorldMap.FadeMap.Locations.1.State").as_deref(), Some("3"));
         // The pin's `LastState` as the view gives it, not its state.

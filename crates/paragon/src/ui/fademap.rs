@@ -25,8 +25,8 @@
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
+use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::fademap::FadeMapView;
-use paragon_core::gui::tree::Screen;
 use paragon_core::world::worldmap::PinStatus;
 
 /// OpenFadeMap's screen, opened once nothing else is up and no conversation or cutscene runs; the map's pins read from the
@@ -40,19 +40,15 @@ pub(crate) fn open(
     if t.front_end != 2 {
         return;
     }
-    if world.0.interface.fade_map_asked
-        && t.screen != Screen::FadeMap
-        && !t.game_mode.is_dialog_or_cutscene()
-        && !t.popup
-    {
+    if world.0.interface.fade_map_asked && !t.up(Screen::FadeMap) && !t.game_mode.is_dialog_or_cutscene() && !t.popup {
         world.0.interface.fade_map_asked = false;
-        t.show_screen(Screen::FadeMap);
+        t.full_screens.show_only(Screen::FadeMap);
         world.0.interface.open_container = None;
         info!("gui: fade map opened");
-    } else if t.screen == Screen::FadeMap {
+    } else if t.up(Screen::FadeMap) {
         world.0.interface.fade_map_asked = false;
     }
-    if t.screen != Screen::FadeMap {
+    if !t.up(Screen::FadeMap) {
         t.fademap = None;
         return;
     }

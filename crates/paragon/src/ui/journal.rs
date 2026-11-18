@@ -20,7 +20,8 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView, Screen};
+use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView};
 
 /// The scene shown (`SetFullScreenGUI Journal`, every path to it): what it reads is made now, before the movie's first frame, and
 /// its show runs on it (0x00708280, the journal being the world's).

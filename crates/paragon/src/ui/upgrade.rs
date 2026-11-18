@@ -31,7 +31,7 @@
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui::tree::Screen;
+use paragon_core::gui::full_screen::Screen;
 
 use paragon_core::gui::panels::upgrade::item_at;
 use paragon_core::gui::panels::upgrade::view_changed;
@@ -44,7 +44,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
     if t.front_end != 2 || !world.0.interface.item_upgrade_asked {
         return;
     }
-    if t.screen == Screen::ItemUpgrade {
+    if t.up(Screen::ItemUpgrade) {
         world.0.interface.item_upgrade_asked = false;
         return;
     }
@@ -53,7 +53,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
     }
     world.0.interface.item_upgrade_asked = false;
     // SetFullScreenGUIMessage closes the full-screen GUI up before (GUI.md, "Short answers" 4).
-    t.show_screen(Screen::ItemUpgrade);
+    t.full_screens.show_only(Screen::ItemUpgrade);
     world.0.interface.open_container = None;
     info!("gui: item upgrade opened");
 }

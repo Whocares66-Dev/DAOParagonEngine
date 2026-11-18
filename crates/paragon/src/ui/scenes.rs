@@ -41,9 +41,8 @@
 
 use crate::ui::gui::{SharedTree, dispatch::Cx};
 use bevy::prelude::*;
-use paragon_core::gui::scenes::SCENES;
+use paragon_core::gui::full_screen::{SCREENS, Screen};
 use paragon_core::gui::system::edges;
-use paragon_core::gui::tree::Screen;
 
 /// What the engine does as a scene comes up or goes.
 pub(crate) type Hook = fn(&mut Cx);
@@ -82,24 +81,21 @@ pub(crate) fn hooks(
     talks: Res<crate::conversation::dialogue::talks::Talks>,
     mut job: ResMut<crate::ui::saves::SaveJob>,
     mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
-    mut was: Local<[bool; SCENES.len()]>,
+    mut was: Local<[bool; SCREENS.len()]>,
 ) {
     let now: Vec<bool> = {
         let t = tree.0.lock().unwrap();
-        SCENES
-            .iter()
-            .map(|d| d.screen != Screen::None && t.up(d.screen))
-            .collect()
+        SCREENS.iter().map(|s| t.up(*s)).collect()
     };
     let (gone, came) = edges(&mut *was, &now);
     for i in &gone {
-        info!("gui: scene {} closed", SCENES[*i].name);
+        info!("gui: scene {} closed", SCREENS[*i].name());
     }
     for i in &came {
-        info!("gui: scene {} shown", SCENES[*i].name);
+        info!("gui: scene {} shown", SCREENS[*i].name());
     }
-    let closed: Vec<Hook> = gone.into_iter().filter_map(|i| on_close(SCENES[i].screen)).collect();
-    let shown: Vec<Hook> = came.into_iter().filter_map(|i| on_show(SCENES[i].screen)).collect();
+    let closed: Vec<Hook> = gone.into_iter().filter_map(|i| on_close(SCREENS[i])).collect();
+    let shown: Vec<Hook> = came.into_iter().filter_map(|i| on_show(SCREENS[i])).collect();
     if closed.is_empty() && shown.is_empty() {
         return;
     }
@@ -123,8 +119,8 @@ mod tests {
 
     #[test]
     fn a_screen_that_goes_is_told_before_the_one_that_comes() {
-        let row = |screen| SCENES.iter().position(|d| d.screen == screen).unwrap();
-        let mut was = vec![false; SCENES.len()];
+        let row = |screen| SCREENS.iter().position(|s| *s == screen).unwrap();
+        let mut was = vec![false; SCREENS.len()];
         let mut now = was.clone();
         now[row(Screen::Options)] = true;
         assert_eq!(edges(&mut was, &now), (vec![], vec![row(Screen::Options)]));
@@ -147,8 +143,8 @@ mod tests {
     /// 0x0072EC11 to `GUIScene::Close` 0x00A55910).
     #[test]
     fn close_0x0072ec00_reverts_whenever_the_options_screen_goes() {
-        let row = |screen| SCENES.iter().position(|d| d.screen == screen).unwrap();
-        let mut was = vec![false; SCENES.len()];
+        let row = |screen| SCREENS.iter().position(|s| *s == screen).unwrap();
+        let mut was = vec![false; SCREENS.len()];
         let mut now = was.clone();
         now[row(Screen::Options)] = true;
         edges(&mut was, &now);
@@ -165,8 +161,8 @@ mod tests {
     /// The journal's `Close` (0x00707CB0) runs as its screen goes, after the base close (0x00707CD6) has taken it down.
     #[test]
     fn the_journal_runs_its_close_when_its_screen_goes() {
-        let row = SCENES.iter().position(|d| d.screen == Screen::Journal).unwrap();
-        let mut was = vec![false; SCENES.len()];
+        let row = SCREENS.iter().position(|s| *s == Screen::Journal).unwrap();
+        let mut was = vec![false; SCREENS.len()];
         let mut now = was.clone();
         now[row] = true;
         edges(&mut was, &now);

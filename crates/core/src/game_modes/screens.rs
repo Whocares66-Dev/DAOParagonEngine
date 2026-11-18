@@ -410,7 +410,7 @@ pub fn gui_death_close(interface: &mut Interface) {
 pub fn game_mode_dead_leave(interface: &mut Interface, tree: &mut crate::gui::tree::Tree) {
     gui_death_close(interface);
     tree.death_hint.clear();
-    tree.pop_all_full_screens();
+    tree.full_screens.pop_all();
 }
 
 /// Whether the full-screen screens up are the death screen's own, which ask no GUI mode: the death movie's Load game
@@ -1309,7 +1309,9 @@ mod tests {
         assert_eq!(picker_start(&w), (vec![hero], vec![hero]));
     }
 
-    use crate::gui::tree::{Screen, Tree};
+    use crate::gui::tree::Tree;
+
+    use crate::gui::full_screen::Screen;
 
     /// `GameModeDead::Leave` 0x0076E2D0: `CloseDeathScreen` (slot +0x104, 0x0076E309) runs the scene's Close, which empties
     /// the kept hint (`GUIDeath::Close` 0x0072E250).
@@ -1344,25 +1346,26 @@ mod tests {
     #[test]
     fn game_mode_dead_leave_0x0076e2d0_pops_every_full_screen() {
         let mut ui = Interface::default();
-        let mut t = Tree {
-            pushed: vec![Screen::SaveLoad],
-            ..Tree::default()
-        };
+        let mut t = Tree::default();
+        t.full_screens.show_and_push(Screen::SaveLoad);
         game_mode_dead_leave(&mut ui, &mut t);
-        assert!(t.closing, "the top told its FinishScene");
-        assert_eq!(t.top(), Screen::SaveLoad, "the top stays until its pop");
-        assert!(t.pushed.is_empty());
-        assert!(t.finishing.is_empty());
+        assert!(!t.any_screen());
+        assert_eq!(
+            t.full_screens.closed(),
+            [Screen::SaveLoad],
+            "the top closed, its FinishScene told"
+        );
 
-        let mut t = Tree {
-            pushed: vec![Screen::SaveLoad, Screen::Options],
-            ..Tree::default()
-        };
+        let mut t = Tree::default();
+        t.full_screens.show_and_push(Screen::SaveLoad);
+        t.full_screens.show_and_push(Screen::Options);
         game_mode_dead_leave(&mut ui, &mut t);
-        assert!(t.closing);
-        assert_eq!(t.top(), Screen::Options);
-        assert!(t.pushed.is_empty());
-        assert_eq!(t.finishing, [Screen::SaveLoad]);
+        assert!(!t.any_screen());
+        assert_eq!(
+            t.full_screens.closed(),
+            [Screen::Options, Screen::SaveLoad],
+            "the top first"
+        );
     }
 
     /// `PopAllFullScreens` 0x0060F240 with an empty stack: nothing closed, nothing told.
@@ -1371,8 +1374,7 @@ mod tests {
         let mut ui = Interface::default();
         let mut t = Tree::default();
         game_mode_dead_leave(&mut ui, &mut t);
-        assert!(!t.closing);
-        assert!(t.finishing.is_empty());
+        assert!(t.full_screens.closed().is_empty());
         assert_eq!(t.top(), Screen::None);
     }
 
@@ -1432,12 +1434,11 @@ mod tests {
         // The pushed screen stays up, the mode dead, until the leave: then it is closed as the top.
         let mut ui = Interface::default();
         let mut t = Tree::default();
-        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
+        t.handle_message_push_gui_screen_message(Screen::SaveLoad.name());
         assert!(pushed_over_death(false, GameMode::Dead, t.any_screen()));
-        assert!(!t.closing);
         assert_eq!(t.top(), Screen::SaveLoad);
         game_mode_dead_leave(&mut ui, &mut t);
-        assert!(t.closing);
+        assert!(!t.up(Screen::SaveLoad));
     }
 
     use crate::gui::mode_effects::PartyPickerPhase;

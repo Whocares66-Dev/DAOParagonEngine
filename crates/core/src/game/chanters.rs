@@ -1138,8 +1138,8 @@ mod tests {
     #[test]
     fn open_chanters_gui_asks_for_the_chanters_screen_and_succeeds() {
         assert_eq!(
-            crate::gui::tree::Screen::named("Chanters"),
-            Some(crate::gui::tree::Screen::Chanters)
+            crate::gui::full_screen::Screen::named("Chanters"),
+            Some(crate::gui::full_screen::Screen::Chanters)
         );
         let (mut w, _) = board_world();
         let (result, _) = show_chanters_gui(&mut w, &[Value::Int(9)]);

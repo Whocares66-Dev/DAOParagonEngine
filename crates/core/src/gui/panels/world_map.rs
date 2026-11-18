@@ -12,7 +12,8 @@
 //! the close after the load, so a journey runs headless as it does on screen.
 
 use crate::gui::GameMode;
-use crate::gui::tree::{Screen, Tree};
+use crate::gui::full_screen::Screen;
+use crate::gui::tree::Tree;
 use crate::gui::views::{Invoke, PinView};
 use crate::scripting::commands::Functions;
 use crate::world::World;
@@ -168,8 +169,8 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
     if t.map_leg == Leg::Loading && !loading {
         t.map_leg = Leg::None;
         log.push("world map: the leg's load is over: the screen closes".to_owned());
-        if matches!(t.screen, Screen::WorldMap | Screen::FadeMap) && !t.closing {
-            t.closing = true;
+        if matches!(t.top(), Screen::WorldMap | Screen::FadeMap) {
+            t.full_screens.pop();
         }
     }
     if t.map_leg == Leg::None {
@@ -215,5 +216,5 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
     poll.sent_in = Some(state);
     f.world_map_pre_transition();
     poll.leg = Leg::Sent;
-    t.hide_all();
+    t.full_screens.pop_all();
 }

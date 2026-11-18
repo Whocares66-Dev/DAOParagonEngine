@@ -29,7 +29,7 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_core::gui::tree::Screen;
+use paragon_core::gui::full_screen::Screen;
 
 use paragon_core::game_modes::screens::PARTYPICKER_INIT;
 use paragon_core::gui::GameMode;
@@ -80,7 +80,7 @@ pub(crate) fn open_step(
     }
     t.picker_phase = Default::default();
     t.fade_complete = false;
-    t.pushed.retain(|s| *s != Screen::FadeToBlackLoading);
+    t.full_screens.hide_and_unstack(Screen::FadeToBlackLoading);
     drop(t);
     let module = world.0.module();
     let mut e = paragon_core::scripting::events::EventData::new(PARTYPICKER_INIT);
@@ -104,7 +104,7 @@ pub(crate) fn open_step(
         paragon_core::game_modes::screens::picker_offered(w, &order)
     );
     let mut t = tree.0.lock().unwrap();
-    t.show_screen(Screen::PartyPicker);
+    t.full_screens.show_only(Screen::PartyPicker);
     t.picker = Some(PickerView {
         chosen: built.chosen,
         locked: built.locked,
@@ -348,9 +348,8 @@ pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, 
     t.picker = None;
     t.picker_phase = Default::default();
     t.fade_complete = false;
-    t.pushed.retain(|s| *s != Screen::FadeToBlackLoading);
-    t.closing = false;
-    t.screen = Screen::None;
+    t.full_screens.hide_and_unstack(Screen::FadeToBlackLoading);
+    t.full_screens.hide_and_unstack(Screen::PartyPicker);
     drop(t);
     close(&mut world);
 }

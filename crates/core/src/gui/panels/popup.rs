@@ -229,8 +229,8 @@ pub const ADD_IN_ANSWERS: std::ops::RangeInclusive<i64> = 1..=3;
 /// start menu (scene 0x12) is shown where it is not. That step is not taken here: Paragon's popup layer shows a box only in a
 /// game (the app's ui/popup.rs `show`, the front end 2), never over the start menu, so the box this closes was never up in
 /// the pregame.
-pub fn handle_message_gui_dialog_result_message(tree: &mut Tree, answer: i64) -> bool {
-    tree.handle_message_dialog_box_closed_message();
+pub fn handle_message_gui_dialog_result_message(tree: &mut Tree, world: &mut crate::world::World, answer: i64) -> bool {
+    tree.handle_message_dialog_box_closed_message(world);
     ADD_IN_ANSWERS.contains(&answer)
 }
 
@@ -830,10 +830,11 @@ mod tests {
     #[test]
     fn the_apps_dialog_result_closes_the_box() {
         for (answer, add_in) in [(0, false), (3, true)] {
-            let mut t = Tree::default();
-            (t.popup, t.popup_gui) = (true, true);
-            assert_eq!(handle_message_gui_dialog_result_message(&mut t, answer), add_in);
-            assert!(!t.popup && !t.popup_gui, "answer {answer}");
+            let (mut t, mut w) = (Tree::default(), crate::world::World::default());
+            t.popup = true;
+            t.show_popup_layer_alone();
+            assert_eq!(handle_message_gui_dialog_result_message(&mut t, &mut w, answer), add_in);
+            assert!(!t.popup && !t.any_screen(), "answer {answer}");
         }
     }
 }

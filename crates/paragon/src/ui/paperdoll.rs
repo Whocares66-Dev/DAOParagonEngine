@@ -53,12 +53,12 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::app::screenshot::Request;
+use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::paperdoll::{
     CHAR_GEN_SCREENSHOT_CLEAR_COLOR, CHAR_GEN_SCREENSHOT_KEEPS_ALPHA, CHAR_GEN_SCREENSHOT_SIZE,
 };
 use paragon_core::gui::portrait::Pose;
 use paragon_core::gui::portrait::{FAR, FOV, NEAR, framing};
-use paragon_core::gui::tree::Screen;
 use paragon_core::rendering::model_node::CLONE_UNAVAILABLE_LEVELS;
 use paragon_core::rendering::model_node::lod_of_band_unavailable;
 use paragon_gui::player::wgpu;
@@ -224,9 +224,10 @@ fn paperdoll(
 ) {
     let (screen, member) = {
         let tree = tree.0.lock().unwrap();
-        let page = tree.front_end == 2 && matches!(tree.screen, Screen::Inventory | Screen::CharacterRecord);
+        let page =
+            tree.front_end == 2 && matches!(tree.full_screens.base(), Screen::Inventory | Screen::CharacterRecord);
         (
-            page.then_some(tree.screen),
+            page.then_some(tree.full_screens.base()),
             tree.members.get(tree.selected).map(|m| m.id).filter(|_| page),
         )
     };

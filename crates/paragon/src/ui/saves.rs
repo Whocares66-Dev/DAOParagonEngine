@@ -938,10 +938,13 @@ pub(crate) fn inventory_let_go(t: &mut paragon_core::gui::tree::Tree, world: &mu
 }
 
 fn close_screens(world: &mut World) {
-    let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() else {
+    let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>().cloned() else {
         return;
     };
-    tree.0.lock().unwrap().close_screens();
+    let Some(mut script) = world.get_resource_mut::<crate::scripting::ScriptWorld>() else {
+        return;
+    };
+    tree.0.lock().unwrap().close_screens(&mut script.0);
 }
 
 /// An uncompressed 32-bit DDS of a picture, 320 wide (the size the screens show it at is about that).

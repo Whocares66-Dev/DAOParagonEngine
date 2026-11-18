@@ -8,8 +8,9 @@ use crate::ui::gui::screen_messages::specialisation_open;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::{Creature, Placeable, PlaceableLoc, Store};
+use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::system::handle_message_show_container_gui_message;
-use paragon_core::gui::tree::{Member, Screen, Slot, effect_icons};
+use paragon_core::gui::tree::{Member, Slot, effect_icons};
 use paragon_data::item_views::{ItemCache, gone_item_view, item_view};
 
 /// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
@@ -273,9 +274,9 @@ pub(super) fn refresh_tree(
                 ..Default::default()
             })
             .collect()
-    } else if tree.container.is_some() || matches!(tree.screen, Screen::Inventory | Screen::Store) {
+    } else if tree.container.is_some() || matches!(tree.full_screens.base(), Screen::Inventory | Screen::Store) {
         let category = tree.category;
-        let store_up = tree.screen == Screen::Store;
+        let store_up = tree.up(Screen::Store);
         let items: Vec<paragon_core::gui::tree::ItemView> = w
             .backpack(w.party())
             .iter()
@@ -294,7 +295,7 @@ pub(super) fn refresh_tree(
         Vec::new()
     };
     // The store screen's store: what OpenStore opened, its stock under the same tabs.
-    let (store_up, category) = (tree.screen == Screen::Store, tree.category);
+    let (store_up, category) = (tree.up(Screen::Store), tree.category);
     tree.store = w.interface.store.filter(|s| w.get(*s).is_some() && store_up).map(|s| {
         let (markup, markdown) = paragon_core::game::store::marks(w, s);
         let o = w.get(s);

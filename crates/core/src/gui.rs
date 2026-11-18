@@ -12,6 +12,7 @@ mod console;
 pub mod explore_actions;
 pub mod explore_targeting;
 pub mod floaty;
+pub mod full_screen;
 mod game_mode;
 pub mod hero_stats;
 pub mod levelup;
@@ -32,6 +33,8 @@ pub mod views;
 use views::Invoke;
 
 pub mod adjacent_character;
+#[cfg(test)]
+mod contract_tests;
 pub mod explore_drag_select;
 pub mod explore_target_marker;
 pub mod floaty_stats;

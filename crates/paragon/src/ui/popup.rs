@@ -81,7 +81,10 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             .and_then(|id| talks.string(id))
             .unwrap_or_default()
     };
-    t.popup_gui = switch_to_gui;
+    // The GUI mode's screen the popup layer, shown alone (`GameModeGUI::SetScreen(0x1E)` at 0x0060BAD9).
+    if switch_to_gui {
+        t.show_popup_layer_alone();
+    }
     // A script's box has the row's four labels, each column's, and a callback for each, numbered by its column (1 to 4);
     // the layer counts the labels up to the first without text (0x00709280). A box the engine builds itself (`PopupData`)
     // has its one button's label and callback set (LoadGameFromSlot 0x005DA500).
@@ -135,7 +138,7 @@ pub(crate) fn message(
 ) -> bool {
     if let Some(answer) = gui_dialog_result(message) {
         // `HandleMessage_GUIDialogResultMessage` (0x005DAA30): an add-in prompt's answer is one Paragon raises no box for.
-        if handle_message_gui_dialog_result_message(&mut tree.0.lock().unwrap(), answer) {
+        if handle_message_gui_dialog_result_message(&mut tree.0.lock().unwrap(), &mut world.0, answer) {
             warn!("gui: the add-in prompt's answer {answer}: Paragon raises no add-in prompt");
         }
         return true;
@@ -145,7 +148,10 @@ pub(crate) fn message(
     };
     let (Some(&kind), Some(&button)) = (n.first(), n.get(1)) else {
         warn!("gui: popup result without its row and button: {message}");
-        tree.0.lock().unwrap().handle_message_dialog_box_closed_message();
+        tree.0
+            .lock()
+            .unwrap()
+            .handle_message_dialog_box_closed_message(&mut world.0);
         return true;
     };
     handle_message_script_dialog_result_message(
@@ -206,7 +212,10 @@ pub(crate) fn handle_message_script_dialog_result_message(
     if refused > 0 {
         debug!("gui: {refused} popups asked over the box up: refused");
     }
-    tree.0.lock().unwrap().handle_message_dialog_box_closed_message();
+    tree.0
+        .lock()
+        .unwrap()
+        .handle_message_dialog_box_closed_message(&mut world.0);
     true
 }
 
@@ -231,7 +240,7 @@ mod tests {
         {
             let mut t = tree.0.lock().unwrap();
             t.popup = true;
-            t.popup_gui = true;
+            t.show_popup_layer_alone();
             t.written.insert("GUIPopupLayer.InputText".into(), input.into());
         }
         let mut w = paragon_core::world::World::default();
@@ -311,7 +320,7 @@ mod tests {
         let d = press(&tree, &mut world, 1, 1, None);
         assert!(d[0].2, "up during the delivery");
         let t = tree.0.lock().unwrap();
-        assert!(!t.popup && !t.popup_gui);
+        assert!(!t.popup && !t.any_screen());
     }
 
     /// `ShowPopup` 0x00606BD0 refuses a box while one is up (+0x1FA, JNZ at 0x00606BE4), and the result event runs before the
@@ -376,7 +385,7 @@ mod tests {
         let d = press(&tree, &mut world, 1, 1, None);
         assert!(d.is_empty());
         let t = tree.0.lock().unwrap();
-        assert!(t.popup && t.popup_gui);
+        assert!(t.popup && t.up(paragon_core::gui::full_screen::Screen::PopupLayer));
     }
 
     /// 0x007099E3 and 0x007099E7: true with a module, false (BL, cleared at 0x007098ED) without.

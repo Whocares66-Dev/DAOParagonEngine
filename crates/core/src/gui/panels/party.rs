@@ -2,7 +2,8 @@
 //! app's ui/party.rs (#392); the open and close rules are [`crate::game_modes::screens`].
 
 use crate::camera::camera_rig::CameraRig;
-use crate::gui::tree::{Screen, Tree};
+use crate::gui::full_screen::Screen;
+use crate::gui::tree::Tree;
 use crate::math::{Quat, Vec3};
 use crate::{gui::GameMode, world::World};
 
@@ -636,7 +637,7 @@ pub fn gui_fade_to_black_loading_on_show(t: &mut Tree) {
     if t.up(Screen::FadeToBlackLoading) {
         return;
     }
-    t.pushed.push(Screen::FadeToBlackLoading);
+    t.full_screens.show_and_push(Screen::FadeToBlackLoading);
     t.fade_complete = false;
 }
 
@@ -974,7 +975,12 @@ mod tests {
         handle_message_exit_party_picker_message(&mut t);
         assert!(t.fade_complete, "the cover is up: its OnShow is not run again");
         assert!(t.picker_phase.closing);
-        let covers = t.pushed.iter().filter(|s| **s == Screen::FadeToBlackLoading).count();
+        let covers = t
+            .full_screens
+            .ids()
+            .iter()
+            .filter(|s| **s == Screen::FadeToBlackLoading)
+            .count();
         assert_eq!(covers, 1);
     }
 
@@ -1048,7 +1054,12 @@ mod tests {
             t.fade_complete = byte;
             gui_fade_to_black_loading_on_show(&mut t);
             assert_eq!(t.fade_complete, byte);
-            let covers = t.pushed.iter().filter(|s| **s == Screen::FadeToBlackLoading).count();
+            let covers = t
+                .full_screens
+                .ids()
+                .iter()
+                .filter(|s| **s == Screen::FadeToBlackLoading)
+                .count();
             assert_eq!(covers, 1);
         }
     }
@@ -1060,7 +1071,7 @@ mod tests {
         let mut t = Tree::default();
         gui_fade_to_black_loading_on_show(&mut t);
         assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
-        t.pushed.retain(|s| *s != Screen::FadeToBlackLoading);
+        t.full_screens.hide_and_unstack(Screen::FadeToBlackLoading);
         gui_fade_to_black_loading_on_show(&mut t);
         assert!(t.up(Screen::FadeToBlackLoading));
         assert!(!t.fade_complete);
@@ -1111,7 +1122,7 @@ mod tests {
         assert!(fade_message("GUIFadeToBlackLoading.FadeComplete", &mut t));
         assert!(t.fade_complete);
         assert!(t.picker_phase.closing && !t.picker_phase.opening);
-        assert!(t.pushed.is_empty());
+        assert!(t.full_screens.is_empty());
     }
 
     /// The exit (0x00765960) shows the cover, whose OnShow 0x007281C0 clears the byte; only the cover's FadeComplete after
@@ -1189,7 +1200,12 @@ mod tests {
         assert!(first > 0);
         assert!(submit(&mut t, &mut world));
         assert!(world.take_due_for_test().is_empty());
-        let covers = t.pushed.iter().filter(|s| **s == Screen::FadeToBlackLoading).count();
+        let covers = t
+            .full_screens
+            .ids()
+            .iter()
+            .filter(|s| **s == Screen::FadeToBlackLoading)
+            .count();
         assert_eq!(covers, 1);
     }
 

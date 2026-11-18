@@ -36,7 +36,7 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
-use paragon_core::gui::tree::Screen;
+use paragon_core::gui::full_screen::Screen;
 
 /// The base game's credits entry title, the talk-table string `LocString(0x63788)` (0x0064D806).
 const CREDITS_TITLE_STRING: u32 = 0x63788;

@@ -1,7 +1,7 @@
 //! The path walk: a path's text, a list's count, an observer's value.
 
+use crate::gui::full_screen::Screen;
 use crate::gui::tree::NO_BOOK_PAGE;
-use crate::gui::tree::Screen;
 use crate::gui::tree::Tree;
 use crate::gui::tree::version_string;
 use crate::gui::views::ChainView;
@@ -56,7 +56,7 @@ impl Tree {
             return v;
         }
         // The creature the level-up works on, as `CharGenCreature`.
-        if self.screen == Screen::LevelUp
+        if self.up(Screen::LevelUp)
             && let Some(tail) = path.strip_prefix("CharGenCreature.")
         {
             let at = self.members.iter().position(|m| m.id == self.levelup)?;
@@ -1438,7 +1438,7 @@ mod tests {
     #[test]
     fn register_party_data_attributes_0x0071ab10_files_the_three_chain_lists_by_name() {
         let mut t = tree();
-        t.screen = Screen::Skills;
+        t.full_screens.show_only(Screen::Skills);
         let chain = |id: i32, state: i32| ChainView {
             entry: crate::gui::chains::ChainEntry {
                 id,

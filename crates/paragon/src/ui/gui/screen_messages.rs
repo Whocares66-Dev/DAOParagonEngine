@@ -11,9 +11,10 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::game_modes::chargen::gui_char_gen_base::AssignAbility;
 use paragon_core::gui::GameMode;
-use paragon_core::gui::screens::world_map_refused;
+use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::full_screen::Toggled;
 use paragon_core::gui::system::levelup_target;
-use paragon_core::gui::tree::{Invoke, Screen};
+use paragon_core::gui::tree::Invoke;
 
 /// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
 /// (`GameModeExplore.GUITargetedPlayer`), and the engine's primary action on another member of the party is to talk to it
@@ -67,109 +68,71 @@ pub(super) fn screen_message(
     let controlled = paragon_core::game::party::selection::controlled(&world.0);
     let who = tree.0.lock().unwrap().selected_char.unwrap_or(controlled);
     match name {
-        // `ToggleFullScreenGUI <scene>` (HandleMessage_ToggleFullScreenGUIMessage 0x0060F2A0): the scene's id from its name
-        // (an unknown name is not handled); hides the full-screen stack (`HideFullScreenGUIMessage`'s handler 0x0060B2E0:
-        // `FinishFullScreenGUIForMode` 0x0060B200, then the pop of every id) if the scene is the top of it, else shows it
-        // as `SetFullScreenGUIMessage` does (any other full-screen GUI is hidden first).
-        "ToggleFullScreenGUI" | "ToggleFullScreenGUIMessage" | "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
-            let shared = tree;
-            let mut tree = shared.0.lock().unwrap();
-            // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown). A script's
-            // `SetFullScreenGUI` there is the exe's `SetGameMode(3)` request (0x0060B260 → 0x005D5E90), which the controller keeps
-            // until the mode is over (`World::mode_request_waits`); it is shown then ([`screen_keys`] sends it again). The last
-            // one asked wins: the handler calls `GameModeGUI::SetScreen` (0x0060B2B7) at each request, though the mode request
-            // waits, and it only overwrites the mode's screen field (+0x14, 0x007183C0).
-            let asked = Screen::named(args);
-            // The toggle hides the scene on top of the stack without getting to the show (0x0060F2A0).
-            let hides = !name.starts_with("SetFullScreenGUI") && asked.is_some_and(|screen| tree.top() == screen);
-            // The key N and a script's open alike, after the toggle's hide (0x0060B260, `world_map_refused`): the refusal
-            // comes before the mode's request and the mode's screen (`JZ` at 0x0060B299 over 0x0060B2A7 and 0x0060B2C2), so
-            // a refused map asked under a conversation is not kept, and the screen kept before it stays.
-            if !hides && world_map_refused(asked, world.0.world_map.gui_status()) {
-                debug!("gui: the world map's GUI status is 0: no world map");
-                return true;
-            }
-            let status = world.0.world_map.gui_status();
-            if name.starts_with("SetFullScreenGUI") && tree.keep_full_screen_request(args, status) {
-                return true;
-            }
-            if tree.game_mode.is_dialog_or_cutscene() || tree.front_end != 2 {
-                return true;
-            }
-            match asked {
-                // The full-screen stack hidden by the hide's own handler (0x0060B2E0): the mode finished, every screen
-                // popped, the top told first (its `FinishScene`).
-                Some(_) if hides => {
-                    tree.handle_message_hide_full_screen_gui_message(&mut world.0, true);
+        // The full-screen stack's messages, core's handlers (`paragon_core::gui::full_screen`): `ToggleFullScreenGUI`
+        // (0x0060F2A0), `SetFullScreenGUI` (0x0060B260), the Tab cycles (0x006117B0, 0x00611890) and
+        // `DisplayLastFullScreenGUIMessage` (0x00611780), each answering the scene it showed, whose show hooks run here. No
+        // screen is set outside the game.
+        "ToggleFullScreenGUI"
+        | "ToggleFullScreenGUIMessage"
+        | "SetFullScreenGUIMessage"
+        | "SetFullScreenGUI"
+        | "DisplayLastFullScreenGUIMessage"
+        | "CycleFullScreenGUIRightMessage"
+        | "CycleFullScreenGUILeftMessage" => {
+            let shown = {
+                let mut t = tree.0.lock().unwrap();
+                if t.front_end != 2 {
+                    return true;
                 }
-                Some(screen) => {
-                    tree.show_screen(screen);
-                    world.0.interface.open_container = None;
-                    // The skills' and the spells' list is there before the movie's first read of it.
-                    let selected = tree.members.get(tree.selected).map(|m| m.id);
-                    drop(tree);
-                    if let Some(creature) = selected {
-                        abilities_chains(shared, world, install, cache, talks, creature);
+                let status = world.0.world_map.gui_status();
+                let mode = world.0.game_mode_controller.mode();
+                match name {
+                    "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
+                        t.handle_message_set_full_screen_gui_message(args, status, mode)
                     }
-                    // The journal's show fills its groups (0x00708280) before the movie reads them.
-                    if screen == Screen::Journal {
-                        crate::ui::journal::on_show(shared, world, talks);
+                    "DisplayLastFullScreenGUIMessage" => Some(t.handle_message_display_last_full_screen_gui_message()),
+                    "CycleFullScreenGUIRightMessage" | "CycleFullScreenGUILeftMessage" => {
+                        t.handle_message_cycle_full_screen_gui_message(name.contains("Right"))
                     }
+                    _ => match t.handle_message_toggle_full_screen_gui_message(&mut world.0, args, status) {
+                        Toggled::Shown(screen) => Some(screen),
+                        Toggled::NotHandled => return false,
+                        Toggled::Hidden | Toggled::Refused => None,
+                    },
                 }
-                None => debug!("gui: no screen {args} yet"),
+            };
+            if let Some(screen) = shown {
+                full_screen_shown(tree, world, install, cache, talks, screen);
             }
         }
-        // Tab and Shift+Tab in a menu: the next or previous of the ring, only while exactly one full-screen GUI is up (the
-        // stack +0x1E8..+0x1EC holds one id, 0x006118AC), shown as SetFullScreenGUI shows it (ShowOnlyFullScreen
-        // 0x00611740); a screen not in the ring does not cycle.
-        // `DisplayLastFullScreenGUIMessage` (0x00611780): the game into the GUI mode (`SetGameMode(3, 0, 0)`), and the last menu
-        // of the ring shown again by `ShowOnlyFullScreen` (0x00611740), the inventory before any was.
-        "DisplayLastFullScreenGUIMessage" => {
-            let last = tree.0.lock().unwrap().last_ring();
-            return screen_message(
-                &format!("SetFullScreenGUI {}", last.name()),
-                tree,
-                world,
-                install,
-                cache,
-                talks,
-            );
-        }
-        "CycleFullScreenGUIRightMessage" | "CycleFullScreenGUILeftMessage" => {
-            let next = tree.0.lock().unwrap().cycle_full_screen_gui(name.contains("Right"));
-            if let Some(next) = next {
-                return screen_message(
-                    &format!("SetFullScreenGUI {}", next.name()),
-                    tree,
-                    world,
-                    install,
-                    cache,
-                    talks,
-                );
-            }
-        }
-        // A screen over the one up (the Escape menu's Save Game and Load Game), and a hide of one by its name.
+        // A screen over the one up (the Escape menu's Save Game and Load Game): `PushGUIScreenMessage` (0x00610D20).
         "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
             let mut tree = tree.0.lock().unwrap();
-            match Screen::named(args) {
-                Some(screen) => tree.handle_message_push_gui_screen_message(screen),
+            if !tree.handle_message_push_gui_screen_message(args) {
                 // A screen Paragon has not (the start menu's downloadable content and player profile): the menu, which hid
                 // its buttons for it, has them back, as if it had been closed at once.
-                None if tree.front_end == 0 => {
+                if tree.front_end == 0 {
                     debug!("gui: no screen {args}: the start menu's buttons back");
                     tree.invokes
                         .push(Invoke::new("startmenu2", "StartMenu", "ShowContents"));
+                } else {
+                    warn!("gui: no screen {args} to push");
                 }
-                None => warn!("gui: no screen {args} to push"),
             }
         }
-        // (The item examined's Close sends `GUI.HideGUIScreen ItemExamine`, ItemExamine.as.) A hide of one screen by its name is
-        // `HideAndUnstack` (0x0060FAC0): the scene closed by id and taken off the full-screen stack; `PopGUIScreenMessage`
-        // (0x0060F270) is the stack's top popped, and the mode finished (`FinishFullScreenGUIForMode`) when the stack is empty
-        // (screen_keys' Escape).
+        // A hide of one screen by its name (the item examined's Close sends `GUI.HideGUIScreen ItemExamine`):
+        // `HideGUIScreenMessage` (0x0060FAF0); Escape's `PopGUIScreenMessage` (0x0060F270) pops the top.
         "GameModeController.HideGUIScreen" | "HideGuiScene" | "HideGUIScreen" => {
-            tree.0.lock().unwrap().handle_message_hide_gui_screen_message(args);
+            tree.0
+                .lock()
+                .unwrap()
+                .handle_message_hide_gui_screen_message(&mut world.0, args);
         }
+        "PopGUIScreenMessage" => tree
+            .0
+            .lock()
+            .unwrap()
+            .handle_message_pop_gui_screen_message(&mut world.0),
         // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer): the popup movie is told to
         // show it, and takes the pointer and the keys until a button is pressed (`HandleMessage_ShowDialogBoxMessage` 0x0060BB60:
         // the popup layer made sure of, then `PopupLayer.ShowDialogBoxFromGame` if its movie is found).
@@ -187,7 +150,7 @@ pub(super) fn screen_message(
                 tree.invokes.push(call);
             }
             if name == "InvokeCallback" {
-                tree.handle_message_dialog_box_closed_message();
+                tree.handle_message_dialog_box_closed_message(&mut world.0);
             }
         }
         // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
@@ -242,9 +205,11 @@ pub(super) fn screen_message(
             );
         }
         // Every dialog result's (0x0060FB50).
-        "DialogBoxClosed" | "DialogBoxClosedMessage" => {
-            tree.0.lock().unwrap().handle_message_dialog_box_closed_message()
-        }
+        "DialogBoxClosed" | "DialogBoxClosedMessage" => tree
+            .0
+            .lock()
+            .unwrap()
+            .handle_message_dialog_box_closed_message(&mut world.0),
         // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is run at once
         // on the module with the creature as object 0, and sys_chargen applies it. `GUILevelUp::HandleMessage_CharGenStartMessage`
         // 0x00733D10 raises event 0x2C with the message's creature (+4) as object 0 and its int (+8) as int 0, and
@@ -318,7 +283,7 @@ pub(super) fn screen_message(
             run_event(world, install, cache, talks, event);
         }
         "GUICharGen.CharGenAssignAttribute" | "GUICharGen.CharGenAssignAbility"
-            if tree.0.lock().unwrap().screen == Screen::LevelUp =>
+            if tree.0.lock().unwrap().up(Screen::LevelUp) =>
         {
             let (Some(&creature), Some(&a), Some(&b)) = (n.first(), n.get(1), n.get(2)) else {
                 return true;
@@ -529,6 +494,30 @@ pub(super) fn screen_message(
     true
 }
 
+/// A full-screen scene a message has shown: what its show does that needs the install and the scripts. Any loot panel is let
+/// go; the skills' and the spells' list is made before the movie's first read of it; the journal's show fills its groups
+/// (0x00708280) before the movie reads them.
+fn full_screen_shown(
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    screen: Screen,
+) {
+    world.0.interface.open_container = None;
+    let selected = {
+        let t = tree.0.lock().unwrap();
+        t.members.get(t.selected).map(|m| m.id)
+    };
+    if let Some(creature) = selected {
+        abilities_chains(tree, world, install, cache, talks, creature);
+    }
+    if screen == Screen::Journal {
+        crate::ui::journal::on_show(tree, world, talks);
+    }
+}
+
 /// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has and can
 /// learn) and served under `CharGenCreature.Stats`. The handlers' `GetCreatureById` (0x005D58C0) is called at 0x007180A0
 /// (`GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090) and at 0x0071945F (`GameModeCharGen`'s 0x00719450).
@@ -606,7 +595,7 @@ fn abilities_chains(
 ) {
     let kind = {
         let t = tree.0.lock().unwrap();
-        match t.screen {
+        match t.full_screens.base() {
             Screen::Skills => 3,
             Screen::SpellsTalents => match t.members.iter().find(|m| m.id == creature) {
                 Some(m) if m.class_has_mana => 2,
@@ -642,7 +631,7 @@ pub(super) fn levelup_chains(
 ) {
     let (creature, mode, kinds) = {
         let tree = tree.0.lock().unwrap();
-        if tree.screen == Screen::LevelUp {
+        if tree.up(Screen::LevelUp) {
             (tree.levelup, 2, vec![1, 2, 3])
         } else if let Some((id, kind)) = paragon_core::gui::panels::abilities::kind_of_selected(&tree) {
             (id, paragon_core::gui::panels::abilities::SPELLBOOK, vec![kind])
@@ -750,13 +739,13 @@ pub(super) fn screen_keys(
     // A screen asked for during a conversation or a cutscene is shown when the mode that held its request is over.
     if tree.front_end == 2
         && !tree.game_mode.is_dialog_or_cutscene()
-        && let Some(screen) = tree.pending_screen.take()
+        && let Some(screen) = tree.full_screens.take_waiting()
     {
         messages
             .0
             .lock()
             .unwrap()
-            .push(format!("GUI.SetFullScreenGUI {screen}"));
+            .push(format!("GUI.SetFullScreenGUI {}", screen.name()));
     }
     // The creation screen's key for going back a page (`CharGenGoBackMessage`, GameModeCharGen's group): the mode's handler
     // (0x007192A0) invokes `CharGen.GoBack` on the creation movie.
@@ -787,7 +776,7 @@ pub(super) fn screen_keys(
             KeyMessage::ToggleScreen("MainMenu") => menu = true,
             // No navbar button for the world map: the navbar's are CharacterRecord to MainMenu, Map the area's.
             KeyMessage::ToggleScreen(scene) => {
-                if !tree.popup && tree.screen != Screen::MainMenu && tree.pushed.is_empty() {
+                if !tree.popup && !tree.up(Screen::MainMenu) && tree.full_screens.ids().len() <= 1 {
                     out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
                 }
             }
@@ -815,23 +804,23 @@ pub(super) fn screen_keys(
     }
     // Dead, the one binding is PopGUIScreenMessage: Escape closes the load screen pushed over the death screen.
     if tree.game_mode == GameMode::Dead {
-        if escape && let Some(top) = tree.pushed.last() {
+        if escape && tree.any_screen() {
+            let top = tree.top();
             out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
         }
         return;
     }
     // (Nor while the world map animates a travel: its movie has pushed the DisableAll context.)
     if (escape || menu)
-        && !tree.closing
         && !tree.popup
-        && tree.screen != Screen::PartyPicker
+        && !tree.up(Screen::PartyPicker)
         && tree.map_leg == paragon_core::gui::panels::world_map::Leg::None
     {
-        if let Some(top) = tree.pushed.last() {
-            out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
-        } else if tree.screen == Screen::MainMenu {
+        if tree.full_screens.ids().len() > 1 {
+            out.push(format!("GameModeController.HideGUIScreen {}", tree.top().class()));
+        } else if tree.up(Screen::MainMenu) {
             out.push("GameModeController.HideGUIScreen MainMenu".into());
-        } else if tree.screen != Screen::None || tree.container.is_some() {
+        } else if tree.any_screen() || tree.container.is_some() {
             out.push("GUI.HideFullScreenGUI".into());
         } else if menu {
             // The explore context's own binding: the Escape menu.

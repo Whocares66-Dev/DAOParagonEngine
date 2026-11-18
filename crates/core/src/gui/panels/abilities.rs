@@ -25,7 +25,8 @@
 //! creature selected, ahead of the movie's read (`gui::levelup_chains`).
 
 use crate::game::abilities::held::{SKILL, SPELL, TALENT};
-use crate::gui::tree::{Screen, Tree};
+use crate::gui::full_screen::Screen;
+use crate::gui::tree::Tree;
 use crate::gui::views::Member;
 
 /// FindAbilityChains' mode for the book (`SharedLibrary.Ability.DISPLAYMODE_SPELLBOOK`).
@@ -39,7 +40,7 @@ pub const SPELLBOOK: i32 = 4;
 /// Left: the show with no controlled creature (the `JZ` at 0x0072FF6D), which writes neither the file nor the attribute.
 /// The book opens only in game (the navbar, the keys K and P), where the party controls a creature; this answers none.
 pub fn kind(tree: &Tree) -> Option<i32> {
-    match tree.screen {
+    match tree.full_screens.base() {
         Screen::Skills => Some(SKILL),
         Screen::SpellsTalents => {
             let m = tree.members.iter().find(|m| m.id == tree.last_controlled)?;
@@ -59,7 +60,7 @@ pub fn spells_or_talents(creature: &Member) -> i32 {
 /// choice as [`spells_or_talents`] for the selected creature (`Attributes.27`, the class table's `bUsesMana`).
 pub fn kind_of_selected(tree: &Tree) -> Option<(u32, i32)> {
     let m = tree.members.get(tree.selected)?;
-    match tree.screen {
+    match tree.full_screens.base() {
         Screen::Skills => Some((m.id, SKILL)),
         Screen::SpellsTalents => Some((m.id, spells_or_talents(m))),
         _ => None,
@@ -104,7 +105,7 @@ mod tests {
     #[test]
     fn gui_skills_on_show_0x0072fbb0_sets_ability_scene_to_skills() {
         let mut tree = Tree::default();
-        tree.show_screen(Screen::Skills);
+        tree.full_screens.show_only(Screen::Skills);
         assert_eq!(kind(&tree), Some(SKILL));
         assert_eq!(tree.get("GUI.AbilityScene"), Some(SKILL.to_string()));
     }
@@ -113,10 +114,9 @@ mod tests {
     /// common show: the Skills scene plays the movie the spells' scene plays, and no `skills` movie.
     #[test]
     fn gui_skills_on_show_0x0072fbb0_gives_the_scene_the_abilities_file() {
-        use crate::gui::scenes::{def, of_movie};
-        assert_eq!(def(Screen::Skills).movie, "abilities");
-        assert_eq!(def(Screen::Skills).movie, def(Screen::SpellsTalents).movie);
-        assert_eq!(of_movie("skills"), Screen::None);
+        assert_eq!(Screen::Skills.movie(), "abilities");
+        assert_eq!(Screen::Skills.movie(), Screen::SpellsTalents.movie());
+        assert_eq!(Screen::of_movie("skills"), Screen::None);
     }
 
     /// The show ends in the common `GUIScene::OnShow` (0x00A55820 at 0x0072FC32): the Skills screen is the one up, an
@@ -125,8 +125,8 @@ mod tests {
     fn gui_skills_on_show_0x0072fbb0_shows_the_scene() {
         let mut tree = Tree::default();
         assert_eq!(get(&tree, "GUI.AbilityScene"), None);
-        tree.show_screen(Screen::Skills);
-        assert_eq!(tree.screen, Screen::Skills);
+        tree.full_screens.show_only(Screen::Skills);
+        assert_eq!(tree.full_screens.base(), Screen::Skills);
         assert!(tree.abilities_up());
         assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SKILL.to_string()));
     }
@@ -141,7 +141,7 @@ mod tests {
                 selected: 0,
                 ..Tree::default()
             };
-            tree.show_screen(Screen::Skills);
+            tree.full_screens.show_only(Screen::Skills);
             assert_eq!(kind(&tree), Some(SKILL), "{} members", members.len());
             assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SKILL.to_string()));
         }
@@ -157,9 +157,9 @@ mod tests {
                 last_controlled: 7,
                 ..Tree::default()
             };
-            tree.show_screen(Screen::Skills);
+            tree.full_screens.show_only(Screen::Skills);
             let skills = kind(&tree);
-            tree.show_screen(Screen::SpellsTalents);
+            tree.full_screens.show_only(Screen::SpellsTalents);
             assert!(kind(&tree).is_some());
             assert_ne!(kind(&tree), skills, "class has mana: {mana}");
         }
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn gui_spells_talents_on_show_0x0072ff10_mana_class_reads_spells() {
         let mut tree = party(true, false);
-        tree.show_screen(Screen::SpellsTalents);
+        tree.full_screens.show_only(Screen::SpellsTalents);
         assert_eq!(kind(&tree), Some(SPELL));
         assert_eq!(tree.get("GUI.AbilityScene"), Some(SPELL.to_string()));
     }
@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn gui_spells_talents_on_show_0x0072ff10_class_without_mana_reads_talents() {
         let mut tree = party(false, true);
-        tree.show_screen(Screen::SpellsTalents);
+        tree.full_screens.show_only(Screen::SpellsTalents);
         assert_eq!(kind(&tree), Some(TALENT));
         assert_eq!(tree.get("GUI.AbilityScene"), Some(TALENT.to_string()));
     }
@@ -210,7 +210,7 @@ mod tests {
     fn gui_spells_talents_on_show_0x0072ff10_follows_the_controlled_creature_not_the_selected() {
         for (controlled, follower, want) in [(true, false, SPELL), (false, true, TALENT)] {
             let mut tree = party(controlled, follower);
-            tree.show_screen(Screen::SpellsTalents);
+            tree.full_screens.show_only(Screen::SpellsTalents);
             tree.set_selected_char(Some(8));
             assert_eq!(tree.selected, 1);
             assert_eq!(kind(&tree), Some(want), "controlled has mana: {controlled}");
@@ -222,10 +222,9 @@ mod tests {
     /// common show: the spells' scene plays the movie the Skills scene plays.
     #[test]
     fn gui_spells_talents_on_show_0x0072ff10_gives_the_scene_the_abilities_file() {
-        use crate::gui::scenes::{def, of_movie};
-        assert_eq!(def(Screen::SpellsTalents).movie, "abilities");
-        assert_eq!(def(Screen::SpellsTalents).movie, def(Screen::Skills).movie);
-        assert_eq!(of_movie("spellstalents"), Screen::None);
+        assert_eq!(Screen::SpellsTalents.movie(), "abilities");
+        assert_eq!(Screen::SpellsTalents.movie(), Screen::Skills.movie());
+        assert_eq!(Screen::of_movie("spellstalents"), Screen::None);
     }
 
     /// The show ends in the common `GUIScene::OnShow` (0x00A55820 at 0x0072FFDD): the SpellsTalents screen is the one up,
@@ -234,8 +233,8 @@ mod tests {
     fn gui_spells_talents_on_show_0x0072ff10_shows_the_scene() {
         let mut tree = party(true, false);
         assert_eq!(get(&tree, "GUI.AbilityScene"), None);
-        tree.show_screen(Screen::SpellsTalents);
-        assert_eq!(tree.screen, Screen::SpellsTalents);
+        tree.full_screens.show_only(Screen::SpellsTalents);
+        assert_eq!(tree.full_screens.base(), Screen::SpellsTalents);
         assert!(tree.abilities_up());
         assert_eq!(get(&tree, "GUI.AbilityScene"), Some(SPELL.to_string()));
     }
@@ -252,7 +251,7 @@ mod tests {
     #[test]
     fn gui_spells_talents_on_show_0x0072ff10_chains_follow_the_selected_creature() {
         let mut tree = party(true, false);
-        tree.show_screen(Screen::SpellsTalents);
+        tree.full_screens.show_only(Screen::SpellsTalents);
         assert_eq!(kind_of_selected(&tree), Some((7, SPELL)));
         tree.set_selected_char(Some(8));
         assert_eq!(kind_of_selected(&tree), Some((8, TALENT)));

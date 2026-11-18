@@ -2,7 +2,9 @@
 //! is up, and the screen's own copy changed as a rune goes in or out. The scene's reading is at the head of the app's
 //! ui/upgrade.rs, which opens it and takes its messages into the world.
 
-use crate::gui::tree::{ItemView, Screen, Tree};
+use crate::gui::tree::{ItemView, Tree};
+
+use crate::gui::full_screen::Screen;
 
 /// What the screen reads beyond the members: the party's backpack in its own order (`Party.Backpack`), and the items of
 /// the members' other weapon sets with their owners (`GUIItemUpgrade.InactiveWeaponSet*`).
@@ -218,13 +220,13 @@ mod tests {
         m.equipment.insert(0, sword);
         let mut tree = Tree {
             members: vec![m],
-            screen: Screen::ItemUpgrade,
             upgrade: Some(UpgradeView {
                 backpack: vec![rune(20)],
                 inactive: Vec::new(),
             }),
             ..Default::default()
         };
+        tree.full_screens.show_and_push(Screen::ItemUpgrade);
         assert_eq!(tree.count("Party.Members.0.Equipment.0.RuneSlots"), 2);
         assert_eq!(tree.get("Party.Members.0.Equipment.0.RuneSlots.0"), None);
         assert_eq!(tree.get("Party.Members.0.Equipment.0.RuneSlots.1"), Some("21".into()));
@@ -382,15 +384,22 @@ mod tests {
         assert!(lists.iter().all(|(_, owner)| *owner != hero));
     }
 
+    fn upgrade_tree_without_lists() -> Tree {
+        let mut t = Tree::default();
+        t.full_screens.show_only(Screen::ItemUpgrade);
+        t
+    }
+
     fn upgrade_tree(inactive: Vec<(ItemView, u32)>) -> Tree {
-        Tree {
-            screen: Screen::ItemUpgrade,
+        let mut t = Tree {
             upgrade: Some(UpgradeView {
                 backpack: Vec::new(),
                 inactive,
             }),
             ..Default::default()
-        }
+        };
+        t.full_screens.show_only(Screen::ItemUpgrade);
+        t
     }
 
     /// `GUIItemUpgrade`'s constructor (0x00730490) registers the scene as the token `GUIItemUpgrade` (0x00B1A2A0, SetObject at
@@ -403,7 +412,7 @@ mod tests {
         };
         let mut tree = upgrade_tree(vec![(item, 3)]);
         assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0"), Some("7".into()));
-        tree.screen = Screen::None;
+        tree.full_screens.pop_all();
         assert_eq!(get(&tree, "GUIItemUpgrade.InactiveWeaponSetItems.0"), None);
         assert_eq!(count(&tree, "GUIItemUpgrade.InactiveWeaponSetItems"), None);
     }
@@ -467,7 +476,7 @@ mod tests {
     fn gui_item_upgrade_close_0x00730440_takes_the_scene_down() {
         let mut tree = upgrade_tree(vec![(rune(1), 5)]);
         assert!(tree.up(Screen::ItemUpgrade));
-        tree.hide_all();
+        tree.full_screens.pop_all();
         assert!(!tree.up(Screen::ItemUpgrade));
         assert!(!tree.any_screen());
     }
@@ -478,7 +487,7 @@ mod tests {
     fn gui_item_upgrade_close_0x00730440_empties_the_items() {
         let mut tree = upgrade_tree(vec![(rune(1), 5), (rune(2), 6)]);
         assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems"), 2);
-        tree.hide_all();
+        tree.full_screens.pop_all();
         assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems"), 0);
         assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0"), None);
         assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.1.Name"), None);
@@ -493,7 +502,7 @@ mod tests {
             tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.0.ID"),
             Some("5".into())
         );
-        tree.hide_all();
+        tree.full_screens.pop_all();
         assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetOwners"), 0);
         assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.0.ID"), None);
         assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetOwners.1.ID"), None);
@@ -503,14 +512,8 @@ mod tests {
     /// already empty, or that never had them made, leaves them empty.
     #[test]
     fn gui_item_upgrade_close_0x00730440_leaves_empty_lists_empty() {
-        for mut tree in [
-            upgrade_tree(Vec::new()),
-            Tree {
-                screen: Screen::ItemUpgrade,
-                ..Default::default()
-            },
-        ] {
-            tree.hide_all();
+        for mut tree in [upgrade_tree(Vec::new()), upgrade_tree_without_lists()] {
+            tree.full_screens.pop_all();
             assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetItems"), 0);
             assert_eq!(tree.count("GUIItemUpgrade.InactiveWeaponSetOwners"), 0);
             assert_eq!(tree.get("GUIItemUpgrade.InactiveWeaponSetItems.0"), None);

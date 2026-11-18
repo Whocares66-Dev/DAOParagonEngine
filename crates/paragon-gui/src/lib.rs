@@ -3,6 +3,8 @@
 
 pub mod atlas;
 pub mod bridge;
+#[cfg(test)]
+mod contract_tests;
 pub mod gfx;
 pub mod ime;
 pub mod input;

@@ -13,8 +13,9 @@
 //!   (Setup 0x007BB890, at 0x007BB9D6), so a waypoint turned 30 degrees, facing (-0.5, 0.866, 0), leaves the figure turned
 //!   half a degree: it faces the camera. The buttons and the drag turn it from there, each by a quaternion multiplied on.
 
+use super::full_screen::Screen;
 use super::portrait::fit_distance;
-use super::tree::{Screen, Tree};
+use super::tree::Tree;
 use crate::ai::ai_slice::SECONDS_PER_MS;
 use crate::app::screenshot::{ImageFormat, Request};
 use crate::camera::camera_rig::CameraRig;
@@ -100,7 +101,7 @@ const FRONT_END_GAME: u8 = 2;
 pub fn update_runs(tree: &Tree) -> bool {
     match tree.front_end {
         FRONT_END_CREATION => true,
-        FRONT_END_GAME => matches!(tree.screen, Screen::Inventory | Screen::CharacterRecord),
+        FRONT_END_GAME => matches!(tree.full_screens.base(), Screen::Inventory | Screen::CharacterRecord),
         _ => false,
     }
 }
@@ -1437,10 +1438,13 @@ mod tests {
     /// no screen up and the book's other pages have no paperdoll to update.
     #[test]
     fn update_0x007b4bb0_runs_only_while_a_screen_with_a_paperdoll_is_up() {
-        let tree = |front_end, screen| Tree {
-            front_end,
-            screen,
-            ..Tree::default()
+        let tree = |front_end, screen| {
+            let mut t = Tree {
+                front_end,
+                ..Tree::default()
+            };
+            t.full_screens.show_only(screen);
+            t
         };
         assert!(update_runs(&tree(1, Screen::None)), "character creation");
         assert!(update_runs(&tree(2, Screen::Inventory)));

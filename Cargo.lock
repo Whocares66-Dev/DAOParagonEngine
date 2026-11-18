@@ -5237,6 +5237,7 @@ dependencies = [
  "flate2",
  "futures",
  "image",
+ "paragon-core",
  "ruffle_core",
  "ruffle_render",
  "ruffle_render_wgpu",

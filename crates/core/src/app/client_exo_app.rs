@@ -237,10 +237,10 @@ mod tests {
     /// (0x005DD4F6..0x005DD4FD).
     #[test]
     fn return_to_start_menu_0x005dd310_gives_the_data_the_credits_scene_or_none() {
-        use crate::gui::{scenes, screens::NO_PREGAME_SCENE, tree::Screen};
+        use crate::gui::{full_screen::Screen, screens::NO_PREGAME_SCENE};
         let mut w = World::default();
         w.return_to_start_menu(true);
-        assert_eq!(w.interface.pregame_scene, scenes::def(Screen::Credits).id);
+        assert_eq!(w.interface.pregame_scene, Screen::Credits.id());
         w.return_to_start_menu(false);
         assert_eq!(w.interface.pregame_scene, NO_PREGAME_SCENE);
     }

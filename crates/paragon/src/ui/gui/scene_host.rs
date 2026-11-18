@@ -9,8 +9,7 @@ use crate::ui::gui::movies::MovieNode;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::gui::GameMode;
-use paragon_core::gui::system::keeps_world_map_up;
-use paragon_core::gui::tree::Screen;
+use paragon_core::gui::full_screen::Screen;
 
 /// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's book-frame
 /// bit): in over 0.25 s, out over 1 s (lib-agent-2), off on the book back's close (`GUIBookback::Close` 0x00717090), the rule
@@ -159,88 +158,18 @@ pub(super) fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>
     }
 }
 
-/// A full-screen screen up runs GameModeGUI (3, #202): its coming asks for the mode (`World::ask_gui_mode`), which the
-/// controller's next update enters (`GameModeGUI::Enter` 0x007187D0 pauses, recording whether the game was paused
-/// already), and its going finishes it (`World::finish_gui_mode`), so the next update leaves it for the standing base mode
-/// (`GameModeGUI::Leave` 0x007188C0: the tutorial box goes off, #200; the game unpaused unless it was paused at the entry,
-/// 0x007189A4). Once the mode is entered the enter's default character is selected (0x007188A3). A mode that takes 3 away
-/// by itself (a conversation, a cutscene, a load) is that leave too: the screens popped ([`pop_full_screens`]), but for a
-/// load whose loading screen is the world map (kinds 4, 5, 7), which keeps the map up.
+/// The GUI mode as the screens make it (core's [`paragon_core::gui::tree::Tree::follow_gui_mode`]): asked for by a screen up, finished by the last
+/// going, its enter's default character selected and its leave's screens popped.
 pub(super) fn screen_pause(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
-    mut was_up: Local<bool>,
-    mut entered: Local<bool>,
-    mut over_death: Local<bool>,
+    mut follow: Local<paragon_core::gui::full_screen::GuiModeFollow>,
 ) {
-    let up = {
-        let tree = tree.0.lock().unwrap();
-        // The load screen the death screen pushed over itself asks no GUI mode (core's `pushed_over_death`): the dead mode
-        // stays under it, and its leave (0x0076E2D0) is what pops it.
-        *over_death = paragon_core::game_modes::screens::pushed_over_death(
-            *over_death,
-            world.0.game_mode_controller.mode(),
-            tree.any_screen(),
-        );
-        // The party picker is its own mode (12, gui_party.rs), not GameModeGUI, and the level-up screen is character
-        // creation's (11), shown by its enter (`ShowOnlyFullScreen(0x2E)` at 0x00719652, `chargen_mode`), which asks for no
-        // GUI mode. A script's box switches to this mode to be shown (`ShowPendingDialogBox` 0x0060BA80).
-        tree.front_end == 2
-            && (tree.popup_gui
-                || (!matches!(tree.screen, Screen::PartyPicker | Screen::LevelUp)
-                    && ((tree.any_screen() && !*over_death) || tree.container.is_some())))
-    };
-    // The screens as they stand now, which the switch the enter or the leave makes asks of them (`OnGameModeChanged`
-    // runs after the scene is shown: the exe's show comes first, its mode request is taken at the controller's next update).
-    tree.0.lock().unwrap().report_screens(&mut world.0.interface);
-    let mode = world.0.game_mode_controller.mode();
-    if std::mem::replace(&mut *was_up, up) != up {
-        *entered = false;
-        if up {
-            world.0.ask_gui_mode();
-        } else {
-            world.0.finish_gui_mode();
-        }
-        return;
-    }
-    if !up {
-        return;
-    }
-    if mode == GameMode::Gui && !*entered {
-        *entered = true;
-        // The enter's `SelectDefaultCharacter` (0x0060C890, at 0x007188A3): the follower asked for, once, else the controlled
-        // creature unless it is a summon (0x0060C906: `GetSummonEffectObject`).
-        let controlled = paragon_core::game::party::selection::controlled(&world.0);
-        let redirect = world.0.get(controlled).and_then(|o| {
-            // The summon link is collected by its type alone (`GetSummonEffectObject` 0x006BCE50): no validity asked.
-            paragon_core::game::effects::holder::summon_redirect(
-                o.effects.with_invalid(),
-                controlled,
-                paragon_core::game::party::membership::in_pool(&world.0, controlled),
-                true,
-            )
-        });
-        tree.0.lock().unwrap().select_default_character(redirect);
-    } else if mode != GameMode::Gui && *entered {
-        *entered = false;
-        // A world map's load (loading kinds 4, 5, 7, kept through the area load steps' kind 6) only keeps its screens up
-        // for the load's own steps.
-        let interface = &world.0.interface;
-        let mut t = tree.0.lock().unwrap();
-        let map_loading = mode == GameMode::Loading && interface.loading_world_map_asked;
-        let map_loading = keeps_world_map_up(
-            map_loading,
-            t.screen == Screen::WorldMap,
-            world.0.world_map.travel_state().number(),
-        );
-        if !map_loading {
-            t.pop_full_screens();
-        }
-    }
+    tree.0.lock().unwrap().follow_gui_mode(&mut world.0, &mut follow);
 }
 
 /// `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default character
-/// (0x0070E959, [`Tree::select_default_character`]): a follower the screens' arrows
+/// (0x0070E959, [`paragon_core::gui::tree::Tree::select_default_character`]): a follower the screens' arrows
 /// left selected goes back to the controlled creature. Not in the GUI mode, so no summon's redirect (0x0060C8FF).
 pub(super) fn explore_select_default(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut mode: Local<GameMode>) {
     let now = world.0.game_mode_controller.mode();
@@ -343,8 +272,8 @@ fn chargen_mode(tree: &SharedTree, world: &mut paragon_core::world::World, insid
     if now && !*inside {
         let mut t = tree.0.lock().unwrap();
         let enter = paragon_core::gui::mode_effects::game_mode_char_gen_entered(world, &mut t);
-        if enter.screen == paragon_core::gui::scenes::def(Screen::LevelUp).id {
-            t.show_screen(Screen::LevelUp);
+        if enter.screen == Screen::LevelUp.id() {
+            t.full_screens.show_only(Screen::LevelUp);
             world.interface.open_container = None;
         } else if t.front_end != 1 {
             drop(t);
@@ -431,7 +360,7 @@ mod tests {
         );
         let paused = app.world().resource::<ScriptWorld>().0.paused();
         let t = tree.0.lock().unwrap();
-        Some((t.screen, t.levelup, paused))
+        Some((t.full_screens.base(), t.levelup, paused))
     }
 
     /// STARTCHARGEN (0x0066B0E0) takes the GetValue path only with auto level-up on (`GetAutoLevelUp` not 0): with it off,
@@ -501,7 +430,7 @@ mod tests {
         world.tick(0.0);
         let mut inside = false;
         chargen_mode(&tree, &mut world, &mut inside);
-        assert_eq!(tree.0.lock().unwrap().screen, Screen::LevelUp);
+        assert_eq!(tree.0.lock().unwrap().full_screens.base(), Screen::LevelUp);
         assert!(world.interface.animation_pause.paused());
         assert!(world.finish_chargen(true));
         world.tick(0.0);
@@ -548,7 +477,7 @@ mod tests {
         app.update();
         assert_eq!(tree.0.lock().unwrap().hud, Hud::Up);
         assert!(app.world().resource::<ScriptWorld>().0.interface.tutorials.enabled);
-        tree.0.lock().unwrap().pushed.push(Screen::MainMenu);
+        tree.0.lock().unwrap().full_screens.show_and_push(Screen::MainMenu);
         app.update();
         {
             let t = tree.0.lock().unwrap();
@@ -577,8 +506,10 @@ mod tests {
         {
             let mut t = tree.0.lock().unwrap();
             t.front_end = 2;
-            t.screen = screen;
-            t.pushed = pushed.to_vec();
+            t.full_screens.show_and_push(screen);
+            for s in pushed {
+                t.full_screens.show_and_push(*s);
+            }
         }
         let mut app = App::new();
         app.insert_resource(tree.clone())
@@ -603,11 +534,6 @@ mod tests {
         crate::scripting::agree_on_pause(&mut world.0, &mut clock, &mut agreed);
     }
 
-    /// The hide of a name, as the message gives it.
-    fn hide(tree: &SharedTree, name: &str) {
-        tree.0.lock().unwrap().handle_message_hide_gui_screen_message(name);
-    }
-
     fn mode(app: &App) -> GameMode {
         app.world().resource::<ScriptWorld>().0.game_mode_controller.mode()
     }
@@ -619,7 +545,7 @@ mod tests {
         let (tree, mut app) = screens_up(Screen::Inventory, &[]);
         assert!(app.world().resource::<Time<Virtual>>().is_paused());
         assert!(!app.world().resource::<ScriptWorld>().0.interface.gui_was_paused);
-        tree.0.lock().unwrap().screen = Screen::None;
+        tree.0.lock().unwrap().full_screens.pop_all();
         app.update();
         assert_ne!(mode(&app), GameMode::Gui);
         assert!(
@@ -636,7 +562,7 @@ mod tests {
         {
             let mut t = tree.0.lock().unwrap();
             t.front_end = 2;
-            t.screen = Screen::Inventory;
+            t.full_screens.show_only(Screen::Inventory);
         }
         let mut app = App::new();
         app.insert_resource(tree.clone())
@@ -648,7 +574,7 @@ mod tests {
         assert_eq!(mode(&app), GameMode::Gui);
         assert!(app.world().resource::<Time<Virtual>>().is_paused());
         assert!(app.world().resource::<ScriptWorld>().0.interface.gui_was_paused);
-        tree.0.lock().unwrap().screen = Screen::None;
+        tree.0.lock().unwrap().full_screens.pop_all();
         app.update();
         assert_ne!(mode(&app), GameMode::Gui);
         assert!(app.world().resource::<Time<Virtual>>().is_paused(), "the pause stays");
@@ -662,7 +588,7 @@ mod tests {
         {
             let mut t = tree.0.lock().unwrap();
             t.front_end = 2;
-            t.screen = Screen::Inventory;
+            t.full_screens.show_only(Screen::Inventory);
             t.gui_follower = Some(4);
         }
         let mut app = App::new();
@@ -680,89 +606,13 @@ mod tests {
             assert_eq!(t.gui_follower, None, "the request taken");
         }
         // Left and entered again with none asked for: the controlled creature.
-        tree.0.lock().unwrap().screen = Screen::None;
+        tree.0.lock().unwrap().full_screens.pop_all();
         app.update();
-        tree.0.lock().unwrap().screen = Screen::Inventory;
+        tree.0.lock().unwrap().full_screens.show_only(Screen::Inventory);
         app.update();
         app.update();
         assert_eq!(mode(&app), GameMode::Gui);
         assert_eq!(tree.0.lock().unwrap().selected_char, None);
-    }
-
-    /// A name that is no scene (`SceneIdByName` -1, 0x0060FB04) comes to nothing: no screen closed or taken off, and the GUI
-    /// mode stays.
-    #[test]
-    fn handle_message_hide_gui_screen_message_0x0060faf0_a_name_that_is_no_scene_does_nothing() {
-        let (tree, mut app) = screens_up(Screen::MainMenu, &[Screen::SaveLoad]);
-        hide(&tree, "NoSuchScene");
-        hide(&tree, "");
-        {
-            let t = tree.0.lock().unwrap();
-            assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
-            assert!(!t.closing);
-        }
-        app.update();
-        assert_eq!(mode(&app), GameMode::Gui);
-    }
-
-    /// The scene on top is closed (`HideAndUnstack` 0x0060FAC0: the GUI's slot 0x38): told its `FinishScene` as it goes, then
-    /// taken off, the one under it on top again.
-    #[test]
-    fn handle_message_hide_gui_screen_message_0x0060faf0_closes_the_scene_on_top() {
-        let (tree, _app) = screens_up(Screen::MainMenu, &[Screen::SaveLoad]);
-        hide(&tree, Screen::SaveLoad.name());
-        let mut t = tree.0.lock().unwrap();
-        assert!(t.closing, "the top screen is closed");
-        assert_eq!(t.top(), Screen::SaveLoad, "told its FinishScene before it goes");
-        // Its movie told, the frame's pop (`actions`): what was under it is on top.
-        t.pop_full_screen();
-        t.closing = false;
-        assert_eq!(t.top(), Screen::MainMenu);
-    }
-
-    /// A scene under the top is taken off the stack wherever it is (`Core::VectorRemoveValue` on +0x1E4, 0x0060FADC); the
-    /// screen on top stays up and is not closed.
-    #[test]
-    fn handle_message_hide_gui_screen_message_0x0060faf0_takes_a_scene_below_the_top_off() {
-        let (tree, _app) = screens_up(Screen::MainMenu, &[Screen::SaveLoad, Screen::Options]);
-        hide(&tree, Screen::SaveLoad.name());
-        {
-            let t = tree.0.lock().unwrap();
-            assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::Options]));
-            assert!(!t.closing);
-        }
-        hide(&tree, Screen::MainMenu.name());
-        let t = tree.0.lock().unwrap();
-        assert!(!t.up(Screen::MainMenu));
-        assert_eq!(t.top(), Screen::Options);
-        assert!(!t.closing);
-    }
-
-    /// A hide that leaves the full-screen stack empty finishes GameModeGUI (0x0060FB17 the stack's empty test, 0x0060FB35
-    /// `SetFinished`): the game leaves the GUI mode.
-    #[test]
-    fn handle_message_hide_gui_screen_message_0x0060faf0_an_empty_stack_finishes_the_gui_mode() {
-        let (tree, mut app) = screens_up(Screen::Inventory, &[]);
-        hide(&tree, Screen::Inventory.name());
-        assert!(tree.0.lock().unwrap().closing);
-        // Its movie told, the frame's pop (`actions`): nothing is left on the stack.
-        {
-            let mut t = tree.0.lock().unwrap();
-            t.screen = Screen::None;
-            t.closing = false;
-        }
-        app.update();
-        assert_ne!(mode(&app), GameMode::Gui);
-    }
-
-    /// While a scene is still on the stack after the hide, GameModeGUI is not finished (0x0060FB1E jumps past `SetFinished`).
-    #[test]
-    fn handle_message_hide_gui_screen_message_0x0060faf0_a_scene_left_keeps_the_gui_mode() {
-        let (tree, mut app) = screens_up(Screen::MainMenu, &[Screen::SaveLoad]);
-        hide(&tree, Screen::MainMenu.name());
-        assert!(tree.0.lock().unwrap().any_screen());
-        app.update();
-        assert_eq!(mode(&app), GameMode::Gui);
     }
 
     /// A fresh tree, shared as the book's messages are given it.
@@ -1007,7 +857,7 @@ mod tests {
                 {
                     let mut t = tree.0.lock().unwrap();
                     t.front_end = front_end;
-                    t.screen = screen;
+                    t.full_screens.show_only(screen);
                     t.bookback.back_up = true;
                 }
                 book_message(message, &tree, &world);
@@ -1029,7 +879,7 @@ mod tests {
             {
                 let mut t = tree.0.lock().unwrap();
                 t.front_end = 2;
-                t.screen = screen;
+                t.full_screens.show_only(screen);
                 t.bookback.back_up = true;
             }
             assert!(
@@ -1078,21 +928,6 @@ mod tests {
         app
     }
 
-    /// `GUIWorldMap::Close` (0x0072EF40) first runs `GUIScene`'s Close (0x00A55910): the map has no outro, so it is taken
-    /// away at once and its movie told to finish (whose `FinishScene` sends `WorldMapClosed`).
-    #[test]
-    fn close_0x0072ef40_takes_the_world_map_away_at_once_and_finishes_it() {
-        let mut t = Tree {
-            front_end: 2,
-            screen: Screen::WorldMap,
-            ..Tree::default()
-        };
-        t.pop_full_screens();
-        assert!(!t.up(Screen::WorldMap));
-        assert!(!t.closing, "no outro to wait for");
-        assert_eq!(t.finishing, [Screen::WorldMap]);
-    }
-
     /// `GUIWorldMap::Close` (0x0072EF40) then sets the book backing's ShowBlack false (0x0072EF5D, 0x00716A00): the black the
     /// map as the loading screen turned on (0x006C60D5) stays while the map is up and is off once it is closed; off stays off.
     #[test]
@@ -1101,7 +936,7 @@ mod tests {
         {
             let mut t = tree.0.lock().unwrap();
             t.front_end = 2;
-            t.screen = Screen::WorldMap;
+            t.full_screens.show_only(Screen::WorldMap);
             t.loading_map = true;
             t.loading_up = true;
         }
@@ -1120,7 +955,7 @@ mod tests {
         {
             let mut t = tree.0.lock().unwrap();
             t.front_end = 2;
-            t.screen = Screen::WorldMap;
+            t.full_screens.show_only(Screen::WorldMap);
         }
         let mut app = book_app(&tree);
         app.update();
@@ -1138,8 +973,8 @@ mod tests {
         {
             let mut t = tree.0.lock().unwrap();
             t.front_end = 2;
-            t.screen = Screen::Journal;
-            t.pushed = vec![Screen::WorldMap];
+            t.full_screens.show_only(Screen::Journal);
+            t.full_screens.show_and_push(Screen::WorldMap);
         }
         let mut app = book_app(&tree);
         app.update();
@@ -1150,7 +985,7 @@ mod tests {
             (t.bookback.show_contents, t.bookback.front_up, t.bookback.back_up)
         };
         app.update();
-        tree.0.lock().unwrap().pushed.clear();
+        tree.0.lock().unwrap().full_screens.hide_and_unstack(Screen::WorldMap);
         app.update();
         let t = tree.0.lock().unwrap();
         assert!(!t.bookback.show_black);

@@ -12,7 +12,7 @@ use paragon_core::game_modes::chargen::gui_char_gen_base::AssignAttribute;
 use paragon_core::game_modes::chargen::gui_char_gen_base::Select;
 use paragon_core::game_modes::chargen::gui_char_gen_base::SelectKind;
 use paragon_core::game_modes::chargen::gui_char_gen_base::SelectStep;
-use paragon_core::gui::tree::{Invoke, Member, Screen, Tree};
+use paragon_core::gui::tree::{Invoke, Member, Tree};
 
 /// What character creation has been given so far, by the movie's messages, until its end makes the hero (the engine's
 /// GUICharGen sends each to the module as the CHARGEN_* events; make_character is what those events come to).
@@ -352,8 +352,7 @@ pub(super) fn chargen_message(
                 if module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE) {
                     tree.front_end = 3;
                     tree.module_asked = true;
-                    tree.pushed.clear();
-                    tree.screen = Screen::None;
+                    tree.full_screens.pop_all();
                     info!("front end: new game, the module loaded");
                 } else {
                     warn!("front end: no campaign {module} but the single player one");

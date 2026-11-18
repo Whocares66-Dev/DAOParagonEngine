@@ -1,132 +1,113 @@
-//! The GUI system's rules over the tree: which movie's scene is up, the scenes the scripts are told of, a set attribute, the
-//! screens' hide and pop, the book's and the drag's messages, the credits' and the save screen's. The app's ui/gui.rs keeps
-//! the movies, the Ruffle host and the systems, and runs what a message needs of the install and the scripts.
+//! Which of the game's scenes are up, as the GUI system holds them, and the system's small messages over the tree.
+//!
+//! A scene is up when its own show has run and no close or hide since (`GUIScene` +0xBC): the full-screen scenes by their
+//! stack ([`super::full_screen`]); the HUD's seven by the last mode change and the interface key; the conversation's, the
+//! death screen's, the loading and saving screens' and the book's by the state that showed them ([`Tree::screen_open`]).
+//! [`Tree::scenes_up`] lists every scene up by its id, which the scripts are told of as each comes up
+//! ([`super::system::gui_opened`], EVENT_TYPE_GUI_OPENED from `ShowScene` 0x0060AEB0). The rest of this file is the
+//! system's messages that are not the stack's: an attribute a movie sets, the book's and the drag's messages, the save
+//! screen's hero, the credits and the pregame mode's enter.
 
+use super::full_screen::Screen;
 use super::mode_effects::{CreditEntry, return_to_start_menu_credits_name};
-use super::tree::{Hud, Screen, Tree};
-use super::{GameMode, Interface, scenes};
+use super::tree::{Hud, HudCall, IN_GAME, Tree};
+use super::{GameMode, scenes};
 
-/// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
-/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`crate::gui::views::hud_closed_on_mode`]) and the
-/// slideshow's (0x30, 0x00610880). Not the conversation's: GameModeCutscene's leave closes it (`CloseConversation`
-/// 0x00610870, `CloseScene(4)` by slot 0x38), its movie dropped. The tooltips' layer (0x2D) is up the whole game, never closed: no function of the
-/// exe calls a scene's show, hide or close with 0x2D (every decompile searched).
-pub const HIDDEN_NOT_CLOSED: [&str; 9] = [
-    "floatylayer",
-    "navbar",
-    "armycontrol",
-    "minimap",
-    "portraits",
-    "quickbar",
-    "notifications",
-    // Not "conversation": its show closes the old movie first (GUIConversation::OnShow 0x00733840 calls
-    // GUISystem::CloseScreen("conversation") before the base show; #351's gui-29), so each show is a fresh movie.
-    "slideshow",
-    "tooltips",
-];
-
-/// The scenes `ToggleMainInterfaceMessage` takes down and puts back (`DragonAgeGUISystem::HandleMessage` 0x00606720:
-/// with +0x1F8 clear (vtable 0x00B03504's slot 0x6C) `ShowHud` 0x00606CA0 shows 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C by
-/// slot 0x34, ShowScene; else (slot 0x74) `HideHud` 0x00606D50 hides them by slot 0x3C, HideScene (the scene's hide-keep,
-/// `GUIScene::Hide` 0x00A55990), after its slot 0xA4, `CloseContextMenu` 0x006108D0 = `CloseScene(3)`: the context menu
-/// (scene 3), which the host has no movie for; see [`Tree::toggle_main_interface`]).
-pub const MAIN_INTERFACE: [&str; 7] = [
-    "floatylayer",
-    "navbar",
-    "armycontrol",
-    "minimap",
-    "portraits",
-    "quickbar",
-    "notifications",
-];
-
-/// The front end's value in the game (`Tree::front_end`: 0 the start menu, 1 character creation, 2 the game).
-const IN_GAME: u8 = 2;
 /// The front end's value at the start menu.
 const START_MENU: u8 = 0;
 /// The front end's value in character creation.
 const CREATION: u8 = 1;
 
-/// The inventory's scene as a container's view, by script.ldf's `GUI_*` id.
-const SCENE_INVENTORY: i32 = 8;
-/// The death screen's scene.
-const SCENE_DEATH: i32 = 19;
-/// The conversation's scene.
-const SCENE_CONVERSATION: i32 = 4;
-/// The slideshow's scene.
-const SCENE_SLIDESHOW: i32 = 0x30;
+/// The scenes up by a state of their own, not by the full-screen stack: the HUD's seven, the conversation's and the
+/// slideshow's, the death screen, the loading and saving screens, the book's back and front, and character creation's.
+const SHOWN_BY_STATE: [i32; 16] = [
+    scenes::FLOATY_LAYER,
+    scenes::NAV_BAR,
+    scenes::ARMY_CONTROL,
+    scenes::MINIMAP,
+    scenes::PORTRAITS,
+    scenes::QUICKBAR,
+    scenes::NOTIFICATIONS,
+    scenes::CONVERSATION,
+    scenes::SLIDESHOW,
+    scenes::DEATH_SCREEN,
+    scenes::LOADING,
+    scenes::LIGHT_LOADING,
+    scenes::SAVING,
+    scenes::BOOK_BACK,
+    scenes::BOOK_FRONT,
+    scenes::CHARGEN,
+];
 
-/// `GUI::DragonAgeGUISystem::HandleMessage_SetFullScreenGUIMessage` (0x0060B260) refuses the world map (scene 0x10, `CMP` at
-/// 0x0060B287) while the map's GUI status is 0 (`WorldMap::GetGuiStatus` 0x00700150, `JZ` at 0x0060B299): no game mode asked
-/// for and no screen set, whether or not the map is up already. The key N's toggle hides a map on top of the stack before it
-/// gets here (`HandleMessage_ToggleFullScreenGUIMessage` 0x0060F2A0 tests the top first), so the refusal is the show's alone.
-/// (`CClientExoApp::GetWorldMap` 0x005D57E0 answers null only without a module, when no screen is asked for.)
-pub fn world_map_refused(asked: Option<Screen>, gui_status: i32) -> bool {
-    asked == Some(Screen::WorldMap) && gui_status == 0
+/// Whether a movie is one of the HUD's seven, which `ShowHud`, `HideHud` and `CloseHud` take together and the interface
+/// key hides and shows (`ToggleMainInterfaceMessage` 0x00606720).
+pub fn is_hud_movie(movie: &str) -> bool {
+    movie_of_any(&scenes::HUD, movie)
+}
+
+/// Whether a movie's scene is hidden and kept rather than closed when it goes down (`HideScene` 0x006066F0, the scene's
+/// hide-keep 0x00A55990): the HUD's seven (`HideHud` 0x00606D50; `CloseHud` 0x00606CF0 closes them instead,
+/// [`crate::gui::views::hud_closed_on_mode`]), the slideshow (0x00610880 and its hide), and the tooltips, which no
+/// function of the exe shows, hides or closes by id: they are up the whole game. Not the conversation's: its show closes
+/// the old movie first (`GUIConversation::OnShow` 0x00733840 calls `GUISystem::CloseScreen("conversation")`), so each
+/// show is a fresh movie.
+pub fn hidden_not_closed(movie: &str) -> bool {
+    is_hud_movie(movie) || movie_of_any(&[scenes::SLIDESHOW, scenes::TOOLTIPS], movie)
+}
+
+/// Whether the movie is one of these scenes'.
+fn movie_of_any(ids: &[i32], movie: &str) -> bool {
+    ids.iter().filter_map(|id| scenes::by_id(*id)).any(|s| s.movie == movie)
 }
 
 impl Tree {
-    /// `GUI::DragonAgeGUISystem::HandleMessage_SetFullScreenGUIMessage` (0x0060B260) under a conversation or a cutscene:
-    /// the mode's request waits there, and `GameModeGUI::SetScreen` (0x0060B2C2) still stores the scene, so the last one
-    /// asked is kept for the mode's end. The refusal comes first (`JZ` at 0x0060B299, over the request and the store): a
-    /// refused world map is not kept and the scene kept before it stays. True where the scene was kept.
-    pub fn keep_full_screen_request(&mut self, name: &str, gui_status: i32) -> bool {
-        let waits = self.front_end == IN_GAME && self.game_mode.is_dialog_or_cutscene();
-        if !waits || world_map_refused(Screen::named(name), gui_status) {
-            return false;
-        }
-        self.pending_screen = Some(name.trim().to_owned());
-        true
+    /// `HandleMessage_ToggleMainInterfaceMessage` (0x00606720): the byte +0x1F8 (the interface is shown; 1 from the
+    /// constructor, 0x00613CD6) picks the call, 0 `ShowHud` and 1 `HideHud`, and is then flipped. The byte is kept as its
+    /// opposite, `interface_hidden`.
+    pub fn toggle_main_interface(&mut self) -> HudCall {
+        let call = if self.interface_hidden {
+            HudCall::Show
+        } else {
+            HudCall::Hide
+        };
+        self.interface_hidden = !self.interface_hidden;
+        call
     }
 
-    /// Whether a movie's scene is up as the engine has its screen: movies are up only while the engine has their screen
-    /// open (a scene shown, hidden again): the inventory's, for the loot panel, while a container is.
+    /// Whether a movie's scene is up: a full-screen scene while it is shown (the inventory's also for the loot panel), the
+    /// others by the state that shows them, and a movie that is no scene's always.
     pub fn screen_open(&self, name: &str) -> bool {
         let tree = self;
-        if tree.interface_hidden && MAIN_INTERFACE.contains(&name) {
+        if tree.interface_hidden && is_hud_movie(name) {
             return false;
         }
         let game = tree.front_end == IN_GAME;
         match name {
-            "inventory" => game && (tree.container.is_some() || tree.screen == Screen::Inventory),
-            "characterrecord" => game && tree.screen == Screen::CharacterRecord,
-            "levelup" => game && tree.screen == Screen::LevelUp,
-            "store" => game && tree.screen == Screen::Store,
-            "partypicker" => game && tree.screen == Screen::PartyPicker,
-            "chanters" => game && tree.screen == Screen::Chanters,
-            "tactics" => game && tree.screen == Screen::Tactics,
-            "crafting" => game && tree.screen == Screen::Crafting,
+            "inventory" => game && (tree.container.is_some() || tree.up(Screen::Inventory)),
             "abilities" => game && tree.abilities_up(),
-            "itemexamine" => game && tree.up(Screen::ItemExamine),
-            "itemupgrade" => game && tree.up(Screen::ItemUpgrade),
-            "fademap" => game && tree.up(Screen::FadeMap),
-            "load_fade" => game && tree.up(Screen::FadeToBlackLoading),
             // Pushed over the start menu by the pregame mode's enter or the menu's Credits.
             "credits" => tree.front_end == START_MENU && tree.up(Screen::Credits),
-            // GameModeDead's scene, up while the mode lasts.
-            "deathscreen" => game && tree.game_mode == GameMode::Dead,
             // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
             "saveload" | "optionsmenu" => {
-                matches!(tree.front_end, START_MENU | IN_GAME) && tree.up(scenes::of_movie(name))
+                matches!(tree.front_end, START_MENU | IN_GAME) && tree.up(Screen::of_movie(name))
             }
-            "mainmenu" | "journal" | "map" | "worldmap" => game && tree.up(scenes::of_movie(name)),
+            // GameModeDead's scene, up while the mode lasts.
+            "deathscreen" => game && tree.game_mode == GameMode::Dead,
             // Scenes 0x3C and 0x3B, each its own movie (BookBack under the book's pages by its layer, BookFront over them).
             "bookfront" => tree.bookback.front_up,
             "bookback" => tree.bookback.back_up,
             // After the start-up movies.
             "startmenu2" => tree.front_end == START_MENU && !tree.movie_playing,
             "chargen" => tree.front_end == CREATION,
-            // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
-            // and the HUD's scenes are not shown then. A script's cutscene shows the Conversation scene, not the Cutscene one
-            // (0x05, cutscene.gfx): GameModeCutscene's enter calls the GUI's slot 0x88 (0x00692BE7), which is
-            // `ShowScene(4)` (0x00610860), and its leave slot 0x8C, `CloseConversation` (0x00610870, `CloseScene(4)`). The movie's subtitle is the
-            // cut's line (`Cutscene.SubtitleText`, Conversation.as's observer).
+            // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5).
+            // A script's cutscene shows the Conversation scene, not the Cutscene one (0x05, cutscene.gfx): GameModeCutscene's
+            // enter calls the GUI's slot 0x88 (0x00692BE7), `ShowScene(4)` (0x00610860), and its leave slot 0x8C,
+            // `CloseConversation` (0x00610870, `CloseScene(4)`). The movie's subtitle is the cut's line.
             "conversation" => {
                 tree.game_mode.is_dialog_or_cutscene() && !tree.conversation.as_ref().is_some_and(|c| c.slideshow)
             }
             // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter 0x006913E0:
-            // the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)); the movie reads the line
-            // (`Conversation.NPCLine`) and its picture (`Conversation.Picture`).
+            // the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)).
             "slideshow" => {
                 tree.game_mode == GameMode::Dialog && tree.conversation.as_ref().is_some_and(|c| c.slideshow)
             }
@@ -135,13 +116,10 @@ impl Tree {
             "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
             // The Saving scene, from the save's mode's enter until its movie's outro has ended.
             "savescreen" => tree.saving_up,
-            // The HUD's scenes as the last mode change left them ([`crate::gui::views::hud_on_mode`]), and in GM_DEAD not at all
-            // (the running game's scene list in the mode: Tooltips, PopupLayer and DeathScreen alone).
-            // The alerts (an approval's change among them) are not shown in a conversation (the running game's scene list
-            // in dialogue mode: Tooltips, PopupLayer and Conversation alone), and an approval noticed there is shown,
-            // merged with the later ones, once the HUD is back.
-            // In explore and combat a training mode under way hides them (the mode change's HUD: the tutorial
-            // control's +0x88 != 0, then `HideScene(0x2C)`).
+            // The HUD's scenes as the last mode change left them ([`crate::gui::views::hud_on_mode`]), and in GM_DEAD not at
+            // all (the running game's scene list in the mode: Tooltips, PopupLayer and DeathScreen alone). The alerts are
+            // not shown in a conversation, and in explore and combat a training mode under way hides them (the mode
+            // change's HUD: the tutorial control's +0x88 != 0, then `HideScene(0x2C)`).
             "notifications" => {
                 game && tree.game_mode != GameMode::Dead
                     && tree.hud == Hud::Up
@@ -149,47 +127,38 @@ impl Tree {
             }
             "quickbar" | "portraits" | "minimap" | "navbar" => game && tree.hud != Hud::Down,
             "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
-            // Not in dialogue mode either (the same list), nor in a cutscene: the mode switch (OnGameModeChanged 0x0060BC60)
-            // sends any mode but explore, combat, the GUI, creation, loading and the party picker's to slot 0x70, `CloseHud`
-            // (0x00606CF0, vtable 0x00B03574), which closes the seven main-interface scenes, the alerts (0x2C) and the
-            // floaty layer (0x2F) among them.
+            // `CloseHud` (0x00606CF0) closes the floaty layer with the rest of the seven in every mode but explore, combat,
+            // the GUI, creation, loading and the party picker's.
             "floatylayer" => tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
-            _ => true,
+            other => match Screen::of_movie(other) {
+                Screen::None => true,
+                screen => game && tree.up(screen),
+            },
         }
     }
 
-    /// The scenes up in the game, by script.ldf's `GUI_*` id, each with whether it is the inventory as a container's view:
-    /// the full-screen screens, the loot panel (the inventory's scene, 8), the death screen (19) and the conversation (4).
-    /// (The HUD's scenes and the loading screens are not counted.)
+    /// Every scene up by its id (script.ldf's `GUI_*`), each with whether it is the inventory as a container's view: what
+    /// `ShowScene` (0x0060AEB0) raises EVENT_TYPE_GUI_OPENED for as each comes up, with a module loaded (so not at the start
+    /// menu, whose pregame mode unloads the module, 0x0064CB9F). The popup layer is not counted (its scene is shown once
+    /// for the game), nor the tooltips (never shown by id).
     pub fn scenes_up(&self) -> Vec<(i32, bool)> {
-        let tree = self;
-        if tree.front_end != IN_GAME {
+        if self.front_end == START_MENU {
             return Vec::new();
         }
-        let id = |s: Screen| scenes::def(s).id;
-        let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
-            .chain(tree.pushed.iter().copied())
-            .map(|s| (id(s), false))
-            .filter(|&(i, _)| i >= 0)
+        let shown = |s: &scenes::Scene| match Screen::of_id(s.id) {
+            Screen::None => SHOWN_BY_STATE.contains(&s.id) && self.screen_open(s.movie),
+            Screen::PopupLayer => false,
+            screen => self.up(screen),
+        };
+        let mut up: Vec<(i32, bool)> = scenes::SCENES
+            .iter()
+            .filter(|s| shown(s))
+            .map(|s| (s.id, false))
             .collect();
-        if tree.container.is_some() && tree.screen != Screen::Inventory {
-            up.push((SCENE_INVENTORY, true));
-        }
-        if tree.game_mode == GameMode::Dead {
-            up.push((SCENE_DEATH, false));
-        }
-        if tree.game_mode.is_dialog_or_cutscene() {
-            let slideshow = tree.conversation.as_ref().is_some_and(|c| c.slideshow);
-            up.push((if slideshow { SCENE_SLIDESHOW } else { SCENE_CONVERSATION }, false));
+        if self.container.is_some() && !self.up(Screen::Inventory) {
+            up.push((scenes::INVENTORY, true));
         }
         up
-    }
-
-    /// What `OnGameModeChanged` (0x0060BC60) asks of the screens, told to the interface before a switch: one of the twelve
-    /// panels up (`IsFullScreenPanelShown` 0x00606DB0) and a box up (+0x1FA).
-    pub fn report_screens(&self, ui: &mut Interface) {
-        ui.full_screen_panel = self.is_full_screen_panel_shown();
-        ui.popup_up = self.popup_gui || self.popup;
     }
 
     /// `GuiFSCommand::SetValue` 0x0051BD40: the path up to the first space, the rest the value (with no space both the
@@ -251,108 +220,6 @@ impl Tree {
             return message;
         }
         None
-    }
-
-    /// `DragonAgeGUISystem::HandleMessage_HideGUIScreenMessage` (0x0060FAF0): a name that is no scene does nothing (the id
-    /// -1, 0x0060FB04); else `HideAndUnstack` (0x0060FAC0): the scene closed and taken off the full-screen stack. The screen
-    /// on top is closed through `closing` (its `FinishScene` first, then the pop); one under it is taken out at once. The
-    /// GUI mode's finish when the stack is left empty (`GameModeGUI::SetFinished` 0x00717BA0, at 0x0060FB35) is the host's
-    /// leave of the mode.
-    pub fn handle_message_hide_gui_screen_message(&mut self, name: &str) {
-        if let Some(screen) = Screen::named(name) {
-            self.hide_and_unstack(screen);
-        }
-    }
-
-    /// `DragonAgeGUISystem::HideAndUnstack` (0x0060FAC0): the scene closed (`CloseScene` 0x00606650 through slot 0x38,
-    /// 0x0060FACF: its Close, and so its `FinishScene`, only where it is up), then every one of its ids taken off the
-    /// full-screen stack +0x1E4 (`VectorRemoveValue` 0x004E9640, at 0x0060FADC: the others keep their order). The screen on
-    /// top is closed through `closing` (its `FinishScene` first, then the pop); one under it is taken out at once, told
-    /// by its movie as it goes (`finishing`). A scene not up is neither closed nor on the stack: nothing changes.
-    pub fn hide_and_unstack(&mut self, screen: Screen) {
-        if screen == Screen::None || !self.up(screen) {
-            return;
-        }
-        if self.top() == screen {
-            self.closing = true;
-            return;
-        }
-        self.pushed.retain(|s| *s != screen);
-        if self.screen == screen {
-            self.screen = Screen::None;
-        }
-        self.finishing.push(screen);
-    }
-
-    /// `DragonAgeGUISystem::PopFullScreen` (0x0060F1E0): with the full-screen stack (+0x1E4: the base screen, then those
-    /// pushed over it) not empty, its top is closed (`CloseScene`, slot 0x38) and taken off, and the one under it is on top
-    /// again; an empty stack is left as it is. The close is the top's `FinishScene`, told through `closing` before this
-    /// pop takes it away.
-    pub fn pop_full_screen(&mut self) {
-        if self.pushed.pop().is_none() {
-            self.screen = Screen::None;
-        }
-    }
-
-    /// `DragonAgeGUISystem::PopAllFullScreens` (0x0060F240): [`Self::pop_full_screen`] until the full-screen stack (+0x1E4) is
-    /// empty, the top first. The top is closed through `closing` (its `FinishScene`, then its pop); those under it are taken
-    /// off at once, each told by its movie as it goes (`finishing`), the one just under the top first. The top stays the
-    /// stack's one screen until its pop.
-    pub fn pop_all_full_screens(&mut self) {
-        let top = self.top();
-        if top == Screen::None {
-            return;
-        }
-        if self.pushed.pop().is_some() {
-            let under = self.pushed.drain(..).rev().chain(std::iter::once(self.screen));
-            self.finishing.extend(under.filter(|s| *s != Screen::None));
-            self.screen = top;
-        }
-        self.closing = true;
-    }
-
-    /// `DragonAgeGUISystem::HandleMessage_HideFullScreenGUIMessage` (0x0060B2E0): the mode is finished first
-    /// (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3: character creation's by
-    /// [`World::finish_chargen`], `character_folder` its folder made; the GUI mode's is its leave once no screen is
-    /// left), then every full-screen screen popped (the GUI's slot 0x40, [`Self::pop_all_full_screens`], 0x0060B2EF). The
-    /// message is always handled (`MOV AL, 1` at 0x0060B2F1).
-    pub fn handle_message_hide_full_screen_gui_message(
-        &mut self,
-        world: &mut crate::world::World,
-        character_folder: bool,
-    ) -> bool {
-        world.finish_chargen(character_folder);
-        self.pop_all_full_screens();
-        true
-    }
-
-    /// GameModeGUI's leave (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte
-    /// +0x95: the enter sets it (0x0071880C), and GameModeLoading clears it (0x006C60A8, in 0x006C6060) when the world map
-    /// serves as the loading screen (loading kinds 4, 5 and 7), so a travel's map stays up (DAOLib dev/GUI.md, c9091d3).
-    ///
-    /// Each is closed (0x0060F240 pops the stack top first, 0x0060F1E0 → the GUI's slot 14,
-    /// `DragonAgeGUISystem::CloseScene` 0x00606650 → the scene's slot 6, Close): `GUIScene`'s Close (0x00A55910) drops a
-    /// scene whose mask has no outro bit through `GUISystem::CloseScreen`, and so its movie is finished
-    /// (`FinishSceneFromGame` → its `FinishScene`). The world map's Close is `GUIWorldMap::Close` (0x0072EF40), the base's
-    /// and more; its mask is 8 (0x0072ECE0), and its `FinishScene` sends `WorldMapClosed`, which ends the travel
-    /// (0x00700610). The screens are taken away here at once; each is told by its movie before the movie is dropped
-    /// (`finishing`). A screen already being told (`closing`) is not told again.
-    pub fn pop_full_screens(&mut self) {
-        let t = self;
-        let told = (t.closing && t.finished).then(|| t.top());
-        let popped: Vec<Screen> = t
-            .pushed
-            .iter()
-            .rev()
-            .copied()
-            .chain(std::iter::once(t.screen))
-            .filter(|s| *s != Screen::None && Some(*s) != told)
-            .collect();
-        t.finishing.extend(popped);
-        t.hide_all();
-        t.store = None;
-        t.chanters = None;
-        t.crafting = None;
     }
 
     /// The book's messages, which bookback.gfx and bookfront.gfx send: `GUIBookback.ShowBookContents` (0x00716A40: the
@@ -498,18 +365,6 @@ impl Tree {
         self.saves.set_mode(crate::gui::panels::saves::MODE_NONE, None, |_| {});
     }
 
-    /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
-    /// world they were over: the loot panel's container, the store, the party picker, the Chanter's board.
-    pub fn close_screens(&mut self) {
-        self.hide_all();
-        self.handle_message_dialog_box_closed_message();
-        self.saves.mode = 0;
-        self.container = None;
-        self.store = None;
-        self.picker = None;
-        self.chanters = None;
-    }
-
     /// The start menu's Credits: `GameModePregame.RefreshCreditEntries` makes the list (0x0064D7A0, `entries` its making),
     /// `GameModePregame.ShowCredits <n>` shows entry n (0x0064D050). True where it was one.
     pub fn credit_message(&mut self, message: &str, entries: impl FnOnce() -> Vec<CreditEntry>) -> bool {
@@ -532,7 +387,7 @@ impl Tree {
         self.credits_chargen = chargen; // the music object's +0x95 = (n != 0)
         self.credits_name = name;
         if !self.up(Screen::Credits) {
-            self.pushed.push(Screen::Credits);
+            self.full_screens.show_and_push(Screen::Credits);
         }
         true
     }
@@ -561,12 +416,12 @@ impl Tree {
     /// host's menu waits on `movie_playing`; and the player's slot 0x30 with 1 (0x0064CC57; 0 at the leave, 0x0064CFAD),
     /// a flag of the exe's movie player that Paragon's video has not.
     pub fn game_mode_pregame_enter(&mut self, language: &str, has_resource: impl Fn(&str) -> bool) -> &'static str {
-        let credits = scenes::def(Screen::Credits).id;
+        let credits = Screen::Credits.id();
         let module = self.pregame_credits_module.take();
         if std::mem::replace(&mut self.pregame_scene, NO_PREGAME_SCENE) == credits {
             // The scene's +0xF8 name, written by `ReturnToStartMenu` (0x005DD4CF).
             self.credits_name = return_to_start_menu_credits_name(module.as_deref(), language, has_resource);
-            self.pushed.push(Screen::Credits); // CALL 0x00610CE0 at 0x0064CCD7
+            self.full_screens.show_and_push(Screen::Credits); // CALL 0x00610CE0 at 0x0064CCD7
         }
         PREGAME_THEME
     }
@@ -582,54 +437,31 @@ pub const PREGAME_THEME: &str = "music/_menu";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::Interface;
+
+    /// The HUD's seven movies, in `ShowHud`'s order.
+    const HUD_MOVIES: [&str; 7] = [
+        "floatylayer",
+        "navbar",
+        "armycontrol",
+        "minimap",
+        "portraits",
+        "quickbar",
+        "notifications",
+    ];
     use crate::gui::mode_effects::{BASE_CREDITS_ENTRY, credits_file_name};
     use crate::gui::tree::{BookBack, ItemView, StoreView};
     use crate::world::World;
 
     /// A tree with a book screen (the skills) up in game: `book_up` holds.
     fn book_tree() -> Tree {
-        let t = Tree {
+        let mut t = Tree {
             front_end: 2,
-            screen: Screen::Skills,
             ..Tree::default()
         };
+        t.full_screens.show_only(Screen::Skills);
         assert!(t.book_up());
         t
-    }
-
-    /// `GUIScene::Close` (0x00A55910) on a scene whose b has no outro bit drops it at once through `CloseScreen` (GUI system
-    /// slot 0x48, 0x00A5595C), and its movie is finished: every full-screen screen the GUI mode's leave pops is down at
-    /// once, and each, the top first, is still told its `FinishScene` by its movie.
-    #[test]
-    fn gui_scene_close_0x00a55910_without_outro_drops_the_scene_at_once_and_finishes_it() {
-        let mut t = Tree {
-            front_end: 2,
-            screen: Screen::Inventory,
-            pushed: vec![Screen::Journal],
-            ..Tree::default()
-        };
-        t.pop_full_screens();
-        assert_eq!(t.screen, Screen::None);
-        assert!(t.pushed.is_empty());
-        assert_eq!(t.finishing, vec![Screen::Journal, Screen::Inventory]);
-    }
-
-    /// 0x00A55965 and 0x00A5596C clear both shown bytes: a closed scene is no longer up, so a later close of it
-    /// (`CloseScene` 0x00606650 tests the bytes) finishes nothing again, and a later show brings it up afresh.
-    #[test]
-    fn gui_scene_close_0x00a55910_leaves_the_scene_not_shown() {
-        let mut t = Tree {
-            front_end: 2,
-            screen: Screen::WorldMap,
-            ..Tree::default()
-        };
-        t.pop_full_screens();
-        assert!(!t.up(Screen::WorldMap));
-        assert_eq!(t.finishing, vec![Screen::WorldMap]);
-        t.pop_full_screens();
-        assert_eq!(t.finishing, vec![Screen::WorldMap], "a scene down is not closed again");
-        t.show_screen(Screen::WorldMap);
-        assert!(t.up(Screen::WorldMap));
     }
 
     /// A book scene's close (the book bit, 8, tested at 0x00A5595E) calls `SetShowBookBack(false)` (GUI system slot 0x64
@@ -655,13 +487,13 @@ mod tests {
     fn game_mode_pregame_enter_0x0064cb50_pushes_the_credits_the_data_holds() {
         let mut w = World::default();
         w.return_to_start_menu(true);
-        assert_eq!(w.interface.pregame_scene, scenes::def(Screen::Credits).id);
+        assert_eq!(w.interface.pregame_scene, Screen::Credits.id());
         let mut t = Tree {
             pregame_scene: w.interface.pregame_scene,
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |_| false);
-        assert_eq!(t.pushed, [Screen::Credits]);
+        assert_eq!(t.full_screens.ids(), [Screen::Credits]);
         assert!(t.up(Screen::Credits));
         assert_eq!(t.credits_name, "dao_en-us.cre");
         assert_eq!(t.credits_name, credits_file_name(BASE_CREDITS_ENTRY, "en-us"));
@@ -680,7 +512,7 @@ mod tests {
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |f| f == "awakening_en-us.cre");
-        assert_eq!(t.pushed, [Screen::Credits]);
+        assert_eq!(t.full_screens.ids(), [Screen::Credits]);
         assert_eq!(t.credits_name, "awakening_en-us.cre");
     }
 
@@ -714,7 +546,7 @@ mod tests {
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |_| true);
-        assert!(t.pushed.is_empty());
+        assert!(t.full_screens.is_empty());
         assert_eq!(t.credits_name, "earlier_en-us.cre");
     }
 
@@ -730,38 +562,38 @@ mod tests {
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |_| false);
-        assert!(t.pushed.is_empty());
+        assert!(t.full_screens.is_empty());
         assert!(!t.up(Screen::Credits));
         assert!(t.credits_name.is_empty());
         // A tree no request was filed on pushes none either.
         let mut t = Tree::default();
         t.game_mode_pregame_enter("en-us", |_| false);
-        assert!(t.pushed.is_empty());
+        assert!(t.full_screens.is_empty());
     }
 
     /// `GameModePregame::Enter` (0x0064CB50) pushes the scene of the data the enter took (+0x84, 0x0064CCC9): the menu shown
     /// again with no new request pushes nothing, and a new request with credits pushes them again.
     #[test]
     fn game_mode_pregame_enter_0x0064cb50_pushes_the_data_scene_once() {
-        let credits = scenes::def(Screen::Credits).id;
+        let credits = Screen::Credits.id();
         let mut t = Tree {
             pregame_scene: credits,
             ..Tree::default()
         };
         t.game_mode_pregame_enter("en-us", |_| false);
-        t.pushed.clear(); // the credits closed
+        t.full_screens.pop_all(); // the credits closed
         t.game_mode_pregame_enter("en-us", |_| false);
-        assert!(t.pushed.is_empty(), "the data's scene was taken");
+        assert!(t.full_screens.is_empty(), "the data's scene was taken");
         t.pregame_scene = credits;
         t.game_mode_pregame_enter("en-us", |_| false);
-        assert_eq!(t.pushed, [Screen::Credits]);
+        assert_eq!(t.full_screens.ids(), [Screen::Credits]);
     }
 
     /// `GameModePregame::Enter` (0x0064CB50) sets the theme `music/_menu` (the string at 0x00B06C0C, `SetTheme` at
     /// 0x0064CC91) before it looks at the data's scene: with the credits or without.
     #[test]
     fn game_mode_pregame_enter_0x0064cb50_sets_the_menu_theme() {
-        for scene in [NO_PREGAME_SCENE, scenes::def(Screen::Credits).id] {
+        for scene in [NO_PREGAME_SCENE, Screen::Credits.id()] {
             let mut t = Tree {
                 pregame_scene: scene,
                 ..Tree::default()
@@ -847,7 +679,7 @@ mod tests {
         let (mut was_up, mut was_map) = (false, false);
         t.book_scene(&mut was_up, &mut was_map);
         assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
-        t.screen = Screen::None;
+        t.full_screens.pop_all();
         t.book_scene(&mut was_up, &mut was_map);
         assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("0"));
         // Cleared, the outro's HideBookBack (0x00717120) now closes the back.
@@ -866,7 +698,7 @@ mod tests {
         t.book_message("ShowBookContents", 0);
         t.book_message("ShowBookFront", 0);
         t.bookback.show_black = true;
-        t.screen = Screen::None;
+        t.full_screens.pop_all();
         t.book_scene(&mut was_up, &mut was_map);
         assert_eq!(
             t.bookback,
@@ -887,11 +719,11 @@ mod tests {
         let mut t = book_tree();
         let (mut was_up, mut was_map) = (false, false);
         t.book_scene(&mut was_up, &mut was_map);
-        t.screen = Screen::None;
+        t.full_screens.pop_all();
         t.book_scene(&mut was_up, &mut was_map);
         assert!(t.bookback.back_up, "the outro has not hidden the back yet");
         t.book_message("ShowBookContents", 0);
-        t.screen = Screen::Skills;
+        t.full_screens.show_only(Screen::Skills);
         t.book_scene(&mut was_up, &mut was_map);
         assert!(t.bookback.show_contents);
         assert_eq!(t.get("GUI.ShowBookBack").as_deref(), Some("1"));
@@ -915,8 +747,8 @@ mod tests {
     /// so each show is a fresh movie. The main interface's seven are hidden and kept.
     #[test]
     fn the_conversation_is_closed_on_its_show_not_kept() {
-        assert!(!HIDDEN_NOT_CLOSED.contains(&"conversation"));
-        assert!(MAIN_INTERFACE.iter().all(|m| HIDDEN_NOT_CLOSED.contains(m)));
+        assert!(!hidden_not_closed("conversation"));
+        assert!(HUD_MOVIES.iter().all(|m| hidden_not_closed(m)));
     }
 
     /// `GuiFSCommand::SetValue` 0x0051BD40 sets the attribute the path names from the value's text (slot +0x28,
@@ -1016,7 +848,7 @@ mod tests {
     #[test]
     fn gui_store_close_0x00729820_releases_the_store_list() {
         let mut t = Tree::default();
-        t.show_screen(Screen::Store);
+        t.full_screens.show_only(Screen::Store);
         t.store = Some(StoreView {
             id: 1,
             items: vec![ItemView::default()],
@@ -1221,7 +1053,7 @@ mod tests {
         };
         assert!(t.screen_open("conversation"));
         assert!(!t.screen_open("slideshow"));
-        for name in MAIN_INTERFACE {
+        for name in HUD_MOVIES {
             assert!(!t.screen_open(name), "{name} up in a cutscene");
         }
     }
@@ -1267,14 +1099,14 @@ mod tests {
     #[test]
     fn show_slideshow_0x00610880_reports_scene_0x30_not_4() {
         let up = dialog_tree(true).scenes_up();
-        assert!(up.contains(&(SCENE_SLIDESHOW, false)));
-        assert!(!up.iter().any(|&(id, _)| id == SCENE_CONVERSATION));
+        assert!(up.contains(&(scenes::SLIDESHOW, false)));
+        assert!(!up.iter().any(|&(id, _)| id == scenes::CONVERSATION));
     }
 
     /// 0x00610880 goes through `ShowScene` (slot +0x34), whose scenes are hidden, not closed: the slideshow's movie is kept.
     #[test]
     fn show_slideshow_0x00610880_shows_a_scene_hidden_not_closed() {
-        assert!(HIDDEN_NOT_CLOSED.contains(&"slideshow"));
+        assert!(hidden_not_closed("slideshow"));
     }
 
     /// Slot 0x90 (0x00610880) is the forced conversation's alone: an unforced one takes slot 0x88's `ShowScene(4)`, the
@@ -1285,152 +1117,19 @@ mod tests {
         assert!(t.screen_open("conversation"));
         assert!(!t.screen_open("slideshow"));
         let up = t.scenes_up();
-        assert!(up.contains(&(SCENE_CONVERSATION, false)));
-        assert!(!up.iter().any(|&(id, _)| id == SCENE_SLIDESHOW));
+        assert!(up.contains(&(scenes::CONVERSATION, false)));
+        assert!(!up.iter().any(|&(id, _)| id == scenes::SLIDESHOW));
     }
 
     /// `CloseConversation` (0x00610870) closes scene 4 (`CloseScene`, slot 0x38), not hides it (slot 0x3C): the conversation
     /// is not among the scenes whose movies are kept down, while the slideshow (0x30) and the HUD's seven are.
     #[test]
     fn close_conversation_0x00610870_closes_rather_than_hides() {
-        assert!(!HIDDEN_NOT_CLOSED.contains(&"conversation"));
-        assert!(HIDDEN_NOT_CLOSED.contains(&"slideshow"));
-        for name in MAIN_INTERFACE {
-            assert!(HIDDEN_NOT_CLOSED.contains(&name), "{name}");
+        assert!(!hidden_not_closed("conversation"));
+        assert!(hidden_not_closed("slideshow"));
+        for name in HUD_MOVIES {
+            assert!(hidden_not_closed(name), "{name}");
         }
-    }
-
-    /// `PopFullScreen` (0x0060F1E0): the stack's top alone is taken off (`Back` of +0x1E4, then the end moved down by one,
-    /// 0x0060F227); the one under it is on top again and the rest stays, in order.
-    #[test]
-    fn pop_full_screen_0x0060f1e0_takes_off_the_top_alone() {
-        let mut t = Tree {
-            screen: Screen::MainMenu,
-            pushed: vec![Screen::SaveLoad, Screen::Options],
-            ..Tree::default()
-        };
-        t.pop_full_screen();
-        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
-        assert_eq!(t.top(), Screen::SaveLoad);
-        assert!(!t.up(Screen::Options));
-        t.pop_full_screen();
-        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![]));
-        assert_eq!(t.top(), Screen::MainMenu);
-    }
-
-    /// `PopFullScreen` (0x0060F1E0) of a stack of one leaves it empty: no full-screen screen up.
-    #[test]
-    fn pop_full_screen_0x0060f1e0_the_last_pop_empties_the_stack() {
-        let mut t = Tree {
-            screen: Screen::MainMenu,
-            ..Tree::default()
-        };
-        t.pop_full_screen();
-        assert_eq!(t.screen, Screen::None);
-        assert!(t.pushed.is_empty());
-        assert!(!t.any_screen());
-    }
-
-    /// `PopFullScreen` (0x0060F1E0) of an empty stack (the size tests at 0x0060F1F3 and 0x0060F1FD) does nothing.
-    #[test]
-    fn pop_full_screen_0x0060f1e0_an_empty_stack_is_left_as_it_is() {
-        let mut t = Tree::default();
-        assert!(!t.any_screen());
-        t.pop_full_screen();
-        t.pop_full_screen();
-        assert_eq!(t.screen, Screen::None);
-        assert!(t.pushed.is_empty());
-        assert!(!t.any_screen());
-    }
-
-    /// A hide of the top by name (`HideAndUnstack` 0x0060FAC0) closes it through `closing`, the stack untouched until the pop:
-    /// then the top alone goes, the screen under it up again.
-    #[test]
-    fn pop_full_screen_0x0060f1e0_after_the_tops_hide_takes_it_off() {
-        let mut t = Tree {
-            screen: Screen::MainMenu,
-            pushed: vec![Screen::SaveLoad],
-            ..Tree::default()
-        };
-        t.handle_message_hide_gui_screen_message(Screen::SaveLoad.name());
-        assert!(t.closing);
-        assert_eq!(t.top(), Screen::SaveLoad, "still on the stack while told it closes");
-        t.pop_full_screen();
-        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![]));
-    }
-
-    /// 0x0060FACF: the top's `CloseScene` (slot 0x38) closes it through `closing`. It is still the top while it is told
-    /// its `FinishScene`, then the pop takes it off and the screen under it is on top again. It is not in `finishing`.
-    #[test]
-    fn hide_and_unstack_0x0060fac0_closes_the_top_through_closing() {
-        let mut t = stacked(Screen::MainMenu, &[Screen::SaveLoad, Screen::Options]);
-        t.hide_and_unstack(Screen::Options);
-        assert!(t.closing);
-        assert_eq!(t.top(), Screen::Options);
-        assert!(t.finishing.is_empty());
-        t.pop_full_screen();
-        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
-    }
-
-    /// A scene under the top is closed by `CloseScene` (0x0060FACF: it is up, so its Close and `FinishScene`) and its id
-    /// is removed from the stack +0x1E4 (`VectorRemoveValue` 0x004E9640, at 0x0060FADC). The others keep their order, and
-    /// the top stays up without being closed.
-    #[test]
-    fn hide_and_unstack_0x0060fac0_takes_a_scene_under_the_top_off_and_tells_it() {
-        let mut t = stacked(
-            Screen::MainMenu,
-            &[Screen::SaveLoad, Screen::Options, Screen::ItemExamine],
-        );
-        t.hide_and_unstack(Screen::Options);
-        assert_eq!(
-            (t.screen, t.pushed.clone()),
-            (Screen::MainMenu, vec![Screen::SaveLoad, Screen::ItemExamine])
-        );
-        assert!(!t.closing, "the top is not closed");
-        assert_eq!(t.finishing, [Screen::Options]);
-    }
-
-    /// The base under pushed screens: closed and taken off (0x0060FADC), the pushed ones and the top as they were.
-    #[test]
-    fn hide_and_unstack_0x0060fac0_takes_the_base_off_under_pushed_screens() {
-        let mut t = stacked(Screen::MainMenu, &[Screen::SaveLoad]);
-        t.hide_and_unstack(Screen::MainMenu);
-        assert!(!t.up(Screen::MainMenu));
-        assert_eq!(t.pushed, [Screen::SaveLoad]);
-        assert_eq!(t.top(), Screen::SaveLoad);
-        assert!(!t.closing);
-        assert_eq!(t.finishing, [Screen::MainMenu]);
-    }
-
-    /// A scene that is not up: `CloseScene` (0x00606650) calls no Close on it (+0xBC and +0xBD clear, 0x00606675), and
-    /// `VectorRemoveValue` finds no id to remove. Nothing changes.
-    #[test]
-    fn hide_and_unstack_0x0060fac0_a_scene_not_up_changes_nothing() {
-        let mut t = stacked(Screen::MainMenu, &[Screen::SaveLoad]);
-        t.hide_and_unstack(Screen::Options);
-        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
-        assert!(!t.closing);
-        assert!(t.finishing.is_empty());
-        let mut empty = Tree::default();
-        empty.hide_and_unstack(Screen::Options);
-        assert!(!empty.closing);
-        assert!(empty.finishing.is_empty());
-        assert_eq!(empty.top(), Screen::None);
-    }
-
-    /// `HandleMessage_HideGUIScreenMessage` (0x0060FAF0): a name with no scene (`SceneIdByName` gives -1, 0x0060FB04) never
-    /// gets to `HideAndUnstack`. A scene's name does, and a scene under the top is told through `finishing`.
-    #[test]
-    fn handle_message_hide_gui_screen_message_0x0060faf0_hides_by_name_through_hide_and_unstack() {
-        let mut t = stacked(Screen::MainMenu, &[Screen::SaveLoad]);
-        t.handle_message_hide_gui_screen_message("NoSuchScene");
-        t.handle_message_hide_gui_screen_message("");
-        assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
-        assert!(!t.closing);
-        assert!(t.finishing.is_empty());
-        t.handle_message_hide_gui_screen_message(Screen::MainMenu.name());
-        assert_eq!(t.finishing, [Screen::MainMenu]);
-        assert_eq!(t.top(), Screen::SaveLoad);
     }
 
     /// `OnGameModeChanged` (0x0060BC60) run on an interface in `mode` with the screens as given: the HUD and whether it
@@ -1476,7 +1175,7 @@ mod tests {
                 let (ui, tree) = switched(mode, panel, popup, 0, false);
                 assert_eq!(ui.hud, Hud::Up, "{mode:?}");
                 assert!(!ui.hud_closed, "{mode:?}");
-                for name in MAIN_INTERFACE {
+                for name in HUD_MOVIES {
                     assert!(tree.screen_open(name), "{name} down in {mode:?}");
                 }
             }
@@ -1490,7 +1189,7 @@ mod tests {
         for mode in [GameMode::Explore, GameMode::Combat] {
             let (_, tree) = switched(mode, false, false, 0, true);
             assert!(!tree.screen_open("notifications"), "{mode:?}");
-            for name in MAIN_INTERFACE.iter().filter(|n| **n != "notifications") {
+            for name in HUD_MOVIES.iter().filter(|n| **n != "notifications") {
                 assert!(tree.screen_open(name), "{name} down in {mode:?}");
             }
             let (_, tree) = switched(mode, false, false, 0, false);
@@ -1518,7 +1217,7 @@ mod tests {
         assert_kept(&ui, &tree, "GUI mode under a box");
         let (ui, tree) = switched(GameMode::CharGen, false, true, 0, false);
         assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true));
-        for name in MAIN_INTERFACE {
+        for name in HUD_MOVIES {
             assert!(!tree.screen_open(name), "{name} up in creation under a box");
         }
     }
@@ -1544,7 +1243,7 @@ mod tests {
     fn on_game_mode_changed_0x0060bc60_hides_in_the_gui_mode_and_closes_elsewhere() {
         let (ui, tree) = switched(GameMode::Gui, false, false, 0, false);
         assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, false));
-        for name in MAIN_INTERFACE {
+        for name in HUD_MOVIES {
             assert!(!tree.screen_open(name), "{name} up in the GUI mode");
         }
         for mode in [
@@ -1561,7 +1260,7 @@ mod tests {
         ] {
             let (ui, tree) = switched(mode, false, false, 0, false);
             assert_eq!((ui.hud, ui.hud_closed), (Hud::Down, true), "{mode:?}");
-            for name in MAIN_INTERFACE {
+            for name in HUD_MOVIES {
                 assert!(!tree.screen_open(name), "{name} up in {mode:?}");
             }
         }
@@ -1586,7 +1285,7 @@ mod tests {
     }
 
     /// `CloseHud` (0x00606CF0) closes all seven of the HUD's scenes by slot 0x38 (0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29, 0x2C),
-    /// not the floaty layer and the alerts alone: in every mode the switch sends to it none of [`MAIN_INTERFACE`] is up and
+    /// not the floaty layer and the alerts alone: in every mode the switch sends to it none of [`HUD_MOVIES`] is up and
     /// the HUD is marked closed (its movies dropped). Back in explore all seven are up again.
     #[test]
     fn close_hud_0x00606cf0_closes_all_seven_hud_scenes() {
@@ -1606,13 +1305,13 @@ mod tests {
             let t = tree(mode);
             assert_eq!(t.hud, Hud::Down, "{mode:?}");
             assert!(crate::gui::views::hud_closed_on_mode(mode, t.hud), "{mode:?}");
-            for name in MAIN_INTERFACE {
+            for name in HUD_MOVIES {
                 assert!(!t.screen_open(name), "{name} up in {mode:?}");
             }
         }
         let t = tree(GameMode::Explore);
         assert!(!crate::gui::views::hud_closed_on_mode(GameMode::Explore, t.hud));
-        for name in MAIN_INTERFACE {
+        for name in HUD_MOVIES {
             assert!(t.screen_open(name), "{name} down in explore");
         }
     }
@@ -1644,32 +1343,6 @@ mod tests {
         };
         assert!(!tree(GameMode::Explore).screen_open("conversation"));
         assert!(tree(GameMode::Cutscene).screen_open("conversation"));
-    }
-
-    #[test]
-    fn the_twelve_panels_keep_the_hud() {
-        let mut t = Tree::default();
-        for s in [Screen::MainMenu, Screen::Options, Screen::SaveLoad, Screen::PartyPicker] {
-            t.screen = s;
-            assert!(!t.is_full_screen_panel_shown(), "{s:?}");
-        }
-        for s in [
-            Screen::CharacterRecord,
-            Screen::LevelUp,
-            Screen::Inventory,
-            Screen::Journal,
-            Screen::SpellsTalents,
-            Screen::Skills,
-            Screen::Map,
-            Screen::WorldMap,
-            Screen::Chanters,
-            Screen::Tactics,
-            Screen::Store,
-            Screen::Crafting,
-        ] {
-            t.screen = s;
-            assert!(t.is_full_screen_panel_shown(), "{s:?}");
-        }
     }
 
     /// `GUIBookback::RegisterMessageHandlers` (0x00717530) registers ShowBookContents to its handler 0x00716A40
@@ -1790,133 +1463,6 @@ mod tests {
             assert!(twice.book_message(name, world.world_map.travel_state().number()));
         }
         assert_eq!(once.bookback, twice.bookback);
-    }
-
-    /// `HandleMessage_SetFullScreenGUIMessage` (0x0060B260) opens a named scene: `SetGameMode(3, 0, 0)` (0x0060B2A7) and the
-    /// mode's screen set (0x0060B2C2), shown alone (`ShowOnlyFullScreen`): the screens up before are gone, the mode is 3.
-    #[test]
-    fn handle_message_set_full_screen_gui_message_0x0060b260_opens_the_scene_in_the_gui_mode() {
-        assert!(!world_map_refused(Some(Screen::Journal), 1));
-        let mut t = Tree {
-            front_end: 2,
-            screen: Screen::Inventory,
-            pushed: vec![Screen::MainMenu],
-            closing: true,
-            ..Tree::default()
-        };
-        t.show_screen(Screen::Journal);
-        assert_eq!(t.top(), Screen::Journal);
-        assert!(t.pushed.is_empty() && !t.closing);
-        let mut world = World::default();
-        world.enter_gui_mode(false);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Gui);
-    }
-
-    /// 0x0060B260: the world map (scene 0x10, `CMP` at 0x0060B287) with its GUI status 0 (`JZ` at 0x0060B299) is refused,
-    /// whatever is up: no mode asked and no screen set, the map up already included.
-    #[test]
-    fn handle_message_set_full_screen_gui_message_0x0060b260_refuses_the_world_map_at_status_0() {
-        assert_eq!(scenes::def(Screen::WorldMap).id, 0x10);
-        assert!(world_map_refused(Some(Screen::WorldMap), 0));
-        assert!(world_map_refused(Screen::named("WorldMap"), 0));
-    }
-
-    /// 0x0060B260: a GUI status not 0 lets the world map open as any scene.
-    #[test]
-    fn handle_message_set_full_screen_gui_message_0x0060b260_opens_the_world_map_with_a_status() {
-        assert!(!world_map_refused(Some(Screen::WorldMap), 1));
-        assert!(!world_map_refused(Some(Screen::WorldMap), -1));
-    }
-
-    /// 0x0060B260 tests the GUI status for scene 0x10 alone: every other scene opens with the status 0.
-    #[test]
-    fn handle_message_set_full_screen_gui_message_0x0060b260_tests_the_status_for_the_world_map_alone() {
-        for d in scenes::SCENES.iter().filter(|d| d.screen != Screen::WorldMap) {
-            assert!(!world_map_refused(Screen::named(d.name), 0), "{:?}", d.screen);
-        }
-        assert!(!world_map_refused(None, 0));
-    }
-
-    /// 0x0060B260 sets the mode's screen (`GameModeGUI::SetScreen` 0x007183C0) whatever the mode: under a conversation or a
-    /// cutscene the screen is kept and not shown, and shown once the mode is the GUI's; a later request overwrites it.
-    #[test]
-    fn handle_message_set_full_screen_gui_message_0x0060b260_keeps_the_screen_while_the_mode_waits() {
-        for mode in [GameMode::Dialog, GameMode::Cutscene] {
-            let mut t = Tree {
-                front_end: 2,
-                game_mode: mode,
-                screen: Screen::Inventory,
-                ..Tree::default()
-            };
-            assert!(t.keep_full_screen_request("Journal", 0), "{mode:?}");
-            assert_eq!(t.pending_screen.as_deref(), Some("Journal"));
-            // Kept, not shown: the screen up is as it was.
-            assert_eq!(t.top(), Screen::Inventory);
-            // A later request overwrites the mode's screen.
-            assert!(t.keep_full_screen_request("WorldMap", 1));
-            assert_eq!(t.pending_screen.as_deref(), Some("WorldMap"));
-        }
-        // In the GUI mode (3) nothing waits: the request is not kept, so the caller shows the screen.
-        let mut t = Tree {
-            front_end: 2,
-            game_mode: GameMode::Gui,
-            ..Tree::default()
-        };
-        assert!(!t.keep_full_screen_request("Journal", 0));
-        assert_eq!(t.pending_screen, None);
-    }
-
-    /// 0x0060B260: the refusal (`JZ` at 0x0060B299) jumps over the mode's request (0x0060B2A7) and the screen's store
-    /// (0x0060B2C2), so a refused world map asked while a screen waits leaves that screen waiting.
-    #[test]
-    fn handle_message_set_full_screen_gui_message_0x0060b260_refuses_before_the_screen_is_kept() {
-        let mut t = Tree {
-            front_end: 2,
-            game_mode: GameMode::Dialog,
-            ..Tree::default()
-        };
-        assert!(!t.keep_full_screen_request("WorldMap", 0));
-        assert_eq!(t.pending_screen, None);
-        assert!(t.keep_full_screen_request("Store", 0));
-        assert!(!t.keep_full_screen_request("WorldMap", 0));
-        assert_eq!(t.pending_screen.as_deref(), Some("Store"));
-    }
-
-    #[test]
-    fn a_mode_leave_pops_every_screen_and_tells_each_to_finish() {
-        let mut t = Tree {
-            front_end: 2,
-            screen: Screen::WorldMap,
-            pushed: vec![Screen::MainMenu],
-            ..Tree::default()
-        };
-        t.pop_full_screens();
-        assert_eq!((t.screen, t.pushed.len()), (Screen::None, 0));
-        // The stack's top first, as 0x0060F240 pops it.
-        assert_eq!(t.finishing, [Screen::MainMenu, Screen::WorldMap]);
-    }
-
-    #[test]
-    fn a_screen_already_told_is_not_told_again() {
-        let mut t = Tree {
-            front_end: 2,
-            screen: Screen::WorldMap,
-            closing: true,
-            finished: true,
-            ..Tree::default()
-        };
-        t.pop_full_screens();
-        assert!(t.finishing.is_empty());
-        // Being closed but not yet told: told by the pop.
-        let mut t = Tree {
-            front_end: 2,
-            screen: Screen::Store,
-            closing: true,
-            ..Tree::default()
-        };
-        t.pop_full_screens();
-        assert_eq!(t.finishing, [Screen::Store]);
-        assert!(!t.closing);
     }
 
     /// A hero chosen in the list is the current hero before the frame's messages run (#328): the Load scene the
@@ -2137,23 +1683,6 @@ mod tests {
         }
     }
 
-    /// Every screen is let go with what it held of the world it was over, and a box up is closed.
-    #[test]
-    fn close_screens_lets_every_screen_and_its_view_go() {
-        let mut t = Tree {
-            front_end: 2,
-            screen: Screen::Store,
-            pushed: vec![Screen::SaveLoad],
-            ..Tree::default()
-        };
-        t.store = Some(StoreView::default());
-        t.saves.mode = 1;
-        t.close_screens();
-        assert!(!t.any_screen());
-        assert!(t.store.is_none() && t.container.is_none() && t.picker.is_none() && t.chanters.is_none());
-        assert_eq!(t.saves.mode, 0);
-    }
-
     /// `HandleMessage_SaveGameMessage` (0x006D1C60) once its save is begun: the description emptied (0x006D1E1D), then
     /// `SetMode(0)` (0x006D1E23): the mode 0, the list emptied and the open slot -1. The hero chosen stays.
     #[test]
@@ -2175,60 +1704,15 @@ mod tests {
 
     /// A tree with `screen` up and `pushed` over it.
     fn stacked(screen: Screen, pushed: &[Screen]) -> Tree {
-        Tree {
+        let mut t = Tree {
             front_end: 2,
-            screen,
-            pushed: pushed.to_vec(),
             ..Tree::default()
+        };
+        t.full_screens.show_and_push(screen);
+        for s in pushed {
+            t.full_screens.show_and_push(*s);
         }
-    }
-
-    /// `HideFullScreenGUIMessage` (0x0060B2E0) pops every full-screen screen (`PopAllFullScreens` 0x0060F240, the CALL at
-    /// 0x0060B2EF): the top is closed through its `FinishScene`, and those under it go at once, each told as it goes, the
-    /// one just under the top first.
-    #[test]
-    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_pops_every_screen() {
-        let mut world = World::default();
-        let mut t = stacked(Screen::Inventory, &[Screen::Journal, Screen::MainMenu]);
-        t.handle_message_hide_full_screen_gui_message(&mut world, true);
-        assert!(t.closing, "the top is told it is closing");
-        assert_eq!(t.top(), Screen::MainMenu);
-        assert_eq!(t.finishing, [Screen::Journal, Screen::Inventory]);
-        assert!(!t.up(Screen::Journal) && !t.up(Screen::Inventory));
-    }
-
-    /// The top's own pop, once its `FinishScene` is told (`PopFullScreen` 0x0060F1E0), leaves the stack empty: nothing under
-    /// it shows again.
-    #[test]
-    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_leaves_nothing_after_the_tops_pop() {
-        let mut world = World::default();
-        let mut t = stacked(Screen::Inventory, &[Screen::MainMenu]);
-        t.handle_message_hide_full_screen_gui_message(&mut world, true);
-        t.pop_full_screen();
-        assert!(!t.any_screen());
-        assert_eq!(t.top(), Screen::None);
-    }
-
-    /// One screen up: it is closed through its `FinishScene`, and nothing else is told to finish.
-    #[test]
-    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_closes_a_lone_screen() {
-        let mut world = World::default();
-        let mut t = stacked(Screen::Journal, &[]);
-        t.handle_message_hide_full_screen_gui_message(&mut world, true);
-        assert!(t.closing);
-        assert_eq!(t.top(), Screen::Journal);
-        assert!(t.finishing.is_empty());
-    }
-
-    /// No full-screen screen up (`PopAllFullScreens`' empty test, 0x0060F253): nothing is popped or told to close.
-    #[test]
-    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_with_no_screen_closes_nothing() {
-        let mut world = World::default();
-        let mut t = stacked(Screen::None, &[]);
-        assert!(t.handle_message_hide_full_screen_gui_message(&mut world, true));
-        assert!(!t.closing);
-        assert!(t.finishing.is_empty());
-        assert!(!t.any_screen());
+        t
     }
 
     /// The mode is finished first (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3): in character creation
@@ -2259,33 +1743,8 @@ mod tests {
         let mut t = stacked(Screen::LevelUp, &[]);
         assert!(t.handle_message_hide_full_screen_gui_message(&mut world, false));
         assert!(world.interface.chargen.is_interruptible(), "creation is not finished");
-        assert!(t.closing, "the screen is closed all the same");
+        assert!(!t.any_screen(), "the screen is closed all the same");
         world.tick(0.0);
         assert_eq!(world.game_mode_controller.mode(), GameMode::CharGen);
-    }
-
-    /// Outside character creation the hide finishes no creation: explore stays explore.
-    #[test]
-    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_outside_creation_finishes_no_mode() {
-        let mut world = World::default();
-        world.switch_mode_at_once(GameMode::Explore, true);
-        world.tick(0.0);
-        let mut t = stacked(Screen::Inventory, &[]);
-        t.handle_message_hide_full_screen_gui_message(&mut world, true);
-        assert!(world.interface.chargen.is_interruptible(), "no creation is finished");
-        assert!(t.closing, "the screen is closed");
-        world.tick(0.0);
-        assert_eq!(world.game_mode_controller.mode(), GameMode::Explore);
-    }
-
-    /// The message is always handled (`MOV AL, 1` at 0x0060B2F1), screens up or none, in any mode.
-    #[test]
-    fn handle_message_hide_full_screen_gui_message_0x0060b2e0_is_always_handled() {
-        let mut world = World::default();
-        for (screen, pushed) in [(Screen::None, vec![]), (Screen::Inventory, vec![Screen::MainMenu])] {
-            let mut t = stacked(screen, &pushed);
-            assert!(t.handle_message_hide_full_screen_gui_message(&mut world, true));
-            assert!(t.handle_message_hide_full_screen_gui_message(&mut world, false));
-        }
     }
 }

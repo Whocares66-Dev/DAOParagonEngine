@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 
 mod designer_tags;
-mod full_screen;
 mod get;
 mod paths;
 mod selected_char;
@@ -20,48 +19,6 @@ pub use super::views::{
     HeroEntry, Hud, Invoke, ItemView, JournalView, Member, PaperdollView, PinView, QuestView, SaveEntry, SaveView,
     Slot, StoreView, effect_icons, number,
 };
-
-/// Which full-screen screen the engine has up (`GameModeGUI`'s full-screen id): the book's scenes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Screen {
-    #[default]
-    None,
-    Inventory,
-    CharacterRecord,
-    LevelUp,
-    /// The Escape menu (scene 0x14), and the screens it pushes over itself.
-    MainMenu,
-    SaveLoad,
-    Journal,
-    Map,
-    WorldMap,
-    /// The options (scene 0x11), pushed over the Escape menu.
-    Options,
-    /// A merchant's store (scene 0x20), which OpenStore opens (#148).
-    Store,
-    /// The party picker (scene 0x1B, game mode 12), which ShowPartyPickerGUI opens (#147).
-    PartyPicker,
-    /// The Chanter's board (scene 0x16), which ShowChantersGUI opens (#153).
-    Chanters,
-    /// The tactics screen (scene 0x17, the book's), the navbar's and the key's (gui_tactics.rs).
-    Tactics,
-    /// The crafting screen (scene 0x26), which ShowCraftingGUI opens (gui_crafting.rs).
-    Crafting,
-    /// The credits (scene 62, 0x3E), over the start menu (gui_credits.rs).
-    Credits,
-    /// The skills (scene 0xD) and the spells or talents (scene 0xA): two scenes on one movie, `abilities` (gui_abilities.rs).
-    Skills,
-    SpellsTalents,
-    /// The item examined (scene 0x3A, layer 4, modal), pushed over the inventory, the store or the item upgrade by their
-    /// radial menu's Inspect (gui_examine.rs).
-    ItemExamine,
-    /// The item upgrade (scene 0x25, the runes), which OpenItemUpgradeGUI opens (gui_upgrade.rs).
-    ItemUpgrade,
-    /// The Fade map (scene 0x1F), which OpenFadeMap opens (gui_fademap.rs).
-    FadeMap,
-    /// FadeToBlackLoading (scene 0x22, `load_fade`): the cover the party picker's exit shows before it closes (party.rs).
-    FadeToBlackLoading,
-}
 
 /// `GUI.SelectedBookPage` with no book page open: `DragonAgeGUISystem`'s constructor (0x00613B40) makes the attribute
 /// (+0x138) from -1 (0x00613B99).
@@ -78,56 +35,13 @@ fn version_string() -> String {
     format!("v{BUILD_VERSION}")
 }
 
-/// The menus Tab and Shift+Tab step through, in order, wrapping (the ring DragonAgeGUISystem's constructor fills at +0x1D4:
-/// scenes 0, 8, 9, 0xF, 0x11, 0x14; 0x006164F8-0x0061671E).
-pub const CYCLE: [Screen; 6] = [
-    Screen::CharacterRecord,
-    Screen::Inventory,
-    Screen::Journal,
-    Screen::Map,
-    Screen::Options,
-    Screen::MainMenu,
-];
-
-impl Screen {
-    /// The menu after (`right`) or before this one in [`CYCLE`], wrapping; none for a screen not in it, which does not
-    /// cycle (HandleMessage_CycleFullScreenGUIRight 0x00611890: (i + 1) mod n; Left 0x006117B0: (n + i - 1) mod n).
-    pub fn cycled(self, right: bool) -> Option<Self> {
-        let i = CYCLE.iter().position(|s| *s == self)?;
-        let n = CYCLE.len();
-        Some(CYCLE[if right { (i + 1) % n } else { (n + i - 1) % n }])
-    }
-
-    /// The scene's name as `ToggleFullScreenGUI` is given it.
-    pub fn name(self) -> &'static str {
-        super::scenes::def(self).name
-    }
-
-    /// The screen a name is given for.
-    pub fn named(name: &str) -> Option<Self> {
-        super::scenes::named(name)
-    }
-
-    /// The movie that is the screen's scene (GUI.md's table of scenes).
-    pub fn movie(self) -> &'static str {
-        super::scenes::def(self).movie
-    }
-
-    /// The scene class the movie registers (`GUISystem.InitMovie(<class>)`), whose `FinishScene` the engine calls on a hide.
-    pub fn class(self) -> &'static str {
-        super::scenes::def(self).class
-    }
-
-    /// Whether the scene is shown with the book (GUI.md: scene bit 8): the world behind it blurred, the book drawn under it.
-    pub fn book(self) -> bool {
-        super::scenes::def(self).book
-    }
-}
+/// The front end's value in the game (`Tree::front_end`: 0 the start menu, 1 character creation, 2 the game).
+pub(crate) const IN_GAME: u8 = 2;
 
 #[derive(Default)]
 pub struct Tree {
-    /// The last menu of the ring shown ([`Tree::remember_ring`]).
-    pub last_ring: Option<Screen>,
+    /// The full-screen scenes up and their stack (`DragonAgeGUISystem` +0x1E4 and the scenes' shown bytes).
+    pub full_screens: super::full_screen::FullScreenStack,
     /// The save and load screens' data.
     pub saves: SaveView,
     /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them, and the
@@ -152,10 +66,6 @@ pub struct Tree {
     pub map_notified: bool,
     /// The journal screen's data.
     pub journal: JournalView,
-    /// The full-screen screen up (the book's), apart from the loot panel's container.
-    pub screen: Screen,
-    /// Screens pushed over it (`PushGUIScreen`: the save and load screens over the Escape menu), the last on top.
-    pub pushed: Vec<Screen>,
     /// A message box is up (`GUI.ShowDialogBox`): the popup movie has the pointer and the keys.
     pub popup: bool,
     /// Exit Game was chosen: the application quits.
@@ -167,17 +77,10 @@ pub struct Tree {
     pub gui_sounds: Vec<i32>,
     /// The creature the level-up screen works on (`CharGenCreature`, as the engine publishes it for `StartCharGen`'s creature).
     pub levelup: u32,
-    /// A hide of the full-screen screen was asked: the screen gets its `FinishScene` before it is gone.
-    pub closing: bool,
     /// The level-up's ability lists by type (1 talents, 2 spells, 3 skills), as `FindAbilityChains` made them.
     pub chains: HashMap<i32, Vec<ChainView>>,
     /// How many times `FindAbilityChains` has made the lists: each making is a new list, whose members' observers are told.
     pub chains_made: u32,
-    /// The screen has been told (`FinishScene`) and its messages are to be taken before it is gone.
-    pub finished: bool,
-    /// Screens a mode's leave popped at once (the host's pop of the full screens), each still to be told its `FinishScene` by its
-    /// movie before the movie is dropped, as every hide of a scene does (the scene's Close, `GUIScene` slot 6 0x00A55910 → `GUISystem::CloseScreen`).
-    pub finishing: Vec<Screen>,
     /// `GUIInventory.SetItemListFilter`: the category tab (0 all), and the party's `Party.BackpackSort` (0 type, 1 name, 2
     /// newest) as the world holds it (`PartyData::backpack_sort`).
     pub category: i32,
@@ -354,9 +257,6 @@ pub struct Tree {
     pub cursor_asks: Vec<String>,
     /// The interface's external drag (`StartDragging`/`StopDragging`), `GUI.Dragging`.
     pub drag: ExternalDrag,
-    /// A `SetFullScreenGUI` asked during a conversation or a cutscene, kept until the mode is over (the controller keeps the
-    /// `SetGameMode(3)` request it makes).
-    pub pending_screen: Option<String>,
     /// `MeetsItemPropertyCondition`'s answers (0x006ACF60) by creature, item and property, while a screen is up
     /// (requirements.rs: a script's, which the movie's synchronous question cannot run).
     pub item_conditions: HashMap<(u32, u32, i32), bool>,
@@ -378,9 +278,6 @@ pub struct Tree {
     /// The follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, +0x1F4; taken by `SelectDefaultCharacter`
     /// 0x0060C890 as the mode enters).
     pub gui_follower: Option<u32>,
-    /// A script's box switched to the GUI mode to be shown (`ShowPendingDialogBox` 0x0060BA80: PopupLayer the mode's
-    /// screen), until the box closes.
-    pub popup_gui: bool,
     /// The HUD's scenes, as the last mode change or the Escape menu's show left them.
     pub hud: Hud,
     /// A tutorial's training mode is under way (the tutorial control's +0x88, `SetTrainingMode` 0x00692E90): the mode change's
@@ -421,6 +318,7 @@ pub enum HudCall {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::full_screen::Screen;
 
     /// The start menu shows `Client.VersionString` as it is: the exe's build number 13263 (0x33CF, 0x004DF4E0) formatted
     /// with "v%d" (0x00B00968) by `CClientExoApp::Initialize` (0x005DB7F0).
@@ -429,26 +327,8 @@ mod tests {
         assert_eq!(Tree::default().get("Client.VersionString").as_deref(), Some("v13263"));
     }
 
-    /// `GameModeGUI::Enter` (0x007187D0) ends with `ShowOnlyFullScreen` (0x00611740 at 0x007188A3) of the mode's screen (+0x98):
-    /// every full-screen scene up is popped first (0x00611755, until the stack +0x1E4 is empty), then that one shown, so it
-    /// is the only one up, and nothing is closing.
-    #[test]
-    fn game_mode_gui_enter_0x007187d0_shows_only_the_modes_screen() {
-        let mut t = Tree {
-            screen: Screen::MainMenu,
-            pushed: vec![Screen::SaveLoad, Screen::Options],
-            closing: true,
-            ..Default::default()
-        };
-        t.show_screen(Screen::Inventory);
-        assert_eq!(t.screen, Screen::Inventory);
-        assert!(t.pushed.is_empty(), "every scene up before it popped");
-        assert_eq!(t.top(), Screen::Inventory);
-        assert!(!t.closing);
-    }
-
-    /// The interface key hides the main interface on its first press (the constructor leaves +0x1F8 at 1) and shows it on the next;
-    /// every press alternates, whatever the screens do.
+    /// The interface key hides the main interface on its first press (the constructor leaves +0x1F8 at 1, 0x00613CD6) and
+    /// shows it on the next; every press alternates, whatever the screens do.
     #[test]
     fn the_interface_key_alternates_hide_and_show_from_shown() {
         let mut tree = Tree::default();
@@ -460,306 +340,35 @@ mod tests {
         assert_eq!(tree.toggle_main_interface(), HudCall::Hide);
     }
 
-    /// `GetShowBookBack` (0x00610B50) reads the attribute `SetShowBookBack(true)` (0x0060B1A0) set: true while a book
-    /// screen is up in game, a full-screen book screen or the loot panel's container.
+    /// `GetShowBookBack` (0x00610B50) reads the attribute `SetShowBookBack` (0x0060B1A0) sets: true while a book screen is
+    /// up in the game (a full-screen book screen or the loot panel's container), false with none, with a screen without
+    /// the book bit, or outside the game; asking only reads.
     #[test]
     fn get_show_book_back_0x00610b50_is_true_while_a_book_screen_is_up() {
-        for screen in [Screen::Journal, Screen::Inventory, Screen::WorldMap] {
-            let tree = Tree {
-                front_end: 2,
-                screen,
-                ..Default::default()
-            };
-            assert!(tree.book_up(), "{screen:?}");
-            assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"), "{screen:?}");
-        }
-        let tree = Tree {
-            front_end: 2,
-            container: Some(ContainerView::default()),
-            ..Default::default()
-        };
-        assert!(tree.book_up(), "the loot panel's container is a book screen");
-        assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"));
-    }
-
-    /// With no book screen up (none at all, a screen without the book bit, or a book screen's id outside the game),
-    /// `SetShowBookBack(false)` (0x0060B1CD) has cleared the attribute: 0x00610B50 reads false.
-    #[test]
-    fn get_show_book_back_0x00610b50_is_false_with_no_book_screen_up() {
-        for (front_end, screen) in [
-            (2, Screen::None),
-            (2, Screen::MainMenu),
-            (0, Screen::Journal),
-            (0, Screen::None),
-        ] {
-            let tree = Tree {
+        let book = |front_end, screen: Screen, container: bool| {
+            let mut tree = Tree {
                 front_end,
-                screen,
+                container: container.then(ContainerView::default),
                 ..Default::default()
             };
-            assert!(!tree.book_up(), "front end {front_end}, {screen:?}");
+            tree.full_screens.show_only(screen);
+            let up = tree.book_up();
             assert_eq!(
                 tree.get("GUI.ShowBookBack").as_deref(),
-                Some("0"),
-                "front end {front_end}, {screen:?}"
+                Some(if up { "1" } else { "0" })
             );
-        }
-        // The book going away clears it again.
-        let mut tree = Tree {
-            front_end: 2,
-            screen: Screen::Inventory,
-            ..Default::default()
+            assert_eq!(tree.book_up(), up, "a second ask answers the same");
+            up
         };
-        assert!(tree.book_up());
-        tree.screen = Screen::None;
-        assert!(!tree.book_up());
-        assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("0"));
-    }
-
-    /// 0x00610B50 only reads (a jump to the attribute's getter, no write): asking again answers the same and leaves the
-    /// book's scenes as they were.
-    #[test]
-    fn get_show_book_back_0x00610b50_only_reads() {
-        let mut tree = Tree {
-            front_end: 2,
-            screen: Screen::Journal,
-            ..Default::default()
-        };
-        tree.bookback.back_up = true;
-        let before = tree.bookback;
-        for _ in 0..3 {
-            assert!(tree.book_up());
-            assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"));
+        for screen in [Screen::Journal, Screen::Inventory, Screen::WorldMap] {
+            assert!(book(IN_GAME, screen, false), "{screen:?}");
+            assert!(!book(0, screen, false), "{screen:?} outside the game");
         }
-        assert_eq!(tree.bookback, before);
-        assert_eq!(tree.screen, Screen::Journal);
-    }
-
-    /// Tab steps the ring forward and Shift+Tab back, wrapping at both ends (0x00611890, 0x006117B0); a screen not in
-    /// the ring does not cycle; every ring member's name is one `named` knows.
-    #[test]
-    fn the_menus_cycle_in_a_ring() {
-        assert_eq!(Screen::CharacterRecord.cycled(true), Some(Screen::Inventory));
-        assert_eq!(Screen::MainMenu.cycled(true), Some(Screen::CharacterRecord));
-        assert_eq!(Screen::CharacterRecord.cycled(false), Some(Screen::MainMenu));
-        assert_eq!(Screen::Map.cycled(false), Some(Screen::Journal));
-        assert_eq!(Screen::Skills.cycled(true), None);
-        assert_eq!(Screen::None.cycled(true), None);
-        for s in CYCLE {
-            assert_eq!(Screen::named(s.name()), Some(s));
-        }
-    }
-
-    /// HandleMessage_CycleFullScreenGUILeftMessage (0x006117B0): with one screen of the ring up, the one before it in the
-    /// ring is shown, ring[(n + i - 1) mod n] (0x00611832-0x00611838).
-    #[test]
-    fn cycle_full_screen_gui_left_0x006117b0_shows_the_ring_screen_before() {
-        let mut t = Tree::default();
-        for i in 1..CYCLE.len() {
-            t.show_screen(CYCLE[i]);
-            assert_eq!(t.cycle_full_screen_gui(false), Some(CYCLE[i - 1]), "{:?}", CYCLE[i]);
-        }
-        t.show_screen(Screen::Map);
-        assert_eq!(t.cycle_full_screen_gui(false), Some(Screen::Journal));
-    }
-
-    /// 0x006117B0: back from the ring's first screen wraps to its last (the n - 1 added before the mod, 0x00611832).
-    #[test]
-    fn cycle_full_screen_gui_left_0x006117b0_wraps_from_the_first_to_the_last() {
-        let mut t = Tree::default();
-        t.show_screen(CYCLE[0]);
-        assert_eq!(t.cycle_full_screen_gui(false), Some(CYCLE[CYCLE.len() - 1]));
-        assert_eq!(CYCLE[0], Screen::CharacterRecord);
-        assert_eq!(CYCLE[CYCLE.len() - 1], Screen::MainMenu);
-    }
-
-    /// HandleMessage_CycleFullScreenGUIRightMessage (0x00611890): with one screen of the ring up, the one after it in the
-    /// ring is shown, ring[(i + 1) mod n] (0x00611903-0x00611908).
-    #[test]
-    fn cycle_full_screen_gui_right_0x00611890_shows_the_ring_screen_after() {
-        let mut t = Tree::default();
-        for i in 0..CYCLE.len() - 1 {
-            t.show_screen(CYCLE[i]);
-            assert_eq!(t.cycle_full_screen_gui(true), Some(CYCLE[i + 1]), "{:?}", CYCLE[i]);
-        }
-        t.show_screen(Screen::Journal);
-        assert_eq!(t.cycle_full_screen_gui(true), Some(Screen::Map));
-    }
-
-    /// 0x00611890: forward from the ring's last screen wraps to its first (the mod at 0x00611908).
-    #[test]
-    fn cycle_full_screen_gui_right_0x00611890_wraps_from_the_last_to_the_first() {
-        let mut t = Tree::default();
-        t.show_screen(CYCLE[CYCLE.len() - 1]);
-        assert_eq!(t.cycle_full_screen_gui(true), Some(CYCLE[0]));
-        assert_eq!(CYCLE[CYCLE.len() - 1], Screen::MainMenu);
-        assert_eq!(CYCLE[0], Screen::CharacterRecord);
-    }
-
-    /// PushGUIScreenMessage 0x00610D20: the scene goes over the one up and stays under it on the stack; a ring menu pushed
-    /// is the last one too (0x00610CE0), and a scene up already is not pushed twice.
-    #[test]
-    fn push_gui_screen_0x00610d20_pushes_over_the_screen_up() {
-        let mut t = Tree {
-            screen: Screen::MainMenu,
-            ..Tree::default()
-        };
-        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
-        assert_eq!((t.screen, t.top()), (Screen::MainMenu, Screen::SaveLoad));
-        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
-        assert_eq!(t.pushed, [Screen::SaveLoad]);
-        t.handle_message_push_gui_screen_message(Screen::Options);
-        assert_eq!(t.last_ring(), Screen::Options);
-    }
-
-    /// 0x0061652F-0x006166F6: the ring (+0x1D4) is scenes 0, 8, 9, 0xF, 0x11, 0x14, in that order.
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_the_ring_is_its_six_scenes_in_order() {
-        let ids: Vec<i32> = CYCLE.iter().map(|s| super::super::scenes::def(*s).id).collect();
-        assert_eq!(ids, [0, 8, 9, 0xF, 0x11, 0x14]);
-    }
-
-    /// 0x00613CB8: the full-screen stack (+0x1E4) starts empty.
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_no_screen_starts_up() {
-        let t = Tree::default();
-        assert!(!t.any_screen());
-        assert_eq!(t.top(), Screen::None);
-    }
-
-    /// 0x00613CD6: the main interface starts shown (+0x1F8 = 1), so the first toggle hides it.
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_the_main_interface_starts_shown() {
-        let mut t = Tree::default();
-        assert_eq!(t.toggle_main_interface(), HudCall::Hide);
-    }
-
-    /// 0x00613CDD and 0x00613CE4: no box waits or is up (+0x1F9, +0x1FA).
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_no_box_starts_up() {
-        let t = Tree::default();
-        assert!(!t.popup && !t.popup_gui);
-        let mut ui = crate::gui::Interface::default();
-        t.report_screens(&mut ui);
-        assert!(!ui.popup_up);
-    }
-
-    /// The AddScene calls (0x005240D0) file each scene under its id: 0 (0x00614C9F), 8 (0x00615047), 9 (0x006150B9), 0xF
-    /// (0x0061519D), 0x11 (0x0061520F), 0x14 (0x006152B9), 0x15, 0x1B, 0x1F, 0x20, 0x3A, 0x3E.
-    #[test]
-    fn dragon_age_gui_system_0x00613b40_files_each_scene_under_its_id() {
-        let id = |s| super::super::scenes::def(s).id;
-        assert_eq!(id(Screen::CharacterRecord), 0);
-        assert_eq!(id(Screen::Inventory), 8);
-        assert_eq!(id(Screen::Journal), 9);
-        assert_eq!(id(Screen::SpellsTalents), 0xA);
-        assert_eq!(id(Screen::Skills), 0xD);
-        assert_eq!(id(Screen::Map), 0xF);
-        assert_eq!(id(Screen::WorldMap), 0x10);
-        assert_eq!(id(Screen::Options), 0x11);
-        assert_eq!(id(Screen::MainMenu), 0x14);
-        assert_eq!(id(Screen::SaveLoad), 0x15);
-        assert_eq!(id(Screen::Chanters), 0x16);
-        assert_eq!(id(Screen::Tactics), 0x17);
-        assert_eq!(id(Screen::PartyPicker), 0x1B);
-        assert_eq!(id(Screen::FadeMap), 0x1F);
-        assert_eq!(id(Screen::Store), 0x20);
-        assert_eq!(id(Screen::Crafting), 0x26);
-        assert_eq!(id(Screen::LevelUp), 0x2E);
-        assert_eq!(id(Screen::ItemExamine), 0x3A);
-        assert_eq!(id(Screen::Credits), 0x3E);
-    }
-
-    /// `ShowOnlyFullScreen` 0x00611740 (0x00611755-0x00611765): every screen of the stack is popped before the show, the base
-    /// and those pushed over it; none stays up beneath the new one.
-    #[test]
-    fn show_only_full_screen_0x00611740_pops_every_screen_first() {
-        let mut t = Tree::default();
-        t.show_screen(Screen::MainMenu);
-        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
-        t.handle_message_push_gui_screen_message(Screen::Options);
-        t.show_screen(Screen::Journal);
-        assert!(!t.up(Screen::MainMenu) && !t.up(Screen::SaveLoad) && !t.up(Screen::Options));
-    }
-
-    /// 0x0061176E: the scene asked is then the stack's one entry, and the screen on top.
-    #[test]
-    fn show_only_full_screen_0x00611740_leaves_the_scene_alone_on_top() {
-        let mut t = Tree::default();
-        t.show_screen(Screen::Inventory);
-        t.handle_message_push_gui_screen_message(Screen::ItemExamine);
-        t.show_screen(Screen::Map);
-        assert_eq!(t.screen, Screen::Map);
-        assert!(t.pushed.is_empty());
-        assert_eq!(t.top(), Screen::Map);
-    }
-
-    /// Through ShowAndPushScene (0x00610CFB): a ring menu shown is the ring's last; a scene outside the ring leaves it.
-    #[test]
-    fn show_only_full_screen_0x00611740_keeps_a_ring_menu_as_the_last() {
-        let mut t = Tree::default();
-        t.show_screen(Screen::Map);
-        assert_eq!(t.last_ring(), Screen::Map);
-        t.show_screen(Screen::Store);
-        assert_eq!(t.last_ring(), Screen::Map);
-        assert_eq!(t.top(), Screen::Store);
-    }
-
-    /// 0x00611753 (`JNZ`): with the stack empty nothing is popped, and the scene is shown and pushed all the same.
-    #[test]
-    fn show_only_full_screen_0x00611740_on_an_empty_stack_shows_the_scene() {
-        let mut t = Tree::default();
-        assert!(!t.any_screen());
-        t.show_screen(Screen::Inventory);
-        assert_eq!(t.top(), Screen::Inventory);
-        assert!(t.pushed.is_empty());
-    }
-
-    /// The scene alone on the stack is popped and shown again: it is still the one entry, nothing left closing.
-    #[test]
-    fn show_only_full_screen_0x00611740_of_the_scene_up_shows_it_again_alone() {
-        let mut t = Tree::default();
-        t.show_screen(Screen::Journal);
-        t.closing = true;
-        t.show_screen(Screen::Journal);
-        assert_eq!(t.screen, Screen::Journal);
-        assert!(t.pushed.is_empty());
-        assert!(!t.closing);
-    }
-
-    /// `ShowAndPushScene` 0x00610CE0 (push_back at 0x00610D16): the scene goes on top of the full-screen stack, and the
-    /// screens already there stay up beneath it, in their order.
-    #[test]
-    fn show_and_push_scene_0x00610ce0_pushes_on_top_keeping_the_screens_beneath() {
-        let mut t = Tree::default();
-        t.show_screen(Screen::MainMenu);
-        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
-        t.handle_message_push_gui_screen_message(Screen::Options);
-        assert_eq!(t.screen, Screen::MainMenu);
-        assert_eq!(t.pushed, [Screen::SaveLoad, Screen::Options]);
-        assert!(t.up(Screen::MainMenu) && t.up(Screen::SaveLoad));
-    }
-
-    /// 0x00610CF9 (`JZ`): a scene outside the ring leaves the ring's last as it was, the push made all the same.
-    #[test]
-    fn show_and_push_scene_0x00610ce0_leaves_the_last_for_a_scene_outside_the_ring() {
-        let mut t = Tree::default();
-        t.show_screen(Screen::Journal);
-        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
-        assert_eq!(t.last_ring(), Screen::Journal);
-        assert_eq!(t.top(), Screen::SaveLoad);
-        let mut t = Tree::default();
-        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
-        assert_eq!(t.last_ring(), Screen::Inventory, "the constructor's 8 stays");
-    }
-
-    /// 0x00610D09 then 0x00610D16: the scene shown is the one pushed, so it is the screen on top afterwards.
-    #[test]
-    fn show_and_push_scene_0x00610ce0_the_scene_shown_is_on_top() {
-        let mut t = Tree::default();
-        t.show_screen(Screen::Inventory);
-        t.handle_message_push_gui_screen_message(Screen::Journal);
-        assert_eq!(t.top(), Screen::Journal);
-        assert!(t.up(Screen::Journal));
+        assert!(
+            book(IN_GAME, Screen::None, true),
+            "the loot panel's container is a book screen"
+        );
+        assert!(!book(IN_GAME, Screen::None, false));
+        assert!(!book(IN_GAME, Screen::MainMenu, false));
     }
 }

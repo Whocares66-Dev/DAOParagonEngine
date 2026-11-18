@@ -146,14 +146,13 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         }
         let mut tree = tree.0.lock().unwrap();
         // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0, core's `handle_message_hide_full_screen_gui_message`)
-        // finishes character creation's mode, the level-up's (the hero's folder stands made, as the save writer makes it as
-        // it first saves, savewrite.rs), then pops every full-screen screen; the GUI mode's finish is the screens' going
-        // (`screen_pause`). The top is told it is closing (its `FinishScene`, where a level-up sends its end) before it is
-        // taken away.
+        // finishes the GUI mode or character creation's (the hero's folder stands made, as the save writer makes it as it
+        // first saves, savewrite.rs), then pops every full-screen screen, each movie told its `FinishScene` (where a level-up
+        // sends its end). The loot panel's own close takes the screen on top down with it.
         if message == "GUI.HideFullScreenGUI" {
             tree.handle_message_hide_full_screen_gui_message(&mut world.0, true);
-        } else if tree.any_screen() {
-            tree.closing = true;
+        } else {
+            tree.full_screens.pop();
         }
     } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
         // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the explore mode's
@@ -198,7 +197,6 @@ pub(super) fn actions(
     mut logged: Local<std::collections::HashSet<String>>,
     inputs: Res<crate::input::Inputs>,
 ) {
-    let was_finished = tree.0.lock().unwrap().finished;
     // `MessageRegistry::DeliverPosted` 0x004D8380: the oldest first, and what is posted while one is delivered is delivered in the
     // same pass.
     while let Some(message) = paragon_gui::pointer::next_posted(&messages.0) {
@@ -307,14 +305,5 @@ pub(super) fn actions(
                 }
             }
         }
-    }
-    // The screen told it is closing has had its messages taken: it is gone.
-    // (Not if a message taken above has switched screens meanwhile: that cleared `finished`, and the pop would take the new one.)
-    if was_finished && tree.0.lock().unwrap().finished {
-        let mut tree = tree.0.lock().unwrap();
-        // The top one goes; what is under it (the Escape menu under the save screen) shows again.
-        tree.pop_full_screen();
-        tree.closing = false;
-        tree.finished = false;
     }
 }

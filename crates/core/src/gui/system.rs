@@ -1121,16 +1121,15 @@ mod tests {
     /// the leave pops every screen, the world map included ([`crate::interface::tree::Tree::pop_full_screens`]).
     #[test]
     fn use_world_map_as_screen_keeps_the_map_up_through_the_leave_only_when_it_answers_1() {
-        use crate::gui::tree::{Screen, Tree};
+        use crate::gui::full_screen::Screen;
+        use crate::gui::tree::Tree;
         for (shown, state, kept) in [
             (true, TO_DESTINATION, true),
             (true, 0, false),
             (false, TO_DESTINATION, false),
         ] {
-            let mut t = Tree {
-                screen: Screen::WorldMap,
-                ..Tree::default()
-            };
+            let mut t = Tree { ..Tree::default() };
+            t.full_screens.show_and_push(Screen::WorldMap);
             // The leave, behind +0x95.
             if !keeps_world_map_up(true, shown, state) {
                 t.pop_full_screens();
@@ -1157,24 +1156,25 @@ mod tests {
     /// was, on or off.
     #[test]
     fn use_world_map_as_screen_turns_the_black_backing_on_only_for_the_maps_load() {
-        use crate::gui::tree::{Screen, Tree};
+        use crate::gui::full_screen::Screen;
+        use crate::gui::tree::Tree;
         let mut t = Tree {
-            screen: Screen::WorldMap,
             loading_map: true,
             loading_up: true,
             ..Tree::default()
         };
+        t.full_screens.show_and_push(Screen::WorldMap);
         let (mut was_up, mut was_map) = (false, false);
         t.book_scene(&mut was_up, &mut was_map);
         assert!(t.bookback.show_black, "the map as the load's screen");
 
         for before in [false, true] {
             let mut t = Tree {
-                screen: Screen::WorldMap,
                 loading_map: false,
                 loading_up: true,
                 ..Tree::default()
             };
+            t.full_screens.show_and_push(Screen::WorldMap);
             t.bookback.show_black = before;
             let (mut was_up, mut was_map) = (false, false);
             t.book_scene(&mut was_up, &mut was_map);

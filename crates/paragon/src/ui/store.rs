@@ -28,7 +28,7 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui::tree::Screen;
+use paragon_core::gui::full_screen::Screen;
 
 /// The store screen's close (`GUIStore::Close` 0x00729820): core's end of the visit, the store let go.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
@@ -48,7 +48,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
     if t.front_end != 2 {
         return;
     }
-    if t.screen == Screen::Store {
+    if t.up(Screen::Store) {
         *up = true;
         return;
     }
@@ -65,7 +65,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
     if t.game_mode.is_dialog_or_cutscene() || t.popup {
         return;
     }
-    t.show_screen(Screen::Store);
+    t.full_screens.show_only(Screen::Store);
     t.category = 0;
     world.0.interface.open_container = None;
     info!("gui: store {store} opened");

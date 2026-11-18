@@ -23,7 +23,7 @@
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
-use paragon_core::gui::tree::Screen;
+use paragon_core::gui::full_screen::Screen;
 
 /// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
@@ -40,7 +40,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
     if t.front_end != 2 {
         return;
     }
-    if t.screen == Screen::Chanters {
+    if t.up(Screen::Chanters) {
         *up = true;
         t.chanters.clone_from(&world.0.chanter_board);
         return;
@@ -66,7 +66,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
             .collect::<Vec<_>>()
     );
     t.chanters = Some(board.clone());
-    t.show_screen(Screen::Chanters);
+    t.full_screens.show_only(Screen::Chanters);
     world.0.interface.open_container = None;
 }
 

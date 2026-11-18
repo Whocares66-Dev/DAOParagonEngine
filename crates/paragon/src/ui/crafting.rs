@@ -24,11 +24,11 @@ use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
 use paragon_core::game::crafting;
+use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::crafting::{
     BITM_BASE_TABLE, ItemDisplay, TemplateFields, gui_crafting_on_show, handle_message_show_crafting_gui_message,
     read_display,
 };
-use paragon_core::gui::tree::Screen;
 
 use paragon_core::gui::panels::crafting::CraftingView;
 
@@ -127,7 +127,7 @@ pub(crate) fn open(
     if t.front_end != 2 {
         return;
     }
-    if t.screen == Screen::Crafting {
+    if t.up(Screen::Crafting) {
         *up = true;
         if world.0.interface.crafting.is_some()
             && let Some(view) = t.crafting.as_mut()
@@ -158,7 +158,7 @@ pub(crate) fn open(
     );
     t.written.remove("GUICrafting.Skill");
     t.crafting = Some(view);
-    t.show_screen(Screen::Crafting);
+    t.full_screens.show_only(Screen::Crafting);
     world.0.interface.open_container = None;
 }
 

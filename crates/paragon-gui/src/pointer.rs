@@ -56,111 +56,27 @@ pub fn mouse_to_viewport(raw: (i32, i32), viewport: Option<Viewport>) -> (i32, i
 pub const STATE_FINISHED: u8 = 1;
 /// `GuiMovie+0x38` when the movie is shown (`IsShown` 0x005184D0).
 pub const STATE_SHOWN: u8 = 2;
-/// The scene flag (`GuiMovie+0x24`) that makes the movies behind it get a leave.
-pub const FLAG_MODAL: u8 = 0x20;
-/// The scene flag that keeps a movie running while the loading task runs.
-pub const FLAG_LOADING: u8 = 0x10;
+/// The record flags and the behaviour bits, as core's scene table defines them.
+pub use paragon_core::gui::scenes::{
+    FLAG_LOADING, FLAG_MODAL, SCENE_B_BOOK, SCENE_B_CLICK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF,
+};
 
-/// The flags the scenes are built with (`GUIScene`'s last argument, the movie record's +0x24; DAOLib dev/GUI.md, the scene table),
-/// by the scene's movie. Scenes with none, and movies that are not a scene's, are 0.
+/// The flags a movie's record is opened with (the scene's +0xA4, the record's +0x24), by the scene's movie, from the
+/// constructor's table ([`paragon_core::gui::scenes::SCENES`]); 0 for a movie that is no scene's.
 pub fn scene_flags(movie: &str) -> u8 {
-    match movie {
-        "load_town" | "worldmap" | "load_light" | "load_custom" => FLAG_LOADING,
-        "guiscreenshots" | "guicommunityfeatures" => 0x22,
-        // GUISkills (0x0072FD10, the PUSH 0x4 at 0x0072FD60) and GUISpellsTalents (0x00730080, 0x007300D0): their show gives
-        // both scenes the movie `abilities` (0x0072FBB0, 0x0072FF10).
-        "abilities" => 0x04,
-        "mainmenu" | "popuplayer" | "savescreen" | "login" | "loginconnecting" | "purchaseconfirm"
-        | "loginnewaccount" | "prccontentmanager" | "loginviewtos" | "contentinstalling" | "itemexamine"
-        | "purchasingcontent" | "credits" | "newgame" => FLAG_MODAL,
-        _ => 0,
-    }
+    paragon_core::gui::scenes::by_movie(movie).map_or(0, |s| s.flags.bits())
 }
 
-/// `GUIScene::OnShow` (0x00A55820) tests the scene's `b` (+0xA0) against this bit to switch the 3D world off
-/// (`IGraphicsInternal::SetWorldVisible(0)` at 0x00A55869, behind the test at 0x00A55857): the loading screens.
-pub const SCENE_B_WORLD_OFF: u8 = 1;
-/// The bit of `b` that plays the interface sound row 2, "Click" (`GUIManager::PlayGUISound` after the test at 0x00A55883).
-pub const SCENE_B_CLICK: u8 = 2;
-/// The bit of `b` that puts the book's backing up (`SetShowBookBack(true)`, then `ShowScene(0x3B)`, behind the test at 0x00A558D4).
-pub const SCENE_B_BOOK: u8 = 8;
-
-/// A scene's `b` (`GUIScene(name, filename, layer, b, flags)`, +0xA0, which the scene's show reads, constants above; DAOLib
-/// dev/GUI.md "Table of the 61 scenes"), by the scene's movie: the character record, journal, map and store 0xA (book and click), as
-/// are the skills' and the spells' scenes on their shared movie `abilities` (GUISkills 0x0072FD10, the PUSH 0xA at 0x0072FD62;
-/// GUISpellsTalents 0x00730080, 0x007300D2),
-/// the saving screen 6 (click and outro), the achievement popup 2, the inventory, level-up, crafting, tactics and the world map 8,
-/// the loading screens 5 (`load_town`), 1 (`load_light`, `load_custom`) and 4 (`load_fade`). Every other movie is 0.
+/// A scene's behaviour mask (`GUIScene` +0xA0, which its show and close read), by the scene's movie; 0 for a movie that is no
+/// scene's.
 pub fn scene_b(movie: &str) -> u8 {
-    match movie {
-        "characterrecord" | "journal" | "map" | "store" | "abilities" => SCENE_B_CLICK | SCENE_B_BOOK,
-        "savescreen" => SCENE_B_CLICK | SCENE_B_OUTRO,
-        "guiachievementunlocked" => SCENE_B_CLICK,
-        "inventory" | "levelup" | "crafting" | "tactics" | "worldmap" => SCENE_B_BOOK,
-        "load_town" => SCENE_B_WORLD_OFF | SCENE_B_OUTRO,
-        "load_light" | "load_custom" => SCENE_B_WORLD_OFF,
-        "load_fade" => SCENE_B_OUTRO,
-        _ => 0,
-    }
+    paragon_core::gui::scenes::by_movie(movie).map_or(0, |s| s.behaviour.bits())
 }
 
-/// The bit of `b` that plays the outro on hide (`GUIScene::Close`/`Hide`, 0x00A55910; the Saving and Loading scenes).
-pub const SCENE_B_OUTRO: u8 = 4;
-
-/// The HUD's layer: `GUIArmyControl::GUIArmyControl` 0x0072B1C0 builds its scene with layer 1 (the minimap's and the portraits'
-/// too, DAOLib dev/GUI.md's scene table).
-pub const LAYER_HUD: u8 = 1;
-/// The book's backing: `GUIBookback::GUIBookback` 0x007178B0 builds scene 0x3B with layer 2.
-pub const LAYER_BOOK_BACK: u8 = 2;
-/// The full-screen screens: `GUIInventory::GUIInventory` 0x007329E0 builds its scene with layer 3 (the record's, the journal's,
-/// the map's and the rest of the book's screens too).
-pub const LAYER_SCREEN: u8 = 3;
-/// Over the screens: `GUIItemExamine::GUIItemExamine` 0x00720460 builds its scene with layer 4 (the navbar's, the quickbar's and
-/// the book's front too).
-pub const LAYER_OVER_SCREEN: u8 = 4;
-/// `GUIConversation::GUIConversation` 0x007336E0 builds its scene with layer 5 (the death screen's, the Escape menu's and the
-/// save and load screen's too).
-pub const LAYER_CONVERSATION: u8 = 5;
-/// `GUIOptions::GUIOptions` 0x0072EA80 builds its scene with layer 6 (the credits' and the login's too).
-pub const LAYER_OPTIONS: u8 = 6;
-/// `GUIPopupLayer::GUIPopupLayer` 0x00709C30 builds its scene with layer 7 (the alerts' too).
-pub const LAYER_POPUP: u8 = 7;
-/// `GUITooltips::GUITooltips` 0x00725410 builds its scene with layer 8 (the loading screens' and the saving screen's too).
-pub const LAYER_TOP: u8 = 8;
-
-/// A scene's layer (`GUIScene(name, filename, layer, b, flags)`'s third argument, the movie record's +0x2C; DAOLib dev/GUI.md
-/// "Table of the 61 scenes", checked from the constructors), by the scene's movie. `abilities` is the skills' and the spells'
-/// movie (scenes 0x0D and 0x0A, both the screens' layer). The floaty layer is 0 (`GUIFloatyLayer` 0x00724FE0), as are movies
-/// that are not a scene's.
+/// A scene's layer (the scene's +0x9C, the movie record's +0x2C), by the scene's movie; 0 (the floaty layer's) for a movie
+/// that is no scene's.
 pub fn scene_layer(movie: &str) -> u8 {
-    match movie {
-        "minimap" | "portraits" | "armycontrol" | "mainui" => LAYER_HUD,
-        "bookback" => LAYER_BOOK_BACK,
-        "characterrecord" | "chargen" | "inventory" | "journal" | "abilities" | "spellstalents" | "skills" | "map"
-        | "worldmap" | "startmenu2" | "chanters" | "tactics" | "partypicker" | "fademap" | "store" | "itemupgrade"
-        | "crafting" | "levelup" => LAYER_SCREEN,
-        "navbar" | "quickbar" | "itemexamine" | "bookfront" => LAYER_OVER_SCREEN,
-        "conversation" | "cutscene" | "deathscreen" | "mainmenu" | "saveload" | "slideshow" | "prccontentmanager"
-        | "guiscreenshots" => LAYER_CONVERSATION,
-        "optionsmenu"
-        | "login"
-        | "purchaseconfirm"
-        | "loginnewaccount"
-        | "guicommunityfeatures"
-        | "credits"
-        | "newgame" => LAYER_OPTIONS,
-        "contextmenu"
-        | "popuplayer"
-        | "notifications"
-        | "loginconnecting"
-        | "loginviewtos"
-        | "guiachievementunlocked"
-        | "contentinstalling"
-        | "purchasingcontent" => LAYER_POPUP,
-        "debug" | "debugoptions" | "load_town" | "load_light" | "load_fade" | "load_custom" | "savescreen"
-        | "tooltips" => LAYER_TOP,
-        _ => 0,
-    }
+    paragon_core::gui::scenes::by_movie(movie).map_or(0, |s| s.layer)
 }
 
 /// The movies in the manager's set's order (`GuiMovieSet`, sorted by `LayerLess` 0x00510900: the layer compared with `<`), which
