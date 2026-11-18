@@ -1,8 +1,9 @@
 //! The command chain's requirements (the commands as the exe has them, GOG 1.05), each the description of the one test
 //! that checks it, a file a mechanism under `contract_tests/`: the queue and its clears (`queueing`), the owner's step,
 //! a command's end and its COMMAND_COMPLETE (`step`), what each command's start and sub-actions do (`starts`, `walks`,
-//! `animations`), the script commands that make and read a command (`command_data`), the locations, facings and event
-//! structures the same script commands handle (`places`), and a save of the queue and the command under way (`saves`).
+//! `animations`), the script commands that make and read a command (`command_data`), and a save of the queue and the
+//! command under way (`saves`). The event structures and listeners these files' script commands handle are scripting's
+//! (scripting/contract_tests: event.rs, delivery.rs, listeners.rs).
 //! A test changes the owner as a script does (the script commands), as the world's update does (the owner's step,
 //! [`Stage::frame`]), as the player does (a player's command) or as a load does, and reads what a script reads, an
 //! event a script hears or a save writes.
@@ -86,9 +87,8 @@
 //!     through a save and a load once the saves' requirements take every walk whole.
 //!
 //! Where the tests belong:
-//! 21. `places`: the locations, facings, event structures and listeners are scripting's and the world objects'
-//!     (`CCObject::SetLocation`, `CCCreature::SetLocation`, `RemoveFromArea`); they are here because their code is in
-//!     `commands/script_commands.rs`, and move with it.
+//! 21. `places` moved: the locations and facings to the world's requirements, the event structures and listeners to
+//!     scripting's.
 //! 22. Eight tests in `commands/queue.rs` (`SetCooldown`, `ApplyEffect` type 2, `PlayMissEvadeReaction`) are the
 //!     abilities', effects' and combat's: left in place while those areas are reworked, to move to them after.
 
@@ -939,7 +939,6 @@ const FROM_TABLE: i32 = -1;
 
 mod animations;
 mod command_data;
-mod places;
 mod queueing;
 mod saves;
 mod starts;
