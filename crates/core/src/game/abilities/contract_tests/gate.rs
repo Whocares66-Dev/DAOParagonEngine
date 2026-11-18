@@ -35,7 +35,7 @@ pub(super) fn cool(w: &mut World, c: u32, ability: i32, tag: &str) {
 
 /// `CanUseAbility` of `ability` under `tag` for `caster`, with `rows`: the line left written, or the refusal.
 fn gate_with(w: &mut World, rows: &TableRows, caster: u32, ability: i32, tag: &str) -> Result<Option<i32>, Refusal> {
-    rule_with(w, rows, |f| can_use_ability(f, caster, ability, tag))
+    rule_with(w, rows, |f| can_use_ability(&mut f.game, caster, ability, tag))
 }
 
 /// [`gate_with`] with [`USE_ROWS`], the refusal cut to its line.

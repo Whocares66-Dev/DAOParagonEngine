@@ -125,7 +125,7 @@ pub fn quickslot_usable(
         return Err(None);
     }
     let (ability, tag) = (s.ability, s.tag.clone());
-    crate::game::abilities::gate::can_use_ability(f, o, ability, &tag)
+    crate::game::abilities::gate::can_use_ability(&mut f.game, o, ability, &tag)
         .map(|_| ())
         .map_err(|r| r.reason)
 }
@@ -320,7 +320,7 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
         else {
             continue;
         };
-        let reason = match crate::game::abilities::gate::can_use_ability(f, o, ability, &tag) {
+        let reason = match crate::game::abilities::gate::can_use_ability(&mut f.game, o, ability, &tag) {
             Ok(reason) => reason,
             Err(refusal) => refusal.reason,
         }
@@ -572,7 +572,8 @@ fn drop_item_ability(f: &mut Functions<'_>, o: u32, ability: i32, tag: &str) {
         return;
     }
     let kind = crate::game::abilities::held::AbilityType::Item;
-    f.remove_ability(
+    crate::game::abilities::giving::remove_ability(
+        &mut f.game,
         o,
         ability,
         kind,

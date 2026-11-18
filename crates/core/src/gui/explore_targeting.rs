@@ -258,7 +258,7 @@ pub fn handle_message_perform_ability_message(
         .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     if is_creature {
         let tag = f.game.world.get(item).map(|o| o.tag.clone()).unwrap_or_default();
-        if let Err(refusal) = crate::game::abilities::gate::can_use_ability(f, caster, ability, &tag) {
+        if let Err(refusal) = crate::game::abilities::gate::can_use_ability(&mut f.game, caster, ability, &tag) {
             return PerformAbility::Refused(refusal);
         }
     }

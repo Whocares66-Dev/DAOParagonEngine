@@ -76,7 +76,8 @@ impl Functions<'_> {
             for &vector in vectors {
                 // The list's first ability removed until the list is empty (the call at 0x0071F1D0).
                 while let Some(&ability) = self.game.world.get(o).and_then(|c| c.abilities.of_type(vector).first()) {
-                    self.remove_ability(
+                    crate::game::abilities::giving::remove_ability(
+                        &mut self.game,
                         o,
                         ability,
                         vector,

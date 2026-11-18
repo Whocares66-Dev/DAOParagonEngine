@@ -252,7 +252,9 @@ pub(super) fn add_modifier(w: &mut World, c: u32, p: i32, amount: f32) {
 /// 0x0071B970 from `OnItemEquipped`).
 pub(super) fn wield(w: &mut World, c: u32, slot: i32, base: i32) {
     in_hand(w, c, slot, base);
-    rule(w, |f| f.reapply_passives_for_weapons(c));
+    rule(w, |f| {
+        crate::game::abilities::passives::reapply_passives_for_weapons(&mut f.game, c)
+    });
 }
 
 /// An item of base `base` in `slot` of `c`, as a template's equipment leaves it, no handler called.
@@ -510,7 +512,9 @@ pub(super) fn take(w: &mut World, c: u32, ability: i32) {
 
 /// An item's ability given to `c` with `item`, as the party's pack gives it (`AddAbility` 0x0071EAC0 with the item).
 pub(super) fn give_with_item(w: &mut World, c: u32, ability: i32, item: u32) {
-    rule(w, |f| f.add_ability(c, ability, Some(item), Acquisition::Live));
+    rule(w, |f| {
+        crate::game::abilities::giving::add_ability(&mut f.game, c, ability, Some(item), Acquisition::Live)
+    });
 }
 
 /// The scripts' SetCooldown of `ability` under `tag` for `seconds`.
@@ -1578,13 +1582,13 @@ pub(super) fn run_use(
         match state.phase {
             CastPhase::Approach => {
                 if state.moves.approach && !state.turning && !state.turn_begun {
-                    let answer = state.approach_run(f, host, caster);
+                    let answer = state.approach_run(&mut f.game, host, caster);
                     if answer != Answer::Done {
                         return answer;
                     }
                 }
                 if state.moves.turn {
-                    let answer = state.turn_run(f, host, caster);
+                    let answer = state.turn_run(&mut f.game, host, caster);
                     if answer != Answer::Done {
                         return answer;
                     }
@@ -1592,24 +1596,24 @@ pub(super) fn run_use(
                 if state.row.conjure_unread {
                     return Answer::Done;
                 }
-                let answer = state.pending_run(f, host, caster);
+                let answer = state.pending_run(&mut f.game, host, caster);
                 if answer != Answer::Done {
                     return answer;
                 }
-                let answer = state.conjure_run(f, host, caster, &mut length_ms);
+                let answer = state.conjure_run(&mut f.game, host, caster, &mut length_ms);
                 if answer != Answer::Done {
                     return answer;
                 }
             }
             CastPhase::Conjure { .. } => {
-                let answer = state.conjure_run(f, host, caster, &mut length_ms);
+                let answer = state.conjure_run(&mut f.game, host, caster, &mut length_ms);
                 if answer != Answer::Done {
                     return answer;
                 }
             }
             _ => {}
         }
-        let (answer, projectile) = state.cast_run(f, host, caster);
+        let (answer, projectile) = state.cast_run(&mut f.game, host, caster);
         launched = projectile;
         answer
     })();

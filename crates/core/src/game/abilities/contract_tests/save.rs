@@ -132,7 +132,9 @@ fn a_creature_read_from_a_save_holds_the_saved_lists_and_modes() {
     let [talents, spells, skills] = lists_written(&w, c);
     let (mut w, c) = scene();
     in_modes(&mut w, c, &[BLOOD_MAGIC]);
-    rule(&mut w, |f| load_from_struct(f, c, &talents, &spells, &skills, &[MODE]));
+    rule(&mut w, |f| {
+        load_from_struct(&mut f.game, c, &talents, &spells, &skills, &[MODE])
+    });
     assert_eq!(held(&w, c, AbilityType::Talent), [DUAL_FINESSE, TOUGH]);
     assert_eq!(held(&w, c, AbilityType::Spell), [SPELL]);
     assert_eq!(held(&w, c, AbilityType::Skill), [SKILL]);
@@ -155,7 +157,7 @@ fn a_restored_creature_takes_its_conditional_passives_from_its_weapons() {
     let how = crate::game::abilities::giving::Acquisition::FromSave;
     rule_on(&mut w, Some(&tables), None, |f| {
         for a in [DUAL_FINESSE, TOUGH] {
-            f.add_ability(c, a, None, how);
+            crate::game::abilities::giving::add_ability(&mut f.game, c, a, None, how);
         }
         properties_loaded(f.game.world, c);
         for slot in [SLOT_MAIN, SLOT_OFFHAND] {

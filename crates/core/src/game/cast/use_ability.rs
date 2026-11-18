@@ -24,13 +24,14 @@ use super::{
     sub_action_begin, sub_action_end, sub_action_pending_done,
 };
 use crate::ai::ai_slice::MS_PER_SECOND;
+use crate::game::Game;
 use crate::game::approach::{Approach, Ranged, approach_timeout};
 use crate::game::carrier::{Blend, CarrierHost, turn_to_face};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::performing::CASTS;
 use crate::game::swing::{AIM, AIM_LOOP, FIRE, NO_SPACE, WITHDRAW};
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
+use crate::scripting::delivery::through_functions;
 use crate::{
     game::commands::{
         ATTACK, CommandData, SUBACTION_ANIMATION, SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING, SUCCESSFUL,
@@ -325,15 +326,14 @@ pub fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
 /// status test at 0x00746BE6; `World::failed_uses`): the ability's `ConjureVFX` (`CRules::GetInt` with the column hash
 /// 0x2B6BDC9F) taken off the creature where it names one (0x00746C29), each going to its cessation at once. A use that
 /// ends in success keeps its effect until the effect's own time is out ([`crate::game::effects::engine_adds::add_conjure_effect`]'s duration).
-pub fn take_failed_uses(f: &mut Functions<'_>) {
-    for (object, ability) in std::mem::take(&mut f.game.world.failed_uses) {
-        let row = f
-            .game
+pub fn take_failed_uses(game: &mut Game<'_>) {
+    for (object, ability) in std::mem::take(&mut game.world.failed_uses) {
+        let row = game
             .tables
             .and_then(|d| crate::game::combat::ability::AbilityRow::read(d, ability))
             .map_or(0, |r| r.conjure_vfx);
         if row != 0 {
-            crate::game::effects::engine_adds::remove_visual_effects(&mut f.game, object, row, ability);
+            crate::game::effects::engine_adds::remove_visual_effects(game, object, row, ability);
         }
     }
 }
@@ -401,12 +401,12 @@ impl Casting {
     }
 
     /// The use begun: the checks, then its state; or the command ended at once.
-    pub fn begin(f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32, command: &CommandData) -> Option<Self> {
+    pub fn begin(game: &mut Game<'_>, host: &mut dyn UseHost, object: u32, command: &CommandData) -> Option<Self> {
         let now = host.now();
         let ability = command.ints.first().copied().unwrap_or(0);
         // An object 0 no object answers is a use on the ground at the command's vector 0 (`use_target`).
         let target = crate::game::combat::ability::use_target(
-            f.game.world,
+            game.world,
             command
                 .objects
                 .first()
@@ -433,21 +433,20 @@ impl Casting {
             }
         ));
         let checked = (|| {
-            let (mut row, item) =
-                crate::game::combat::ability::check_use_why(&mut f.game, object, ability, &tag, given)?;
+            let (mut row, item) = crate::game::combat::ability::check_use_why(game, object, ability, &tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
-            row.projectile = crate::game::combat::attack::reach::ability_projectile(&mut f.game, object, &row);
+            row.projectile = crate::game::combat::attack::reach::ability_projectile(game, object, &row);
             // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no hostile
             // ability's, and no target only a ground ability's; the command ends at once with no mana spent.
-            if !crate::game::combat::ability::target_valid(f.game.world, object, target, row.target_type) {
+            if !crate::game::combat::ability::target_valid(game.world, object, target, row.target_type) {
                 return Err((-1, "the target is not valid for the ability's target type".to_owned()));
             }
             let reach = if target == object {
                 None
-            } else if row.range == 0 && f.game.world.get(target).is_some() {
+            } else if row.range == 0 && game.world.get(target).is_some() {
                 Some(crate::game::combat::attack::reach::reach(
-                    f.game.world,
-                    f.game.tables(),
+                    game.world,
+                    game.tables(),
                     object,
                     target,
                 ))
@@ -458,25 +457,23 @@ impl Casting {
                 Some(0.0)
             } else {
                 Some(
-                    f.game
-                        .tables
+                    game.tables
                         .and_then(|d| row.reach(d))
                         .unwrap_or(crate::game::combat::ability::MAX_RANGE),
                 )
             };
-            let (loops, loop_anim, flight, stance) = f.game.tables.map_or((0, None, None, None), |d| {
+            let (loops, loop_anim, flight, stance) = game.tables.map_or((0, None, None, None), |d| {
                 (
                     row.conjure_loops(d),
                     row.conjure_loop_anim(d),
                     crate::game::combat::ability::Flight::read(d, row.projectile),
-                    crate::game::combat::ability::ability_stance(f.game.world, d, object, ability),
+                    crate::game::combat::ability::ability_stance(game.world, d, object, ability),
                 )
             });
             // The conjure's loop clip counts only where it loops on the caster (`IsAnimationLooping`, 0x0074462A).
-            let looping = loop_anim.is_some_and(|r| {
-                crate::game::effects::animation::animation_loops(f.game.world, f.game.tables, object, r)
-            });
-            let moves = crate::game::combat::ability::use_moves(f.game.world, f.game.tables(), object, target);
+            let looping = loop_anim
+                .is_some_and(|r| crate::game::effects::animation::animation_loops(game.world, game.tables, object, r));
+            let moves = crate::game::combat::ability::use_moves(game.world, game.tables(), object, target);
             Ok((row, item, reach, loops, loop_anim, flight, stance, looping, moves))
         })();
         let (row, item, reach, loops, loop_anim, flight, stance, looping, moves) = match checked {
@@ -485,7 +482,7 @@ impl Casting {
                 // A refusal queues no sub-action (`Commands::UseAbilityStart` 0x00743F50), and a command with none ends in
                 // success at the next step (`CCObject::StepCommands` 0x0073D320). Eluvian: Deadly Strike ordered at a neutral
                 // creature ended `success` one frame after it began.
-                f.game.world.complete(object, SUCCESSFUL);
+                game.world.complete(object, SUCCESSFUL);
                 // Why: the checks' own reason, else the target's validity for the ability's TargetType.
                 host.say(format!(
                     "{now:.2} s: object {object} may not use ability {ability}: {status} ({why})"
@@ -494,36 +491,30 @@ impl Casting {
             }
         };
         // The step's checks passed: it writes the target at the creature's combat data +4 (0x00744204), before the approach.
-        let chosen = Some(target).filter(|&t| f.game.world.get(t).is_some());
-        if let Some(o) = f
-            .game
+        let chosen = Some(target).filter(|&t| game.world.get(t).is_some());
+        if let Some(o) = game
             .world
             .get_mut(object)
             .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         {
             o.creature.combat.ability_target_chosen(object, chosen);
         }
-        let melee = target != object && row.range == 0 && f.game.world.get(target).is_some();
+        let melee = target != object && row.range == 0 && game.world.get(target).is_some();
         // The conjure's length, its clip's speed and its visual effect, all made by the builder before the approach
         // (`Commands::UseAbilityStart` 0x00743F50: 0x007445D6..0x0074479A): the start clip's length, the loop clip's where it
         // loops, `loops` of it, or the command's time. Each clip is measured by `CCCreature::AnimationLength` (0x00694E50,
         // called at 0x007445F8 and 0x0074460B).
-        let start = host.animation_length(f.game.world, object, row.conjure_anim);
+        let start = host.animation_length(game.world, object, row.conjure_anim);
         let looped = loop_anim
             .filter(|_| looping)
-            .map(|r| host.animation_length(f.game.world, object, r));
+            .map(|r| host.animation_length(game.world, object, r));
         let command_time = command.floats.first().copied().unwrap_or(-1.0);
         let (conjure, effect, conjure_speed) = if row.conjure_anim > 0 {
             let seconds = crate::game::combat::ability::conjure_seconds(start, looped, loops, command_time);
             let speed = crate::game::combat::ability::conjure_speed(start, looped, seconds);
             let ms = crate::game::combat::ability::conjure_effect_ms(seconds, speed);
-            let effect = crate::game::effects::engine_adds::add_conjure_effect(
-                &mut f.game,
-                object,
-                row.conjure_vfx,
-                ability,
-                ms,
-            );
+            let effect =
+                crate::game::effects::engine_adds::add_conjure_effect(game, object, row.conjure_vfx, ability, ms);
             (seconds, effect, speed)
         } else {
             // No ConjureAnim: the builder's conjure block is skipped whole, whatever the command's time.
@@ -536,7 +527,7 @@ impl Casting {
             point,
             seen: point,
             // `UseAbilityStart` (0x00743F50): the target there (its +0x120), else the command's own vector 0.
-            vector: f.game.world.object(target).map_or(point, |o| o.position),
+            vector: game.world.object(target).map_or(point, |o| o.position),
             item,
             row,
             reach,
@@ -557,7 +548,7 @@ impl Casting {
             phase: CastPhase::Approach,
             load: None,
             loaded: None,
-            away: crate::world::objects::scene::away(f.game.world, object),
+            away: crate::world::objects::scene::away(game.world, object),
         })
     }
 
@@ -616,17 +607,17 @@ impl Casting {
     /// launch, the clips that follow it) are the animation's, which does not run while the creature is out of the scene;
     /// and the clip's "Projectile Load" (0x006B6F60) before the launch hands the cast record to the projectile, the
     /// caster's reset.
-    fn each_run(&mut self, f: &mut Functions<'_>, host: &dyn UseHost, object: u32) {
+    fn each_run(&mut self, game: &mut Game<'_>, host: &dyn UseHost, object: u32) {
         let now = host.now();
         // A CastAnim 0 use's impact is not one (sub-action 8 queues it itself, 0x007A7440) and is scheduled in the step
         // that raises it.
-        self.wait_for_scene(crate::world::objects::scene::away(f.game.world, object));
+        self.wait_for_scene(crate::world::objects::scene::away(game.world, object));
         if self.load.is_some_and(|at| now >= at) {
             self.load = None;
             // The record copied to the projectile and the caster's reset.
-            self.loaded = Some(crate::game::combat::ability::launch_record(f.game.world, object)); // CALL 0x006B72A2, CALL 0x006B72B0
+            self.loaded = Some(crate::game::combat::ability::launch_record(game.world, object)); // CALL 0x006B72A2, CALL 0x006B72B0
             // The look-at's loaded set from 0x006B72DD, until the launch clears it (`RaiseProjectileLaunched` 0x006AFA40).
-            if let Some(o) = f.game.world.get_mut(object) {
+            if let Some(o) = game.world.get_mut(object) {
                 o.creature.loaded.load_look_at(); // the stores at 0x006B72DD of 0x006B6F60
             }
         }
@@ -636,9 +627,9 @@ impl Casting {
     /// `UseAbilityStart` 0x00743F50): -7 for a target gone (or dead, unless the row lets its approach go to a dead one); a
     /// melee use walks to its place on the target's melee ring, as an attack does (-5 where the ring has no room); any
     /// other to within its reach. Done at the arrival, the caster stopped where it stands.
-    pub fn approach_run(&mut self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
+    pub fn approach_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
         let target = self.target;
-        let Some(there) = self.aim(f.game.world) else {
+        let Some(there) = self.aim(game.world) else {
             return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         };
         self.seen = there;
@@ -650,21 +641,20 @@ impl Casting {
                 self.row.range,
                 self.target == crate::scripting::value::OBJECT_INVALID,
             );
-            sub_action_begin(f.game.world, object, kind, 0);
+            sub_action_begin(game.world, object, kind, 0);
         }
         let here = host.here();
-        let stop_left = host.stop_left(f.game.world, object);
+        let stop_left = host.stop_left(game.world, object);
         let (arrived, goal) = if self.melee {
-            let Some(place) =
-                crate::game::combat::melee_ring::melee_place(f.game.world, f.game.tables(), object, target)
+            let Some(place) = crate::game::combat::melee_ring::melee_place(game.world, game.tables(), object, target)
             else {
                 return self.end(host, object, NO_SPACE);
             };
             let arrived = crate::game::combat::melee_ring::on_place(here.xy(), place)
-                || (crate::game::approach::reach_asked(f.game.world, self.approach.begun, target)
+                || (crate::game::approach::reach_asked(game.world, self.approach.begun, target)
                     && crate::game::combat::melee_ring::in_melee_reach(
-                        f.game.world,
-                        f.game.tables(),
+                        game.world,
+                        game.tables(),
                         object,
                         target,
                         place,
@@ -675,13 +665,13 @@ impl Casting {
             // band and its cut, dev/TURN_BASED.md:194): within the band of the target's place stored at the first run, and
             // with a line of sight too, else float 2 is cut a metre a run; given up (-6, no line of sight) where a cut
             // would reach both spaces.
-            let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, self.target);
+            let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(game, object, self.target);
             // The sight is asked by the approach's flag 7, the row's own Projectile (0x00744387), not by what the use flies.
             let sees = !self.row.approach_sight
                 || self.target == crate::scripting::value::OBJECT_INVALID
                 || host.shot_sight(ray, self.target);
             let spaces =
-                crate::game::combat::attack::reach::ranged_spaces(f.game.world, f.game.tables(), object, self.target);
+                crate::game::combat::attack::reach::ranged_spaces(game.world, game.tables(), object, self.target);
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up
             // for want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib
             // dev/ABILITIES.md), as an attack's is. Floats 0 and 1 are the reach and 0: the band is about the goal, the
@@ -695,9 +685,9 @@ impl Casting {
                 spaces,
                 stop_left,
             };
-            let arrived = self
-                .approach
-                .ranged_over(run, || host.ranged_goal(f, object, here.xy(), there, reach, 0.0));
+            let arrived = self.approach.ranged_over(run, || {
+                through_functions(game, |f| host.ranged_goal(f, object, here.xy(), there, reach, 0.0))
+            });
             (arrived, self.approach.band_goal().unwrap_or(there.xy()))
         } else {
             (true, there.xy())
@@ -710,19 +700,19 @@ impl Casting {
         if !self.walked_off {
             self.walked_off = true;
             if let Some(drawn) = self.stance {
-                host.overlay_stance(f.game.world, object, drawn);
+                host.overlay_stance(game.world, object, drawn);
             }
         }
         // The ability's approach (sub-action 4, 15 or 14: 0x00743F50) runs the move update 0x007A9130 as an attack's does,
         // with each approach's flag 1 set, so it runs on a long path (#277). A melee use's approach is `ApproachMelee`
         // (sub-action 4), its look-ahead only toward a creature.
         let look_ahead = self.melee
-            && f.game
+            && game
                 .world
                 .get(target)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
         match host.walk(
-            f.game.world,
+            game.world,
             &mut self.approach,
             object,
             goal,
@@ -743,19 +733,19 @@ impl Casting {
     /// longer than facing the target (Eluvian: 269 ms at 55 degrees, 473 at 117, 635 at 160, 703 at 180). The goal: a
     /// point's own (TurnToPoint, 0x007A6AF0); an object's (TurnToObject, 0x007A69E0, `turn_goal`) its position for an
     /// owner with a ranged weapon, else its strike point as seen from the owner, none failing -1.
-    pub fn turn_run(&mut self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
-        let Some(there) = self.aim(f.game.world) else {
+    pub fn turn_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
+        let Some(there) = self.aim(game.world) else {
             return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         };
         let ground = self.target == crate::scripting::value::OBJECT_INVALID;
         if !self.turn_begun {
             self.turn_begun = true;
-            sub_action_begin(f.game.world, object, crate::game::combat::ability::turn_kind(ground), 0);
+            sub_action_begin(game.world, object, crate::game::combat::ability::turn_kind(ground), 0);
         }
         let goal = if ground {
             there
         } else {
-            match crate::game::combat::attack::turn_toward::turn_goal(&mut f.game, object, self.target) {
+            match crate::game::combat::attack::turn_toward::turn_goal(game, object, self.target) {
                 Some(goal) => goal,
                 None => return self.end(host, object, crate::game::combat::attack::FAILED),
             }
@@ -767,7 +757,7 @@ impl Casting {
         } else {
             crate::game::combat::attack::turn_toward::turn_to_object_way(goal, host.here())
         };
-        match turn_to_face(f, host, object, way, &mut self.turning) {
+        match through_functions(game, |f| turn_to_face(f, host, object, way, &mut self.turning)) {
             crate::game::combat::attack::turn_toward::TurnRun::Disabled => {
                 self.end(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED)
             }
@@ -781,17 +771,17 @@ impl Casting {
     /// the aim steps asked where the row's rules column 0xD97C90C5 has bit 0 and the target is seen (`QueueAimFireIfSeen`
     /// 0x007A4DD0, called at 0x007A876F). Done: the start's caller puts the conjure and the use behind it
     /// ([`UseAbility::queued_by_pending`]).
-    pub fn pending_run(&mut self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
+    pub fn pending_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
-        if self.aim(f.game.world).is_none() {
+        if self.aim(game.world).is_none() {
             return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         }
-        let mana = current_of(f.game.world, object, PROPERTY_MANA_STAMINA);
+        let mana = current_of(game.world, object, PROPERTY_MANA_STAMINA);
         // Sub-action 50's first step begins its progress before the handler runs (`Execute` 0x007A7300), refused or not.
-        sub_action_begin(f.game.world, object, SUBACTION_PENDING, 0);
+        sub_action_begin(game.world, object, SUBACTION_PENDING, 0);
         let pending =
-            crate::game::combat::ability::ability_pending(&mut f.game, object, ability, target, self.item, self.vector);
+            crate::game::combat::ability::ability_pending(game, object, ability, target, self.item, self.vector);
         if let Err(status) = pending {
             host.say(format!(
                 "{now:.2} s: object {object}: COMMAND_PENDING refuses ability {ability}"
@@ -802,11 +792,11 @@ impl Casting {
             "{now:.2} s: object {object}: COMMAND_PENDING allows ability {ability} (mana {mana:?})"
         ));
         // `UseAbilityPending` (0x007A83F0) clears the creature's progress record once it has queued the conjure and the use.
-        sub_action_pending_done(f.game.world, object);
+        sub_action_pending_done(game.world, object);
         // The use's step 8 carries flag 1 = !(column & 1): no instant impact for an aimed ability. With the bit set and
         // the target seen the aim steps are queued (the column test at 0x007A8752, `QueueAimFireIfSeen` at 0x007A876F).
         self.aim_fire = self.row.flags & 1 != 0
-            && crate::game::combat::ability::queue_aim_fire_if_seen(&mut f.game, object, self.target, self.vector); // the call at 0x007A876F
+            && crate::game::combat::ability::queue_aim_fire_if_seen(game, object, self.target, self.vector); // the call at 0x007A876F
         Answer::Done
     }
 
@@ -818,19 +808,18 @@ impl Casting {
     /// its time is out. The step's length, milliseconds, is written for a save (`SubAction` +0x14).
     pub fn conjure_run(
         &mut self,
-        f: &mut Functions<'_>,
+        game: &mut Game<'_>,
         host: &mut dyn UseHost,
         object: u32,
         length_ms: &mut i32,
     ) -> Answer {
         let now = host.now();
-        self.each_run(f, host, object);
+        self.each_run(game, host, object);
         let CastPhase::Conjure { from, until, loop_from } = self.phase else {
-            return self.conjure_first_run(f, host, object, length_ms);
+            return self.conjure_first_run(game, host, object, length_ms);
         };
         // Every run of the conjure asks the disabling flags again (0x007A66DA).
-        if crate::game::combat::ability::conjure_disabled(f.game.world, f.game.tables(), object, self.row.ability_type)
-        {
+        if crate::game::combat::ability::conjure_disabled(game.world, game.tables(), object, self.row.ability_type) {
             return self.end(host, object, crate::game::combat::ability::DISABLED);
         }
         if let Some((at, row)) = loop_from
@@ -851,7 +840,7 @@ impl Casting {
         // The elapsed ms, never past the length.
         let spent = (((now - from) * MS_PER_SECOND).round() as i32).min(length); // record +0xC, `SubAction::Read` 0x00744FC0
         let result = i32::from(now >= until);
-        sub_action_end(f.game.world, object, SUBACTION_CONJURE, spent, length, result);
+        sub_action_end(game.world, object, SUBACTION_CONJURE, spent, length, result);
         if now < until {
             return Answer::GoingOn;
         }
@@ -861,7 +850,7 @@ impl Casting {
     /// The conjure's first run ([`Self::conjure_run`]).
     fn conjure_first_run(
         &mut self,
-        f: &mut Functions<'_>,
+        game: &mut Game<'_>,
         host: &mut dyn UseHost,
         object: u32,
         length_ms: &mut i32,
@@ -870,8 +859,8 @@ impl Casting {
         let ability = self.ability;
         let (ability_type, conjure_anim, effect) = (self.row.ability_type, self.row.conjure_anim, self.conjure_effect);
         let first = crate::game::combat::ability::conjure_first_run(
-            f.game.world,
-            f.game.tables(),
+            game.world,
+            game.tables(),
             object,
             ability_type,
             conjure_anim,
@@ -895,7 +884,7 @@ impl Casting {
             // Then the conjure's own draw or sheathe over its clip, also with no clip for a conjure time of 0
             // (`SetWeaponState(creature, int 6, 1)`, 0x007A6780).
             if let Some(drawn) = self.stance {
-                host.overlay_stance(f.game.world, object, drawn);
+                host.overlay_stance(game.world, object, drawn);
             }
         }
         if seconds <= 0.0 {
@@ -910,8 +899,8 @@ impl Casting {
         // The sub-action record's length is in ms (+0x14, field 0x4160, `SubAction::Read` 0x00744FC0).
         let length = (seconds * MS_PER_SECOND).round() as i32;
         *length_ms = length;
-        sub_action_begin(f.game.world, object, SUBACTION_CONJURE, 0);
-        sub_action_end(f.game.world, object, SUBACTION_CONJURE, 0, length, 0);
+        sub_action_begin(game.world, object, SUBACTION_CONJURE, 0);
+        sub_action_end(game.world, object, SUBACTION_CONJURE, 0, length, 0);
         self.phase = CastPhase::Conjure {
             from: now,
             until: now + seconds,
@@ -923,23 +912,18 @@ impl Casting {
     /// One run of the use (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440): its first, ABILITY_CAST_START and
     /// the cast clip ([`Self::cast`]); its later ones the stance's wait, the cast's impacts and end, or an aimed
     /// ability's shot. The projectile launched in the run, where one is.
-    pub fn cast_run(
-        &mut self,
-        f: &mut Functions<'_>,
-        host: &mut dyn UseHost,
-        object: u32,
-    ) -> (Answer, Option<Launched>) {
-        self.each_run(f, host, object);
+    pub fn cast_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
+        self.each_run(game, host, object);
         match self.phase {
             CastPhase::Stance { .. } | CastPhase::Cast { .. } | CastPhase::Aimed { .. } | CastPhase::Done { .. } => {
-                self.cast_phase(f, host, object)
+                self.cast_phase(game, host, object)
             }
-            CastPhase::Approach | CastPhase::Conjure { .. } => self.cast(f, host, object),
+            CastPhase::Approach | CastPhase::Conjure { .. } => self.cast(game, host, object),
         }
     }
 
     /// A later run of the use's cast, by its phase.
-    fn cast_phase(&mut self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
+    fn cast_phase(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
         let now = host.now();
         match self.phase {
             // Its sub-actions done, the command finished: nothing runs it again.
@@ -954,12 +938,11 @@ impl Casting {
                 until,
             } => {
                 if now >= wait.0 && now < wait.1 {
-                    let ray =
-                        crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, self.target);
+                    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(game, object, self.target);
                     // One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410), its line of sight
                     // the level's ray (the call at 0x007A24CD; a point's, the call at 0x007A252D).
                     let failure = crate::game::swing::aim_wait_failure(
-                        f.game.world,
+                        game.world,
                         object,
                         self.target,
                         Some(self.point),
@@ -986,7 +969,7 @@ impl Casting {
                 let mut launched = None;
                 if !impacted && now >= impact_at {
                     impacted = true;
-                    launched = self.impact(f, host, object);
+                    launched = self.impact(game, host, object);
                 }
                 self.phase = CastPhase::Aimed {
                     wait,
@@ -998,7 +981,7 @@ impl Casting {
                     until,
                 };
                 if now >= until {
-                    self.finish(f.game.world, host, object, None);
+                    self.finish(game.world, host, object, None);
                     return (Answer::Done, launched);
                 }
                 (Answer::GoingOn, launched)
@@ -1007,7 +990,7 @@ impl Casting {
                 if now < until {
                     return (Answer::GoingOn, None);
                 }
-                self.cast_clip(f, host, object, 0.0)
+                self.cast_clip(game, host, object, 0.0)
             }
             CastPhase::Cast {
                 mut impacts,
@@ -1017,7 +1000,7 @@ impl Casting {
                 let mut launched = None;
                 let mut then = then;
                 for _ in 0..impacts.due(now) {
-                    launched = self.impact(f, host, object).or(launched);
+                    launched = self.impact(game, host, object).or(launched);
                 }
                 self.phase = CastPhase::Cast { impacts, until, then };
                 // The cast clip done, the clip that follows it plays: the animation set's Done (0x00696C50), asked of the
@@ -1035,7 +1018,7 @@ impl Casting {
                         Some((at, row, length, true)) => host.clip(row).map(|_| (at + length, row)),
                         _ => None,
                     };
-                    self.finish(f.game.world, host, object, keep);
+                    self.finish(game.world, host, object, keep);
                     return (Answer::Done, launched);
                 }
                 (Answer::GoingOn, launched)
@@ -1044,21 +1027,21 @@ impl Casting {
     }
 
     /// Sub-action 8's first run: ABILITY_CAST_START, then the cast clip played (or none, the impact at once).
-    pub fn cast(&mut self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
+    pub fn cast(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
-        let mana = current_of(f.game.world, object, PROPERTY_MANA_STAMINA);
-        sub_action_begin(f.game.world, object, SUBACTION_CAST, 0);
+        let mana = current_of(game.world, object, PROPERTY_MANA_STAMINA);
+        sub_action_begin(game.world, object, SUBACTION_CAST, 0);
         // Sub-action 8's checks before CAST_START (0x007A7440; DAOLib 5996ac5 dev/ABILITIES.md, "The instant impact with
         // CastAnim 0 and the other answers of sub-action 8"), `cast_start`'s: −8 for a disabling effect, then
         // −1 for a `Range` 0 ability at another creature out of striking reach (the ring is not asked again).
-        if let Err(status) = crate::game::combat::ability::cast_start(&mut f.game, object, ability, target, self.item) {
+        if let Err(status) = crate::game::combat::ability::cast_start(game, object, ability, target, self.item) {
             host.say(format!(
                 "{now:.2} s: object {object}'s ability {ability} fails before ABILITY_CAST_START ({status})"
             ));
             return (self.end(host, object, status), None);
         }
-        let after = current_of(f.game.world, object, PROPERTY_MANA_STAMINA);
+        let after = current_of(game.world, object, PROPERTY_MANA_STAMINA);
         host.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_START {ability} on ability_core (mana {mana:?} -> {after:?})"
         ));
@@ -1066,22 +1049,22 @@ impl Casting {
         // cast clip the impact does not wait for it (0x007A7440 queues it there and then), the command does.
         let stance = self
             .stance
-            .and_then(|drawn| host.full_stance(f.game.world, object, drawn));
+            .and_then(|drawn| host.full_stance(game.world, object, drawn));
         if let Some(seconds) = stance {
             if self.row.cast_anim > 0 {
                 self.phase = CastPhase::Stance { until: now + seconds };
                 return (Answer::GoingOn, None);
             }
-            return self.cast_clip(f, host, object, seconds);
+            return self.cast_clip(game, host, object, seconds);
         }
-        self.cast_clip(f, host, object, 0.0)
+        self.cast_clip(game, host, object, 0.0)
     }
 
     /// The use past CAST_START and its stance: the cast clip played (or none, the impact at once), the command lasting at
     /// least `hold`, a stance clip's time.
     fn cast_clip(
         &mut self,
-        f: &mut Functions<'_>,
+        game: &mut Game<'_>,
         host: &mut dyn UseHost,
         object: u32,
         hold: f32,
@@ -1089,11 +1072,11 @@ impl Casting {
         let now = host.now();
         let ability = self.ability;
         // The stance's and the cast clip's sub-actions (37) begin here, as do the aim's.
-        sub_action_begin(f.game.world, object, SUBACTION_ANIMATION, 0);
+        sub_action_begin(game.world, object, SUBACTION_ANIMATION, 0);
         if self.aim_fire
             && let Some(aim_length) = host.clip(AIM)
         {
-            return self.aimed(f, host, object, aim_length);
+            return self.aimed(game, host, object, aim_length);
         }
         // With CastAnim 0 the impact is raised at once only when the step's flag 1 is set, that is `Flags` & 1 clear
         // (0x007A7440, data flag 1 clear at 0x007A76AB: DAOLib 5996ac5 dev/ABILITIES.md). An aimed ability (`Flags` & 1) raises
@@ -1110,7 +1093,7 @@ impl Casting {
                 "{now:.2} s: object {object} has no cast clip (row {cast_anim}) for ability {ability}: no impact"
             ));
             // Sub-action 8 has returned 1: the use ends at the next step (`CastPhase::Done`).
-            self.finish(f.game.world, host, object, None);
+            self.finish(game.world, host, object, None);
             return (Answer::Done, None);
         }
         // A cast row the creature has no clip loaded for (a monster's own: the bear's Rage and Slam, 2023 and 2017) is
@@ -1118,7 +1101,7 @@ impl Casting {
         // Loaded on demand too (#304): the clip is then played, and still timed and struck from the files,
         // its command four fifths of its length and each of its event 7s an impact.
         let own = (clip.is_some() && !CASTS.contains(&cast_anim))
-            .then(|| host.own_cast_timing(f.game.world, object, cast_anim))
+            .then(|| host.own_cast_timing(game.world, object, cast_anim))
             .flatten();
         let seconds = match clip {
             Some(Some(length)) => {
@@ -1169,7 +1152,7 @@ impl Casting {
         // Whatever the creature has loaded: the use adds sub-action 37 with flag 3 for any cast row but 0 (0x007A781A), and
         // its time is the row's step length's. A use with no cast row plays nothing and has no time.
         let command = if cast_anim > 0 {
-            host.cast_command_seconds(f.game.world, object, cast_anim)
+            host.cast_command_seconds(game.world, object, cast_anim)
         } else {
             0.0
         };
@@ -1187,7 +1170,7 @@ impl Casting {
             then,
         };
         // With no cast clip, the impact and the last sub-action's answer come in this same frame, the end at the next step.
-        self.cast_phase(f, host, object)
+        self.cast_phase(game, host, object)
     }
 
     /// An aimed ability's shot ([`CastPhase::Aimed`]), its steps as a ranged attack's (`QueueAimFireIfSeen` 0x007A4DD0): Aim
@@ -1197,13 +1180,13 @@ impl Casting {
     /// (else half of it), then Withdraw.
     fn aimed(
         &mut self,
-        f: &mut Functions<'_>,
+        game: &mut Game<'_>,
         host: &mut dyn UseHost,
         object: u32,
         aim_length: f32,
     ) -> (Answer, Option<Launched>) {
         let now = host.now();
-        let combat = f.game.world.get(object).map(|o| &o.creature.combat);
+        let combat = game.world.get(object).map(|o| &o.creature.combat);
         let wait = crate::ai::movement::ms_seconds(combat.map_or(0, |c| c.aim_loop_ms()).max(0));
         // The Aim step's float 3 (0x007A4E7C..0x007A4EA6) from the combat data's attack time, +0x64.
         let (aim_seconds, aim_speed) =
@@ -1243,10 +1226,10 @@ impl Casting {
             impacted: false,
             until: plan.until,
         };
-        self.cast_phase(f, host, object)
+        self.cast_phase(game, host, object)
     }
     /// The cast's impact: a projectile launched, or CAST_IMPACT queued now.
-    fn impact(&self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> Option<Launched> {
+    fn impact(&self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Option<Launched> {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
         // The point kept: a ground target's, else the object target's place when last seen.
@@ -1259,14 +1242,14 @@ impl Casting {
             // Where the projectile flies to (`CProjectile::GetDestination` 0x007E7120), its hook the 0 it was made with
             // (0x007E8522): `StartProjectile` (0x00679B10) is not run for a cast's projectile here.
             let mut hook = 0;
-            let to = super::get_destination(f.game.world, target, &mut hook, kept);
+            let to = super::get_destination(game.world, target, &mut hook, kept);
             if self.row.flags & 1 != 0 {
                 // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
-                crate::game::items::shot_fired(&mut f.game, object);
+                crate::game::items::shot_fired(game, object);
             }
             // The record was handed on at the load (0x006B6F60, `Casting::load`, always due by the launch); the launch's
             // event reads it (0x006AFA97), not the use.
-            crate::game::combat::ability::projectile_launched(&mut f.game, object, self.loaded.as_ref()); // slot 55's call, 0x00694F3A
+            crate::game::combat::ability::projectile_launched(game, object, self.loaded.as_ref()); // slot 55's call, 0x00694F3A
             let record = self.loaded.unwrap_or(crate::game::combat::CastRecord::RESET);
             let from = host.here();
             let distance = from.xy().distance(to.xy());
@@ -1293,14 +1276,14 @@ impl Casting {
                 arrives: now + seconds,
             });
         }
-        let health = current_of(f.game.world, target, PROPERTY_HEALTH);
+        let health = current_of(game.world, target, PROPERTY_HEALTH);
         if self.row.cast_anim > 0 {
             // A cast clip's impact is its animation's (its event 7, or event 9 with no projectile: 0x006B6F60 goes to
             // 0x006AF430(0)), raised from the cast record SetAbilityResult filled, `nHit` from 1; none when the record
             // is empty (ABILITIES.md, ANIMATION.md "Impact timing"). The impact has no int 3 here: int 3 is set only when the
             // record's event string is not empty (0x006AF53D), which only an event 7 assigns (`OnAnimationEvent` 0x006C0C63)
             // and `CastRecord::Reset` (0x00695420) empties; no event 7 has run on this path, as 0x006AF430(0)'s.
-            let raised = crate::game::combat::ability::animation_impact(f.game.world, f.game.tables(), object, "");
+            let raised = crate::game::combat::ability::animation_impact(game.world, game.tables(), object, "");
             host.say(format!(
                 "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} of its cast clip (raised {raised}) at {target} (health {health:?})"
             ));
@@ -1308,7 +1291,7 @@ impl Casting {
         }
         // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), from the cast record CAST_START's
         // SetAbilityResult filled, not from the use. No projectile flies, so no hook node is read.
-        crate::game::combat::ability::cast_impact(&mut f.game, object);
+        crate::game::combat::ability::cast_impact(game, object);
         host.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} at {target} (health {health:?})"
         ));

@@ -127,7 +127,8 @@ pub(crate) fn on_item_added(world: &mut World, item: u32) {
 /// ([`crate::game::abilities::giving`]), with the installed script machine's tables where one is installed.
 fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
     world.with_script_host(|f| {
-        f.add_ability(
+        crate::game::abilities::giving::add_ability(
+            &mut f.game,
             creature,
             ability,
             Some(item),
@@ -140,7 +141,9 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
 /// ([`crate::game::abilities::giving`]).
 fn remove_ability(world: &mut World, creature: u32, ability: i32, tag: &str, how: Removal) {
     let kind = crate::game::abilities::held::AbilityType::Item;
-    world.with_script_host(|f| f.remove_ability(creature, ability, kind, tag, how));
+    world.with_script_host(|f| {
+        crate::game::abilities::giving::remove_ability(&mut f.game, creature, ability, kind, tag, how)
+    });
 }
 
 /// The interface's instance of an item ability made or given its item (`CreatureAbilities::AddOrUpdateInstance`

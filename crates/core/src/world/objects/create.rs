@@ -139,7 +139,7 @@ impl Functions<'_> {
                 // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`): each ability given
                 // with its passive, before the items.
                 crate::game::abilities::lists::give_template_abilities(
-                    self,
+                    &mut self.game,
                     id,
                     &template_abilities,
                     crate::game::abilities::giving::Acquisition::Live,

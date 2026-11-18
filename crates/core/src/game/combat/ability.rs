@@ -14,7 +14,7 @@
 //! made here.
 
 use crate::game::Game;
-use crate::game::abilities::gate::can_use_ability;
+use crate::game::abilities::gate;
 use crate::game::combat::CastRecord;
 use crate::game::combat::attack::FAILED;
 use crate::game::commands::{Location, USE_ABILITY};
@@ -455,9 +455,9 @@ pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, ex
 }
 
 /// `CanUseAbility(ability, 0, 0)` as the aim's check asks it (`GameModeExplore::CheckTargeting` 0x00711E80): no reason
-/// kept and no tag ([`can_use_ability`]). Err is the −1 of a refusal.
+/// kept and no tag ([`gate::can_use_ability`]). Err is the −1 of a refusal.
 pub fn usable(game: &mut Game<'_>, caster: u32, ability: i32) -> Result<(), i32> {
-    through_functions(game, |f| can_use_ability(f, caster, ability, ""))
+    gate::can_use_ability(game, caster, ability, "")
         .map(|_| ())
         .map_err(|r| r.status)
 }
@@ -469,7 +469,7 @@ pub fn usable(game: &mut Game<'_>, caster: u32, ability: i32) -> Result<(), i32>
 /// - the row's `AbilityType`, `TargetType` and `Range` read (0x0074401F, 0x0074403F, 0x0074405F), none refusing;
 /// - for an item ability (0x0074406E), the item: object 1, else found by the tag ([`item_for_use`], 0x00744085, 0x007440BB),
 ///   which must exist (0x0074413A);
-/// - [`can_use_ability`] with that item's tag (`item + 0xB8` pushed at 0x00744151), or none for another type (0x0074415F),
+/// - [`gate::can_use_ability`] with that item's tag (`item + 0xB8` pushed at 0x00744151), or none for another type (0x0074415F),
 ///   and no reason (0x00744161).
 ///
 /// Ok is the row and the item (`OBJECT_INVALID` where the ability is not an item's); Err the command's status and the
@@ -504,7 +504,7 @@ pub fn check_use_why(
     } else {
         (OBJECT_INVALID, String::new())
     };
-    through_functions(game, |f| can_use_ability(f, caster, ability, &item_tag)).map_err(|r| (r.status, r.why))?;
+    gate::can_use_ability(game, caster, ability, &item_tag).map_err(|r| (r.status, r.why))?;
     Ok((row, item))
 }
 

@@ -16,9 +16,9 @@
 //! A refusal carries the talk-table line the interface shows. The gate only compares the cost: the ability's script
 //! takes it.
 
+use crate::game::Game;
 use crate::game::combat::ability::{ITEM_TYPE, disabled_mask};
 use crate::game::combat::attack::FAILED;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::{BASE, CURRENT, MODIFIER};
@@ -67,45 +67,45 @@ fn engine_cost(cost: f32, fatigue: f32) -> f32 {
 
 /// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag`, its source item an item that
 /// exists, and the creature's use test of that item (`ForScript_CanUseItem` 0x006AE8B0).
-fn can_use_item(f: &mut Functions<'_>, creature: u32, ability: i32, tag: &str) -> bool {
+fn can_use_item(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str) -> bool {
     let Some(item) =
-        crate::game::party::item_abilities::instance_of(f.game.world, creature, ability, tag).map(|i| i.item)
+        crate::game::party::item_abilities::instance_of(game.world, creature, ability, tag).map(|i| i.item)
     else {
         return false;
     };
-    if f.game.world.get(item).is_none_or(|o| o.item.is_none()) {
+    if game.world.get(item).is_none_or(|o| o.item.is_none()) {
         return false;
     }
-    crate::game::items::can_use::can_use_item(&mut f.game, creature, item)
+    crate::game::items::can_use::can_use_item(game, creature, item)
 }
 
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
 /// item's tag for an item ability. Ok is the line a pass leaves written (the conditions' stray one, or none).
-pub fn can_use_ability(f: &mut Functions<'_>, caster: u32, ability: i32, tag: &str) -> Result<Option<i32>, Refusal> {
+pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str) -> Result<Option<i32>, Refusal> {
     let no = |status: i32, reason: Option<i32>, why: String| Refusal { status, reason, why };
     if ability == 0 {
         return Err(no(FAILED, None, "no ability".into()));
     }
-    if f.game.world.get(caster).is_none() {
+    if game.world.get(caster).is_none() {
         return Err(no(FAILED, None, "the caster is gone".into()));
     }
-    let data = f.game.tables;
+    let data = game.tables;
     let ability_type = data
         .and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, ""))
         .unwrap_or(0);
     if ability_type == ITEM_TYPE {
-        if !crate::game::party::item_abilities::has_ability_source(f.game.world, caster, ability, tag, None) {
+        if !crate::game::party::item_abilities::has_ability_source(game.world, caster, ability, tag, None) {
             return Err(no(
                 FAILED,
                 Some(REASON_NO_ITEM),
                 "the caster has no source of that item ability (and tag)".into(),
             ));
         }
-        if crate::gui::quickbar::has_party_data(f.game.world, caster) && !can_use_item(f, caster, ability, tag) {
+        if crate::gui::quickbar::has_party_data(game.world, caster) && !can_use_item(game, caster, ability, tag) {
             return Err(no(FAILED, Some(0), "the caster may not use the ability's item".into()));
         }
     }
-    let world = &*f.game.world;
+    let world = &*game.world;
     let Some(o) = world.get(caster) else {
         return Err(no(FAILED, None, "the caster is gone".into()));
     };

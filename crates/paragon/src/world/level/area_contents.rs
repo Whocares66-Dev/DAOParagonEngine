@@ -743,7 +743,7 @@ fn make_area_contents(
             paragon_core::game::abilities::giving::Acquisition::Live
         };
         crate::scripting::with_functions(world, &install.0, script_cache, None, |f| {
-            paragon_core::game::abilities::lists::give_template_abilities(f, object, &template_abilities, how)
+            paragon_core::game::abilities::lists::give_template_abilities(&mut f.game, object, &template_abilities, how)
         });
         // The rest of CCObject's part of the reader (0x0069AAD0, called by the creature's ReadFields at 0x006C0745) over the
         // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction

@@ -126,7 +126,7 @@ impl Functions<'_> {
                 if !known || item_ability {
                     return Ok(());
                 }
-                self.add_ability(o, ability, None, Acquisition::Live); // CALL 0x0071EAC0 at 0x00669BCB
+                crate::game::abilities::giving::add_ability(&mut self.game, o, ability, None, Acquisition::Live); // CALL 0x0071EAC0 at 0x00669BCB
                 if third != 0 && crate::game::party::membership::in_pool(self.game.world, o) {
                     crate::world::creature::alert_ability_given(
                         self.game.world,
@@ -141,7 +141,14 @@ impl Functions<'_> {
                 if let Some(kind) =
                     AbilityType::of_ability(self.game.tables, ability).filter(|_| known && !item_ability)
                 {
-                    self.remove_ability(o, ability, kind, "", Removal::Whole); // CALL 0x0071EF00 at 0x00669BA2
+                    crate::game::abilities::giving::remove_ability(
+                        &mut self.game,
+                        o,
+                        ability,
+                        kind,
+                        "",
+                        Removal::Whole,
+                    ); // CALL 0x0071EF00 at 0x00669BA2
                 }
             }
         }

@@ -227,7 +227,7 @@ impl Abilities<'_> {
 
     /// The conjure effects of the uses that ended other than in success, taken off (`paragon_core::game::cast::use_ability::take_failed_uses`).
     fn take_failed_uses(&mut self) {
-        self.with(paragon_core::game::cast::use_ability::take_failed_uses);
+        self.with(|f| paragon_core::game::cast::use_ability::take_failed_uses(&mut f.game));
     }
 }
 
@@ -1077,7 +1077,7 @@ mod cast_end_tests {
         if current != Some(state.command) || world.0.finished(object) && matches!(state.phase, CastPhase::Done { .. }) {
             return (current == Some(state.command)).then_some(state);
         }
-        let (answer, _) = hosted(world, install, |f, host| state.cast_run(f, host, object));
+        let (answer, _) = hosted(world, install, |f, host| state.cast_run(&mut f.game, host, object));
         if let Answer::Failed(status) = answer {
             world.0.complete(object, status);
             return None;
@@ -1218,7 +1218,7 @@ mod cast_end_tests {
         keep_event_ints(&mut world.0, caster);
         world.0.get_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0).core();
         let mut state = state;
-        let (answer, _) = hosted(&mut world, &install, |f, host| state.cast(f, host, caster));
+        let (answer, _) = hosted(&mut world, &install, |f, host| state.cast(&mut f.game, host, caster));
         assert_eq!(answer, Answer::Failed(-1));
         // The runner ends the command with the step's answer (`StepCommands` 0x0073D436).
         world.0.complete(caster, -1);

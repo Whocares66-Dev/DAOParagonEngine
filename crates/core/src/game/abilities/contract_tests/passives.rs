@@ -110,12 +110,16 @@ fn hands(w: &mut World, c: u32, main: i32, off: i32) {
             in_slot(w, c, slot, i);
         }
     }
-    rule_with(w, &passive_rows(), |f| f.reapply_passives_for_weapons(c));
+    rule_with(w, &passive_rows(), |f| {
+        crate::game::abilities::passives::reapply_passives_for_weapons(&mut f.game, c)
+    });
 }
 
 /// The style of `o`'s hands now, as the equip handler works it out, with [`passive_rows`].
 fn style_of_hands(w: &mut World, o: u32) -> WeaponStyle {
-    rule_with(w, &passive_rows(), |f| f.weapon_style_of_hands(o))
+    rule_with(w, &passive_rows(), |f| {
+        crate::game::abilities::passives::weapon_style_of_hands(&f.game, o)
+    })
 }
 
 /// Health's rows replaced by one with a Min of 0 and no engine link, so a passive can take its total to 0.
@@ -595,7 +599,9 @@ fn a_style_change_walks_every_held_ability_one_at_a_time() {
             if a == ITEM_FINESSE {
                 let ring = item(&mut w, "ring", 0);
                 let how = crate::game::abilities::giving::Acquisition::Live;
-                rule_with(&mut w, &passive_rows(), |f| f.add_ability(cr, a, Some(ring), how));
+                rule_with(&mut w, &passive_rows(), |f| {
+                    crate::game::abilities::giving::add_ability(&mut f.game, cr, a, Some(ring), how)
+                });
             } else {
                 give_p(&mut w, cr, a);
             }

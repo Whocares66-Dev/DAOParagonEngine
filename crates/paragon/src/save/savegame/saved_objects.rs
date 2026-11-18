@@ -320,7 +320,14 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through 0x0071DA90(id, 1, 1), quiet: the caller's call
     // at 0x0071DC47 still queues the mode's blend tree, its value 0; DAOLib dev/ABILITIES.md): the upkeep effects restored
     // with the creature do not run their apply script again, so without it a follower's mode is switched on a second time.
-    paragon_core::game::abilities::lists::load_from_struct(f, id, &c.talents, &c.spells, &c.skills, &c.modal_abilities);
+    paragon_core::game::abilities::lists::load_from_struct(
+        &mut f.game,
+        id,
+        &c.talents,
+        &c.spells,
+        &c.skills,
+        &c.modal_abilities,
+    );
     paragon_core::world::creature::immortal::restore_immortal(f.game.world, id, c.immortal.into());
     // SavegamePlayerSoundSet (16951) through SetSoundSet without the default (the save load 0x006BE980, 0x006BF06C to
     // 0x006BF0A9), where the record has one. SavegameDefaultSoundSet (16952, +0x988) is not carried by the save's

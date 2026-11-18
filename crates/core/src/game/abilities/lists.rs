@@ -12,7 +12,7 @@
 
 use super::giving::Acquisition;
 use super::held::{Abilities, AbilityType};
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 
 /// The number a template's list entry reads as when it has no ability (`PUSH -0x1` at 0x0071ED66, the default of
 /// `CResGFF::ReadFieldINT`, and the test at 0x0071ED7A): passed over.
@@ -32,11 +32,11 @@ pub fn template_ability_order<L: IntoIterator<Item = i32>>(
 }
 
 /// A creature's template abilities given, in the order [`template_ability_order`] made: each through
-/// [`Functions::add_ability`], the passives on unless the creature is being read from a save. An ability listed twice is
+/// [`giving::add_ability`](super::giving::add_ability), the passives on unless the creature is being read from a save. An ability listed twice is
 /// given once.
-pub fn give_template_abilities(f: &mut Functions<'_>, creature: u32, abilities: &[i32], how: Acquisition) {
+pub fn give_template_abilities(game: &mut Game<'_>, creature: u32, abilities: &[i32], how: Acquisition) {
     for &ability in abilities {
-        f.add_ability(creature, ability, None, how);
+        crate::game::abilities::giving::add_ability(game, creature, ability, None, how);
     }
 }
 
@@ -57,7 +57,7 @@ pub fn saved_lists(abilities: &Abilities) -> [Vec<i32>; 3] {
 /// 0x4054 in the exe (0x0071EE75); a creature restored was made just before and has no mode on, so the clear changes
 /// nothing either way.
 pub fn load_from_struct(
-    f: &mut Functions<'_>,
+    game: &mut Game<'_>,
     creature: u32,
     talents: &[i32],
     spells: &[i32],
@@ -65,13 +65,13 @@ pub fn load_from_struct(
     modal: &[i32],
 ) {
     for &ability in talents.iter().chain(spells).chain(skills) {
-        f.add_ability(creature, ability, None, Acquisition::FromSave); // CALL 0x0071EE48
+        crate::game::abilities::giving::add_ability(game, creature, ability, None, Acquisition::FromSave); // CALL 0x0071EE48
     }
-    let Some(o) = f.game.world.get_mut(creature) else {
+    let Some(o) = game.world.get_mut(creature) else {
         return;
     };
     o.creature.modal.clear(); // CALL 0x0071EE9E
     for &ability in modal {
-        crate::game::combat::modal::set_modal_ability(&mut f.game, creature, ability, true, true); // CALL 0x0071EEC5
+        crate::game::combat::modal::set_modal_ability(game, creature, ability, true, true); // CALL 0x0071EEC5
     }
 }

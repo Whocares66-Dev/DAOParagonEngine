@@ -214,7 +214,8 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
             let learn = int("ability").filter(|_| set.get("learn").and_then(Value::as_bool) == Some(true));
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
                 if let Some(ability) = learn {
-                    f.add_ability(
+                    paragon_core::game::abilities::giving::add_ability(
+                        &mut f.game,
                         o,
                         ability,
                         None,

@@ -14,7 +14,6 @@ use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::use_ability::{Casting, UseAbility, UseStep};
 use crate::game::commands::CommandData;
 use crate::game::effects::projectiles;
-use crate::scripting::delivery;
 
 /// `Commands::UseAbilityStart` (0x00743F50) for the creature's command: the use's checks, then its steps on the list
 /// ([`UseAbility::started`]); a use refused adds none and ends with success at the next step ([`Casting::begin`]).
@@ -23,7 +22,7 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let mut casting = None;
     let game = &mut *cx.game;
     host.using(now, ms, &mut |caster| {
-        casting = delivery::through_functions(game, |f| Casting::begin(f, caster, object, command));
+        casting = Casting::begin(game, caster, object, command);
     });
     let Some(casting) = casting else { return };
     if let Some(o) = cx.game.world.get_mut(object) {
@@ -48,17 +47,17 @@ pub(super) fn run<N>(
     let game = &mut *cx.game;
     host.using(now, ms, &mut |caster| {
         let casting = &mut step.casting;
-        answer = delivery::through_functions(game, |f| match step.step {
-            UseStep::Approach => casting.approach_run(f, caster, object),
-            UseStep::Turn => casting.turn_run(f, caster, object),
-            UseStep::Pending => casting.pending_run(f, caster, object),
-            UseStep::Conjure => casting.conjure_run(f, caster, object, length_ms),
+        answer = match step.step {
+            UseStep::Approach => casting.approach_run(game, caster, object),
+            UseStep::Turn => casting.turn_run(game, caster, object),
+            UseStep::Pending => casting.pending_run(game, caster, object),
+            UseStep::Conjure => casting.conjure_run(game, caster, object, length_ms),
             UseStep::Cast => {
-                let (answer, projectile) = casting.cast_run(f, caster, object);
+                let (answer, projectile) = casting.cast_run(game, caster, object);
                 launched = projectile;
                 answer
             }
-        });
+        };
     });
     if let Some(launched) = launched {
         let projectile = projectiles::launch_ability_projectile(cx.game.world, cx.game.tables, &launched);

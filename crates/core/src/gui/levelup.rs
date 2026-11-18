@@ -211,7 +211,8 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             left.talent -= 1.0;
         }
         // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB).
-        f.add_ability(
+        crate::game::abilities::giving::add_ability(
+            &mut f.game,
             creature,
             ability,
             None,
@@ -248,7 +249,8 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         }
         left.specialization -= 1.0;
         // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB).
-        f.add_ability(
+        crate::game::abilities::giving::add_ability(
+            &mut f.game,
             creature,
             ability,
             None,

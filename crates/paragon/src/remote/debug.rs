@@ -30,7 +30,8 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         world.resource_scope(|world, mut script: Mut<ScriptWorld>| {
             world.resource_scope(|_, mut cache: Mut<crate::scripting::ScriptCache>| {
                 crate::scripting::with_functions(&mut script, &install, &mut cache, None, |f| {
-                    f.add_ability(
+                    paragon_core::game::abilities::giving::add_ability(
+                        &mut f.game,
                         object,
                         ability,
                         None,

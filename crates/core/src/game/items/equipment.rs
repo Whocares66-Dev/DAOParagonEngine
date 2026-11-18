@@ -29,6 +29,7 @@ pub(super) const EQUIPMENT_SLOTS: i32 = 20;
 /// one not below it returns at once (`SwitchToSet` 0x0079780C).
 const WEAPON_SET_COUNT: i32 = 2;
 use crate::animation::trees;
+use crate::game::abilities::passives;
 use crate::game::combat::melee_ring;
 use crate::game::combat::modal;
 use crate::game::effects;
@@ -640,7 +641,7 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
             suspend::replay_item_effects(game, item); // CALL EDX at 0x006C1864
         }
     }
-    through_functions(game, |f| f.reapply_passives_for_weapons(creature)); // CALL 0x006C18A8
+    passives::reapply_passives_for_weapons(game, creature); // CALL 0x006C18A8
     // The event is gated on the item's +0x5D0 (DAOLib dev/ITEMS.md, "EVENT_TYPE_EQUIP"): made ammunition raises none.
     if is_made(game.world, item) {
         return;
@@ -1210,7 +1211,7 @@ fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
     if let Some(o) = game.world.get_mut(creature) {
         o.insert_state(crate::world::state::object::WEAPON_SET, next);
     }
-    through_functions(game, |f| f.reapply_passives_for_weapons(creature));
+    passives::reapply_passives_for_weapons(game, creature);
 }
 
 /// `GetItemInEquipSlot`: for the main hand a natural weapon (BITE) first; the engine's made ammunition (item

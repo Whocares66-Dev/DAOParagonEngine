@@ -181,7 +181,7 @@ fn use_step(
     with_cast_record(&mut world, caster, record);
     let rows = TableRows::default().with(&SPELL_ROW);
     let left = rule_with(&mut world, &rows, |f| {
-        let (answer, _) = state.cast(f, host, caster);
+        let (answer, _) = state.cast(&mut f.game, host, caster);
         (!matches!(answer, Answer::Failed(_))).then_some(state)
     });
     (left, impacts_queued(&mut world), caster, target)

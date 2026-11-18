@@ -462,7 +462,7 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
             })
             .collect();
         w.failed_uses.push((c, row.ended));
-        rule_with(&mut w, &tables, take_failed_uses);
+        rule_with(&mut w, &tables, |f| take_failed_uses(&mut f.game));
         let listed: Vec<bool> = ids.iter().map(|&id| effect_listed(&w, c, id)).collect();
         assert_eq!(listed, row.listed, "{}", row.case);
         assert!(w.failed_uses.is_empty(), "{}: taken", row.case);

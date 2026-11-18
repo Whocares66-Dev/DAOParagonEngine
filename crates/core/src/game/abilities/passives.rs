@@ -10,16 +10,16 @@
 //! 2. an ability taken comes off for that style;
 //! 3. an item equipped or unequipped works the style out from the hands; only when it changed, every held ability's
 //!    passive comes off for the old style and goes on for the new, one ability at a time, talents first
-//!    ([`Functions::reapply_passives_for_weapons`]);
+//!    ([`reapply_passives_for_weapons`]);
 //! 4. a save writes the properties with every passive off for the style and on for no style, so the save holds the
 //!    unconditional passives and none of the conditional ones ([`saved_properties`]); the live creature is left as it was.
 //!
 //! After a save's load the properties are the saved ones and the style no style ([`properties_loaded`]): the first
 //! equip that gives a style puts the conditional passives back.
 
+use crate::game::Game;
 use crate::game::abilities::held::AbilityType;
 use crate::game::combat::HEALTH;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::{CURRENT, MODIFIER, TOTAL};
@@ -122,83 +122,70 @@ fn tops_up(property: i32, max_before: i32, max_after: i32, current_after: i32) -
     property == HEALTH && max_before != max_after && current_after == max_before
 }
 
-impl Functions<'_> {
-    /// An ability's passive put on or taken off for `style` (`CCCreatureStats::ApplyPassive` 0x0071B600): each pair in
-    /// turn added to (or taken from) its property's modifier with the stats' notifying add (`AddModifier` 0x0071B2D0,
-    /// flag 1: a health taken to 0 kills), and, putting on, health's current raised by the pair's amount where
-    /// [`tops_up`] holds. Each pair is finished, top-up and all, before the next.
-    pub(crate) fn apply_passive(&mut self, creature: u32, ability: i32, style: WeaponStyle, direction: Direction) {
-        let Some(data) = self.game.tables else { return };
-        let sign = match direction {
-            Direction::On => 1.0,
-            Direction::Off => -1.0,
-        };
-        let max_health = |f: &mut Self| {
-            crate::world::creature::life::property(f.game.world, f.game.tables(), creature, HEALTH, TOTAL)
-                .map_or(-1, |t| t as i32)
-        };
-        for (property, amount) in passive_of(data, ability, style) {
-            let max_before = max_health(self);
-            crate::world::creature::life::update_property_flagged(
-                &mut self.game,
-                creature,
-                property,
-                MODIFIER,
-                amount * sign,
-                true,
-            );
-            let current_after = crate::world::creature::life::property(
-                self.game.world,
-                self.game.tables(),
-                creature,
-                property,
-                CURRENT,
-            )
-            .map_or(0, |c| c as i32);
-            if direction == Direction::On && tops_up(property, max_before, max_health(self), current_after) {
-                crate::world::creature::life::update_property(&mut self.game, creature, property, CURRENT, amount);
-            }
+/// An ability's passive put on or taken off for `style` (`CCCreatureStats::ApplyPassive` 0x0071B600): each pair in
+/// turn added to (or taken from) its property's modifier with the stats' notifying add (`AddModifier` 0x0071B2D0,
+/// flag 1: a health taken to 0 kills), and, putting on, health's current raised by the pair's amount where
+/// [`tops_up`] holds. Each pair is finished, top-up and all, before the next.
+pub(crate) fn apply_passive(
+    game: &mut Game<'_>,
+    creature: u32,
+    ability: i32,
+    style: WeaponStyle,
+    direction: Direction,
+) {
+    let Some(data) = game.tables else { return };
+    let sign = match direction {
+        Direction::On => 1.0,
+        Direction::Off => -1.0,
+    };
+    let max_health = |game: &mut Game<'_>| {
+        crate::world::creature::life::property(game.world, game.tables(), creature, HEALTH, TOTAL)
+            .map_or(-1, |t| t as i32)
+    };
+    for (property, amount) in passive_of(data, ability, style) {
+        let max_before = max_health(game);
+        crate::world::creature::life::update_property_flagged(game, creature, property, MODIFIER, amount * sign, true);
+        let current_after =
+            crate::world::creature::life::property(game.world, game.tables(), creature, property, CURRENT)
+                .map_or(0, |c| c as i32);
+        if direction == Direction::On && tops_up(property, max_before, max_health(game), current_after) {
+            crate::world::creature::life::update_property(game, creature, property, CURRENT, amount);
         }
     }
+}
 
-    /// The style of a creature's hands now (`GetWeaponStyleCondition` 0x0071A0C0); no style for anything but a creature.
-    pub(crate) fn weapon_style_of_hands(&self, creature: u32) -> WeaponStyle {
-        if !self
-            .game
-            .world
-            .get(creature)
-            .is_some_and(|o| o.kind == ObjectType::Creature)
-        {
-            return WeaponStyle::NoStyle;
-        }
-        let (main, off, two_handed) = crate::game::items::hand_types(self.game.world, self.game.tables(), creature);
-        WeaponStyle::of_hands(main, off, two_handed)
+/// The style of a creature's hands now (`GetWeaponStyleCondition` 0x0071A0C0); no style for anything but a creature.
+pub(crate) fn weapon_style_of_hands(game: &Game<'_>, creature: u32) -> WeaponStyle {
+    if !game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+        return WeaponStyle::NoStyle;
     }
+    let (main, off, two_handed) = crate::game::items::hand_types(game.world, game.tables(), creature);
+    WeaponStyle::of_hands(main, off, two_handed)
+}
 
-    /// An item equipped or unequipped (`ReapplyPassivesForCondition` 0x0071B970, from `OnItemEquipped` 0x006C16E0 and
-    /// `OnItemUnequipped` 0x006C19F0): where the hands' style changed, each held ability, talents, spells, skills, item
-    /// abilities in turn, has its passive taken off for the old style and put on for the new before the next; then the
-    /// new style is kept. No other moment looks at the style.
-    pub(crate) fn reapply_passives_for_weapons(&mut self, creature: u32) {
-        let style = self.weapon_style_of_hands(creature);
-        let Some(o) = self.game.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
-            return;
-        };
-        let held = o.abilities.weapon_style();
-        if held == style {
-            return;
-        }
-        let abilities: Vec<i32> = AbilityType::ALL
-            .into_iter()
-            .flat_map(|kind| o.abilities.of_type(kind).to_vec())
-            .collect();
-        for ability in abilities {
-            self.apply_passive(creature, ability, held, Direction::Off);
-            self.apply_passive(creature, ability, style, Direction::On);
-        }
-        if let Some(o) = self.game.world.get_mut(creature) {
-            o.abilities.style = style;
-        }
+/// An item equipped or unequipped (`ReapplyPassivesForCondition` 0x0071B970, from `OnItemEquipped` 0x006C16E0 and
+/// `OnItemUnequipped` 0x006C19F0): where the hands' style changed, each held ability, talents, spells, skills, item
+/// abilities in turn, has its passive taken off for the old style and put on for the new before the next; then the
+/// new style is kept. No other moment looks at the style.
+pub(crate) fn reapply_passives_for_weapons(game: &mut Game<'_>, creature: u32) {
+    let style = weapon_style_of_hands(game, creature);
+    let Some(o) = game.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+        return;
+    };
+    let held = o.abilities.weapon_style();
+    if held == style {
+        return;
+    }
+    let abilities: Vec<i32> = AbilityType::ALL
+        .into_iter()
+        .flat_map(|kind| o.abilities.of_type(kind).to_vec())
+        .collect();
+    for ability in abilities {
+        apply_passive(game, creature, ability, held, Direction::Off);
+        apply_passive(game, creature, ability, style, Direction::On);
+    }
+    if let Some(o) = game.world.get_mut(creature) {
+        o.abilities.style = style;
     }
 }
 
@@ -230,7 +217,7 @@ pub fn saved_properties(data: Option<&dyn Data>, o: &Object) -> Object {
 
 /// A creature whose properties a save has just restored: its stats read as new ones are, the style no style. The saved
 /// modifiers hold the unconditional passives only ([`saved_properties`]); the restored equipment's on-equip, which works
-/// the style out again ([`Functions::reapply_passives_for_weapons`]), puts the conditional ones on. The exe's creature is
+/// the style out again ([`reapply_passives_for_weapons`]), puts the conditional ones on. The exe's creature is
 /// made for the load and its stats are the constructor's (0x0071EA8F); Paragon's was made from its template first, and
 /// its template's equipment may have set a style.
 pub fn properties_loaded(world: &mut World, creature: u32) {
