@@ -1039,10 +1039,6 @@ pub fn plain_placement(place: Vec3, ground_z: f32) -> Vec3 {
     Vec3::new(place.x, place.y, ground_z)
 }
 
-/// The state key of a creature's controller interaction count (sub-action 53, `SetControllerInteractionCount` 0x0069EBB0):
-/// 0 or less is EXCLUDE, so no other creature's sweep meets it (0x0069EB60: INCLUDE while the count is above 0).
-pub const INTERACTION_COUNT: &str = "interaction_count";
-
 /// `MovementController::OnAnimEvent` (0x00A631F0), reached from `CCCreature::ForwardAnimationEventToMovementController`
 /// (0x006A05B0): whether a clip event of the creature reaches its anim controller (`MovementAnimController::OnAnimEvent`
 /// 0x00A6BFA0, the JMP at 0x00A631FA). Only while the byte +0x74 is set (`CMP byte ptr [ECX+0x74]` / `JZ` at 0x00A631F2): the one
@@ -1052,14 +1048,6 @@ pub const INTERACTION_COUNT: &str = "interaction_count";
 pub fn on_anim_event(world: &World, creature: u32) -> bool {
     crate::world::objects::scene::controller_drawn(world, creature)
 }
-
-/// The state key of the physics controller's interaction flag as last applied (`CCCreature::ApplyControllerInteraction` 0x0069EB60):
-/// 1 for INCLUDE, 0 for EXCLUDE. The exe writes it into the NxController only when the function runs (from
-/// `SetControllerInteractionCount` 0x0069EBB0, `AdjustControllerInteractionCount` 0x006A0E30 and `RefreshControllerInteraction`
-/// 0x0069EBD0, which `SetVisible` 0x006AA890 calls at 0x006AA8DD and the controller's creation at 0x006B21A4), so a later change
-/// of the visible byte does not move it until the next call. Absent until the first call: the controller's creation's, which
-/// reads the state as it stands ([`controller_included`]).
-pub const CONTROLLER_INCLUDED: &str = "controller_included";
 
 /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the byte argument is not 0 (0x0069EB6E) and the visible
 /// byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE; stored as the controller's flag ([`Controller::included`](crate::world::creature::records::Controller::included)). The exe writes it
@@ -1075,7 +1063,7 @@ pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: 
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
     {
         let include = argument != 0 && o.scene.shown();
-        o.insert_state(CONTROLLER_INCLUDED, i32::from(include));
+        o.creature.controller.included = Some(include);
     }
 }
 
@@ -1084,7 +1072,7 @@ pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: 
 pub fn set_controller_interaction_count(world: &mut World, creature: u32, count: i32) {
     let low = count as u8;
     if let Some(o) = world.get_mut(creature) {
-        o.insert_state(INTERACTION_COUNT, i32::from(low));
+        o.creature.controller.interaction_count = i32::from(low);
     }
     apply_controller_interaction(world, creature, low);
 }
@@ -1099,10 +1087,7 @@ pub fn refresh_controller_interaction(world: &mut World, creature: u32) {
 
 /// The creature's interaction count (+0x778, [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)).
 pub fn interaction_count(o: &crate::world::state::object::Object) -> i32 {
-    o.state
-        .get(INTERACTION_COUNT)
-        .copied()
-        .unwrap_or(INITIAL_INTERACTION_COUNT)
+    o.creature.controller.interaction_count
 }
 
 /// What the controller's creation applies (`RefreshControllerInteraction` 0x0069EBD0 at 0x006B21A4): the count above 0 and the
@@ -1114,9 +1099,10 @@ fn controller_included_now(o: &crate::world::state::object::Object) -> bool {
 /// The controller's flag as last applied ([`Controller::included`](crate::world::creature::records::Controller::included)), or, before any call, what the controller's creation
 /// applies (`RefreshControllerInteraction` at 0x006B21A4).
 pub fn controller_included(o: &crate::world::state::object::Object) -> bool {
-    o.state
-        .get(CONTROLLER_INCLUDED)
-        .map_or_else(|| controller_included_now(o), |v| *v != 0)
+    o.creature
+        .controller
+        .included
+        .unwrap_or_else(|| controller_included_now(o))
 }
 
 impl World {
@@ -3324,9 +3310,9 @@ mod tests {
 // A creature's controller turned off (`CCCreature::DisableControllerCollision` 0x006A0DF0).
 mod controller_tests {
     use crate::ai::movement::{
-        CONTROLLER_ON_EVENT, INTERACTION_COUNT, apply_controller_interaction, controller_included,
-        disable_controller_collision, enable_controller_collision, obstacles, plain_placed,
-        refresh_controller_interaction, set_controller_interaction_count,
+        CONTROLLER_ON_EVENT, apply_controller_interaction, controller_included, disable_controller_collision,
+        enable_controller_collision, obstacles, plain_placed, refresh_controller_interaction,
+        set_controller_interaction_count,
     };
     use crate::math::Vec2;
     use crate::math::Vec3;
@@ -3388,7 +3374,7 @@ mod controller_tests {
         assert_eq!(before, 2);
         assert!(!w.get(other).unwrap().placement.manual);
         disable_controller_collision(&mut w, other);
-        assert_eq!(w.get(other).unwrap().state[INTERACTION_COUNT], 0);
+        assert_eq!(w.get(other).unwrap().creature.controller.interaction_count, 0);
         assert_eq!(i32::from(w.get(other).unwrap().placement.manual), 1);
         assert_eq!(blocking(&mut w), before - 1);
         // A placeable has no controller: nothing is set.
@@ -3406,7 +3392,7 @@ mod controller_tests {
         disable_controller_collision(&mut w, door);
         let o = w.get(door).unwrap();
         assert!(!o.creature.root_motion.is_lunging());
-        assert!(!o.state.contains_key(INTERACTION_COUNT));
+        assert_eq!(o.creature.controller.interaction_count, 1);
         assert!(!o.placement.manual);
     }
 
@@ -3443,7 +3429,7 @@ mod controller_tests {
         set_controller_interaction_count(&mut w, c, 2);
         assert!(controller_included(w.get(c).unwrap()));
         disable_controller_collision(&mut w, c);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 0);
         assert!(!controller_included(w.get(c).unwrap()));
     }
 
@@ -3457,7 +3443,7 @@ mod controller_tests {
             set_controller_interaction_count(&mut w, c, before);
             enable_controller_collision(&mut w, c);
             let o = w.get(c).unwrap();
-            assert_eq!(o.state.get(INTERACTION_COUNT), Some(&1), "{before}");
+            assert_eq!(o.creature.controller.interaction_count, 1, "{before}");
             assert!(controller_included(o), "{before}");
         }
     }
@@ -3473,7 +3459,7 @@ mod controller_tests {
         enable_controller_collision(&mut w, c);
         let o = w.get(c).unwrap();
         assert!(!o.placement.manual);
-        assert_eq!(o.state.get(INTERACTION_COUNT), Some(&1));
+        assert_eq!(o.creature.controller.interaction_count, 1);
         assert_eq!(w.placement_snaps, [c]);
         // A second event finds +0x420 clear: no second snap.
         enable_controller_collision(&mut w, c);
@@ -3488,7 +3474,7 @@ mod controller_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         set_controller_interaction_count(&mut w, c, 0);
         enable_controller_collision(&mut w, c);
-        assert_eq!(w.get(c).unwrap().state.get(INTERACTION_COUNT), Some(&1));
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 1);
         assert!(w.placement_snaps.is_empty());
     }
 
@@ -3501,7 +3487,7 @@ mod controller_tests {
         w.get_mut(door).unwrap().placement.manual = true;
         enable_controller_collision(&mut w, door);
         let o = w.get(door).unwrap();
-        assert!(!o.state.contains_key(INTERACTION_COUNT));
+        assert_eq!(o.creature.controller.interaction_count, 1);
         assert!(o.placement.manual);
         assert!(w.placement_snaps.is_empty());
     }
@@ -3593,10 +3579,10 @@ mod controller_tests {
     fn set_controller_interaction_count_0x0069ebb0_applies_and_keeps_only_the_counts_low_byte() {
         let (mut w, c) = shown_creature();
         set_controller_interaction_count(&mut w, c, 256);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 0);
         assert!(!included(&w, c));
         set_controller_interaction_count(&mut w, c, -1);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 255);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 255);
         assert!(included(&w, c));
     }
 
@@ -3607,7 +3593,7 @@ mod controller_tests {
         let (mut w, c) = shown_creature();
         apply_controller_interaction(&mut w, c, 0);
         set_controller_interaction_count(&mut w, c, 2);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 2);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 2);
         assert!(included(&w, c));
     }
 
@@ -3617,10 +3603,10 @@ mod controller_tests {
     fn set_controller_interaction_count_0x0069ebb0_zero_excludes_and_one_includes_again() {
         let (mut w, c) = shown_creature();
         set_controller_interaction_count(&mut w, c, 0);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 0);
         assert!(!included(&w, c));
         set_controller_interaction_count(&mut w, c, 1);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 1);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 1);
         assert!(included(&w, c));
     }
 
@@ -3630,7 +3616,7 @@ mod controller_tests {
         let (mut w, c) = shown_creature();
         crate::world::objects::scene::set_visibility_target(&mut w, c, false);
         set_controller_interaction_count(&mut w, c, 1);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 1);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 1);
         assert!(!included(&w, c));
     }
 
@@ -3650,11 +3636,11 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_passes_the_count_above_zero() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, -1);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = -1;
         apply_controller_interaction(&mut w, c, 1);
         refresh_controller_interaction(&mut w, c);
         assert!(!included(&w, c));
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 2);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = 2;
         refresh_controller_interaction(&mut w, c);
         assert!(included(&w, c));
     }
@@ -3663,7 +3649,7 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_includes_a_shown_creature_with_a_count_above_zero() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 1);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = 1;
         apply_controller_interaction(&mut w, c, 0);
         refresh_controller_interaction(&mut w, c);
         assert!(included(&w, c));
@@ -3673,11 +3659,11 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_compares_the_whole_count_not_its_low_byte() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 256);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = 256;
         apply_controller_interaction(&mut w, c, 0);
         refresh_controller_interaction(&mut w, c);
         assert!(included(&w, c));
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 0);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = 0;
         refresh_controller_interaction(&mut w, c);
         assert!(!included(&w, c));
     }
@@ -3686,7 +3672,7 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_excludes_a_hidden_creature() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 3);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = 3;
         apply_controller_interaction(&mut w, c, 1);
         crate::world::objects::scene::set_visibility_target(&mut w, c, false);
         refresh_controller_interaction(&mut w, c);
@@ -3697,12 +3683,12 @@ mod controller_tests {
     #[test]
     fn refresh_controller_interaction_0x0069ebd0_leaves_the_count_as_it_is() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, -3);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = -3;
         refresh_controller_interaction(&mut w, c);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], -3);
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 300);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, -3);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = 300;
         refresh_controller_interaction(&mut w, c);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 300);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 300);
     }
 
     /// `SetVisible` (0x006AA890) refreshes through it (CALL at 0x006AA8DD): a hide is EXCLUDE; a show is INCLUDE for a count above
@@ -3710,12 +3696,12 @@ mod controller_tests {
     #[test]
     fn set_visible_refreshes_controller_interaction_0x0069ebd0_from_the_count_as_it_stands() {
         let (mut w, c) = shown_creature();
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, 1);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = 1;
         crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
         assert!(!included(&w, c));
         crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(included(&w, c));
-        w.get_mut(c).unwrap().insert_state(INTERACTION_COUNT, -1);
+        w.get_mut(c).unwrap().creature.controller.interaction_count = -1;
         crate::world::objects::scene::set_visible(&mut w, c, false, 0.0, 0.0);
         crate::world::objects::scene::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(!included(&w, c));
@@ -3729,17 +3715,17 @@ mod controller_tests {
         use crate::game::combat::deathblow::adjust_controller_interaction_count;
         let (mut w, c) = shown_creature();
         adjust_controller_interaction_count(&mut w, c, false);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 0);
         assert!(!included(&w, c));
         // A flag forced to INCLUDE shows whether the next adjust applies.
         apply_controller_interaction(&mut w, c, 1);
         adjust_controller_interaction_count(&mut w, c, false);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], -1);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, -1);
         assert!(included(&w, c), "0 to -1 does not cross: nothing applied");
         apply_controller_interaction(&mut w, c, 0);
         adjust_controller_interaction_count(&mut w, c, true);
         adjust_controller_interaction_count(&mut w, c, true);
-        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 1);
+        assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 1);
         assert!(included(&w, c));
         apply_controller_interaction(&mut w, c, 0);
         adjust_controller_interaction_count(&mut w, c, true);

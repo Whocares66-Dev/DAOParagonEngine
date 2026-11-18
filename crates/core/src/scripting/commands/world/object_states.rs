@@ -424,8 +424,8 @@ impl Functions<'_> {
         let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
             return Ok(());
         };
-        let changed = x.state.get("ghost").copied().unwrap_or(0) != v;
-        x.insert_state("ghost", v);
+        let changed = x.creature.controller.ghost != v;
+        x.creature.controller.ghost = v;
         if changed {
             crate::game::effects::hand_items::ghost_changed(&mut self.game, o, v != 0);
         }

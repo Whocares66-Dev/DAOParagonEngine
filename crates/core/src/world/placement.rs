@@ -566,7 +566,7 @@ impl Functions<'_> {
         {
             return false;
         }
-        self.game.world.area(object).is_some() && o.state.get("ghost").is_none_or(|&g| g == 0)
+        self.game.world.area(object).is_some() && !o.creature.controller.is_ghost()
     }
 
     /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
@@ -1356,9 +1356,9 @@ mod tests {
     fn create_physics_controller_builds_none_for_a_ghost() {
         let mut world = crate::world::World::default();
         let (_, other) = other_in_an_area(&mut world);
-        world.get_mut(other).unwrap().insert_state("ghost", 1);
+        world.get_mut(other).unwrap().creature.controller.ghost = 1;
         assert!(!crate::scripting::delivery::functions(&mut world).has_controller(other));
-        world.get_mut(other).unwrap().insert_state("ghost", 0);
+        world.get_mut(other).unwrap().creature.controller.ghost = 0;
         assert!(crate::scripting::delivery::functions(&mut world).has_controller(other));
     }
 
@@ -2028,7 +2028,7 @@ mod tests {
     #[test]
     fn cccreature_on_position_changed_0x006b5ef0_does_not_snap_without_a_controller() {
         let (mut w, _, c) = plate(OUTSIDE, false);
-        w.get_mut(c).unwrap().insert_state("ghost", 1);
+        w.get_mut(c).unwrap().creature.controller.ghost = 1;
         let to = Vec3::new(20.0, 0.0, 0.0);
         assert_eq!(moved(&mut w, c, to), to);
     }

@@ -34,7 +34,6 @@
 //! creature's triggers, 0x006B610A): the end runs `set_position`, the snap and that refresh.
 
 use crate::ai::movement;
-use crate::ai::movement::INTERACTION_COUNT;
 use crate::animation::sync_align;
 use crate::game::Game;
 use crate::game::combat::attack::reach;
@@ -59,7 +58,7 @@ pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: b
     let Some(o) = world.get_mut(object) else { return };
     let count = movement::interaction_count(o);
     let new = count + if up { 1 } else { -1 };
-    o.insert_state(INTERACTION_COUNT, new);
+    o.creature.controller.interaction_count = new;
     if (count > 0) != (new > 0) {
         movement::apply_controller_interaction(world, object, u8::from(new > 0));
     }

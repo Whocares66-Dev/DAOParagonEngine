@@ -1647,7 +1647,6 @@ mod animation_tests {
     /// the holder's slot 0x70, `CCCreature::SEffectsHolder_OnSyncEffectApplied` 0x006B9170) and its give-back at the 32's end
     /// (`Commands::ExecuteEffectEnd` 0x00747250).
     mod sync_effect_start {
-        use crate::ai::movement::INTERACTION_COUNT;
         use crate::game::commands::CommandData;
         use crate::game::commands::EXECUTE_EFFECT;
         use crate::game::data_arrays::DataArrays;
@@ -1758,7 +1757,7 @@ mod animation_tests {
                 assert!(e.took(taken), "{taken:?}");
             }
             let v = w.get(victim).unwrap();
-            assert_eq!(v.state.get(INTERACTION_COUNT), Some(&0));
+            assert_eq!(v.creature.controller.interaction_count, 0);
             assert!(v.placement.manual);
         }
 
@@ -1775,7 +1774,7 @@ mod animation_tests {
             assert!(!e.took(Taken::Controller));
             let v = w.get(victim).unwrap();
             assert!(!v.placement.manual);
-            assert_ne!(v.state.get(INTERACTION_COUNT), Some(&0));
+            assert_ne!(v.creature.controller.interaction_count, 0);
         }
 
         /// `ExecuteEffectEnd` (0x00747250): the 32's end, however it ends, counts the creature's controller in again (0x0074727F) and
@@ -1792,7 +1791,7 @@ mod animation_tests {
             });
             assert!(w.clear_current_command(victim, true, true));
             let v = w.get(victim).unwrap();
-            assert_eq!(v.state.get(INTERACTION_COUNT), Some(&1));
+            assert_eq!(v.creature.controller.interaction_count, 1);
             assert!(!v.placement.manual);
             assert_eq!(w.placement_snaps, [victim]);
         }

@@ -4,7 +4,7 @@
 //! paralysis handler) and the sync pair (`sync_pair.rs`).
 
 use super::*;
-use crate::ai::movement::{INTERACTION_COUNT, set_controller_interaction_count};
+use crate::ai::movement::set_controller_interaction_count;
 use crate::animation::sync_align::{self, SyncRequest};
 use crate::game::combat::deathblow::{COLUMN_DWARF_OFFSET, DWARF_APPEARANCE};
 use crate::game::commands::{
@@ -1662,7 +1662,7 @@ fn holds(w: &World, creature: u32, id: i32) -> bool {
 
 /// How many sweeps the creature's controller counts for, none where it was never set.
 fn controller_counts(w: &World, creature: u32) -> Option<i32> {
-    state_of(w, creature).get(INTERACTION_COUNT).copied()
+    Some(w.get(creature).unwrap().creature.controller.interaction_count)
 }
 
 /// Whether the creature is placed by its root motion alone.

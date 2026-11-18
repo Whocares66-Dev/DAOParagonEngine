@@ -8,7 +8,6 @@
 
 use super::*;
 use crate::TABLE_APPEARANCE;
-use crate::ai::movement::INTERACTION_COUNT;
 use crate::game::combat::attack::combat_anim_table::{SyncDeathKey, pick_random_animation};
 use crate::game::combat::attack::deathblow_start::{
     DEATHBLOW_REFUSED, DeathblowChoice, TABLE_SYNC_DEATH, combat_humanoid, deathblow_choice, script_placement,
@@ -161,14 +160,10 @@ fn a_deathblows_end_sets_the_interaction_count_to_one() {
         let mut w = World::default();
         let a = attacker(&mut w);
         if let Some(count) = before {
-            w.get_mut(a).unwrap().insert_state(INTERACTION_COUNT, count);
+            w.get_mut(a).unwrap().creature.controller.interaction_count = count;
         }
         end(&mut w, a, CLEARED);
-        assert_eq!(
-            w.get(a).unwrap().state.get(INTERACTION_COUNT).copied().unwrap_or(1),
-            1,
-            "{case}"
-        );
+        assert_eq!(w.get(a).unwrap().creature.controller.interaction_count, 1, "{case}");
     }
 }
 
@@ -238,7 +233,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     let slowed = w.interface.time_scale.current();
     w.interface.camera_followed.push(p);
     let o = w.get_mut(p).unwrap();
-    o.insert_state(INTERACTION_COUNT, 3);
+    o.creature.controller.interaction_count = 3;
     o.placement.manual = true;
     w.command_ended(p, &done, CLEARED, false);
     assert_eq!(
@@ -248,7 +243,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
     );
     let o = w.get(p).unwrap();
     assert_eq!(
-        (o.state[INTERACTION_COUNT], i32::from(o.placement.manual)),
+        (o.creature.controller.interaction_count, i32::from(o.placement.manual)),
         (3, 1),
         "kept"
     );

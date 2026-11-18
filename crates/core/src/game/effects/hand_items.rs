@@ -81,7 +81,7 @@ pub(crate) fn hand_item_equipped(game: &mut Game<'_>, creature: u32, item: u32) 
     if crate::game::party::membership::in_party(game.world, creature) && stealthed(game.world) {
         apply_hand_item_stealth(game, item);
     }
-    if flag(game.world, "ghost") {
+    if ghost(game.world) {
         apply_ghost_vfx_to_item(game, item);
     }
 }

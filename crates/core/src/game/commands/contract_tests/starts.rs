@@ -3,7 +3,6 @@
 //! the deathblow), and an attack's end on its attacker's body.
 
 use super::*;
-use crate::ai::movement::INTERACTION_COUNT;
 use crate::game::carry_out::tests::{Bare, step_with_tables};
 use crate::game::carry_out::{
     EVENT_TYPE_DIALOGUE, Entry, SubAction, SubActionList, TALK_REACH, TalkApproach, TreeChange, USE_INVALID_DATA,
@@ -1120,7 +1119,7 @@ fn killed_by(s: &Stage, target: u32, attacker: u32) -> bool {
 }
 
 fn interaction_count(s: &Stage, c: u32) -> Option<i32> {
-    s.w.get(c).unwrap().state.get(INTERACTION_COUNT).copied()
+    Some(s.w.get(c).unwrap().creature.controller.interaction_count)
 }
 
 /// When a deathblow by a combat humanoid starts, the owner's step shall immediately give the target the attacker's
@@ -1173,7 +1172,7 @@ fn a_deathblows_cast_takes_its_attacker_out_of_the_others_way_while_it_plays() {
     /// A count above the one a creature starts with, so that "down by one" and "set to one" differ.
     const COUNT: i32 = 2;
     let (mut s, a, t) = blow_stage(true);
-    s.w.get_mut(a).unwrap().insert_state(INTERACTION_COUNT, COUNT);
+    s.w.get_mut(a).unwrap().creature.controller.interaction_count = COUNT;
     deathblow(&mut s, a, t);
     s.frame(FRAME_MS);
     assert_eq!(interaction_count(&s, a), Some(COUNT - 1));

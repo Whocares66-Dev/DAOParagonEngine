@@ -151,7 +151,7 @@ fn a_model_callback_does_its_modes_steps_alone() {
 /// 0x006C2052, 0x006C2067, 0x006C206E, 0x006C2074; SetControllerInteractionCount 0x0069EBB0]
 #[test]
 fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
-    use crate::ai::movement::{CONTROLLER_INCLUDED, INITIAL_INTERACTION_COUNT, controller_included, interaction_count};
+    use crate::ai::movement::{controller_included, interaction_count};
     struct Row {
         case: &'static str,
         local: Option<i32>,
@@ -178,7 +178,7 @@ fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
             assert!(!controller_included(o), "{}", row.case);
         } else {
             assert!(
-                !o.state.contains_key(CONTROLLER_INCLUDED),
+                o.creature.controller.included.is_none(),
                 "{}: no flag written",
                 row.case
             );

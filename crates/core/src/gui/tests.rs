@@ -8249,7 +8249,7 @@ fn set_object_property_0x0066be50_physics_controller_leaves_a_placeable() {
     crate::test_support::call(&mut world, p, SET_PHYSICS_CONTROLLER, &[O(p), I(0)]);
     let o = world.get(p).unwrap();
     assert_eq!(o.locals.ints.get(PHYSICS_DISABLED), Some(&0));
-    assert_eq!(o.state.get(crate::ai::movement::CONTROLLER_INCLUDED), None);
+    assert_eq!(o.creature.controller.included, None);
 }
 
 /// Case 0x325: the look-at asked enabled for any non-zero int (`SETNZ` at 0x0066BFDF), disabled for 0.

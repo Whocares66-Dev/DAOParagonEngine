@@ -4,7 +4,7 @@
 //! and the COMMAND_COMPLETE the owner's script is given (`Commands::SendCommandComplete` 0x00743DD0).
 
 use super::*;
-use crate::ai::movement::{INTERACTION_COUNT, disable_controller_collision, set_controller_interaction_count};
+use crate::ai::movement::{disable_controller_collision, set_controller_interaction_count};
 use crate::animation::sync_align::REVERSE_RATE;
 use crate::game::carry_out::SubActionList;
 use crate::game::carry_out::sub_actions::{Answer, DrawOn, Entry, Runs, SubAction, run_current_command, started};
@@ -1835,7 +1835,7 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
         }
         w.command_ended(c, &of(kind), status, status != CLEARED);
         let o = w.get(c).unwrap();
-        let count = o.state.get(INTERACTION_COUNT).copied();
+        let count = Some(o.creature.controller.interaction_count);
         assert_eq!(count, Some(if given_back { 1 } else { before }), "{case}");
         if given_back {
             if kind == FLY {
@@ -1860,7 +1860,7 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
     w.start_next(c, &crate::game::NoTables);
     disable_controller_collision(&mut w, c);
     w.clear_all_commands(c);
-    assert_eq!(w.get(c).unwrap().state.get(INTERACTION_COUNT), Some(&1));
+    assert_eq!(w.get(c).unwrap().creature.controller.interaction_count, 1);
     assert_eq!(w.placement_snaps, [c], "the flight's placement ended with a snap");
 }
 
@@ -1875,14 +1875,13 @@ fn a_flight_or_effect_end_leaves_an_object_that_is_no_creature() {
             let (mut w, area, c) = owner();
             let p = placeable(&mut w, area);
             let o = w.get_mut(p).unwrap();
-            o.insert_state(INTERACTION_COUNT, COUNT);
+            o.creature.controller.interaction_count = COUNT;
             o.placement.manual = true;
             running_rate(&mut w, p, c);
             w.command_ended(p, &of(kind), status, false);
             let o = w.get(p).unwrap();
             assert_eq!(
-                o.state.get(INTERACTION_COUNT),
-                Some(&COUNT),
+                o.creature.controller.interaction_count, COUNT,
                 "type {kind}, result {status}"
             );
             assert!(o.placement.manual, "type {kind}, result {status}");

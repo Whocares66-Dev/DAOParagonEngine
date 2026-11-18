@@ -4,7 +4,7 @@
 //! `CSSubActionHandler::InteractWithObject` 0x007A6EA0 and `Commands::InteractEnd` 0x007472E0).
 
 use super::*;
-use crate::ai::movement::{INTERACTION_COUNT, set_controller_interaction_count};
+use crate::ai::movement::set_controller_interaction_count;
 use crate::animation::trees::{APPLY, APPLY_FIRST, REMOVE};
 use crate::game::carry_out::tests::Bare;
 use crate::game::combat::attack::turn_toward::turn_to_object_way;
@@ -1857,8 +1857,11 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
         let (mut s, c, bench) = bench_stage();
         sit(&mut s, c, bench, SIT, 1, 0, false);
         s.frame(FRAME_MS);
-        let state = &s.w.get(c).unwrap().state;
-        assert_eq!(state.get(INTERACTION_COUNT), Some(&0), "{case}: out of the way");
+        assert_eq!(
+            s.w.get(c).unwrap().creature.controller.interaction_count,
+            0,
+            "{case}: out of the way"
+        );
         assert!(s.w.get(c).unwrap().placement.manual, "{case}");
         assert!(s.w.placement_snaps.is_empty(), "{case}: no snap while it plays");
         match ends {
@@ -1869,8 +1872,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
             }
         }
         lasted(&mut s, c);
-        let state = &s.w.get(c).unwrap().state;
-        assert_eq!(state.get(INTERACTION_COUNT), Some(&1), "{case}");
+        assert_eq!(s.w.get(c).unwrap().creature.controller.interaction_count, 1, "{case}");
         assert!(!s.w.get(c).unwrap().placement.manual, "{case}");
         assert_eq!(s.w.placement_snaps, [c], "{case}");
         assert_eq!(s.completes(c), [(INTERACT, result)], "{case}");
@@ -1896,8 +1898,8 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
             set_controller_interaction_count(&mut w, c, before);
             w.command_ended(c, &interact_command(p), status, false);
             assert_eq!(
-                w.get(c).unwrap().state.get(INTERACTION_COUNT),
-                Some(&1),
+                w.get(c).unwrap().creature.controller.interaction_count,
+                1,
                 "{status}, from {before}"
             );
             let previous = w.get(c).unwrap().previous.as_ref().map(|d| (d.kind, d.objects.clone()));
@@ -1913,8 +1915,11 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
         let p = creature(&mut w, area, 0, Vec3::X);
         w.get_mut(o).unwrap().placement.manual = true;
         w.command_ended(o, &interact_command(p), status, false);
-        let state = &w.get(o).unwrap().state;
-        assert!(!state.contains_key(INTERACTION_COUNT), "{status}: no creature");
+        assert_eq!(
+            w.get(o).unwrap().creature.controller.interaction_count,
+            1,
+            "{status}: no creature"
+        );
         assert!(w.get(o).unwrap().placement.manual, "{status}");
         assert!(w.placement_snaps.is_empty(), "{status}");
         assert!(w.has_queued(COMMAND_COMPLETE), "{status}: the shared end still runs");
