@@ -403,13 +403,13 @@ pub fn reverse_if_positive(world: &mut crate::world::World, owner: u32) {
 pub fn update_record(world: &mut crate::world::World, owner: u32) {
     // The models' nodes are what the host last posed and gave the world (`CreatureData::crust_nodes`, `root_node`).
     let hook = |w: &crate::world::World, creature: u32| {
-        w.get(creature)
-            .is_some_and(|o| o.creature.crust_nodes.iter().any(|(id, _)| *id == HOOK_ID))
+        w.creature(creature)
+            .is_some_and(|o| o.crust_nodes.iter().any(|(id, _)| *id == HOOK_ID))
             .then_some(HOOK_ID as u32)
     };
     let root = |w: &crate::world::World, creature: u32| {
-        w.get(creature)
-            .is_some_and(|o| o.creature.root_node.is_some())
+        w.creature(creature)
+            .is_some_and(|o| o.root_node.is_some())
             .then_some(ROOT_HANDLE)
     };
     let bound = world

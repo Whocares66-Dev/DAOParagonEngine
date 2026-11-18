@@ -162,8 +162,8 @@ pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
 /// past the item's property list (0x006ACFDB; `GetItemRequirements` 0x00715440 walks the item's own list, and Paragon
 /// passes the property's id from that list, not an index).
 pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, property: i32) -> i32 {
-    if let Some(o) = game.world.get_mut(creature) {
-        o.creature.gear.item_condition_result = 0;
+    if let Some(o) = game.world.creature_mut(creature) {
+        o.gear.item_condition_result = 0;
     }
     let script = itemprps::condition_script(game.tables(), property);
     let e = crate::scripting::event_types::item_ontest_usable::condition(creature, item, property);
@@ -176,8 +176,8 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
         game.world.deliver_now(creature, e, Some(script));
     }
     game.world
-        .get(creature)
-        .map(|o| o.creature.gear.item_condition_result)
+        .creature(creature)
+        .map(|o| o.gear.item_condition_result)
         .unwrap_or(0)
 }
 
@@ -192,8 +192,8 @@ pub fn meets_item_property_condition(game: &mut Game<'_>, creature: u32, item: u
 /// party data's byte, which `CCCreatureStats::IsQuickbarLocked` 0x0071A1D0 answers, 0 for a creature with no party data), unless it may change its equipment (creature +0x5F4, `SetCanChangeEquipment`).
 pub fn quickbar_locked_out(world: &World, creature: u32) -> bool {
     let can_change = world
-        .get(creature)
-        .map(|o| i32::from(o.creature.gear.can_change_equipment))
+        .creature(creature)
+        .map(|o| i32::from(o.gear.can_change_equipment))
         .unwrap_or(1)
         != 0;
     !can_change && world.interface.quickbars.get(&creature).is_some_and(|b| b.locked)

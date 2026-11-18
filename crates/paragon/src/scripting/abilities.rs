@@ -135,9 +135,8 @@ impl Caster<'_> {
             }
             _ => {
                 // No performer to play it: the bytes change at once, as the clipless change does (0x007A28E8).
-                if let Some(o) = world.get_mut(object) {
-                    o.creature
-                        .combat
+                if let Some(o) = world.creature_mut(object) {
+                    o.combat
                         .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
                 }
             }
@@ -150,14 +149,14 @@ impl Caster<'_> {
     /// state (0x007A509F, once `WeaponsDrawn` agrees with the wanted state, 0x007A4FDD) and the weapon set record is none (0x007A5099,
     /// 0x007A50CC, [`paragon_core::game::performing::as_asked_trees`]).
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
-        let (was, combat_state, has_weapon_set) = world.get(object).map_or(
+        let (was, combat_state, has_weapon_set) = world.creature(object).map_or(
             (drawn, paragon_core::game::combat::combat_data::CombatState::Out, false),
             |o| {
                 (
-                    o.creature.combat.weapons_drawn(),
-                    o.creature.combat.state(),
+                    o.combat.weapons_drawn(),
+                    o.combat.state(),
                     // 0x007A50CC: the weapon set record (`CCCombatData` +0x1C) is not `s_weaponSetNone`.
-                    o.creature.combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None,
+                    o.combat.weapon_set() != paragon_core::game::combat::combat_data::WeaponSet::None,
                 )
             },
         );
@@ -186,9 +185,8 @@ impl Caster<'_> {
         ) {
             return play_stance(world, performer, player, transitions, object, drawn, combat_state, now);
         }
-        if let Some(o) = world.get_mut(object) {
-            o.creature
-                .combat
+        if let Some(o) = world.creature_mut(object) {
+            o.combat
                 .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
         }
         None

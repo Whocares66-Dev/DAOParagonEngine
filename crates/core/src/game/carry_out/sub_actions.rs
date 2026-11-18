@@ -766,7 +766,7 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
     /// (`ForScript_SwitchWeaponSet`'s -1).
     const NEXT_WEAPON_SET: i32 = -1;
     let set = command.ints.first().copied().unwrap_or(NEXT_WEAPON_SET);
-    let drawn = world.get(object).is_some_and(|o| o.creature.combat.weapons_drawn());
+    let drawn = world.creature(object).is_some_and(|o| o.combat.weapons_drawn());
     let mut steps = vec![Entry::new(SubAction::SwitchWeaponSet { set }, true)];
     if drawn {
         steps.push(Entry::new(

@@ -138,10 +138,7 @@ pub fn placeable_strike_point(o: &crate::world::state::object::Object) -> Vec3 {
 /// `CCCombatData::RangedSightOffset` (0x007C3680) of a creature: 0.35 m for a main hand of bitm `Type` 6 (a bow or crossbow),
 /// 0.5 m for 5 (a staff), else 0, and 0 unless its weapons are drawn (the gate 0x007C34C0, `weapons_drawn`).
 pub fn ranged_sight_offset(game: &mut Game<'_>, creature: u32) -> f32 {
-    let drawn = game
-        .world
-        .get(creature)
-        .is_some_and(|o| o.creature.combat.weapons_drawn());
+    let drawn = game.world.creature(creature).is_some_and(|o| o.combat.weapons_drawn());
     match crate::game::items::equipment::main_hand_type(game.world, game.tables(), creature) {
         // 0x007C3680: Type 6.
         Some(6) if drawn => 0.35,

@@ -674,7 +674,7 @@ pub(super) fn refresh_tree(
                 .map_or(-1, |bar| bar.error(ability, tag));
             slot.unusable = error != -1;
             slot.error = error;
-            slot.status = w.get(selected_id).map_or(0, |o| o.creature.ability_status(ability));
+            slot.status = w.creature(selected_id).map_or(0, |o| o.ability_status(ability));
             Some(slot)
         })
         .collect();

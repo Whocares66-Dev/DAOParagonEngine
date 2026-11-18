@@ -154,8 +154,8 @@ pub fn is_mode_on(world: &World, data: &dyn Data, who: u32, ability: i32) -> i32
         return MODE_NO_INSTANCE;
     }
     world
-        .get(who)
-        .map_or(MODE_NO_INSTANCE, |o| o.creature.ability_status(ability))
+        .creature(who)
+        .map_or(MODE_NO_INSTANCE, |o| o.ability_status(ability))
 }
 
 /// The Status of a mode switched on, which `Engine_SetModalAbilityGUI` (0x0071DA90) stores and the order compares
@@ -183,8 +183,8 @@ pub(crate) fn switch_modal_off(game: &mut Game<'_>, creature: u32, ability: i32)
     if let Some(tree) = blend_tree(game.tables(), ability) {
         if queued {
             queue_blend_tree(game, creature, tree, false, false);
-        } else if let Some(o) = game.world.get_mut(creature) {
-            o.creature.blend_tree_changes.push(BlendTreeChange { tree });
+        } else if let Some(o) = game.world.creature_mut(creature) {
+            o.blend_tree_changes.push(BlendTreeChange { tree });
         }
     }
 }
@@ -284,7 +284,7 @@ fn shapechange_ability(world: &World, creature: u32) -> i32 {
 
 /// The creature's `i`th mode switched on now, in the order the check walks them.
 fn nth_mode(world: &World, creature: u32, i: usize) -> Option<i32> {
-    world.get(creature).and_then(|o| o.creature.modal.get(i).copied())
+    world.creature(creature).and_then(|o| o.modal.get(i).copied())
 }
 
 /// `0x0071DEE0`: the creature's modal abilities switched off by the rules of the module's head.
@@ -371,7 +371,7 @@ pub fn order_modal_off(
     creature: u32,
     ability: i32,
 ) -> (bool, Vec<String>) {
-    if !world.get(creature).is_some_and(|o| o.creature.modal.contains(&ability)) {
+    if !world.creature(creature).is_some_and(|o| o.modal.contains(&ability)) {
         return (false, Vec::new());
     }
     let mut f = delivery::functions(world);

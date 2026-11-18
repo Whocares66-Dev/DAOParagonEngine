@@ -132,8 +132,8 @@ impl PartyTactics {
     /// A creature leaving the pool loses its tactics, rows, slots and all (`CCCreature::DestroyTactics` 0x006A3710 from
     /// `RemoveFromPartyPool` at 0x0063B949).
     pub fn destroy(world: &mut World, creature: u32) {
-        if let Some(o) = world.get_mut(creature) {
-            o.creature.tactics = None;
+        if let Some(o) = world.creature_mut(creature) {
+            o.tactics = None;
         }
     }
 

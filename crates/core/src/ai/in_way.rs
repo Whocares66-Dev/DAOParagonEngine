@@ -317,7 +317,7 @@ pub fn near(f: &Functions<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bo
 
 /// A creature's ghost flag (+0xC90, SetCreatureIsGhost): a ghost neither is in anyone's way nor minds anyone in its own.
 fn ghost(world: &World, o: u32) -> bool {
-    world.get(o).is_some_and(|o| o.creature.controller.is_ghost())
+    world.creature(o).is_some_and(|o| o.controller.is_ghost())
 }
 
 /// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the column

@@ -22,7 +22,7 @@ fn band_bonus(band: Option<i32>) -> i32 {
 /// 0x007C49B0(creature, base): a dead creature gets `base - 1` with no band read; any other the base and the band's
 /// bonus; clamped to 0..4.
 fn banded(world: &World, o: u32, base: i32) -> i32 {
-    let band = world.get(o).and_then(|c| c.creature.model_levels.level);
+    let band = world.creature(o).and_then(|c| c.model_levels.level);
     let n = if world.creature_dead(o) {
         base - 1
     } else {

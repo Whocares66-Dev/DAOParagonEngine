@@ -76,8 +76,8 @@ pub(crate) fn apply_ghost_vfx_to_item(game: &mut Game<'_>, item: u32) {
 /// What `OnItemEquipped` (0x006C16E0) does for an item put in a hand slot: the stealth of a party creature that is
 /// stealthed (0x006C1881), then the ghost's (0x006C1889).
 pub(crate) fn hand_item_equipped(game: &mut Game<'_>, creature: u32, item: u32) {
-    let stealthed = |w: &World| w.get(creature).is_some_and(|o| o.creature.concealment.stealthed());
-    let ghost = |w: &World| w.get(creature).is_some_and(|o| o.creature.controller.is_ghost());
+    let stealthed = |w: &World| w.creature(creature).is_some_and(|o| o.concealment.stealthed());
+    let ghost = |w: &World| w.creature(creature).is_some_and(|o| o.controller.is_ghost());
     if crate::game::party::membership::in_party(game.world, creature) && stealthed(game.world) {
         apply_hand_item_stealth(game, item);
     }
@@ -137,8 +137,8 @@ pub(crate) fn build_model_effects(game: &mut Game<'_>, creature: u32) {
 /// `CCCreature::SetStealthEnabled` (0x006A2400) on a change of the stored int: it only sets the creature's dirty byte (+0x7F8);
 /// the hand items follow at the creature's next client update ([`refresh_hand_item_stealth`]).
 pub(crate) fn set_stealth_enabled(world: &mut World, creature: u32) {
-    if let Some(o) = world.get_mut(creature) {
-        o.creature.timers.stealth_dirty = true;
+    if let Some(o) = world.creature_mut(creature) {
+        o.timers.stealth_dirty = true;
     }
 }
 
@@ -174,7 +174,7 @@ pub(crate) fn refresh_hand_item_stealth(game: &mut Game<'_>, creature: u32) {
             }
         }
     }
-    if let Some(o) = game.world.get_mut(creature) {
-        o.creature.timers.stealth_dirty = false;
+    if let Some(o) = game.world.creature_mut(creature) {
+        o.timers.stealth_dirty = false;
     }
 }

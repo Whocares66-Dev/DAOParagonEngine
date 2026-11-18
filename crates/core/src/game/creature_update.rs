@@ -170,15 +170,15 @@ pub(crate) fn raise(world: &mut World, creature: u32, event: EventData) {
 /// Its readers are the push aside (`CanBePushedAside` 0x006A8D10), a UseAbility's end (0x00746BA0) and the property
 /// visual's stealth test (`CCItem::ApplyPropertyVfx` 0x00758FD0), among others.
 pub fn party_byte(world: &World, id: u32) -> bool {
-    world.get(id).is_some_and(|o| o.creature.timers.party_byte)
+    world.creature(id).is_some_and(|o| o.timers.party_byte)
 }
 
 /// The statue block's refresh of [`party_byte`] for one creature.
 pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
     let on = crate::game::party::membership::in_party(world, id)
         || crate::game::party::membership::is_non_party_follower(world, id);
-    if let Some(o) = world.get_mut(id) {
-        o.creature.timers.party_byte = on;
+    if let Some(o) = world.creature_mut(id) {
+        o.timers.party_byte = on;
     }
 }
 
@@ -235,11 +235,11 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
 /// and the sum reset to 0. Run for every creature whose update runs (`crate::world_update::turn_of`).
 pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
     let ms = world.update_ms(id, ms);
-    let Some(o) = world.get_mut(id) else { return };
-    let Some(interval) = o.creature.heartbeat.filter(|i| *i > 0.0) else {
+    let Some(o) = world.creature_mut(id) else { return };
+    let Some(interval) = o.heartbeat.filter(|i| *i > 0.0) else {
         return;
     };
-    let t = &mut o.creature.timers;
+    let t = &mut o.timers;
     // 0x006BE89C-0x006BE8AE: the update's seconds (`secs_of_ms`, 0x006BE5B8) added to +0xC9C, as floats.
     t.heartbeat_s += crate::ai::ai_slice::secs_of_ms(ms);
     if t.heartbeat_s > interval {

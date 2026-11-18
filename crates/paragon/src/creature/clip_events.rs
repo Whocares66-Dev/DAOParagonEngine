@@ -352,7 +352,7 @@ fn hide_heads_of_the_decapitated(
 ) {
     let Some(world) = world else { return };
     for (object, figure) in &fresh {
-        if world.0.get(object.0).is_some_and(|o| o.creature.decapitated) {
+        if world.0.creature(object.0).is_some_and(|o| o.decapitated) {
             let figure = figure.entity();
             update_head_part_visibility(
                 figure,

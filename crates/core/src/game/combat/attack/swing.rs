@@ -49,7 +49,7 @@ pub fn impact_hand(event_text: &str) -> usize {
 /// result where a blow was raised.
 pub fn on_anim_event_attack_impact(game: &mut Game<'_>, attacker: u32, event_text: &str) -> Option<(u32, i32)> {
     let hand = impact_hand(event_text);
-    let record = game.world.get(attacker).map(|o| o.creature.attack.hands[hand])?;
+    let record = game.world.creature(attacker).map(|o| o.attack.hands[hand])?;
     if record.result == 0 {
         return None;
     }
@@ -127,8 +127,8 @@ pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: b
     // 0x007A6554 `JNZ 0x007a663a` (0x007A6641 `MOV [main record], EDI`).
     let forced = forced_result(game.world, attacker);
     let swing_now = |world: &World| {
-        world.get(attacker).map(|o| Swing {
-            hands: o.creature.attack.hands,
+        world.creature(attacker).map(|o| Swing {
+            hands: o.attack.hands,
             left: false,
         })
     };
@@ -320,8 +320,8 @@ pub fn swing_lunge(
     if queries::effects_flags(world, Some(tables), attacker) & FLAG_MOVEMENT_DISABLED != 0 {
         return Ok(None);
     }
-    if let Some(o) = world.get_mut(attacker) {
-        o.creature.root_motion.start_lunge(spot, LUNGE_MS);
+    if let Some(o) = world.creature_mut(attacker) {
+        o.root_motion.start_lunge(spot, LUNGE_MS);
     }
     Ok(Some(spot))
 }

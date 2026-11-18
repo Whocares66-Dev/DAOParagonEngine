@@ -152,9 +152,7 @@ pub fn movement_mode(fighting: bool, template_drawn: bool) -> i32 {
 /// ([`crate::game::combat::combat_data::CombatData::keeps_weapons_drawn`]). The starts of the listed types ask it (`Commands::DriveStart` 0x00745870,
 /// `Commands::MoveToPointsStart` 0x007457C0) and store it as their sub-action's integer 2.
 pub fn creature_movement_mode(world: &World, object: u32) -> i32 {
-    let template = world
-        .get(object)
-        .is_some_and(|o| o.creature.combat.keeps_weapons_drawn());
+    let template = world.creature(object).is_some_and(|o| o.combat.keeps_weapons_drawn());
     movement_mode(approach::is_in_combat(world, object), template)
 }
 

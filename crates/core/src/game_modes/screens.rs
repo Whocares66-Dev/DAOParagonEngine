@@ -101,7 +101,7 @@ pub fn picker_state(world: &World, chosen: &[u32], locked: &[u32], who: u32) -> 
 pub fn picker_pool(world: &World) -> Vec<u32> {
     crate::game::party::membership::pool(world)
         .into_iter()
-        .filter(|&o| !world.get(o).is_some_and(|c| c.creature.summon_link.is_summoned))
+        .filter(|&o| !world.creature(o).is_some_and(|c| c.summon_link.is_summoned))
         .collect()
 }
 

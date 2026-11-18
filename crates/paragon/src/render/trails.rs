@@ -100,7 +100,7 @@ fn creatures_trails(
         let Ok(weapons) = figures.get(figure.entity()) else {
             continue;
         };
-        let Some(on) = world.0.get(object.0).map(|o| o.creature.weapon_trail) else {
+        let Some(on) = world.0.creature(object.0).map(|o| o.weapon_trail) else {
             continue;
         };
         for wielded in weapons.0.iter().filter(|w| matches!(w.slot, 3 | 4)) {

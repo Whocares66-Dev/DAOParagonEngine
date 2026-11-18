@@ -242,7 +242,7 @@ pub(crate) fn use_conditions(
     }
     if mask & 0x10 != 0 {
         let mode = abi_base::condition_mode(tables, ability);
-        if mode != 0 && !world.get(o).is_some_and(|c| c.creature.modal.contains(&mode)) {
+        if mode != 0 && !world.creature(o).is_some_and(|c| c.modal.contains(&mode)) {
             return (false, Some(REASON_MODE));
         }
     }

@@ -535,12 +535,12 @@ impl crate::gui::tree::Tree {
 pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) -> Vec<u32> {
     let mut list: Vec<u32> = Vec::new();
     for &m in members {
-        let Some(p) = w.get(m) else { continue };
+        let Some(p) = w.creature(m) else { continue };
         if m != controlled {
             list.push(m);
         }
-        for c in p.creature.perception.perceived() {
-            let ally = w.get(c).is_some_and(|c| c.creature.ally_marker.show_as_ally_on_map);
+        for c in p.perception.perceived() {
+            let ally = w.creature(c).is_some_and(|c| c.ally_marker.show_as_ally_on_map);
             if (crate::game::combat::hostile_to(w, m, c) || ally) && !list.contains(&c) {
                 list.push(c);
             }

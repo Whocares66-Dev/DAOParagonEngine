@@ -90,8 +90,8 @@ impl Functions<'_> {
         let rank = self
             .game
             .world
-            .get(o)
-            .and_then(|o| o.creature.class_ranks.iter().find(|&&(c, _)| c == class))
+            .creature(o)
+            .and_then(|o| o.class_ranks.iter().find(|&&(c, _)| c == class))
             .map_or(0, |&(_, rank)| rank);
         m.push(Value::Int(rank));
         Ok(())

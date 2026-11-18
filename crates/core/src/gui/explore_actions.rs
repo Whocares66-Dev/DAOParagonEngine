@@ -210,7 +210,7 @@ pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u3
                 CURSOR_ATTACK
             }
         }
-        KIND_TALK if world.get(creature).is_some_and(|o| o.creature.statue.is_statue) => CURSOR_EXAMINE,
+        KIND_TALK if world.creature(creature).is_some_and(|o| o.statue.is_statue) => CURSOR_EXAMINE,
         KIND_TALK => CURSOR_CONVERSE,
         KIND_USE => CURSOR_CHEST,
         KIND_INVALID if !crate::game::party::membership::in_party(world, creature) => CURSOR_INVALID,
@@ -262,8 +262,8 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
     // the answer 0). The secondary has no such test (0x0070CC50 reads +0x1D0, +0x790 and +0x4E8 alone).
     if which == Which::Primary
         && world
-            .get(creature)
-            .is_some_and(|c| c.creature.concealment.stealth_mode != 0)
+            .creature(creature)
+            .is_some_and(|c| c.concealment.stealth_mode != 0)
     {
         return KIND_NONE;
     }
@@ -451,8 +451,8 @@ pub fn use_ability(
     order_received(f, creature, target);
     if f.game
         .world
-        .get(creature)
-        .is_some_and(|o| o.creature.modal.contains(&ability))
+        .creature(creature)
+        .is_some_and(|o| o.modal.contains(&ability))
     {
         crate::game::combat::modal::switch_modal_off(&mut f.game, creature, ability);
         return AbilityOrder::ModeOff;
@@ -545,7 +545,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
 /// (0x006B8250) and the group-hostility refresh write it, which the kinds (`0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 /
 /// TEST AL,AL / JZ 0x0070cbc3`) and the hostile target (`0070f375 LEA ECX,[EAX+0x4e8]`) read.
 pub fn is_hostile(world: &World, creature: u32) -> bool {
-    world.get(creature).is_some_and(|c| c.creature.hostility.is_hostile)
+    world.creature(creature).is_some_and(|c| c.hostility.is_hostile)
 }
 
 /// `GameModeExplore::GetHostileTargetOfCreature` (0x0070F2F0, ID 16281): the hostile creature `creature` is going for, none for a

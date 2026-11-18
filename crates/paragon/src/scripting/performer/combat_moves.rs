@@ -19,7 +19,7 @@ pub(in crate::scripting) fn play_overlay_animation(
     drawn: bool,
     now: f32,
 ) -> bool {
-    let Some(was) = world.get(object).map(|o| o.creature.combat.weapons_drawn()) else {
+    let Some(was) = world.creature(object).map(|o| o.combat.weapons_drawn()) else {
         return false;
     };
     let row = paragon_core::game::performing::overlay_row(drawn);

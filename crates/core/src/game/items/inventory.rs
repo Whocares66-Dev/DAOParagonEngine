@@ -643,8 +643,8 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
         let appearance_slot = character::slot_of_inventory_slot(slot);
         if usize::from(appearance_slot) < crate::animation::character::APPEARANCE_SLOTS {
             // `CAppearance::SetSlotMaterialType` (0x00747DD0, called at 0x00756615), then `SetAppearance` (0x00756629).
-            if let Some(o) = game.world.get_mut(owner) {
-                o.creature.slot_looks.set_slot_material_type(appearance_slot, material);
+            if let Some(o) = game.world.creature_mut(owner) {
+                o.slot_looks.set_slot_material_type(appearance_slot, material);
             }
             // `SetAppearance` with the creature's own appearance (all its arguments 0): unchanged.
             equipment::set_appearance(game, owner, false); // CALL 0x006C1400 at 0x00756629

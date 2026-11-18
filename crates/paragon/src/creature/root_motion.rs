@@ -292,7 +292,7 @@ fn apply(
     let requests = std::mem::take(&mut script.bypass_change_detection().0.sync_requests);
     for (mut transform, walker, object, gate) in &mut creatures {
         let world = &mut script.bypass_change_detection().0;
-        let Some(record) = world.get_mut(object.0).map(|o| &mut o.creature.root_motion) else {
+        let Some(record) = world.creature_mut(object.0).map(|o| &mut o.root_motion) else {
             continue;
         };
         for request in requests.iter() {

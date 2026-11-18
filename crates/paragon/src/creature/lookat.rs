@@ -148,7 +148,7 @@ pub(crate) fn controlled_look(
         // The object under the cursor (+0xCC), stealthed by the creature's word +0x7F0.
         let spot = match under.as_deref() {
             Some(crate::input::controls::UnderCursor::Object(id)) => {
-                world.0.get(*id).map(|o| (*id, o.creature.concealment.stealthed()))
+                world.0.creature(*id).map(|o| (*id, o.concealment.stealthed()))
             }
             _ => None,
         };

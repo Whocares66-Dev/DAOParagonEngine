@@ -241,10 +241,10 @@ pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
 }
 
 fn list_in(world: &mut World, creature: u32, region: u32, listed: bool) {
-    if let Some(c) = world.get_mut(creature) {
-        c.creature.regions.retain(|&x| x != region);
+    if let Some(c) = world.creature_mut(creature) {
+        c.regions.retain(|&x| x != region);
         if listed {
-            c.creature.regions.push(region);
+            c.regions.push(region);
         }
     }
 }
@@ -406,7 +406,7 @@ pub(crate) fn attach_to_object(world: &mut World, aoe: u32, owner: u32) {
 /// `CCAreaOfEffectObject`'s vftable 0x00B23854 being [`remove_from_area`], 0x007E5670: EXIT now to those listed and inside), in
 /// id order as [`carry_attached`](crate::game::combat::aoe::carry_attached) takes them.
 pub(crate) fn leave_areas_of_effect(game: &mut Game<'_>, creature: u32) {
-    if game.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty()) {
+    if game.world.creature(creature).is_some_and(|c| !c.regions.is_empty()) {
         enter_regions(game.world, creature, Vec::new());
     }
     for aoe in owned_areas_of_effect(game.world, creature) {
@@ -421,7 +421,7 @@ pub(crate) fn leave_areas_of_effect(game: &mut Game<'_>, creature: u32) {
 /// `RefreshTriggerMembership` 0x006B2F70 stores the set only on that answer, `cmp al, 1` at 0x006B302D): an ENTER withheld,
 /// or a region gone, with nothing else changed leaves the set as it was, so the ENTER is tried again at the next refresh.
 pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
-    let Some(was) = world.get(creature).map(|c| c.creature.regions.clone()) else {
+    let Some(was) = world.creature(creature).map(|c| c.regions.clone()) else {
         return;
     };
     let mut raised = false;
@@ -561,9 +561,9 @@ pub fn regions_found_again(world: &mut World, mut creatures: Vec<u32>) {
         // OnPositionChanged's first act (0x00697AE3): the areas of effect attached go to the creature's place.
         move_linked_objects(world, creature);
         let set = regions_among(world, creature, &candidates);
-        let same = world.get(creature).is_some_and(|c| {
-            c.creature.regions.len() == set.len() && set.iter().all(|r| c.creature.regions.contains(r))
-        });
+        let same = world
+            .creature(creature)
+            .is_some_and(|c| c.regions.len() == set.len() && set.iter().all(|r| c.regions.contains(r)));
         if !same {
             enter_regions(world, creature, set);
         }

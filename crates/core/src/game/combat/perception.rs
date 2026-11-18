@@ -195,8 +195,8 @@ impl Perception {
 /// `ForScript_ClearPerceptionList` (0x006B8D20): a creature's perception forgotten, with no event; by a death
 /// (`OnHealthChanged` 0x006BC516) and by the scripts' ClearPerceptionList.
 pub(crate) fn clear_perception_list(world: &mut World, o: u32) {
-    if let Some(x) = world.get_mut(o) {
-        x.creature.perception.forget_all();
+    if let Some(x) = world.creature_mut(o) {
+        x.perception.forget_all();
     }
 }
 
@@ -282,7 +282,7 @@ fn update_perception(world: &mut World, perceiver: u32, frame: &PerceptionFrame,
     // The countdown is lowered by the update's `ObjectTimer` milliseconds (`[+0x2B8]+8`), all the time since the
     // perceiver's last update.
     let ms = world.update_ms(perceiver, frame.frame_ms);
-    let Some(due) = world.get_mut(perceiver).map(|p| p.creature.perception.count_down(ms)) else {
+    let Some(due) = world.creature_mut(perceiver).map(|p| p.perception.count_down(ms)) else {
         return;
     };
     announce_hostility_changes(world, perceiver);
@@ -301,8 +301,8 @@ fn update_perception(world: &mut World, perceiver: u32, frame: &PerceptionFrame,
 /// puts nothing on the list, so it is announced by no event.
 fn announce_hostility_changes(world: &mut World, perceiver: u32) {
     let pending = world
-        .get_mut(perceiver)
-        .map(|p| p.creature.perception.take_pending())
+        .creature_mut(perceiver)
+        .map(|p| p.perception.take_pending())
         .unwrap_or_default();
     for o in pending {
         if world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
@@ -353,8 +353,8 @@ fn let_go_of_lost(world: &mut World, perceiver: u32, data: &dyn Data, view: &dyn
             x.creature.seen_by_party = false;
         }
         melee_ring::clear_body(world, perceiver, o);
-        if let Some(p) = world.get_mut(perceiver) {
-            p.creature.perception.remove(o);
+        if let Some(p) = world.creature_mut(perceiver) {
+            p.perception.remove(o);
         }
     }
     stealth
@@ -395,7 +395,7 @@ fn find_newcomers(
     let met = creatures_near(world, area, (senses.rooms)(world, perceiver), at, query_range);
     let mut stealth = false;
     for o in met.into_iter().filter(|o| frame.candidates.binary_search(o).is_ok()) {
-        if o == perceiver || world.get(perceiver).is_some_and(|p| p.creature.perception.perceives(o)) {
+        if o == perceiver || world.creature(perceiver).is_some_and(|p| p.perception.perceives(o)) {
             continue;
         }
         let Some(x) = world.get(o) else { continue };
@@ -513,7 +513,7 @@ pub fn still_perceived_in_own_range(
 
 /// A creature's own perception range: the stats' +0x68 where the host gave it, else the hero's or the default.
 fn own_range(world: &World, id: u32) -> f32 {
-    match world.get(id).map_or(0.0, |o| o.creature.perception.range()) {
+    match world.creature(id).map_or(0.0, |o| o.perception.range()) {
         r if r > 0.0 => r,
         _ if id == world.hero() => HERO_RANGE,
         _ => DEFAULT_RANGE,
@@ -522,13 +522,13 @@ fn own_range(world: &World, id: u32) -> f32 {
 
 /// A creature's stealth mode (+0x7F0) set.
 fn stealthed(world: &World, id: u32) -> bool {
-    world.get(id).is_some_and(|o| o.creature.concealment.stealth_mode != 0)
+    world.creature(id).is_some_and(|o| o.concealment.stealth_mode != 0)
 }
 
 /// Whether the events about `other` are kept from `perceiver` (`SendPerceptionAppear` 0x006AFD1F, the lost walk
 /// 0x006B8B4F): `other` is no active party member and either is a non-combatant (the template's `Combatant`, +0xBD4, 1).
 fn non_combatant_outside_party(world: &World, perceiver: u32, other: u32) -> bool {
-    let combatant = |id: u32| world.get(id).map(|x| x.creature.profile.combatant).unwrap_or(0);
+    let combatant = |id: u32| world.creature(id).map(|x| x.profile.combatant).unwrap_or(0);
     !membership::is_active_party_member(world, other) && (combatant(perceiver) == 1 || combatant(other) == 1)
 }
 
@@ -543,7 +543,7 @@ const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 /// STEALTH_CHECK_INTERVAL_MS (`GetGlobalFloat(11, Value, 0.0)` 0x006A36E5) truncated to whole milliseconds
 /// (`_ftol2_sse` 0x006A36ED): 0 where the tables have no such cell.
 fn arm_stealth_check(world: &mut World, data: &dyn Data, perceiver: u32, other: u32, force: bool) {
-    let counting = world.get(perceiver).is_some_and(|o| o.creature.perception.counting());
+    let counting = world.creature(perceiver).is_some_and(|o| o.perception.counting());
     if !force && counting {
         return;
     }
@@ -586,10 +586,7 @@ fn send_perception_appear(world: &mut World, perceiver: u32, other: u32, hostili
 /// `other` taken into `perceiver`'s set and APPEAR raised (`CCCreature::AddPerceived` 0x006B3240): the set changes before
 /// the event is queued, so its handler finds it there. Nothing for one already perceived.
 pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
-    if world
-        .get(perceiver)
-        .is_none_or(|o| o.creature.perception.perceives(other))
-    {
+    if world.creature(perceiver).is_none_or(|o| o.perception.perceives(other)) {
         return;
     }
     add_perceived(world, perceiver, other, false);
@@ -617,10 +614,7 @@ pub(crate) fn trigger_perception(world: &mut World, perceiver: u32, other: u32) 
     if !(stealthed(world, other) && hostile_to(world, perceiver, other)) {
         return appear(world, perceiver, other);
     }
-    if world
-        .get(perceiver)
-        .is_none_or(|o| o.creature.perception.perceives(other))
-    {
+    if world.creature(perceiver).is_none_or(|o| o.perception.perceives(other)) {
         return;
     }
     add_perceived(world, perceiver, other, true);
@@ -633,8 +627,8 @@ pub(crate) fn group(world: &World, id: u32) -> i32 {
 
 /// `other` put on `perceiver`'s pending list ([`Perception::announce_again`]).
 fn put_pending(world: &mut World, perceiver: u32, other: u32) {
-    if let Some(p) = world.get_mut(perceiver) {
-        p.creature.perception.announce_again(other);
+    if let Some(p) = world.creature_mut(perceiver) {
+        p.perception.announce_again(other);
     }
 }
 
@@ -683,8 +677,8 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
     }
     if of == crate::game::party::membership::PARTY_GROUP {
         let hostile = combat::hostile_to_group(world, of, creature);
-        if let Some(o) = world.get_mut(creature) {
-            o.creature.hostility.is_hostile = hostile;
+        if let Some(o) = world.creature_mut(creature) {
+            o.hostility.is_hostile = hostile;
         }
     }
 }
@@ -696,8 +690,8 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
 /// 0x006A8B06): a host that gives a creature its group by a load calls this.
 pub fn cache_hostility(world: &mut World, creature: u32) {
     let hostile = world.hostile(crate::game::party::membership::PARTY_GROUP, group(world, creature));
-    if let Some(o) = world.get_mut(creature) {
-        o.creature.hostility.is_hostile = hostile;
+    if let Some(o) = world.creature_mut(creature) {
+        o.hostility.is_hostile = hostile;
     }
 }
 
@@ -753,10 +747,10 @@ pub fn blocks_sight(world: &World, data: &dyn Data, door: u32) -> bool {
 /// creature, not a party member's alone: `AIUpdate` (0x006BD4D0) refreshes the interface's copy of every combatant
 /// creature it updates ([`crate::game::creature_update::client_update`]), and one it never updated shows 0.
 fn tracked(world: &World, s: &Survival, o: u32) -> bool {
-    let Some(x) = world.get(o) else { return false };
-    let trackable = x.creature.concealment.trackable != 0;
-    let level = x.creature.shown_level as i32;
-    trackable && (level <= s.detect || (s.darkspawn && x.creature.identity.race == RACE_DARKSPAWN))
+    let Some(x) = world.creature(o) else { return false };
+    let trackable = x.concealment.trackable != 0;
+    let level = x.shown_level as i32;
+    trackable && (level <= s.detect || (s.darkspawn && x.identity.race == RACE_DARKSPAWN))
 }
 
 // The party's tracking: the numbers the party's Survival skill gives, which the leader's newcomer search consults.

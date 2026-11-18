@@ -98,7 +98,7 @@ pub struct CorpseDecay {
 /// branch at 0x006BC586) resets the clock but calls no `SetFade`, so a creature revived during its fade keeps the alpha it
 /// had until another writer sets it (`ApplyFade` 0x00695080 reads it on every full update, dead or alive).
 pub fn corpse_fade(world: &World, creature: u32) -> Option<f32> {
-    world.get(creature).and_then(|o| o.creature.decay.fade)
+    world.creature(creature).and_then(|o| o.decay.fade)
 }
 
 /// A creature's `DecayBehaviour` (0x006A3A80), 0 where the host cannot say.
@@ -173,8 +173,8 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     }
     let delay = if at_end { 0.0 } else { STEP_LEFT_MS / 1000.0 };
     let at = game.world.now + delay;
-    if let Some(o) = game.world.get_mut(creature) {
-        o.creature.decay.stepped = true;
+    if let Some(o) = game.world.creature_mut(creature) {
+        o.decay.stepped = true;
     }
     destroy::queue(game.world, creature, at);
     // The recorded bag as `GetPlaceableById` (0x005D5B40, CALL 0x006B993E) answers it: none when it is gone or no placeable

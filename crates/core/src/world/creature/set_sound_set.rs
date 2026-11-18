@@ -126,7 +126,5 @@ pub fn set_ignores_2da_probabilities(world: &mut crate::world::World, creature: 
 
 /// Whether the creature's Disable2DAProbabilities flag (+0x969) is raised.
 pub fn ignores_2da_probabilities(world: &crate::world::World, creature: u32) -> bool {
-    world
-        .get(creature)
-        .is_some_and(|x| x.creature.voice.ignores_probabilities)
+    world.creature(creature).is_some_and(|x| x.voice.ignores_probabilities)
 }

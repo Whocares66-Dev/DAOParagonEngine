@@ -68,10 +68,10 @@ pub fn load_from_struct(
     for &ability in talents.iter().chain(spells).chain(skills) {
         giving::add_ability(game, creature, ability, None, Acquisition::FromSave); // CALL 0x0071EE48
     }
-    let Some(o) = game.world.get_mut(creature) else {
+    let Some(o) = game.world.creature_mut(creature) else {
         return;
     };
-    o.creature.modal.clear(); // CALL 0x0071EE9E
+    o.modal.clear(); // CALL 0x0071EE9E
     for &ability in modal {
         crate::game::combat::modal::set_modal_ability(game, creature, ability, true, true); // CALL 0x0071EEC5
     }

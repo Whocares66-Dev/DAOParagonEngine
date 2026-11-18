@@ -224,8 +224,8 @@ pub(super) fn drive_weapons(
         if wanted.iter().any(|(o, _)| o == object) {
             return true;
         }
-        let hands = world.0.get(*object).map_or((false, false), |o| {
-            (o.creature.combat.main_hand_drawn(), o.creature.combat.off_hand_drawn())
+        let hands = world.0.creature(*object).map_or((false, false), |o| {
+            (o.combat.main_hand_drawn(), o.combat.off_hand_drawn())
         });
         for w in weapons.of(*entity).iter().flat_map(|w| &w.0) {
             hang(&mut commands, w, w.of_hands(hands));

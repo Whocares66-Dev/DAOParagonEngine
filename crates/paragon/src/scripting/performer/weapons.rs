@@ -40,9 +40,9 @@ pub(in crate::scripting) fn sheathing(
     command: &CommandData,
     now: f32,
 ) -> Option<f32> {
-    let (was, combat_state) = world.get(object).map_or(
+    let (was, combat_state) = world.creature(object).map_or(
         (false, paragon_core::game::combat::combat_data::CombatState::Out),
-        |o| (o.creature.combat.weapons_drawn(), o.creature.combat.state()),
+        |o| (o.combat.weapons_drawn(), o.combat.state()),
     );
     // 0x007A273A: flag 0 of its data and the combat state 1 end it at once.
     let flag0 = command.flags.first().copied().unwrap_or(false);
@@ -97,9 +97,8 @@ pub(in crate::scripting) fn play_stance(
         }
         paragon_core::game::performing::StanceStep::Hands { unarmed } => {
             // 0x007A28E8: both hands' bytes change at once, and no weapon is moved (`SetWeaponsDrawn(.., 0)`).
-            if let Some(o) = world.get_mut(object) {
-                o.creature
-                    .combat
+            if let Some(o) = world.creature_mut(object) {
+                o.combat
                     .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
             }
             match unarmed {
@@ -132,14 +131,14 @@ pub(crate) fn set_weapon_state(
     let Some(wanted) = paragon_core::game::performing::weapon_state_wanted(mode) else {
         return;
     };
-    let Some(o) = world.get(object) else {
+    let Some(o) = world.creature(object) else {
         return;
     };
-    if o.creature.combat.weapons_drawn() != wanted {
+    if o.combat.weapons_drawn() != wanted {
         // The overlay path: the clip of row 108 or 109 where the creature has one (`HasAnimation`, 0x007A5002), played over the legs
         // unless `PlayOverlayAnimation` declines (`play_overlay`); the combat trees by `overlay_path_trees` (0x007A5002,
         // 0x007A502E, 0x007A5036). A declined overlay changes nothing.
-        let in_combat = o.creature.combat.is_in_combat();
+        let in_combat = o.combat.is_in_combat();
         let has_clip = performer
             .clips
             .contains_key(&paragon_core::game::performing::overlay_row(wanted));
@@ -186,9 +185,9 @@ pub(in crate::scripting) fn move_weapons(
         // The moving draw's or sheathe's overlay over: `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0) turns the combat
         // trees off for the sheathe's 109 alone, out of combat with the weapons sheathed.
         if performer.drawing.is_none() {
-            let (state, unsheathed) = world.0.get(object).map_or(
+            let (state, unsheathed) = world.0.creature(object).map_or(
                 (paragon_core::game::combat::combat_data::CombatState::Out, false),
-                |o| (o.creature.combat.state(), o.creature.combat.weapons_drawn()),
+                |o| (o.combat.state(), o.combat.weapons_drawn()),
             );
             if paragon_core::game::performing::finished_animation_ends_stance(row, state, unsheathed) {
                 performer.stance_wanted = false;
@@ -214,8 +213,8 @@ pub(in crate::scripting) fn hang_weapons(
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
 ) {
     for (entity, &ScriptObject(object), mut performer, acting) in &mut creatures {
-        let Some(o) = world.0.get(object) else { continue };
-        let drawn = (o.creature.combat.main_hand_drawn(), o.creature.combat.off_hand_drawn());
+        let Some(o) = world.0.creature(object) else { continue };
+        let drawn = (o.combat.main_hand_drawn(), o.combat.off_hand_drawn());
         if drawn == performer.hung {
             continue;
         }

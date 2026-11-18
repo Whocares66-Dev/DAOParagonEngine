@@ -1220,8 +1220,8 @@ pub fn refresh_melee_ring(world: &mut World, tables: &dyn Data, owner: u32, wall
 /// guard mark the later one would have made.
 fn perceived_bodies(world: &World, tables: &dyn Data, owner: u32) -> Vec<(u32, Vec3, f32)> {
     let mut perceived = world
-        .get(owner)
-        .map_or_else(Vec::new, |o| o.creature.perception.perceived().collect::<Vec<_>>());
+        .creature(owner)
+        .map_or_else(Vec::new, |o| o.perception.perceived().collect::<Vec<_>>());
     perceived.sort_unstable();
     perceived
         .into_iter()

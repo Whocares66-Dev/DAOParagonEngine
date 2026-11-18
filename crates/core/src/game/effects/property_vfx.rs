@@ -102,8 +102,8 @@ pub(crate) fn apply_property_vfx(game: &mut Game<'_>, item: u32, outer: u32, ind
     };
     let stealthed = game
         .world
-        .get(wearer)
-        .is_some_and(|o| o.creature.concealment.stealth_mode != 0);
+        .creature(wearer)
+        .is_some_and(|o| o.concealment.stealth_mode != 0);
     if stealthed && crate::game::creature_update::party_byte(game.world, wearer) {
         return;
     }

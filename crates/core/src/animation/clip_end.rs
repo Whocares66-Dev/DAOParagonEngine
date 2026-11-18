@@ -86,8 +86,8 @@ pub fn clip_done(world: &mut World, object: u32, clip: EndedClip, playing: i32) 
     if pending {
         world.set_active(object, false);
     }
-    if let Some(o) = world.get_mut(object) {
-        o.creature.root_motion.clear_root_motion_flags();
+    if let Some(o) = world.creature_mut(object) {
+        o.root_motion.clear_root_motion_flags();
     }
     if pending {
         AnimationDone::Deactivated

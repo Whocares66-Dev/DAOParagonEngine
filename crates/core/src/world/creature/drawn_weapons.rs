@@ -85,11 +85,11 @@ pub fn recheck_instant(o: &mut crate::world::state::object::Object, force: bool)
 /// (`QueueNewCommand(39, ..)`, 0x006A8580), its int 0 1 for a template with `WeaponsDrawn` and 2 (toggle) otherwise, int 1 (the
 /// delay) 0.
 pub fn recheck_weapons_drawn(world: &mut crate::world::World, creature: u32, force: bool) -> Recheck {
-    let Some(o) = world.get(creature) else {
+    let Some(o) = world.creature(creature) else {
         return Recheck::Same;
     };
-    let template = o.creature.combat.keeps_weapons_drawn();
-    if o.creature.combat.weapons_drawn() == template && !force {
+    let template = o.combat.keeps_weapons_drawn();
+    if o.combat.weapons_drawn() == template && !force {
         return Recheck::Same;
     }
     world.add_command(

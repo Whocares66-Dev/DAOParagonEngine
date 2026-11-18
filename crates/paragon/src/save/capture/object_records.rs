@@ -288,7 +288,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         sound_set: paragon_core::world::creature::set_sound_set::sound_set(world, id).to_owned(),
         // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank (`SaveSchema::AddCreatureCommonFields`
         // 0x006B7A30).
-        class_ranks: world.get(id).map_or_else(Vec::new, |o| o.creature.class_ranks.clone()),
+        class_ranks: world.creature(id).map_or_else(Vec::new, |o| o.class_ranks.clone()),
         commands,
         current_command,
         current_subactions,

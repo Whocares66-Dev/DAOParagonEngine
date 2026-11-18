@@ -145,8 +145,8 @@ pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
     }
     distance < FIGHT_SHOW_DISTANCE
         && world
-            .get(o)
-            .and_then(|c| c.creature.combat.attack_target())
+            .creature(o)
+            .and_then(|c| c.combat.attack_target())
             .is_some_and(|target| members(world).contains(&target))
 }
 

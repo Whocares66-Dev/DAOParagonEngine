@@ -473,8 +473,8 @@ pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i3
         return;
     }
     let area = o.area;
-    if let Some(o) = game.world.get_mut(creature) {
-        o.creature.items_scaled = true;
+    if let Some(o) = game.world.creature_mut(creature) {
+        o.items_scaled = true;
     }
     let area_id = game
         .world
@@ -602,9 +602,8 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
         suspend::remove_all_effects_keep(game, item); // CALL EDX at 0x006C1A6B
     }
     if kind == EVENT_EQUIP {
-        if let Some(o) = game.world.get_mut(creature) {
-            o.creature
-                .slot_looks
+        if let Some(o) = game.world.creature_mut(creature) {
+            o.slot_looks
                 .set_slot_from_item(slot, base_item, variation, heraldry, material);
         }
     } else if !keeps_style_on_unequip(game.world, game.tables(), creature)
@@ -661,8 +660,8 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
 /// The weapon set record the creature's combat data holds (`CCCombatData` +0x1C).
 fn weapon_record(world: &World, creature: u32) -> crate::game::combat::combat_data::WeaponSet {
     world
-        .get(creature)
-        .map(|o| o.creature.combat.weapon_set())
+        .creature(creature)
+        .map(|o| o.combat.weapon_set())
         .unwrap_or_default()
 }
 
@@ -693,19 +692,19 @@ fn apply_equip_trees(
     let chosen = weapon_record(world, creature);
     let applied = apply_wield_model_trees(humanoid, &WieldModel::of(data, base));
     let tree_kind = if kind == EVENT_EQUIP { APPLY } else { REMOVE };
-    let Some(o) = world.get_mut(creature) else {
+    let Some(o) = world.creature_mut(creature) else {
         return;
     };
     for (kind, name) in trees::refresh_weapon_style_trees(humanoid, stored, chosen) {
-        o.creature.tree_orders.push(TreeOrder::Apply {
+        o.tree_orders.push(TreeOrder::Apply {
             kind,
             name: name.to_owned(),
         });
     }
     for name in applied.trees {
-        o.creature.tree_orders.push(TreeOrder::Apply { kind: tree_kind, name });
+        o.tree_orders.push(TreeOrder::Apply { kind: tree_kind, name });
     }
-    o.creature.wield_overlay_ask |= applied.ask_body_overlay;
+    o.wield_overlay_ask |= applied.ask_body_overlay;
 }
 
 /// Whether an item is two-handed: its bitm_base `EquippableSlots` is exactly 1, the main hand's
@@ -870,8 +869,8 @@ pub(crate) fn recompute_weapon_style(world: &mut World, tables: &dyn Data, creat
     // `ChooseWeaponSetRecord` (0x007C3500): the record's id, and the style `SetWeaponSetRecord` (0x007C3600) makes of it.
     let (main, off) = hands(world, tables, creature);
     let record = crate::game::combat::combat_data::WeaponSet::choose(main, off);
-    if let Some(o) = world.get_mut(creature) {
-        o.creature.combat.set_weapon_set(record);
+    if let Some(o) = world.creature_mut(creature) {
+        o.combat.set_weapon_set(record);
     }
 }
 
@@ -1208,8 +1207,8 @@ fn switch_sets(game: &mut Game<'_>, creature: u32, next: i32) {
             inventory::with_flags(game, NO_CAN_ADD, |game| inventory::move_into(game, item, creature)); // CALL 0x00797A1F
         }
     }
-    if let Some(o) = game.world.get_mut(creature) {
-        o.creature.gear.active_weapon_set = next;
+    if let Some(o) = game.world.creature_mut(creature) {
+        o.gear.active_weapon_set = next;
     }
     passives::reapply_passives_for_weapons(game, creature);
 }

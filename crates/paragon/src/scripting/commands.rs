@@ -108,7 +108,7 @@ pub(super) fn stance(
             }
             c != object.0
         });
-        let Some(o) = world.0.get(object.0) else { continue };
+        let Some(o) = world.0.creature(object.0) else { continue };
         // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle, played
         // as combat ended with the death, cut after 36 ms to 80 ms (#139).
         if world.0.creature_dead(object.0) {

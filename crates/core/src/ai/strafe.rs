@@ -34,7 +34,7 @@ pub fn walk_takes_no_move_target(command: &crate::game::commands::CommandData) -
 }
 
 fn combat_state(world: &World, o: u32) -> crate::game::combat::combat_data::CombatState {
-    world.get(o).map(|o| o.creature.combat.state()).unwrap_or_default()
+    world.creature(o).map(|o| o.combat.state()).unwrap_or_default()
 }
 
 // `Vector3::Normalized` (0x00451A30, called at 0x006A8514): [`Vec3::normalized`], which gives (1, 0, 0) for a

@@ -76,7 +76,7 @@ pub fn set_band(world: &mut World, o: u32, band: Option<i32>) {
 /// What a creature's model holds at +0x150: the level of detail the band it was last handed draws ([`set_band`]), which is
 /// the band itself while no level but 1 is unavailable.
 pub fn band(world: &World, o: u32) -> Option<i32> {
-    world.get(o).and_then(|c| c.creature.model_levels.level)
+    world.creature(o).and_then(|c| c.model_levels.level)
 }
 
 #[cfg(test)]

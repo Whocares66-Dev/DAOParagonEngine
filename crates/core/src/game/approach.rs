@@ -48,7 +48,7 @@ const REPATH_EPSILON: f32 = 1e-6;
 /// argument, [`crate::game::performing::runs`]); the standing limit adds the byte ([`quick_stall`]), and the steering tests of
 /// `GetMovementMode` and the creatures in the way are `IsInCombat` ([`is_in_combat`], the state equal to 1).
 pub fn fighting(world: &World, object: u32) -> bool {
-    world.get(object).is_some_and(|o| !o.creature.combat.state().is_out())
+    world.creature(object).is_some_and(|o| !o.combat.state().is_out())
 }
 
 /// The approach's standing limit's `quick` (`MoveUpdate` 0x007A9812-0x007A9830): the combat state non-zero ([`fighting`]) and
@@ -61,7 +61,7 @@ pub fn quick_stall(world: &World, object: u32) -> bool {
 /// `CCCreature::IsInCombat` (0x006A2580, `[[creature+0xC60]] == 1`): the combat state equal to 1, not merely set. What
 /// `GetMovementMode` (0x00745250) and the creatures-in-the-way tests (0x007A9130's walk part, `IsInCombat` at 0x006A2580) ask.
 pub fn is_in_combat(world: &World, object: u32) -> bool {
-    world.get(object).is_some_and(|o| o.creature.combat.is_in_combat())
+    world.creature(object).is_some_and(|o| o.combat.is_in_combat())
 }
 
 /// `CSSubActionHandler::ApproachGoalMoved` (0x007A50F0, read whole), the re-goal test of `ApproachRanged` (0x007AA200, each

@@ -302,11 +302,7 @@ pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
     }
     let mut steps = Vec::new();
-    let drawn = f
-        .game
-        .world
-        .get(object)
-        .is_some_and(|o| o.creature.combat.weapons_drawn());
+    let drawn = f.game.world.creature(object).is_some_and(|o| o.combat.weapons_drawn());
     if drawn {
         // As asked: only the combat trees follow, under the guards at 0x007A509F and 0x007A50CC.
         host.full_stance(f.game.world, object, true);
@@ -514,8 +510,8 @@ fn pending_turn(
 ) -> Result<Option<SwingState>, i32> {
     let now = host.now();
     let turn = crate::game::combat::attack::turn_toward::attack_pending_turn(&mut f.game, object, target)?;
-    let swing = f.game.world.get(object).map_or_else(Swing::default, |o| Swing {
-        hands: o.creature.attack.hands,
+    let swing = f.game.world.creature(object).map_or_else(Swing::default, |o| Swing {
+        hands: o.attack.hands,
         left: false,
     });
     if host.clip(turn.clip).is_none() {
@@ -604,8 +600,8 @@ fn melee_swing(
     let duration = f
         .game
         .world
-        .get(object)
-        .map_or(0, |o| o.creature.combat.attack_duration_ms());
+        .creature(object)
+        .map_or(0, |o| o.combat.attack_duration_ms());
     let timing = crate::game::combat::attack::swing::swing_timing(duration, clip, SWING_SECONDS);
     let (seconds, speed) = (timing.seconds, timing.speed);
     match clip {
@@ -680,9 +676,11 @@ fn shoot(
     // A cast or shot clip's events as the host has them: the projectile's load (9) second, its launch (10) third.
     let (load, launch) = (1, 2);
     // The scripts' times as the combat record holds them after COMMAND_PENDING (+0x64, +0x60).
-    let (attack_duration_ms, aim_loop_ms) = f.game.world.get(object).map_or((0, 0), |o| {
-        (o.creature.combat.attack_duration_ms(), o.creature.combat.aim_loop_ms())
-    });
+    let (attack_duration_ms, aim_loop_ms) = f
+        .game
+        .world
+        .creature(object)
+        .map_or((0, 0), |o| (o.combat.attack_duration_ms(), o.combat.aim_loop_ms()));
     let ShotPlan {
         aim_seconds,
         aim_speed,

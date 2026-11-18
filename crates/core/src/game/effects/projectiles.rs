@@ -176,9 +176,9 @@ pub fn load_attack_projectile(
     );
     let crust = crate::game::items::equipment::weapon_projectile_crust(world, shooter);
     let base_item = crate::game::items::equipment::ammunition_base_item(world, shooter);
-    let record = world.get_mut(shooter).map_or(Hand::RESET, |o| {
-        std::mem::replace(&mut o.creature.attack.hands[0], Hand::RESET)
-    });
+    let record = world
+        .creature_mut(shooter)
+        .map_or(Hand::RESET, |o| std::mem::replace(&mut o.attack.hands[0], Hand::RESET));
     let world = &mut *world;
     let hook = crate::game::combat::projectile_manager::start_hook(true, world.get(target).is_some(), None, || {
         crate::game::combat::projectile_manager::pick_target_hook(record.result, || world.random.crt_rand())

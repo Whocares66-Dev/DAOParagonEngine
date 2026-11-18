@@ -404,8 +404,8 @@ pub fn on_death(world: &mut World, o: u32) {
 /// active party selected (`SelectFirstControllable` 0x00636C00, `SetSelection(id, 1, 1)`); with none found its loop ends
 /// (0x00636C2B) and nothing is selected or cleared.
 pub fn for_script_set_controllable(world: &mut World, o: u32, controllable: bool) {
-    let Some(c) = world.get_mut(o) else { return };
-    c.creature.control.controllable = controllable;
+    let Some(c) = world.creature_mut(o) else { return };
+    c.control.controllable = controllable;
     if controllable || world.get(world.party()).is_none() {
         return;
     }

@@ -286,8 +286,8 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
     if lends {
         e.take(Taken::Tree);
     }
-    if let Some(o) = world.get_mut(holder) {
-        o.creature.root_motion.clear_flags();
+    if let Some(o) = world.creature_mut(holder) {
+        o.root_motion.clear_flags();
     }
     world.sync_requests.push(SyncRequest::ClearRootMotionFlags(holder));
     if crate::game::sync::dont_interpolate(e) && e.creator == holder {

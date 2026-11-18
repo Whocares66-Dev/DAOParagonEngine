@@ -143,8 +143,8 @@ fn enter(game: &mut Game<'_>, o: u32) {
 
 /// `CCCreature::LeaveCombat` (0x006ABBF0).
 fn leave(game: &mut Game<'_>, o: u32) {
-    if let Some(x) = game.world.get_mut(o) {
-        x.creature.combat.set_attack_target(None);
+    if let Some(x) = game.world.creature_mut(o) {
+        x.combat.set_attack_target(None);
     }
     let me = Readiness::of(game.world, game.tables(), o);
     if !me.humanoid {

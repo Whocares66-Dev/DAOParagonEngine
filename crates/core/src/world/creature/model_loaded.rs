@@ -86,8 +86,8 @@ pub fn on_model_loaded(game: &mut Game<'_>, creature: u32, mode: i32) {
         }
         MODEL_LEVEL_SWAPPED => {
             sync_align::refresh_with_partner(game.world, creature); // CALL 0x007C1A60 at 0x006C06B9
-            if let Some(o) = game.world.get_mut(creature) {
-                o.creature.timers.stealth_dirty = true; // MOV byte [ESI + 0x7F8], 1 at 0x006C06BE
+            if let Some(o) = game.world.creature_mut(creature) {
+                o.timers.stealth_dirty = true; // MOV byte [ESI + 0x7F8], 1 at 0x006C06BE
             }
         }
         _ => {}

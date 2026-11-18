@@ -7,10 +7,10 @@
 /// ([`crate::game::combat::perception::cache_hostility`]; party+0x1E4 is the party's group, [`crate::game::party::membership::PARTY_GROUP`]), not the hostility to
 /// the controlled creature. `0` for a creature that is not there.
 pub fn get_minimap_flags(world: &crate::world::World, creature: u32, controlled: u32) -> i32 {
-    let Some(o) = world.get(creature) else {
+    let Some(o) = world.creature(creature) else {
         return MINIMAP_NONE;
     };
-    let ally = o.creature.ally_marker.show_as_ally_on_map;
+    let ally = o.ally_marker.show_as_ally_on_map;
     let flag = |set: bool, bit: i32| if set { bit } else { MINIMAP_NONE };
     flag(
         crate::gui::explore_actions::is_hostile(world, creature),

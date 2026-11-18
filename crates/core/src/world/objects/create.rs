@@ -240,7 +240,7 @@ impl Functions<'_> {
     /// `CCCreature`'s constructor (0x006B9ED0) builds its stats, so neither caller (0x00669550, 0x00687830) passes one
     /// without.
     pub(crate) fn reset_pooled_creature(&mut self, id: u32) {
-        if self.game.world.get(id).is_none_or(|o| o.creature.pool.is_none()) || self.game.world.get_pool_available(id) {
+        if self.game.world.creature(id).is_none_or(|o| o.pool.is_none()) || self.game.world.get_pool_available(id) {
             return;
         }
         for property in [crate::game::combat::HEALTH, 8] {

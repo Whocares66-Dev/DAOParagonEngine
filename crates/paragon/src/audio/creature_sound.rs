@@ -838,7 +838,7 @@ fn clip_sounds(
         let tried = std::cell::Cell::new(false);
         // The sounds started through `PlayOnEmitter` (every id but 14 and 17, see `Voice::body`).
         let emitted = std::cell::RefCell::new(Vec::new());
-        let stealthed = w.get(so.0).is_some_and(|o| o.creature.concealment.stealth_mode != 0);
+        let stealthed = w.creature(so.0).is_some_and(|o| o.concealment.stealth_mode != 0);
         // `sound_settings` row 0, through the manager's settings (audio/mixer.rs): none where the table lacks it.
         let stealth_db = mixer.settings.stealth_db.unwrap_or(0.0);
         let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {

@@ -46,9 +46,9 @@ pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
 /// (`LookAt::Enable` 0x006CAB00 at 0x0069F5B6). The look-at is the host's: each is queued for it in the order of the calls
 /// ([`crate::world::World::look_at_switches`]), so a pause and a resume of one frame end as the later one.
 pub fn set_animation_paused(world: &mut crate::world::World, o: u32, paused: bool) {
-    if let Some(c) = world.get_mut(o) {
-        c.creature.animation_paused = paused;
-        c.creature.root_motion.set_paused(paused);
+    if let Some(c) = world.creature_mut(o) {
+        c.animation_paused = paused;
+        c.root_motion.set_paused(paused);
     }
     world.look_at_switches.push((o, !paused));
 }

@@ -122,8 +122,8 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     // with something to loot shows the marker).
     shimmer::add_marker(game, creature);
     let world = &mut *game.world;
-    if let Some(o) = world.get_mut(creature) {
-        o.creature.corpse.body_bag = Some(bag);
+    if let Some(o) = world.creature_mut(creature) {
+        o.corpse.body_bag = Some(bag);
     }
     if let Some(b) = world.get_mut(bag) {
         if let Some(h) = b.placeable.as_mut() {

@@ -178,8 +178,8 @@ fn revive(game: &mut Game<'_>, o: u32, flag: bool) {
     if flag {
         remove_death_effects(game, o);
     }
-    if let Some(x) = game.world.get_mut(o) {
-        x.creature.decay.dead_ms = 0.0;
+    if let Some(x) = game.world.creature_mut(o) {
+        x.decay.dead_ms = 0.0;
     }
     if membership::in_party(game.world, o) {
         perception::refresh_survival(game.world, game.tables());

@@ -434,8 +434,8 @@ pub(crate) fn clear_creatures_target_if_gone(world: &mut World, creature: u32) {
     };
     let mut record = std::mem::take(&mut o.creature.combat);
     record.clear_target_if_gone(|t| world.get(t).is_none() || world.is_dead(t));
-    if let Some(o) = world.get_mut(creature) {
-        o.creature.combat = record;
+    if let Some(o) = world.creature_mut(creature) {
+        o.combat = record;
     }
 }
 

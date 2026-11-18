@@ -567,7 +567,7 @@ fn join_inventory(game: &mut Game<'_>, o: u32) {
 /// CharType 0, else before the first member whose CharType is higher, at the end where none is. A listed id with no
 /// creature behind it is passed over, never the one to go before (`00637643 TEST EAX,EAX / JZ 0x00637653`).
 fn join_at(world: &World, o: u32) -> usize {
-    let rank = |id: u32| world.get(id).map(|c| c.creature.profile.char_type & 0xFF);
+    let rank = |id: u32| world.creature(id).map(|c| c.profile.char_type & 0xFF);
     let active = &world.party_state.membership.active;
     match rank(o).unwrap_or(0xFF) {
         1 => 0,

@@ -31,10 +31,10 @@ impl PartyNames {
 /// values, truncated): `GetClass` 0x0071B010 and `GetBackground` 0x0071AFB0 each call vtable slot 5 (0x14), the base
 /// getter `CreaturePropertySimple::GetBase` 0x00795A10, on property 27 and 37 (0x25), and truncate it by `_ftol2_sse`.
 pub fn background_defaults_index(world: &World, o: u32) -> i32 {
-    let Some(c) = world.get(o) else { return -1 };
+    let Some(c) = world.creature(o) else { return -1 };
     // The base as GetBase answers it: the stored one, or the default a property holds before anything sets it.
     let property = |id: i32| world.property(o, id, crate::world::properties::BASE) as i32;
-    c.creature.identity.race * 1000 + property(27) * 100 + property(37)
+    c.identity.race * 1000 + property(27) * 100 + property(37)
 }
 
 /// `CCParty::SetHero` (0x00630240): the first name becomes the hero's name; and, if the hero has stats, the row of

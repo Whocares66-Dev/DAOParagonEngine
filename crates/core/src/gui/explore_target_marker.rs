@@ -13,7 +13,7 @@ pub fn attack_target(world: &World, creature: u32) -> Option<u32> {
     if world.is_dead(creature) {
         None
     } else {
-        world.get(creature).and_then(|o| o.creature.combat.attack_target())
+        world.creature(creature).and_then(|o| o.combat.attack_target())
     }
 }
 

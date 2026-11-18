@@ -82,8 +82,8 @@ impl Functions<'_> {
         let e = self
             .game
             .world
-            .get_mut(attacker)
-            .and_then(|o| o.creature.combat.take_impact_effect(id))
+            .creature_mut(attacker)
+            .and_then(|o| o.combat.take_impact_effect(id))
             .unwrap_or_default();
         let kept = self.game.world.keep(EngineData::Effect(e));
         m.push(Value::Engine(Engine { kind: EFFECT, id: kept }));

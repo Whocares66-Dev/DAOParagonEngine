@@ -170,8 +170,8 @@ pub fn root_motion_update(ms: i32, rate: f32) -> Option<RootUpdate> {
 pub fn get_speed(world: &World, creature: u32, table_speed: f32) -> f32 {
     let offset = world.party_state.catch_up.get(&creature).copied().unwrap_or(0.0);
     let multiplier = world
-        .get(creature)
-        .and_then(|o| o.creature.speed_multiplier)
+        .creature(creature)
+        .and_then(|o| o.speed_multiplier)
         .unwrap_or(SPEED_MULTIPLIER_INITIAL);
     (table_speed + offset) * multiplier
 }
@@ -1074,8 +1074,8 @@ pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: 
 /// and passed on to [`apply_controller_interaction`].
 pub fn set_controller_interaction_count(world: &mut World, creature: u32, count: i32) {
     let low = count as u8;
-    if let Some(o) = world.get_mut(creature) {
-        o.creature.controller.interaction_count = i32::from(low);
+    if let Some(o) = world.creature_mut(creature) {
+        o.controller.interaction_count = i32::from(low);
     }
     apply_controller_interaction(world, creature, low);
 }

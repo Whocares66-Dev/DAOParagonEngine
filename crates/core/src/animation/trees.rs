@@ -584,8 +584,8 @@ fn main_hand_wield(world: &World, data: &dyn Data, creature: u32) -> Option<Wiel
 /// its main hand item's where the record has none ([`WieldTrees::of`]).
 pub fn wield_trees_of(world: &World, data: &dyn Data, creature: u32) -> WieldTrees {
     let record = world
-        .get(creature)
-        .map(|o| o.creature.combat.weapon_set())
+        .creature(creature)
+        .map(|o| o.combat.weapon_set())
         .unwrap_or_default();
     WieldTrees::of(record, main_hand_wield(world, data, creature).as_ref())
 }
@@ -616,10 +616,9 @@ pub fn built_trees_of(
 /// 0x006A823C: abi_base's `BlendTree`), in the list's order; an empty name is kept out.
 pub fn mode_trees(world: &World, data: &dyn Data, creature: u32) -> Vec<String> {
     world
-        .get(creature)
+        .creature(creature)
         .map(|o| {
-            o.creature
-                .modal
+            o.modal
                 .iter()
                 .filter_map(|&ability| data.m2da_string(crate::TABLE_ABILITIES, "BlendTree", ability, ""))
                 .filter(|t| !t.is_empty())

@@ -833,7 +833,7 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
 /// let go (0x007A77F1). Any other is queued with no delay (`AIMaster::AddEventDeltaTime`, 0x007A781A) and its item let go at
 /// the use's end. The at-once impact is [`Functions::run_event_script`](crate::scripting::commands::Functions::run_event_script)'s.
 pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
-    let record = game.world.get(caster).map_or(CastRecord::RESET, |o| o.creature.cast);
+    let record = game.world.creature(caster).map_or(CastRecord::RESET, |o| o.cast);
     let item_ability = game
         .tables()
         .m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")
@@ -944,10 +944,10 @@ fn queue_impact(world: &mut World, caster: u32, event: EventData) {
 /// record handed on to the projectile (0x0069EBF0) and the caster's reset (0x00695420; spells_combat.md, "Readers"). The
 /// copy is what the arrival's impact reads ([`queue_ability_cast_impact`]).
 pub fn launch_record(world: &mut World, caster: u32) -> CastRecord {
-    let Some(o) = world.get_mut(caster) else {
+    let Some(o) = world.creature_mut(caster) else {
         return CastRecord::RESET;
     };
-    std::mem::replace(&mut o.creature.cast, CastRecord::RESET)
+    std::mem::replace(&mut o.cast, CastRecord::RESET)
 }
 
 /// The animation event that is an ability's impact: 7, "Ability Cast Impact" (`CCCreature::OnAnimationEvent`
@@ -958,8 +958,8 @@ pub const ANIMATION_EVENT_ABILITY_IMPACT: u32 = 7;
 /// 0x00746900 does at 0x00746AB8-0x00746ABF for a creature; every end handler of the commands' table (0x00747480)
 /// reaches it (spells_combat.md, "Reset at every command's end").
 pub fn reset_cast_record(world: &mut World, creature: u32) {
-    if let Some(o) = world.get_mut(creature) {
-        o.creature.cast = CastRecord::RESET;
+    if let Some(o) = world.creature_mut(creature) {
+        o.cast = CastRecord::RESET;
     }
 }
 
@@ -971,8 +971,8 @@ pub fn effect_shown(world: &mut World, creature: u32, ability: i32, partner: u32
     if ability == 0 {
         return;
     }
-    if let Some(o) = world.get_mut(creature) {
-        let record = &mut o.creature.cast;
+    if let Some(o) = world.creature_mut(creature) {
+        let record = &mut o.cast;
         record.ability = ability;
         record.target = partner;
     }
@@ -993,10 +993,10 @@ pub fn effect_shown(world: &mut World, creature: u32, ability: i32, partner: u32
 /// use's object 1. Location 0 is the record's vector (+0x10): the use's vector 0 by `SetAbilityResult`, 0 after the
 /// reset. Whether it raised one.
 pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event_text: &str) -> bool {
-    let Some(o) = world.get_mut(creature) else {
+    let Some(o) = world.creature_mut(creature) else {
         return false;
     };
-    let record = &mut o.creature.cast;
+    let record = &mut o.cast;
     if record.ability == 0 {
         return false;
     }

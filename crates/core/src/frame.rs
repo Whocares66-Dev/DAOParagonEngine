@@ -178,7 +178,7 @@ pub fn turn_of(world: &World, id: u32) -> Option<Turn> {
 
 /// The blocks of an update that is past its head, in the function's order.
 fn blocks(world: &World, id: u32) -> Turn {
-    let creature = world.get(id).map(|o| &o.creature);
+    let creature = world.creature(id);
     let combatant_block = creature.is_none_or(|c| c.profile.combatant == 0); // 0x006BE77F `CMP [ESI+0xBD4], 0`
     Turn {
         id,

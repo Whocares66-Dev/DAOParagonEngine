@@ -213,8 +213,8 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
                 .map_or(0.0, |x| proximity(at, x.position))
         })
         .collect();
-    if let Some(o) = world.get_mut(id) {
-        o.creature.combat.threat_mut().cool_and_sort(by, proximities);
+    if let Some(o) = world.creature_mut(id) {
+        o.combat.threat_mut().cool_and_sort(by, proximities);
     }
 }
 

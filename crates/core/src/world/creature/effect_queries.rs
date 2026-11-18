@@ -7,9 +7,7 @@ use crate::world::state::object::ObjectType;
 /// 0x006A3E99; a world whose party object is gone), and the party's sight, here the byte +0xB80
 /// ([`crate::game::combat::CreatureData::seen_by_party`]).
 pub fn within_camera_range(world: &crate::world::World, creature: u32, object_in_range: bool) -> bool {
-    object_in_range
-        && world.get(world.party()).is_some()
-        && world.get(creature).is_some_and(|o| o.creature.seen_by_party)
+    object_in_range && world.get(world.party()).is_some() && world.creature(creature).is_some_and(|o| o.seen_by_party)
 }
 
 /// Part of `CCCreature::ShouldShowInteractiveEffect`: `CCCreature::ShouldShowInteractiveEffect` (0x006BA840): a dead creature (slot 0x1D0 answers 1) that is interactive (+0x42C) and has

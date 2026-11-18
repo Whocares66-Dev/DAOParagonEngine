@@ -1092,8 +1092,8 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
     let extra = if leader_off > last_off { STAGGER_MS } else { 0 };
     let fighting = game
         .world
-        .get(leader)
-        .is_some_and(|l| l.creature.combat.state().is_in_combat());
+        .creature(leader)
+        .is_some_and(|l| l.combat.state().is_in_combat());
     for member in movers {
         if member == leader {
             continue;
