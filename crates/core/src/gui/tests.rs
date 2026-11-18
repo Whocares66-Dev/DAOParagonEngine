@@ -29,6 +29,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
+use crate::world::objects::trigger::{Trigger, TriggerClass};
 use crate::world::state::object::ObjectType;
 use crate::world::state::tests_support::Conversations;
 use std::sync::Arc;
@@ -2547,7 +2548,7 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
     let far = world.add(ObjectType::Sound, "fire", "fire", other, Vec3::ZERO);
     let music = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
     let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
-    world.get_mut(music).unwrap().insert_state(MUSIC_VOLUME_TRIGGER, 1);
+    world.get_mut(music).unwrap().trigger = Some(Trigger::made(crate::world::area::MUSIC_REGION));
     run(
         &mut world,
         vec![

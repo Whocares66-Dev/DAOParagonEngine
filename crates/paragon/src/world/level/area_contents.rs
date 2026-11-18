@@ -605,6 +605,7 @@ fn make_area_contents(
             area_object,
             paragon_core::world::area::TriggerObject {
                 restored: t.placed.saved.is_some(),
+                class: t.class,
                 tag: &t.placed.tag,
                 template: &t.placed.template,
                 at: t.placed.at.core(),
@@ -618,14 +619,9 @@ fn make_area_contents(
             },
             |locals| t.placed.set_vars(locals),
         );
-        // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back. A music region is a
-        // `CCTriggerAudioMusicVolume` (its class's slot 115 answers 5, 0x0046E640), the one class `SetMusicVolumeStateByTag`
-        // (0x00799350, over the triggers of the tag) gives the state to.
+        // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back.
         if let Some(o) = world.0.get_mut(id) {
             o.load_rotation(t.placed.turn.core());
-            if t.kind == paragon_core::world::area::MUSIC_REGION {
-                o.insert_state(paragon_core::gui::sound::MUSIC_VOLUME_TRIGGER, 1);
-            }
         }
         if let Some(saved) = &t.placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {

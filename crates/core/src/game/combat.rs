@@ -281,6 +281,8 @@ pub struct CreatureData {
     pub hostility: crate::world::creature::records::Hostility,
     /// The level of detail its model draws.
     pub model_levels: crate::world::creature::records::ModelLevels,
+    /// Its first entry (`CCCreature` +0xC54): 0 as made (`CCCreature::InitMembers` 0x006B4070, at 0x006B4551).
+    pub lifecycle: crate::world::state::object::Lifecycle,
 }
 
 /// The state key of a creature whose current command is conjuring an ability (the first sub-action of type 7, which

@@ -678,6 +678,9 @@ pub fn module_events_due(sent: bool, held: bool) -> bool {
 /// 0x17 at 0x0067DF13 and the creatures' at 0x006839E0).
 pub struct TriggerObject<'a> {
     pub restored: bool,
+    /// The type its class is made by (the .are's Type, a save's SavegameAreaTriggerType 16112: `CCTrigger::Create`
+    /// 0x0067A690), which gives it its class's own fields ([`crate::world::objects::trigger::TriggerClass::made`]).
+    pub class: i32,
     pub tag: &'a str,
     pub template: &'a str,
     pub at: Vec3,
@@ -695,6 +698,7 @@ pub struct TriggerObject<'a> {
 pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: impl FnOnce(&mut Locals)) -> u32 {
     let id = world.add_as(None, ObjectType::Trigger, t.tag, t.template, area_object, t.at);
     if let Some(o) = world.get_mut(id) {
+        o.trigger = Some(crate::world::objects::trigger::Trigger::made(t.class));
         o.active = t.active;
         match t.template_locals {
             Some(tt) => {
@@ -843,6 +847,7 @@ mod tests {
             area,
             TriggerObject {
                 restored: false,
+                class: 0,
                 tag: "t",
                 template: "t",
                 at: Vec3::ZERO,

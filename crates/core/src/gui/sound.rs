@@ -1,7 +1,6 @@
 //! Sound and music: the sounds the scripts ask the host for, kept on their objects, and the music's volume.
 
 use crate::math::Vec3;
-use crate::world::state::object::ObjectType;
 
 /// A sound function's request for the host's audio (DAOLib dev/script_commands/sounds.md),
 /// queued in `Interface::sounds` in the order made; the host takes them.

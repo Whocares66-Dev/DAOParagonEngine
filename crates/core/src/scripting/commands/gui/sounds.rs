@@ -99,18 +99,23 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// SetMusicVolumeStateByTag (`ScriptCommand::SET_MUSIC_VOLUME_STATE_BY_TAG` 0x0065D1B0 over
-    /// `CCArea::SetMusicVolumeStateByTag` 0x00799350): the tag and the int popped; each music-volume trigger of the
-    /// tag in the controlled creature's area given the state, unchecked.
+    /// SetMusicVolumeStateByTag (`ScriptCommand::SET_MUSIC_VOLUME_STATE_BY_TAG` 0x0065D1B0): the tag and the int popped;
+    /// each music-volume trigger (`CCTriggerAudioMusicVolume`) of the tag in the controlled creature's area given the
+    /// state, unchecked, as its `SetEnterState` (0x00799350) stores it; a trigger of another class is passed over.
     pub(crate) fn set_music_volume_state_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let state = m.pop_int()?;
         for id in self.in_players_area(ObjectType::Trigger, &tag) {
-            let Some(x) = self.game.world.get_mut(id) else { continue };
-            if x.state.get(MUSIC_VOLUME_TRIGGER).copied().unwrap_or(0) == 0 {
+            let Some(TriggerClass::MusicVolume(music)) = self
+                .game
+                .world
+                .get_mut(id)
+                .and_then(|x| x.trigger.as_mut())
+                .map(|t| &mut t.class)
+            else {
                 continue;
-            }
-            x.insert_state(MUSIC_VOLUME_STATE, state);
+            };
+            music.enter_state = state;
             self.game
                 .world
                 .interface
@@ -156,6 +161,7 @@ mod tests {
     use crate::scripting::machine::Op;
     use crate::scripting::value::Value;
     use crate::world::World;
+    use crate::world::objects::trigger::{MusicVolume, Trigger, TriggerClass};
     use crate::world::state::object::ObjectType;
 
     /// ACTIVATE_SOUND_BY_TAG (0x0065D0C0) with `active` and `tag`: the int pushed first, the tag last (popped first).
@@ -400,17 +406,21 @@ mod tests {
         ]
     }
 
-    /// A music-volume trigger of `tag` in `area` (the flag the area's load gives it), its enter state `state`.
+    /// A music-volume trigger of `tag` in `area` (the class the area's load makes it), its enter state `state`.
     fn music_trigger(world: &mut World, area: u32, tag: &str, state: i32) -> u32 {
         let o = world.add(ObjectType::Trigger, tag, tag, area, Vec3::ZERO);
-        let x = world.get_mut(o).unwrap();
-        x.insert_state(MUSIC_VOLUME_TRIGGER, 1);
-        x.insert_state(MUSIC_VOLUME_STATE, state);
+        let mut trigger = Trigger::made(crate::world::area::MUSIC_REGION);
+        trigger.class = TriggerClass::MusicVolume(MusicVolume { enter_state: state });
+        world.get_mut(o).unwrap().trigger = Some(trigger);
         o
     }
 
+    /// A music-volume trigger's enter state; none for an object of any other class.
     fn enter_state(world: &World, o: u32) -> Option<i32> {
-        world.get(o).unwrap().state.get(MUSIC_VOLUME_STATE).copied()
+        match world.get(o).unwrap().trigger.as_ref().map(|t| &t.class) {
+            Some(TriggerClass::MusicVolume(music)) => Some(music.enter_state),
+            _ => None,
+        }
     }
 
     /// The tag is popped first: a top cell that is not a string fails the script (0x0065D201, -0x27F), nothing touched.

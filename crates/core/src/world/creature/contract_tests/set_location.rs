@@ -12,7 +12,7 @@ use crate::game::effects::{EffectData, Visual};
 use crate::math::Vec2;
 use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_PLAY_ANIMATION, SET_LOCATION};
 use crate::scripting::events::SPAWN;
-use crate::world::area_objects::{EXIT, SPAWNED};
+use crate::world::area_objects::EXIT;
 
 /// When SetLocation gives a creature a new place, its OnPositionChanged shall immediately refresh its triggers; given
 /// the place it holds, its trigger set is left as it was. [SetLocation 0x0065B3B0: `SetPosition` with force 0 (PUSH 0
@@ -237,7 +237,7 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
     ];
     for (case, off, tos, spawned, flag) in cases {
         let (mut w, c, here, there) = creature_in_two_areas();
-        w.get_mut(c).unwrap().state.remove(SPAWNED);
+        w.get_mut(c).unwrap().creature.lifecycle.spawned = false;
         if off {
             w.get_mut(c).unwrap().disabled_events.insert(SPAWN);
         }
@@ -258,7 +258,7 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
             spawned.then_some((c, c)),
             "{case}"
         );
-        let got = w.get(c).unwrap().state.get(SPAWNED).copied().unwrap_or(0);
+        let got = i32::from(w.get(c).unwrap().creature.lifecycle.spawned);
         assert_eq!(got, flag, "{case}");
     }
 }

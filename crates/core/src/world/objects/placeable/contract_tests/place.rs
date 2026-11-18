@@ -68,25 +68,21 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
 /// 0x00750BBB]
 #[test]
 fn a_placeables_first_placing_queues_spawn_once() {
-    use crate::world::area_objects::SPAWNED;
+    let spawned = |w: &World, p: u32| seen(w, p).lifecycle().map(|l| l.spawned);
     let (mut w, p) = made_of(1);
     let area = seen(&w, p).area;
     let other = area_of(&mut w);
     place(&mut w, p, OBJECT_INVALID);
-    assert_eq!((spawns(&w), seen(&w, p).state.get(SPAWNED)), (vec![], None), "no area");
+    assert_eq!((spawns(&w), spawned(&w, p)), (vec![], Some(false)), "no area");
     place(&mut w, p, area);
     assert_eq!(spawns(&w), [(p, p)], "into the area it is in already");
-    assert_eq!(seen(&w, p).state.get(SPAWNED), Some(&1));
+    assert_eq!(spawned(&w, p), Some(true));
     place(&mut w, p, other);
     assert_eq!(spawns(&w), [(p, p)], "one SPAWN for two entries");
     let off = made_in(&mut w, area);
     object(&mut w, off).disabled_events.insert(3);
     place(&mut w, off, other);
-    assert_eq!(
-        seen(&w, off).state.get(SPAWNED),
-        Some(&1),
-        "marked though nothing was queued"
-    );
+    assert_eq!(spawned(&w, off), Some(true), "marked though nothing was queued");
     object(&mut w, off).disabled_events.clear();
     place(&mut w, off, area);
     assert_eq!(spawns(&w), [(p, p)], "the one switched off never spawns");

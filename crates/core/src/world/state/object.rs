@@ -443,6 +443,19 @@ crate::record! { Placement {
     manual: Flag;
 } }
 
+/// An object's first entry into an area, the one flag a creature, a placeable and a trigger each hold (`CCCreature` +0xC54,
+/// `CCPlaceable` +0x6D0, `CCTrigger` +0x500) and their add-to-area reads ([`World::add_to_area`]): no other class has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lifecycle {
+    /// Whether it has entered an area or was restored from a save (its class's `LoadFromStruct`, vtable +0x88, sets it),
+    /// after which it is sent no SPAWN: 0 as each class makes it (0x006B4551, 0x0074ECB0, 0x0079B1F9).
+    pub spawned: bool,
+}
+
+crate::record! { Lifecycle {
+    spawned: Flag;
+} }
+
 /// An item holder's purse and its backpack's size (the `Inventory`'s money, +0x28, and its backpack's `ListItemLocation`):
 /// a creature's own, the party's for a member of the pool ([`World::pack_of`]), a placeable's or a store's.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -621,7 +634,7 @@ impl Object {
 
     /// Whether a write of `key` by name is refused (see [`Self::insert_state`]).
     fn refuse(&mut self, key: &'static str) -> bool {
-        // A placeable's and a creature's own records own their fields' names on an object of the class alone (another
+        // A placeable's, a creature's and a trigger's own records own their fields' names on an object of the class alone (another
         // class may keep a key of that name until its own records come).
         let placeable = key
             .strip_prefix("placeable.")

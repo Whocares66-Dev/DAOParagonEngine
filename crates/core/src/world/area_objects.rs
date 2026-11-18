@@ -44,10 +44,6 @@ use crate::world::area::creature_tree::CreatureTree;
 use crate::world::area_index::{TeamMaps, find_index_by_x};
 use crate::world::state::object::ObjectType;
 
-/// An object's first-entry flag, in its `state`: 1 once it has been added to an area or restored from save data, after
-/// which no SPAWN is sent ([`World::add_to_area`]; a creature's +0xC54, a placeable's +0x6D0, a trigger's +0x500).
-pub const SPAWNED: &str = "spawned";
-
 /// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C0A4).
 pub const ENTER: i32 = 8;
 /// script.ldf's `EVENT_TYPE_EXIT`: the type `CCArea::RemoveObject` writes at +0x20 of its event (0x0068B14C).
@@ -442,18 +438,15 @@ impl World {
 
     /// An object added to its area (the class's add-to-area, vtable +0xF8: a creature's 0x006B6BC0, a placeable's
     /// 0x00750B10, a trigger's 0x0079B6B0; DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry"): EVENT_TYPE_SPAWN (3)
-    /// queued, its creator and target the object itself and no ints, when its first-entry flag ([`SPAWNED`]: +0xC54,
-    /// +0x6D0, +0x500) is 0 and the event is not in its disabled set (0x00698490(3), +0x28C); the flag then set to 1 either
-    /// way (0x006B6C87), before the object's SetLocation. Any other kind gets none.
+    /// queued, its creator and target the object itself and no ints, when its first-entry flag
+    /// ([`Lifecycle::spawned`](crate::world::state::object::Lifecycle::spawned): +0xC54, +0x6D0, +0x500) is 0 and the
+    /// event is not in its disabled set (0x00698490(3), +0x28C); the flag then set to 1 either way (0x006B6C87), before the
+    /// object's SetLocation. Any other kind has no such flag and gets none
+    /// ([`Object::lifecycle`](crate::world::state::object::Object::lifecycle)).
     pub fn add_to_area(&mut self, object: u32) {
         let Some(o) = self.objects.get_mut(&object) else { return };
-        if !matches!(
-            o.kind,
-            ObjectType::Creature | ObjectType::Placeable | ObjectType::Trigger
-        ) {
-            return;
-        }
-        let first = o.insert_state(SPAWNED, 1).unwrap_or(0) == 0;
+        let Some(lifecycle) = o.lifecycle_mut() else { return };
+        let first = !std::mem::replace(&mut lifecycle.spawned, true);
         if first && !o.disabled_events.contains(&crate::scripting::events::SPAWN) {
             let mut spawn = EventData::new(crate::scripting::events::SPAWN);
             spawn.target = object;
@@ -526,11 +519,12 @@ impl World {
         }
     }
 
-    /// An object restored from save data: its first-entry flag set (vtable +0x88 sets it to 1), so being added to its
-    /// area sends no SPAWN (DAOLib dev/LOAD_EVENTS.md "Never resent").
+    /// An object restored from save data: its first-entry flag set (its class's `LoadFromStruct`, vtable +0x88, sets it to
+    /// 1: `CCTrigger::LoadFromStruct` 0x0079A7E0 among them), so being added to its area sends no SPAWN (DAOLib
+    /// dev/LOAD_EVENTS.md "Never resent"). An object of another class has no such flag.
     pub fn mark_spawned(&mut self, object: u32) {
-        if let Some(o) = self.objects.get_mut(&object) {
-            o.insert_state(SPAWNED, 1);
+        if let Some(lifecycle) = self.objects.get_mut(&object).and_then(|o| o.lifecycle_mut()) {
+            lifecycle.spawned = true;
         }
     }
 
@@ -547,6 +541,62 @@ impl World {
         // `CCPlaceable::SetLocation` (0x00750B10): an active placeable stamps its patch where the area's grid is read.
         if self.get(object).is_some_and(|o| o.kind == ObjectType::Placeable) {
             self.placeable_entered(object);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::scripting::events::SPAWN;
+
+    /// The SPAWN events queued, each as (creator, target).
+    fn spawns(w: &mut World) -> Vec<(u32, u32)> {
+        std::iter::from_fn(|| w.next_given())
+            .filter(|q| q.event.kind == SPAWN)
+            .map(|q| (q.event.creator, q.event.target))
+            .collect()
+    }
+
+    /// When a creature, a placeable or a trigger is added to an area for the first time, it shall queue one SPAWN to
+    /// itself and mark its first entry; a later add, or one after a save's restore marked it, shall queue none; an object
+    /// of any other class shall queue none and has no first-entry flag. [`CCCreature::SetLocation` 0x006B6BC0 (+0xC54 at
+    /// 0x006B6C0D, set at 0x006B6C87), `CCPlaceable::SetLocation` 0x00750B10 (+0x6D0), `CCTrigger::SetLocation` 0x0079B6B0
+    /// (+0x500); `CCTrigger::LoadFromStruct` 0x0079A7E0 sets +0x500]
+    #[test]
+    fn a_first_entry_spawns_once_for_the_three_classes_alone() {
+        use ObjectType::*;
+        // (kind, has the flag)
+        let cases = [
+            (Creature, true),
+            (Placeable, true),
+            (Trigger, true),
+            (Waypoint, false),
+            (Sound, false),
+            (Store, false),
+            (Item, false),
+        ];
+        for (kind, flagged) in cases {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            let restored = w.add(kind, "r", "r", area, Vec3::ZERO);
+            while w.next_given().is_some() {}
+            let flag = |w: &World, id: u32| w.get(id).unwrap().lifecycle().map(|l| l.spawned);
+            assert_eq!(flag(&w, o), flagged.then_some(false), "{kind:?} as made");
+            w.add_to_area(o);
+            assert_eq!(
+                spawns(&mut w),
+                if flagged { vec![(o, o)] } else { vec![] },
+                "{kind:?} first"
+            );
+            assert_eq!(flag(&w, o), flagged.then_some(true), "{kind:?} marked");
+            w.add_to_area(o);
+            assert_eq!(spawns(&mut w), vec![], "{kind:?} again");
+            w.mark_spawned(restored);
+            w.add_to_area(restored);
+            assert_eq!(spawns(&mut w), vec![], "{kind:?} restored");
         }
     }
 }

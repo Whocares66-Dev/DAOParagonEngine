@@ -76,6 +76,8 @@ pub struct Placeable {
     /// Its BaseType (+0x638, a byte: 0 as made, 0x0074ED29), as the host read it at its template's load; none where the
     /// host gave none, when GetPlaceableBaseType reads the table itself.
     pub base_type: Option<i32>,
+    /// Its first entry (+0x6D0): 0 as made (0x0074ECB0).
+    pub lifecycle: crate::world::state::object::Lifecycle,
 }
 
 // `CCPlaceable`'s records, each a concern of the fields `CCPlaceable::InitFields` (0x0074EA90) makes: EBX is 0 and EBP -1 there.
@@ -118,10 +120,10 @@ crate::record! { Lock {
 /// (`CCTrigger` +0x460, +0x47C) are the same pair, each made by its own class.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Key {
-    /// KeyName (`CCPlaceable` +0x574): empty as made.
+    /// KeyName (`CCPlaceable` +0x574, `CCTrigger` +0x460): empty as made.
     pub name: String,
-    /// AutoRemoveKey (`CCPlaceable` +0x5E8), the word as stored (GetPlaceableAutoRemoveKey answers it whole), the key taken
-    /// where it is not 0.
+    /// AutoRemoveKey (`CCPlaceable` +0x5E8, `CCTrigger` +0x47C), the word as stored (GetPlaceableAutoRemoveKey answers it
+    /// whole), the key taken where it is not 0.
     pub auto_remove: i32,
 }
 
@@ -132,6 +134,16 @@ impl Key {
         Self {
             name: String::new(),
             auto_remove: AUTO_REMOVE_MADE,
+        }
+    }
+
+    /// A trigger's key as `CCTrigger::CCTrigger` (0x0079B0B0) makes it: no tag (+0x460, the empty wstring of 0x0079B133),
+    /// not removed on use (+0x47C stored 0 at 0x0079B150). `CCTrigger::ReadFields` (0x007993C0) reads KeyName over it and
+    /// AutoRemoveKey where the struct has one.
+    pub fn trigger() -> Self {
+        Self {
+            name: String::new(),
+            auto_remove: 0,
         }
     }
 }
@@ -291,6 +303,7 @@ impl Placeable {
             ("rooms", Value::Record(view(&self.rooms))),
             ("labels", Value::Record(view(&self.labels))),
             ("base_type", Value::MaybeInt(self.base_type)),
+            ("lifecycle", Value::Record(view(&self.lifecycle))),
         ]
     }
 
@@ -306,6 +319,7 @@ impl Placeable {
             "durability" => set(&mut self.durability, rest, value),
             "rooms" => set(&mut self.rooms, rest, value),
             "labels" => set(&mut self.labels, rest, value),
+            "lifecycle" => set(&mut self.lifecycle, rest, value),
             "base_type" => match value {
                 Value::Int(v) | Value::MaybeInt(Some(v)) => {
                     self.base_type = Some(v);
@@ -328,6 +342,7 @@ impl Placeable {
             "durability" => get(&self.durability, rest),
             "rooms" => get(&self.rooms, rest),
             "labels" => get(&self.labels, rest),
+            "lifecycle" => get(&self.lifecycle, rest),
             "base_type" => Some(crate::world::state::record::Value::MaybeInt(self.base_type)),
             _ => None,
         }
@@ -355,6 +370,7 @@ impl Placeable {
             .or_else(|| find::<Durability>("durability", key))
             .or_else(|| find::<Rooms>("rooms", key))
             .or_else(|| find::<Labels>("labels", key))
+            .or_else(|| find::<crate::world::state::object::Lifecycle>("lifecycle", key))
             .or_else(|| (key == "base_type").then_some(("base_type", "")))
     }
 }

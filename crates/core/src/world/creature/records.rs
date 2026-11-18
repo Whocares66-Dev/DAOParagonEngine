@@ -304,6 +304,7 @@ impl crate::game::combat::CreatureData {
             ("voice", R(view(&self.voice))),
             ("hostility", R(view(&self.hostility))),
             ("model_levels", R(view(&self.model_levels))),
+            ("lifecycle", R(view(&self.lifecycle))),
         ]
     }
 
@@ -326,6 +327,7 @@ impl crate::game::combat::CreatureData {
             "voice" => set(&mut self.voice, rest, value),
             "hostility" => set(&mut self.hostility, rest, value),
             "model_levels" => set(&mut self.model_levels, rest, value),
+            "lifecycle" => set(&mut self.lifecycle, rest, value),
             _ => false,
         }
     }
@@ -348,6 +350,7 @@ impl crate::game::combat::CreatureData {
             "voice" => get(&self.voice, rest),
             "hostility" => get(&self.hostility, rest),
             "model_levels" => get(&self.model_levels, rest),
+            "lifecycle" => get(&self.lifecycle, rest),
             _ => None,
         }
     }
@@ -378,6 +381,7 @@ impl crate::game::combat::CreatureData {
             .or_else(|| find::<Corpse>("corpse", key))
             .or_else(|| find::<Voice>("voice", key))
             .or_else(|| find::<Hostility>("hostility", key))
+            .or_else(|| find::<crate::world::state::object::Lifecycle>("lifecycle", key))
             .or_else(|| find::<ModelLevels>("model_levels", key))
     }
 }
