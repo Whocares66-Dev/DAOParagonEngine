@@ -118,14 +118,6 @@ pub(crate) fn set_group_hostility(w: &mut World, a: i32, b: i32, value: i32) {
     );
 }
 
-/// A command of the given type, for a creature's list.
-pub(crate) fn command(kind: i32) -> crate::game::commands::CommandData {
-    crate::game::commands::CommandData {
-        kind,
-        ..Default::default()
-    }
-}
-
 /// A creature in an area with Health's base 50 (so its total is 50) and its current 30.
 pub(crate) fn health_thirty_of_fifty(w: &mut World) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -147,10 +139,6 @@ pub(crate) fn set_health_current(w: &mut World, c: u32, value: f32) -> f32 {
     crate::world::properties::property_current(w, c, crate::game::combat::HEALTH)
 }
 
-pub(crate) fn current(w: &World, c: u32, property: i32) -> f32 {
-    crate::world::properties::property_current(w, c, property)
-}
-
 /// A creature holding `ranks` as its class list (+0x544), as a save loads it.
 pub(crate) fn creature_with_ranks(w: &mut World, ranks: &[(i32, i32)]) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
@@ -161,89 +149,4 @@ pub(crate) fn creature_with_ranks(w: &mut World, ranks: &[(i32, i32)]) -> u32 {
 /// The creature's class list as it stands.
 pub(crate) fn ranks_of(w: &World, c: u32) -> Vec<(i32, i32)> {
     w.get(c).unwrap().creature.class_ranks.clone()
-}
-
-/// ShowAsAllyOnMap (0x006665C0) on `o` with `v`, run by the hero.
-pub(crate) fn show_as_ally_on_map(w: &mut World, o: u32, v: i32) -> Vec<Value> {
-    let hero = w.hero();
-    call(
-        w,
-        hero,
-        crate::scripting::commands::names::SHOW_AS_ALLY_ON_MAP,
-        &[O(o), I(v)],
-    )
-}
-
-/// An item of no base, held by `holder` in its own list (not the party's pack).
-pub(crate) fn held_item(w: &mut World, holder: u32) -> u32 {
-    let item = w.add(
-        ObjectType::Item,
-        "i",
-        "i",
-        crate::scripting::value::OBJECT_INVALID,
-        Vec3::ZERO,
-    );
-    let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
-    data.owner = holder;
-    w.get_mut(item).unwrap().item = Some(data);
-    w.get_mut(holder).unwrap().inventory.push(item);
-    item
-}
-
-/// An item of no base held by nothing, added to `to`; answers it and who was told INVENTORY_ADDED of it (queued: no 0x400).
-pub(crate) fn told_of_add(w: &mut World, to: u32) -> (u32, Vec<u32>) {
-    let item = w.add(
-        ObjectType::Item,
-        "i",
-        "i",
-        crate::scripting::value::OBJECT_INVALID,
-        Vec3::ZERO,
-    );
-    w.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(
-        &crate::game::items::ItemTemplate::default(),
-    ));
-    crate::scripting::commands::Functions::new(w).add_item(item, to);
-    let told = w
-        .pending_events()
-        .into_iter()
-        .filter(|(_, q)| q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED && q.event.objects == [item])
-        .map(|(to, _)| to)
-        .collect();
-    (item, told)
-}
-
-/// A creature, its weapon-set record 0 (one weapon, drawn with the main hand), with one queued command that is not static.
-pub(crate) fn loaded_creature() -> (World, u32) {
-    let mut w = World::default();
-    let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-    w.get_mut(c)
-        .unwrap()
-        .creature
-        .combat
-        .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(0));
-    w.add_command(
-        c,
-        crate::game::commands::CommandData {
-            kind: crate::game::commands::SHEATHING,
-            ..Default::default()
-        },
-    );
-    (w, c)
-}
-
-/// `OnCreated` (0x006C2010) run on `c`, as a creature's load ends.
-pub(crate) fn created(w: &mut World, c: u32) {
-    crate::world::creature::model_loaded::on_created(&mut crate::scripting::commands::Functions::new(w), c);
-}
-
-/// A creature as `CCCreature::InitMembers` (0x006B4070) makes it, its combat data fresh from `CCCombatData::CCCombatData`
-/// (0x007C37A0): nothing set on it.
-pub(crate) fn made() -> (World, u32) {
-    let mut w = World::default();
-    let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-    (w, c)
-}
-
-pub(crate) fn creature(w: &mut World) -> u32 {
-    w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO)
 }
