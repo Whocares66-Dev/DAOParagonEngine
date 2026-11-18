@@ -57,8 +57,9 @@
 //! 1. Settled: the frame's client pass comes before the drain (queue.rs, #536).
 //! 2. Lines the exe never writes. Paragon's log carries a missing event script's "no script <name> for event <type> of
 //!    <object>" (events.rs `deliver`, the HandleEvent path), a missing list script's "no list script <name>"
-//!    (list_scripts.rs `run_due`) and a failed nested script's "Deprecated_ExecuteScript <name>: <error>"
-//!    (commands/machine/scripts.rs); the exe's miss runs nothing and logs nothing (`RunScript` 0x00A31E70, `LoadScript`
+//!    (list_scripts.rs `run_due`); a failed nested or handed script's "Deprecated_ExecuteScript <name>: <error>"
+//!    (commands/machine/scripts.rs), "HandleEvent <name>: <error>" and "HandleEvent_String <name>: <error>" are notes
+//!    for the host's log (`Game::note`), not print lines; the exe's miss runs nothing and logs nothing (`RunScript` 0x00A31E70, `LoadScript`
 //!    0x00A2DC10) and ExecuteScript drops RunScript's answer unlogged (0x00653EA8, 0x00653ECC). The requirements read
 //!    the scripts' own lines and leave these out.
 //! 3. SHRIGHT of a negative int, and USHRIGHT: Paragon shifts with `wrapping_shr` (machine.rs), where the exe's are

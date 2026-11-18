@@ -78,10 +78,10 @@ impl Functions<'_> {
             machine.run(&script, inner)
         });
         // EXECUTESCRIPT drops RunScript's answer (the CALL at 0x00653EA8, EAX unread before `XOR EAX,EAX` at
-        // 0x00653ECC): a script that aborts ends alone, and the caller goes on. Its error is logged, as an
+        // 0x00653ECC): a script that aborts ends alone, and the caller goes on. Its error is a note for the host's log, as an
         // event script's is (`run_event_script`).
         if let Err(e) = result {
-            self.game.print(format!("Deprecated_ExecuteScript {name}: {e}"));
+            self.game.note(format!("Deprecated_ExecuteScript {name}: {e}"));
         }
         Ok(())
     }

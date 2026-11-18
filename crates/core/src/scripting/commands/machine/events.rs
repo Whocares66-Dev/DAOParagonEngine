@@ -244,7 +244,7 @@ impl Functions<'_> {
         // each dropping `CVirtualMachine::RunScript`'s EAX (0x0067BFDF, 0x005FE86F, 0x006986A0), and HANDLEEVENT
         // answers 0 (`XOR EAX,EAX` at 0x006588BF). A handed script that fails ends alone; this one goes on.
         if let Err(error) = self.hand_on(caller, e, &name) {
-            self.game.print(format!("HandleEvent {name}: {error}"));
+            self.game.note(format!("HandleEvent {name}: {error}"));
         }
         Ok(())
     }

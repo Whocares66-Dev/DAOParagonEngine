@@ -80,7 +80,7 @@ impl Functions<'_> {
         // As HANDLEEVENT, no answer is read from the run (the CALLs at 0x006589D3, 0x00658A11 and 0x00658A4B
         // return nothing; `XOR EAX,EAX` at 0x00658A77): a handed script that fails ends alone.
         if let Err(error) = self.hand_on(caller, e, &name) {
-            self.game.print(format!("HandleEvent_String {name}: {error}"));
+            self.game.note(format!("HandleEvent_String {name}: {error}"));
         }
         Ok(())
     }
