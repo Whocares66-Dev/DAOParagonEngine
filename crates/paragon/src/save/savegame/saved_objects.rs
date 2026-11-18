@@ -469,10 +469,14 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         // and PickLock (+0x5E0), a lock changed since the template's staying so. The trap's detection and disarm difficulties
         // (+0x644, +0x648; 16260, 16261) too, where the record has them: else the template's stay.
         if let Some(d) = p.detect_check {
-            o.insert_state("trap_detection_difficulty", d);
+            if let Some(h) = o.placeable.as_mut() {
+    h.trap.checks.detection = d;
+}
         }
         if let Some(d) = p.disarm_check {
-            o.insert_state("trap_disarm_difficulty", d);
+            if let Some(h) = o.placeable.as_mut() {
+    h.trap.checks.disarm = d;
+}
         }
         o.insert_state("max_health", p.max_health as i32);
         o.insert_state(paragon_core::world::objects::placeables::TREASURE_RANK, p.rank);
@@ -978,8 +982,12 @@ mod tests {
     fn load_from_struct_0x0074fe30_trap_difficulties_only_where_saved() {
         let (mut world, id) = placeable_in_world();
         let o = world.get_mut(id).unwrap();
-        o.insert_state("trap_detection_difficulty", 5);
-        o.insert_state("trap_disarm_difficulty", 6);
+        if let Some(h) = o.placeable.as_mut() {
+    h.trap.checks.detection = 5;
+}
+        if let Some(h) = o.placeable.as_mut() {
+    h.trap.checks.disarm = 6;
+}
         let saved = SavedPlaceable {
             active: true,
             detect_check: Some(9),

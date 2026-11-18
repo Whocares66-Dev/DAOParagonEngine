@@ -1648,7 +1648,9 @@ fn a_visual_effects_location_and_the_traps() {
     let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
     let trigger = world.add(ObjectType::Trigger, "g", "g", area, Vec3::ZERO);
     for o in [trap, trigger] {
-        world.get_mut(o).unwrap().insert_state("trap_detection_difficulty", 12);
+        if let Some(h) = world.get_mut(o).unwrap().placeable.as_mut() {
+    h.trap.checks.detection = 12;
+}
         run(
             &mut world,
             me,

@@ -35,7 +35,7 @@ pub const PLACEABLE_MASK: u32 = 0x04;
 /// is taken so (the caller sends no USE). A user that is not a creature, or a placeable with TrapFlag 0, is left to
 /// the use.
 pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
-    let trapped = world.get(target).is_some_and(|p| p.state.get(TRAP_FLAG) == Some(&1));
+    let trapped = world.get(target).is_some_and(|p| p.placeable.as_ref().map(|h| h.trap.flag).as_ref() == Some(&1));
     let creature = world.get(user).is_some_and(|u| u.kind == ObjectType::Creature);
     if !trapped || !creature {
         return false;

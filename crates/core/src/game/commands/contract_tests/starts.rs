@@ -898,7 +898,9 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
 #[test]
 fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     let (mut w, door, user) = door_and_user();
-    w.get_mut(door).unwrap().insert_state(TRAP_FLAG, 1);
+    if let Some(h) = w.get_mut(door).unwrap().placeable.as_mut() {
+        h.trap.flag = 1;
+    }
     assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
     let due = w.take_due_for_test();
     let sprung: Vec<(u32, u32)> = due
