@@ -1,10 +1,13 @@
 //! Objects in a shape (a sphere, a cone, a rectangle) as the engine measures them, facing along a direction, and the
 //! cluster of enemies an ability's area would take.
 
+use crate::ai::movement;
+use crate::game::combat;
 use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
+use crate::world::area::creature_tree;
 use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
@@ -20,9 +23,7 @@ pub(super) const STEALTH_RADIUS: f32 = 3.0;
 
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
 /// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
-/// 0 with no tables at hand.
-fn ability_radius(data: Option<&dyn Data>, ability: i32) -> f32 {
-    let Some(d) = data else { return 0.0 };
+fn ability_radius(d: &dyn Data, ability: i32) -> f32 {
     let index = d.m2da_int(1, "AOE_Idx", ability, "").unwrap_or(0);
     let radius = if index != 0 {
         d.m2da_float(96, "Radius", index, "").unwrap_or(0.0)
@@ -69,7 +70,7 @@ pub(super) fn facing_along(x: f32, y: f32) -> f32 {
 ///   (every row but Ballista 2's) ends where the exe's next update does; [`super::placeables::placeable_update_turn`] goes on
 ///   each frame), anything else is set to it (`CCObject::SetFacing(float)` 0x00699EB0),
 ///   north for a vertical `d`.
-pub(crate) fn apply_facing(world: &mut World, data: Option<&dyn Data>, id: u32, d: Vec3) {
+pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec3) {
     let Some(o) = world.get_mut(id) else { return };
     if !o.is_active() {
         o.orientation = d;
@@ -77,14 +78,14 @@ pub(crate) fn apply_facing(world: &mut World, data: Option<&dyn Data>, id: u32, 
     }
     match o.kind {
         ObjectType::Creature => {
-            let Some(Vec3 { x, y, z: _ }) = crate::ai::movement::desired_facing_along(d) else {
+            let Some(Vec3 { x, y, z: _ }) = movement::desired_facing_along(d) else {
                 return;
             };
             o.set_facing(facing_along(x, y));
         }
         ObjectType::Placeable => {
             super::placeables::placeable_set_facing_angle(world, id, facing_along(d.x, d.y));
-            super::placeables::placeable_update_turn(world, data, id, 0.0);
+            super::placeables::placeable_update_turn(world, Some(tables), id, 0.0);
         }
         _ => o.set_facing(facing_along(d.x, d.y)),
     }
@@ -197,7 +198,8 @@ pub(super) fn kind_of(bit: i32) -> Option<ObjectType> {
 /// is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal space its
 /// slot 39, 0x9C).
 pub(crate) fn filter_or_get_objects_in_shape(
-    game: &crate::game::Game<'_>,
+    world: &World,
+    tables: &dyn Data,
     among: Option<Vec<u32>>,
     kind: i32,
     shape: i32,
@@ -206,18 +208,18 @@ pub(crate) fn filter_or_get_objects_in_shape(
     b: f32,
     exclude_dead: bool,
 ) -> Vec<Value> {
-    let mut ids = among.unwrap_or_else(|| match game.world.get(l.area) {
-        Some(area) if area.kind == ObjectType::Area => game.world.objects_by_x(l.area),
+    let mut ids = among.unwrap_or_else(|| match world.get(l.area) {
+        Some(area) if area.kind == ObjectType::Area => world.objects_by_x(l.area),
         _ => Vec::new(),
     });
     ids.retain(|&id| {
-        game.world.get(id).is_some_and(|o| {
+        world.get(id).is_some_and(|o| {
             o.is_active()
                 && o.kind.bit() & kind != 0
-                && !(exclude_dead && game.world.is_dead(id))
+                && !(exclude_dead && world.is_dead(id))
                 && in_shape(
                     o.position,
-                    crate::game::combat::attack::reach::space_of_target(game.world, game.tables(), id),
+                    crate::game::combat::attack::reach::space_of_target(world, tables, id),
                     shape,
                     l,
                     a,
@@ -245,7 +247,8 @@ pub(crate) fn filter_or_get_objects_in_shape(
 /// orientation 0, in the creator's area; the default (area none) where there is none, or when the best was seeded by
 /// the first candidate (`cmp [best],0; jle` 0x00672043).
 pub(crate) fn cluster_center(
-    game: &mut crate::game::Game<'_>,
+    world: &mut World,
+    tables: &dyn Data,
     creator: u32,
     ability: i32,
     size: i32,
@@ -255,13 +258,13 @@ pub(crate) fn cluster_center(
         area: OBJECT_INVALID,
         ..Location::default()
     };
-    let Some(me) = game.world.get(creator) else {
+    let Some(me) = world.get(creator) else {
         return none;
     };
     let Some(perception) = me.creature_data().map(|c| &c.perception) else {
         return none;
     };
-    if game.world.get(me.area).is_none() {
+    if world.get(me.area).is_none() {
         return none;
     }
     let (area, at) = (me.area, me.position);
@@ -269,28 +272,26 @@ pub(crate) fn cluster_center(
         r if r > 0.0 => r,
         _ => crate::game::combat::perception::DEFAULT_RANGE,
     };
-    let radius = ability_radius(game.tables, ability);
+    let radius = ability_radius(tables, ability);
     // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
     // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).
     // One killed since the rebuild is in the list, and held out of the clusters below as the exe holds it (slot 0x1D0).
     // The query is made with the mask of the creator's room (`GetRoomById` of its +0x150, +0x278, 0x00671BD2).
-    let query = game
-        .tables
-        .and_then(|d| d.rooms_seen(game.world, creator))
+    let query = tables
+        .rooms_seen(world, creator)
         .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    let found: Vec<(u32, Vec3, bool, bool)> =
-        crate::world::area::creature_tree::creatures_near(game.world, area, query, at, range)
-            .into_iter()
-            .filter_map(|id| game.world.get(id).map(|o| (id, o)))
-            .filter(|&(_, o)| {
-                    o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0)
-                        || at.distance(o.position) <= STEALTH_RADIUS
-                })
-            .map(|(id, o)| {
-                let hostile = crate::game::combat::hostile_to(game.world, creator, id);
-                (id, o.position, hostile, game.world.creature_dead(id))
-            })
-            .collect();
+    let found: Vec<(u32, Vec3, bool, bool)> = creature_tree::creatures_near(world, area, query, at, range)
+        .into_iter()
+        .filter_map(|id| world.get(id).map(|o| (id, o)))
+        .filter(|&(_, o)| {
+            o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0)
+                || at.distance(o.position) <= STEALTH_RADIUS
+        })
+        .map(|(id, o)| {
+            let hostile = combat::hostile_to(world, creator, id);
+            (id, o.position, hostile, world.creature_dead(id))
+        })
+        .collect();
     let n = found.len();
     // Each seed's distances to the candidates after it, kept as the exe keeps them (zero where never worked out).
     let mut seen = vec![vec![0.0f32; n]; n];
@@ -340,7 +341,7 @@ pub(crate) fn cluster_center(
         let score = enemies - allies;
         if enemies >= size && score >= best.as_ref().map_or(-1, |b| b.1) {
             // `IMUL` (0x0067200B): the product wraps.
-            if game.world.random_below(100) < allies.wrapping_mul(ally_fail) {
+            if world.random_below(100) < allies.wrapping_mul(ally_fail) {
                 continue;
             }
             best = Some((seed, score, members, ally));

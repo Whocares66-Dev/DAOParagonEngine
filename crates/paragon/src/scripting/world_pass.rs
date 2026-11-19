@@ -200,7 +200,7 @@ impl Core<'_, '_> {
             return Vec::new();
         };
         let data = crate::scripting::install_data::InstallData::new(&self.install.0, None);
-        world.area_doors(hero_area, Some(&data))
+        world.area_doors(hero_area, &data)
     }
 
     /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts

@@ -704,6 +704,25 @@ pub(super) fn call_declared(w: &mut World, command: u16, args: &[Value]) -> Vec<
     machine.stack().to_vec()
 }
 
+/// A script command run by `caller` over an install whose every template loads ([`crate::test_support::EveryTemplate`]),
+/// as CreateObject needs one; what it leaves on the stack.
+pub(super) fn call_made(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+    use crate::scripting::machine::{Machine, Op};
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut f = functions(w);
+    f.game.tables = Some(&crate::test_support::EveryTemplate);
+    machine.run(&script, &mut f).expect("the command runs");
+    machine.stack().to_vec()
+}
+
 /// `c`'s template declaring its local int `name` as `value`, as the template's load leaves it.
 pub(super) fn declared_int(w: &mut World, c: u32, name: &str, value: i32) {
     w.get_mut(c)
@@ -2087,7 +2106,7 @@ pub(super) fn read_area(w: &mut World, tag: &str, restored: bool) -> (u32, [u32;
 
 /// The objects of `areas` made and waiting for their models entering their areas (`CCArea::AddWaitingObjects` 0x0067F420).
 pub(super) fn waiting_enter(w: &mut World, areas: &[u32]) {
-    w.enter_waiting_objects(areas, None);
+    w.enter_waiting_objects(areas, &crate::game::NoTables);
 }
 
 /// The ids the SPAWN events due now go to, in the queue's order.
@@ -2696,7 +2715,7 @@ pub(super) fn door(w: &mut World, area: u32, state: i32) -> u32 {
         h.rooms.room_2 = 3;
     }
     o.placeable.as_mut().expect("a placeable's").load(state);
-    w.enter_waiting_objects(&[area], Some(&Doors));
+    w.enter_waiting_objects(&[area], &Doors);
     id
 }
 
@@ -2709,7 +2728,7 @@ pub(super) fn rooms_frame(
     party: &[i32],
     dt: f32,
 ) -> bool {
-    let worked = w.update_area_rooms(area, rooms, party, false, Some(&Doors)).is_some();
+    let worked = w.update_area_rooms(area, rooms, party, false, &Doors).is_some();
     rooms.advance_fades(dt);
     worked
 }
@@ -3024,8 +3043,20 @@ pub(super) fn save_entry(
     kind: i32,
     cells: Option<&crate::test_support::TableRows>,
 ) -> Option<(String, String, u32)> {
-    let data = cells.map(|c| c as &dyn crate::world::game::Data);
-    crate::world::transition::module_write_to_save_entry(w, kind, data).map(|e| (e.area_list, e.area, e.creature))
+    let held = cells.map(entry_table);
+    let tables: &dyn crate::world::game::Data = held.as_ref().map_or(&crate::game::NoTables, |t| t);
+    crate::world::transition::module_write_to_save_entry(w, kind, tables).map(|e| (e.area_list, e.area, e.creature))
+}
+
+/// The install's post-campaign entry table (`POST_CAMPAIGN_ENTRY_TABLE`) holding `cells`: its one row, as the shipped table
+/// has it, so the save's readers find the table.
+fn entry_table(cells: &crate::test_support::TableRows) -> crate::test_support::TableRows {
+    use crate::world::transition::{POST_CAMPAIGN_ENTRY_ROW, POST_CAMPAIGN_ENTRY_TABLE};
+    let mut table = cells.clone();
+    table
+        .ids
+        .push((POST_CAMPAIGN_ENTRY_TABLE, vec![POST_CAMPAIGN_ENTRY_ROW]));
+    table
 }
 
 /// A world in the loading mode (the save worker's) whose hero stands active and alive in its area at `at`, facing +x,
@@ -3055,9 +3086,9 @@ pub(super) fn hero_record(
     kind: i32,
     cells: Option<&crate::test_support::TableRows>,
 ) -> Option<([f32; 3], [f32; 4])> {
-    let mut f = functions(w);
-    f.game.tables = cells.map(|c| c as &dyn crate::world::game::Data);
-    crate::world::transition::game_mode_loading_worker_hero_place(&mut f.game, kind)
+    let held = cells.map(entry_table);
+    let tables: &dyn crate::world::game::Data = held.as_ref().map_or(&crate::game::NoTables, |t| t);
+    crate::world::transition::game_mode_loading_worker_hero_place(w, tables, kind)
 }
 
 /// The quaternion an object facing along `facing` is saved with.
@@ -3254,9 +3285,11 @@ pub(super) fn rejoins_pool(w: &mut World, area: u32, id: u32) {
 /// `templates`, every template loading with defaults otherwise.
 pub(super) fn make_pool_creatures(w: &mut World, area: u32, templates: bool) {
     let mut f = functions(w);
-    if templates {
-        f.game.tables = Some(&Templates);
-    }
+    f.game.tables = Some(if templates {
+        &Templates
+    } else {
+        &crate::test_support::EveryTemplate
+    });
     crate::world::objects::create::create_pool_creatures(&mut f.game, area);
 }
 
@@ -3412,7 +3445,7 @@ pub(super) fn rooms_update(
     party: &[i32],
     cut: bool,
 ) -> Option<Vec<i32>> {
-    w.update_area_rooms(area, rooms, party, cut, Some(&Doors))
+    w.update_area_rooms(area, rooms, party, cut, &Doors)
 }
 
 /// The rooms' fades stepped by `seconds` (`CRoom::UpdateDarkness` 0x005D2DF0 over each room).
@@ -3459,14 +3492,14 @@ pub(super) fn door_in(w: &mut World, area: u32, pair: (i32, i32), state: i32) ->
         h.rooms.room_2 = pair.1;
     }
     o.placeable.as_mut().expect("a placeable's").load(state);
-    w.enter_waiting_objects(&[area], Some(&Doors));
+    w.enter_waiting_objects(&[area], &Doors);
     id
 }
 
 /// The doors `area` has registered, each its pair of rooms (the lower first) and whether it blocks sight now
 /// (`CCArea::GetDoorsBetweenRooms` 0x00685100, `CCPlaceable::DoorBlocks` 0x0074BCC0).
 pub(super) fn doors_of(w: &World, area: u32) -> Vec<((i32, i32), bool)> {
-    w.area_doors(area, Some(&Doors))
+    w.area_doors(area, &Doors)
         .into_iter()
         .map(|d| (d.pair, d.blocks))
         .collect()
@@ -3474,7 +3507,7 @@ pub(super) fn doors_of(w: &World, area: u32) -> Vec<((i32, i32), bool)> {
 
 /// Whether the step between rooms `a` and `b` is blocked by `area`'s doors (every door of the pair blocking).
 pub(super) fn step_blocked(w: &World, area: u32, a: i32, b: i32) -> bool {
-    crate::world::rooms::pair_blocked(&w.area_doors(area, Some(&Doors)), a, b)
+    crate::world::rooms::pair_blocked(&w.area_doors(area, &Doors), a, b)
 }
 
 /// Whether sight reaches room `to` from room `from` over `rooms`' layout, the steps blocked where `blocked` says

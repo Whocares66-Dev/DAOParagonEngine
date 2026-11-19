@@ -59,6 +59,7 @@ use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::placeables;
+use crate::world::placement;
 use crate::world::state::object::{Object, ObjectType};
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right
@@ -252,7 +253,7 @@ const PAST_SLOTS_SAFE_REACH: f32 = 4.0;
 /// - 0x00760888, the direction's z in the length test: the host's `Motion::direction` is the way in x and y alone, so
 ///   the z term is 0.
 /// - 0x00760927, the search's area: the exe asks the leader's area, and the probe here lists the creatures of the
-///   follower's ([`crate::scripting::commands::Functions::safe_probe`]). They differ only for a creature in another area than the controlled one,
+///   follower's ([`crate::world::placement::safe_probe`]). They differ only for a creature in another area than the controlled one,
 ///   on a slot past the table: `PartyFollow::Update` (0x00760DC0) asks for no slot past 10, so only a script's
 ///   GetFollowerWouldBeLocation (0x00666650) of a creature in neither list could, and the party travels together.
 /// - 0x0076090C, `Movement` of a null follower (an id naming no creature given to GetFollowerWouldBeLocation,
@@ -280,7 +281,9 @@ pub fn would_be_location(
         }
         _ => {
             let data = in_area(leader).then_some(game.tables());
-            let probe = through_functions(game, |f| crate::world::placement::safe_probe(&f.game, follower, true));
+            let probe = through_functions(game, |f| {
+                placement::safe_probe(f.game.world, f.game.tables(), follower, true)
+            });
             match data.and_then(|d| d.safe_search_beyond(leader_at, 0.0, PAST_SLOTS_SAFE_REACH, &probe)) {
                 Some(
                     crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p),
@@ -471,7 +474,9 @@ pub fn arrival_reach(
     }
     let away =
         reach::per_space(game.world, game.tables(), leader) + reach::per_space(game.world, game.tables(), follower);
-    let probe = through_functions(game, |f| crate::world::placement::safe_probe(&f.game, follower, true));
+    let probe = through_functions(game, |f| {
+        placement::safe_probe(f.game.world, f.game.tables(), follower, true)
+    });
     match data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe) {
         Some(crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p)) => p,
         _ => spot,
@@ -897,7 +902,7 @@ pub fn follow_update(game: &mut Game<'_>, ground: Option<Ground>) {
         // jump's second vector.
         let tables = game.tables();
         game.world
-            .queue_jump_to_location(Some(tables), follower, spot, area, true, true, false);
+            .queue_jump_to_location(tables, follower, spot, area, true, true, false);
     }
 }
 

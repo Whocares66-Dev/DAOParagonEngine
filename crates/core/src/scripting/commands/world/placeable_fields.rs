@@ -9,6 +9,7 @@ use crate::scripting::value::Value;
 use crate::tables::placeable_types;
 use crate::world::World;
 use crate::world::objects::placeable::Placeable;
+use crate::world::objects::script_commands;
 use crate::world::objects::script_commands::{FIELDS, TEXTS};
 use crate::world::objects::script_commands::{NOT_PLACEABLE, OBJECT_ONLY, PLACEABLE_ONLY};
 use crate::world::state::object::ObjectType;
@@ -82,7 +83,7 @@ impl Functions<'_> {
             (SET_PLACEABLE_STATE, _) => self.set_placeable_state(o, v),
             (SET_TRAP_DETECTED, _) => self.set_trap_detected(o, v),
             (_, Some(crate::world::objects::script_commands::HEALTH_PATH)) => {
-                crate::world::objects::script_commands::set_health(&mut self.game, o, v)
+                script_commands::set_health(&mut self.game, o, v)
             }
             (_, Some(key)) => {
                 if let Some(o) = self.game.world.get_mut(o) {

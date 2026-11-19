@@ -758,7 +758,7 @@ pub(crate) fn controller_move(
 ) -> Vec3 {
     let mut f = paragon_core::scripting::delivery::functions(&mut script.0);
     f.game.tables = data;
-    let capsule = paragon_core::world::placement::controller_of(&f.game, object);
+    let capsule = paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), object);
     let others = paragon_core::ai::movement::obstacles(&f, object, positions, next.core());
     // A step that found no ground left the capsule apart from the creature: it starts from there.
     let start = walker
@@ -784,7 +784,8 @@ pub(crate) fn controller_move(
         // keeps its z, and the snap (0x006B1790 with 0) puts the capsule on the ground there, or at the
         // nearest safe place where it overlaps something, which the creature then takes too.
         let kept = Vec3::new(stepped.feet.x, stepped.feet.y, at.z);
-        let snapped = paragon_core::world::placement::snap_placement(&f.game, object, kept.core()).glam();
+        let snapped =
+            paragon_core::world::placement::snap_placement(f.game.world, f.game.tables(), object, kept.core()).glam();
         let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 {
             snapped
         } else {

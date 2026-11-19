@@ -94,7 +94,7 @@ fn create_objects_script_takes_the_templates_place_unless_empty() {
         script: "wolf_script",
         ..Made::of(CREATURE_BIT, "wolf")
     };
-    let wolf = create(&mut w, None, made, spot(here));
+    let wolf = create(&mut w, Some(&crate::test_support::EveryTemplate), made, spot(here));
     assert_eq!(
         made_as(&w, wolf).2,
         "wolf_script",
@@ -111,7 +111,7 @@ fn a_new_creature_never_keeps_no_perm_death() {
         no_perm_death: 1,
         ..Made::of(CREATURE_BIT, "wolf")
     };
-    let id = create(&mut w, None, made, spot(here));
+    let id = create(&mut w, Some(&crate::test_support::EveryTemplate), made, spot(here));
     assert_ne!(id, OBJECT_INVALID);
     assert_eq!(state_of(&w, id, "creature.profile.no_permanent_death"), Some(0));
 }
@@ -124,7 +124,12 @@ fn create_object_without_a_controlled_creature_makes_nothing() {
     let here = area(&mut w, "area");
     let before = object_count(&w);
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(here)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(here)
+        ),
         OBJECT_INVALID
     );
     assert_eq!(object_count(&w), before);
@@ -147,7 +152,7 @@ fn the_create_object_command_pushes_the_creature_made_at_the_location() {
         Value::Int(1),
         Value::Int(0),
     ];
-    let made = call(&mut w, here, CREATE_OBJECT, &cells);
+    let made = call_made(&mut w, here, CREATE_OBJECT, &cells);
     let [Value::Object(dog)] = made[..] else {
         panic!("{made:?}")
     };

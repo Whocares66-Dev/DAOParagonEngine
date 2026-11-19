@@ -10,10 +10,23 @@ use crate::scripting::commands::names::{
     SET_TRAP_DETECTED,
 };
 
+use crate::ai::ai_level;
+use crate::animation::sync_align;
+use crate::game::Game;
+use crate::game::effects::record;
+use crate::game::effects::suspend;
+use crate::game::effects::sync_pair;
+use crate::game::party::membership;
+use crate::scripting::delivery;
+use crate::scripting::delivery::through_functions;
 use crate::scripting::machine::Machine;
+use crate::scripting::strings;
 use crate::scripting::value::Value;
 use crate::world::World;
+use crate::world::creature::effect_queries;
 use crate::world::game::Data;
+use crate::world::objects::placeables;
+use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
 /// What `ScriptCommand::SETLOCATIONFACING` (0x0065B6F0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
@@ -86,7 +99,7 @@ pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
     (GET_TRAP_DISARM_DIFFICULTY, 0, "placeable.trap.checks.disarm", 0),
     (GET_TRAP_DETECTION_DIFFICULTY, 0, "placeable.trap.checks.detection", 0),
     (PRINT_INTEGER, 751, "map_marker.plot_giver", 0),
-    // SetPlaceableHealth 0x0065A250 (`Functions::set_health`: the object's slot 0x124, a creature's or a placeable's).
+    // SetPlaceableHealth 0x0065A250 (`script_commands::set_health`: the object's slot 0x124, a creature's or a placeable's).
     (PRINT_INTEGER, 234, HEALTH_PATH, 0),
     // Whether a conversation is set on it (the template's, which the host says; ForScript_HasConversation 0x00A29F60 reads the byte +0x21).
     (HAS_CONVERSATION, 0, "has_conversation", 0),
@@ -170,14 +183,14 @@ pub const VFX_INSTANT_LAST_MODEL_LEVEL: i32 = 2;
 /// as its creator is added to the object's effects holder (`SEffectsHolder::AddEffect` 0x007A1A20, the holder's
 /// 0x007A1920): an instant visual is never kept, so it goes to the host to play once (`visuals::Order::PlayOnce`). The
 /// host calls this where its clip raises the event.
-pub fn anim_event_vfx_instant(game: &mut crate::game::Game<'_>, object: u32, text: &str) {
-    let row = crate::scripting::strings::wcstol(text);
+pub fn anim_event_vfx_instant(game: &mut Game<'_>, object: u32, text: &str) {
+    let row = strings::wcstol(text);
     if row == 0 || game.world.get_model_lod_level(object) > VFX_INSTANT_LAST_MODEL_LEVEL {
         return;
     }
     // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
     let creator = crate::game::effects::creator_of(game.world, object);
-    let mut e = crate::game::effects::record::new_effect(
+    let mut e = record::new_effect(
         game.world,
         game.tables,
         crate::game::effects::TYPE_VISUAL_EFFECT,
@@ -193,7 +206,7 @@ pub fn anim_event_vfx_instant(game: &mut crate::game::Game<'_>, object: u32, tex
 /// 0x00698CD0) run inside the call, between the visuals' stop and the clear of the commands.
 ///
 /// [`World::set_active`]: crate::world::World::set_active
-pub(crate) fn set_active(game: &mut crate::game::Game<'_>, o: u32, active: bool) {
+pub(crate) fn set_active(game: &mut Game<'_>, o: u32, active: bool) {
     let data = game.tables;
     game.world.set_active_with(data, o, active);
 }
@@ -212,7 +225,7 @@ pub(crate) fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
 /// kills at 0 as any health change does; a placeable's `CCPlaceable::SetCurrentHealth` (0x0074E8E0). Any other object
 /// gets its own class's slot 0x124, while GetHealth's slot 0x120 answers a waypoint 1 and every other object -1
 /// (`properties::health_of`), so Paragon stores no value for it.
-pub fn set_health(game: &mut crate::game::Game<'_>, o: u32, value: i32) {
+pub fn set_health(game: &mut Game<'_>, o: u32, value: i32) {
     let value = i32::from(value as i16); // 0x0065A298
     match game.world.object(o).map(|x| x.kind) {
         Some(ObjectType::Creature) => {
@@ -224,9 +237,7 @@ pub fn set_health(game: &mut crate::game::Game<'_>, o: u32, value: i32) {
                 value as f32,
             );
         }
-        Some(ObjectType::Placeable) => {
-            crate::scripting::delivery::through_functions(game, |f| f.set_placeable_current_health(o, value))
-        }
+        Some(ObjectType::Placeable) => through_functions(game, |f| f.set_placeable_current_health(o, value)),
         _ => {}
     }
 }
@@ -245,7 +256,7 @@ impl World {
     /// dev/PARTY.md). False where there is no such object.
     pub(crate) fn queue_jump_to_location(
         &mut self,
-        data: Option<&dyn Data>,
+        tables: &dyn Data,
         object: u32,
         position: Vec3,
         area: u32,
@@ -271,8 +282,8 @@ impl World {
         };
         command.set_flag(0, reachable);
         // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it (0x0073CD10).
-        let mut f = crate::scripting::delivery::functions(self);
-        f.game.tables = data;
+        let mut f = delivery::functions(self);
+        f.game.tables = Some(tables);
         crate::game::commands::queue::queue_new_command(&mut f.game, object, command, -1, front)
     }
 
@@ -287,7 +298,7 @@ impl World {
     /// The deactivating tail's `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A) needs the effects' tables to
     /// say what is sync: a caller without them has it asked of the holder ([`HolderEffects::RemoveSync`], which the host runs
     /// with the tables, after the clear of the commands and not before it); one with them calls
-    /// [`Functions::set_active`], which runs it where the exe does. So does the activation's snap (`CreatePhysicsController`
+    /// [`set_active`], which runs it where the exe does. So does the activation's snap (`CreatePhysicsController`
     /// 0x006B1ED0 at 0x006B5ECD, `SnapToGround(1)`): it asks the host's ground and safe places, so without the tables the
     /// creature stays where it stands, as the snap with no ground leaves it.
     ///
@@ -305,7 +316,7 @@ impl World {
     ///   ring is the host's, from the object's activity ([`crate::world::creature::selection_ring::set_active`]).
     /// - The capsule `CreatePhysicsController` (0x006B1ED0) builds (+0x770, +0x77C to +0x784, the PhysX calls) and
     ///   `DestroyPhysicsController` (0x0069EDC0 at 0x006B5ED7) frees: whether a creature has one is computed from its state
-    ///   ([`crate::vm::functions::Functions::has_controller`](crate::scripting::commands::Functions::has_controller)), an inactive creature having none.
+    ///   ([`crate::world::placement::has_controller`]), an inactive creature having none.
     /// - `Journal::RebuildPlotDestinations` and `RebuildPlotGivers` on a change of a plot destination's (+0x259) or a plot
     ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
     ///   objects' activity when they are read (gui/panels/map.rs).
@@ -316,7 +327,7 @@ impl World {
     ///   0x00698E01): the list is derived from the objects' activity ([`crate::world::objects::scene::scene_controlled_list`]).
     ///
     /// [`HolderEffects::RemoveSync`]: crate::world::state::effects_holder::HolderEffects::RemoveSync
-    /// [`Functions::set_active`]: crate::scripting::commands::Functions::set_active
+    /// [`set_active`]: crate::world::objects::script_commands::set_active
     pub fn set_active(&mut self, o: u32, active: bool) {
         self.set_active_with(None, o, active);
     }
@@ -336,7 +347,7 @@ impl World {
             x.deactivating = false;
             return;
         }
-        let kept = !active && crate::game::party::membership::in_party(self, o);
+        let kept = !active && membership::in_party(self, o);
         let mut changed = false;
         if let Some(x) = self.get_mut(o) {
             x.deactivating = false;
@@ -346,7 +357,7 @@ impl World {
             // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a creature's
             // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
             // any other class's `Stub::NoOp` (0x005BDCF0).
-            crate::ai::ai_level::request_ai_level_update(self, o);
+            ai_level::request_ai_level_update(self, o);
         }
         if changed {
             // `ObjectTimer::Update` on a change of the byte (0x00698E17), before the effects are resumed or stopped: the
@@ -365,9 +376,9 @@ impl World {
             // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two: run
             // here with the tables, else asked of the holder for the host to run with them.
             if data.is_some() {
-                let mut f = crate::scripting::delivery::functions(self);
+                let mut f = delivery::functions(self);
                 f.game.tables = data;
-                crate::game::effects::sync_pair::remove_sync_effects(&mut f.game, o);
+                sync_pair::remove_sync_effects(&mut f.game, o);
             } else {
                 self.effects_requests
                     .push((o, crate::world::state::effects_holder::HolderEffects::RemoveSync));
@@ -377,8 +388,8 @@ impl World {
         if !kept && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
             // `CCCreature::SetActive` (0x006B5D90) lets go of the creature's pair right after `CCObject::SetActive`: `SetRate(0)`
             // at 0x006B5E0B and `StopPartnerRate` at 0x006B5E12.
-            crate::animation::sync_align::set_rate(self, o, 0.0); // CALL 0x007C1690 at 0x006B5E0B
-            crate::animation::sync_align::stop_partner_rate(self, o); // CALL 0x007C1EA0 at 0x006B5E12
+            sync_align::set_rate(self, o, 0.0); // CALL 0x007C1690 at 0x006B5E0B
+            sync_align::stop_partner_rate(self, o); // CALL 0x007C1EA0 at 0x006B5E12
         }
         if !kept {
             // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
@@ -394,7 +405,7 @@ impl World {
         if active && changed {
             // The activating tail of `SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an activation that changed the byte,
             // after the scene.
-            crate::game::effects::suspend::request_resume_effects(self, o);
+            suspend::request_resume_effects(self, o);
         }
         if !active && !kept {
             // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
@@ -411,7 +422,7 @@ impl World {
         // The last of 0x006B5D90: a change of the active byte (+0x2C5 before the call against the argument, SETNZ at
         // 0x006B5DF3) to active makes the creature's physics controller (`CreatePhysicsController(-1, -1)`, CALL 0x006B1ED0 at
         // 0x006B5ECD), to inactive destroys it (0x0069EDC0 at 0x006B5ED7). The controller is the creature's state
-        // ([`Functions::has_controller`]); what the build does besides is its `SnapToGround(1)` (0x006B1790) outside the
+        // ([`crate::world::placement::has_controller`]); what the build does besides is its `SnapToGround(1)` (0x006B1790) outside the
         // loading mode (game mode 9 places it as it stands), a move made through `SetPosition(spot, 0)`.
         if active && changed && self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
             self.create_physics_controller(data, o);
@@ -419,7 +430,7 @@ impl World {
     }
 
     /// The snap `CCCreature::CreatePhysicsController` (0x006B1ED0) ends with where it builds a controller (its gates are
-    /// [`Functions::has_controller`]'s, which [`Functions::snap_placement_forced`] asks): `SnapToGround(1)` outside the
+    /// [`crate::world::placement::has_controller`]'s, which [`crate::world::placement::snap_placement_forced`] asks): `SnapToGround(1)` outside the
     /// loading mode (the game mode +0x78 tested against 9 at 0x006B21B8, CALL 0x006B1790 at 0x006B21C2), the creature placed
     /// as it stands in it (0x006B21C9). A snap
     /// that moves the creature does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
@@ -430,9 +441,9 @@ impl World {
         let Some(at) = self.get(o).map(|x| x.position) else {
             return;
         };
-        let mut f = crate::scripting::delivery::functions(self);
+        let mut f = delivery::functions(self);
         f.game.tables = data;
-        let landed = crate::world::placement::snap_placement_forced(&f.game, o, at);
+        let landed = placement::snap_placement_forced(f.game.world, f.game.tables(), o, at);
         if landed == at {
             return;
         }
@@ -489,14 +500,10 @@ impl World {
             .collect();
         for (id, kind) in objects {
             match kind {
-                ObjectType::Creature
-                    if crate::world::creature::effect_queries::creature_should_show_interactive_effect(self, id) =>
-                {
+                ObjectType::Creature if effect_queries::creature_should_show_interactive_effect(self, id) => {
                     crate::game::effects::shimmer::hide(self, id);
                 }
-                ObjectType::Placeable
-                    if crate::world::objects::placeables::placeable_should_show_interactive_effect(self, data, id) =>
-                {
+                ObjectType::Placeable if placeables::placeable_should_show_interactive_effect(self, data, id) => {
                     crate::game::effects::shimmer::hide(self, id);
                 }
                 _ => {}
@@ -836,7 +843,15 @@ mod tests {
     fn queue_jump_to_location_0x0073d080_queues_a_jump_to_location() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert!(w.queue_jump_to_location(None, c, Vec3::new(1.0, 2.0, 0.0), area, false, false, false));
+        assert!(w.queue_jump_to_location(
+            &crate::game::NoTables,
+            c,
+            Vec3::new(1.0, 2.0, 0.0),
+            area,
+            false,
+            false,
+            false
+        ));
         assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION]);
     }
 
@@ -847,7 +862,15 @@ mod tests {
         let (mut w, area) = world();
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = creature(&mut w, area, 0, Vec3::new(9.0, 9.0, 0.0));
-        assert!(w.queue_jump_to_location(None, c, Vec3::new(3.0, 4.0, 5.0), other, false, false, false));
+        assert!(w.queue_jump_to_location(
+            &crate::game::NoTables,
+            c,
+            Vec3::new(3.0, 4.0, 5.0),
+            other,
+            false,
+            false,
+            false
+        ));
         let at = w.get(c).unwrap().commands[0].location.unwrap();
         assert_eq!((at.area, at.position), (other, Vec3::new(3.0, 4.0, 5.0)));
     }
@@ -860,7 +883,15 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().set_facing(40.0);
         let then = w.get(c).unwrap().orientation;
-        assert!(w.queue_jump_to_location(None, c, Vec3::new(1.0, 0.0, 0.0), area, false, false, false));
+        assert!(w.queue_jump_to_location(
+            &crate::game::NoTables,
+            c,
+            Vec3::new(1.0, 0.0, 0.0),
+            area,
+            false,
+            false,
+            false
+        ));
         w.get_mut(c).unwrap().set_facing(130.0);
         let at = w.get(c).unwrap().commands[0].location.unwrap();
         assert_eq!(at.vector(), then);
@@ -872,8 +903,8 @@ mod tests {
     fn queue_jump_to_location_0x0073d080_flag_0_is_the_callers() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert!(w.queue_jump_to_location(None, c, Vec3::ZERO, area, true, false, false));
-        assert!(w.queue_jump_to_location(None, c, Vec3::ZERO, area, false, false, false));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, true, false, false));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
         let queue = &w.get(c).unwrap().commands;
         assert!(queue[0].flag(0));
         assert!(!queue[1].flag(0));
@@ -886,9 +917,9 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, wait(false));
-        assert!(w.queue_jump_to_location(None, c, Vec3::ZERO, area, false, true, false));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, true, false));
         assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION, WAIT]);
-        assert!(w.queue_jump_to_location(None, c, Vec3::ZERO, area, false, false, false));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
         assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION, WAIT, JUMP_TO_LOCATION]);
     }
 
@@ -897,8 +928,8 @@ mod tests {
     fn queue_jump_to_location_0x0073d080_is_static_as_the_caller_asks() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert!(w.queue_jump_to_location(None, c, Vec3::ZERO, area, false, false, true));
-        assert!(w.queue_jump_to_location(None, c, Vec3::ZERO, area, false, false, false));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, true));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
         let queue = &w.get(c).unwrap().commands;
         assert!(queue[0].is_static);
         assert!(!queue[1].is_static);
@@ -910,9 +941,9 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let gda = JUMP_HARD_CLEARS;
-        assert!(w.queue_jump_to_location(Some(&gda), c, Vec3::new(1.0, 0.0, 0.0), area, false, false, true));
-        assert!(w.queue_jump_to_location(Some(&gda), c, Vec3::new(2.0, 0.0, 0.0), area, false, false, false));
-        assert!(w.queue_jump_to_location(Some(&gda), c, Vec3::new(3.0, 0.0, 0.0), area, false, false, false));
+        assert!(w.queue_jump_to_location(&gda, c, Vec3::new(1.0, 0.0, 0.0), area, false, false, true));
+        assert!(w.queue_jump_to_location(&gda, c, Vec3::new(2.0, 0.0, 0.0), area, false, false, false));
+        assert!(w.queue_jump_to_location(&gda, c, Vec3::new(3.0, 0.0, 0.0), area, false, false, false));
         let places: Vec<Vec3> = w
             .get(c)
             .unwrap()
@@ -928,7 +959,7 @@ mod tests {
     fn queue_jump_to_location_0x0073d080_is_not_the_players() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert!(w.queue_jump_to_location(None, c, Vec3::ZERO, area, true, true, true));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, true, true, true));
         assert!(!w.get(c).unwrap().commands[0].player_issued);
         let raised = crate::test_support::events(&mut w);
         assert!(raised.iter().all(|e| e.1 != PLAYER_COMMAND_ADDED));
@@ -942,14 +973,14 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(c, wait(false));
         w.add_command(c, wait(true));
-        assert!(w.queue_jump_to_location(Some(&JUMP_HARD_CLEARS), c, Vec3::ZERO, area, false, true, false));
+        assert!(w.queue_jump_to_location(&JUMP_HARD_CLEARS, c, Vec3::ZERO, area, false, true, false));
         assert_eq!(kinds(&w, c), [JUMP_TO_LOCATION, WAIT]);
         assert!(w.get(c).unwrap().commands[1].is_static);
 
         let d = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(d, wait(false));
         w.add_command(d, wait(true));
-        assert!(w.queue_jump_to_location(None, d, Vec3::ZERO, area, false, true, false));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, d, Vec3::ZERO, area, false, true, false));
         assert_eq!(kinds(&w, d), [JUMP_TO_LOCATION, WAIT, WAIT]);
     }
 
@@ -958,8 +989,16 @@ mod tests {
     fn queue_jump_to_location_0x0073d080_answers_true() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert!(w.queue_jump_to_location(None, c, Vec3::ZERO, area, false, false, false));
-        assert!(!w.queue_jump_to_location(None, OBJECT_INVALID, Vec3::ZERO, area, false, false, false));
+        assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
+        assert!(!w.queue_jump_to_location(
+            &crate::game::NoTables,
+            OBJECT_INVALID,
+            Vec3::ZERO,
+            area,
+            false,
+            false,
+            false
+        ));
     }
 
     /// SetObjectActive(c, FALSE, animation) (0x006618B0) on an active creature holding `effects`: it reads
@@ -1677,7 +1716,7 @@ mod clear_type2_effect_visuals_in_area_tests {
     }
 }
 
-/// `CCCreature::SetActive` (0x006B5D90), the creature's slot 0x140, through `World::set_active` and `Functions::set_active`.
+/// `CCCreature::SetActive` (0x006B5D90), the creature's slot 0x140, through `World::set_active` and `script_commands::set_active`.
 #[cfg(test)]
 mod creature_set_active_tests {
     use crate::game::commands::CommandData;
@@ -1977,20 +2016,11 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_a_deactivation_destroys_the_controller() {
         let (mut w, area) = world();
         let c = alive(&mut w, area);
-        assert!(crate::world::placement::has_controller(
-            &crate::scripting::delivery::functions(&mut w).game,
-            c
-        ));
+        assert!(crate::world::placement::has_controller(&w, &crate::game::NoTables, c));
         w.set_active(c, false);
-        assert!(!crate::world::placement::has_controller(
-            &crate::scripting::delivery::functions(&mut w).game,
-            c
-        ));
+        assert!(!crate::world::placement::has_controller(&w, &crate::game::NoTables, c));
         w.set_active(c, true);
-        assert!(crate::world::placement::has_controller(
-            &crate::scripting::delivery::functions(&mut w).game,
-            c
-        ));
+        assert!(crate::world::placement::has_controller(&w, &crate::game::NoTables, c));
     }
 }
 

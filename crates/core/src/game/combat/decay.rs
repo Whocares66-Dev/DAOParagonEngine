@@ -19,6 +19,8 @@ use crate::world::destroy;
 use crate::world::doors;
 use crate::world::game::Data;
 use crate::world::objects::placeables;
+use crate::world::objects::script_commands;
+use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
 /// `[0x00C021C8]`: the fade's length.
@@ -236,7 +238,7 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
         let mut p = b.position;
         p.z = z;
         through_functions(game, |f| {
-            crate::world::placement::set_position(&mut f.game, bag, p, false)
+            placement::set_position(f.game.world, f.game.tables(), bag, p, false)
         });
     }
 }
@@ -334,9 +336,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, seconds: f32) {
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
         // `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
         if game.world.creature(id).is_some_and(|o| o.pool.is_some()) {
-            through_functions(game, |f| {
-                crate::world::objects::script_commands::set_active(&mut f.game, id, false)
-            });
+            through_functions(game, |f| script_commands::set_active(&mut f.game, id, false));
         }
         game.world.decay.pending.retain(|&p| p != id);
         return;

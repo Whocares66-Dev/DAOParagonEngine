@@ -6,6 +6,8 @@ use crate::gui::PHYSICS_DISABLED;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
+use crate::world::objects::create;
+use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -52,7 +54,7 @@ impl Functions<'_> {
         if !self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             return Ok(()); // the creature cast, slot 0x10 at 0x0066BEB8
         }
-        let had = crate::world::placement::has_controller(&self.game, o);
+        let had = placement::has_controller(self.game.world, self.game.tables(), o);
         if let Some(c) = self
             .game
             .world
@@ -91,15 +93,14 @@ impl Functions<'_> {
     }
 
     // CreatePool (0x006598D0, DAOLib dev/script_commands/objects.md): the pool in the area of the controlled
-    // creature (`Functions::create_pool`). A failed pop fails the command (-639, 0x00659937); with no controlled
+    // creature (`create::create_pool`). A failed pop fails the command (-639, 0x00659937); with no controlled
     // creature, or one whose area is no area, `CCArea::CreatePool` is not called and the script gets FALSE
     // (`JZ` at 0x00659965).
     pub(crate) fn create_pool_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
         let size = m.pop_int()?; // StackPopInteger, 0x0065994D
         let area = selection::get_controlled_creature_area(self.game.world); // CALL 0x005D6B30 at 0x0065995C
-        let made =
-            area.is_some_and(|area| crate::world::objects::create::create_pool(&mut self.game, area, &template, size)); // CALL 0x00687410 at 0x00659981
+        let made = area.is_some_and(|area| create::create_pool(self.game.world, area, &template, size)); // CALL 0x00687410 at 0x00659981
         m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
         Ok(())
     }

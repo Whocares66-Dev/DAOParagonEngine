@@ -359,6 +359,7 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
     let (area, first, _) = pooled(&mut w);
     w.get_mut(first).unwrap().script = "old_script".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = Some(&crate::test_support::EveryTemplate);
     let taken = crate::world::objects::create::create_object(
         &mut f.game,
         CREATURE_TYPE,
@@ -1145,7 +1146,7 @@ fn the_cluster_of_enemies_an_area_takes() {
         rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(world);
         f.game.tables = Some(&AREAS);
-        crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, size, fail)
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, size, fail)
     };
     // Two enemies and an ally between them; no ally fails it. The tree's walk meets me, (10, 0), (11, 0), then the ally
     // (10.5, 1): the best cluster (the later seed's, a tie) has the three in that order, its ally flag set at candidate
@@ -1162,7 +1163,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     let mut f = crate::scripting::delivery::functions(&mut world);
     f.game.tables = Some(&AREAS);
     assert_eq!(
-        crate::world::objects::shapes::cluster_center(&mut f.game, p, 10, 1, 0).area,
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), p, 10, 1, 0).area,
         OBJECT_INVALID
     );
 }
@@ -1189,7 +1190,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = crate::scripting::delivery::functions(&mut world);
     f.game.tables = Some(&AREAS);
-    let l = crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, 2, 0);
+    let l = crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, 2, 0);
     assert_eq!(l.area, area);
     assert!(
         l.position.y > 19.0,
@@ -1198,7 +1199,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     );
     // Four wanted: the lone one is no cluster and the three are too few.
     assert_eq!(
-        crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, 4, 0).area,
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, 4, 0).area,
         OBJECT_INVALID
     );
 }
@@ -1222,7 +1223,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let cluster = |world: &mut World| {
         let mut f = crate::scripting::delivery::functions(world);
         f.game.tables = Some(&AREAS);
-        crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, 2, 0).area != OBJECT_INVALID
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, 2, 0).area
+            != OBJECT_INVALID
     };
     let a = enemy(&mut world, Vec3::new(10.0, 0.0, 0.0));
     let b = enemy(&mut world, Vec3::new(10.5, 0.5, 0.0));
@@ -1259,7 +1261,8 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&AREAS);
-        crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, 2, 0).area != OBJECT_INVALID
+        crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, 2, 0).area
+            != OBJECT_INVALID
     };
     assert!(stealthy(Vec3::new(2.0, 0.0, 0.0)), "a pair within the radius is seen");
     assert!(!stealthy(Vec3::new(8.0, 0.0, 0.0)), "beyond the radius they are not");
@@ -1329,7 +1332,7 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
 fn cluster_with(world: &mut World, data: &dyn crate::world::game::Data, me: u32, size: i32, fail: i32) -> Location {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(data);
-    crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, size, fail)
+    crate::world::objects::shapes::cluster_center(f.game.world, f.game.tables(), me, 10, size, fail)
 }
 
 /// The default location the exe pushes when it finds no cluster (the CScriptLocation constructor 0x007ABD00: area -1).
@@ -2288,7 +2291,7 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));
     w.get_mut(chest).unwrap().appearance = 7;
     let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
-    let d: Option<&dyn crate::world::game::Data> = Some(&HEIGHTS);
+    let d: &dyn crate::world::game::Data = &HEIGHTS;
     assert_eq!(get_height(&w, d, man, true), 1.75);
     assert_eq!(get_height(&w, d, woman, true), 1.6);
     assert_eq!(get_height(&w, d, unknown, true), 1.8);

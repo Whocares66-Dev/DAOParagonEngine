@@ -404,7 +404,7 @@ mod tests {
         };
         let mut w = World::default();
         let area = w.module();
-        let data: Option<&dyn crate::world::game::Data> = Some(&ROWS);
+        let data: &dyn crate::world::game::Data = &ROWS;
         let probes = |w: &World, id: u32| {
             let p = Params {
                 space: crate::game::combat::attack::reach::per_space_of(&ROWS, w.get(id).unwrap().appearance),

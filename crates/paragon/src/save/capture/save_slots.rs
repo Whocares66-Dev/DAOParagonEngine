@@ -89,7 +89,11 @@ fn worker_hero_place(world: &mut bevy::ecs::world::World, save_kind: i32) -> Opt
         world.resource_scope(|world, mut cache: Mut<ScriptCache>| {
             let install = world.get_resource::<crate::world::level::Install>()?;
             crate::scripting::with_functions(&mut script, &install.0, &mut cache, None, |f| {
-                paragon_core::world::transition::game_mode_loading_worker_hero_place(&mut f.game, save_kind)
+                paragon_core::world::transition::game_mode_loading_worker_hero_place(
+                    f.game.world,
+                    f.game.tables(),
+                    save_kind,
+                )
             })
         })
     })

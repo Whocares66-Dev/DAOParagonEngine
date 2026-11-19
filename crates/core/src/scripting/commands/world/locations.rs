@@ -8,6 +8,7 @@ use crate::scripting::value::Value;
 use crate::world::objects::script_commands::{
     GET_SAFE_LOCATION_RADIUS, LOCATION_SAFE_RADIUS, set_location_facing, set_location_orientation,
 };
+use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -61,7 +62,8 @@ impl Functions<'_> {
         // controller (none excepted), the radius the literal 0.5. No test of creatures' positions.
         let l = script_commands::pop_location(self.game.world, m)?;
         let safe = self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) && {
-            let probe = crate::world::placement::safe_probe_at(&self.game, l.area, LOCATION_SAFE_RADIUS, None);
+            let probe =
+                placement::safe_probe_at(self.game.world, self.game.tables(), l.area, LOCATION_SAFE_RADIUS, None);
             match self.game.tables().location_safe(l.position, &probe) {
                 Some(safe) => safe,
                 None => probe.controllers_clear_of_ray(l.position),
@@ -82,7 +84,8 @@ impl Functions<'_> {
         // leaves the location as it came. Where the host has no walk grid to search, nothing is searched either.
         let mut l = script_commands::pop_location(self.game.world, m)?;
         if self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) {
-            let probe = crate::world::placement::safe_probe_at(&self.game, l.area, LOCATION_SAFE_RADIUS, None);
+            let probe =
+                placement::safe_probe_at(self.game.world, self.game.tables(), l.area, LOCATION_SAFE_RADIUS, None);
             match self
                 .game
                 .tables()

@@ -267,7 +267,12 @@ fn create_object_hands_over_the_first_available_member_of_the_pool() {
     let (mut w, area, [first, second]) = pooled();
     let made = object_count(&w);
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         first
     );
     assert_eq!(
@@ -275,12 +280,22 @@ fn create_object_hands_over_the_first_available_member_of_the_pool() {
         (true, spot(area).position, false)
     );
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "HURLOCK"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "HURLOCK"),
+            spot(area)
+        ),
         second,
         "the name in any case"
     );
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         OBJECT_INVALID,
         "exhausted"
     );
@@ -290,25 +305,43 @@ fn create_object_hands_over_the_first_available_member_of_the_pool() {
         active: false,
         ..Made::of(CREATURE_BIT, "hurlock")
     };
-    assert_eq!(create(&mut w, None, inactive, spot(area)), first);
+    assert_eq!(
+        create(&mut w, Some(&crate::test_support::EveryTemplate), inactive, spot(area)),
+        first
+    );
     assert!(!is_active(&w, first), "bSpawnActive 0 leaves it inactive");
     let (mut w, area, [first, _]) = pooled();
     assert_eq!(
-        create(&mut w, None, Made::of(PLACEABLE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(PLACEABLE_BIT, "hurlock"),
+            spot(area)
+        ),
         first,
         "a placeable asked"
     );
     let (mut w, area, [first, second]) = pooled();
     destroyed(&mut w, first);
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         second,
         "a gone slot passed over"
     );
     let (mut w, area, [first, second]) = pooled();
     pool_available(&mut w, first, false);
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         second,
         "an unavailable one passed over"
     );
@@ -320,7 +353,12 @@ fn create_object_hands_over_the_first_available_member_of_the_pool() {
 #[test]
 fn a_pool_is_found_by_its_name_with_the_extension_kept() {
     let (mut w, area, [first, second]) = pooled();
-    let made = create(&mut w, None, Made::of(CREATURE_BIT, "hurlock.utc"), spot(area));
+    let made = create(
+        &mut w,
+        Some(&crate::test_support::EveryTemplate),
+        Made::of(CREATURE_BIT, "hurlock.utc"),
+        spot(area),
+    );
     assert!(![OBJECT_INVALID, first, second].contains(&made));
     assert!(available(&w, first) && available(&w, second));
 }
@@ -334,16 +372,24 @@ fn a_pooled_creature_alone_keeps_a_non_zero_no_perm_death() {
         no_perm_death: 1,
         ..Made::of(CREATURE_BIT, "hurlock")
     };
-    assert_eq!(create(&mut w, None, keeping, spot(area)), first);
+    assert_eq!(
+        create(&mut w, Some(&crate::test_support::EveryTemplate), keeping, spot(area)),
+        first
+    );
     assert_eq!(state_of(&w, first, "creature.profile.no_permanent_death"), Some(1));
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         second
     );
     assert_eq!(state_of(&w, second, "creature.profile.no_permanent_death"), Some(0));
     let new = create(
         &mut w,
-        None,
+        Some(&crate::test_support::EveryTemplate),
         Made {
             no_perm_death: 1,
             ..Made::of(CREATURE_BIT, "wolf")
@@ -360,19 +406,34 @@ fn a_pooled_creature_alone_keeps_a_non_zero_no_perm_death() {
 fn a_deactivated_pooled_creature_is_lent_again_unless_beheaded() {
     let (mut w, area, [first, second]) = pooled();
     for _ in 0..2 {
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area));
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area),
+        );
     }
     decapitated(&mut w, second);
     deactivated(&mut w, first);
     deactivated(&mut w, second);
     assert_eq!((available(&w, first), available(&w, second)), (true, false));
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         first
     );
     let (mut w, area, [_, second]) = pooled();
     for _ in 0..2 {
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area));
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area),
+        );
     }
     assert!(
         is_active(&w, second) && !available(&w, second),
@@ -387,7 +448,12 @@ fn a_deactivated_pooled_creature_is_lent_again_unless_beheaded() {
 fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_never_destroyed() {
     let (mut w, area, [first, _]) = pooled();
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         first
     );
     decayed(&mut w, first);
@@ -395,7 +461,12 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_never_destroyed() {
     assert_eq!((is_active(&w, first), available(&w, first)), (false, true));
     pool_available(&mut w, first, true);
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         first
     );
 }
@@ -541,7 +612,15 @@ fn a_reset_puts_the_creature_at_the_end_of_its_original_team_in_an_area() {
         team_changed(&mut w, o, 2);
         teams(&mut w, o, 2, 2);
     }
-    assert_eq!(create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)), id);
+    assert_eq!(
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
+        id
+    );
     assert_eq!(team_now(&w, id), 2, "the original the read gave");
     assert_eq!(team_list(&w, area, 2), [other, id], "the end of the list");
     assert_eq!(idle_plays(&w), [id, id], "CreateObject and its handler each reset it");
@@ -557,7 +636,12 @@ fn a_taken_corpse_is_alive_again_with_its_original_team() {
     dead(&mut w, first);
     assert!(is_dead(&w, first));
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "hurlock"),
+            spot(area)
+        ),
         first
     );
     assert!(!is_dead(&w, first));
@@ -582,7 +666,12 @@ fn a_saves_pool_members_rejoin_in_load_order_with_their_availability() {
         "appended once, in order"
     );
     assert_eq!(
-        create(&mut w, None, Made::of(CREATURE_BIT, "ghoul"), spot(area)),
+        create(
+            &mut w,
+            Some(&crate::test_support::EveryTemplate),
+            Made::of(CREATURE_BIT, "ghoul"),
+            spot(area)
+        ),
         ids[1]
     );
     in_mode(&mut w, GameMode::Loading);

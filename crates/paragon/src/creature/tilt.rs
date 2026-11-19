@@ -106,7 +106,7 @@ fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
 fn height(world: &paragon_core::world::World, data: &InstallData, object: Option<u32>, row: i32) -> f32 {
     use paragon_core::world::game::Data;
     match object {
-        Some(id) if world.get(id).is_some() => paragon_core::world::objects::get_height(world, Some(data), id, true),
+        Some(id) if world.get(id).is_some() => paragon_core::world::objects::get_height(world, data, id, true),
         _ => paragon_core::world::area::height_from_apr_base(|column| data.m2da_float(APPEARANCES, column, row, ""), 0),
     }
 }

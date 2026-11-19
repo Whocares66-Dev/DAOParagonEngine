@@ -4,7 +4,9 @@
 //! attack's or an ability's approach, [`walk`]). What it asks of the area beyond the grid (the physics scene's rays and
 //! heights, the safe-spot search's sphere, the camera's focus) is the host's, given as a [`PathContext`].
 
+use crate::ai::in_way;
 use crate::ai::in_way::Blocked;
+use crate::ai::movement;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::movement::search_block;
 use crate::ai::pathfinding::CreatureStamp;
@@ -13,10 +15,15 @@ use crate::ai::pathfinding::grid::WalkGrid;
 use crate::ai::pathfinding::placement::Scene;
 use crate::ai::pathfinding::request_path::Answer;
 use crate::ai::pathfinding::request_path::PathSearch;
+use crate::ai::strafe;
 use crate::game::approach::{Approach, TIMEOUT, decides_run_or_walk, fighting, is_in_combat, quick_stall};
+use crate::game::combat::attack::reach;
 use crate::game::performing::runs;
 use crate::math::{Vec2, Vec3};
+use crate::scripting::delivery;
 use crate::world::game::Data;
+use crate::world::objects::placeables;
+use crate::world::placement;
 use crate::world::{World, placement::SafeProbe};
 
 /// The area's safe-spot search the goal's choice asks (`CCArea::GetSafeLocation` 0x0073E370 with reachable 0, or, with a
@@ -48,10 +55,7 @@ fn is_ghost(o: &crate::world::state::object::Object) -> bool {
 pub fn mover_of(data: Option<&dyn Data>, world: &World, object: u32) -> Mover {
     let o = world.get(object);
     Mover {
-        size: crate::game::combat::attack::reach::per_space_of(
-            data.unwrap_or(&crate::game::NoTables),
-            o.map_or(0, |o| o.appearance),
-        ),
+        size: reach::per_space_of(data.unwrap_or(&crate::game::NoTables), o.map_or(0, |o| o.appearance)),
         class: u8::from(o.is_some_and(is_ghost)),
         budget: Some(crate::game::approach::search_limit(crate::ai::ai_level::ai_level(
             world, object,
@@ -148,9 +152,9 @@ pub fn request_path(
         .walk_grid_of(object)
         .is_some_and(|grid| grid.ends_need_rays(search, from, to, mover));
     let probe = repairs.then(|| {
-        let mut functions = crate::scripting::delivery::functions(world);
+        let mut functions = delivery::functions(world);
         functions.game.tables = ctx.data;
-        crate::world::placement::safe_probe(&functions.game, object, false)
+        placement::safe_probe(functions.game.world, functions.game.tables(), object, false)
     });
     let (Some(grid), random) = world.walk_grid_and_random(object) else {
         return Answer::NoPath;
@@ -225,8 +229,7 @@ pub fn path_blocker(world: &World, data: Option<&dyn Data>, object: u32, barred:
             );
             let squared = ((dx * dx + dy * dy) + dz * dz) as f32;
             // A NaN is unordered and fails (the JP at 0x006A7EE5).
-            f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED
-                && crate::world::objects::placeables::covers(data, p, barred.xy())
+            f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED && placeables::covers(data, p, barred.xy())
         })
         .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.id)
 }
@@ -453,7 +456,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: boo
                         let (start, goal) = (path[0], goal.extend(0.0));
                         cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
                     }
-                    cx.walker.next = crate::ai::movement::grown_path_next(cx.walker.next, path.len());
+                    cx.walker.next = movement::grown_path_next(cx.walker.next, path.len());
                     cx.walker.path = path;
                 }
             }
@@ -498,10 +501,9 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: boo
     // Game_CbtSpeed (GetSpeed 0x00A63120), and it faces its target and strafes. The attack's own approach is such a move.
     if cx.strafes {
         let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
-        let mut f = crate::scripting::delivery::functions(cx.world);
+        let mut f = delivery::functions(cx.world);
         f.game.tables = cx.ctx.data;
-        let target =
-            crate::ai::strafe::within_approach_range(&mut f, cx.object, end, false, cx.walker.move_target.is_some());
+        let target = strafe::within_approach_range(&mut f, cx.object, end, false, cx.walker.move_target.is_some());
         cx.walker.take_move_target(target);
     }
     // The creature in the walker's way, after the step along the path (the move update's walk part, parameter bit 2,
@@ -511,9 +513,9 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: boo
     if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
         let at = cx.here.extend(cx.z);
         let fight = is_in_combat(cx.world, cx.object);
-        let mut f = crate::scripting::delivery::functions(cx.world);
+        let mut f = delivery::functions(cx.world);
         f.game.tables = cx.ctx.data;
-        let verdict = crate::ai::in_way::step(
+        let verdict = in_way::step(
             &mut f,
             cx.object,
             at,

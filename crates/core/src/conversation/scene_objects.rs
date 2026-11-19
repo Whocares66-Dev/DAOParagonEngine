@@ -23,6 +23,7 @@ use crate::scripting::event_types::ambient_continue;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::objects::script_commands::GET_SAFE_LOCATION_RADIUS;
+use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
 /// The number of the ambient-continue event (EVENT_TYPE_AMBIENT_CONTINUE).
@@ -138,7 +139,9 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     let area = player::controlled_area(game.world);
     if game.world.get(area).is_some() {
         let to = if pooled {
-            let probe = through_functions(game, |f| crate::world::placement::safe_probe(&f.game, creature, false));
+            let probe = through_functions(game, |f| {
+                placement::safe_probe(f.game.world, f.game.tables(), creature, false)
+            });
             game.tables()
                 .safe_location(place, GET_SAFE_LOCATION_RADIUS, &probe)
                 .flatten()
@@ -151,7 +154,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         };
         if let Some(to) = to {
             through_functions(game, |f| {
-                crate::world::placement::set_position(&mut f.game, creature, to, false)
+                placement::set_position(f.game.world, f.game.tables(), creature, to, false)
             });
         }
     }

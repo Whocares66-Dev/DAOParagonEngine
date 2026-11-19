@@ -650,7 +650,7 @@ fn update_sound_emitters(
             .is_some_and(|a| a.kind == paragon_core::world::state::object::ObjectType::Area);
         let controlled = so.0 == w.hero();
         // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always asked.
-        let height = paragon_core::world::objects::get_height(w, Some(&data), so.0, true); // 0x006AA61C
+        let height = paragon_core::world::objects::get_height(w, &data, so.0, true); // 0x006AA61C
         let body = body_emitter_at(game_at(g).core(), Some(height)).glam();
         // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
         let main_hand = weapons

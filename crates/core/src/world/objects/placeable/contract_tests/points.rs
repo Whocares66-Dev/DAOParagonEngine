@@ -331,10 +331,10 @@ fn a_placeables_height_is_its_types_with_a_model_whatever_its_place() {
         let (mut w, area) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, case.z));
         object(&mut w, p).appearance = case.appearance;
-        let data: Option<&dyn Data> = match case.tables {
-            Some("heights") => Some(&heights),
-            Some(_) => Some(&zero),
-            None => None,
+        let data: &dyn Data = match case.tables {
+            Some("heights") => &heights,
+            Some(_) => &zero,
+            None => &crate::game::NoTables,
         };
         assert_eq!(get_height(&w, data, p, case.model), case.height, "{}", case.name);
     }

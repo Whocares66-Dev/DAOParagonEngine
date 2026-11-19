@@ -337,7 +337,7 @@ pub fn height_from_apr_base(cell: impl Fn(&str) -> Option<f32>, gender: i32) -> 
 
 /// A template's name as the files have it: a creature made from a pool is saved under the resource's name it was
 /// pooled by, `arl101cr_undead.utc` (the siege night's save; `CreatePool` takes a resource, 0x006598D0), and a script's
-/// `CreateObject` strips the extension the same way (`Functions::create_object`). Left on, its model and template are
+/// `CreateObject` strips the extension the same way (`create::create_object`). Left on, its model and template are
 /// not found: a body of no model, whose commands nothing carries out (#411).
 pub fn template_name(saved: &str) -> &str {
     let stem = saved.len().saturating_sub(4);

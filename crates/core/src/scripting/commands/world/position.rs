@@ -13,6 +13,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::objects::script_commands::SAFE_POSITION_REACH;
 use crate::world::objects::shapes::apply_facing;
+use crate::world::placement;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
@@ -48,7 +49,7 @@ impl Functions<'_> {
                     self.game.tables().safe_location(
                         p,
                         SAFE_POSITION_REACH,
-                        &crate::world::placement::safe_probe(&self.game, o, true),
+                        &placement::safe_probe(self.game.world, self.game.tables(), o, true),
                     )
                 })
                 .flatten();
@@ -75,7 +76,7 @@ impl Functions<'_> {
         // 0x00655698): nothing for the place it holds; else for a creature the snap (0x006B1790, placement.rs)
         // by OnPositionChanged's gate, the ground's z and the nearest safe place where the capsule would
         // overlap a shape or a creature's controller there, but in the loading mode (0x006B5F76).
-        crate::world::placement::set_position(&mut self.game, o, p, false);
+        placement::set_position(self.game.world, self.game.tables(), o, p, false);
         Ok(())
     }
 
@@ -137,7 +138,7 @@ impl Functions<'_> {
         // (`World::object`).
         if let Some(at) = self.game.world.object(o).map(|o| o.position) {
             let d = (p - at).normalized();
-            apply_facing(self.game.world, self.game.tables, o, d); // SETFACINGPOSITION's call, 0x00655778
+            apply_facing(self.game.world, self.game.tables(), o, d); // SETFACINGPOSITION's call, 0x00655778
             self.game.world.place(o);
         }
         Ok(())
@@ -161,7 +162,7 @@ impl Functions<'_> {
             if !toward {
                 d = -d;
             }
-            apply_facing(self.game.world, self.game.tables, o, d); // SETFACINGOBJECT's call, 0x006558F7
+            apply_facing(self.game.world, self.game.tables(), o, d); // SETFACINGOBJECT's call, 0x006558F7
             self.game.world.place(o);
         }
         Ok(())

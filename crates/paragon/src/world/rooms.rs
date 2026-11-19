@@ -169,7 +169,7 @@ pub(crate) fn update_rooms(
     let cut = cutscenes.is_some_and(|c| c.playing.is_some()); // CALL 0x0067C980 at 0x007E3F76, 0x0067CAD0 at 0x007E1784
     let party = paragon_core::world::rooms::gather_member_rooms(&members, |m| ground.room_of(&script.0, m)); // CALL 0x00635FD0 at 0x0068AF97
     let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-    if let Some(view) = script.0.update_area_rooms(area, &mut vis, &party, cut, Some(&data)) {
+    if let Some(view) = script.0.update_area_rooms(area, &mut vis, &party, cut, &data) {
         debug!("rooms: party in {party:?}, in view {view:?}");
     }
     if vis.suspended {

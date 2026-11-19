@@ -66,7 +66,7 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
 /// no death left, 0x007A09B0): its look-at enabled (`GetLookAt` 0x0069E9D0, `LookAt::Enable` 0x006CAB00 at 0x006B369D: the
 /// host's, from [`World::look_at_switches`], as the death's `ResetToNeutralNoRestart` left it off); `PlaceObstacle`
 /// (0x006A3BC0 at 0x006B36A4) and `CreatePhysicsController(-1.0, -1.0)` (0x006B1ED0 at 0x006B36BB) the host's, from state
-/// (`CreatureStamp::placed_again`, `Functions::has_controller`, which follow the creature's life); and last the creature's
+/// (`CreatureStamp::placed_again`, `placement::has_controller`, which follow the creature's life); and last the creature's
 /// slot 0x154 (the tail jump at 0x006B36CB: `UpdateAILevel` 0x006A53E0), its AI level chosen again for a living creature.
 pub(crate) fn on_revive(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {

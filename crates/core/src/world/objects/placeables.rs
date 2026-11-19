@@ -3,12 +3,23 @@
 //! collision and fade [`super::door`].
 
 use super::placeable::{placeable_action, state_of};
+use crate::ai::ai_level;
+use crate::game::effects::projectiles;
+use crate::game::effects::shimmer;
+use crate::game::items::inventory;
+use crate::game::party::selection;
 use crate::math::Mat4;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
+use crate::scripting::delivery;
+use crate::tables::bitm_base;
 use crate::world::World;
+use crate::world::creature::room_visibility;
+use crate::world::doors;
 use crate::world::game::Data;
+use crate::world::interact;
+use crate::world::objects::script_commands;
 use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
@@ -72,7 +83,7 @@ impl Functions<'_> {
         self.collect_node_points(o); // 0x0075207D
         if let Some(active) = self.game.world.get(o).map(|p| p.is_active()) {
             // 0x00752096: the whole `SetActive`, not the byte alone.
-            crate::world::objects::script_commands::set_active(&mut self.game, o, active);
+            script_commands::set_active(&mut self.game, o, active);
         }
         // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness: its
         // last act is the door's collision and fade (`UpdateDoorCollision(0)`).
@@ -136,7 +147,7 @@ pub fn can_perform_placeable_action(
 ) -> bool {
     let enabled = placeable_action_enabled(world, creature, placeable, action);
     // Every path ends in `RefreshActionLabels(placeable, enabled)` (0x006A88E2).
-    let mut f = crate::scripting::delivery::functions(world);
+    let mut f = delivery::functions(world);
     f.game.tables = data;
     f.refresh_action_labels(placeable, enabled);
     enabled
@@ -194,7 +205,7 @@ pub(crate) fn anim_type_has_flag(data: &dyn Data, row: i32, mask: i32) -> bool {
 /// ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`super::placeable::is_usable_now`]). An
 /// absent interactive flag reads as interactive.
 pub fn is_pickable(o: &crate::world::state::object::Object) -> bool {
-    crate::world::interact::interactive(o) && crate::world::rooms::placeable_room_in_view(o)
+    interact::interactive(o) && crate::world::rooms::placeable_room_in_view(o)
 }
 
 /// A placeable's treasure rank (+0x6BC, `CCPlaceable::ReadFields` 0x00750370 stores the field Rank there at 0x0075099B),
@@ -221,7 +232,7 @@ impl Functions<'_> {
     pub fn set_placeable_current_health(&mut self, o: u32, health: i32) {
         let Some(p) = self.game.world.get(o) else { return };
         if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
-            crate::game::effects::shimmer::set_object_interactive(&mut self.game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
+            shimmer::set_object_interactive(&mut self.game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
         self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
         if let Some(p) = self.game.world.get_mut(o)
@@ -237,7 +248,7 @@ impl Functions<'_> {
     /// it holds something, and shows the marker where its state offers the opening. Nothing for any other possessor.
     pub(crate) fn placeable_on_item_added(&mut self, to: u32) {
         if self.game.world.get(to).is_some_and(|p| p.kind == ObjectType::Placeable) {
-            crate::game::effects::shimmer::set_object_interactive(&mut self.game, to, true);
+            shimmer::set_object_interactive(&mut self.game, to, true);
         }
     }
 }
@@ -259,8 +270,8 @@ impl Functions<'_> {
     pub fn placeable_on_anim_event_projectile_load(&mut self, o: u32) -> Option<u32> {
         let p = self.game.world.get(o)?;
         let (item, kind) = p.inventory.iter().find_map(|&item| {
-            let base = crate::game::items::inventory::item(self.game.world, item)?.base_item;
-            let row = crate::tables::bitm_base::projectile(self.game.tables(), base);
+            let base = inventory::item(self.game.world, item)?.base_item;
+            let row = bitm_base::projectile(self.game.tables(), base);
             (row != 0).then_some((item, row))
         })?;
         let crust = self
@@ -269,7 +280,7 @@ impl Functions<'_> {
             .get(item)
             .and_then(|i| i.locals.ints.get("ITEM_CRUST").copied())
             .unwrap_or(0);
-        let base_item = crate::game::items::inventory::item(self.game.world, item).map_or(0, |i| i.base_item);
+        let base_item = inventory::item(self.game.world, item).map_or(0, |i| i.base_item);
         // Its own area (`GetArea`); the start takes the controlled creature's where that is none (`add_projectile`).
         let area = self
             .game
@@ -279,18 +290,11 @@ impl Functions<'_> {
         // The constructor's source: nothing here writes it; the start hangs the model on its owner's hold node
         // (`AttachToHoldNode` 0x007E6F70, the host's).
         let source = crate::game::effects::projectiles::CONSTRUCTED_SOURCE;
-        let id = crate::game::effects::projectiles::add_projectile(
-            self.game.world,
-            self.game.tables,
-            kind,
-            area,
-            source,
-            |p| {
-                p.owner = o;
-                p.base_item = base_item;
-                p.crust = crust;
-            },
-        );
+        let id = projectiles::add_projectile(self.game.world, self.game.tables, kind, area, source, |p| {
+            p.owner = o;
+            p.base_item = base_item;
+            p.crust = crust;
+        });
         if let Some(p) = self.game.world.get_mut(o) {
             p.loaded.queue.push(id);
         }
@@ -310,9 +314,7 @@ pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return false;
     };
-    crate::world::interact::interactive(p)
-        && !is_inventory_empty(p)
-        && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
+    interact::interactive(p) && !is_inventory_empty(p) && matches!(placeable_action(world, data, o, 0), 3 | 0xB)
 }
 
 /// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; `placeable_turn`
@@ -449,7 +451,7 @@ pub fn placeable_ai_update(
         .filter(|d| !crate::world::area::within_tolerance(*d, kept, DARKNESS_TOLERANCE));
     // 0x0074D9D9-0x0074D9E9: +0x41C is the room `stands_in` names (`SetRoom` 0x00695D10 writes both together).
     let shown = state != NeverSeen && (door || stands_in.is_some());
-    crate::world::creature::room_visibility::set_shown_in_room(world, o, shown);
+    room_visibility::set_shown_in_room(world, o, shown);
     if let Some(p) = world.get_mut(o) {
         if let Some(d) = tint_alpha
             && let Some(kept) = p.placeable.as_mut()
@@ -552,10 +554,10 @@ pub fn update_ai_level(world: &mut World, o: u32) {
     let Some(p) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = selection::controlled(world);
     let in_controlled_area = world.get(controlled).is_some_and(|c| c.area == p.area);
     let level = chosen_ai_level(p.active, world.is_dead(o), in_controlled_area);
-    crate::ai::ai_level::for_script_set_ai_level(world, o, level);
+    ai_level::for_script_set_ai_level(world, o, level);
 }
 
 /// The level a placeable, a trigger and an area of effect are made at: `AIMaster::SetAILevel(this, 0)` in
@@ -649,7 +651,7 @@ pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2,
         })
         .collect();
     // 0x0074DF66: `Geometry::PointInPolygon2D` (0x004EB100).
-    crate::world::interact::point_in_polygon_2d(point, &poly)
+    interact::point_in_polygon_2d(point, &poly)
 }
 
 /// `CCPlaceable::Covers` (0x0074DC40): whether a point is over a placeable's walk patch for its current state ([`patch_covers`]),
@@ -746,7 +748,7 @@ pub fn placeable_shapes(
     removed_when_dead: impl FnOnce() -> bool,
 ) -> Shapes {
     match shapes_of(o.active, door, door_blocks) {
-        Shapes::Own if crate::world::doors::patch_lost_dead(o, removed_when_dead) => Shapes::Dead,
+        Shapes::Own if doors::patch_lost_dead(o, removed_when_dead) => Shapes::Dead,
         shapes => shapes,
     }
 }

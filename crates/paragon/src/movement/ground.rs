@@ -796,7 +796,7 @@ impl Ground {
             let data = crate::scripting::install_data::InstallData::new(install, None);
             let has_model = o.kind != paragon_core::world::state::object::ObjectType::Placeable
                 || crate::world::area::placeable_model(install, &o.resref).is_some();
-            paragon_core::world::objects::get_height(world, Some(&data), id, has_model)
+            paragon_core::world::objects::get_height(world, &data, id, has_model)
         });
         let paragon_core::math::Vec3 { x, y, z } = at;
         let room = self.room_at([x, y, z + height]);
@@ -2469,7 +2469,7 @@ mod tests {
     /// A creature's `GetHeight(0)` as the install gives it (`CCCreature::GetHeight` 0x006A1A30).
     fn creature_height(install: &Index, w: &World, id: u32) -> f32 {
         let data = crate::scripting::install_data::InstallData::new(install, None);
-        paragon_core::world::objects::get_height(w, Some(&data), id, true)
+        paragon_core::world::objects::get_height(w, &data, id, true)
     }
 
     /// A z at the tower's floor spot where the room a point there finds differs from the one a point `h` above it finds:

@@ -25,7 +25,9 @@ mod contract_tests;
 
 use crate::ai::ai_slice::SECONDS_PER_MS;
 use crate::animation::clip_set::WeightTween;
+use crate::conversation::cutscene;
 use crate::scripting::commands::Functions;
+use crate::scripting::delivery;
 use crate::world::state::object::ObjectType;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -1127,7 +1129,7 @@ impl crate::scripting::commands::Functions<'_> {
             let Some(at) = self.game.world.get(creature).map(|o| o.position) else {
                 continue;
             };
-            let snapped = crate::world::placement::snap_placement(&self.game, creature, at);
+            let snapped = crate::world::placement::snap_placement(self.game.world, self.game.tables(), creature, at);
             if snapped != at {
                 if let Some(o) = self.game.world.get_mut(creature) {
                     o.position = snapped;
@@ -1181,7 +1183,7 @@ pub fn enable_controller_collision(world: &mut World, creature: u32) {
 /// capsule. `CreatePhysicsController` (0x006B1ED0) builds one unless the creature is not active (slot 0x6C, 0x006B1F11), is
 /// dead with a `DecayBehaviour` other than 2 (`IsDead` slot 0x1D0 at 0x006B1F29, `CMP EAX, 2` at 0x006B1F36 keeping the
 /// refusal), holds `SimulateDeath` (0x006B1F49), has script local int 11 set (0x006B1F5F, 0x006B1F6E), has no area (0x006B1F94) or
-/// has its ghost byte +0xC90 set (0x006B1FBE, the `ghost` state). `Functions::has_controller` is that test, and a
+/// has its ghost byte +0xC90 set (0x006B1FBE, the `ghost` state). `placement::has_controller` is that test, and a
 /// creature without a capsule is moved by `UpdateController` (0x006B6880) through `CCObject::SetPosition`. A creature that is
 /// not dead is never placed plainly here.
 pub fn plain_placed(world: &mut World, data: Option<&dyn Data>, creature: u32) -> bool {
@@ -1193,9 +1195,9 @@ pub fn plain_placed(world: &mut World, data: Option<&dyn Data>, creature: u32) -
     if !world.creature_dead(creature) {
         return false;
     }
-    let mut f = crate::scripting::delivery::functions(world);
+    let mut f = delivery::functions(world);
     f.game.tables = data;
-    !crate::world::placement::has_controller(&f.game, creature)
+    !crate::world::placement::has_controller(f.game.world, f.game.tables(), creature)
 }
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
@@ -1246,8 +1248,12 @@ pub fn obstacles(
                 return None;
             }
             let feet = positions.get(&id).copied().unwrap_or(o.position);
-            ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH)
-                .then(|| (feet, crate::world::placement::controller_of(&f.game, id)))
+            ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH).then(|| {
+                (
+                    feet,
+                    crate::world::placement::controller_of(f.game.world, f.game.tables(), id),
+                )
+            })
         })
         .collect()
 }
@@ -1265,7 +1271,7 @@ pub struct LeafPhase(f32);
 impl LeafPhase {
     /// Event 26's text (`ForScript_StringToInt`: no number is 0).
     pub fn set_from_text(&mut self, text: &str) {
-        let frames = crate::conversation::cutscene::string_to_int(text);
+        let frames = cutscene::string_to_int(text);
         self.0 = (frames as f64 / 30.0) as f32;
     }
 

@@ -28,16 +28,22 @@
 //! only while the creature is drawn ([`crate::ai::movement::on_anim_event`]), are handled on the `Walker` (movement/walk.rs,
 //! transition.rs), whenever the creature has a movement tree.
 
+use crate::ai::ai_level;
 use crate::ai::in_way::Blocked;
 use crate::ai::move_update::{PathCall, PathContext, mover_of, plain_goal, request_path};
+use crate::ai::movement;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::request_path::Answer;
+use crate::game::approach;
 use crate::game::approach::{decides_run_or_walk, fighting};
 use crate::game::combat::melee_ring::within_band;
+use crate::game::commands::queue;
 use crate::game::performing::runs;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::scripting::delivery;
 use crate::world::World;
+use crate::world::placement;
 
 /// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) with the search (0x007A9BD0 passes 7).
 pub const MOVE_WALK: u32 = 7;
@@ -200,7 +206,7 @@ impl MultiMove {
             return None;
         }
         let first = usize::try_from(first).unwrap_or(0).min(places.len() - 1);
-        let (most, least) = crate::game::approach::clamp_range(most, least);
+        let (most, least) = approach::clamp_range(most, least);
         Some(MultiMove {
             goal: places[first],
             places,
@@ -516,7 +522,7 @@ impl<N> MultiMoveWalker<'_, N> {
                             self.walker.running =
                                 runs(flag, fighting(self.world, self.object), points[0], goal, &points);
                         }
-                        slot.next = crate::ai::movement::grown_path_next(slot.next, points.len());
+                        slot.next = movement::grown_path_next(slot.next, points.len());
                         slot.path = points;
                     }
                 }
@@ -558,8 +564,8 @@ impl<N> MultiMoveWalker<'_, N> {
             return 1;
         }
         // The standing count (0x007A9785-0x007A9851): stood too long, stopped, -4.
-        let quick = crate::game::approach::quick_stall(self.world, self.object);
-        let level = crate::ai::ai_level::ai_level(self.world, self.object);
+        let quick = approach::quick_stall(self.world, self.object);
+        let level = ai_level::ai_level(self.world, self.object);
         if self.stall.stood(here.xy(), self.ms, quick, level) {
             self.stop_current();
             return -4;
@@ -595,7 +601,7 @@ impl<N> Mover for MultiMoveWalker<'_, N> {
 
     fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         let answer = self.update(walk, flags);
-        crate::game::commands::queue::filter_move_result(
+        queue::filter_move_result(
             self.world,
             self.ctx.data.unwrap_or(&crate::game::NoTables),
             self.object,
@@ -627,9 +633,9 @@ pub fn first_goals(
     if world.walk_grid_of(object).is_none() {
         return places.to_vec();
     }
-    let mut f = crate::scripting::delivery::functions(world);
+    let mut f = delivery::functions(world);
     f.game.tables = ctx.data;
-    let probe = crate::world::placement::safe_probe(&f.game, object, false);
+    let probe = placement::safe_probe(f.game.world, f.game.tables(), object, false);
     let mover = mover_of(ctx.data, world, object);
     let Some(grid) = world.walk_grid_of(object) else {
         return places.to_vec();

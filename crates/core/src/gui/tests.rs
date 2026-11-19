@@ -8234,7 +8234,7 @@ fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count(
 }
 
 /// PHYSICS_DISABLED is written as whether the int is 0 (`SETZ` at 0x0066C025) where the creature has it; enabling a creature
-/// it kept from a controller leaves it one (`CreatePhysicsController` at 0x0066C06D: `Functions::has_controller`).
+/// it kept from a controller leaves it one (`CreatePhysicsController` at 0x0066C06D: `placement::has_controller`).
 #[test]
 fn set_object_property_0x0066be50_physics_controller_enabling_gives_the_creature_a_controller() {
     let mut world = World::default();
@@ -8246,19 +8246,22 @@ fn set_object_property_0x0066be50_physics_controller_enabling_gives_the_creature
         .ints
         .insert(PHYSICS_DISABLED.to_owned(), 1);
     assert!(!crate::world::placement::has_controller(
-        &crate::scripting::delivery::functions(&mut world).game,
+        &world,
+        &crate::game::NoTables,
         c
     ));
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(1)]);
     assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&0));
     assert!(crate::world::placement::has_controller(
-        &crate::scripting::delivery::functions(&mut world).game,
+        &world,
+        &crate::game::NoTables,
         c
     ));
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
     assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
     assert!(!crate::world::placement::has_controller(
-        &crate::scripting::delivery::functions(&mut world).game,
+        &world,
+        &crate::game::NoTables,
         c
     ));
 }

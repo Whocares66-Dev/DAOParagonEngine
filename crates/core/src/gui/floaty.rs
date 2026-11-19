@@ -40,12 +40,19 @@
 
 use super::tree::Tree;
 use crate::game::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
+use crate::game::combat;
+use crate::game::party::membership;
+use crate::game::party::selection;
 use crate::gui::FloatyRequest;
 use crate::gui::GameMode;
+use crate::gui::explore_actions;
+use crate::gui::floaty_stats;
 use crate::gui::floaty_stats::{arrow_kind_and_shows, creature_height, distance_scale, is_door, near_alpha, plot_icon};
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::interact;
+use crate::world::objects;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use std::collections::{BTreeMap, HashMap};
@@ -798,7 +805,7 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
 /// box not being at hand here).
 pub fn height(f: &impl Frame, o: &Object) -> f32 {
     if o.kind != ObjectType::Creature {
-        return crate::world::objects::get_height(f.world(), f.data(), o.id, true);
+        return objects::get_height(f.world(), f.data().unwrap_or(&crate::game::NoTables), o.id, true);
     }
     let female = crate::world::area::is_female(crate::world::creature::appearance::gender(o));
     // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.
@@ -820,8 +827,7 @@ pub fn raised(f: &impl Frame, owner: u32) -> Option<Vec3> {
 /// The creature's cached IsHostile (+0x4E8): hostile to the party's group (`OnGroupChanged` 0x006B8250 sets it from the party's
 /// group, party+0x1E4, and the creature's; `QueuePerceivedOfGroup` 0x006B8470's tail from `IsCreatureHostileToGroup`).
 pub fn hostile(f: &impl Frame, id: u32) -> bool {
-    !f.members().contains(&id)
-        && crate::game::combat::hostile_to_group(f.world(), crate::game::party::membership::PARTY_GROUP, id)
+    !f.members().contains(&id) && combat::hostile_to_group(f.world(), crate::game::party::membership::PARTY_GROUP, id)
 }
 
 /// [`plot_icon`] of an object as this frame has it: a destination by its tag in the journal's plot destinations, a giver
@@ -882,9 +888,8 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
     fn stats(&self, owner: u32) -> Stats {
         let w = self.0.world();
         let creature = w.get(owner).is_some_and(|o| o.kind == ObjectType::Creature);
-        let class_has_mana = creature && crate::gui::floaty_stats::class_has_mana(w, self.0.data(), owner);
-        let n =
-            crate::gui::floaty_stats::stats_floaty_numbers(w, owner, self.0.members().contains(&owner), class_has_mana);
+        let class_has_mana = creature && floaty_stats::class_has_mana(w, self.0.data(), owner);
+        let n = floaty_stats::stats_floaty_numbers(w, owner, self.0.members().contains(&owner), class_has_mana);
         Stats {
             flags: n.flags,
             name: self.0.name(owner),
@@ -953,7 +958,7 @@ impl FloatyLayer {
                     let Some(o) = w.get(object) else { continue };
                     // `DisplayFloatyMessage` (0x00662180) asks `IsObjectNearCameraFocus` (0x007C4AE0): the object's visible byte (+0x1AC), a
                     // creature's +0xCFC (0x007C4B14) and its 2-D range from the area layout's point (0x007C4B2F).
-                    if !crate::gui::floaty_stats::is_object_near_camera_focus(w, object) {
+                    if !floaty_stats::is_object_near_camera_focus(w, object) {
                         continue;
                     }
                     let style = match o.kind {
@@ -983,11 +988,11 @@ impl FloatyLayer {
                     // it, not the group hostility worked out now), the target on screen (0x006623A1) and the damager not
                     // (0x006623B4).
                     if f.members().contains(&target)
-                        && crate::gui::explore_actions::is_hostile(w, damager)
+                        && explore_actions::is_hostile(w, damager)
                         && f.on_screen(t.position)
                         && !f.on_screen(d.position)
                     {
-                        self.signal_damage(damager, crate::gui::explore_actions::is_hostile(w, damager));
+                        self.signal_damage(damager, explore_actions::is_hostile(w, damager));
                     }
                 }
             }
@@ -1021,7 +1026,7 @@ impl FloatyLayer {
         // frame's area may stand on the hero's where none is controlled; the markers do not. The exe's second exit, a
         // controlled creature whose area is no object (0x0070D357), is not ported: the explore update (0x00712F90) runs only
         // with the area loaded and the controlled creature in it.
-        let controlled_area = w.get(crate::game::party::selection::controlled(w)).map(|c| c.area);
+        let controlled_area = w.get(selection::controlled(w)).map(|c| c.area);
         let explore = w.game_mode_controller.mode().is_explore_or_combat() && controlled_area.is_some();
         let eye = f.eye();
         let plot_assist = options.plot_assist;
@@ -1036,14 +1041,14 @@ impl FloatyLayer {
             }
             let in_world = in_world(f, o);
             let to_camera = o.position.distance(eye);
-            let interactive = crate::world::interact::interactive(o);
+            let interactive = interact::interactive(o);
             let lit = highlight_key || o.highlighted;
             if explore {
                 let stats = match o.kind {
                     ObjectType::Creature => {
                         // `CCCreature::UpdateInteractionMarker` (0x006A52C0): its tests, which core holds.
                         let party = f.members().contains(&id);
-                        crate::gui::floaty_stats::creature_stats_floaty(crate::gui::floaty_stats::StatsInputs {
+                        floaty_stats::creature_stats_floaty(crate::gui::floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
                             target: o.creature_data().is_some_and(|c| c.cursor_targeted),
                             hover: o.highlighted,        // +0x42D, 0x006A52D3
@@ -1056,10 +1061,10 @@ impl FloatyLayer {
                             can_glow: f.can_glow(id), // slot 0x19C, 0x006A532D
                             in_world,
                             camera_range: to_camera <= CAMERA_RANGE, // `CCObject::IsWithinCameraRange` 0x00694DF0, in slot 0x1A0
-                            party_present: crate::game::party::membership::get_party(w).is_some(), // `CCCreature::GetParty` 0x006A2CC0
-                            seen_by_party: o.creature_data().is_some_and(|c| c.seen_by_party),     // +0xB80, 0x006A3E9B
+                            party_present: membership::get_party(w).is_some(), // `CCCreature::GetParty` 0x006A2CC0
+                            seen_by_party: o.creature_data().is_some_and(|c| c.seen_by_party), // +0xB80, 0x006A3E9B
                             // CALL `IsObjectNearCameraFocus` (0x007C4AE0) at 0x006A5362.
-                            near_focus: crate::gui::floaty_stats::is_object_near_camera_focus(w, id),
+                            near_focus: floaty_stats::is_object_near_camera_focus(w, id),
                         })
                     }
                     _ => {

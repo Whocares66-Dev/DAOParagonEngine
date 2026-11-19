@@ -45,6 +45,7 @@ use crate::math::Vec3;
 use crate::scripting::delivery;
 use crate::world::World;
 use crate::world::objects::scene;
+use crate::world::placement;
 
 /// The speed (m/s) under which a walk whose path is walked counts as stopped: its command ends once the controller has come
 /// to rest from its stop, not while it still slides.
@@ -439,7 +440,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
             world.move_direction.insert(object, stepped);
         }
         delivery::through_functions(cx.game, |f| {
-            crate::world::placement::set_position(&mut f.game, object, to, false)
+            placement::set_position(f.game.world, f.game.tables(), object, to, false)
         });
     }
     if let Some(o) = cx.game.world.get_mut(object) {

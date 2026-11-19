@@ -223,7 +223,7 @@ pub fn spawn_area(
             keep_area(&mut fixtures, &mut kept, other_object, other, made);
         }
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        world.0.enter_waiting_objects(&built, Some(&data)); // CALL 0x0067F420 for each area, from 0x006C6EE0
+        world.0.enter_waiting_objects(&built, &data); // CALL 0x0067F420 for each area, from 0x006C6EE0
     }
     let Some(area_object) = arrived else {
         warn!("area {}: not built", area.tag);

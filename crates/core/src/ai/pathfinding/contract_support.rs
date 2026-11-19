@@ -1568,8 +1568,7 @@ pub(crate) fn in_room(w: &mut World, area: u32, at: Vec3) -> u32 {
 
 /// Which of `among`, in that order, `mover`'s probe with the creature check lists as discs.
 pub(crate) fn probe_discs(w: &mut World, mover: u32, among: &[u32]) -> Vec<u32> {
-    let listed: Vec<u32> = crate::scripting::delivery::functions(w)
-        .safe_probe(mover, true)
+    let listed: Vec<u32> = crate::world::placement::safe_probe(&*w, &crate::game::NoTables, mover, true)
         .discs
         .iter()
         .map(|d| d.id)

@@ -45,6 +45,10 @@
 //! - `ForScript_RemoveCommandByIndex` 0x0073CA90: scripting/commands/creature_commands/command_queue.rs 535.
 //! - `SetCurrentCommand` 0x0073CB20: Object.previous set by the command's end (commands/queue.rs).
 
+use crate::world::World;
+use crate::world::area;
+use crate::world::game::Data;
+
 pub mod create;
 pub mod door;
 pub mod placeable;
@@ -79,24 +83,19 @@ pub const MAX_HEALTH: &str = "placeable.durability.max_health";
 /// - any other object (`CCObject::GetHeight` 0x0069A030): 0.
 ///
 /// `has_model` is whether the host built the object's model.
-pub fn get_height(
-    world: &crate::world::World,
-    data: Option<&dyn crate::world::game::Data>,
-    id: u32,
-    has_model: bool,
-) -> f32 {
+pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f32 {
     let Some(o) = world.get(id) else { return 0.0 };
     match o.kind {
         crate::world::state::object::ObjectType::Creature => {
             let gender = crate::world::creature::appearance::gender(o);
-            crate::world::area::height_from_apr_base(
-                |column| data.and_then(|d| d.m2da_float(crate::TABLE_APPEARANCE, column, o.appearance, "")),
+            area::height_from_apr_base(
+                |column| data.m2da_float(crate::TABLE_APPEARANCE, column, o.appearance, ""),
                 gender,
             )
         }
         crate::world::state::object::ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
-            let table = data.and_then(|d| d.m2da_float(93, "Height", o.appearance, ""));
+            let table = data.m2da_float(93, "Height", o.appearance, "");
             placeables::model_top_height(table, None, o.position.z)
         }
         _ => 0.0,

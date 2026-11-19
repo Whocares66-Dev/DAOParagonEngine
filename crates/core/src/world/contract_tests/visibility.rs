@@ -157,7 +157,12 @@ fn a_shown_object_is_appended_to_the_shown_list_once() {
 #[test]
 fn a_made_object_is_listed_at_its_first_show() {
     let (mut w, here) = creating_world();
-    let made = create(&mut w, None, Made::of(CREATURE_BIT, "hurlock"), spot(here));
+    let made = create(
+        &mut w,
+        Some(&crate::test_support::EveryTemplate),
+        Made::of(CREATURE_BIT, "hurlock"),
+        spot(here),
+    );
     assert!(!client_listed(&w, made), "made, not yet shown");
     assert_eq!(alpha(&w, made), 0.0, "out of the scene as the constructor leaves it");
     assert!(band_pass_asked(&w), "its activation asks the band pass");

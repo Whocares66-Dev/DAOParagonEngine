@@ -44,6 +44,7 @@ use crate::scripting::delivery;
 use crate::world::World;
 use crate::world::doors;
 use crate::world::objects;
+use crate::world::placement;
 use crate::world::state::object::ObjectType;
 
 /// The indices of the walk's data: int 2 the weapon-state mode, int 3 the time to the spot's next ask, float 5 the
@@ -260,7 +261,9 @@ fn ask_use_spot<N>(
     let object = cx.object;
     let here = host.here();
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0, 0x0074F56A and 0x0074F5F3).
-    let probe = delivery::through_functions(cx.game, |f| crate::world::placement::safe_probe(&f.game, object, false));
+    let probe = delivery::through_functions(cx.game, |f| {
+        placement::safe_probe(f.game.world, f.game.tables(), object, false)
+    });
     let t = cx.game.world.get(target)?;
     let base = objects::melee_ring_spot(t);
     match (base, cx.game.world.walk_grid_of(object)) {
@@ -368,8 +371,11 @@ fn respot_barred<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step
     let here = host.here();
     let barred_by_target = cx.game.world.path_blockers.get(&object) == Some(&target);
     // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
-    let probe = barred_by_target
-        .then(|| delivery::through_functions(cx.game, |f| crate::world::placement::safe_probe(&f.game, object, false)));
+    let probe = barred_by_target.then(|| {
+        delivery::through_functions(cx.game, |f| {
+            placement::safe_probe(f.game.world, f.game.tables(), object, false)
+        })
+    });
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
         && let Some(t) = cx.game.world.get(target)

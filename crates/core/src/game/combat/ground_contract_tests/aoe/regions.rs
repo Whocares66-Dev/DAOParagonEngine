@@ -760,12 +760,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
             .collect::<Vec<_>>()
     };
     assert_eq!(by_x(&w), [plate, near]);
-    crate::world::placement::set_position(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        plate,
-        xyz(20.0, 0.0, 0.0),
-        false,
-    );
+    crate::world::placement::set_position(&mut w, &crate::game::NoTables, plate, xyz(20.0, 0.0, 0.0), false);
     assert_eq!(
         (w.get(plate).unwrap().position, w.get(aoe).unwrap().position),
         (xyz(20.0, 0.0, 0.0), Vec3::ZERO)

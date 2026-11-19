@@ -169,13 +169,7 @@ fn a_long_move_is_snapped_to_the_ground() {
     let c = in_area(&mut w, Vec3::ZERO);
     for case in cases {
         assert_eq!(
-            on_position_changed(
-                &crate::scripting::delivery::functions(&mut w),
-                c,
-                Vec3::ZERO,
-                case.to,
-                case.flag
-            ),
+            on_position_changed(&w, &crate::game::NoTables, c, Vec3::ZERO, case.to, case.flag),
             case.snaps,
             "{}",
             case.name
@@ -184,7 +178,8 @@ fn a_long_move_is_snapped_to_the_ground() {
     w.get_mut(c).unwrap().placement.manual = true;
     assert!(
         !on_position_changed(
-            &crate::scripting::delivery::functions(&mut w),
+            &w,
+            &crate::game::NoTables,
             c,
             Vec3::ZERO,
             Vec3::new(5.0, 0.0, 0.0),
@@ -196,7 +191,8 @@ fn a_long_move_is_snapped_to_the_ground() {
     w.get_mut(c).unwrap().active = false;
     assert!(
         !on_position_changed(
-            &crate::scripting::delivery::functions(&mut w),
+            &w,
+            &crate::game::NoTables,
             c,
             Vec3::ZERO,
             Vec3::new(5.0, 0.0, 0.0),
@@ -235,7 +231,9 @@ fn a_long_move_is_snapped_to_the_ground() {
         if m.loading {
             w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Loading);
         }
-        on_game(&mut w, Some(&GROUND), |g| g.set_position(c, m.to, m.force));
+        on_game(&mut w, Some(&GROUND), |g| {
+            crate::world::placement::set_position(g.game.world, g.game.tables(), c, m.to, m.force)
+        });
         assert_eq!(position_of(&w, c), m.ends, "{}", m.name);
     }
 }
@@ -272,9 +270,9 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         let host = SnapHost::new(case.overlap, case.answer);
         let ends = on_game(&mut w, Some(&host), |g| {
             if case.forced {
-                g.snap_placement_forced(hero, PUT)
+                crate::world::placement::snap_placement_forced(g.game.world, g.game.tables(), hero, PUT)
             } else {
-                g.snap_placement(hero, PUT)
+                crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
             }
         });
         assert_eq!(ends, case.ends, "{}", case.name);
@@ -287,7 +285,10 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         w.get_mut(hero).unwrap().active = !in_area;
         let host = SnapHost::new(true, Some(FOUND));
         let ends = on_game(&mut w, Some(&host), |g| {
-            (g.snap_placement(hero, PUT), g.snap_placement_forced(hero, PUT))
+            (
+                crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT),
+                crate::world::placement::snap_placement_forced(g.game.world, g.game.tables(), hero, PUT),
+            )
         });
         assert_eq!(ends, (PUT, PUT), "{name}");
         assert!(host.asked().is_empty(), "{name}");
@@ -299,17 +300,27 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     let hero = hero_in_an_area(&mut w);
     w.get_mut(hero).unwrap().set_facing(33.0);
     let host = SnapHost::new(true, Some(FOUND));
-    on_game(&mut w, Some(&host), |g| g.snap_placement(hero, PUT));
+    on_game(&mut w, Some(&host), |g| {
+        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
+    });
     w.moving.insert(hero);
     w.move_direction.insert(hero, Vec2::new(0.0, 4.0));
-    on_game(&mut w, Some(&host), |g| g.snap_placement(hero, PUT));
+    on_game(&mut w, Some(&host), |g| {
+        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
+    });
     w.move_direction.insert(hero, Vec2::ZERO);
-    on_game(&mut w, Some(&host), |g| g.snap_placement(hero, PUT));
+    on_game(&mut w, Some(&host), |g| {
+        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
+    });
     w.move_direction.insert(hero, Vec2::new(0.0, 4.0));
     w.frozen.insert(hero);
-    on_game(&mut w, Some(&host), |g| g.snap_placement(hero, PUT));
+    on_game(&mut w, Some(&host), |g| {
+        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
+    });
     w.movement_off.insert(hero);
-    on_game(&mut w, Some(&host), |g| g.snap_placement(hero, PUT));
+    on_game(&mut w, Some(&host), |g| {
+        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
+    });
     assert_eq!(
         host.asked(),
         vec![
@@ -331,7 +342,10 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     let mut w = World::default();
     let hero = hero_in_an_area(&mut w);
     let ends = on_game(&mut w, Some(&void), |g| {
-        (g.snap_placement(hero, PUT), g.snap_placement_forced(hero, PUT))
+        (
+            crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT),
+            crate::world::placement::snap_placement_forced(g.game.world, g.game.tables(), hero, PUT),
+        )
     });
     assert_eq!(ends, (PUT, Vec3::new(1.0, 2.0, 0.0)));
 }

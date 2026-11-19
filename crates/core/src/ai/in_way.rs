@@ -14,9 +14,14 @@
 //!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]).
 
 use crate::game::commands::{Location, PLAY_ANIMATION, WAIT};
+use crate::game::creature_update;
+use crate::game::party::membership;
+use crate::game::party::selection;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::world::World;
+use crate::world::area::creature_tree;
+use crate::world::placement;
 
 /// The farthest the probe goes toward the next waypoint (the float 0x00C0F69C, 0x007A3869).
 pub const PROBE_REACH: f32 = 0.25;
@@ -293,7 +298,7 @@ pub fn near(f: &Functions<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bo
         .tables
         .and_then(|d| d.rooms_seen(f.game.world, mover))
         .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    crate::world::area::creature_tree::creatures_near(f.game.world, area, query, centre, reach)
+    creature_tree::creatures_near(f.game.world, area, query, centre, reach)
         .into_iter()
         .filter(|&id| id != mover)
         .filter_map(|id| {
@@ -341,10 +346,10 @@ fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
 /// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
 /// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
 pub fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
-    if b == crate::game::party::selection::controlled(f.game.world) && in_combat(f.game.world, b) {
+    if b == selection::controlled(f.game.world) && in_combat(f.game.world, b) {
         return false;
     }
-    if !crate::game::creature_update::party_byte(f.game.world, b) {
+    if !creature_update::party_byte(f.game.world, b) {
         return false;
     }
     f.game.world.get(b).is_some_and(|o| {
@@ -381,7 +386,7 @@ fn push(
         + crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), b);
     let spot = p + (away * spaces);
     let reach = PUSH_REACH * crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), b);
-    let probe_b = crate::world::placement::safe_probe(&f.game, b, false);
+    let probe_b = placement::safe_probe(f.game.world, f.game.tables(), b, false);
     let Some(Some(found)) = f.game.tables.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
         return false;
     };
@@ -425,15 +430,15 @@ pub fn judge(
     follow: bool,
     in_combat: &dyn Fn(&World, u32) -> bool,
 ) -> Verdict {
-    let mover_in_party = crate::game::creature_update::party_byte(f.game.world, mover);
+    let mover_in_party = creature_update::party_byte(f.game.world, mover);
     let mover_bump = bump_level(f, mover);
-    let controlled = crate::game::party::selection::controlled(f.game.world);
+    let controlled = selection::controlled(f.game.world);
     let mut blocked = false;
     for &b in list {
         if ghost(f.game.world, b) {
             continue;
         }
-        let b_in_party = crate::game::creature_update::party_byte(f.game.world, b);
+        let b_in_party = creature_update::party_byte(f.game.world, b);
         let pushed = if !mover_in_party {
             b_in_party && bump_level(f, b) <= mover_bump && push(f, mover, at, probe, b, in_combat)
         } else if !b_in_party {
@@ -465,8 +470,8 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
         return;
     }
     let wait = |world: &mut World| Blocked::Waiting(world.random.random_wait_ms());
-    if crate::game::party::membership::in_party(world, mover) && crate::game::party::membership::in_party(world, b) {
-        let controlled = crate::game::party::selection::controlled(world);
+    if membership::in_party(world, mover) && membership::in_party(world, b) {
+        let controlled = selection::controlled(world);
         *blocked = if mover == controlled {
             Blocked::Repath
         } else if b == controlled {

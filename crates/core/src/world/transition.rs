@@ -3,8 +3,15 @@
 //! loads the area, reads the walk grid and the ground and moves the camera; what it finds of them comes in as values or as the
 //! `safe` closure of [`place_party`].
 
+use crate::ai::ai_level;
+use crate::game::party::follow;
+use crate::game::party::membership;
+use crate::game::party::selection;
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::game::Data;
+use crate::world::placement;
+use crate::world::state::object;
 
 /// A post-campaign save's kind as the loading state carries it ([`crate::save::ask::SaveKind::PostCampaign`]).
 const SAVE_KIND_POST_CAMPAIGN: i32 = crate::save::ask::SaveKind::PostCampaign as i32;
@@ -249,7 +256,7 @@ pub fn areas_in_list_order(world: &World) -> Vec<u32> {
 /// reach them when the list is built again under the same ids. Answers the objects let go, the areas excluded, in id order.
 pub fn drop_area_list(world: &mut World, areas: &[u32]) -> Vec<u32> {
     use crate::world::state::object::ObjectType;
-    let travelling = crate::game::party::membership::travelling(world);
+    let travelling = membership::travelling(world);
     let mut gone: Vec<u32> = world
         .ids()
         .into_iter()
@@ -348,18 +355,18 @@ pub fn place_party(
     let Some(area) = world.get(hero).map(|h| h.area) else {
         return Vec::new();
     };
-    let plays: Vec<u32> = crate::game::party::membership::members(world)
+    let plays: Vec<u32> = membership::members(world)
         .into_iter()
         .filter(|m| world.get(*m).is_some())
         .collect();
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = selection::controlled(world);
     // The loop walks the whole pool, the hero too (0x006C7476): the controlled creature is put at the arrival point (its id
     // against `GetControlledCreatureId`'s, 0x006C7588) and every other member of the party at its slot (0x006C75BF), the hero
     // among them where another creature is controlled; each is then run through GetSafeLocation as any active member is
     // (0x006C762F, the CALL at 0x006C7636's fall-through). The app has put the hero on the point already (`put_hero`), so a
     // controlled hero is moved only where the search finds another spot.
     let members = plays.clone();
-    let pool = crate::game::party::membership::pool(world);
+    let pool = membership::pool(world);
     // Every creature of the pool, in the party or out of it, is stopped before it is placed: its movement controller hard
     // (`MovementController::HardStop` 0x00A63AF0 at 0x006C74C9) and its path cleared (`MovementPath::Clear` 0x00A62F30 at
     // 0x006C74D7); the host does both on the creature's walker.
@@ -373,19 +380,18 @@ pub fn place_party(
         .collect();
     for m in rest {
         world.put_in_area(m, area);
-        crate::world::state::object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
+        object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
     }
     let swapped = world.party_state.follow.swapped;
     for member in members {
         // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last slot takes as a
         // slot past it does.
-        let slot =
-            crate::game::party::follow::slot_of(world, member, controlled).unwrap_or(crate::game::party::follow::SLOTS);
+        let slot = follow::slot_of(world, member, controlled).unwrap_or(crate::game::party::follow::SLOTS);
         // The controlled creature is put at the arrival point itself (0x006C75D9).
         let (x, y) = if member == controlled {
             (0.0, 0.0)
         } else {
-            crate::game::party::follow::slot_offset(slot, true, swapped)
+            follow::slot_offset(slot, true, swapped)
         };
         let mut spot = arrival.at + arrival.right * x + arrival.ahead * y;
         // `GetSafeLocation` is run for a creature that `IsActive` (slot 0x6C, 0x006C762F).
@@ -414,7 +420,7 @@ pub fn place_party(
         }
     }
     // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
-    crate::ai::ai_level::update_all_ai_levels(world);
+    ai_level::update_all_ai_levels(world);
     plays
 }
 
@@ -429,6 +435,13 @@ pub const POST_CAMPAIGN_LIST_HASH: u32 = 0x6421_0C1B;
 
 /// The hash of the column naming a post-campaign save's entry area (`PUSH 0x4f978e51` at 0x005FEDBE).
 pub const POST_CAMPAIGN_AREA_HASH: u32 = 0x4F97_8E51;
+
+/// Whether the tables hold [`POST_CAMPAIGN_ENTRY_TABLE`], as the post-campaign save's two readers find it before they read
+/// it (`GdaStore::FindTable` 0x004DF580 through the rules, the `JZ` at 0x005FED97 in `CCModule::WriteToSave` and at
+/// 0x006C677B in `GameModeLoading::Worker`): its row count answered.
+fn entry_table_held(tables: &dyn Data) -> bool {
+    tables.m2da_rows(POST_CAMPAIGN_ENTRY_TABLE, "").is_some()
+}
 
 /// The entry the module writes into the campaign struct: the area list (field 0x42CC) and the area (0x42CD) the game comes
 /// back to, and the place in it (0x42CE, 0x42CF) of `creature`.
@@ -445,8 +458,8 @@ pub struct SavedEntry {
 /// 0x005FED02) and the creature's area's tag (0x005FED07 to 0x005FED34), and the creature's own place (0x005FEDF5,
 /// 0x005FEE0A). A post-campaign save (`save_kind` [`SAVE_KIND_POST_CAMPAIGN`]) takes each name the table
 /// [`POST_CAMPAIGN_ENTRY_TABLE`] gives at its row [`POST_CAMPAIGN_ENTRY_ROW`] instead (the string getter, slot +0x20, at
-/// 0x005FEDAF and 0x005FEDC7, which leaves a name as it was where the cell is not there); `data` is the install's tables, none
-/// where the install has no such table (`JZ` at 0x005FED97). None: the other branch (0x005FEE3F), which a save in play does
+/// 0x005FEDAF and 0x005FEDC7, which leaves a name as it was where the cell is not there), where the tables hold that table
+/// (`JZ` at 0x005FED97 on its lookup, `entry_table_held`). None: the other branch (0x005FEE3F), which a save in play does
 /// not take.
 ///
 /// Left: the other branch's entry (0x005FEE3F to 0x005FEECF: the module's own list +0xD0, area +0x114 and place +0x150,
@@ -456,13 +469,9 @@ pub struct SavedEntry {
 /// creature. The test that the game is in the loading mode (`GameModeController::IsLoading` 0x00640070 at 0x005FED51) and
 /// of that mode's data (0x005FED6C, 0x005FED76), which always hold in that worker. The creature's game object (its slot
 /// 0x10, 0x005FECBC), which every creature has.
-pub fn module_write_to_save_entry(
-    world: &World,
-    save_kind: i32,
-    data: Option<&dyn crate::world::game::Data>,
-) -> Option<SavedEntry> {
+pub fn module_write_to_save_entry(world: &World, save_kind: i32, tables: &dyn Data) -> Option<SavedEntry> {
     let area_list = world.current_list()?.to_owned();
-    let creature = crate::game::party::selection::controlled(world);
+    let creature = selection::controlled(world);
     let area = world
         .get(world.get(creature)?.area)
         .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?
@@ -473,10 +482,9 @@ pub fn module_write_to_save_entry(
         area,
         creature,
     };
-    if save_kind == SAVE_KIND_POST_CAMPAIGN
-        && let Some(data) = data
-    {
-        let cell = |hash: u32| data.m2da_string_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW);
+    if save_kind == SAVE_KIND_POST_CAMPAIGN && entry_table_held(tables) {
+        let cell =
+            |hash: u32| tables.m2da_string_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW);
         if let Some(list) = cell(POST_CAMPAIGN_LIST_HASH) {
             entry.area_list = list;
         }
@@ -502,46 +510,46 @@ pub const POST_CAMPAIGN_ORIENTATION_HASHES: [u32; 3] = [0x256D_749B, 0x3C76_45DA
 /// [`POST_CAMPAIGN_ENTRY_TABLE`] gives at its row [`POST_CAMPAIGN_ENTRY_ROW`] (the float getter, slot +0x24, which leaves a 0
 /// where the cell is not there: `FLDZ` at 0x006C6781 and 0x006C67DC) and `CCObject::SetOrientation` (0x006C6830) to the
 /// vector the table gives; then, the record written (0x006C6841), back to the place (0x006C684F) and the vector (0x006C685E)
-/// it had. Each `SetPosition` is the engine's whole one (`Functions::set_position`: no snap in the loading mode,
+/// it had. Each `SetPosition` is the engine's whole one (`placement::set_position`: no snap in the loading mode,
 /// which the worker runs in; the areas of effect the hero carries taken along; the hero's regions refreshed, an EXIT and
 /// then an ENTER queued where it stands in one), so the world is left as it was but for the events queued, which the
-/// save's event queue (state 7, 0x006C6943) is written with. `f`'s data is the install's tables, none where the install has
-/// no such table (`JZ` at 0x006C677B: the hero is not moved and the record is the hero's own). None: the hero's own place
+/// save's event queue (state 7, 0x006C6943) is written with. Where the tables hold no such table (`JZ` at 0x006C677B on
+/// its lookup, `entry_table_held`) the hero is not moved and the record is the hero's own. None: the hero's own place
 /// and turn.
 ///
 /// Left: the test of a player (the app's +0xD0, `JZ` at 0x006C66DC) and of a party (0x006C66F9), which a game in play has,
 /// and the post-campaign save that finds no hero creature (`JZ` at 0x006C6719), which writes no player at all: the party
 /// of a game in play has its hero.
 pub fn game_mode_loading_worker_hero_place(
-    game: &mut crate::game::Game<'_>,
+    world: &mut World,
+    tables: &dyn Data,
     save_kind: i32,
 ) -> Option<([f32; 3], [f32; 4])> {
-    if save_kind != SAVE_KIND_POST_CAMPAIGN {
+    if save_kind != SAVE_KIND_POST_CAMPAIGN || !entry_table_held(tables) {
         return None;
     }
-    let data = game.tables?;
-    let hero = game.world.hero();
-    let (place, turn) = game.world.get(hero).map(|h| (h.position, h.orientation))?;
+    let hero = world.hero();
+    let (place, turn) = world.get(hero).map(|h| (h.position, h.orientation))?;
     let cells = |hashes: [u32; 3]| {
         let [x, y, z] = hashes.map(|hash| {
-            data.m2da_float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW)
+            tables
+                .m2da_float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW)
                 .unwrap_or(0.0)
         });
         Vec3::new(x, y, z)
     };
     let table_place = cells(POST_CAMPAIGN_POSITION_HASHES);
     let table_turn = cells(POST_CAMPAIGN_ORIENTATION_HASHES);
-    crate::world::placement::set_position(game, hero, table_place, false); // CALL 0x00695540 at 0x006C67D7
-    if let Some(h) = game.world.get_mut(hero) {
+    placement::set_position(world, tables, hero, table_place, false); // CALL 0x00695540 at 0x006C67D7
+    if let Some(h) = world.get_mut(hero) {
         h.orientation = table_turn; // CALL 0x00694CE0 at 0x006C6830
     }
     // `CCPlayer::WriteToSave` (CALL at 0x006C6841): the record's place and quaternion, read while the hero stands there.
-    let written = game
-        .world
+    let written = world
         .get(hero)
         .map(|h| (h.position.to_array(), h.saved_rotation().to_array()));
-    crate::world::placement::set_position(game, hero, place, false); // CALL 0x00695540 at 0x006C684F
-    if let Some(h) = game.world.get_mut(hero) {
+    placement::set_position(world, tables, hero, place, false); // CALL 0x00695540 at 0x006C684F
+    if let Some(h) = world.get_mut(hero) {
         h.orientation = turn; // CALL 0x00694CE0 at 0x006C685E
     }
     written

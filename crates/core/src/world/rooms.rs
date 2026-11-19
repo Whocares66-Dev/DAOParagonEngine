@@ -9,6 +9,8 @@
 //! states and darkness; the doors' BlockVis comes from the install through `Data`.
 
 use crate::math::ease::sine_ease;
+use crate::world::World;
+use crate::world::game::Data;
 use crate::world::state::object::Object;
 use std::collections::{HashMap, HashSet};
 
@@ -545,7 +547,7 @@ impl AreaRooms {
     }
 }
 
-impl crate::world::World {
+impl World {
     /// What `area` keeps of its rooms; none for an id that is no area in memory.
     pub fn area_rooms(&self, area: u32) -> Option<&AreaRooms> {
         self.area_lists(area).map(|a| &a.rooms)
@@ -577,10 +579,7 @@ impl crate::world::World {
     /// `CCPlaceable::SetLocation` (0x00750B10)'s registration: a placeable entering `area` whose state table has a state
     /// with BlockVis (the walk over the table's states, 0x00750BE5) and whose RoomIDs are not both -1 and not equal
     /// (0x00750C19) is registered as a door between them ([`door_of`] says which). `data` answers the state table.
-    pub fn register_placeable_door(&mut self, area: u32, placeable: u32, data: Option<&dyn crate::world::game::Data>) {
-        let Some(data) = data else {
-            return;
-        };
+    pub fn register_placeable_door(&mut self, area: u32, placeable: u32, data: &dyn Data) {
         let Some(door) = self.get(placeable).and_then(|o| {
             let count = data.placeable_state_count(o.appearance).unwrap_or(0);
             door_of(o, |appearance, state| {
@@ -601,7 +600,7 @@ impl crate::world::World {
     /// The doors registered in `area`, each with whether it blocks sight now (`CCPlaceable::DoorBlocks` 0x0074BCC0, asked
     /// live, [`crate::world::objects::door::door_blocks`]); an id that names no object now is left out, as
     /// `GetDoorsBetweenRooms` (0x00685100) leaves it.
-    pub fn area_doors(&self, area: u32, data: Option<&dyn crate::world::game::Data>) -> Vec<Door> {
+    pub fn area_doors(&self, area: u32, data: &dyn Data) -> Vec<Door> {
         let Some(rooms) = self.area_rooms(area) else {
             return Vec::new();
         };
@@ -612,7 +611,7 @@ impl crate::world::World {
             .filter(|&(_, id)| self.get(id).is_some())
             .map(|(pair, id)| Door {
                 pair,
-                blocks: crate::world::objects::door::door_blocks(self, data, id),
+                blocks: crate::world::objects::door::door_blocks(self, Some(data), id),
             })
             .collect()
     }
@@ -628,7 +627,7 @@ impl crate::world::World {
         vis: &mut RoomVisibility,
         party: &[i32],
         cut: bool,
-        data: Option<&dyn crate::world::game::Data>,
+        data: &dyn Data,
     ) -> Option<Vec<i32>> {
         self.get(area)
             .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?;

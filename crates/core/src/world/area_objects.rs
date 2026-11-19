@@ -36,12 +36,16 @@
 //! A projectile carries an area's id and is in none of its lists: `CProjectile::Start` (0x007E8700) writes its +0x254 and
 //! puts its model in the area's scene, and never calls `CCArea::AddObject`.
 
+use crate::ai::ai_level;
+use crate::game::party::selection;
+use crate::scripting::events;
 use crate::scripting::events::EventData;
 use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::area::creature_tree::CreatureTree;
 use crate::world::area_index::{TeamMaps, find_index_by_x};
+use crate::world::game::Data;
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EVENT_TYPE_ENTER`: the type `CCArea::AddObject` writes at +0x20 of its event (0x0068C0A4).
@@ -317,15 +321,15 @@ impl World {
         if self.get(object).is_some_and(|o| o.kind == ObjectType::Placeable) {
             self.placeable_entered(object);
         }
-        let controlled = crate::game::party::selection::controlled(self);
+        let controlled = selection::controlled(self);
         if object != controlled || !self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
             return false;
         }
-        let queued = entry == Entry::Arrival && !crate::scripting::events::gated(self, area, ENTER);
+        let queued = entry == Entry::Arrival && !events::gated(self, area, ENTER);
         if queued {
             self.queue_area_event(area, ENTER, object);
         }
-        crate::ai::ai_level::set_current(self, area);
+        ai_level::set_current(self, area);
         queued
     }
 
@@ -346,7 +350,7 @@ impl World {
             o.area = OBJECT_INVALID;
         }
         let queued = self.area_hears_exit(object, area);
-        crate::ai::ai_level::request_ai_level_update(self, object);
+        ai_level::request_ai_level_update(self, object);
         queued
     }
 
@@ -364,17 +368,17 @@ impl World {
     /// (`IsEventTypeEnabled(9)` at 0x0068B11B), and the area stops being current either way (`SetCurrent(false)` 0x006880E0
     /// at 0x0068B190). Any other object tells the area nothing. Whether EXIT was queued.
     pub(crate) fn area_hears_exit(&mut self, object: u32, area: u32) -> bool {
-        if object != crate::game::party::selection::controlled(self)
+        if object != selection::controlled(self)
             || self.creature_dead(object)
             || !self.get(area).is_some_and(|a| a.kind == ObjectType::Area)
         {
             return false;
         }
-        let queued = !crate::scripting::events::gated(self, area, EXIT);
+        let queued = !events::gated(self, area, EXIT);
         if queued {
             self.queue_area_event(area, EXIT, object);
         }
-        crate::ai::ai_level::set_current(self, area);
+        ai_level::set_current(self, area);
         queued
     }
 
@@ -494,7 +498,7 @@ impl World {
     /// a creature into the area's scene with its AI level reconsidered. One destroyed meanwhile is passed over. A
     /// placeable's `SetLocation` (`CCPlaceable::SetLocation` 0x00750B10) registers it as a door between its two rooms where
     /// its state table makes it one ([`World::register_placeable_door`], which `data` answers).
-    pub fn enter_waiting_objects(&mut self, areas: &[u32], data: Option<&dyn crate::world::game::Data>) {
+    pub fn enter_waiting_objects(&mut self, areas: &[u32], data: &dyn Data) {
         for &area in areas {
             let Some(a) = self.areas.get_mut(&area) else {
                 continue;
@@ -513,7 +517,7 @@ impl World {
                 self.add_to_team(object);
                 if kind == ObjectType::Creature {
                     self.scene_creatures.join(area, object);
-                    crate::ai::ai_level::update_ai_level(self, object);
+                    ai_level::update_ai_level(self, object);
                 }
             }
         }

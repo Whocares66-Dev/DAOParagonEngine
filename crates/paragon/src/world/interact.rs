@@ -59,10 +59,9 @@ fn placeable_collisions(
     let moving = script.0.moving.contains(&who);
     let mut overlapping = std::collections::HashSet::new();
     if !paused && let Some(feet) = script.0.get(who).map(|o| o.position) {
-        let capsule = script
-            .bypass_change_detection()
-            .0
-            .with_installed_tables(|f| paragon_core::world::placement::controller_of(&f.game, who));
+        let capsule = script.bypass_change_detection().0.with_installed_tables(|f| {
+            paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), who)
+        });
         let CollisionState { enabled, .. } = &mut *state;
         let enabled = std::cell::RefCell::new(enabled);
         let world = &script.0;

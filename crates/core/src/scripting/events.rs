@@ -7,10 +7,17 @@
 
 use std::sync::Arc;
 
+use crate::game::combat::aoe;
+use crate::game::commands::script_commands;
+use crate::game::effects::suspend;
+use crate::game::party::membership;
+use crate::game::party::selection;
 use crate::scripting::commands::Functions;
+use crate::scripting::list_scripts;
 use crate::scripting::machine::{Error, Machine, Script};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::objects::create;
 
 /// script.ldf's `EVENT_TYPE_SPAWN`.
 pub(crate) const SPAWN: i32 = 3;
@@ -269,7 +276,7 @@ fn dispatch_within(
                 let mut functions = crate::scripting::delivery::functions(world);
                 functions.game.scripts = Some(&mut *scripts);
                 functions.game.tables = data;
-                crate::game::combat::aoe::area_of_effect_destroy_event(&mut functions.game, aoe); // CCAreaOfEffectObject::EventHandler, 0x007E4A50
+                aoe::area_of_effect_destroy_event(&mut functions.game, aoe); // CCAreaOfEffectObject::EventHandler, 0x007E4A50
                 done.log.append(&mut functions.game.take_printed());
                 continue;
             }
@@ -282,7 +289,7 @@ fn dispatch_within(
         // POSTLOADEXIT goes back behind what they queued: step 5's world update delivers that (0x006C9170) before
         // step 8 queues the event.
         if matches!(kind, 39 | 43) && world.list_scripts.due() {
-            crate::scripting::list_scripts::run_due(world, scripts, data, &mut done);
+            list_scripts::run_due(world, scripts, data, &mut done);
             let mut queued = queued;
             queued.at = queued.at.max(world.now);
             world.queue_delayed_to(target, queued); // a queued event still (AddEventDeltaTime at 0x006C9320)
@@ -292,11 +299,11 @@ fn dispatch_within(
         // and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their creatures.
         if matches!(kind, 39 | 43) && std::mem::take(&mut world.pools_due) {
             let area = world
-                .object(crate::game::party::selection::controlled(world))
+                .object(selection::controlled(world))
                 .map_or(crate::scripting::value::OBJECT_INVALID, |c| c.area);
             let mut functions = crate::scripting::delivery::functions(world);
             functions.game.tables = data;
-            crate::world::objects::create::create_pool_creatures(&mut functions.game, area);
+            create::create_pool_creatures(&mut functions.game, area);
             done.log.append(&mut functions.game.take_printed());
         }
         if matches!(kind, 38 | 42)
@@ -309,7 +316,7 @@ fn dispatch_within(
         }
         deliver(world, scripts, data, &mut done, target, queued);
     }
-    crate::scripting::list_scripts::run_due(world, scripts, data, &mut done);
+    list_scripts::run_due(world, scripts, data, &mut done);
     done
 }
 
@@ -370,17 +377,16 @@ pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data:
 /// floor above). Nothing where the client has no party (`GetParty` 0x005D57C0, the JZ at 0x006C8752). Whether anything was
 /// cleared.
 fn party_leaves_area(world: &mut World) -> bool {
-    if crate::game::party::membership::get_party(world).is_none() {
+    if membership::get_party(world).is_none() {
         return false;
     }
     let mut cleared = false;
-    for o in crate::game::party::membership::pool(world) {
+    for o in membership::pool(world) {
         // `CCCreature::RemoveFromArea` (0x006B6E60) up to the items' effects: the barks, the path, the commands, the areas of effect.
-        cleared |=
-            world.with_installed_tables(|f| crate::game::commands::script_commands::remove_from_area(&mut f.game, o)); // slot 0xFC, from 0x006C8720
+        cleared |= world.with_installed_tables(|f| script_commands::remove_from_area(&mut f.game, o)); // slot 0xFC, from 0x006C8720
         // Then the equipped items' effects taken off, whether or not it was in an area (`SetEquippedItemsEffectsActive(false)`, the
         // CALL at 0x006B6F44, after the physics controller's destruction), the host to run ([`crate::game::effects::suspend::apply_requested_effects`]).
-        crate::game::effects::suspend::request_equipped_items_effects_active(world, o, false);
+        suspend::request_equipped_items_effects_active(world, o, false);
     }
     cleared
 }
@@ -388,7 +394,7 @@ fn party_leaves_area(world: &mut World) -> bool {
 /// `controlled_exits_area`'s EXIT: the area the controlled creature is in hears it ([`World::area_hears_exit`]); false where
 /// nobody is controlled (0x0069D2E0 null) or the controlled creature is in no area (0x00697060 tests `CCObject::Area` first).
 fn queue_controlled_exit(world: &mut World) -> bool {
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = selection::controlled(world);
     let Some(area) = world.get(controlled).map(|c| c.area) else {
         return false;
     };
@@ -1057,7 +1063,7 @@ mod tests {
                 script: None,
             });
         }
-        dispatch(&mut world, &mut table(), None);
+        dispatch(&mut world, &mut table(), Some(&crate::test_support::EveryTemplate));
         let slots = world.pool(area, "arl101cr_undead.utc").unwrap().to_vec();
         assert_eq!(slots.len(), 4);
         assert!(slots.iter().all(|&s| world.get(s).is_some_and(|o| !o.active)));

@@ -58,7 +58,7 @@ impl Functions<'_> {
         // area's, the module's or the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
         // The int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1.
         if self.game.world.object(object).is_some() {
-            shapes::apply_facing(self.game.world, self.game.tables, object, direction); // SETFACING's call, 0x00655272
+            shapes::apply_facing(self.game.world, self.game.tables(), object, direction); // SETFACING's call, 0x00655272
             self.game.world.place(object);
         }
         Ok(())

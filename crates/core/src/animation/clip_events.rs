@@ -37,8 +37,14 @@
 //!
 //! Kinds whose readers stand elsewhere, each with its reason, are named on [`ClipEventKind`].
 
+use crate::ai::movement;
+use crate::animation::character;
+use crate::animation::sync_align;
+use crate::game::combat::attack::swing;
 use crate::game::combat::attack::swing::on_attack_impact_reaction_event;
+use crate::game::effects::engine_adds;
 use crate::scripting::commands::Functions;
+use crate::world::objects::script_commands;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
@@ -292,7 +298,7 @@ pub fn hand_out_to(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, object: 
 /// creature's reader took it (0x006C0D2E).
 fn creature_hears(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) {
     let taken = creature_reader(f, body, event);
-    if crate::ai::movement::on_anim_event(f.game.world, event.owner) {
+    if movement::on_anim_event(f.game.world, event.owner) {
         body.movement_animation_hears(event);
     }
     if !taken {
@@ -306,9 +312,7 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
     let (creature, text) = (event.owner, event.text.as_str());
     match event.kind {
         ClipEventKind::AttackImpact => {
-            if let Some((target, result)) =
-                crate::game::combat::attack::swing::on_anim_event_attack_impact(&mut f.game, creature, text)
-            {
+            if let Some((target, result)) = swing::on_anim_event_attack_impact(&mut f.game, creature, text) {
                 let now = f.game.world.now;
                 body.say(format!("{now:.2} s: object {creature} strikes {target}: {result}"));
             }
@@ -320,24 +324,22 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
         }
         ClipEventKind::Decapitate => {
             // `CCCreature::OnDecapitateEvent` 0x006AAC20.
-            crate::animation::character::on_decapitate_event(f.game.world, creature, |node, hidden| {
+            character::on_decapitate_event(f.game.world, creature, |node, hidden| {
                 body.set_head_node(creature, node, hidden)
             });
         }
         // The effects' readers (`OnAnimEventDecapitateVFX` 0x006A5C10, `OnAnimEventDeathblowDamage` 0x006A62F0).
         ClipEventKind::DecapitateBlood => {
-            crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, creature)
+            engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, creature)
         }
-        ClipEventKind::DeathblowDamage => {
-            crate::game::effects::engine_adds::on_anim_event_deathblow_damage(&mut f.game, creature, text)
-        }
+        ClipEventKind::DeathblowDamage => engine_adds::on_anim_event_deathblow_damage(&mut f.game, creature, text),
         ClipEventKind::VictimAttach | ClipEventKind::AttackerAttach => {
             // `CCCreature::OnAttachPointEvent` 0x0069E5B0.
             let kind = event.kind.id() as i32;
-            crate::animation::sync_align::on_attach_point_event(f.game.world, creature, kind, text);
+            sync_align::on_attach_point_event(f.game.world, creature, kind, text);
         }
         // `EnableControllerCollision` 0x006A0E10.
-        ClipEventKind::ControllerOn => crate::ai::movement::enable_controller_collision(f.game.world, creature),
+        ClipEventKind::ControllerOn => movement::enable_controller_collision(f.game.world, creature),
         ClipEventKind::HideNode => body.show_node(creature, text.trim(), false),
         ClipEventKind::ShowNode => body.show_node(creature, text.trim(), true),
         _ => return false,
@@ -353,9 +355,7 @@ fn object_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &Cl
         // `CCObject::OnAnimEventGameSpeed` 0x00696D20.
         ClipEventKind::GameSpeed => f.game.world.interface.time_scale.animation_event(text, object),
         // `CCObject::OnAnimEventVFXInstant` 0x00696DE0.
-        ClipEventKind::VfxInstant => {
-            crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, object, text)
-        }
+        ClipEventKind::VfxInstant => script_commands::anim_event_vfx_instant(&mut f.game, object, text),
         _ => return false,
     }
     true

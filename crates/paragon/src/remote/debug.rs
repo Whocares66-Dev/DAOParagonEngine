@@ -136,7 +136,8 @@ pub(super) fn set_position(In(params): In<Option<Value>>, world: &mut World) -> 
             let mut script = world.resource_mut::<ScriptWorld>();
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
                 paragon_core::world::placement::put_with_snap(
-                    &mut f.game,
+                    f.game.world,
+                    f.game.tables(),
                     object,
                     paragon_core::math::Vec3::from_array(to),
                 )

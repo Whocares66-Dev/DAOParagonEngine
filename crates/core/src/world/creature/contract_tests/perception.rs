@@ -195,11 +195,7 @@ fn hostile_in_stealth(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     template_field(w, b, "creature.concealment.stealth_mode", 1);
 }
 fn put_61_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
-    crate::world::placement::put_with_snap(
-        &mut crate::scripting::delivery::functions(w).game,
-        a,
-        Vec3::new(-56.0, 5.0, 0.0),
-    );
+    crate::world::placement::put_with_snap(w, &crate::game::NoTables, a, Vec3::new(-56.0, 5.0, 0.0));
 }
 fn above_unseen(w: &mut World, s: &mut Sight, a: u32, b: u32) {
     w.get_mut(b).unwrap().position = Vec3::new(59.0, 0.0, 100.0);
@@ -218,11 +214,7 @@ fn friend_in_stealth(w: &mut World, _: &mut Sight, _: u32, b: u32) {
     template_field(w, b, "creature.concealment.stealth_mode", 1);
 }
 fn put_21_off(w: &mut World, _: &mut Sight, a: u32, _: u32) {
-    crate::world::placement::put_with_snap(
-        &mut crate::scripting::delivery::functions(w).game,
-        a,
-        Vec3::new(-16.0, 0.0, 0.0),
-    );
+    crate::world::placement::put_with_snap(w, &crate::game::NoTables, a, Vec3::new(-16.0, 0.0, 0.0));
 }
 
 /// When a creature's update finds one it perceives changed as the row says, perception shall immediately let it go with
@@ -281,16 +273,8 @@ fn a_put_raises_no_perception_event() {
     let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
     frames(&mut w, &Sight::default(), &FRAME);
     told(&mut w, me);
-    crate::world::placement::put_with_snap(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        me,
-        Vec3::new(-80.0, 0.0, 0.0),
-    );
-    crate::world::placement::put_with_snap(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        foe,
-        Vec3::new(80.0, 0.0, 0.0),
-    );
+    crate::world::placement::put_with_snap(&mut w, &crate::game::NoTables, me, Vec3::new(-80.0, 0.0, 0.0));
+    crate::world::placement::put_with_snap(&mut w, &crate::game::NoTables, foe, Vec3::new(80.0, 0.0, 0.0));
     assert!(
         crate::test_support::events(&mut w)
             .iter()

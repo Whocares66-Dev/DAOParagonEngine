@@ -355,6 +355,27 @@ impl Placeables {
     }
 }
 
+/// An install whose every creature and placeable template loads with no field of its own: what CreateObject and a pool's
+/// creatures need to be made (`CCArea::CreateObjectFromTemplate` 0x006861F0 makes nothing where the template does not
+/// load), for a test that asks nothing of the template.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EveryTemplate;
+
+impl crate::world::game::Data for EveryTemplate {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {
+        Some(crate::world::game::ObjectTemplate::default())
+    }
+}
+
 /// The area's collision and placement as a test gives them: one answer each, whatever is asked; an answer not given is
 /// the trait's own (a host with no collision).
 #[derive(Clone, Copy, Debug, Default)]

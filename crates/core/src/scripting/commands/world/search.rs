@@ -8,6 +8,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::creature;
 use crate::world::objects::script_commands::OBJECTS;
+use crate::world::objects::shapes;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
@@ -100,7 +101,7 @@ impl Functions<'_> {
         let size = m.pop_int()?;
         let ally_fail = m.pop_int()?;
         m.pop_int()?; // bReturnFirstMatch: popped and never read by the exe
-        let l = crate::world::objects::shapes::cluster_center(&mut self.game, creator, ability, size, ally_fail);
+        let l = shapes::cluster_center(self.game.world, self.game.tables(), creator, ability, size, ally_fail);
         let v = script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
@@ -125,8 +126,9 @@ impl Functions<'_> {
         } else {
             0
         }) != 0;
-        let found = crate::world::objects::shapes::filter_or_get_objects_in_shape(
-            &self.game,
+        let found = shapes::filter_or_get_objects_in_shape(
+            self.game.world,
+            self.game.tables(),
             among,
             kind,
             shape,

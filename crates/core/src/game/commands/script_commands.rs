@@ -12,6 +12,7 @@ use crate::scripting::delivery;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
 use crate::world::World;
+use crate::world::placement;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
@@ -41,7 +42,7 @@ pub(crate) const SET_LOCATION_MODE_READD: i32 = 1;
 /// where the location's area is one (the CMP at 0x0065B419, `GetAreaById` at 0x0065B428), goes through its class's
 /// SetLocation, vtable +0xF8, with mode 0 (the PUSH 0 at 0x0065B446, CALL EDX at 0x0065B45B: [`class_set_location`]).
 /// Every object then has its position set by `CCObject::SetPosition` with force 0 (CALL 0x0065B47E,
-/// [`crate::scripting::commands::Functions::set_position`]): nothing where it is at that place already, as the class's SetLocation leaves it unless a
+/// [`crate::world::placement::set_position`]): nothing where it is at that place already, as the class's SetLocation leaves it unless a
 /// snap moved it; else the place stored and its OnPositionChanged run (a creature's snap, its regions, its linked areas
 /// of effect). Then its orientation vector (+0x130) where one is given, stored as it is (`SetOrientation`, CALL
 /// 0x0065B4A3). A move within the area it is in, or to a location whose area is not one (OBJECT_INVALID, a creature's
@@ -56,7 +57,7 @@ pub fn set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3,
         class_set_location(game, object, area, position, SET_LOCATION_MODE_MOVE);
     }
     delivery::through_functions(game, |f| {
-        crate::world::placement::set_position(&mut f.game, object, position, false)
+        placement::set_position(f.game.world, f.game.tables(), object, position, false)
     });
     if let (Some(orientation), Some(o)) = (orientation, game.world.get_mut(object)) {
         o.orientation = orientation;
@@ -201,7 +202,7 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
     // With no area given nothing more of `CCObject::SetLocation` is done (0x00696FC3 `JZ` to the return).
     if to_area {
         // `SetPosition(position, 1)` (CALL 0x00696FD4), forced, so its OnPositionChanged (slot 0x7C, 0x006955A7) runs even
-        // for the place the object holds. An object left in its area takes all of it ([`Functions::set_position`]: a
+        // for the place the object holds. An object left in its area takes all of it ([`crate::world::placement::set_position`]: a
         // creature's snap and regions, the linked areas of effect). One taken out is in no area by now, and for a creature
         // `CCCreature::RemoveFromArea` (0x006B6E60) has destroyed its physics controller and taken its areas of effect out
         // of their area: no snap (0x006B5F06), no scan of theirs (0x007E5977), no regions (0x006B2FA6), and their place is
@@ -209,7 +210,7 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
         // 0x00697AE3, walks a list only a creature's `AttachToObject` 0x007E64D0 fills).
         if !removed {
             delivery::through_functions(game, |f| {
-                crate::world::placement::set_position(&mut f.game, object, position, true)
+                placement::set_position(f.game.world, f.game.tables(), object, position, true)
             });
         } else if let Some(o) = game.world.get_mut(object) {
             o.position = position;
@@ -253,7 +254,7 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
 /// Left: the controlled creature's room made the area's focus object (`CCArea::SetFocusObject(RoomAt(+0x120))`, 0x006B6D6F
 /// and 0x006B6D77), which has no port: the host takes the controlled creature's room as the scene's focus each frame. The
 /// area's physics scene (+0x62C, `GetPhysicsScene` 0x006B6D9A) is taken as there for any area, as
-/// [`crate::scripting::commands::Functions::has_controller`] takes it. The map icon's fourth lane (+0xD1C, 0x006B6E43): only x and y are read.
+/// [`crate::world::placement::has_controller`] takes it. The map icon's fourth lane (+0xD1C, 0x006B6E43): only x and y are read.
 fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, position: Vec3, to_area: bool) {
     // The attached areas of effect re-placed and re-attached (the loop over +0xB9C from 0x006B6CA3, slot 0xF8 of each, and
     // `ReattachAreasOfEffect` 0x006B3070 at 0x006B6D39).
@@ -277,15 +278,15 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
             at
         } else {
             delivery::through_functions(game, |f| {
-                crate::world::placement::snap_placement_forced(&f.game, object, at)
+                placement::snap_placement_forced(f.game.world, f.game.tables(), object, at)
             })
         };
         let snaps = delivery::through_functions(game, |f| {
-            crate::world::placement::on_position_changed(&f.game, object, position, built, true)
+            placement::on_position_changed(f.game.world, f.game.tables(), object, position, built, true)
         });
         let landed = if snaps && !loading {
             delivery::through_functions(game, |f| {
-                crate::world::placement::snap_placement(&f.game, object, built)
+                placement::snap_placement(f.game.world, f.game.tables(), object, built)
             })
         } else {
             built

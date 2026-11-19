@@ -298,13 +298,15 @@ pub fn deathblow_safe_places(game: &mut Game<'_>) {
         let Some(at) = game.world.get(attacker).map(|o| o.position) else {
             continue;
         };
-        let probe = through_functions(game, |f| crate::world::placement::safe_probe(&f.game, attacker, false));
+        let probe = through_functions(game, |f| {
+            crate::world::placement::safe_probe(f.game.world, f.game.tables(), attacker, false)
+        });
         let Some(Some(found)) = game.tables().snap_location(at, END_SAFE_REACH, None, &probe) else {
             continue;
         };
         // SetPosition(found, 0): a place equal to its own changes nothing (0x0069555E).
         through_functions(game, |f| {
-            crate::world::placement::set_position(&mut f.game, attacker, found, false)
+            crate::world::placement::set_position(f.game.world, f.game.tables(), attacker, found, false)
         });
     }
 }

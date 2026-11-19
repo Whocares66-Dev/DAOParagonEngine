@@ -37,7 +37,9 @@ use crate::gui::quickbar;
 use crate::scripting::delivery::through_functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::creature::appearance;
 use crate::world::game::Data;
+use crate::world::objects::script_commands;
 use crate::world::state::object::ObjectType;
 
 /// script.ldf's `FOLLOWER_STATE_ACTIVE`, `_AVAILABLE`, `_UNAVAILABLE`, `_SUSPENDED` and `_LOCKEDACTIVE`: the numbers a
@@ -239,7 +241,7 @@ pub fn for_script_set_party_leader(world: &mut World, o: u32) {
     set_leader(world, o);
     let female = world
         .get(o)
-        .is_some_and(|c| crate::world::creature::appearance::gender(c) == crate::gui::portrait::GENDER_FEMALE); // 0x006361B7
+        .is_some_and(|c| appearance::gender(c) == crate::gui::portrait::GENDER_FEMALE); // 0x006361B7
     world.party_state.talk_female = Some(female); // CALL 0x004E5CF0 at 0x006361D5
 }
 
@@ -513,9 +515,7 @@ fn add(game: &mut Game<'_>, o: u32) {
         c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     }
     if !game.world.get(o).is_some_and(|c| c.is_active()) {
-        through_functions(game, |f| {
-            crate::world::objects::script_commands::set_active(&mut f.game, o, true)
-        });
+        through_functions(game, |f| script_commands::set_active(&mut f.game, o, true));
     }
     game.world.band_pass_due = true;
     perception::refresh_survival(game.world, game.tables());

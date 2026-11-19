@@ -52,7 +52,11 @@ pub fn capture_of_kind(
     let h = world.get(hero).ok_or("no hero")?;
     // `CCModule::WriteToSave` (0x005FEC00): the list, the area and the creature of the entry. None is not a save in play (a world
     // of no area list): the hero's area, the base's list and the place of the creature led, as before this port.
-    let entry = paragon_core::world::transition::module_write_to_save_entry(world, save_kind, data);
+    let entry = paragon_core::world::transition::module_write_to_save_entry(
+        world,
+        save_kind,
+        data.unwrap_or(&paragon_core::game::NoTables),
+    );
     let lead = entry
         .as_ref()
         .and_then(|e| world.get(e.creature))
