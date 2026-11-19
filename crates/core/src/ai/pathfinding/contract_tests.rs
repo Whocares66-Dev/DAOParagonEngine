@@ -31,11 +31,13 @@
 //! are (scripting/commands/world/locations.rs). Who asks for a path, when, with which stamps lifted, and what is done
 //! with the answer is the mover's ([`crate::ai::movement`]) and the commands'.
 //!
-//! # Not yet requirements
+//! # The smoothing
 //!
-//! The smoothing's three passes (ai/movement/walksmooth.rs, `Smoother`: Smooth 0x00A4C790, Collapse 0x00A4C2A0, the
-//! corner pass 0x00A4C930, the driver's choice 0x00A4E1B0) keep their 131 tests in their module: they set the
-//! smoother's window (W.30 to W.44) and call its inner steps, so each needs restating as what a path in gives out.
+//! The smoothing's requirements (ai/movement/walksmooth.rs, `Smoother`: Smooth 0x00A4C790, Collapse 0x00A4C2A0, the
+//! corner pass 0x00A4C930, the driver's choice 0x00A4E1B0) are in that module's test module, as they set the
+//! smoother's private window (W.30 to W.44): 37, of which 22 are marked internal (the measures, the window's marks
+//! and the driver's choice of a leg or a pass, by which the exe's own arithmetic is matched call by call); the other
+//! 15 ask what a path's points become.
 //!
 //! # Open list
 //!
