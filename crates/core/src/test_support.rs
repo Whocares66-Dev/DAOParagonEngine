@@ -696,8 +696,8 @@ impl ValueKindNumber for crate::world::properties::PropertyValue {
     }
 }
 
-/// A struct of fields by label as a test gives it, for the record walkers: a template's or a save's, each value as a
-/// read at its width gives it, with the labels a walk asked and set noted.
+/// A struct of fields by label as a test gives it, for the record walkers: a template's or a save's, each whole number
+/// narrowed as a read at its width narrows it, with the labels a walk asked and set noted.
 #[derive(Default)]
 pub(crate) struct Fields {
     /// The struct's fields: its template's labels, each with its value (none for a field the template has and nothing
@@ -737,10 +737,15 @@ impl crate::world::state::record::Source for Fields {
     fn get(
         &self,
         label: crate::world::state::record::Label,
-        _: crate::world::state::record::Width,
+        width: crate::world::state::record::Width,
     ) -> Option<crate::world::state::record::Value> {
+        use crate::world::state::record::Value;
         self.asked.borrow_mut().push(label);
-        self.values.get(&label).cloned().flatten()
+        // A whole number as a read at the field's width gives it, as the file's own readers do.
+        self.values.get(&label).cloned().flatten().map(|v| match v {
+            Value::Int(v) => Value::Int(width.narrow(i64::from(v))),
+            v => v,
+        })
     }
 }
 

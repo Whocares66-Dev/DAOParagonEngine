@@ -277,26 +277,28 @@ fn an_instances_listeners_are_appended_under_their_event_type() {
     }
 }
 
-/// When an object's instance values are read, the object shall immediately be given only the fields the instance has, its
-/// TeamId as its team (the current and the original alike). [`CCObject::ReadFields` 0x0069AAD0: TeamId into +0x3C4 and
-/// +0x3C8 at 0x0069B154]
+/// When a creature's instance values are read, the creature shall immediately be given only the fields the instance has,
+/// its TeamId as its team (the current and the original alike); a placeable's instance is its class's reader's, and gives
+/// no value here. [`CCObject::ReadFields` 0x0069AAD0: TeamId into +0x3C4 and +0x3C8 at 0x0069B154; `CCCreature::ReadFields`
+/// 0x006C06F0]
 #[test]
 fn an_instance_gives_only_the_fields_it_has() {
     use crate::world::area::InstanceValues;
-    assert!(instance_values(&InstanceValues::default(), ObjectType::Placeable).is_empty());
+    assert!(instance_values(&InstanceValues::default(), ObjectType::Creature).is_empty());
     let values = InstanceValues {
-        pick_lock: Some(30),
-        useable: Some(false),
+        rank: Some(3),
+        is_selectable: Some(false),
         team: Some(4),
         ..InstanceValues::default()
     };
     assert_eq!(
-        instance_values(&values, ObjectType::Placeable),
+        instance_values(&values, ObjectType::Creature),
         [
-            ("placeable.lock.pick_lock", 30),
             ("interaction.interactive", 0),
             ("allegiance.team", 4),
-            ("allegiance.original_team", 4)
+            ("allegiance.original_team", 4),
+            ("creature.profile.rank", 3)
         ]
     );
+    assert!(instance_values(&values, ObjectType::Placeable).is_empty());
 }

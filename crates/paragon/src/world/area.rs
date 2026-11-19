@@ -37,8 +37,8 @@ pub struct Placed {
     pub rooms: (i32, i32),
     /// A waypoint's map note as the area places it (HasMapNote and the rest); none for the others.
     pub map_note: Option<daolib_sys::MapNote>,
-    /// A creature's or placeable's own fields which the engine takes over its template's (`instance_state`, #275); all
-    /// none for the other kinds and for one restored from a save (whose values are the save's).
+    /// A creature's or placeable's own fields which the engine takes over its template's (a creature's by `instance_state`,
+    /// a placeable's by its class's reader over paragon-data's `InstanceFields`; #275); all none for the other kinds and for one restored from a save (whose values are the save's).
     pub fields: daolib_sys::InstanceFields,
     /// Its reaction override, last hostile actor and event listeners (`World::read_instance_reactions`); empty for an
     /// object restored from a save.
@@ -55,12 +55,8 @@ fn instance_state_of(
     paragon_core::world::area::instance_state(
         &paragon_core::world::area::InstanceValues {
             treasure_category: f.treasure_category,
-            pick_lock: f.pick_lock,
-            trap_detection: f.trap_detection,
-            trap_disarm: f.trap_disarm,
             is_selectable: f.is_selectable,
             trackable: f.trackable,
-            useable: f.useable,
             team: f.team,
             rank: f.rank,
         },
@@ -87,8 +83,8 @@ impl Placed {
         }
     }
 
-    /// Its own fields as script states, to be set over its template's (#275; the engine's reading is in
-    /// `paragon_core::world::area::instance_state`).
+    /// A creature's own fields as script states, to be set over its template's (#275; the engine's reading is in
+    /// `paragon_core::world::area::instance_state`); none for a placeable, whose class reads its instance.
     pub fn instance_state(&self, kind: paragon_core::world::state::object::ObjectType) -> Vec<(&'static str, i32)> {
         instance_state_of(&self.fields, kind)
     }
@@ -455,61 +451,69 @@ mod tests {
         );
     }
 
-    /// An instance's field replaces its template's, and one it lacks leaves the template's (0x00750370 reads each with
-    /// the current value as its default, 0x00A37050; #275).
+    /// An instance's field replaces its template's, and one it lacks leaves the template's: the instance's fields by name
+    /// ([`paragon_data::fields::InstanceFields`]) read by the placeable's class (0x00750370 reads each with the current value
+    /// as its default, 0x00A37050; #275).
     #[test]
     fn an_instances_fields_over_its_templates() {
-        let mut state: std::collections::HashMap<&str, i32> = [
-            ("placeable.lock.pick_lock", 1),
-            ("placeable.container.treasure_category", 3),
-        ]
-        .into();
-        state.extend(instance_state_of(
-            &daolib_sys::InstanceFields {
-                pick_lock: Some(10000),
+        use paragon_core::world::state::object::ObjectType;
+        let mut world = paragon_core::world::World::default();
+        let p = world.add(ObjectType::Placeable, "p", "p", 0, paragon_core::math::Vec3::ZERO);
+        let read = |world: &mut paragon_core::world::World, fields: daolib_sys::InstanceFields| {
+            paragon_core::world::objects::placeable::saved::read_fields(
+                &mut paragon_core::scripting::delivery::functions(world),
+                p,
+                &paragon_data::fields::InstanceFields(&fields),
+            )
+        };
+        read(
+            &mut world,
+            daolib_sys::InstanceFields {
+                pick_lock: Some(1),
+                treasure_category: Some(3),
+                team: Some(134),
+                rank: Some(2),
+                useable: Some(false),
                 ..Default::default()
             },
-            paragon_core::world::state::object::ObjectType::Placeable,
-        ));
-        assert_eq!(state["placeable.lock.pick_lock"], 10000);
-        assert_eq!(state["placeable.container.treasure_category"], 3);
-        assert!(
-            instance_state_of(
-                &Default::default(),
-                paragon_core::world::state::object::ObjectType::Placeable
-            )
-            .is_empty()
         );
-        // TeamId, Rank and a placeable's Useable as well: an instance without them leaves the template's (#275).
-        let mut state: std::collections::HashMap<&str, i32> = [
-            ("allegiance.team", 134),
-            ("placeable.container.treasure_rank", 2),
-            ("interaction.interactive", 0),
-        ]
-        .into();
-        state.extend(instance_state_of(
-            &daolib_sys::InstanceFields {
+        read(
+            &mut world,
+            daolib_sys::InstanceFields {
+                pick_lock: Some(10000),
                 team: Some(4),
                 ..Default::default()
             },
-            paragon_core::world::state::object::ObjectType::Placeable,
-        ));
+        );
+        let o = world.get(p).unwrap();
+        let h = o.placeable.as_ref().unwrap();
         assert_eq!(
             (
-                state["allegiance.team"],
-                state["placeable.container.treasure_rank"],
-                state["interaction.interactive"]
+                h.lock.pick_lock,
+                h.container.treasure_category,
+                h.container.treasure_rank
             ),
-            (4, 2, 0)
+            (10000, 3, 2)
         );
-        let fields = daolib_sys::InstanceFields {
-            rank: Some(3),
-            useable: Some(true),
-            ..Default::default()
-        };
-        assert_eq!(
-            instance_state_of(&fields, paragon_core::world::state::object::ObjectType::Placeable),
-            [("interaction.interactive", 1), ("placeable.container.treasure_rank", 3)]
+        assert_eq!((o.allegiance.team, o.interaction.interactive), (4, false));
+        read(
+            &mut world,
+            daolib_sys::InstanceFields {
+                useable: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(world.get(p).unwrap().interaction.interactive, "Useable as `!= 0`");
+        assert!(
+            instance_state_of(
+                &daolib_sys::InstanceFields {
+                    rank: Some(3),
+                    ..Default::default()
+                },
+                ObjectType::Placeable
+            )
+            .is_empty(),
+            "a placeable's instance is its class's to read"
         );
     }
 
@@ -527,12 +531,29 @@ mod tests {
             .iter()
             .find(|p| p.template == "genip_door_tev_lrg_r" && p.at.truncate().distance(Vec2::new(-19.88, 6.2)) < 0.1)
             .expect("the Metal Door");
-        let template =
-            paragon_data::templates::template_script(&install, "genip_door_tev_lrg_r.utp").expect("its template");
-        let mut state: std::collections::HashMap<&str, i32> = template.state.into_iter().collect();
-        assert_eq!(state.get("placeable.lock.pick_lock"), Some(&1));
-        state.extend(door.instance_state(paragon_core::world::state::object::ObjectType::Placeable));
-        assert_eq!(state.get("placeable.lock.pick_lock"), Some(&10000));
+        let mut world = paragon_core::world::World::default();
+        let p = world.add(
+            paragon_core::world::state::object::ObjectType::Placeable,
+            "door",
+            "genip_door_tev_lrg_r",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let pick_lock =
+            |world: &paragon_core::world::World| world.get(p).unwrap().placeable.as_ref().unwrap().lock.pick_lock;
+        crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
+            let d = f.game.tables.expect("the install's data");
+            assert!(d.with_template_fields("genip_door_tev_lrg_r.utp", &mut |s| {
+                paragon_core::world::objects::placeable::saved::read_fields(f, p, s)
+            }));
+        });
+        assert_eq!(pick_lock(&world), 1);
+        paragon_core::world::objects::placeable::saved::read_fields(
+            &mut paragon_core::scripting::delivery::functions(&mut world),
+            p,
+            &paragon_data::fields::InstanceFields(&door.fields),
+        );
+        assert_eq!(pick_lock(&world), 10000);
 
         let village = Area::read(&install, "arl100ar_redcliffe_village").expect("village");
         let creature = |template: &str| {

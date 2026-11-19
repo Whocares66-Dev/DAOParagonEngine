@@ -8,16 +8,31 @@ use crate::scripting::commands::names::{
     GET_PLACEABLE_KEY_TAG, GET_PLACEABLE_PICK_LOCK_LEVEL, GET_PLACEABLE_POPUP_TEXT, GET_PLACEABLE_STATE,
     GET_PLACEABLE_TREASURE_CATEGORY, GET_PLACEABLE_TREASURE_RANK,
 };
-use crate::world::objects::placeables::{IS_BODY_BAG, for_script_set_loc_name, read_fields};
+use crate::world::objects::placeable::saved::read_fields;
+use crate::world::objects::placeables::{IS_BODY_BAG, for_script_set_loc_name};
 
-/// `read_fields` over a template with these fields by label: the writes in order.
-fn read(fields: &[(&str, i64)]) -> Vec<(&'static str, i32)> {
-    read_fields(&|label| fields.iter().find(|f| f.0 == label).map(|f| f.1))
+/// A placeable as made with its template's fields read by its class from these fields by label, each a whole number as
+/// the file holds it (read at the field's width); of a label given twice the later stands.
+fn read(fields: &[(&'static str, i64)]) -> (World, u32) {
+    let (mut w, p) = made();
+    read_into(&mut w, p, fields);
+    (w, p)
 }
 
-/// The last write of `key` among a read's.
-fn last(state: &[(&'static str, i32)], key: &str) -> Option<i32> {
-    state.iter().rev().find(|s| s.0 == key).map(|s| s.1)
+/// `read_fields` over `fields` by label, on the placeable `p`.
+fn read_into(w: &mut World, p: u32, fields: &[(&'static str, i64)]) {
+    use crate::world::state::record::{Label, Value as Field};
+    let template = crate::test_support::Fields::of(
+        fields
+            .iter()
+            .map(|&(label, v)| (Label::Name(label), Field::Int(v as i32))),
+    );
+    read_fields(&mut crate::scripting::delivery::functions(w), p, &template);
+}
+
+/// A field of the placeable by its path, as its word (`Object::word`).
+fn word(w: &World, p: u32, key: &str) -> i32 {
+    seen(w, p).word(key).unwrap_or(0)
 }
 
 /// When a placeable is made, the placeable shall immediately hold its constructor's fields: AutoRemoveKey 1, a lock of
@@ -83,7 +98,7 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
         row("Rank at +0x6BC", "Rank", 3, "placeable.container.treasure_rank", Some(3)),
         row("TreasureCategory at +0x6C0", "TreasureCategory", 13, "placeable.container.treasure_category", Some(13)),
         row("an INT's 32 bits signed", "PickLock", 0xFFFF_FFFF, "placeable.lock.pick_lock", Some(-1)),
-        row("a 0 held is read, not taken for absent", "Rank", 0, "placeable.container.treasure_rank", Some(0)),
+        row("a 0 held is read, not taken for absent", "PickLock", 0, "placeable.lock.pick_lock", Some(0)),
         row("Health a signed word", "Health", 0x1_0064, "placeable.durability.health", Some(100)),
         row("MaxHealth a signed word", "MaxHealth", 0xFFFF, "placeable.durability.max_health", Some(-1)),
         row("IsBodyBag set", "IsBodyBag", 1, IS_BODY_BAG, Some(1)),
@@ -91,29 +106,30 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
         row("Static 1 makes it plot", "Static", 1, "protection.plot", Some(1)),
         row("Static 0 leaves plot", "Static", 0, "protection.plot", None),
         row("Static 2 leaves plot", "Static", 2, "protection.plot", None),
-        row("a field the template lacks", "NotAField", 9, "placeable.container.treasure_rank", None),
+        row("a field the template lacks", "NotAField", 9, "placeable.lock.pick_lock", None),
     ];
     for case in cases {
-        let state = read(&[(case.field, case.value), ("Health", 1)]);
-        assert_eq!(last(&state, case.key), case.kept, "{}", case.name);
+        let (as_made, p) = made();
+        let (w, _) = read(&[("Health", 1), (case.field, case.value)]);
+        let kept = case.kept.unwrap_or_else(|| word(&as_made, p, case.key));
+        assert_eq!(word(&w, p, case.key), kept, "{}", case.name);
     }
-    assert_eq!(
-        read(&[]),
-        [("interaction.interactive", 0)],
-        "nothing but the health's call"
+    let (w, p) = read(&[]);
+    assert!(
+        !seen(&w, p).interaction.interactive,
+        "the health's call, with no health"
     );
-    assert_eq!(
-        read(&[("Health", 5), ("NotAField", 9)]),
-        [("placeable.durability.health", 5)]
-    );
-    let absent = read(&[("Health", 1), ("PickLock", 25)]);
+    let (w, p) = read(&[("Health", 5), ("NotAField", 9)]);
+    assert_eq!(word(&w, p, "placeable.durability.health"), 5);
+    assert!(seen(&w, p).interaction.interactive);
+    let (w, p) = read(&[("Health", 1), ("PickLock", 25)]);
     let keys = [
         "placeable.trap.checks.disarm",
         "placeable.trap.checks.detection",
         "placeable.container.treasure_rank",
         "placeable.container.treasure_category",
     ];
-    assert_eq!(keys.map(|k| last(&absent, k)), [None; 4]);
+    assert_eq!(keys.map(|k| word(&w, p, k)), [0; 4], "as made");
 }
 
 /// When a template gives DieWhenEmpty, the placeable shall immediately keep it, and a non-zero one shall also stop items
@@ -121,11 +137,13 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
 #[test]
 fn die_when_empty_is_kept_and_a_set_one_stops_adding() {
     use crate::game::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
-    for (die, cannot_add) in [(1, Some(1)), (0, None)] {
-        let state = read(&[("DieWhenEmpty", die)]);
+    for (die, cannot_add) in [(1, 1), (0, 0)] {
+        let (mut w, p) = made();
+        words(&mut w, p).container.cannot_add_items = false;
+        read_into(&mut w, p, &[("DieWhenEmpty", die)]);
         assert_eq!(
-            (last(&state, DESTROY_WHEN_EMPTY), last(&state, CANNOT_ADD)),
-            (Some(die as i32), cannot_add)
+            (word(&w, p, DESTROY_WHEN_EMPTY), word(&w, p, CANNOT_ADD)),
+            (die as i32, cannot_add)
         );
     }
 }
@@ -136,20 +154,21 @@ fn die_when_empty_is_kept_and_a_set_one_stops_adding() {
 #[test]
 fn a_templates_fields_are_written_in_the_functions_order() {
     #[rustfmt::skip]
-    let cases = [("health 0", vec![("Health", 0)], Some(0)), ("health below 0", vec![("Health", -4)], Some(0)), ("no Health", vec![("MaxHealth", 9)], Some(0)), ("health 1", vec![("Health", 1)], None), ("Useable over a dead health", vec![("Health", 0), ("Useable", 1)], Some(1)), ("Useable 0 over a living one", vec![("Health", 9), ("Useable", 0)], Some(0)), ("Useable 7 is 1", vec![("Health", 9), ("Useable", 7)], Some(1))];
+    let cases = [("health 0", vec![("Health", 0)], false), ("health below 0", vec![("Health", -4)], false), ("no Health", vec![("MaxHealth", 9)], false), ("health 1", vec![("Health", 1)], true), ("Useable over a dead health", vec![("Health", 0), ("Useable", 1)], true), ("Useable 0 over a living one", vec![("Health", 9), ("Useable", 0)], false), ("Useable 7 is 1", vec![("Health", 9), ("Useable", 7)], true)];
     for (case, fields, interactive) in cases {
-        assert_eq!(last(&read(&fields), "interaction.interactive"), interactive, "{case}");
+        let (w, p) = read(&fields);
+        assert_eq!(seen(&w, p).interaction.interactive, interactive, "{case}");
     }
-    let order = read(&[("Useable", 1), ("Static", 1), ("Rank", 2), ("AutoRemoveKey", 1)]);
+    let (w, p) = read(&[("Useable", 1), ("Static", 1), ("Rank", 2), ("AutoRemoveKey", 1)]);
     assert_eq!(
-        order,
         [
-            ("placeable.lock.key.auto_remove", 1),
-            ("interaction.interactive", 0),
-            ("interaction.interactive", 1),
-            ("protection.plot", 1),
-            ("placeable.container.treasure_rank", 2)
+            "placeable.lock.key.auto_remove",
+            "interaction.interactive",
+            "protection.plot",
+            "placeable.container.treasure_rank"
         ]
+        .map(|k| word(&w, p, k)),
+        [1, 1, 1, 2]
     );
 }
 
@@ -321,10 +340,7 @@ fn the_getters_answer_a_templates_fields() {
     #[rustfmt::skip]
     let cases = [(GET_PLACEABLE_AUTO_REMOVE_KEY, "AutoRemoveKey", 0), (GET_PLACEABLE_KEY_REQUIRED, "KeyRequired", 1), (GET_PLACEABLE_PICK_LOCK_LEVEL, "PickLock", 40_000), (GET_PLACEABLE_TREASURE_RANK, "Rank", 40_000), (GET_PLACEABLE_TREASURE_CATEGORY, "TreasureCategory", 40_000)];
     for (command, field, value) in cases {
-        let (mut w, p) = made();
-        for (key, v) in read(&[(field, value), ("Rank", 3), ("Health", 1)]) {
-            object(&mut w, p).set_word(key, v);
-        }
+        let (mut w, p) = read(&[("Rank", 3), ("Health", 1), (field, value)]);
         assert_eq!(
             call_with(&mut w, None, OBJECT_INVALID, command, &[Value::Object(p)]),
             [Value::Int(value as i32)],
@@ -350,9 +366,7 @@ fn a_rank_and_a_category_are_each_classs_own() {
         treasure_category: Some(category),
         ..InstanceValues::default()
     };
-    for (key, v) in instance_state(&given(3, 13), ObjectType::Placeable) {
-        object(&mut w, p).set_word(key, v);
-    }
+    read_into(&mut w, p, &[("Rank", 3), ("TreasureCategory", 13)]);
     for (key, v) in instance_state(&given(5, 7), ObjectType::Creature) {
         object(&mut w, c).set_word(key, v);
     }
