@@ -636,8 +636,14 @@ fn distortion_mask(
     );
     {
         let mut depth_attachment = depth.get_attachment(StoreOp::Store);
-        // Tested against, not written.
-        depth_attachment.depth_ops = None;
+        // Tested against, not written: the pipeline's depth writes are off, so the depth comes out as it went in. The
+        // attachment is loaded and stored rather than read-only (`depth_ops: None`), because wgpu 30 stores a read-only
+        // attachment anyway (wgpu-core's `ResolvedPassChannel::ReadOnly` gives `StoreOp::Store`, and wgpu-hal's Vulkan has
+        // no store-none) while tracking it as a read, so the next pass's barrier did not wait for that store (#546).
+        depth_attachment.depth_ops = Some(Operations {
+            load: LoadOp::Load,
+            store: StoreOp::Store,
+        });
         let (view, resolve_target, store) = match &mask.sampled {
             Some(sampled) => (sampled, Some(&mask.mask), StoreOp::Discard),
             None => (&mask.mask, None, StoreOp::Store),
