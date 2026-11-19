@@ -115,7 +115,7 @@ fn trigger_perception_takes_the_other_in_at_once() {
             assert!(perceives(&mut w, a, b), "{name}");
             assert_eq!(told(&mut w, a), [(APPEAR, b, vec![1, 0, 0, 0])], "{name}");
         } else {
-            assert!(w.get(a).is_none_or(|o| !o.creature.perception.perceives(b)), "{name}");
+            assert!(w.creature(a).is_none_or(|c| !c.perception.perceives(b)), "{name}");
             assert!(told(&mut w, a).iter().all(|e| e.0 != APPEAR), "{name}");
         }
     }
@@ -242,7 +242,10 @@ fn trigger_perception_by_a_party_member_marks_what_it_meets() {
         template_field(&mut w, foe, "creature.concealment.stealth_mode", stealth);
         assert_eq!(trigger(&mut w, me, foe), 1, "{case}");
         assert_eq!(perceives(&mut w, me, foe), set == Set::In, "{case}");
-        assert!(w.get(foe).unwrap().creature.seen_by_party, "{case}");
+        assert!(
+            crate::test_support::creature_data(w.get(foe).unwrap()).seen_by_party,
+            "{case}"
+        );
         assert_eq!(told(&mut w, me).len(), 1, "{case}: its APPEAR");
     }
 }

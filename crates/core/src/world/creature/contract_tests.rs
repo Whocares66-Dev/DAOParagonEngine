@@ -225,7 +225,9 @@ pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_se
     let (mut w, area) = crate::test_support::world();
     if !hero_set_up {
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.profile.char_type = 0;
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+            .profile
+            .char_type = 0;
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(tables);
@@ -247,12 +249,13 @@ pub(super) fn talking(w: &mut World, c: u32, on: bool) {
 /// WeaponsDrawn byte (+0x0A); no tree order left over.
 pub(super) fn arm(w: &mut World, c: u32, record: i32, main: bool, off: bool, template: bool) {
     use crate::game::combat::combat_data::{DrawnHand, WeaponSet};
-    let o = w.get_mut(c).unwrap();
-    o.creature.combat.set_weapon_set(WeaponSet::of_id(record));
-    o.creature.combat.set_weapons_drawn(main, DrawnHand::Main);
-    o.creature.combat.set_weapons_drawn(off, DrawnHand::Off);
-    o.creature.combat.set_keeps_weapons_drawn(template);
-    o.creature.tree_orders.clear();
+    // An object of another class has no weapons to arm.
+    let Some(o) = w.creature_mut(c) else { return };
+    o.combat.set_weapon_set(WeaponSet::of_id(record));
+    o.combat.set_weapons_drawn(main, DrawnHand::Main);
+    o.combat.set_weapons_drawn(off, DrawnHand::Off);
+    o.combat.set_keeps_weapons_drawn(template);
+    o.tree_orders.clear();
 }
 
 /// `effect` held by `c`, as an effect's apply or a save's load leaves it.
@@ -281,12 +284,12 @@ pub(super) fn of_appearance(w: &mut World, c: u32, row: i32) {
 
 /// `c` seen by the party (`CCCreature` +0xB80), as the party's perception last left it.
 pub(super) fn seen_by_party(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().creature.seen_by_party = true;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).seen_by_party = true;
 }
 
 /// `c`'s modal list (the stats' active modes), as a save's load leaves it.
 pub(super) fn in_modes(w: &mut World, c: u32, modes: &[i32]) {
-    w.get_mut(c).unwrap().creature.modal = modes.to_vec();
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).modal = modes.to_vec();
 }
 
 /// A droppable item of `holder`'s, carried in its own list or, `worn`, in its main hand (slot 0), as its template's
@@ -372,7 +375,9 @@ pub(super) fn drawn_at_lod(w: &mut World, c: u32, class: i32) {
 
 /// `c`'s corpse as `ms` of decay leave it (the decay time `CCCreature` +0xC88).
 pub(super) fn dead_for(w: &mut World, c: u32, ms: f64) {
-    w.get_mut(c).unwrap().creature.decay.dead_ms = ms;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .decay
+        .dead_ms = ms;
 }
 
 /// `c`'s local int `name` as a script's SetLocalInt leaves it.
@@ -533,7 +538,9 @@ pub(super) fn control_none(w: &mut World) {
 /// `c`'s perception range, as its template's PerceptionClass gives it (ranges.gda's PrimaryRange, `LoadFromTemplate`
 /// 0x0071F60D).
 pub(super) fn perception_range(w: &mut World, c: u32, metres: f32) {
-    w.get_mut(c).unwrap().creature.perception.set_range(metres);
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .perception
+        .set_range(metres);
 }
 
 /// One of `c`'s fields as its template or a script's setter leaves it, by its record's path as a template's list names
@@ -881,7 +888,9 @@ pub(super) fn heroic_stats() -> crate::test_support::TableRows {
 /// engine reads them once the hero is made.
 pub(super) fn set_up_hero(w: &mut World, tables: &crate::test_support::TableRows) {
     let hero = w.hero();
-    w.get_mut(hero).unwrap().creature.profile.char_type = 1;
+    crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+        .profile
+        .char_type = 1;
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = Some(tables);
     crate::world::properties::load_property_rows(f.game.world, f.game.tables());

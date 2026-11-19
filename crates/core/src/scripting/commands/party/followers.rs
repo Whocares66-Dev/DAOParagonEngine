@@ -1118,9 +1118,12 @@ mod tests {
         assert!(w.get(f).unwrap().active);
         // The heartbeat is kept until ended.
         call(&mut w, hero, INIT_HEARTBEAT, &[O(f), Value::Float(2.0)]);
-        assert_eq!(w.get(f).unwrap().creature.heartbeat, Some(2.0));
+        assert_eq!(
+            crate::test_support::creature_data(w.get(f).unwrap()).heartbeat,
+            Some(2.0)
+        );
         call(&mut w, hero, END_HEARTBEAT, &[O(f)]);
-        assert_eq!(w.get(f).unwrap().creature.heartbeat, None);
+        assert_eq!(crate::test_support::creature_data(w.get(f).unwrap()).heartbeat, None);
     }
 
     #[test]

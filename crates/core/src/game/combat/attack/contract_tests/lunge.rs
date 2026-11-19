@@ -79,11 +79,17 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
         match change {
             Case::AsIs => {}
             Case::TargetLungingBack => {
-                w.get_mut(t).unwrap().creature.combat.set_attack_target(Some(a));
-                w.get_mut(t).unwrap().creature.root_motion.run_without_clip();
+                crate::test_support::creature_data_mut(w.get_mut(t).unwrap())
+                    .combat
+                    .set_attack_target(Some(a));
+                crate::test_support::creature_data_mut(w.get_mut(t).unwrap())
+                    .root_motion
+                    .run_without_clip();
             }
             Case::TargetAttackingAnother => {
-                w.get_mut(t).unwrap().creature.root_motion.run_without_clip();
+                crate::test_support::creature_data_mut(w.get_mut(t).unwrap())
+                    .root_motion
+                    .run_without_clip();
             }
             Case::AtAPlaceable => {
                 let area = w.get(a).unwrap().area;
@@ -93,7 +99,9 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
             Case::Off(degrees) => {
                 let spot = lunge_over(&mut w, a, t, 0.0).unwrap().expect("a lunge");
                 let way = striking_point(human_spaces(&mut w).game.world, t, OFF_THE_PLACE) - spot;
-                w.get_mut(a).unwrap().creature.root_motion.clear_flags();
+                crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+                    .root_motion
+                    .clear_flags();
                 w.get_mut(a).unwrap().set_facing(way.to_angle() + degrees);
             }
             Case::Flags(flags) => w.get_mut(a).unwrap().effects.push(EffectData {
@@ -107,12 +115,20 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
                 let way = striking_point(human_spaces(&mut w).game.world, t, at) - spot;
                 let steep = Vec3::X.angle_between_unit_degrees(way.normalized());
                 assert!(steep > LUNGE_CONE, "{case}: the way is {steep} degrees off the level");
-                w.get_mut(a).unwrap().creature.root_motion.clear_flags();
+                crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+                    .root_motion
+                    .clear_flags();
             }
         }
         let got = lunge_over(&mut w, a, t, 0.0);
         assert_eq!(got.unwrap().is_some(), lunges, "{case}");
-        assert_eq!(w.get(a).unwrap().creature.root_motion.is_lunging(), lunges, "{case}");
+        assert_eq!(
+            crate::test_support::creature_data(w.get(a).unwrap())
+                .root_motion
+                .is_lunging(),
+            lunges,
+            "{case}"
+        );
         if matches!(change, Case::AsIs) {
             let spot = got.unwrap().unwrap();
             assert!(
@@ -131,7 +147,9 @@ fn a_swing_never_lunges_from_its_ring_place() {
     const RAISED: f32 = 1.0;
     let (mut w, a, t) = lunger();
     let spot = lunge_over(&mut w, a, t, 0.0).unwrap().expect("a lunge");
-    w.get_mut(a).unwrap().creature.root_motion.clear_flags();
+    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+        .root_motion
+        .clear_flags();
     w.get_mut(a).unwrap().position = spot;
     assert_eq!(lunge_over(&mut w, a, t, 0.0), Ok(None), "on its place");
     // The place stands on the cell's height: an attacker a metre under it is off it.
@@ -140,7 +158,9 @@ fn a_swing_never_lunges_from_its_ring_place() {
     assert!((spot.z - RAISED).abs() < 1e-6, "the place stands on the cell: {spot:?}");
     let under = Vec3::new(spot.x, spot.y, 0.0);
     w.get_mut(a).unwrap().position = under;
-    w.get_mut(a).unwrap().creature.root_motion.clear_flags();
+    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+        .root_motion
+        .clear_flags();
     let way = striking_point(human_spaces(&mut w).game.world, t, under) - spot;
     w.get_mut(a).unwrap().orientation = Vec3::new(way.x, way.y, 0.0).normalized();
     assert!(
@@ -167,10 +187,18 @@ fn a_swing_with_no_ring_place_fails_with_minus_five() {
 fn a_lunge_lasts_until_its_command_ends() {
     let (mut w, a, t) = lunger();
     assert!(lunge_over(&mut w, a, t, 0.0).unwrap().is_some());
-    assert!(w.get(a).unwrap().creature.root_motion.is_lunging());
+    assert!(
+        crate::test_support::creature_data(w.get(a).unwrap())
+            .root_motion
+            .is_lunging()
+    );
     let done = w.get_mut(a).unwrap().current.take().unwrap();
     w.end_shared_creature(a, &done, SUCCESSFUL);
-    assert!(!w.get(a).unwrap().creature.root_motion.is_lunging());
+    assert!(
+        !crate::test_support::creature_data(w.get(a).unwrap())
+            .root_motion
+            .is_lunging()
+    );
 }
 
 /// When an attack prepares its swing, the attack command shall immediately strike to the side, not turn, only for a

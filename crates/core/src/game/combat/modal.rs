@@ -526,8 +526,8 @@ mod tests {
         let (mut world, c) = scene();
         let trail = |world: &mut World, appearance: i32| {
             world.get_mut(c).unwrap().appearance = appearance;
-            world.get_mut(c).unwrap().creature.first_appearance = None;
-            world.get_mut(c).unwrap().creature.weapon_trail = false;
+            crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).first_appearance = None;
+            crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).weapon_trail = false;
             let mut f = crate::scripting::delivery::functions(world);
             f.game.tables = Some(&Kinds);
             let script = Arc::new(Script::assemble(
@@ -543,7 +543,7 @@ mod tests {
                 ],
             ));
             crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
-            world.get(c).unwrap().creature.weapon_trail
+            crate::test_support::creature_data(world.get(c).unwrap()).weapon_trail
         };
         assert!(!trail(&mut world, 0), "no kind, no base: unchanged");
         assert!(trail(&mut world, HUMANOID), "a base: set");

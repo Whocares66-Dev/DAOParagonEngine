@@ -686,7 +686,9 @@ pub(crate) mod tests {
         }
         fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) -> Option<f32> {
             self.sheathed.push((command.ints.clone(), now));
-            let set = world.get(object).map(|o| o.creature.gear.active_weapon_set);
+            let set = world
+                .get(object)
+                .map(|o| crate::test_support::creature_data(o).gear.active_weapon_set);
             self.drew.push((command.clone(), set));
             // The draw's clip runs a second.
             Some(DRAW_SECONDS)

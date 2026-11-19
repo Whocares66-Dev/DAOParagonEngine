@@ -358,7 +358,13 @@ mod clear_transition_tests {
             paragon_core::math::Vec3::ZERO,
         );
         if let Some(motion) = motion {
-            script.0.get_mut(object).unwrap().creature.root_motion = motion;
+            script
+                .0
+                .get_mut(object)
+                .unwrap()
+                .creature_data_mut()
+                .unwrap()
+                .root_motion = motion;
         }
         world.insert_resource(script);
         let mut player = AnimationPlayer::default();
@@ -378,7 +384,7 @@ mod clear_transition_tests {
                       script: Res<crate::scripting::ScriptWorld>,
                       mut walkers: Query<(&mut Walker, &AnimationPlayer, &mut ClipSet)>| {
                     let (mut walker, player, mut transitions) = walkers.get_mut(entity).unwrap();
-                    let mut root = RecordView::of(&script.0.get(object).unwrap().creature.root_motion);
+                    let mut root = RecordView::of(&script.0.get(object).unwrap().creature_data().unwrap().root_motion);
                     if let Some(held) = walker.anim.let_go() {
                         clear_transition(
                             &mut commands,
@@ -397,7 +403,8 @@ mod clear_transition_tests {
             .0
             .get(object)
             .unwrap()
-            .creature
+            .creature_data()
+            .unwrap()
             .root_motion
             .runs();
         let entity = world.entity(entity);

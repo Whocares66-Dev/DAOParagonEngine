@@ -47,7 +47,12 @@ fn the_model_load_gives_the_statue_byte_to_set_is_statue() {
         model_callback(&mut w, c, MODEL_LOADED);
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), row.commands_left, "{}", row.case);
-        assert_eq!(o.creature.combat.weapons_drawn(), row.drawn, "{}", row.case);
+        assert_eq!(
+            crate::test_support::creature_data(o).combat.weapons_drawn(),
+            row.drawn,
+            "{}",
+            row.case
+        );
         assert_eq!(w.statues, [(c, row.statue != 0)], "{}", row.case);
     }
 }
@@ -61,7 +66,7 @@ fn the_model_load_shows_each_active_mode_as_on() {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     in_modes(&mut w, c, &[10, 20]);
     model_callback(&mut w, c, MODEL_LOADED);
-    let o = &w.get(c).unwrap().creature;
+    let o = crate::test_support::creature_data(w.get(c).unwrap());
     assert_eq!(
         [o.ability_status(10), o.ability_status(20), o.ability_status(30)],
         [1, 1, 0]
@@ -75,7 +80,11 @@ fn a_level_swap_makes_the_hand_items_stealth_due() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     model_callback(&mut w, c, MODEL_LEVEL_SWAPPED);
-    assert!(w.get(c).unwrap().creature.timers.stealth_dirty);
+    assert!(
+        crate::test_support::creature_data(w.get(c).unwrap())
+            .timers
+            .stealth_dirty
+    );
 }
 
 /// When a model of another level of detail takes over (mode 1), the creature shall immediately refresh its synced
@@ -133,10 +142,15 @@ fn a_model_callback_does_its_modes_steps_alone() {
         arm(&mut w, o, 0, false, false, true);
         template_field(&mut w, o, "creature.statue.is_statue", 1);
         model_callback(&mut w, o, row.mode);
-        let x = w.get(o).unwrap();
-        assert_eq!(x.creature.combat.weapons_drawn(), row.drawn, "{}", row.case);
+        let x = w.creature(o);
+        assert_eq!(x.is_some_and(|c| c.combat.weapons_drawn()), row.drawn, "{}", row.case);
         assert_eq!(!w.statues.is_empty(), row.statue_filed, "{}", row.case);
-        assert_eq!(x.creature.timers.stealth_dirty, row.stealth_due, "{}", row.case);
+        assert_eq!(
+            x.is_some_and(|c| c.timers.stealth_dirty),
+            row.stealth_due,
+            "{}",
+            row.case
+        );
     }
     let (mut w, area) = world();
     let none = gone(&mut w, area);
@@ -178,7 +192,7 @@ fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
             assert!(!controller_included(o), "{}", row.case);
         } else {
             assert!(
-                o.creature.controller.included.is_none(),
+                crate::test_support::creature_data(o).controller.included.is_none(),
                 "{}: no flag written",
                 row.case
             );

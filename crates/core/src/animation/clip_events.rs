@@ -527,7 +527,7 @@ mod tests {
         s.raise(c, CONTROLLER_ON, "");
         s.frame(FRAME_MS);
         let o = s.w.get(c).unwrap();
-        assert!(o.creature.decapitated);
+        assert!(crate::test_support::creature_data(o).decapitated);
         assert!(s.heard.order.contains(&"head"));
         assert_eq!(crate::ai::movement::interaction_count(o), 1);
     }

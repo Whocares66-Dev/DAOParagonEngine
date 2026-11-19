@@ -1029,7 +1029,13 @@ mod tests {
             let id = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(1.0, 2.0, 0.0).core());
             paragon_core::game::party::membership::set_follower_state(&mut world, id, state);
             if tag == "sten" {
-                world.get_mut(id).unwrap().creature.modal.extend([200, 201]);
+                world
+                    .get_mut(id)
+                    .unwrap()
+                    .creature_data_mut()
+                    .unwrap()
+                    .modal
+                    .extend([200, 201]);
             }
         }
         let tree = savegame::SaveTree::default();
@@ -1070,7 +1076,8 @@ mod tests {
             again
                 .get_mut(id)
                 .unwrap()
-                .creature
+                .creature_data_mut()
+                .unwrap()
                 .modal
                 .extend(m.modal_abilities.iter().copied());
         }
@@ -1505,7 +1512,7 @@ mod tests {
         let c = again.add(ObjectType::Creature, "c", "c", area2, Vec3::new(4.2, 5.1, 0.5).core());
         again.store_property(c, 7, paragon_core::world::properties::PropertyValue::Current, 50.0);
         paragon_core::game::combat::aoe::creatures_moved(&mut again);
-        assert!(again.get(c).unwrap().creature.regions.contains(&id));
+        assert!(again.get(c).unwrap().creature_data().unwrap().regions.contains(&id));
         assert!(
             again
                 .pending_events()

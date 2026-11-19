@@ -140,7 +140,9 @@ fn the_refresh_marks_the_perceived_creatures_up_to_the_owners_own_id() {
             Who::Missing => missing,
         };
         let ids: Vec<u32> = perceived.iter().map(id).collect();
-        world.get_mut(owner).unwrap().creature.perception.replace(ids);
+        crate::test_support::creature_data_mut(world.get_mut(owner).unwrap())
+            .perception
+            .replace(ids);
         refresh_open(&mut world, owner);
         let want: Vec<u32> = want.iter().map(id).collect();
         assert_eq!(creatures_in_ring(&world, owner, 0.0, 360.0, false, 0), want, "{case}");
@@ -360,7 +362,11 @@ fn a_body_stays_on_the_ring_until_the_owners_perception_loses_it() {
         sight: &see,
     };
     crate::game::combat::perception::perceive_one(&mut world, &frame, owner, &crate::game::NoTables, senses);
-    assert!(!world.get(owner).unwrap().creature.perception.perceives(body));
+    assert!(
+        !crate::test_support::creature_data(world.get(owner).unwrap())
+            .perception
+            .perceives(body)
+    );
     assert!(places_of(&world, owner, body).is_empty(), "let go with the perception");
 }
 
@@ -658,13 +664,17 @@ fn a_ring_is_refreshed_only_in_its_owners_update() {
     let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
     let body = narrow_on(&mut world, owner, 10, human_ring());
     perceive(&mut world, owner, &[body]);
-    world.get_mut(owner).unwrap().creature.statue.is_statue = true;
+    crate::test_support::creature_data_mut(world.get_mut(owner).unwrap())
+        .statue
+        .is_statue = true;
     refresh_bodies(&mut with_book(&mut world), &RingWalls::open());
     assert!(
         places_of(&world, owner, body).is_empty(),
         "a statue's update does not reach the block"
     );
-    world.get_mut(owner).unwrap().creature.statue.is_statue = false;
+    crate::test_support::creature_data_mut(world.get_mut(owner).unwrap())
+        .statue
+        .is_statue = false;
     refresh_bodies(&mut with_book(&mut world), &RingWalls::open());
     assert_eq!(places_of(&world, owner, body), [10]);
 }

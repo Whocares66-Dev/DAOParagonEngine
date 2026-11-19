@@ -207,7 +207,7 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
             Aoe => aoe,
             Gone => 0xDEAD,
         };
-        w.get_mut(c).unwrap().creature.regions = before.iter().map(id).collect();
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).regions = before.iter().map(id).collect();
         if talking {
             in_conversation(&mut w, &[c]);
         }

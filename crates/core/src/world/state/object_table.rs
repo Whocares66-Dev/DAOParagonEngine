@@ -89,7 +89,7 @@ impl World {
                 strings: HashMap::new(),
                 destroy_pending: false,
                 posed: Default::default(),
-                creature: Default::default(),
+                creature: (kind == ObjectType::Creature).then(Default::default),
                 item: None,
                 equipped: Default::default(),
                 weapon_sets: Default::default(),

@@ -677,7 +677,7 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_skips_a_creature_in_combat() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |o| {
-            o.creature
+            crate::test_support::creature_data_mut(o)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         });
@@ -745,9 +745,11 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_a_blend_tree_ability_queues_nothing_and_rerolls() {
         let p = pass(Vec3::ZERO, 0, 100, false, &blend_trees(), |o| {
-            o.creature.modal = vec![7];
+            crate::test_support::creature_data_mut(o).modal = vec![7];
             // A template drawn and the weapons sheathed: a recheck would queue a Sheathing.
-            o.creature.combat.set_keeps_weapons_drawn(true);
+            crate::test_support::creature_data_mut(o)
+                .combat
+                .set_keeps_weapons_drawn(true);
         });
         assert!(p.queued().is_empty());
         assert!(p.world.look_at_switches.is_empty());
@@ -759,7 +761,9 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_a_recheck_queues_the_sheathing_instead_of_a_twitch() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |o| {
-            o.creature.combat.set_keeps_weapons_drawn(true);
+            crate::test_support::creature_data_mut(o)
+                .combat
+                .set_keeps_weapons_drawn(true);
         });
         let q = p.queued();
         assert_eq!(
@@ -776,8 +780,10 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_a_drawn_weapon_queues_nothing() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |o| {
-            o.creature.combat.set_keeps_weapons_drawn(true);
-            o.creature
+            crate::test_support::creature_data_mut(o)
+                .combat
+                .set_keeps_weapons_drawn(true);
+            crate::test_support::creature_data_mut(o)
                 .combat
                 .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
         });

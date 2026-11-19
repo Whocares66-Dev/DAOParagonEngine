@@ -606,7 +606,9 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "f", "", a, Vec3::ZERO);
         assert_eq!(call(&mut world, a, GET_ATTACK_TARGET, &[O(c)]), [O(OBJECT_INVALID)]);
-        world.get_mut(c).unwrap().creature.combat.set_attack_target(Some(foe));
+        crate::test_support::creature_data_mut(world.get_mut(c).unwrap())
+            .combat
+            .set_attack_target(Some(foe));
         assert_eq!(call(&mut world, a, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
         // The target is read as it is kept: the area's id is not asked of it (0x0065506D).
         assert_eq!(call(&mut world, foe, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
@@ -619,11 +621,9 @@ mod tests {
         use crate::game::combat::tests::call;
         let mut world = World::default();
         let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        let foe = world.add(ObjectType::Creature, "f", "", a, Vec3::ZERO);
         let chest = world.add(ObjectType::Placeable, "p", "", a, Vec3::ZERO);
         let item = world.add(ObjectType::Item, "i", "", a, Vec3::ZERO);
         for o in [chest, item, a] {
-            world.get_mut(o).unwrap().creature.combat.set_attack_target(Some(foe));
             assert_eq!(
                 call(&mut world, a, GET_ATTACK_TARGET, &[O(o)]),
                 [O(OBJECT_INVALID)],
@@ -661,11 +661,15 @@ mod tests {
         let target = |w: &mut World| call(w, area, 522, &[O(mage)]);
         let chosen = |w: &mut World, t: u32| {
             let t = Some(t).filter(|&t| w.get(t).is_some());
-            w.get_mut(mage).unwrap().creature.combat.ability_target_chosen(mage, t);
+            crate::test_support::creature_data_mut(w.get_mut(mage).unwrap())
+                .combat
+                .ability_target_chosen(mage, t);
         };
         let ended = |w: &mut World| {
             let in_party = crate::game::creature_update::party_byte(w, mage);
-            w.get_mut(mage).unwrap().creature.combat.ability_ended(in_party);
+            crate::test_support::creature_data_mut(w.get_mut(mage).unwrap())
+                .combat
+                .ability_ended(in_party);
         };
         // A cast replaces the target; a self-cast keeps it; a ground-target cast (no object) puts none.
         chosen(&mut world, foe);

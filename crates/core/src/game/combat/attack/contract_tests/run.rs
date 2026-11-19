@@ -105,11 +105,10 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
         }
         let got = swing(&mut w, &mut scripts, a, t, sight).map(|_| ());
         assert_eq!(got, expected, "{case}");
-        if expected.is_err() && w.get(a).is_some() {
+        if expected.is_err() {
             // The scripts' SetAttackDuration would have set the attacker's swing time.
-            assert_eq!(
-                w.get(a).unwrap().creature.combat.attack_duration_ms(),
-                0,
+            assert!(
+                w.creature(a).is_none_or(|c| c.combat.attack_duration_ms() == 0),
                 "{case}: before the scripts"
             );
         }

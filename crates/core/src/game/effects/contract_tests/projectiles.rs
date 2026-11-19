@@ -402,7 +402,9 @@ fn ended_on() -> (World, u32, u32, u32) {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let creature = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    w.get_mut(creature).unwrap().creature.slot_looks.material[0] = CHEST_MATERIAL;
+    crate::test_support::creature_data_mut(w.get_mut(creature).unwrap())
+        .slot_looks
+        .material[0] = CHEST_MATERIAL;
     let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
     w.get_mut(placeable).unwrap().appearance = CRATE;
     let waypoint = w.add(ObjectType::Waypoint, "w", "", area, Vec3::ZERO);

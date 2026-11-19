@@ -631,9 +631,7 @@ mod tests {
         let c = banded_creature(&mut w);
         w.set_dead_for_test(c, dead);
         if in_combat {
-            w.get_mut(c)
-                .unwrap()
-                .creature
+            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         }

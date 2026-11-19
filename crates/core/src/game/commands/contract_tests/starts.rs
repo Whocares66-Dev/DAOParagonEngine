@@ -281,9 +281,7 @@ fn armed(drawn: bool) -> (Stage, u32, u32, u32) {
             1
         ));
     }
-    s.w.get_mut(c)
-        .unwrap()
-        .creature
+    crate::test_support::creature_data_mut(s.w.get_mut(c).unwrap())
         .combat
         .set_weapons_drawn(drawn, DrawnHand::Both);
     events(&mut s.w);
@@ -293,7 +291,9 @@ fn armed(drawn: bool) -> (Stage, u32, u32, u32) {
 
 /// The set active on `c`, as GetActiveWeaponSet reads it.
 fn active_set(s: &Stage, c: u32) -> i32 {
-    s.w.get(c).unwrap().creature.gear.active_weapon_set
+    crate::test_support::creature_data(s.w.get(c).unwrap())
+        .gear
+        .active_weapon_set
 }
 
 fn main_hand(s: &Stage, c: u32) -> Option<u32> {
@@ -453,7 +453,10 @@ fn an_owner_that_is_no_creature_switches_and_talks_to_nobody() {
         let mut body = Bare::default();
         step_with_tables(&mut w, &mut body, p, 0.0, None);
         assert!(body.sheathed.is_empty(), "{case}: no draw");
-        assert_eq!(w.get(p).unwrap().creature.gear.active_weapon_set, 0, "{case}: no set");
+        assert!(
+            w.creature(p).is_none_or(|c| c.gear.active_weapon_set == 0),
+            "{case}: no set"
+        );
         let heard: Vec<i32> = events(&mut w).into_iter().map(|e| e.1).collect();
         assert!(!heard.contains(&EVENT_TYPE_DIALOGUE), "{case}: nothing said");
         assert!(!heard.contains(&COMMAND_COMPLETE), "{case}: not ended in its own step");
@@ -1022,7 +1025,7 @@ fn a_plays_tree_is_applied_before_its_clip_or_after_it_by_its_kind() {
         } else {
             Vec::new()
         };
-        assert_eq!(o.creature.tree_orders, expected, "{case}");
+        assert_eq!(crate::test_support::creature_data(o).tree_orders, expected, "{case}");
         assert!(
             o.sub_actions.plays_animation(),
             "{case}: the clip begins in the starting step"
@@ -1119,7 +1122,11 @@ fn killed_by(s: &Stage, target: u32, attacker: u32) -> bool {
 }
 
 fn interaction_count(s: &Stage, c: u32) -> Option<i32> {
-    Some(s.w.get(c).unwrap().creature.controller.interaction_count)
+    Some(
+        crate::test_support::creature_data(s.w.get(c).unwrap())
+            .controller
+            .interaction_count,
+    )
 }
 
 /// When a deathblow by a combat humanoid starts, the owner's step shall immediately give the target the attacker's
@@ -1172,7 +1179,9 @@ fn a_deathblows_cast_takes_its_attacker_out_of_the_others_way_while_it_plays() {
     /// A count above the one a creature starts with, so that "down by one" and "set to one" differ.
     const COUNT: i32 = 2;
     let (mut s, a, t) = blow_stage(true);
-    s.w.get_mut(a).unwrap().creature.controller.interaction_count = COUNT;
+    crate::test_support::creature_data_mut(s.w.get_mut(a).unwrap())
+        .controller
+        .interaction_count = COUNT;
     deathblow(&mut s, a, t);
     s.frame(FRAME_MS);
     assert_eq!(interaction_count(&s, a), Some(COUNT - 1));

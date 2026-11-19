@@ -3296,7 +3296,7 @@ mod tests {
         h.w.put_in_area(hero, 1);
         h.w.layout_origin = Some(Vec3::ZERO);
         crate::test_support::set_health(&mut h.w, c, 5.0);
-        h.w.get_mut(c).unwrap().creature.seen_by_party = true;
+        crate::test_support::creature_data_mut(h.w.get_mut(c).unwrap()).seen_by_party = true;
         h.w.switch_mode_at_once(GameMode::Explore, true);
         (h, c)
     }
@@ -3340,7 +3340,7 @@ mod tests {
             |h, c| h.w.get_mut(c).unwrap().active = false,
             |h, c| h.w.get_mut(c).unwrap().deactivating = true,
             |h, c| crate::test_support::set_health(&mut h.w, c, 0.0),
-            |h, c| h.w.get_mut(c).unwrap().creature.seen_by_party = false,
+            |h, c| crate::test_support::creature_data_mut(h.w.get_mut(c).unwrap()).seen_by_party = false,
         ];
         for (i, fail) in fails.iter().enumerate() {
             let (mut h, c) = marker_host();
@@ -3419,7 +3419,7 @@ mod tests {
         let other = h.w.add(ObjectType::Creature, "far", "", 2, Vec3::ZERO);
         crate::world::objects::scene::set_visible(&mut h.w, other, true, 0.0, 0.0);
         crate::test_support::set_health(&mut h.w, other, 5.0);
-        h.w.get_mut(other).unwrap().creature.seen_by_party = true;
+        crate::test_support::creature_data_mut(h.w.get_mut(other).unwrap()).seen_by_party = true;
         let mut layer = FloatyLayer::default();
         layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "the area's creature");
@@ -3447,7 +3447,7 @@ mod tests {
         h.w.layout_origin = Some(Vec3::ZERO);
         for &id in &ids {
             crate::test_support::set_health(&mut h.w, id, 5.0);
-            h.w.get_mut(id).unwrap().creature.seen_by_party = true;
+            crate::test_support::creature_data_mut(h.w.get_mut(id).unwrap()).seen_by_party = true;
         }
         h.w.switch_mode_at_once(GameMode::Explore, true);
         h.w.destroy(ids[1]);
@@ -4127,7 +4127,9 @@ mod tests {
     }
 
     fn set_cached_hostile(h: &mut Host, c: u32, hostile: bool) {
-        h.w.get_mut(c).unwrap().creature.hostility.is_hostile = hostile;
+        crate::test_support::creature_data_mut(h.w.get_mut(c).unwrap())
+            .hostility
+            .is_hostile = hostile;
     }
 
     /// SignalDamage (oDamager, oTarget) run by the hero's script and the layer taking what it asked: whether the damager's

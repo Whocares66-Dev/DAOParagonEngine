@@ -38,7 +38,11 @@ fn set_location_refreshes_the_triggers_only_for_a_new_place() {
             (inside, Vec3::X),
             "{case}: placed and turned"
         );
-        assert_eq!(o.creature.regions == [trigger], listed, "{case}");
+        assert_eq!(
+            crate::test_support::creature_data(o).regions == [trigger],
+            listed,
+            "{case}"
+        );
         let entered: Vec<i32> = std::iter::from_fn(|| w.next_given_to())
             .filter(|(to, _)| *to == trigger)
             .map(|(_, q)| q.event.kind)
@@ -237,7 +241,9 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
     ];
     for (case, off, tos, spawned, flag) in cases {
         let (mut w, c, here, there) = creature_in_two_areas();
-        w.get_mut(c).unwrap().creature.lifecycle.spawned = false;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .lifecycle
+            .spawned = false;
         if off {
             w.get_mut(c).unwrap().disabled_events.insert(SPAWN);
         }
@@ -258,7 +264,7 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
             spawned.then_some((c, c)),
             "{case}"
         );
-        let got = i32::from(w.get(c).unwrap().creature.lifecycle.spawned);
+        let got = i32::from(crate::test_support::creature_data(w.get(c).unwrap()).lifecycle.spawned);
         assert_eq!(got, flag, "{case}");
     }
 }
@@ -446,12 +452,16 @@ fn a_creature_removed_from_its_area_leaves_every_region() {
         radius: 3.0,
         ..crate::game::combat::aoe::AoeData::default()
     });
-    p.w.get_mut(c).unwrap().creature.regions = vec![region];
+    crate::test_support::creature_data_mut(p.w.get_mut(c).unwrap()).regions = vec![region];
     crate::game::commands::script_commands::remove_from_area(
         &mut crate::scripting::delivery::functions(&mut p.w).game,
         c,
     );
-    assert!(p.w.get(c).unwrap().creature.regions.is_empty());
+    assert!(
+        crate::test_support::creature_data(p.w.get(c).unwrap())
+            .regions
+            .is_empty()
+    );
     let exits: Vec<_> = crate::test_support::events(&mut p.w)
         .into_iter()
         .filter(|e| e.1 == EXIT)
@@ -484,12 +494,18 @@ fn a_creature_removed_from_its_area_takes_its_areas_of_effect_out() {
     let held = aoe_of(&mut p.w, owner);
     let others = aoe_of(&mut p.w, other);
     crate::game::combat::aoe::enter_regions(&mut p.w, inside, vec![held, others]);
-    assert_eq!(p.w.get(inside).unwrap().creature.regions, [held, others]);
+    assert_eq!(
+        crate::test_support::creature_data(p.w.get(inside).unwrap()).regions,
+        [held, others]
+    );
     crate::game::commands::script_commands::remove_from_area(
         &mut crate::scripting::delivery::functions(&mut p.w).game,
         owner,
     );
-    assert_eq!(p.w.get(inside).unwrap().creature.regions, [others]);
+    assert_eq!(
+        crate::test_support::creature_data(p.w.get(inside).unwrap()).regions,
+        [others]
+    );
 }
 
 /// When a creature is removed from its area, `CCCreature::RemoveFromArea` shall immediately ask its root motion reset.

@@ -512,6 +512,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
+        w.get_mut(hero).unwrap().creature = None;
         assert_eq!(written(&mut w, &Fixture::default(), "Ana"), None);
     }
 
@@ -620,9 +621,9 @@ mod tests {
         let hero = w.hero();
         {
             let h = w.get_mut(hero).unwrap();
-            h.creature.identity.race = 3;
-            h.creature.identity.gender = 2;
-            h.creature.voice.sound_set = "ss_pc_fhuman_wise".to_owned();
+            crate::test_support::creature_data_mut(h).identity.race = 3;
+            crate::test_support::creature_data_mut(h).identity.gender = 2;
+            crate::test_support::creature_data_mut(h).voice.sound_set = "ss_pc_fhuman_wise".to_owned();
         }
         set(&mut w, CLASS, BASE, 2.9);
         set(&mut w, BACKGROUND, BASE, 4.2);
@@ -718,7 +719,7 @@ mod tests {
     fn write_hero_stats_xml_0x007b8ed0_writes_the_portraits_backdrop_as_the_tint() {
         let mut w = World::default();
         let hero = w.hero();
-        w.get_mut(hero).unwrap().creature.portrait_background = Some(3.9);
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap()).portrait_background = Some(3.9);
         assert_eq!(player(&mut w, &Fixture::default()).attribute("Tint"), Some("3"));
     }
 
@@ -809,7 +810,7 @@ mod tests {
             h.weapon_sets.insert((1, SLOT_MAIN), set1);
             h.weapon_sets.insert((0, SLOT_OFFHAND), set0);
             h.equipped.insert(5, worn);
-            h.creature.gear.active_weapon_set = 1;
+            crate::test_support::creature_data_mut(h).gear.active_weapon_set = 1;
         }
         let root = player(&mut w, &Fixture::default());
         let equipped = root.child("EquippedItems").unwrap();
@@ -836,7 +837,7 @@ mod tests {
                 h.equipped.insert(SLOT_RANGEDAMMO, arrows);
                 h.equipped.insert(3, armour);
                 h.weapon_sets.insert((1 - active, SLOT_OFFHAND), bow);
-                h.creature.gear.active_weapon_set = active;
+                crate::test_support::creature_data_mut(h).gear.active_weapon_set = active;
             }
             let root = player(&mut w, &Fixture::default());
             let equipped = root.child("EquippedItems").unwrap();

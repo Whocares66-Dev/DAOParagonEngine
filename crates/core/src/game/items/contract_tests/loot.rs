@@ -188,7 +188,9 @@ impl Scene {
     /// A corpse and the chest as its body bag linked both ways, the corpse dead as `dead` says.
     fn corpse_with_bag(&mut self, dead: bool) -> (u32, u32) {
         let (corpse, bag) = self.corpse_and_bag();
-        self.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
+        crate::test_support::creature_data_mut(self.b.w.get_mut(corpse).unwrap())
+            .corpse
+            .body_bag = Some(bag);
         self.b.w.set_dead_for_test(corpse, dead);
         (corpse, bag)
     }
@@ -209,7 +211,9 @@ impl Scene {
         if let Some(h) = o.placeable.as_mut() {
             h.container.body_bag_appearance = appearance;
         }
-        self.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
+        crate::test_support::creature_data_mut(self.b.w.get_mut(corpse).unwrap())
+            .corpse
+            .body_bag = Some(bag);
         (corpse, bag)
     }
 
@@ -1017,13 +1021,23 @@ fn an_emptied_body_bags_creature_starts_decaying_if_it_may() {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(false);
         if combatant {
-            s.b.w.get_mut(corpse).unwrap().creature.profile.combatant = 1;
+            crate::test_support::creature_data_mut(s.b.w.get_mut(corpse).unwrap())
+                .profile
+                .combatant = 1;
         }
-        assert!(!s.b.w.get(corpse).unwrap().creature.decay.delay_set, "{case}");
+        assert!(
+            !crate::test_support::creature_data(s.b.w.get(corpse).unwrap())
+                .decay
+                .delay_set,
+            "{case}"
+        );
         s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
         let c = s.b.w.get(corpse).unwrap();
         assert_eq!(
-            (c.creature.decay.delay_set, i32::from(c.interaction.interactive)),
+            (
+                crate::test_support::creature_data(c).decay.delay_set,
+                i32::from(c.interaction.interactive)
+            ),
             (decays, 0),
             "{case}"
         );
@@ -1038,7 +1052,10 @@ fn an_emptied_coin_bags_creature_forgets_it() {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(coin);
         s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
-        let link = s.b.w.get(corpse).unwrap().creature.corpse.body_bag.map(|o| o as i32);
+        let link = crate::test_support::creature_data(s.b.w.get(corpse).unwrap())
+            .corpse
+            .body_bag
+            .map(|o| o as i32);
         assert_eq!(link, (!coin).then_some(bag as i32), "coin {coin}");
     }
 }
@@ -1081,11 +1098,17 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     );
     assert_eq!(s.lootable(bag), None, "no creature");
     let hero = s.hero;
-    s.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(hero);
+    crate::test_support::creature_data_mut(s.b.w.get_mut(corpse).unwrap())
+        .corpse
+        .body_bag = Some(hero);
     assert_eq!(s.lootable(corpse), None, "a creature recorded as the bag");
-    s.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = None;
+    crate::test_support::creature_data_mut(s.b.w.get_mut(corpse).unwrap())
+        .corpse
+        .body_bag = None;
     assert_eq!(s.lootable(corpse), None, "no bag recorded");
-    s.b.w.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
+    crate::test_support::creature_data_mut(s.b.w.get_mut(corpse).unwrap())
+        .corpse
+        .body_bag = Some(bag);
     s.b.w.destroy(bag);
     assert_eq!(s.lootable(corpse), None, "the bag gone");
     // Through a fill and a take-all: the bag while it holds the loot, none once emptied.

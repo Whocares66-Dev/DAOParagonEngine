@@ -1363,7 +1363,11 @@ mod deactivate_hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_deactivates_and_lists_a_living_active_hostile() {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
-        assert!(w.get(c).unwrap().creature.hostility.is_hostile);
+        assert!(
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .hostility
+                .is_hostile
+        );
         w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(!active(&w, c));
         assert_eq!(w.dialog_deactivated, [c]);
@@ -1376,7 +1380,11 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let friend = grouped(&mut w, area, 2);
         w.set_hostile(0, 2, true);
-        assert!(!w.get(friend).unwrap().creature.hostility.is_hostile);
+        assert!(
+            !crate::test_support::creature_data(w.get(friend).unwrap())
+                .hostility
+                .is_hostile
+        );
         w.deactivate_hostiles();
         assert!(active(&w, friend));
         assert!(w.dialog_deactivated.is_empty());
@@ -1414,7 +1422,6 @@ mod deactivate_hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_skips_an_object_not_a_creature() {
         let (mut w, area) = scene();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().creature.hostility.is_hostile = true;
         let c = grouped(&mut w, area, 1);
         w.deactivate_hostiles();
         assert!(active(&w, p));
@@ -1828,7 +1835,7 @@ mod creature_set_active_tests {
         let o = w.get_mut(c).unwrap();
         o.deactivating = true;
         o.commands.push_back(wait());
-        o.creature.pool = Some(crate::world::pool::PoolRef {
+        crate::test_support::creature_data_mut(o).pool = Some(crate::world::pool::PoolRef {
             name: "p".into(),
             available: false,
         });
@@ -1888,9 +1895,17 @@ mod creature_set_active_tests {
         )];
         let c = alive(&mut w, area);
         w.set_active(c, false);
-        assert!(!w.get(c).unwrap().creature.regions.contains(&t));
+        assert!(
+            !crate::test_support::creature_data(w.get(c).unwrap())
+                .regions
+                .contains(&t)
+        );
         w.set_active(c, true);
-        assert!(w.get(c).unwrap().creature.regions.contains(&t));
+        assert!(
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .regions
+                .contains(&t)
+        );
     }
 
     /// 0x006B5E8B-0x006B5EAB: a deactivation makes a pool reference available, whether the byte changed or not, unless the
@@ -1900,7 +1915,7 @@ mod creature_set_active_tests {
         let (mut w, area) = world();
         let pooled = |w: &mut World| {
             let c = creature(w, area, 0, Vec3::ZERO);
-            w.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+            crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).pool = Some(crate::world::pool::PoolRef {
                 name: "p".into(),
                 available: false,
             });
@@ -1913,7 +1928,7 @@ mod creature_set_active_tests {
         w.set_active(c, false);
         assert!(w.get_pool_available(c), "the byte unchanged: available all the same");
         let headless = pooled(&mut w);
-        w.get_mut(headless).unwrap().creature.decapitated = true;
+        crate::test_support::creature_data_mut(w.get_mut(headless).unwrap()).decapitated = true;
         w.set_active(headless, false);
         assert!(!w.get_pool_available(headless));
         let active = pooled(&mut w);
@@ -1976,7 +1991,11 @@ mod creature_set_active_tests {
         let host = Ground::default();
         set(&mut w, &host, c, true);
         assert_eq!(position(&w, c), FOUND);
-        assert!(w.get(c).unwrap().creature.regions.contains(&t));
+        assert!(
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .regions
+                .contains(&t)
+        );
     }
 
     /// The script's SetObjectActive(TRUE) (0x006618B0, slot 0x140(1)) on an inactive creature reaches the controller's build

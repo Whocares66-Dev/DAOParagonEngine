@@ -260,9 +260,11 @@ pub(super) fn in_hand(w: &mut World, c: u32, slot: i32, base: i32) {
     w.get_mut(c).unwrap().equipped.insert(slot, i);
 }
 
-/// `c`'s modal list as a save's load leaves it, without the list's writer.
+/// `c`'s modal list as a save's load leaves it, without the list's writer; an object of another class has no list.
 pub(super) fn in_modes(w: &mut World, c: u32, modes: &[i32]) {
-    w.get_mut(c).unwrap().creature.modal = modes.to_vec();
+    if let Some(c) = w.creature_mut(c) {
+        c.modal = modes.to_vec();
+    }
 }
 
 /// `c` given party data (a quickbar), as joining the party pool gives it (0x0071CCD0).
@@ -549,9 +551,12 @@ pub(super) fn mode_on(w: &mut World, c: u32, ability: i32) -> bool {
     run(w, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(ability)]) == [I(1)]
 }
 
-/// `c`'s modal list, in order.
+/// `c`'s modal list, in order; an object of another class has none.
 pub(super) fn modes(w: &World, c: u32) -> Vec<i32> {
-    w.get(c).unwrap().creature.modal.clone()
+    w.get(c)
+        .unwrap()
+        .creature_data()
+        .map_or_else(Vec::new, |c| c.modal.clone())
 }
 
 /// The kinds of `c`'s queued commands, in order.
@@ -620,21 +625,23 @@ pub(super) fn tree_commands(w: &World, c: u32) -> Vec<TreeCommand> {
         .collect()
 }
 
-/// The blend trees taken off `c` at once for the host (`ApplyAnimationTree(creature, 2, tree, 0)`), in order, taken.
+/// The blend trees taken off `c` at once for the host (`ApplyAnimationTree(creature, 2, tree, 0)`), in order, taken; an
+/// object of another class has none.
 pub(super) fn trees_off_at_once(w: &mut World, c: u32) -> Vec<String> {
-    std::mem::take(&mut w.get_mut(c).unwrap().creature.blend_tree_changes)
+    w.creature_mut(c)
+        .map(|c| std::mem::take(&mut c.blend_tree_changes))
+        .unwrap_or_default()
         .into_iter()
         .map(|change| change.tree)
         .collect()
 }
 
-/// The mode statuses the interface was told for `c` (`SetAbilityGuiAttribute` 0x00719A40), as `(ability, value)`.
+/// The mode statuses the interface was told for `c` (`SetAbilityGuiAttribute` 0x00719A40), as `(ability, value)`; an
+/// object of another class is told none.
 pub(super) fn interface_told(w: &World, c: u32) -> Vec<(i32, i32)> {
-    w.get(c)
-        .unwrap()
-        .creature
-        .ability_gui
-        .iter()
+    w.creature(c)
+        .into_iter()
+        .flat_map(|c| c.ability_gui.iter())
         .map(|told| (told.ability, told.value))
         .collect()
 }
@@ -683,7 +690,9 @@ pub(super) fn alerts(w: &mut World) -> Vec<crate::gui::AlertRequest> {
 
 /// The animation-tree orders `c` has asked of the host, in order.
 pub(super) fn tree_orders(w: &World, c: u32) -> Vec<crate::world::properties::TreeOrder> {
-    w.get(c).unwrap().creature.tree_orders.clone()
+    crate::test_support::creature_data(w.get(c).unwrap())
+        .tree_orders
+        .clone()
 }
 
 /// `c` given party data with `slots` ((bar, slot), ability) on its bars, as the interface leaves them.
@@ -810,7 +819,9 @@ pub(super) fn running(w: &mut World, o: u32, ability: i32, tag: &str, left: f32,
 
 /// `c` of a combatant type other than 0, as its template gives it.
 pub(super) fn not_a_combatant(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().creature.profile.combatant = 1;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .profile
+        .combatant = 1;
 }
 
 /// `c` a participant of a conversation (the dialogue's frozen set).
@@ -987,7 +998,7 @@ pub(super) fn local_event(w: &World, c: u32, name: &str) -> Option<EventData> {
 
 /// `c`'s cast record, as its use's start leaves it.
 pub(super) fn cast_record(w: &mut World, c: u32, record: CastRecord) {
-    w.get_mut(c).unwrap().creature.cast = record;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).cast = record;
 }
 
 /// The events due now, in order, taken: (to whom, kind, objects).
@@ -1101,7 +1112,9 @@ pub(super) fn at_health(w: &mut World, o: u32, health: f32) {
 
 /// `c`'s attack target, as GetAttackTarget reads it.
 pub(super) fn attack_target(w: &World, c: u32) -> Option<u32> {
-    w.get(c).unwrap().creature.combat.attack_target()
+    crate::test_support::creature_data(w.get(c).unwrap())
+        .combat
+        .attack_target()
 }
 
 /// `c`'s effect `id` as the conjure's add leaves it: (kind, ability, duration in ms, held, the row shown).
@@ -1126,7 +1139,9 @@ pub(super) fn placed_at(w: &mut World, o: u32, at: Vec3) {
 
 /// The use's start choosing `target` (none for the ground) for `c` (`UseAbilityStart` 0x00743F50 at 0x007441F8).
 pub(super) fn target_chosen(w: &mut World, c: u32, target: Option<u32>) {
-    w.get_mut(c).unwrap().creature.combat.ability_target_chosen(c, target);
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .combat
+        .ability_target_chosen(c, target);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1149,7 +1164,7 @@ pub(super) fn current_kind(w: &World, c: u32) -> Option<i32> {
 
 /// `c`'s cast record as CAST_START's SetAbilityResult leaves it.
 pub(super) fn with_cast_record(w: &mut World, c: u32, record: crate::game::combat::CastRecord) {
-    w.get_mut(c).unwrap().creature.cast = record;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).cast = record;
 }
 
 /// The ABILITY_CAST_IMPACTs queued, in order, taken: (to whom, the event).

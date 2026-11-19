@@ -973,7 +973,9 @@ mod tests {
         let a = creature(&mut w, "a", 4);
         let b = creature(&mut w, "b", 3);
         let c = creature(&mut w, "c", 1);
-        w.get_mut(b).unwrap().creature.combat.set_attack_target(Some(c));
+        crate::test_support::creature_data_mut(w.get_mut(b).unwrap())
+            .combat
+            .set_attack_target(Some(c));
         let mut stepped = Vec::new();
         let mut f = crate::scripting::delivery::functions(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
@@ -987,7 +989,9 @@ mod tests {
         });
         assert_eq!(stepped, [a, b], "the dead creature's step does not run");
         assert_eq!(
-            w.get(b).unwrap().creature.combat.attack_target(),
+            crate::test_support::creature_data(w.get(b).unwrap())
+                .combat
+                .attack_target(),
             None,
             "B saw C dead in the same frame"
         );
@@ -1004,7 +1008,7 @@ mod tests {
         w.slice.set_clock(move || c.load(std::sync::atomic::Ordering::Relaxed));
         let ids: Vec<u32> = (0..9).map(|i| creature(&mut w, &format!("w{i}"), 1)).collect();
         for id in &ids {
-            w.get_mut(*id).unwrap().creature.heartbeat = Some(1000.0);
+            crate::test_support::creature_data_mut(w.get_mut(*id).unwrap()).heartbeat = Some(1000.0);
         }
         let frame = |w: &mut World| {
             let mut stepped = Vec::new();
@@ -1025,7 +1029,9 @@ mod tests {
         let left: Vec<u32> = ids.iter().copied().filter(|i| !first.contains(i)).collect();
         for id in &left {
             assert_eq!(
-                w.get(*id).unwrap().creature.timers.heartbeat_s,
+                crate::test_support::creature_data(w.get(*id).unwrap())
+                    .timers
+                    .heartbeat_s,
                 0.0,
                 "{id} was not updated"
             );
@@ -1085,17 +1091,21 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let c = creature(&mut w, "c", 1);
-        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(1000.0);
         for _ in 0..2 {
             frame(&mut w, 16.0);
         }
-        let before = w.get(c).unwrap().creature.timers.heartbeat_s;
+        let before = crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s;
         w.frozen.insert(c);
         for _ in 0..5 {
             frame(&mut w, 16.0);
         }
         w.frozen.clear();
-        assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, before, "held: no update");
+        assert_eq!(
+            crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
+            before,
+            "held: no update"
+        );
         crate::conversation::scene_objects::send_ambient_continue(
             &mut crate::scripting::delivery::functions(&mut w).game,
             c,
@@ -1113,7 +1123,10 @@ mod tests {
         assert_eq!(own, [80.0, 16.0], "then its turn of the pass, counted from the call");
         // The heartbeat's clock (+0xC9C) counted both updates' seconds (0x006BE89C).
         let counted = before + crate::ai::ai_slice::secs_of_ms(80.0) + crate::ai::ai_slice::secs_of_ms(16.0);
-        assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, counted);
+        assert_eq!(
+            crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
+            counted
+        );
         assert!(take_owed(&mut w).is_empty(), "run once");
     }
 
@@ -1638,16 +1651,24 @@ mod tests {
         assert!(turn.combatant_block && turn.statue_block && !turn.ambient && !turn.controlled);
         assert!(turn.twitch_in_statue_block() && !turn.twitch_in_ambient() && !turn.party_update());
         // A statue: perception still, nothing of the statue block, so no twitch's second call.
-        w.get_mut(c).unwrap().creature.statue.is_statue = true;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .statue
+            .is_statue = true;
         let turn = turn_of(&w, c).unwrap();
         assert!(turn.combatant_block && !turn.statue_block && !turn.twitch_in_statue_block());
         // A non-combatant: neither block.
-        w.get_mut(c).unwrap().creature.statue.is_statue = false;
-        w.get_mut(c).unwrap().creature.profile.combatant = 1;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .statue
+            .is_statue = false;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .combatant = 1;
         let turn = turn_of(&w, c).unwrap();
         assert!(!turn.combatant_block && !turn.statue_block);
         // The ambient flag: the twitch's first call, never its second.
-        w.get_mut(c).unwrap().creature.profile.combatant = 0;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .combatant = 0;
         w.get_mut(c)
             .unwrap()
             .locals
@@ -1675,7 +1696,7 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let c = creature(&mut w, "c", 1);
-        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(1000.0);
         let frame = |w: &mut World, ms: f32| {
             let mut stepped = false;
             let mut f = crate::scripting::delivery::functions(w);
@@ -1687,11 +1708,14 @@ mod tests {
         w.frozen.insert(c);
         for _ in 0..3 {
             assert!(!frame(&mut w, 100.0), "a participant's step does not run");
-            assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
+            assert_eq!(
+                crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
+                0.0
+            );
         }
         w.frozen.remove(&c);
         assert!(frame(&mut w, 100.0));
-        let counted = w.get(c).unwrap().creature.timers.heartbeat_s;
+        let counted = crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s;
         assert!((counted - 0.4).abs() < 1e-4, "{counted}");
     }
 
@@ -1705,10 +1729,14 @@ mod tests {
         w.slice.set_clock(|| 0);
         let statue = creature(&mut w, "s", 1);
         let idle = creature(&mut w, "n", 1);
-        w.get_mut(statue).unwrap().creature.statue.is_statue = true;
-        w.get_mut(idle).unwrap().creature.profile.combatant = 1;
+        crate::test_support::creature_data_mut(w.get_mut(statue).unwrap())
+            .statue
+            .is_statue = true;
+        crate::test_support::creature_data_mut(w.get_mut(idle).unwrap())
+            .profile
+            .combatant = 1;
         for c in [statue, idle] {
-            w.get_mut(c).unwrap().creature.heartbeat = Some(0.05);
+            crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(0.05);
         }
         for ms in [16.0, 100.0] {
             let mut f = crate::scripting::delivery::functions(&mut w);
@@ -1727,7 +1755,10 @@ mod tests {
                 "no target field (0x006BE901..0x006BE918)"
             );
             assert_eq!(e.data.floats(), [crate::ai::ai_slice::secs_of_ms(100.0)]);
-            assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
+            assert_eq!(
+                crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
+                0.0
+            );
         }
     }
 
@@ -1739,8 +1770,9 @@ mod tests {
         w.slice.set_clock(|| 0);
         let at = creature(&mut w, "a", 1);
         let off = creature(&mut w, "o", 1);
-        w.get_mut(at).unwrap().creature.heartbeat = Some(crate::ai::ai_slice::secs_of_ms(250.0));
-        w.get_mut(off).unwrap().creature.heartbeat = Some(0.0);
+        crate::test_support::creature_data_mut(w.get_mut(at).unwrap()).heartbeat =
+            Some(crate::ai::ai_slice::secs_of_ms(250.0));
+        crate::test_support::creature_data_mut(w.get_mut(off).unwrap()).heartbeat = Some(0.0);
         for ms in [16.0, 250.0] {
             let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
@@ -1750,7 +1782,12 @@ mod tests {
                 .iter()
                 .any(|e| e.kind == crate::game::creature_update::HEARTBEAT2)
         );
-        assert_eq!(w.get(off).unwrap().creature.timers.heartbeat_s, 0.0);
+        assert_eq!(
+            crate::test_support::creature_data(w.get(off).unwrap())
+                .timers
+                .heartbeat_s,
+            0.0
+        );
     }
 
     /// The commands' step (`StepCommands`, 0x006BE958) is the update's last call, after the heartbeat (0x006BE889): at the
@@ -1760,13 +1797,17 @@ mod tests {
         let mut w = World::default();
         w.slice.set_clock(|| 0);
         let c = creature(&mut w, "c", 1);
-        w.get_mut(c).unwrap().creature.heartbeat = Some(1000.0);
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(1000.0);
         let mut seen = Vec::new();
         for ms in [16.0, 100.0] {
             let mut f = crate::scripting::delivery::functions(&mut w);
             update_creatures(&mut f, ms, false, &OpenHost, &mut |f, id| {
                 if id == c {
-                    seen.push(f.game.world.get(c).unwrap().creature.timers.heartbeat_s);
+                    seen.push(
+                        crate::test_support::creature_data(f.game.world.get(c).unwrap())
+                            .timers
+                            .heartbeat_s,
+                    );
                 }
             });
         }

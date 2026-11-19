@@ -380,14 +380,19 @@ mod chargen_tests {
             other_set,
             backpack,
             flags,
-            tactics: o.creature.tactics.as_ref().map_or((0, 0, 0, false), |t| {
-                (
-                    t.rows().len() as i32,
-                    t.preset().number() as u8,
-                    t.preset_index() as u8,
-                    t.edited(),
-                )
-            }),
+            tactics: o
+                .creature_data()
+                .unwrap()
+                .tactics
+                .as_ref()
+                .map_or((0, 0, 0, false), |t| {
+                    (
+                        t.rows().len() as i32,
+                        t.preset().number() as u8,
+                        t.preset_index() as u8,
+                        t.edited(),
+                    )
+                }),
             start: w.area_transition_asked().map(|a| (a.area.clone(), a.waypoint.clone())),
             name: o.name.text.clone().unwrap_or_default(),
             tag: o.tag.clone(),

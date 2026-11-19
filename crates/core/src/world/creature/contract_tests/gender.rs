@@ -167,7 +167,7 @@ fn a_gender_of_no_creature_changes_nothing() {
     for o in [p, OBJECT_INVALID] {
         set_gender(&mut w, o, GENDER_FEMALE);
     }
-    assert_eq!(w.get(p).unwrap().creature.identity.gender, 0);
+    assert!(w.creature(p).is_none_or(|c| c.identity.gender == 0));
     assert!(w.unstuck.is_empty());
     assert_eq!(w.party_state.talk_female, None);
 }

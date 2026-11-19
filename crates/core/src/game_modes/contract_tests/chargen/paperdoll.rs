@@ -281,7 +281,7 @@ fn the_portrait_background_is_written_into_the_heros_record_as_given() {
     let mut w = world();
     let hero = w.create_hero();
     let other = w.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
-    let background = |w: &World, c: u32| w.get(c).unwrap().creature.portrait_background;
+    let background = |w: &World, c: u32| crate::test_support::creature_data(w.get(c).unwrap()).portrait_background;
     assert_eq!(background(&w, hero), None, "none before");
     for value in [1.0, 4.0, 4.0, 20.0, 2.5] {
         assert!(set_portrait_background(&mut w, value));

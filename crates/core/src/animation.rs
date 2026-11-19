@@ -948,14 +948,10 @@ mod animation_tests {
     fn victim_and_killer(w: &mut World, area: u32, victim_record: i32, killer_record: i32) -> (u32, u32) {
         let victim = creature(w, area, 0, Vec3::ZERO);
         let killer = creature(w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(victim)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(victim).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(victim_record));
-        w.get_mut(killer)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(killer).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(killer_record));
         w.get_mut(victim).unwrap().effects = vec![EffectData {
@@ -1027,16 +1023,12 @@ mod animation_tests {
             crate::game::effects::death::killer_rows(&w, victim),
             Some((0x150, 0x16C))
         );
-        w.get_mut(killer)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(killer).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(-1));
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
         // 0x006BF931: no invalid-word filter, so an invalid death effect's creator still gives the row.
-        w.get_mut(killer)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(killer).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(1));
         for e in w.get_mut(victim).unwrap().effects.iter_mut() {
@@ -1104,9 +1096,7 @@ mod animation_tests {
             crate::game::effects::death::killer_rows(&w, victim).map(|r| r.0),
             Some(0x151)
         );
-        w.get_mut(victim)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(victim).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
         assert_eq!(
@@ -1170,9 +1160,7 @@ mod animation_tests {
         );
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 0, 2);
-        w.get_mut(killer)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(killer).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
         assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
@@ -1186,9 +1174,7 @@ mod animation_tests {
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 0, 3);
         let other = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-        w.get_mut(other)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(other).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(2));
         let effects = &mut w.get_mut(victim).unwrap().effects;
@@ -1223,11 +1209,6 @@ mod animation_tests {
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 0, 2);
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
-        w.get_mut(door)
-            .unwrap()
-            .creature
-            .combat
-            .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(2));
         let effects = &mut w.get_mut(victim).unwrap().effects;
         effects.insert(
             0,
@@ -1757,7 +1738,7 @@ mod animation_tests {
                 assert!(e.took(taken), "{taken:?}");
             }
             let v = w.get(victim).unwrap();
-            assert_eq!(v.creature.controller.interaction_count, 0);
+            assert_eq!(crate::test_support::creature_data(v).controller.interaction_count, 0);
             assert!(v.placement.manual);
         }
 
@@ -1774,7 +1755,7 @@ mod animation_tests {
             assert!(!e.took(Taken::Controller));
             let v = w.get(victim).unwrap();
             assert!(!v.placement.manual);
-            assert_ne!(v.creature.controller.interaction_count, 0);
+            assert_ne!(crate::test_support::creature_data(v).controller.interaction_count, 0);
         }
 
         /// `ExecuteEffectEnd` (0x00747250): the 32's end, however it ends, counts the creature's controller in again (0x0074727F) and
@@ -1791,7 +1772,7 @@ mod animation_tests {
             });
             assert!(w.clear_current_command(victim, true, true));
             let v = w.get(victim).unwrap();
-            assert_eq!(v.creature.controller.interaction_count, 1);
+            assert_eq!(crate::test_support::creature_data(v).controller.interaction_count, 1);
             assert!(!v.placement.manual);
             assert_eq!(w.placement_snaps, [victim]);
         }

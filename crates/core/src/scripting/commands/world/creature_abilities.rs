@@ -230,7 +230,11 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(1)]), [I(0)]);
         // A rank of 0 takes the class off; a placeable keeps no classes.
         call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(0)]);
-        assert!(w.get(c).unwrap().creature.class_ranks.is_empty());
+        assert!(
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .class_ranks
+                .is_empty()
+        );
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_CLASS_RANK, &[O(p), I(2), I(5)]);
         assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(p), I(2)]), [I(0)]);
@@ -290,7 +294,7 @@ mod tests {
         let c = creature_with_ranks(&mut w, &ranks);
         call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]);
         call(&mut w, c, GET_CLASS_RANK, &[O(c), I(9)]);
-        assert_eq!(w.get(c).unwrap().creature.class_ranks, ranks);
+        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).class_ranks, ranks);
     }
 
     /// `GetClassRank` (0x0065F510): the int popped after the object is the class (pushed to `ForScript_GetClassRank` at

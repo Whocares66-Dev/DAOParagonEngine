@@ -25,6 +25,26 @@ pub(crate) fn world() -> (World, u32) {
     (w, area)
 }
 
+/// A creature's own fields, for a test that knows its object is a creature: the object named in the panic where it is
+/// of another class.
+#[track_caller]
+pub(crate) fn creature_data(o: &crate::world::state::object::Object) -> &crate::game::combat::CreatureData {
+    match o.creature_data() {
+        Some(c) => c,
+        None => panic!("object {} ({:?}, tag {:?}) is no creature", o.id, o.kind, o.tag),
+    }
+}
+
+/// [`creature_data`], to change it.
+#[track_caller]
+pub(crate) fn creature_data_mut(o: &mut crate::world::state::object::Object) -> &mut crate::game::combat::CreatureData {
+    let (id, kind, tag) = (o.id, o.kind, o.tag.clone());
+    match o.creature_data_mut() {
+        Some(c) => c,
+        None => panic!("object {id} ({kind:?}, tag {tag:?}) is no creature"),
+    }
+}
+
 /// A creature of `group` at `at` in `area`.
 pub(crate) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", area, at);

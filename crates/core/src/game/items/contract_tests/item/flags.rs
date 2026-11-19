@@ -339,7 +339,9 @@ fn an_item_command_short_of_its_int_fails_and_touches_nothing() {
         assert!(b.w.get(boots).unwrap().effects.is_empty(), "{case}");
         assert!(b.w.visuals.shown().is_empty(), "{case}");
         assert_eq!(
-            b.w.get(c).unwrap().creature.slot_looks.heraldry,
+            crate::test_support::creature_data(b.w.get(c).unwrap())
+                .slot_looks
+                .heraldry,
             [None; crate::animation::character::APPEARANCE_SLOTS]
         );
     }
@@ -801,7 +803,13 @@ fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_ite
         if let Some(slot) = slot {
             want[slot] = Some(HERALDRY as u8);
         }
-        assert_eq!(b.w.get(c).unwrap().creature.slot_looks.heraldry, want, "{case}");
+        assert_eq!(
+            crate::test_support::creature_data(b.w.get(c).unwrap())
+                .slot_looks
+                .heraldry,
+            want,
+            "{case}"
+        );
         assert_eq!(b.data(item).heraldry, HERALDRY, "{case}");
     }
 }
@@ -820,7 +828,9 @@ fn heraldry_set_on_an_item_no_creature_holds_is_kept_by_the_item_alone() {
         assert_eq!(b.data(item).heraldry, value);
     }
     assert_eq!(
-        b.w.get(c).unwrap().creature.slot_looks.heraldry,
+        crate::test_support::creature_data(b.w.get(c).unwrap())
+            .slot_looks
+            .heraldry,
         [None; crate::animation::character::APPEARANCE_SLOTS]
     );
 }

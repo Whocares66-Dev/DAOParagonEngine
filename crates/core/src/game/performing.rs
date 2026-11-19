@@ -2404,13 +2404,18 @@ mod tests {
             kind,
             name: name.into(),
         };
-        world.get_mut(c).unwrap().creature.tree_orders = vec![order(0, ""), order(0, "a"), order(2, "a")];
+        crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).tree_orders =
+            vec![order(0, ""), order(0, "a"), order(2, "a")];
         let due = due_tree_orders(world.get_mut(c).unwrap());
         assert_eq!(due, [order(0, "a"), order(2, "a")]);
         assert!(due_tree_orders(world.get_mut(c).unwrap()).is_empty());
-        world.get_mut(c).unwrap().creature.tree_orders = vec![order(0, "a")];
+        crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).tree_orders = vec![order(0, "a")];
         drop_undrawn_blend_trees(&mut world, &HashSet::new());
-        assert!(world.get(c).unwrap().creature.tree_orders.is_empty());
+        assert!(
+            crate::test_support::creature_data(world.get(c).unwrap())
+                .tree_orders
+                .is_empty()
+        );
     }
 
     fn command(kind: i32, run: bool) -> CommandData {
@@ -3411,24 +3416,24 @@ mod tests {
             Vec3::ZERO,
         );
         let o = w.get_mut(c).unwrap();
-        o.creature
+        crate::test_support::creature_data_mut(o)
             .combat
             .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
-        o.creature
+        crate::test_support::creature_data_mut(o)
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(1));
         assert!(finished_animation_ends_stance(
             UNEQUIP_ROW,
             crate::game::combat::combat_data::CombatState::Out,
-            o.creature.combat.weapons_drawn()
+            crate::test_support::creature_data(o).combat.weapons_drawn()
         ));
-        o.creature
+        crate::test_support::creature_data_mut(o)
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(0));
         assert!(!finished_animation_ends_stance(
             UNEQUIP_ROW,
             crate::game::combat::combat_data::CombatState::Out,
-            o.creature.combat.weapons_drawn()
+            crate::test_support::creature_data(o).combat.weapons_drawn()
         ));
     }
 

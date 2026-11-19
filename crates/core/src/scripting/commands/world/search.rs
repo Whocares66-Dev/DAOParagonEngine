@@ -324,7 +324,9 @@ mod tests {
             let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
             w.get_mut(aoe).unwrap().aoe = Some(AoeData::default());
             let inside = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            w.get_mut(inside).unwrap().creature.regions.push(aoe);
+            crate::test_support::creature_data_mut(w.get_mut(inside).unwrap())
+                .regions
+                .push(aoe);
             w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
             assert_eq!(in_aoe(&mut w, aoe), [inside]);
         }
@@ -337,7 +339,9 @@ mod tests {
             let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
             let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            w.get_mut(c).unwrap().creature.regions.push(trigger);
+            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+                .regions
+                .push(trigger);
             assert!(in_aoe(&mut w, trigger).is_empty());
             assert!(in_aoe(&mut w, area).is_empty());
             assert!(in_aoe(&mut w, 0x7FFF_0000).is_empty());

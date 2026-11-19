@@ -646,7 +646,9 @@ pub(crate) fn member(w: &mut World, at: Vec3) -> u32 {
 
 /// `c` given the ghost flag (SetCreatureIsGhost, +0xC90).
 pub(crate) fn make_ghost(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().creature.controller.ghost = 1;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .controller
+        .ghost = 1;
 }
 
 /// The world's creature trees as the frame's rebuild makes them (`CCArea::RebuildCreatureTree` 0x00686C10), every room

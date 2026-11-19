@@ -979,10 +979,7 @@ fn a_starts_saved_list_comes_back_as_its_steps() {
         }) if v == way
     ));
     // A switch with the weapons drawn: the switch and the draw, both uninterruptible.
-    world
-        .get_mut(hero)
-        .unwrap()
-        .creature
+    crate::test_support::creature_data_mut(world.get_mut(hero).unwrap())
         .combat
         .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
     let switch = CommandData {

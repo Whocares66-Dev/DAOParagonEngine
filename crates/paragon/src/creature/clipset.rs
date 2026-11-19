@@ -1469,7 +1469,13 @@ mod tests {
             module,
             paragon_core::math::Vec3::ZERO,
         );
-        script.0.get_mut(object).unwrap().creature.root_motion = motion;
+        script
+            .0
+            .get_mut(object)
+            .unwrap()
+            .creature_data_mut()
+            .unwrap()
+            .root_motion = motion;
         world.insert_resource(script);
         let mut player = AnimationPlayer::default();
         player.start(node);
@@ -1492,7 +1498,8 @@ mod tests {
             .0
             .get(object)
             .unwrap()
-            .creature
+            .creature_data()
+            .unwrap()
             .root_motion
             .is_root_motion_clip_held()
     }

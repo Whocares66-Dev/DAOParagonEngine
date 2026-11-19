@@ -424,6 +424,7 @@ fn an_objects_tag_names_its_nearest_object_to_the_owner_or_the_leader() {
         assert_eq!(resolve_object_tag(&world, tag, given, inactive), names, "{case}");
     }
     world.get_mut(hero).unwrap().kind = ObjectType::Placeable;
+    world.get_mut(hero).unwrap().creature = None;
     assert_eq!(
         resolve_object_tag(&world, "guard", sign, false),
         None,

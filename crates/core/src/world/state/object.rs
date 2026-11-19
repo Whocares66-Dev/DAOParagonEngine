@@ -224,8 +224,9 @@ pub struct Object {
     /// Its model as the app's performer last posed it, for every object posed: what the presentation reports back for the
     /// rules to read (where a hook is, how the model is turned; [`crate::world::state::posed`]).
     pub posed: crate::world::state::posed::Posed,
-    /// Its threat table, cooldowns, perception list, tactics and heartbeat (combat.rs, party.rs).
-    pub creature: crate::game::combat::CreatureData,
+    /// A creature's own fields (`CCCreature`'s): its threat table, cooldowns, perception list, tactics and heartbeat
+    /// (combat.rs, party.rs).
+    pub creature: Option<crate::game::combat::CreatureData>,
     /// An item's own values (items.rs); none for any other object.
     pub item: Option<crate::game::items::ItemData>,
     /// A creature's equipped items by slot (`INVENTORY_SLOT_*`): its active weapon set's.
@@ -571,15 +572,14 @@ impl Object {
         }
     }
 
-    /// A creature's own fields, where the object is one (`CCCreature`'s); none for any other class. Until the holder is made
-    /// with the creature alone, the class is the object's type.
+    /// A creature's own fields, where the object is one (`CCCreature`'s); none for any other class.
     pub fn creature_data(&self) -> Option<&crate::game::combat::CreatureData> {
-        (self.kind == ObjectType::Creature).then_some(&self.creature)
+        self.creature.as_ref()
     }
 
     /// [`Self::creature_data`], to change it.
     pub fn creature_data_mut(&mut self) -> Option<&mut crate::game::combat::CreatureData> {
-        (self.kind == ObjectType::Creature).then_some(&mut self.creature)
+        self.creature.as_mut()
     }
 
     /// [`Self::lifecycle`], to change it.

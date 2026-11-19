@@ -583,9 +583,11 @@ fn a_lines_voice_follows_the_party_leaders_gender() {
         ("a female leader, a male hero", FEMALE, 1, true),
     ];
     for (case, leader_gender, hero_gender, female) in cases {
-        world.get_mut(leader).unwrap().creature.identity.gender = leader_gender;
+        crate::test_support::creature_data_mut(world.get_mut(leader).unwrap())
+            .identity
+            .gender = leader_gender;
         if let Some(h) = world.get_mut(hero) {
-            h.creature.identity.gender = hero_gender;
+            crate::test_support::creature_data_mut(h).identity.gender = hero_gender;
         }
         assert_eq!(voice_female(&world), female, "{case}");
     }

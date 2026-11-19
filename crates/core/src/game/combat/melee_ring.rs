@@ -623,10 +623,10 @@ fn ring_datas(world: &World, tables: &dyn Data, object: u32) -> Vec<RingData> {
 pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
     let Some(o) = world.get_mut(creature) else { return };
     let (position, orientation) = (o.position, o.orientation);
-    if o.creature_data().is_none() {
+    let (crust_nodes, Some(c)) = (&o.posed.crust_nodes, o.creature.as_mut()) else {
         return;
-    }
-    let (crust_nodes, melee_rings) = (&o.posed.crust_nodes, &mut o.creature.melee_rings);
+    };
+    let melee_rings = &mut c.melee_rings;
     for ring in &mut melee_rings.rings {
         let node = crust_nodes
             .iter()

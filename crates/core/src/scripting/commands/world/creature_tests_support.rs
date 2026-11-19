@@ -54,13 +54,20 @@ pub(crate) mod tests {
         w.get_mut(me).unwrap().allegiance.group = GROUP_PC;
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 0.0, 0.0));
         w.get_mut(other).unwrap().allegiance.group = group;
-        w.get_mut(me).unwrap().creature.perception.replace([other]);
-        w.get_mut(other).unwrap().creature.perception.replace([me]);
+        crate::test_support::creature_data_mut(w.get_mut(me).unwrap())
+            .perception
+            .replace([other]);
+        crate::test_support::creature_data_mut(w.get_mut(other).unwrap())
+            .perception
+            .replace([me]);
         (w, me, other)
     }
 
     pub(crate) fn pending_of(w: &World, id: u32) -> Vec<u32> {
-        w.get(id).unwrap().creature.perception.pending().to_vec()
+        crate::test_support::creature_data(w.get(id).unwrap())
+            .perception
+            .pending()
+            .to_vec()
     }
 
     /// Fixture: the attribute Health regenerates by out of combat (properties.gda's NonCombatEffect).

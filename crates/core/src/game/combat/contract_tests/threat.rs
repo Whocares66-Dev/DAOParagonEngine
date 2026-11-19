@@ -51,14 +51,19 @@ fn term(d: f32) -> f32 {
     (PROXIMITY_RANGE - d) / PROXIMITY_RANGE * PROXIMITY_BONUS
 }
 
-/// `c`'s table put as `rows`.
+/// `c`'s table put as `rows` (a creature's: an object of another class has no table).
 fn set(w: &mut World, c: u32, rows: &[(u32, f32, f32)]) {
-    *w.get_mut(c).unwrap().creature.combat.threat_mut() = ThreatTable::from_rows(rows);
+    *crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .combat
+        .threat_mut() = ThreatTable::from_rows(rows);
 }
 
-/// `c`'s table as it stands.
+/// `c`'s table as it stands; an object of another class has none.
 fn table(w: &World, c: u32) -> Entries {
-    w.get(c).unwrap().creature.combat.threat().rows()
+    w.get(c)
+        .unwrap()
+        .creature_data()
+        .map_or_else(Entries::default, |c| c.combat.threat().rows())
 }
 
 /// A script's change to a table.
@@ -320,7 +325,7 @@ fn a_script_reads_the_tables_size() {
     let [a, b] = [Vec3::ZERO; 2].map(|at| beside(&mut w, c, at));
     let p = beside(&mut w, c, Vec3::ZERO);
     w.get_mut(p).unwrap().kind = ObjectType::Placeable;
-    set(&mut w, p, &[(c, 5.0, 0.0)]);
+    w.get_mut(p).unwrap().creature = None;
     let size = |w: &mut World, o: u32| call(w, c, GET_THREAT_TABLE_SIZE, &[O(o)]);
     assert_eq!(size(&mut w, c), [I(0)], "never filled");
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
@@ -333,7 +338,7 @@ fn a_script_reads_the_tables_size() {
     assert_eq!(size(&mut w, c), [I(1)], "an enemy cleared");
     call(&mut w, c, CLEAR_THREAT_TABLE, &[O(c)]);
     assert_eq!(size(&mut w, c), [I(0)], "the table cleared");
-    assert_eq!(size(&mut w, p), [I(0)], "a placeable with entries of its own");
+    assert_eq!(size(&mut w, p), [I(0)], "a placeable");
     assert_eq!(size(&mut w, OBJECT_INVALID), [I(0)], "no object");
     assert_eq!(size(&mut w, p + 1000), [I(0)], "an id naming nothing");
 }
@@ -344,7 +349,9 @@ fn in_combat(w: &mut World, rate: f32) -> (u32, u32) {
     let c = in_area(w, Vec3::ZERO);
     let e = beside(w, c, Vec3::new(90.0, 0.0, 0.0));
     let o = w.get_mut(c).unwrap();
-    o.creature.combat.set_state(CombatState::InCombat);
+    crate::test_support::creature_data_mut(o)
+        .combat
+        .set_state(CombatState::InCombat);
     o.properties.store(THREAT_DECREASE_RATE, BASE, rate);
     set(w, c, &[(e, 20.0, 0.0)]);
     (c, e)
@@ -381,7 +388,7 @@ fn threat_moves_by_the_rate_times_the_seconds_at_each_update_in_combat() {
         let (c, e) = in_combat(&mut w, rate);
         let o = w.get_mut(c).unwrap();
         o.properties.store(THREAT_DECREASE_RATE, MODIFIER, modifier);
-        o.creature.combat.set_state(state);
+        crate::test_support::creature_data_mut(o).combat.set_state(state);
         set(&mut w, c, &[(e, before, 0.0), (GONE, before, 0.0)]);
         if dead {
             w.set_dead_for_test(c, true);
@@ -457,6 +464,7 @@ fn an_enemy_close_by_is_hated_more() {
         let e = beside(&mut w, c, enemy_at.unwrap_or(Vec3::ZERO));
         if enemy_at.is_none() {
             w.get_mut(e).unwrap().kind = ObjectType::Placeable;
+            w.get_mut(e).unwrap().creature = None;
         }
         set(&mut w, c, &[(e, 1.0, 9.0)]);
         update(&mut w, c, 1000.0);
@@ -517,9 +525,7 @@ fn threat_cools_and_nears_at_each_update_in_combat_and_the_most_hated_is_first()
         "out of combat the table stands"
     );
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(0)]), [F(20.0)]);
-    w.get_mut(c)
-        .unwrap()
-        .creature
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .combat
         .set_state(CombatState::from_script(2));
     pass(&mut w, 2000.0);
@@ -537,14 +543,18 @@ fn threat_cools_and_nears_at_each_update_in_combat_and_the_most_hated_is_first()
     );
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]), [F(19.0)]);
     let before = table(&w, c);
-    w.get_mut(c).unwrap().creature.profile.combatant = 1;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .profile
+        .combatant = 1;
     pass(&mut w, 2000.0);
     assert_eq!(
         table(&w, c),
         before,
         "a creature whose turn runs no statue block is not updated"
     );
-    w.get_mut(c).unwrap().creature.profile.combatant = 0;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .profile
+        .combatant = 0;
     pass(&mut w, 100_000.0);
     assert_eq!(
         call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]),

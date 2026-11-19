@@ -493,7 +493,7 @@ fn cast() -> (World, u32, u32, u32, u32, u32) {
     foe_o.allegiance.group = 1;
     foe_o.allegiance.reaction_override = Some(1);
     // The cached IsHostile byte (+0x4E8) the click's kind and `ValidTarget` read, as the group's refresh writes it.
-    foe_o.creature.hostility.is_hostile = true;
+    crate::test_support::creature_data_mut(foe_o).hostility.is_hostile = true;
     for living in [hero, member, friend, foe] {
         crate::test_support::set_health(&mut w, living, 10.0);
     }

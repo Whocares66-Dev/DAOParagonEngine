@@ -37,7 +37,9 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
     w.get_mut(hero).unwrap().area = area;
     let shooter = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     let target = crate::test_support::creature(&mut w, area, 1, Vec3::new(far, 0.0, 0.0));
-    w.get_mut(shooter).unwrap().creature.attack.hands[0] = Hand {
+    crate::test_support::creature_data_mut(w.get_mut(shooter).unwrap())
+        .attack
+        .hands[0] = Hand {
         result,
         target,
         effect: EFFECT,
@@ -108,7 +110,10 @@ fn flying(w: &World, id: u32) -> Flying {
 fn at_the_load_the_main_hands_record_is_the_arrows() {
     let (mut w, shooter, target) = stage(5.0, 1);
     load(&mut w, shooter, target);
-    assert_eq!(w.get(shooter).unwrap().creature.attack.hands[0], Hand::RESET);
+    assert_eq!(
+        crate::test_support::creature_data(w.get(shooter).unwrap()).attack.hands[0],
+        Hand::RESET
+    );
 }
 
 /// When a shot's arrow arrives, the projectile manager shall immediately queue one ATTACK_IMPACT to the shooter from

@@ -207,7 +207,6 @@ fn a_scan_enters_those_inside_and_exits_those_listed_outside() {
         row("inactive: passed over", Sphere, None, 0.5, Unlisted, 1, Leaves, &[]),
         row("dead and listed: kept", Sphere, None, 5.0, Listed, 2, Stays, &[]),
         row("a waypoint inside: nothing", Sphere, None, 0.0, Unlisted, 3, Leaves, &[]),
-        row("a waypoint listed outside: kept", Sphere, None, 0.5, Listed, 3, Stays, &[]),
     ];
     for Case {
         case,

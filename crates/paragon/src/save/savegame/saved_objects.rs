@@ -671,7 +671,7 @@ mod tests {
                 id,
                 &saved,
             );
-            assert_eq!(world.get(id).unwrap().creature.items_scaled, scaled);
+            assert_eq!(world.get(id).unwrap().creature_data().unwrap().items_scaled, scaled);
         }
     }
 
@@ -1345,7 +1345,7 @@ mod tests {
             id,
             &saved,
         );
-        assert_eq!(world.get(id).unwrap().creature.class_ranks, [(2, 4)]);
+        assert_eq!(world.get(id).unwrap().creature_data().unwrap().class_ranks, [(2, 4)]);
     }
 
     /// 0x006BF60E and 0x006BF644: a saved pool name makes the creature's pool reference, and the saved available byte sets it.
@@ -1362,7 +1362,14 @@ mod tests {
             id,
             &saved,
         );
-        let pool = world.get(id).unwrap().creature.pool.as_ref().expect("a pool reference");
+        let pool = world
+            .get(id)
+            .unwrap()
+            .creature_data()
+            .unwrap()
+            .pool
+            .as_ref()
+            .expect("a pool reference");
         assert_eq!(pool.name, "pool_a");
         assert!(!world.get_pool_available(id));
     }
@@ -1382,8 +1389,8 @@ mod tests {
             &saved,
         );
         let o = world.get(id).unwrap();
-        assert!(o.creature.items_scaled);
-        assert_eq!(o.creature.decay.dead_ms, 1500.0);
+        assert!(o.creature_data().unwrap().items_scaled);
+        assert_eq!(o.creature_data().unwrap().decay.dead_ms, 1500.0);
     }
 
     /// 0x006BF0A9: SavegamePlayerSoundSet goes through SetSoundSet without the default flag: the set is the saved one, and the
@@ -1405,7 +1412,10 @@ mod tests {
             paragon_core::world::creature::set_sound_set::sound_set(&world, id),
             "saved_set"
         );
-        assert_eq!(world.get(id).unwrap().creature.voice.default_sound_set, "template_set");
+        assert_eq!(
+            world.get(id).unwrap().creature_data().unwrap().voice.default_sound_set,
+            "template_set"
+        );
     }
 
     /// 0x006BEB97 then 0x006BEB9E: the saved stats are loaded, then UpdateCanLevelUp runs over them: saved attribute points
@@ -1445,7 +1455,10 @@ mod tests {
             &saved,
         );
         let o = world.get(id).unwrap();
-        assert_eq!((o.creature.identity.race, o.interaction.interactive), (3, true));
+        assert_eq!(
+            (o.creature_data().unwrap().identity.race, o.interaction.interactive),
+            (3, true)
+        );
     }
 
     /// 0x006BEBA9 to 0x006BEBCF: with a death effect among the restored effects and health above 0, SetCurrentHealth(0)
@@ -1531,7 +1544,10 @@ mod tests {
                 id,
                 &saved,
             );
-            assert_eq!(world.get(id).unwrap().creature.control.controllable, state != 0);
+            assert_eq!(
+                world.get(id).unwrap().creature_data().unwrap().control.controllable,
+                state != 0
+            );
         }
         let hero = world.hero();
         let member = world.add(ObjectType::Creature, "m", "m", area, paragon_core::math::Vec3::ZERO);
@@ -1560,7 +1576,16 @@ mod tests {
                 id,
                 &saved,
             );
-            assert_eq!(world.get(id).unwrap().creature.profile.no_permanent_death, state != 0);
+            assert_eq!(
+                world
+                    .get(id)
+                    .unwrap()
+                    .creature_data()
+                    .unwrap()
+                    .profile
+                    .no_permanent_death,
+                state != 0
+            );
         }
     }
 
@@ -1590,7 +1615,10 @@ mod tests {
             &saved,
         );
         let o = world.get(id).unwrap();
-        assert_eq!((o.appearance, o.creature.original_appearance), (9, Some(3)));
+        assert_eq!(
+            (o.appearance, o.creature_data().unwrap().original_appearance),
+            (9, Some(3))
+        );
     }
 
     /// A creature made in an empty world and given `saved` by `apply_creature`.
@@ -1622,7 +1650,7 @@ mod tests {
         let (world, id) = appearance_loaded(&saved);
         let o = world.get(id).unwrap();
         assert_eq!(o.appearance, 9);
-        assert_eq!(o.creature.original_appearance, Some(9));
+        assert_eq!(o.creature_data().unwrap().original_appearance, Some(9));
     }
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): the gender goes through `SetGender` (0x0074A99A): 1 to 3 kept, any other 1.
@@ -1638,7 +1666,7 @@ mod tests {
             };
             let (world, id) = appearance_loaded(&saved);
             assert_eq!(
-                Some(world.get(id).unwrap().creature.identity.gender),
+                Some(world.get(id).unwrap().creature_data().unwrap().identity.gender),
                 Some(kept),
                 "{saved_gender}"
             );
@@ -1650,7 +1678,7 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074a890_no_gender_leaves_it() {
         let (world, id) = appearance_loaded(&SavedCreature::default());
-        assert_eq!(world.get(id).unwrap().creature.identity.gender, 0);
+        assert_eq!(world.get(id).unwrap().creature_data().unwrap().identity.gender, 0);
     }
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): the gore goes through `SetGore` (0x0074A9D1): kept within 0 and 1, NaN 1.
@@ -1681,7 +1709,7 @@ mod tests {
                 ..Default::default()
             };
             let (world, id) = appearance_loaded(&saved);
-            assert_eq!(world.get(id).unwrap().creature.decapitated, decapitated);
+            assert_eq!(world.get(id).unwrap().creature_data().unwrap().decapitated, decapitated);
         }
     }
 
@@ -1698,7 +1726,7 @@ mod tests {
                 ..Default::default()
             };
             let (world, id) = appearance_loaded(&saved);
-            assert_eq!(world.get(id).unwrap().creature.morph_name, kept);
+            assert_eq!(world.get(id).unwrap().creature_data().unwrap().morph_name, kept);
         }
     }
 
@@ -1715,10 +1743,13 @@ mod tests {
             paragon_core::scripting::value::OBJECT_INVALID,
             paragon_core::math::Vec3::ZERO,
         );
-        world.get_mut(id).unwrap().creature.morph_name = "dm_template".into();
+        world.get_mut(id).unwrap().creature_data_mut().unwrap().morph_name = "dm_template".into();
         let mut f = paragon_core::scripting::delivery::functions(&mut world);
         apply_creature(&mut f, id, &SavedCreature::default());
-        assert_eq!(world.get(id).unwrap().creature.morph_name, "dm_template");
+        assert_eq!(
+            world.get(id).unwrap().creature_data().unwrap().morph_name,
+            "dm_template"
+        );
     }
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): the saved heraldry list gives each of the seven slots its byte, slot `i`
@@ -1734,7 +1765,13 @@ mod tests {
         };
         let (world, id) = appearance_loaded(&saved);
         assert_eq!(
-            world.get(id).unwrap().creature.slot_looks.saved_heraldry(),
+            world
+                .get(id)
+                .unwrap()
+                .creature_data()
+                .unwrap()
+                .slot_looks
+                .saved_heraldry(),
             [1, 2, 3, 4, 5, 6, 7]
         );
     }
@@ -1756,7 +1793,7 @@ mod tests {
         };
         let (world, id) = appearance_loaded(&without_list);
         assert_eq!(
-            world.get(id).unwrap().creature.slot_looks.heraldry[0],
+            world.get(id).unwrap().creature_data().unwrap().slot_looks.heraldry[0],
             Some(9),
             "the equip writes the slot"
         );
@@ -1769,7 +1806,10 @@ mod tests {
             ..Default::default()
         };
         let (world, id) = appearance_loaded(&with_list);
-        assert_eq!(world.get(id).unwrap().creature.slot_looks.heraldry[0], Some(1));
+        assert_eq!(
+            world.get(id).unwrap().creature_data().unwrap().slot_looks.heraldry[0],
+            Some(1)
+        );
     }
 
     #[test]

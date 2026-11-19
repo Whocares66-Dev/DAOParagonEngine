@@ -100,7 +100,11 @@ fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> (Result<(),
 }
 
 fn controllable(w: &World, o: u32) -> Option<i32> {
-    Some(i32::from(w.get(o).unwrap().creature.control.controllable))
+    Some(i32::from(
+        crate::test_support::creature_data(w.get(o).unwrap())
+            .control
+            .controllable,
+    ))
 }
 
 // Control is the selection's first.
@@ -465,7 +469,9 @@ fn only_a_clicks_select_raises_on_select() {
 #[test]
 fn a_click_on_what_cannot_be_selected_changes_nothing() {
     let (mut w, hero, a, b) = three();
-    w.get_mut(a).unwrap().creature.control.controllable = false;
+    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+        .control
+        .controllable = false;
     w.set_dead_for_test(b, true);
     quiet(&mut w);
     clicks(&mut w);
@@ -572,7 +578,9 @@ fn a_slot_key_selects_the_bars_member() {
     assert!(on_selects(&w).is_empty());
 
     let (mut w, hero, a, b) = three();
-    w.get_mut(a).unwrap().creature.summon_link.is_summoned = true;
+    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+        .summon_link
+        .is_summoned = true;
     slot(&mut w, 2, false);
     assert_eq!(selection(&w), [hero], "the bar one shorter with a summoned member");
     slot(&mut w, 1, false);
@@ -751,7 +759,9 @@ fn cycling_walks_the_bar() {
     let (mut w, m) = party_of(3, Vec3::new(0.0, -2.0, 0.0));
     let hero = w.hero();
     set_health(&mut w, m[0], 0.0);
-    w.get_mut(m[1]).unwrap().creature.control.controllable = false;
+    crate::test_support::creature_data_mut(w.get_mut(m[1]).unwrap())
+        .control
+        .controllable = false;
     select_next(&mut w, CYCLE_NEXT);
     assert_eq!(selection(&w), [m[2]], "past the dead and the uncontrollable");
     select_next(&mut w, CYCLE_PREVIOUS);
@@ -832,10 +842,14 @@ fn deselecting_one_of_several_takes_it_out() {
 fn deselecting_the_only_one_selected_passes_control_along_the_bar() {
     let (mut w, hero) = hero_alone();
     let summoned = follower(&mut w, "summoned", ACTIVE);
-    w.get_mut(summoned).unwrap().creature.summon_link.is_summoned = true;
+    crate::test_support::creature_data_mut(w.get_mut(summoned).unwrap())
+        .summon_link
+        .is_summoned = true;
     let a = follower(&mut w, "a", ACTIVE);
     let b = follower(&mut w, "b", ACTIVE);
-    w.get_mut(b).unwrap().creature.control.controllable = false;
+    crate::test_support::creature_data_mut(w.get_mut(b).unwrap())
+        .control
+        .controllable = false;
     set_selection(&mut w, a, false);
     w.set_dead_for_test(a, true);
     on_death(&mut w, a);
@@ -898,7 +912,7 @@ fn set_controllable_sets_the_flag_and_deselects_the_uncontrollable() {
     for o in [door, OBJECT_INVALID] {
         call(&mut w, hero, SET_CONTROLLABLE, &[O(o), I(0)]);
     }
-    assert!(w.get(door).unwrap().creature.control.controllable, "no creature");
+    assert!(w.creature(door).is_none_or(|c| c.control.controllable), "no creature");
 }
 
 /// When a script makes a creature uncontrollable, the party shall immediately deselect it, selecting the first living
@@ -1135,7 +1149,9 @@ fn select_all_toggles_between_the_party_and_its_first() {
             set_health(&mut w, m[0], 0.0);
         }
         if uncontrollable {
-            w.get_mut(m[1]).unwrap().creature.control.controllable = false;
+            crate::test_support::creature_data_mut(w.get_mut(m[1]).unwrap())
+                .control
+                .controllable = false;
         }
         let ids: Vec<u32> = before.iter().map(|&i| all[i]).collect();
         assert!(set_selection_list(&mut w, &ids, true));
@@ -1147,7 +1163,9 @@ fn select_all_toggles_between_the_party_and_its_first() {
     }
 
     let (mut w, hero, a, b) = party_of_three();
-    w.get_mut(a).unwrap().creature.control.controllable = false;
+    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+        .control
+        .controllable = false;
     for _ in 0..2 {
         select_all_controllable(&mut w);
         assert_eq!(selection(&w), [hero, b], "the uncontrollable and the selected skipped");
@@ -1315,12 +1333,14 @@ fn the_bar_counts_its_living_and_selected_members() {
 
     let (mut w, m) = party_of(1, Vec3::new(0.0, -3.0, 0.0));
     let o = w.get_mut(m[0]).unwrap();
-    o.creature.concealment.stealth_mode = 1;
+    crate::test_support::creature_data_mut(o).concealment.stealth_mode = 1;
     o.interaction.interactive = false;
     assert_eq!(counts(&w).0, 2, "a stealthed member is pickable");
 
     let (mut w, m) = party_of(4, Vec3::new(0.0, -3.0, 0.0));
-    w.get_mut(m[0]).unwrap().creature.summon_link.is_summoned = true;
+    crate::test_support::creature_data_mut(w.get_mut(m[0]).unwrap())
+        .summon_link
+        .is_summoned = true;
     assert!(set_selection_list(&mut w, &[m[0]], true));
     assert_eq!(counts(&w), (5, 0), "a summoned member counted selectable, no slot's");
 

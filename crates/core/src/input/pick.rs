@@ -673,7 +673,9 @@ mod tests {
     fn pick_under_cursor_0x0070eaa0_a_creature_not_pickable_is_passed_over() {
         let (mut w, _, stranger) = with_stranger();
         assert_eq!(plain(&w, stranger), Verdict::Take);
-        w.get_mut(stranger).unwrap().creature.concealment.stealth_mode = 1;
+        crate::test_support::creature_data_mut(w.get_mut(stranger).unwrap())
+            .concealment
+            .stealth_mode = 1;
         assert_eq!(plain(&w, stranger), Verdict::Skip);
     }
 
@@ -979,7 +981,9 @@ mod tests {
     fn with_bag(w: &mut World, c: u32, flag: i32) -> u32 {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", 0, crate::math::Vec3::ZERO);
         crate::world::objects::placeables::set_is_body_bag(w, bag, flag);
-        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .corpse
+            .body_bag = Some(bag);
         bag
     }
 

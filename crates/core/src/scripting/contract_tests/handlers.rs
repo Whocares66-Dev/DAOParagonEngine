@@ -106,7 +106,9 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
         let o = match char_type {
             Some(t) => {
                 if let Some(t) = t {
-                    w.get_mut(c).unwrap().creature.profile.char_type = t;
+                    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+                        .profile
+                        .char_type = t;
                 }
                 c
             }

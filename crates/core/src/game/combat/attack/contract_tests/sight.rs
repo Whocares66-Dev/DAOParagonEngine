@@ -38,9 +38,7 @@ fn close(a: Vec3, b: Vec3) -> bool {
 
 /// `c`'s weapons drawn in both hands.
 fn draw(w: &mut World, c: u32) {
-    w.get_mut(c)
-        .unwrap()
-        .creature
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .combat
         .set_weapons_drawn(true, DrawnHand::Both);
 }

@@ -1140,8 +1140,14 @@ mod hero_template_tests {
         assert!(hero_template_script(&mut world, &install, hero, "default_player"));
         let h = world.get(hero).unwrap();
         assert_eq!(h.appearance, DEFAULT_PLAYER_APPEARANCE);
-        assert_eq!(Some(h.creature.identity.gender), Some(DEFAULT_PLAYER_GENDER));
-        assert_eq!(Some(h.creature.identity.race), Some(DEFAULT_PLAYER_RACE));
+        assert_eq!(
+            Some(h.creature_data().unwrap().identity.gender),
+            Some(DEFAULT_PLAYER_GENDER)
+        );
+        assert_eq!(
+            Some(h.creature_data().unwrap().identity.race),
+            Some(DEFAULT_PLAYER_RACE)
+        );
         let look = crate::creature::character::hero_look(&world);
         let look = look.expect("the hero is drawn from its looks");
         assert_eq!(

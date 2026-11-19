@@ -119,7 +119,9 @@ pub(super) fn set_state(w: &mut World, o: u32, state: i32) {
 }
 
 pub(super) fn rank(w: &mut World, o: u32, r: i32) {
-    w.get_mut(o).unwrap().creature.profile.char_type = r;
+    crate::test_support::creature_data_mut(w.get_mut(o).unwrap())
+        .profile
+        .char_type = r;
 }
 
 /// The ON_SELECT events given since the queue was emptied.

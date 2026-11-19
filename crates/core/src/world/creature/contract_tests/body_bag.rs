@@ -157,11 +157,17 @@ fn an_emptied_bag_ends_the_corpses_interaction_and_starts_its_fade() {
     crate::game::items::loot::emptied(&mut f.game, bag);
     let o = f.game.world.get(c).unwrap();
     assert_eq!(i32::from(o.interaction.interactive), 0, "not interactive");
-    assert!(o.creature.decay.fade.is_none(), "no fade before the next decay update");
+    assert!(
+        crate::test_support::creature_data(o).decay.fade.is_none(),
+        "no fade before the next decay update"
+    );
     assert!(!has_marker(f.game.world, c), "the marker off");
     decay_corpses(&mut f, 0.1);
     assert!(
-        w.get(c).unwrap().creature.decay.fade.is_some(),
+        crate::test_support::creature_data(w.get(c).unwrap())
+            .decay
+            .fade
+            .is_some(),
         "fading at the next decay update"
     );
 }

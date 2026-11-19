@@ -20,7 +20,10 @@ fn a_creature_is_made_out_of_combat_unarmed_and_with_no_times() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     for (case, record) in [
-        ("made in the world", &w.get(c).unwrap().creature.combat),
+        (
+            "made in the world",
+            &crate::test_support::creature_data(w.get(c).unwrap()).combat,
+        ),
         ("made alone", &CombatData::default()),
     ] {
         assert_eq!(record.state().script_value(), 0, "{case}");
@@ -87,10 +90,15 @@ fn the_scripts_swing_times_are_whole_milliseconds_on_a_creature() {
         let c = in_area(&mut w, Vec3::ZERO);
         if !creature {
             w.get_mut(c).unwrap().kind = ObjectType::Placeable;
+            w.get_mut(c).unwrap().creature = None;
         }
         call(&mut w, c, command, &[O(c), F(seconds)]);
-        let record = &w.get(c).unwrap().creature.combat;
-        assert_eq!((record.attack_duration_ms(), record.aim_loop_ms()), times, "{case}");
+        let record = w.creature(c).map(|c| &c.combat);
+        assert_eq!(
+            record.map_or((0, 0), |r| (r.attack_duration_ms(), r.aim_loop_ms())),
+            times,
+            "{case}"
+        );
     }
 }
 
@@ -101,7 +109,9 @@ fn under_a_millisecond_the_aim_keeps_its_own_length() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     call(&mut w, c, SET_ATTACK_DURATION, &[O(c), F(0.0009)]);
-    let duration = w.get(c).unwrap().creature.combat.attack_duration_ms();
+    let duration = crate::test_support::creature_data(w.get(c).unwrap())
+        .combat
+        .attack_duration_ms();
     assert_eq!(crate::game::swing::aim_step(1.0, duration), (1.0, 1.0));
 }
 
@@ -133,7 +143,7 @@ fn a_commands_end_zeroes_the_scripts_times() {
             let done = w.get_mut(c).unwrap().current.take().unwrap();
             w.end_shared_creature(c, &done, status);
         }
-        let record = &w.get(c).unwrap().creature.combat;
+        let record = &crate::test_support::creature_data(w.get(c).unwrap()).combat;
         assert_eq!((record.attack_duration_ms(), record.aim_loop_ms()), (0, 0), "{case}");
     }
 }
@@ -143,9 +153,7 @@ const HIT: i32 = 1;
 
 /// The kept effects' ids in order.
 fn kept_ids(w: &World, attacker: u32) -> Vec<i32> {
-    w.get(attacker)
-        .unwrap()
-        .creature
+    crate::test_support::creature_data(w.get(attacker).unwrap())
         .combat
         .impact_effects()
         .map(|e| e.id)
@@ -172,12 +180,12 @@ fn set_attack_result(w: &mut World, attacker: u32, main: EffectData, result2: i3
 fn keeping(kept: &[i32]) -> (World, u32) {
     let (mut w, _, a, _) = crate::game::combat::attack::tests_support::fight(HIT, 0);
     for id in kept_ids(&w, a) {
-        w.get_mut(a).unwrap().creature.combat.take_impact_effect(id);
+        crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+            .combat
+            .take_impact_effect(id);
     }
     for &id in kept {
-        w.get_mut(a)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
             .combat
             .store_impact_effect(kept_effect(id, id as f32));
     }
@@ -245,9 +253,7 @@ fn a_kept_damage_effect_is_handed_over_once_by_its_id() {
     for (case, kept, asks, handed, after) in cases {
         let (mut w, a) = keeping(&[]);
         for (id, mark) in kept {
-            w.get_mut(a)
-                .unwrap()
-                .creature
+            crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
                 .combat
                 .store_impact_effect(kept_effect(id, mark));
         }
@@ -318,14 +324,20 @@ fn the_attack_target_is_put_back_to_none_when_gone_or_dead() {
             }
             Target::Nobody => None,
         };
-        w.get_mut(a).unwrap().creature.combat.set_attack_target(t);
+        crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+            .combat
+            .set_attack_target(t);
         assert_eq!(
-            w.get(a).unwrap().creature.combat.attack_target(),
+            crate::test_support::creature_data(w.get(a).unwrap())
+                .combat
+                .attack_target(),
             t,
             "{case}: the record before the check"
         );
         clear_creatures_target_if_gone(&mut w, a);
-        let after = w.get(a).unwrap().creature.combat.attack_target();
+        let after = crate::test_support::creature_data(w.get(a).unwrap())
+            .combat
+            .attack_target();
         assert_eq!(after, if kept { t } else { None }, "{case}");
     }
 }
@@ -338,13 +350,22 @@ fn the_target_check_changes_only_its_own_creatures_record() {
     let [a, b] = [0, 0].map(|group| crate::test_support::creature(&mut w, area, group, Vec3::ZERO));
     let t = crate::test_support::creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
     for c in [a, b] {
-        w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(t));
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .combat
+            .set_attack_target(Some(t));
     }
     set_health(&mut w, t, 0.0);
     clear_creatures_target_if_gone(&mut w, a);
-    assert_eq!(w.get(a).unwrap().creature.combat.attack_target(), None);
     assert_eq!(
-        w.get(b).unwrap().creature.combat.attack_target(),
+        crate::test_support::creature_data(w.get(a).unwrap())
+            .combat
+            .attack_target(),
+        None
+    );
+    assert_eq!(
+        crate::test_support::creature_data(w.get(b).unwrap())
+            .combat
+            .attack_target(),
         Some(t),
         "until its own turn"
     );

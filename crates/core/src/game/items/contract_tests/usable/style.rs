@@ -65,7 +65,10 @@ fn a_creatures_weapon_style_follows_its_hands() {
         assert_eq!(g.call(c, GET_WEAPON_STYLE, &[O(c)]), [I(style)], "{case}");
         if let Some(id) = record {
             assert_eq!(
-                g.w.get(c).unwrap().creature.combat.weapon_set().id(),
+                crate::test_support::creature_data(g.w.get(c).unwrap())
+                    .combat
+                    .weapon_set()
+                    .id(),
                 id,
                 "{case}: the record"
             );
@@ -176,7 +179,9 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_style_through_an_unequip() {
         assert!(g.equip_item(c, sword, MAIN, -1));
         assert_eq!(weapon_style_of(&mut g, c), 1, "{case}: fixture");
         g.w.set_dead_for_test(c, dead);
-        g.w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
+        crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
+            .corpse
+            .body_bag = Some(bag);
         if loot {
             g.create("robe", bag, 1);
         }
@@ -237,9 +242,14 @@ fn only_a_changed_appearance_works_the_style_out_again() {
         );
         let (c, sword) = built(&mut g);
         g.w.get_mut(c).unwrap().appearance = from;
-        g.w.get_mut(c).unwrap().creature.combat.set_weapon_set(WeaponSet::None);
+        crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
+            .combat
+            .set_weapon_set(WeaponSet::None);
         make_change(&mut g, c, sword, change);
-        let style = g.w.get(c).unwrap().creature.combat.weapon_style().number();
+        let style = crate::test_support::creature_data(g.w.get(c).unwrap())
+            .combat
+            .weapon_style()
+            .number();
         assert_eq!(style, i32::from(chosen), "{case}");
     }
 }

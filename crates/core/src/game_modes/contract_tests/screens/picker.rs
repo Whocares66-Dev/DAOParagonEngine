@@ -80,7 +80,9 @@ fn opened(case: &Open) -> (World, Vec<u32>) {
         crate::game::party::membership::for_script_set_party_leader(&mut w, all[l]);
     }
     if let Some(s) = case.summoned {
-        w.get_mut(all[s]).unwrap().creature.summon_link.is_summoned = true;
+        crate::test_support::creature_data_mut(w.get_mut(all[s]).unwrap())
+            .summon_link
+            .is_summoned = true;
     }
     (w, all)
 }

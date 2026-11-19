@@ -28,7 +28,9 @@ fn leaving_combat_clears_the_attack_target_inside_the_call() {
         let c = humanoid(&mut w, area);
         let target = creature(&mut w, area, 1, Vec3::new(2.0, 0.0, 0.0));
         call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-        w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(target));
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .combat
+            .set_attack_target(Some(target));
         call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(to)]);
         assert_eq!(combat_state(&mut w, c), to, "to {to}");
         assert_eq!(
@@ -114,7 +116,7 @@ fn a_combat_state_set_on_no_creature_changes_nothing() {
         assert!(call(&mut w, hero, SET_COMBAT_STATE, &[O(o), I(1)]).is_empty(), "{case}");
     }
     for o in [p, area] {
-        assert!(w.get(o).unwrap().creature.combat.state().is_out(), "{o}");
+        assert!(w.creature(o).is_none_or(|c| c.combat.state().is_out()), "{o}");
     }
     assert_eq!(crate::ai::ai_level::ai_level(&w, p), 3, "the placeable's AI level kept");
     assert!(w.combat_body.is_empty(), "the host told nothing");
@@ -132,7 +134,7 @@ fn a_creature_is_made_out_of_combat_with_nothing_set() {
     assert!(!crate::game::approach::is_in_combat(&w, c));
     assert_eq!(call(&mut w, c, GET_ATTACK_TARGET, &[O(c)]), [O(OBJECT_INVALID)]);
     assert_eq!(crate::ai::drive::creature_movement_mode(&w, c), 2);
-    let data = &w.get(c).unwrap().creature.combat;
+    let data = &crate::test_support::creature_data(w.get(c).unwrap()).combat;
     assert_eq!((data.attack_duration_ms(), data.aim_loop_ms()), (0, 0));
     let swing = crate::game::combat::attack::swing::swing_timing(data.attack_duration_ms(), Some(1.0), 1.5);
     assert_eq!(swing.speed, 1.0, "a swing plays its clip at its own length");

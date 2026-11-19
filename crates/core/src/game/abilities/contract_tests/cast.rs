@@ -108,7 +108,7 @@ fn aim(duration: Option<f32>, aim_loop: Option<f32>, aim_fire: bool) -> (CastPha
     let (caster, _, mut state) = casting(&mut world, CastPhase::Stance { until: 0.0 });
     state.aim_fire = aim_fire;
     state.row.cast_anim = CAST_ROW;
-    let combat = &mut world.get_mut(caster).unwrap().creature.combat;
+    let combat = &mut crate::test_support::creature_data_mut(world.get_mut(caster).unwrap()).combat;
     if let Some(seconds) = duration {
         combat.set_attack_duration(seconds);
     }

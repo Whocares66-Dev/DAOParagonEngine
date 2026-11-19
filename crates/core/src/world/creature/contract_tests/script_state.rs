@@ -406,9 +406,7 @@ fn can_change_equipment_on_no_creature_is_stored_nowhere() {
             call(&mut w, caller, SET_CAN_CHANGE_EQUIPMENT, &[O(o), I(0)]).is_empty(),
             "{kind:?}"
         );
-        if let Some(x) = w.get(o) {
-            assert!(x.creature.gear.can_change_equipment, "{kind:?}");
-        }
+        assert!(w.creature(o).is_none_or(|c| c.gear.can_change_equipment), "{kind:?}");
     }
 }
 
@@ -483,9 +481,10 @@ fn show_as_ally_is_stored_as_a_flag_on_a_creature_alone() {
     for kind in kinds {
         let o = of_kind(&mut w, area, kind);
         assert!(show_as_ally(&mut w, o, 1).is_empty(), "{kind:?}");
-        if let Some(x) = w.get(o) {
-            assert!(!x.creature.ally_marker.show_as_ally_on_map, "{kind:?}");
-        }
+        assert!(
+            w.creature(o).is_none_or(|c| !c.ally_marker.show_as_ally_on_map),
+            "{kind:?}"
+        );
     }
 }
 

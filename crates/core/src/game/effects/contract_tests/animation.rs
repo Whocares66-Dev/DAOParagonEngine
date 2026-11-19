@@ -1662,7 +1662,11 @@ fn holds(w: &World, creature: u32, id: i32) -> bool {
 
 /// How many sweeps the creature's controller counts for, the constructor's 1 where it was never set.
 fn controller_counts(w: &World, creature: u32) -> Option<i32> {
-    Some(w.get(creature).unwrap().creature.controller.interaction_count)
+    Some(
+        crate::test_support::creature_data(w.get(creature).unwrap())
+            .controller
+            .interaction_count,
+    )
 }
 
 /// Whether the creature is placed by its root motion alone.
@@ -2256,18 +2260,26 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     let mut w = World::default();
     let holder = pair_creature(&mut w, Vec3::ZERO);
     let other = pair_creature(&mut w, Vec3::ZERO);
-    w.get_mut(holder).unwrap().creature.root_motion.run_without_clip();
-    w.get_mut(other).unwrap().creature.root_motion.run_without_clip();
+    crate::test_support::creature_data_mut(w.get_mut(holder).unwrap())
+        .root_motion
+        .run_without_clip();
+    crate::test_support::creature_data_mut(w.get_mut(other).unwrap())
+        .root_motion
+        .run_without_clip();
     let mut grabbed = half(1, TYPE_GRABBED, other, GRAB, holder);
     rule(&mut w, Some(&PAIR_ROWS), |f| {
         crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut grabbed, Notify::Told)
     });
     assert!(
-        !object_of(&w, holder).creature.root_motion.is_lunging(),
+        !crate::test_support::creature_data(object_of(&w, holder))
+            .root_motion
+            .is_lunging(),
         "the holder's lunge is over"
     );
     assert!(
-        object_of(&w, other).creature.root_motion.is_lunging(),
+        crate::test_support::creature_data(object_of(&w, other))
+            .root_motion
+            .is_lunging(),
         "only the holder's"
     );
     assert_eq!(

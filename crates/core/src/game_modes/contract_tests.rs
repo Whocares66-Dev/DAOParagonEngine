@@ -284,8 +284,8 @@ fn hero_at_row(row: i32) -> (World, u32) {
     let h = w.get_mut(hero).unwrap();
     h.appearance = row;
     h.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
-    h.creature.voice.sound_set = "ss_other".into();
-    h.creature.voice.default_sound_set = "ss_default".into();
+    crate::test_support::creature_data_mut(h).voice.sound_set = "ss_other".into();
+    crate::test_support::creature_data_mut(h).voice.default_sound_set = "ss_default".into();
     (w, hero)
 }
 

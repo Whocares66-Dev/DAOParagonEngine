@@ -433,7 +433,9 @@ fn a_load_raises_equip_for_the_worn_items_of_the_active_set_only() {
 fn a_load_sets_the_active_set_before_the_items() {
     let mut b = Bench::new();
     let c = b.stranger();
-    b.w.get_mut(c).unwrap().creature.gear.active_weapon_set = SET_1;
+    crate::test_support::creature_data_mut(b.w.get_mut(c).unwrap())
+        .gear
+        .active_weapon_set = SET_1;
     let in_set = |set| Holding::Slot { slot: MAIN, set };
     let stowed = b
         .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &saved("sword"), in_set(SET_0)))

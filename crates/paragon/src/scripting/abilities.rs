@@ -1193,7 +1193,14 @@ mod cast_end_tests {
         let Some(install) = install() else { return };
         let mut world = ScriptWorld(World::default());
         let (caster, _, mut state) = casting(&mut world.0);
-        world.0.get_mut(caster).unwrap().creature.cast.resistance = RESISTANCE;
+        world
+            .0
+            .get_mut(caster)
+            .unwrap()
+            .creature_data_mut()
+            .unwrap()
+            .cast
+            .resistance = RESISTANCE;
         state.load = Some(0.0);
         let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
         assert_eq!(

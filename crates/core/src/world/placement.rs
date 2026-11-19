@@ -686,7 +686,9 @@ mod tests {
         let area = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         if let Some(g) = gender {
-            w.get_mut(c).unwrap().creature.identity.gender = g;
+            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+                .identity
+                .gender = g;
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(data);
@@ -1002,13 +1004,17 @@ mod tests {
     fn create_physics_controller_builds_none_for_a_ghost() {
         let mut world = crate::world::World::default();
         let (_, other) = other_in_an_area(&mut world);
-        world.get_mut(other).unwrap().creature.controller.ghost = 1;
+        crate::test_support::creature_data_mut(world.get_mut(other).unwrap())
+            .controller
+            .ghost = 1;
         assert!(!crate::world::placement::has_controller(
             &world,
             &crate::game::NoTables,
             other
         ));
-        world.get_mut(other).unwrap().creature.controller.ghost = 0;
+        crate::test_support::creature_data_mut(world.get_mut(other).unwrap())
+            .controller
+            .ghost = 0;
         assert!(crate::world::placement::has_controller(
             &world,
             &crate::game::NoTables,
@@ -1474,7 +1480,7 @@ mod tests {
         o.properties
             .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
         if regions {
-            o.creature.regions.push(trigger);
+            crate::test_support::creature_data_mut(o).regions.push(trigger);
         }
         (w, trigger, c)
     }
@@ -1488,7 +1494,7 @@ mod tests {
     }
 
     fn regions(w: &crate::world::World, c: u32) -> Vec<u32> {
-        w.get(c).unwrap().creature.regions.clone()
+        crate::test_support::creature_data(w.get(c).unwrap()).regions.clone()
     }
 
     /// 0x0069555E: without force, a place equal to the object's own (Vector3::Equals 0x004D4EB0) returns at once (JZ

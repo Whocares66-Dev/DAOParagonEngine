@@ -230,7 +230,9 @@ pub(crate) fn result_heard(s: &mut Stage, attacker: u32) -> i32 {
 
 /// The attacker's two hands' records.
 pub(crate) fn hands(s: &Stage, attacker: u32) -> [Hand; 2] {
-    s.w.get(attacker).unwrap().creature.attack.hands
+    crate::test_support::creature_data(s.w.get(attacker).unwrap())
+        .attack
+        .hands
 }
 
 // The melee rings': the test install of appearance rows and meleering tables, the ring's numbers, claims, refreshes
@@ -506,10 +508,7 @@ pub(crate) fn refresh_open(world: &mut World, owner: u32) {
 
 /// `owner` perceives exactly `ids`.
 pub(crate) fn perceive(world: &mut World, owner: u32, ids: &[u32]) {
-    world
-        .get_mut(owner)
-        .unwrap()
-        .creature
+    crate::test_support::creature_data_mut(world.get_mut(owner).unwrap())
         .perception
         .replace(ids.iter().copied());
 }
@@ -823,14 +822,19 @@ pub(crate) fn rectangle_at(w: &mut World, area: u32, x: f32) -> u32 {
     aoe
 }
 
-/// `c` listed in `aoe` with no event, as a scan left it.
+/// `c` listed in `aoe` with no event, as a scan left it (a creature's region list: an object of another class has none).
 pub(crate) fn list_on(w: &mut World, c: u32, aoe: u32) {
-    w.get_mut(c).unwrap().creature.regions.push(aoe);
+    if let Some(c) = w.creature_mut(c) {
+        c.regions.push(aoe);
+    }
 }
 
-/// `c`'s regions (+0xBA8), in their order.
+/// `c`'s regions (+0xBA8), in their order; an object of another class has none.
 pub(crate) fn regions(w: &World, c: u32) -> Vec<u32> {
-    w.get(c).unwrap().creature.regions.clone()
+    w.get(c)
+        .unwrap()
+        .creature_data()
+        .map_or_else(Vec::new, |c| c.regions.clone())
 }
 
 /// The area effect's own record.

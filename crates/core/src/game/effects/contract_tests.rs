@@ -298,7 +298,7 @@ fn alphas(valid: &[bool]) -> (World, u32) {
         .collect::<Vec<_>>()
         .into();
     o.fade_scale = 0.5;
-    o.creature.timers.effects_dirty = false;
+    crate::test_support::creature_data_mut(o).timers.effects_dirty = false;
     (w, c)
 }
 
@@ -578,14 +578,15 @@ fn fade_of(w: &World, o: u32) -> f32 {
     object_of(w, o).fade_scale
 }
 
-/// The creature's speed multiplier, the product its movement rate effects give; none where none was given.
+/// The creature's speed multiplier, the product its movement rate effects give; none where none was given, and for an
+/// object of another class.
 fn speed_of(w: &World, o: u32) -> Option<f32> {
-    object_of(w, o).creature.speed_multiplier
+    object_of(w, o).creature_data().and_then(|c| c.speed_multiplier)
 }
 
 /// The creature's ability upkeep cost, the sum its upkeep effects give.
 fn upkeep_of(w: &World, o: u32) -> f32 {
-    object_of(w, o).creature.ability_upkeep_cost
+    crate::test_support::creature_data(object_of(w, o)).ability_upkeep_cost
 }
 
 /// The object's command under way.

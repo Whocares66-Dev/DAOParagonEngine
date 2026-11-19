@@ -75,25 +75,33 @@ mod party_tests {
             None,
             "nobody attacks"
         );
-        w.get_mut(hero).unwrap().creature.combat.set_attack_target(Some(foe));
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+            .combat
+            .set_attack_target(Some(foe));
         assert_eq!(
             crate::gui::explore_target_marker::common_attack_target(&w, None),
             None,
             "the other member has none"
         );
-        w.get_mut(m).unwrap().creature.combat.set_attack_target(Some(foe));
+        crate::test_support::creature_data_mut(w.get_mut(m).unwrap())
+            .combat
+            .set_attack_target(Some(foe));
         assert_eq!(
             crate::gui::explore_target_marker::common_attack_target(&w, None),
             Some(foe)
         );
-        w.get_mut(m).unwrap().creature.combat.set_attack_target(Some(other));
+        crate::test_support::creature_data_mut(w.get_mut(m).unwrap())
+            .combat
+            .set_attack_target(Some(other));
         assert_eq!(
             crate::gui::explore_target_marker::common_attack_target(&w, None),
             None,
             "they differ"
         );
         // A dead member's target is none, so it breaks the agreement it would have made.
-        w.get_mut(m).unwrap().creature.combat.set_attack_target(Some(foe));
+        crate::test_support::creature_data_mut(w.get_mut(m).unwrap())
+            .combat
+            .set_attack_target(Some(foe));
         crate::test_support::set_health(&mut w, m, 0.0);
         assert_eq!(crate::gui::explore_target_marker::attack_target(&w, m), None);
         assert_eq!(crate::gui::explore_target_marker::common_attack_target(&w, None), None);
@@ -120,15 +128,13 @@ mod tests {
     }
 
     fn attack(w: &mut World, member: u32, target: u32) {
-        w.get_mut(member)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(member).unwrap())
             .combat
             .set_attack_target(Some(target));
     }
 
     fn marked(w: &World, c: u32) -> bool {
-        w.get(c).unwrap().creature.cursor_targeted
+        w.get(c).unwrap().creature_data().is_some_and(|c| c.cursor_targeted)
     }
 
     /// 0x007127FE, 0x00712810: every selected member attacking one creature sets its +0xA10 and keeps it as the marked id.
@@ -222,7 +228,7 @@ mod tests {
         attack(&mut w, hero, x);
         attack(&mut w, a, x);
         update_selected_target_marker(&mut w, None);
-        w.get_mut(x).unwrap().creature.cursor_targeted = false;
+        crate::test_support::creature_data_mut(w.get_mut(x).unwrap()).cursor_targeted = false;
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x));
         assert_eq!(w.interface.marked_target, Some(x));
@@ -271,9 +277,7 @@ mod tests {
         let foe = w.add(ObjectType::Creature, "f", "", area, Vec3::ZERO);
         w.set_dead_for_test(attacker, false);
         w.set_dead_for_test(foe, false);
-        w.get_mut(attacker)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(attacker).unwrap())
             .combat
             .set_attack_target(Some(foe));
         (w, attacker, foe)
@@ -309,7 +313,9 @@ mod tests {
     #[test]
     fn attack_target_by_id_0x0070c970_answers_none_with_no_attack_target() {
         let (mut w, attacker, _) = attacker_and_foe();
-        w.get_mut(attacker).unwrap().creature.combat.set_attack_target(None);
+        crate::test_support::creature_data_mut(w.get_mut(attacker).unwrap())
+            .combat
+            .set_attack_target(None);
         assert_eq!(attack_target(&w, attacker), None);
     }
 
@@ -319,7 +325,9 @@ mod tests {
     fn attack_target_0x0070b980_answers_a_living_creatures_combat_target() {
         let (mut w, attacker, foe) = attacker_and_foe();
         assert_eq!(attack_target(&w, attacker), Some(foe));
-        w.get_mut(attacker).unwrap().creature.combat.set_attack_target(None);
+        crate::test_support::creature_data_mut(w.get_mut(attacker).unwrap())
+            .combat
+            .set_attack_target(None);
         assert_eq!(attack_target(&w, attacker), None);
     }
 

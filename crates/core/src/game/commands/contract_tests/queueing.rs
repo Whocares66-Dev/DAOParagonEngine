@@ -349,7 +349,9 @@ fn add_behaviour_3_clears_hard_only_off_the_attack_target() {
         let target = s.creature(Vec3::new(20.0, 0.0, 0.0));
         let other = s.creature(Vec3::new(0.0, 20.0, 0.0));
         // The creature's attack target (its combat record's +4), as an attack's start leaves it (0x00742FD0).
-        s.w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(target));
+        crate::test_support::creature_data_mut(s.w.get_mut(c).unwrap())
+            .combat
+            .set_attack_target(Some(target));
         s.drawing(c);
         let at = if same { target } else { other };
         let attack = s.cmd(c, COMMAND_ATTACK, &[O(at), I(0)]).remove(0);

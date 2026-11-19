@@ -1239,7 +1239,7 @@ fn a_dying_creature_leaves_its_trigger_regions() {
             w.put_in_area(c, OBJECT_INVALID);
         }
         kill(&mut w, c);
-        let regions = object_of(&w, c).creature.regions.clone();
+        let regions = crate::test_support::creature_data(object_of(&w, c)).regions.clone();
         assert_eq!(regions.is_empty(), in_area, "{case}");
         let exits = if in_area { vec![EXIT] } else { Vec::new() };
         assert_eq!(kinds_for(&mut w, trigger), exits, "{case}");
@@ -1753,10 +1753,13 @@ fn a_spawn_dead_read_answers_whether_the_variable_is_set() {
 #[test]
 fn an_inactive_creature_made_to_play_dead_enters_its_trigger_regions() {
     let (mut w, c, trigger) = in_a_trigger(false);
-    assert!(object_of(&w, c).creature.regions.is_empty(), "inactive: in no region");
+    assert!(
+        crate::test_support::creature_data(object_of(&w, c)).regions.is_empty(),
+        "inactive: in no region"
+    );
     w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
     spawn_dead(&mut w, c);
-    assert_eq!(object_of(&w, c).creature.regions, [trigger]);
+    assert_eq!(crate::test_support::creature_data(object_of(&w, c)).regions, [trigger]);
     assert_eq!(kinds_for(&mut w, trigger), [ENTER]);
     assert!(!active_of(&w, c));
 }

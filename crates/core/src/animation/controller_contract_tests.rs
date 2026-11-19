@@ -510,7 +510,7 @@ fn update(w: &mut MovementController<()>, at: Vec3, clips: &mut Stage) {
 fn a_new_play_keeps_the_targets_the_end_time_the_flags_and_the_pause() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    let record = &mut w.get_mut(c).unwrap().creature.root_motion;
+    let record = &mut crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).root_motion;
     assert!(!record.runs(), "a new creature's record holds nothing");
     record.play(None, Vec3::ZERO, Vec3::Y, 1.0);
     record.start_lunge(Vec3::new(0.0, 1.0, 0.0), 500);
@@ -522,7 +522,7 @@ fn a_new_play_keeps_the_targets_the_end_time_the_flags_and_the_pause() {
         "a lunge beside a clip held"
     );
 
-    let record = &mut w.get_mut(c).unwrap().creature.root_motion;
+    let record = &mut crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).root_motion;
     record.play(None, Vec3::new(2.0, 0.0, 0.0), Vec3::Y, 1.0);
     assert!(record.is_lunging(), "the flags survive the play");
     assert_eq!(record.end_ms(), 500, "and the end time");
@@ -552,13 +552,13 @@ fn a_commands_end_clears_the_flags_and_an_attacks_end_its_end_time_too() {
         let clip = crate::ai::movement::root_motion::Clip(std::sync::Arc::new(Straight));
         let mut lunging = RootMotion::start(clip, Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
         lunging.start_lunge(Vec3::new(0.0, 1.0, 0.0), 500);
-        w.get_mut(c).unwrap().creature.root_motion = lunging;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).root_motion = lunging;
         let ended = crate::game::commands::CommandData {
             kind,
             ..Default::default()
         };
         w.command_ended(c, &ended, crate::game::commands::SUCCESSFUL, false);
-        let record = &w.get(c).unwrap().creature.root_motion;
+        let record = &crate::test_support::creature_data(w.get(c).unwrap()).root_motion;
         assert!(!record.is_lunging(), "kind {kind}: the lunge is over");
         assert!(record.is_root_motion_clip_held(), "kind {kind}: the clip kept");
         assert_eq!(record.end_ms(), end, "kind {kind}");

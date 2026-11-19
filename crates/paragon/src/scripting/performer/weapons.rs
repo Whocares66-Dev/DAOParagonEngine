@@ -416,7 +416,8 @@ mod figure_tests {
                     .0
                     .get(id)
                     .unwrap()
-                    .creature
+                    .creature_data()
+                    .unwrap()
                     .combat
                     .main_hand_drawn()
             };
@@ -512,7 +513,7 @@ mod figure_tests {
         };
         let counted = |app: &App| {
             let w = &app.world().resource::<ScriptWorld>().0;
-            w.get(id).unwrap().creature.combat.weapons_drawn()
+            w.get(id).unwrap().creature_data().unwrap().combat.weapons_drawn()
         };
         app.world_mut().resource_mut::<ScriptWorld>().0.tick(0.4);
         app.update();
@@ -527,7 +528,12 @@ mod figure_tests {
     /// One hand's drawn byte, the other's left as it is.
     fn hand(app: &mut App, id: u32, which: paragon_core::game::combat::combat_data::DrawnHand, drawn: bool) {
         let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
-        w.get_mut(id).unwrap().creature.combat.set_weapons_drawn(drawn, which);
+        w.get_mut(id)
+            .unwrap()
+            .creature_data_mut()
+            .unwrap()
+            .combat
+            .set_weapons_drawn(drawn, which);
     }
 
     /// An app that only hangs the weapons, and a creature in it.

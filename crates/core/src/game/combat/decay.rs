@@ -414,10 +414,10 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         run(&mut w, 1.0, 57);
-        assert_eq!(w.get(c).unwrap().creature.decay.fade, None);
+        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay.fade, None);
         run(&mut w, 1.0, 2);
         // 59 s: 1 s left, half faded, the step (1.5 s left) has run.
-        let d = &w.get(c).unwrap().creature.decay;
+        let d = &crate::test_support::creature_data(w.get(c).unwrap()).decay;
         assert_eq!((d.fade, d.stepped), (Some(0.5), true));
         // The step ran at 59 s and queued the destroy 1.5 s ahead.
         assert_eq!(
@@ -444,7 +444,11 @@ mod tests {
         run(&mut w, 1.0, 1);
         // Only the fresh corpse waits; it is not cut to delay 0 and nothing is queued for its destroy.
         assert_eq!(w.decay.pending, [fresh]);
-        assert!(!w.get(fresh).unwrap().creature.decay.delay_set);
+        assert!(
+            !crate::test_support::creature_data(w.get(fresh).unwrap())
+                .decay
+                .delay_set
+        );
     }
 
     /// `~CCCreature` (0x006BAFE0) takes the creature off the pending list as it goes (`VectorRemoveValue` on 0x00C3552C,
@@ -474,7 +478,10 @@ mod tests {
         set_decay_delay(&mut w, c, 1000.0);
         // Fade starts 1001 ms after; gone at 3001 ms.
         run(&mut w, 1.0, 3);
-        assert!(w.get(c).is_some_and(|o| o.creature.decay.fade.is_some()));
+        assert!(
+            w.get(c)
+                .is_some_and(|o| crate::test_support::creature_data(o).decay.fade.is_some())
+        );
         run(&mut w, 1.0, 1);
         assert!(w.get(c).is_none());
         let d = corpse(&mut w, 0);
@@ -482,7 +489,10 @@ mod tests {
         // Faded by 5 s, the fade at alpha 0 (SetFade(0, false), 0x006BC6F9), but with no bag the step waits for 15 s dead
         // (0x3A98).
         run(&mut w, 1.0, 14);
-        assert_eq!(w.get(d).map(|o| o.creature.decay.fade), Some(Some(0.0)));
+        assert_eq!(
+            w.get(d).map(|o| crate::test_support::creature_data(o).decay.fade),
+            Some(Some(0.0))
+        );
         run(&mut w, 1.0, 2);
         assert!(w.get(d).is_none());
     }
@@ -497,7 +507,10 @@ mod tests {
         run(&mut w, 1.0, 1);
         let cut = all
             .iter()
-            .filter(|&&c| w.get(c).is_some_and(|o| o.creature.decay.delay_set))
+            .filter(|&&c| {
+                w.get(c)
+                    .is_some_and(|o| crate::test_support::creature_data(o).decay.delay_set)
+            })
             .count();
         assert_eq!(cut, 2);
         run(&mut w, 1.0, 3);
@@ -509,15 +522,17 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         run(&mut w, 1.0, 5);
-        let before = w.get(c).unwrap().creature.decay.clone();
+        let before = crate::test_support::creature_data(w.get(c).unwrap()).decay.clone();
         w.set_dead_for_test(c, false);
         run(&mut w, 1.0, 1);
         // UpdateCorpseDecay returns for the living (0x006BC67F): only the health handler resets the clock.
-        assert_eq!(w.get(c).unwrap().creature.decay, before);
+        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay, before);
         w.set_dead_for_test(c, true);
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .corpse
+            .body_bag = Some(bag);
         if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
             h.container.lootable_object = Some(c);
         }
@@ -563,7 +578,9 @@ mod tests {
         // CanCorpseDecay 0x006A3AD0: the template's Combatant (+0xBD4) refuses before the behaviour is asked.
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.profile.combatant = 1;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .combatant = 1;
         run(&mut w, 10.0, 7);
         assert!(w.get(c).is_some());
         set_decay_delay(&mut w, c, 0.0);
@@ -576,15 +593,18 @@ mod tests {
         // The NoPermDeath refusal needs +0xB60 clear: a pooled creature escapes it (CanCorpseDecay 0x006A3AD0).
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.profile.no_permanent_death = true;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .no_permanent_death = true;
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         assert!(!crate::game::combat::decay::decayable(f.game.world, f.game.tables(), c));
-        f.game.world.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
-            name: "pool".into(),
-            available: false,
-        });
+        crate::test_support::creature_data_mut(f.game.world.get_mut(c).unwrap()).pool =
+            Some(crate::world::pool::PoolRef {
+                name: "pool".into(),
+                available: false,
+            });
         assert!(crate::game::combat::decay::decayable(f.game.world, f.game.tables(), c));
     }
 
@@ -604,8 +624,12 @@ mod tests {
             super::super::body_bag::body_bag(&w, c),
             crate::scripting::value::OBJECT_INVALID
         );
-        assert!(w.get(c).unwrap().creature.decay.delay_set);
-        assert!(!w.get(other).unwrap().creature.decay.delay_set);
+        assert!(crate::test_support::creature_data(w.get(c).unwrap()).decay.delay_set);
+        assert!(
+            !crate::test_support::creature_data(w.get(other).unwrap())
+                .decay
+                .delay_set
+        );
     }
 
     /// `GetCorpseLimit` (0x007C4BD0): GraphicsDetailLevel 0 gives 5 (0x007C4BF0).
@@ -657,7 +681,7 @@ mod tests {
         let all: Vec<u32> = (0..7).map(|_| corpse(&mut w, 0)).collect();
         let cut = |w: &World| {
             all.iter()
-                .filter(|&&c| w.get(c).unwrap().creature.decay.delay_set)
+                .filter(|&&c| crate::test_support::creature_data(w.get(c).unwrap()).decay.delay_set)
                 .count()
         };
         run(&mut w, 1.0, 2);
@@ -677,7 +701,7 @@ mod tests {
         run(&mut w, 1.0, 1);
         let cut = all
             .iter()
-            .filter(|&&c| w.get(c).unwrap().creature.decay.delay_set)
+            .filter(|&&c| crate::test_support::creature_data(w.get(c).unwrap()).decay.delay_set)
             .count();
         assert_eq!((cut, w.decay.pending.len()), (1, 6));
     }
@@ -796,7 +820,9 @@ mod tests {
             let c = corpse(&mut w, 0);
             let area = w.get(c).unwrap().area;
             let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-            w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
+            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+                .corpse
+                .body_bag = Some(bag);
             crate::world::objects::placeables::set_is_body_bag(&mut w, bag, flag);
             w.destroy(c);
             pairs.push(bag);
@@ -836,7 +862,9 @@ mod tests {
             h.container.lootable_object = Some(c);
         }
         crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
-        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(bag);
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .corpse
+            .body_bag = Some(bag);
         bag
     }
 
@@ -849,7 +877,7 @@ mod tests {
     }
 
     fn stepped(w: &World, c: u32) -> bool {
-        w.get(c).unwrap().creature.decay.stepped
+        crate::test_support::creature_data(w.get(c).unwrap()).decay.stepped
     }
 
     /// 0x006B98E3: with +0x794 set the step returns at once: no second loot move.
@@ -872,11 +900,15 @@ mod tests {
     fn decay_corpse_without_a_bag_waits_15_seconds_dead() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS - 1.0;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = NO_BAG_WAIT_MS - 1.0;
         decay_corpse(&mut w, c, false);
         assert!(!stepped(&w, c));
         assert_eq!(crate::world::destroy::due_at(&w, c), None);
-        w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = NO_BAG_WAIT_MS;
         decay_corpse(&mut w, c, false);
         assert!(stepped(&w, c));
         let b = corpse(&mut w, 0);
@@ -892,8 +924,12 @@ mod tests {
     fn a_bag_recorded_as_invalid_is_no_bag_to_the_decay_step() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.corpse.body_bag = None;
-        w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS - 1.0;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .corpse
+            .body_bag = None;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = NO_BAG_WAIT_MS - 1.0;
         decay_corpse(&mut w, c, false);
         assert!(!stepped(&w, c));
     }
@@ -904,7 +940,9 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         bagged(&mut w, c);
-        w.get_mut(c).unwrap().creature.profile.combatant = 1;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .combatant = 1;
         w.set_money(c, PURSE);
         decay_corpse(&mut w, c, false);
         assert!(!stepped(&w, c));
@@ -918,7 +956,7 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         bagged(&mut w, c);
-        w.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).pool = Some(crate::world::pool::PoolRef {
             name: "pool".into(),
             available: false,
         });
@@ -1006,7 +1044,9 @@ mod tests {
         if let Some(h) = w.get_mut(not_bag).unwrap().placeable.as_mut() {
             h.container.lootable_object = Some(c);
         }
-        w.get_mut(c).unwrap().creature.corpse.body_bag = Some(not_bag);
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .corpse
+            .body_bag = Some(not_bag);
         w.set_money(c, PURSE);
         decay_corpse(&mut w, c, false);
         assert!(stepped(&w, c));
@@ -1027,7 +1067,9 @@ mod tests {
     fn decay_corpse_with_no_bag_destroys_the_creature_with_its_loot() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.decay.dead_ms = NO_BAG_WAIT_MS;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = NO_BAG_WAIT_MS;
         w.set_money(c, PURSE);
         decay_corpse(&mut w, c, true);
         assert!(stepped(&w, c));
@@ -1124,7 +1166,7 @@ mod tests {
     }
 
     fn dead_ms(w: &World, c: u32) -> f64 {
-        w.get(c).unwrap().creature.decay.dead_ms
+        crate::test_support::creature_data(w.get(c).unwrap()).decay.dead_ms
     }
 
     /// 0x006BC67F: a living creature's update changes nothing.
@@ -1132,12 +1174,14 @@ mod tests {
     fn update_corpse_decay_leaves_a_living_creature_as_it_is() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.decay.dead_ms = 100.0;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = 100.0;
         w.set_dead_for_test(c, false);
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 100.0);
         assert!(w.decay.pending.is_empty());
-        assert_eq!(w.get(c).unwrap().creature.decay.fade, None);
+        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay.fade, None);
     }
 
     /// 0x006BC691: DEATH not raised (`HasTopDeathEffect(true)` false): no time, no list.
@@ -1157,7 +1201,9 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         let partner = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.profile.combatant = 1;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .combatant = 1;
         let r = w.sync_align_mut(c).record_mut();
         r.creature = Some(partner);
         r.rate = 1.0;
@@ -1172,7 +1218,9 @@ mod tests {
     fn update_corpse_decay_counts_nothing_for_a_corpse_that_may_not_decay() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.profile.combatant = 1;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .combatant = 1;
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
         assert!(w.decay.pending.is_empty());
@@ -1183,7 +1231,9 @@ mod tests {
     fn update_corpse_decay_adds_the_update_time() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.decay.dead_ms = 100.0;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = 100.0;
         update_corpse_decay(&mut w, c, 0.25);
         assert_eq!(dead_ms(&w, c), 350.0);
     }
@@ -1196,12 +1246,14 @@ mod tests {
         update_corpse_decay(&mut w, c, 1.0);
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(w.decay.pending, [c]);
-        assert_eq!(w.get(c).unwrap().creature.decay.fade, None);
+        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay.fade, None);
         // Exactly the fade time left: still waiting (`JGE` 0x006BC71A).
-        w.get_mut(c).unwrap().creature.decay.dead_ms = TOTAL_MS - FADE_MS;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = TOTAL_MS - FADE_MS;
         update_corpse_decay(&mut w, c, 0.0);
         assert_eq!(w.decay.pending, [c]);
-        assert_eq!(w.get(c).unwrap().creature.decay.fade, None);
+        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay.fade, None);
     }
 
     /// 0x006BC71C..0x006BC76B: under the fade time left, the fade is the time left over it and the corpse leaves the list.
@@ -1211,9 +1263,11 @@ mod tests {
         let c = corpse(&mut w, 0);
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(w.decay.pending, [c], "fixture: pending");
-        w.get_mut(c).unwrap().creature.decay.dead_ms = TOTAL_MS - 1800.0;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = TOTAL_MS - 1800.0;
         update_corpse_decay(&mut w, c, 0.0);
-        let d = &w.get(c).unwrap().creature.decay;
+        let d = &crate::test_support::creature_data(w.get(c).unwrap()).decay;
         assert_eq!(d.fade, Some((1800.0 / FADE_MS) as f32));
         assert!(!d.stepped, "more than the step time left");
         assert!(w.decay.pending.is_empty());
@@ -1224,13 +1278,17 @@ mod tests {
     fn update_corpse_decay_steps_at_the_step_time_left() {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
-        w.get_mut(c).unwrap().creature.decay.dead_ms = TOTAL_MS - STEP_LEFT_MS - 1.0;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = TOTAL_MS - STEP_LEFT_MS - 1.0;
         update_corpse_decay(&mut w, c, 0.0);
-        assert!(!w.get(c).unwrap().creature.decay.stepped);
+        assert!(!crate::test_support::creature_data(w.get(c).unwrap()).decay.stepped);
         assert_eq!(crate::world::destroy::due_at(&w, c), None);
-        w.get_mut(c).unwrap().creature.decay.dead_ms = TOTAL_MS - STEP_LEFT_MS;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .decay
+            .dead_ms = TOTAL_MS - STEP_LEFT_MS;
         update_corpse_decay(&mut w, c, 0.0);
-        assert!(w.get(c).unwrap().creature.decay.stepped);
+        assert!(crate::test_support::creature_data(w.get(c).unwrap()).decay.stepped);
         assert_eq!(
             crate::world::destroy::due_at(&w, c),
             Some(w.now + STEP_LEFT_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
@@ -1244,7 +1302,7 @@ mod tests {
         let mut w = World::default();
         w.now = 5.0;
         let (c, pooled) = (corpse(&mut w, 0), corpse(&mut w, 0));
-        w.get_mut(pooled).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+        crate::test_support::creature_data_mut(w.get_mut(pooled).unwrap()).pool = Some(crate::world::pool::PoolRef {
             name: "pool".into(),
             available: false,
         });
@@ -1254,15 +1312,17 @@ mod tests {
         }
         assert_eq!(w.decay.pending, [c, pooled], "fixture: pending");
         for id in [c, pooled] {
-            w.get_mut(id).unwrap().creature.decay.dead_ms = TOTAL_MS;
+            crate::test_support::creature_data_mut(w.get_mut(id).unwrap())
+                .decay
+                .dead_ms = TOTAL_MS;
             update_corpse_decay(&mut w, id, 0.0);
         }
-        let d = &w.get(c).unwrap().creature.decay;
+        let d = &crate::test_support::creature_data(w.get(c).unwrap()).decay;
         assert_eq!((d.fade, d.stepped), (Some(0.0), true));
         assert_eq!(crate::world::destroy::due_at(&w, c), Some(5.0));
         assert!(w.get(c).unwrap().active, "not pooled: left active");
         let p = w.get(pooled).unwrap();
-        assert_eq!(p.creature.decay.fade, Some(0.0));
+        assert_eq!(crate::test_support::creature_data(p).decay.fade, Some(0.0));
         assert!(!p.active);
         assert_eq!(
             crate::world::destroy::due_at(&w, pooled),
@@ -1503,7 +1563,7 @@ mod tests {
         crate::ai::ai_level::update_all_ai_levels(&mut w);
         w.frozen.insert(shown);
         w.frozen.insert(hidden);
-        let ms = |w: &World, c: u32| w.get(c).unwrap().creature.decay.dead_ms;
+        let ms = |w: &World, c: u32| crate::test_support::creature_data(w.get(c).unwrap()).decay.dead_ms;
         run(&mut w, 1.0, 1);
         assert!(ms(&w, shown) > 0.0);
         assert_eq!(ms(&w, hidden), 0.0);
@@ -1576,7 +1636,7 @@ mod corpse_tests {
         let (mut w, area) = world();
         let c = corpse(&mut w, area, vec![death_effect(false, false)]);
         run(&mut w, 1.0, 70);
-        assert_eq!(w.get(c).unwrap().creature.decay.dead_ms, 0.0);
+        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay.dead_ms, 0.0);
         w.get_mut(c).unwrap().effects[0].engine.set_flag(3, 1);
         run(&mut w, 1.0, 70);
         assert!(w.get(c).is_none(), "decayed once its DEATH was raised");
@@ -1591,7 +1651,7 @@ mod corpse_tests {
         let (mut w, area) = world();
         let c = corpse(&mut w, area, vec![death_effect(true, false), death_effect(true, true)]);
         run(&mut w, 1.0, 70);
-        assert_eq!(w.get(c).unwrap().creature.decay.dead_ms, 0.0);
+        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay.dead_ms, 0.0);
     }
 
     /// `UpdateCorpseDecay` 0x006BC67F: a living creature's update changes nothing, so one revived while it waited to fade keeps
@@ -1608,7 +1668,7 @@ mod corpse_tests {
         run(&mut w, 1.0, 1);
         let next = corpse(&mut w, area, vec![death_effect(true, false)]);
         run(&mut w, 1.0, 1);
-        let d = &w.get(next).unwrap().creature.decay;
+        let d = &crate::test_support::creature_data(w.get(next).unwrap()).decay;
         assert!(d.delay_set, "cut to delay 0 by the revived creature's entry");
         assert!(d.fade.is_some(), "fading at once");
     }
@@ -1622,11 +1682,17 @@ mod corpse_tests {
         let c = corpse(&mut w, area, vec![death_effect(true, false)]);
         run(&mut w, 1.0, 59);
         assert!(
-            w.get(c).unwrap().creature.decay.fade.is_some(),
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .decay
+                .fade
+                .is_some(),
             "fading in its last 2 s"
         );
         run(&mut w, 0.5, 2);
-        assert!(w.get(c).is_none_or(|o| o.creature.decay.fade == Some(0.0)));
+        assert!(
+            w.get(c)
+                .is_none_or(|o| crate::test_support::creature_data(o).decay.fade == Some(0.0))
+        );
         assert!(
             w.get(c)
                 .is_none_or(|_| crate::game::combat::decay::corpse_fade(&w, c) == Some(0.0))

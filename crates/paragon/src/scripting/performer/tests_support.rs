@@ -48,7 +48,7 @@ pub(super) fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
     }
     // The combat record's other words as they are named, written as they are.
     let o = w.get_mut(id).unwrap();
-    if !o.creature.combat.set_word(key, value) {
+    if !o.creature_data_mut().unwrap().combat.set_word(key, value) {
         o.set_word(key, value);
     }
 }
@@ -58,7 +58,8 @@ pub(super) fn hands(app: &mut App, id: u32, drawn: bool) {
     let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
     w.get_mut(id)
         .unwrap()
-        .creature
+        .creature_data_mut()
+        .unwrap()
         .combat
         .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
 }

@@ -277,9 +277,12 @@ fn aoe_of(w: &mut World, area: u32, kind: ObjectType, ability: i32) -> u32 {
     id
 }
 
-/// `o`'s region list (`CCCreature` +0xBA8), as its walks into areas of effect left it.
+/// `o`'s region list (`CCCreature` +0xBA8), as its walks into areas of effect left it; an object of another class has
+/// none.
 fn in_regions(w: &mut World, o: u32, regions: &[u32]) {
-    w.get_mut(o).unwrap().creature.regions = regions.to_vec();
+    if let Some(c) = w.creature_mut(o) {
+        c.regions = regions.to_vec();
+    }
 }
 
 /// When a script asks GetAbilitiesDueToAOEs, the abilities shall immediately push the ability of each area of effect in

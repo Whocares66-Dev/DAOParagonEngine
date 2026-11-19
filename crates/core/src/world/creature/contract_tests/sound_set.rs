@@ -11,7 +11,12 @@ use crate::world::creature::set_sound_set::{
 
 /// The creature's default sound set (+0x988, the save's SavegameDefaultSoundSet), none where nothing stored one.
 fn default_set(w: &World, c: u32) -> Option<String> {
-    Some(w.get(c).unwrap().creature.voice.default_sound_set.clone())
+    Some(
+        crate::test_support::creature_data(w.get(c).unwrap())
+            .voice
+            .default_sound_set
+            .clone(),
+    )
 }
 
 /// The projects asked of the host's audio so far, in order.

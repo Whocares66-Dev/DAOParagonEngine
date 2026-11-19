@@ -587,7 +587,7 @@ mod tests {
             let mut f = paragon_core::scripting::delivery::functions(&mut world);
             f.game.tables = Some(&Races);
             apply_creature(&mut f, id, &saved);
-            world.get(id).unwrap().creature.original_appearance
+            world.get(id).unwrap().creature_data().unwrap().original_appearance
         };
         assert_eq!(load(RACE, None), Some(RACE_APPEARANCE));
         assert_eq!(load(RACE, Some(0)), Some(RACE_APPEARANCE));

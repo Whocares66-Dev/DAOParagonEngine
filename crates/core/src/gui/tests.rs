@@ -320,15 +320,15 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     };
     let (log, stack) = run(&mut world, set(hero, "ss_pc_mHuman_wise"));
     assert!(log.is_empty() && stack.is_empty(), "{log:?} {stack:?}");
-    let voice = &world.get(hero).unwrap().creature.voice;
+    let voice = &crate::test_support::creature_data(world.get(hero).unwrap()).voice;
     assert_eq!(voice.sound_set, "ss_pc_mHuman_wise");
     assert_eq!(voice.default_sound_set, "ss_pc_mHuman_wise");
     // Not a creature: nothing.
     run(&mut world, set(chest, "ss_x"));
-    assert!(world.get(chest).unwrap().creature.voice.sound_set.is_empty());
+    assert!(world.creature(chest).is_none_or(|c| c.voice.sound_set.is_empty()));
     // The save load's 16951 (and the GUI's message): the set alone, the default kept.
     crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_mhuman_cocky", false);
-    let voice = &world.get(hero).unwrap().creature.voice;
+    let voice = &crate::test_support::creature_data(world.get(hero).unwrap()).voice;
     assert_eq!(voice.sound_set, "ss_pc_mhuman_cocky");
     assert_eq!(voice.default_sound_set, "ss_pc_mHuman_wise");
     // The template's name cut at its first '.' (0x006C0972).
@@ -341,7 +341,9 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_default", false);
     crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_default");
     assert_eq!(
-        world.get(hero).unwrap().creature.voice.default_sound_set,
+        crate::test_support::creature_data(world.get(hero).unwrap())
+            .voice
+            .default_sound_set,
         "ss_pc_default"
     );
 }
@@ -8280,7 +8282,7 @@ fn set_object_property_0x0066be50_physics_controller_leaves_a_placeable() {
     crate::test_support::call(&mut world, p, SET_PHYSICS_CONTROLLER, &[O(p), I(0)]);
     let o = world.get(p).unwrap();
     assert_eq!(o.locals.ints.get(PHYSICS_DISABLED), Some(&0));
-    assert_eq!(o.creature.controller.included, None);
+    assert!(o.creature_data().is_none_or(|c| c.controller.included.is_none()));
 }
 
 /// Case 0x325: the look-at asked enabled for any non-zero int (`SETNZ` at 0x0066BFDF), disabled for 0.

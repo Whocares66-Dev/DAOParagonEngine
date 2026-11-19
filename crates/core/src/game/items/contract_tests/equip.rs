@@ -207,7 +207,7 @@ fn two_sets(b: &mut Bench, active: i32) -> TwoSets {
     let c = b.stranger();
     let [sword, armour, axe] = [b.loose("sword"), b.loose("sword"), b.loose("sword")];
     let o = b.w.get_mut(c).unwrap();
-    o.creature.gear.active_weapon_set = active;
+    crate::test_support::creature_data_mut(o).gear.active_weapon_set = active;
     o.equipped.insert(MAIN, sword);
     o.equipped.insert(CHEST, armour);
     o.weapon_sets.insert((1 - active, MAIN), axe);

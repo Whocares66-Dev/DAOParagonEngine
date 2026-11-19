@@ -25,12 +25,14 @@ const OFF: Hands = (false, true);
 const BOTH: Hands = (true, true);
 
 fn hands(w: &World, c: u32) -> Hands {
-    let combat = &w.get(c).unwrap().creature.combat;
+    let combat = &crate::test_support::creature_data(w.get(c).unwrap()).combat;
     (combat.main_hand_drawn(), combat.off_hand_drawn())
 }
 
 fn tree_orders(w: &World, c: u32) -> Vec<TreeOrder> {
-    w.get(c).unwrap().creature.tree_orders.clone()
+    crate::test_support::creature_data(w.get(c).unwrap())
+        .tree_orders
+        .clone()
 }
 
 /// When an equip animation event (3 to 6) reaches the creature, the creature shall immediately draw (3, 4) or sheathe
@@ -145,7 +147,9 @@ fn the_weapon_style_is_the_records_as_written() {
         };
         if let Some(set) = row.set {
             // `SetWeaponSetRecord`'s write of the record and its style (+0x1C, +0x5C).
-            w.get_mut(o).unwrap().creature.combat.set_weapon_set(set);
+            if let Some(c) = w.creature_mut(o) {
+                c.combat.set_weapon_set(set);
+            }
         }
         assert_eq!(int(&mut w, o, GET_WEAPON_STYLE, &[O(o)]), row.answer, "{}", row.case);
     }

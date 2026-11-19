@@ -1836,13 +1836,22 @@ mod weapon_tree_tests {
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         crate::world::creature::drawn_weapons::update_weapon_trees(w.get_mut(c).unwrap(), true, DrawnHand::Both);
         let o = w.get(c).unwrap();
-        assert!(o.creature.combat.main_hand_drawn() && o.creature.combat.off_hand_drawn());
+        assert!(
+            crate::test_support::creature_data(o).combat.main_hand_drawn()
+                && crate::test_support::creature_data(o).combat.off_hand_drawn()
+        );
         crate::world::creature::drawn_weapons::update_weapon_trees(w.get_mut(c).unwrap(), false, DrawnHand::Off);
         let o = w.get(c).unwrap();
-        assert!(o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
+        assert!(
+            crate::test_support::creature_data(o).combat.main_hand_drawn()
+                && !crate::test_support::creature_data(o).combat.off_hand_drawn()
+        );
         crate::world::creature::drawn_weapons::update_weapon_trees(w.get_mut(c).unwrap(), false, DrawnHand::Both);
         let o = w.get(c).unwrap();
-        assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
+        assert!(
+            !crate::test_support::creature_data(o).combat.main_hand_drawn()
+                && !crate::test_support::creature_data(o).combat.off_hand_drawn()
+        );
     }
 
     /// 0x006A592B then 0x006A5969: at a draw the wield tree goes in front of CombatModelTree, the wield overlay in front of
@@ -1957,16 +1966,28 @@ mod weapon_tree_tests {
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let orders = |w: &mut World| std::mem::take(&mut w.get_mut(c).unwrap().creature.tree_orders);
+        let orders = |w: &mut World| {
+            std::mem::take(&mut crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).tree_orders)
+        };
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 3);
         assert!(
-            w.get(c).unwrap().creature.combat.main_hand_drawn() && !w.get(c).unwrap().creature.combat.off_hand_drawn()
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .main_hand_drawn()
+                && !crate::test_support::creature_data(w.get(c).unwrap())
+                    .combat
+                    .off_hand_drawn()
         );
         assert_eq!(orders(&mut w), [TreeOrder::WeaponTrees { equip: true }]);
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 4);
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 5);
         assert!(
-            !w.get(c).unwrap().creature.combat.main_hand_drawn() && w.get(c).unwrap().creature.combat.off_hand_drawn()
+            !crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .main_hand_drawn()
+                && crate::test_support::creature_data(w.get(c).unwrap())
+                    .combat
+                    .off_hand_drawn()
         );
         assert_eq!(
             orders(&mut w),
@@ -1976,7 +1997,11 @@ mod weapon_tree_tests {
             ]
         );
         crate::world::creature::drawn_weapons::update_weapon_trees(w.get_mut(c).unwrap(), false, DrawnHand::Both);
-        assert!(!w.get(c).unwrap().creature.combat.off_hand_drawn());
+        assert!(
+            !crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .off_hand_drawn()
+        );
         assert_eq!(orders(&mut w), [TreeOrder::WeaponTrees { equip: false }]);
     }
 
@@ -1988,7 +2013,9 @@ mod weapon_tree_tests {
         let mut w = World::default();
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let orders = |w: &mut World| std::mem::take(&mut w.get_mut(c).unwrap().creature.tree_orders);
+        let orders = |w: &mut World| {
+            std::mem::take(&mut crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).tree_orders)
+        };
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 3);
         orders(&mut w);
         crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.get_mut(c).unwrap(), 4);
@@ -2001,7 +2028,11 @@ mod weapon_tree_tests {
         );
         crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.get_mut(c).unwrap(), 0);
         assert_eq!(orders(&mut w), [TreeOrder::WeaponTrees { equip: false }]);
-        assert!(!w.get(c).unwrap().creature.combat.weapons_drawn());
+        assert!(
+            !crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .weapons_drawn()
+        );
     }
 
     /// A creature with the weapon set record and drawn hands given, and its tree orders cleared.
@@ -2010,12 +2041,16 @@ mod weapon_tree_tests {
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
-        o.creature
+        crate::test_support::creature_data_mut(o)
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(record));
-        o.creature.combat.set_weapons_drawn(main, DrawnHand::Main);
-        o.creature.combat.set_weapons_drawn(off, DrawnHand::Off);
-        o.creature.tree_orders.clear();
+        crate::test_support::creature_data_mut(o)
+            .combat
+            .set_weapons_drawn(main, DrawnHand::Main);
+        crate::test_support::creature_data_mut(o)
+            .combat
+            .set_weapons_drawn(off, DrawnHand::Off);
+        crate::test_support::creature_data_mut(o).tree_orders.clear();
         (w, c)
     }
 
@@ -2026,9 +2061,12 @@ mod weapon_tree_tests {
             let (mut w, c) = armed(1, true, true);
             crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.get_mut(c).unwrap(), slot);
             let o = w.get(c).unwrap();
-            assert!(o.creature.combat.main_hand_drawn() && o.creature.combat.off_hand_drawn());
+            assert!(
+                crate::test_support::creature_data(o).combat.main_hand_drawn()
+                    && crate::test_support::creature_data(o).combat.off_hand_drawn()
+            );
             assert_eq!(
-                o.creature.tree_orders,
+                crate::test_support::creature_data(o).tree_orders,
                 [
                     TreeOrder::WeaponTrees { equip: true },
                     TreeOrder::WeaponTrees { equip: true }
@@ -2044,8 +2082,14 @@ mod weapon_tree_tests {
             let (mut w, c) = armed(1, true, true);
             crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.get_mut(c).unwrap(), slot);
             let o = w.get(c).unwrap();
-            assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
-            assert_eq!(o.creature.tree_orders, [TreeOrder::WeaponTrees { equip: false }]);
+            assert!(
+                !crate::test_support::creature_data(o).combat.main_hand_drawn()
+                    && !crate::test_support::creature_data(o).combat.off_hand_drawn()
+            );
+            assert_eq!(
+                crate::test_support::creature_data(o).tree_orders,
+                [TreeOrder::WeaponTrees { equip: false }]
+            );
         }
     }
 
@@ -2057,14 +2101,20 @@ mod weapon_tree_tests {
                 let (mut w, c) = armed(record, true, false);
                 crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.get_mut(c).unwrap(), slot);
                 let o = w.get(c).unwrap();
-                assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
-                assert_eq!(o.creature.tree_orders, [TreeOrder::WeaponTrees { equip: false }]);
+                assert!(
+                    !crate::test_support::creature_data(o).combat.main_hand_drawn()
+                        && !crate::test_support::creature_data(o).combat.off_hand_drawn()
+                );
+                assert_eq!(
+                    crate::test_support::creature_data(o).tree_orders,
+                    [TreeOrder::WeaponTrees { equip: false }]
+                );
             }
         }
         let (mut w, c) = armed(-1, false, false);
         crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.get_mut(c).unwrap(), 4);
         assert_eq!(
-            w.get(c).unwrap().creature.tree_orders,
+            crate::test_support::creature_data(w.get(c).unwrap()).tree_orders,
             [TreeOrder::WeaponTrees { equip: false }]
         );
     }
@@ -2077,11 +2127,18 @@ mod weapon_tree_tests {
             let (mut w, c) = armed(record, true, false);
             crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.get_mut(c).unwrap(), 4);
             let o = w.get(c).unwrap();
-            assert!(o.creature.combat.main_hand_drawn() && o.creature.combat.off_hand_drawn());
+            assert!(
+                crate::test_support::creature_data(o).combat.main_hand_drawn()
+                    && crate::test_support::creature_data(o).combat.off_hand_drawn()
+            );
         }
         let (mut w, c) = armed(1, true, false);
         crate::world::creature::drawn_weapons::refresh_wielded_weapons(w.get_mut(c).unwrap(), 4);
-        assert!(!w.get(c).unwrap().creature.combat.main_hand_drawn());
+        assert!(
+            !crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .main_hand_drawn()
+        );
     }
 
     /// An item's bitm_base wield cells, as plain values.
@@ -2212,17 +2269,18 @@ mod weapon_tree_tests {
         let d = d_with_swords(data());
         let mut w = World::default();
         let (c, sword) = wearer(&mut w, LONGSWORD, 99);
-        w.get_mut(c)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(2));
         assert!(equip(&mut w, &d, c, sword, 0));
         let o = w.get(c).unwrap();
-        assert_eq!(Some(&o.creature.combat.weapon_set().id()), Some(&2));
-        assert_eq!(o.creature.combat.weapon_style().number(), 3);
+        assert_eq!(
+            Some(&crate::test_support::creature_data(o).combat.weapon_set().id()),
+            Some(&2)
+        );
+        assert_eq!(crate::test_support::creature_data(o).combat.weapon_style().number(), 3);
         assert!(
-            !o.creature
+            !crate::test_support::creature_data(o)
                 .tree_orders
                 .iter()
                 .any(|t| matches!(t, TreeOrder::Apply { .. }))
@@ -2246,8 +2304,14 @@ mod weapon_tree_tests {
             let (c, item) = wearer(&mut w, base, HUMAN);
             assert!(equip(&mut w, &d, c, item, 0));
             let o = w.get(c).unwrap();
-            assert_eq!(Some(&o.creature.combat.weapon_set().id()), Some(&record));
-            assert_eq!(o.creature.combat.weapon_style().number(), style);
+            assert_eq!(
+                Some(&crate::test_support::creature_data(o).combat.weapon_set().id()),
+                Some(&record)
+            );
+            assert_eq!(
+                crate::test_support::creature_data(o).combat.weapon_style().number(),
+                style
+            );
         }
     }
 
@@ -2312,7 +2376,9 @@ mod weapon_tree_tests {
         });
         item.owner = c;
         w.get_mut(second).unwrap().item = Some(item);
-        let orders = |w: &mut World| std::mem::take(&mut w.get_mut(c).unwrap().creature.tree_orders);
+        let orders = |w: &mut World| {
+            std::mem::take(&mut crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).tree_orders)
+        };
         let apply = |kind, name: &str| TreeOrder::Apply {
             kind,
             name: name.into(),
@@ -2334,7 +2400,13 @@ mod weapon_tree_tests {
                 apply(APPLY, "Sword.anb")
             ]
         );
-        assert_eq!(w.get(c).unwrap().creature.combat.weapon_set().id(), 3);
+        assert_eq!(
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .weapon_set()
+                .id(),
+            3
+        );
     }
 
     /// 0x006B8F09, 0x006B8F5E: the main hand item's bitm_base WieldModel first, then its WieldModelOverlay.
@@ -2547,7 +2619,9 @@ mod weapon_tree_tests {
         put(&mut d, 6, STAFF, "Type", "5");
         let mut w = World::default();
         let (c, staff) = wearer(&mut w, STAFF, HUMAN);
-        let orders = |w: &mut World| std::mem::take(&mut w.get_mut(c).unwrap().creature.tree_orders);
+        let orders = |w: &mut World| {
+            std::mem::take(&mut crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).tree_orders)
+        };
         assert!(equip(&mut w, &d, c, staff, 0));
         let apply = |kind, name: &str| TreeOrder::Apply {
             kind,
@@ -2600,9 +2674,9 @@ mod weapon_tree_tests {
         let (c, chest) = wearer(&mut w, CHEST, HUMAN);
         assert!(equip(&mut w, &d, c, chest, 4));
         let o = w.get(c).unwrap();
-        assert!(o.creature.wield_overlay_ask);
+        assert!(crate::test_support::creature_data(o).wield_overlay_ask);
         assert!(
-            !o.creature
+            !crate::test_support::creature_data(o)
                 .tree_orders
                 .iter()
                 .any(|t| matches!(t, TreeOrder::Apply { name, .. } if name == "ArmourOverlay.anb"))
@@ -2612,9 +2686,9 @@ mod weapon_tree_tests {
         let (c, chest) = wearer(&mut w, CHEST, 99);
         assert!(equip(&mut w, &d, c, chest, 4));
         let o = w.get(c).unwrap();
-        assert!(!o.creature.wield_overlay_ask);
+        assert!(!crate::test_support::creature_data(o).wield_overlay_ask);
         assert!(
-            !o.creature
+            !crate::test_support::creature_data(o)
                 .tree_orders
                 .iter()
                 .any(|t| matches!(t, TreeOrder::Apply { .. }))
@@ -2629,12 +2703,21 @@ mod weapon_tree_tests {
         let module = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 3);
-        let orders = w.get(c).unwrap().creature.tree_orders.clone();
+        let orders = crate::test_support::creature_data(w.get(c).unwrap())
+            .tree_orders
+            .clone();
         for id in [0, 1, 2, 7, 11, 13] {
             crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), id);
         }
-        assert!(w.get(c).unwrap().creature.combat.main_hand_drawn());
-        assert_eq!(w.get(c).unwrap().creature.tree_orders, orders);
+        assert!(
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .main_hand_drawn()
+        );
+        assert_eq!(
+            crate::test_support::creature_data(w.get(c).unwrap()).tree_orders,
+            orders
+        );
     }
 
     /// 0x006AAC04, 0x006AAC07: each of 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL moves its own hand, drawn at an Equip and
@@ -2647,23 +2730,26 @@ mod weapon_tree_tests {
             let o = w.get(c).unwrap();
             assert_eq!(
                 if main {
-                    o.creature.combat.main_hand_drawn()
+                    crate::test_support::creature_data(o).combat.main_hand_drawn()
                 } else {
-                    o.creature.combat.off_hand_drawn()
+                    crate::test_support::creature_data(o).combat.off_hand_drawn()
                 },
                 drawn,
                 "event {id}: its hand"
             );
             assert_eq!(
                 if main {
-                    o.creature.combat.off_hand_drawn()
+                    crate::test_support::creature_data(o).combat.off_hand_drawn()
                 } else {
-                    o.creature.combat.main_hand_drawn()
+                    crate::test_support::creature_data(o).combat.main_hand_drawn()
                 },
                 !drawn,
                 "event {id}: the other hand untouched"
             );
-            assert_eq!(o.creature.tree_orders, [TreeOrder::WeaponTrees { equip: drawn }]);
+            assert_eq!(
+                crate::test_support::creature_data(o).tree_orders,
+                [TreeOrder::WeaponTrees { equip: drawn }]
+            );
         }
     }
 
@@ -2674,19 +2760,31 @@ mod weapon_tree_tests {
         let (mut w, c) = armed(1, false, false);
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 4);
         assert!(
-            !w.get(c).unwrap().creature.combat.weapons_drawn(),
+            !crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .weapons_drawn(),
             "WS asks for both hands"
         );
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 3);
-        assert!(w.get(c).unwrap().creature.combat.weapons_drawn());
+        assert!(
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .weapons_drawn()
+        );
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 5);
         let o = w.get(c).unwrap();
-        assert!(!o.creature.combat.main_hand_drawn() && o.creature.combat.off_hand_drawn());
+        assert!(
+            !crate::test_support::creature_data(o).combat.main_hand_drawn()
+                && crate::test_support::creature_data(o).combat.off_hand_drawn()
+        );
         crate::world::creature::drawn_weapons::equip_animation_event(w.get_mut(c).unwrap(), 6);
         let o = w.get(c).unwrap();
-        assert!(!o.creature.combat.main_hand_drawn() && !o.creature.combat.off_hand_drawn());
+        assert!(
+            !crate::test_support::creature_data(o).combat.main_hand_drawn()
+                && !crate::test_support::creature_data(o).combat.off_hand_drawn()
+        );
         assert_eq!(
-            o.creature.tree_orders,
+            crate::test_support::creature_data(o).tree_orders,
             [
                 TreeOrder::WeaponTrees { equip: true },
                 TreeOrder::WeaponTrees { equip: true },

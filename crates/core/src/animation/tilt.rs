@@ -427,7 +427,9 @@ mod tests {
         );
         let woman = w.add(ObjectType::Creature, "woman", "woman", area, Vec3::ZERO);
         w.get_mut(woman).unwrap().appearance = 1;
-        w.get_mut(woman).unwrap().creature.identity.gender = 2;
+        crate::test_support::creature_data_mut(w.get_mut(woman).unwrap())
+            .identity
+            .gender = 2;
         assert_eq!(
             probes(&w, woman),
             [Vec3::new(0.0, 0.25, 3.5), Vec3::new(0.0, -0.25, 3.5)]

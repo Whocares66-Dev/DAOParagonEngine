@@ -813,7 +813,14 @@ mod tests {
         call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
         assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
         assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
-        assert_eq!(Some(w.get(c).unwrap().creature.gear.active_weapon_set), Some(1));
+        assert_eq!(
+            Some(
+                crate::test_support::creature_data(w.get(c).unwrap())
+                    .gear
+                    .active_weapon_set
+            ),
+            Some(1)
+        );
     }
 
     /// SetTeamID (0x0065BC30) with -1: `AddObjectToTeam` returns at once for team -1 (`CMP EBP, -1` at 0x006879AB), so
@@ -889,7 +896,6 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         for o in [p, item, area, w.module()] {
-            w.get_mut(o).unwrap().creature.identity.race = 3;
             assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(o)]), [I(-1)], "{o}");
         }
     }
@@ -1522,7 +1528,9 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.profile.package_ai = 9;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .package_ai = 9;
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         for (o, answer) in [(c, 9), (door, 0), (crate::scripting::value::OBJECT_INVALID, 0)] {
             let stack = crate::test_support::call_counted(
@@ -1543,7 +1551,9 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.profile.combatant = 1;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .combatant = 1;
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         for (o, answer) in [(c, 1), (door, 0), (crate::scripting::value::OBJECT_INVALID, 0)] {
             let stack = crate::test_support::call_counted(
@@ -1572,7 +1582,7 @@ mod tests {
             assert_eq!(call(&mut w, c, get, &[O(c)]), [I(3)]);
         }
         call(&mut w, c, SET_CREATURE_RANK, &[O(p), I(4)]);
-        assert_eq!(w.get(p).unwrap().creature.profile.rank, 0);
+        assert!(w.creature(p).is_none_or(|c| c.profile.rank == 0));
         call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(4)]);
         assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(4)]);
         // SetGroupId writes any object's group.
@@ -1589,7 +1599,7 @@ mod tests {
         for v in [0, 1, 2, 5, -3, 1000] {
             call(&mut w, c, SET_CREATURE_RANK, &[O(c), I(v)]);
             assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(v)], "{v}");
-            assert_eq!(w.get(c).unwrap().creature.profile.rank, v);
+            assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).profile.rank, v);
         }
     }
 
@@ -1601,11 +1611,15 @@ mod tests {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
-        w.get_mut(other).unwrap().creature.profile.rank = 2;
+        crate::test_support::creature_data_mut(w.get_mut(other).unwrap())
+            .profile
+            .rank = 2;
         for v in [3, 0, -7, 1000] {
-            w.get_mut(c).unwrap().creature.profile.rank = v;
+            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+                .profile
+                .rank = v;
             assert_eq!(call(&mut w, other, GET_CREATURE_RANK, &[O(c)]), [I(v)], "{v}");
-            assert_eq!(w.get(c).unwrap().creature.profile.rank, v);
+            assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).profile.rank, v);
         }
         // The object popped is the one read, not the caller.
         assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(other)]), [I(2)]);
@@ -1628,7 +1642,6 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         for kind in [ObjectType::Placeable, ObjectType::Item] {
             let o = w.add(kind, "o", "o", w.module(), Vec3::ZERO);
-            w.get_mut(o).unwrap().creature.profile.rank = 3;
             assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(o)]), [I(0)], "{kind:?}");
         }
     }
@@ -1669,7 +1682,7 @@ mod tests {
         others.extend([area, w.module()]);
         for o in others {
             call(&mut w, c, SET_CREATURE_RANK, &[O(o), I(4)]);
-            assert_eq!(w.get(o).unwrap().creature.profile.rank, 0, "{o}");
+            assert!(w.creature(o).is_none_or(|c| c.profile.rank == 0), "{o}");
             assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(o)]), [I(0)], "{o}");
         }
     }
@@ -1689,8 +1702,16 @@ mod tests {
             2,
         );
         assert_eq!(stack, [I(77)]);
-        assert!(w.get(d).unwrap().creature.ally_marker.show_as_ally_on_map);
-        assert!(!w.get(hero).unwrap().creature.ally_marker.show_as_ally_on_map);
+        assert!(
+            crate::test_support::creature_data(w.get(d).unwrap())
+                .ally_marker
+                .show_as_ally_on_map
+        );
+        assert!(
+            !crate::test_support::creature_data(w.get(hero).unwrap())
+                .ally_marker
+                .show_as_ally_on_map
+        );
     }
 
     /// `SetCombatState` (0x0065DD60, command 525) and `GetCombatState` (0x0065DDD0, 526): GetCreatureById answers null for a
@@ -1705,12 +1726,7 @@ mod tests {
         let hero = w.hero();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         call(&mut w, hero, SET_COMBAT_STATE, &[O(p), I(1)]);
-        assert!(w.get(p).unwrap().creature.combat.state().is_out());
-        w.get_mut(p)
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
+        assert!(w.creature(p).is_none_or(|c| c.combat.state().is_out()));
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
@@ -1726,12 +1742,19 @@ mod tests {
         let hero = w.hero();
         let c = creature_elsewhere(&mut w);
         w.get_mut(c).unwrap().ai_level.level = 3;
-        w.get_mut(c).unwrap().creature.combat.set_attack_target(Some(7));
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .combat
+            .set_attack_target(Some(7));
         // The state a creature starts with is 0.
         call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(0)]);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(0)]);
         assert_eq!(crate::ai::ai_level::ai_level(&w, c), 3);
-        assert_eq!(w.get(c).unwrap().creature.combat.attack_target(), Some(7));
+        assert_eq!(
+            crate::test_support::creature_data(w.get(c).unwrap())
+                .combat
+                .attack_target(),
+            Some(7)
+        );
         assert!(w.combat_body.is_empty());
     }
 
@@ -1782,16 +1805,6 @@ mod tests {
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p)
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        w.get_mut(area)
-            .unwrap()
-            .creature
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(area)]), [I(0)]);
     }
@@ -1842,9 +1855,13 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(c).unwrap().creature.profile.treasure_category = 7;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .treasure_category = 7;
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
-        w.get_mut(c).unwrap().creature.profile.treasure_category = 12;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .treasure_category = 12;
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(12)]);
     }
 
@@ -1860,9 +1877,6 @@ mod tests {
         let hero = w.hero();
         for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
-            if kind != ObjectType::Placeable {
-                w.get_mut(o).unwrap().creature.profile.treasure_category = 7;
-            }
             assert_eq!(
                 call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(o)]),
                 [I(0)],
@@ -1882,7 +1896,9 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let gone = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(gone).unwrap().creature.profile.treasure_category = 7;
+        crate::test_support::creature_data_mut(w.get_mut(gone).unwrap())
+            .profile
+            .treasure_category = 7;
         w.destroy(gone);
         for o in [gone, gone + 100, crate::scripting::value::OBJECT_INVALID] {
             assert_eq!(
@@ -1902,7 +1918,9 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(c).unwrap().creature.profile.treasure_category = 0;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .profile
+            .treasure_category = 0;
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(0)]);
     }
 
@@ -1917,9 +1935,13 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let woman = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(woman).unwrap().creature.identity.gender = GENDER_FEMALE;
+        crate::test_support::creature_data_mut(w.get_mut(woman).unwrap())
+            .identity
+            .gender = GENDER_FEMALE;
         let man = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(man).unwrap().creature.identity.gender = 1;
+        crate::test_support::creature_data_mut(w.get_mut(man).unwrap())
+            .identity
+            .gender = 1;
         assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(woman)]), [I(GENDER_FEMALE)]);
         assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(man)]), [I(1)]);
     }
@@ -1935,7 +1957,9 @@ mod tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.identity.gender = 1;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .identity
+            .gender = 1;
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(GENDER_FEMALE)]);
         assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(c)]), [I(GENDER_FEMALE)]);
         call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(1)]);

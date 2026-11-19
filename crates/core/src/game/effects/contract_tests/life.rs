@@ -724,12 +724,19 @@ fn an_effect_handed_marks_the_holders_effects_changed_refused_or_not() {
         if dead {
             w.get_mut(c).unwrap().effects = vec![fx(9, BARE, DURATION_DEATH)].into();
         }
-        w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .timers
+            .effects_dirty = false;
         rule(&mut w, None, |f| {
             crate::game::effects::life::hold_effect(&mut f.game, c, fx(1, BARE, duration_type))
         });
         assert_eq!(ids_valid(&w, c).last(), Some(&(1, stands)), "{case}");
-        assert!(object_of(&w, c).creature.timers.effects_dirty, "{case}");
+        assert!(
+            crate::test_support::creature_data(object_of(&w, c))
+                .timers
+                .effects_dirty,
+            "{case}"
+        );
     }
 }
 
@@ -1339,7 +1346,8 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     let o = object_of(&w, rejecter);
     assert!(o.effects.iter().find(|e| e.id == 1).unwrap().invalid);
     assert_eq!(
-        o.creature.ability_upkeep_cost, -50.0,
+        crate::test_support::creature_data(o).ability_upkeep_cost,
+        -50.0,
         "one its script refused is counted"
     );
     let quiet = drawn(&mut w, "keeper");
@@ -1356,7 +1364,7 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
         animation: 1,
         ..held(1014, DURATION_PERMANENT, 0, c, 1)
     });
-    w.get_mut(c).unwrap().creature.ability_upkeep_cost = 7.0;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).ability_upkeep_cost = 7.0;
     let e = EffectData {
         priority: 10,
         animation: 5,
@@ -1370,7 +1378,11 @@ fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
     assert!(log.iter().all(|l| l != APPLY_EFFECT), "{log:?}");
     let o = object_of(&w, c);
     assert!(o.effects.iter().find(|e| e.id == 2).unwrap().invalid);
-    assert_eq!(o.creature.ability_upkeep_cost, 7.0, "a sync refusal leaves the cost");
+    assert_eq!(
+        crate::test_support::creature_data(o).ability_upkeep_cost,
+        7.0,
+        "a sync refusal leaves the cost"
+    );
 }
 
 /// When a movement rate effect (9 or 11) is applied or removed, the effects holder shall immediately give the
@@ -1533,7 +1545,11 @@ fn a_placeables_movement_rate_effects_change_nothing() {
             crate::game::effects::life::hold_effect(&mut f.game, p, e)
         });
         let o = object_of(&w, p);
-        assert_eq!((o.creature.speed_multiplier, o.fade_scale), (None, fade), "{case}");
+        assert_eq!(
+            (o.creature_data().and_then(|c| c.speed_multiplier), o.fade_scale),
+            (None, fade),
+            "{case}"
+        );
     }
     assert!(list_of(&w, p).iter().all(|e| !e.invalid), "held all the same");
     rule(&mut w, None, |f| {
@@ -1995,7 +2011,11 @@ fn the_walk_drops_each_match_its_step_is_done_with() {
         assert_eq!(ids_valid(&w, c), after, "{case}");
         assert_eq!(o.fade_scale, fade, "{case}: the fade");
         if let Some(changed) = changed {
-            assert_eq!(o.creature.timers.effects_dirty, changed, "{case}: the holder told");
+            assert_eq!(
+                crate::test_support::creature_data(o).timers.effects_dirty,
+                changed,
+                "{case}: the holder told"
+            );
         }
     }
 }

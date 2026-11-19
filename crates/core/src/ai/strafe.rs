@@ -336,7 +336,9 @@ mod tests {
         let hero = w.hero();
         let area = w.module();
         let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(2.2, 0.0, 0.0));
-        w.get_mut(hero).unwrap().creature.combat.set_attack_target(Some(foe));
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+            .combat
+            .set_attack_target(Some(foe));
         let toward = Vec3::new(0.1, 0.0, 0.0);
         {
             let mut f = crate::scripting::delivery::functions(&mut w);
@@ -346,9 +348,7 @@ mod tests {
                 "not in combat"
             );
         }
-        w.get_mut(hero)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         w.get_mut(foe).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
@@ -379,9 +379,7 @@ mod tests {
         let hero = w.hero();
         let area = w.module();
         let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(foe)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(foe).unwrap())
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut f = crate::scripting::delivery::functions(&mut w);
@@ -391,7 +389,9 @@ mod tests {
             "no attack target"
         );
         drop(f);
-        w.get_mut(foe).unwrap().creature.combat.set_attack_target(Some(hero));
+        crate::test_support::creature_data_mut(w.get_mut(foe).unwrap())
+            .combat
+            .set_attack_target(Some(hero));
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
             within_approach_range(&mut f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
@@ -414,10 +414,10 @@ mod tests {
         let hero = w.hero();
         let area = w.module();
         let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(1.0, 0.0, 0.0));
-        w.get_mut(hero).unwrap().creature.combat.set_attack_target(Some(foe));
-        w.get_mut(hero)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+            .combat
+            .set_attack_target(Some(foe));
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut f = crate::scripting::delivery::functions(&mut w);
@@ -426,9 +426,7 @@ mod tests {
             Some(foe)
         );
         drop(f);
-        w.get_mut(hero)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
         let mut f = crate::scripting::delivery::functions(&mut w);
@@ -445,10 +443,10 @@ mod tests {
         let area = w.module();
         let foe = w.add(ObjectType::Creature, "foe", "", area, at);
         w.get_mut(hero).unwrap().position = Vec3::ZERO;
-        w.get_mut(hero).unwrap().creature.combat.set_attack_target(Some(foe));
-        w.get_mut(hero)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+            .combat
+            .set_attack_target(Some(foe));
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         (w, hero, foe)
@@ -458,7 +456,9 @@ mod tests {
     fn chest(w: &mut World, hero: u32, at: Vec3) -> u32 {
         let area = w.module();
         let chest = w.add(ObjectType::Placeable, "chest", "", area, at);
-        w.get_mut(hero).unwrap().creature.combat.set_attack_target(Some(chest));
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+            .combat
+            .set_attack_target(Some(chest));
         chest
     }
 
@@ -494,9 +494,7 @@ mod tests {
             Some(foe)
         );
         drop(f);
-        w.get_mut(hero)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .combat
             .set_attack_target(Some(foe + 1000));
         let mut f = crate::scripting::delivery::functions(&mut w);
@@ -792,7 +790,12 @@ mod tests {
         assert_eq!(w.get(foe).unwrap().position, Vec3::new(4.0, 0.0, 0.0));
         assert_eq!(w.get(foe).unwrap().orientation, Vec3::new(-1.0, 0.0, 0.0));
         assert_eq!(w.get(hero).unwrap().position, Vec3::ZERO);
-        assert_eq!(w.get(hero).unwrap().creature.combat.attack_target(), Some(foe));
+        assert_eq!(
+            crate::test_support::creature_data(w.get(hero).unwrap())
+                .combat
+                .attack_target(),
+            Some(foe)
+        );
     }
 
     /// `Vector3::Normalized` of a vector under 1e-3 m long is (1, 0, 0) (0x006A8514): a point at the creature's own place faces
@@ -803,10 +806,10 @@ mod tests {
         let hero = w.hero();
         let area = w.module();
         let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(-1.0, 0.0, 0.0));
-        w.get_mut(hero).unwrap().creature.combat.set_attack_target(Some(foe));
-        w.get_mut(hero)
-            .unwrap()
-            .creature
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
+            .combat
+            .set_attack_target(Some(foe));
+        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut f = crate::scripting::delivery::functions(&mut w);

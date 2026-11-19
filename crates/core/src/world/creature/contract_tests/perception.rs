@@ -461,7 +461,7 @@ fn the_party_marks_what_it_takes_in() {
         ("a member not controlled", Member, Marked, Marked),
     ];
     let mark = |w: &World, c: u32| {
-        if w.get(c).unwrap().creature.seen_by_party {
+        if crate::test_support::creature_data(w.get(c).unwrap()).seen_by_party {
             Marked
         } else {
             Unmarked

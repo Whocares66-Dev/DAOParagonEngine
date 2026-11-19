@@ -1229,14 +1229,19 @@ mod trigger_membership_tests {
     #[test]
     fn deathblow_end_at_its_own_place_refreshes_nothing_0x0069555e() {
         let (mut w, trigger, c) = plate(SAFE);
-        w.get_mut(c).unwrap().creature.regions.clear();
+        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            .regions
+            .clear();
         w.deathblow_ends.push(c);
         let place = safe_place();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&place);
         crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
         assert_eq!(w.get(c).unwrap().position, SAFE);
-        assert!(w.get(c).unwrap().creature.regions.is_empty(), "no refresh");
+        assert!(
+            crate::test_support::creature_data(w.get(c).unwrap()).regions.is_empty(),
+            "no refresh"
+        );
         assert!(!events(&mut w).iter().any(|e| e.0 == trigger));
     }
 }

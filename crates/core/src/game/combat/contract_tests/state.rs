@@ -84,12 +84,20 @@ fn changed(before: Before, from: i32, to: i32) -> (World, u32) {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     let x = w.get_mut(c).unwrap();
-    x.creature.combat.set_state(CombatState::from_script(from));
+    crate::test_support::creature_data_mut(x)
+        .combat
+        .set_state(CombatState::from_script(from));
     x.appearance = look(before.humanoid);
-    x.creature.combat.set_weapons_drawn(before.drawn, DrawnHand::Main);
-    x.creature.combat.set_keeps_weapons_drawn(before.keeps_drawn);
-    x.creature.movement_state = u8::from(before.moving);
-    x.creature.combat.set_attack_target(Some(7));
+    crate::test_support::creature_data_mut(x)
+        .combat
+        .set_weapons_drawn(before.drawn, DrawnHand::Main);
+    crate::test_support::creature_data_mut(x)
+        .combat
+        .set_keeps_weapons_drawn(before.keeps_drawn);
+    crate::test_support::creature_data_mut(x).movement_state = u8::from(before.moving);
+    crate::test_support::creature_data_mut(x)
+        .combat
+        .set_attack_target(Some(7));
     if before.busy {
         x.current = Some(command(WAIT));
     }
@@ -202,7 +210,9 @@ fn the_leave_makes_the_attack_target_none() {
     ];
     for (case, from, to, kept) in cases {
         let (w, c) = changed(HUMAN, from, to);
-        let target = w.get(c).unwrap().creature.combat.attack_target();
+        let target = crate::test_support::creature_data(w.get(c).unwrap())
+            .combat
+            .attack_target();
         assert_eq!(target == Some(7), kept, "{case}");
         assert!(kept || target.is_none(), "{case}");
     }
@@ -312,9 +322,7 @@ fn a_humanoid_busy_or_armed_queues_no_draw() {
     assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(WAIT));
     let d = in_area(&mut w, Vec3::ZERO);
     w.get_mut(d).unwrap().appearance = HUMANOID_LOOK;
-    w.get_mut(d)
-        .unwrap()
-        .creature
+    crate::test_support::creature_data_mut(w.get_mut(d).unwrap())
         .combat
         .set_weapons_drawn(true, DrawnHand::Both);
     set_combat_state(&mut w, d, d, 1);

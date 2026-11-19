@@ -229,7 +229,9 @@ mod tests {
             Some(b),
             "no summon yet: b is the next"
         );
-        w.get_mut(a).unwrap().creature.summon_link.summoned_creature = Some(b);
+        crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
+            .summon_link
+            .summoned_creature = Some(b);
         assert_eq!(select_adjacent_character(&w, false, a, true), Some(hero));
         assert_eq!(
             select_adjacent_character(&w, false, hero, false),

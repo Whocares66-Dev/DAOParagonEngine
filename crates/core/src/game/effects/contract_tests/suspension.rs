@@ -104,7 +104,9 @@ fn a_resume_makes_the_listed_visuals_in_order_with_no_event() {
     .into();
     hold_visual(&mut w, other, 5);
     w.visuals.forget_shown();
-    w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        .timers
+        .effects_dirty = false;
     w.effects_requests.push((c, HolderEffects::Apply));
     assert!(requested(&mut w, None).is_empty(), "no APPLY_EFFECT");
     assert_eq!(
@@ -115,7 +117,9 @@ fn a_resume_makes_the_listed_visuals_in_order_with_no_event() {
     assert_eq!(listed_ids(&w, c), [3, 2, 9, 1], "every effect stays listed");
     assert_eq!(list_of(&w, c)[2], stale, "the invalid one as it was");
     assert!(
-        object_of(&w, c).creature.timers.effects_dirty,
+        crate::test_support::creature_data(object_of(&w, c))
+            .timers
+            .effects_dirty,
         "its effects marked changed (slot 0x34, 0x007A16C5)"
     );
 }
@@ -592,7 +596,7 @@ fn a_kept_removal_runs_each_handler_and_keeps_the_effects() {
         let o = object_of(&w, c);
         assert_eq!(ids_valid(&w, c), after, "{case}");
         assert_eq!(
-            (o.fade_scale, o.creature.timers.effects_dirty),
+            (o.fade_scale, crate::test_support::creature_data(o).timers.effects_dirty),
             (fade, changed),
             "{case}"
         );

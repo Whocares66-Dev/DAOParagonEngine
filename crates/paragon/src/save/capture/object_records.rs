@@ -538,7 +538,7 @@ mod tests {
         let changed = saved_appearance(|w, c| {
             let o = w.get_mut(c).unwrap();
             o.appearance = 40;
-            o.creature.original_appearance = Some(27);
+            o.creature_data_mut().unwrap().original_appearance = Some(27);
         });
         assert_eq!((changed.kind, changed.original), (Some(40), Some(27)));
         let own = saved_appearance(|w, c| w.get_mut(c).unwrap().appearance = 27);
@@ -548,7 +548,7 @@ mod tests {
     /// `CAppearance::SaveToStruct` (0x00748E90): the gender (0x3FC2) is the appearance's byte (+0x50, 0x00748EFE).
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_gender() {
-        let saved = saved_appearance(|w, c| w.get_mut(c).unwrap().creature.identity.gender = 2);
+        let saved = saved_appearance(|w, c| w.get_mut(c).unwrap().creature_data_mut().unwrap().identity.gender = 2);
         assert_eq!(saved.gender, Some(2));
     }
 
@@ -571,7 +571,9 @@ mod tests {
     /// `CAppearance::SaveToStruct` (0x00748E90): the decapitated byte (0x3FC5) is the appearance's (+0x5D, 0x00748F52).
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_decapitated_byte() {
-        assert!(saved_appearance(|w, c| w.get_mut(c).unwrap().creature.decapitated = true).decapitated);
+        assert!(
+            saved_appearance(|w, c| w.get_mut(c).unwrap().creature_data_mut().unwrap().decapitated = true).decapitated
+        );
         assert!(!saved_appearance(|_, _| ()).decapitated);
     }
 
@@ -580,7 +582,7 @@ mod tests {
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_seven_heraldry_bytes_in_slot_order() {
         let saved = saved_appearance(|w, c| {
-            let looks = &mut w.get_mut(c).unwrap().creature.slot_looks;
+            let looks = &mut w.get_mut(c).unwrap().creature_data_mut().unwrap().slot_looks;
             looks.set_slot_heraldry(0, 9);
             looks.set_slot_heraldry(6, 4);
         });
@@ -592,7 +594,9 @@ mod tests {
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_the_head_morph_name() {
         for name in ["", "dm_camp_bodahn", "Head_Morph3", "head_morph"] {
-            let saved = saved_appearance(|w, c| w.get_mut(c).unwrap().creature.morph_name = name.to_owned());
+            let saved = saved_appearance(|w, c| {
+                w.get_mut(c).unwrap().creature_data_mut().unwrap().morph_name = name.to_owned()
+            });
             assert_eq!(saved.morph_name, name);
         }
     }
@@ -602,7 +606,7 @@ mod tests {
     #[test]
     fn appearance_save_to_struct_0x00748e90_does_not_write_the_name_head_morph() {
         let saved = saved_appearance(|w, c| {
-            w.get_mut(c).unwrap().creature.morph_name =
+            w.get_mut(c).unwrap().creature_data_mut().unwrap().morph_name =
                 paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
         });
         assert_eq!(saved.morph_name, "");
@@ -646,7 +650,7 @@ mod tests {
         let worn = item();
         let stowed = item();
         let o = world.get_mut(c).unwrap();
-        o.creature.gear.active_weapon_set = active;
+        o.creature_data_mut().unwrap().gear.active_weapon_set = active;
         o.equipped.insert(slot, worn);
         o.weapon_sets.insert((1 - active, stowed_slot), stowed);
         let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
@@ -806,8 +810,20 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        world.get_mut(corpse).unwrap().creature.corpse.body_bag = Some(bag);
-        world.get_mut(corpse).unwrap().creature.decay.dead_ms = 45_000.0;
+        world
+            .get_mut(corpse)
+            .unwrap()
+            .creature_data_mut()
+            .unwrap()
+            .corpse
+            .body_bag = Some(bag);
+        world
+            .get_mut(corpse)
+            .unwrap()
+            .creature_data_mut()
+            .unwrap()
+            .decay
+            .dead_ms = 45_000.0;
         if let Some(h) = world.get_mut(bag).unwrap().placeable.as_mut() {
             h.container.lootable_object = Some(corpse);
         }
@@ -853,8 +869,8 @@ mod tests {
             savegame::saved_objects::apply_placeable(&mut f, bag, &placeable);
         }
         let c = fresh.get(corpse).unwrap();
-        assert_eq!(c.creature.corpse.body_bag, Some(bag));
-        assert_eq!(c.creature.decay.dead_ms, 45_000.0);
+        assert_eq!(c.creature_data().unwrap().corpse.body_bag, Some(bag));
+        assert_eq!(c.creature_data().unwrap().decay.dead_ms, 45_000.0);
         assert_eq!(
             fresh
                 .get(bag)
@@ -1048,7 +1064,7 @@ mod tests {
     #[test]
     fn save_to_struct_0x006b2470_writes_the_importance() {
         let saved = written(|w, c| {
-            w.get_mut(c).unwrap().creature.profile.importance = 1;
+            w.get_mut(c).unwrap().creature_data_mut().unwrap().profile.importance = 1;
         });
         assert_eq!(saved.importance, 1);
         assert_eq!(written(|_, _| {}).importance, 0);
@@ -1099,7 +1115,12 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_no_perm_death() {
         assert!(!written(|_, _| {}).no_perm_death);
         let saved = written(|w, c| {
-            w.get_mut(c).unwrap().creature.profile.no_permanent_death = true;
+            w.get_mut(c)
+                .unwrap()
+                .creature_data_mut()
+                .unwrap()
+                .profile
+                .no_permanent_death = true;
         });
         assert!(saved.no_perm_death);
     }
@@ -1142,8 +1163,8 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_the_body_bag_and_time_since_death() {
         let saved = written(|w, c| {
             let o = w.get_mut(c).unwrap();
-            o.creature.corpse.body_bag = Some(42_u32);
-            o.creature.decay.dead_ms = 1500.0;
+            o.creature_data_mut().unwrap().corpse.body_bag = Some(42_u32);
+            o.creature_data_mut().unwrap().decay.dead_ms = 1500.0;
         });
         assert_eq!((saved.body_bag_id, saved.time_since_death), (Some(42), 1500));
     }
@@ -1189,8 +1210,8 @@ mod tests {
     fn save_to_struct_0x006b2470_writes_stealth_and_items_scaled() {
         let saved = written(|w, c| {
             let o = w.get_mut(c).unwrap();
-            o.creature.concealment.stealth_mode = 1;
-            o.creature.items_scaled = true;
+            o.creature_data_mut().unwrap().concealment.stealth_mode = 1;
+            o.creature_data_mut().unwrap().items_scaled = true;
         });
         assert_eq!((saved.stealth, saved.items_scaled), (1, true));
     }
