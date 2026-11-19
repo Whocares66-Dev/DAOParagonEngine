@@ -68,7 +68,7 @@ pub fn on_anim_event_attack_impact(game: &mut Game<'_>, attacker: u32, event_tex
 /// (`CCCreature::PlayMissEvadeReaction` 0x006AAE20, `game/performing.rs`), which is for a miss alone. The target that
 /// may evade.
 pub fn on_attack_impact_reaction_event(world: &World, attacker: u32, event_text: &str) -> Option<u32> {
-    let record = world.get(attacker)?.creature.attack.hands[impact_hand(event_text)];
+    let record = world.creature(attacker)?.attack.hands[impact_hand(event_text)];
     (record.result == crate::game::combat::attack::RESULT_MISS).then_some(record.target)
 }
 
@@ -134,8 +134,8 @@ pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: b
     };
     if forced != 0 {
         // The records untouched (0x007A8980); a shot writes the main hand's (0x007A6585).
-        if ranged && let Some(o) = game.world.get_mut(attacker) {
-            o.creature.attack.hands[0].result = forced;
+        if ranged && let Some(o) = game.world.creature_mut(attacker) {
+            o.attack.hands[0].result = forced;
         }
         return swing_now(game.world).ok_or(FAILED);
     }
@@ -290,8 +290,8 @@ pub fn swing_lunge(
     };
     // 0x007A8AA5 `TEST EBX, EBX; JZ 0x007a8bac` (no creature target: no lunge); 0x007A8AAD-0x007A8AD2: the target's combat data
     // (+0xC60) with +4 the attacker (`CMP EAX, [ECX + 0x4]; JNZ`) and `IsRootMotionLunging` true (`JNZ 0x007a8bac`) skips it.
-    if t.kind != crate::world::state::object::ObjectType::Creature
-        || (t.creature.combat.attack_target() == Some(attacker) && t.creature.root_motion.is_lunging())
+    if t.creature_data()
+        .is_none_or(|t| t.combat.attack_target() == Some(attacker) && t.root_motion.is_lunging())
     {
         return Ok(None);
     }

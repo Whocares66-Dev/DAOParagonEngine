@@ -289,9 +289,9 @@ fn update_perception(world: &mut World, perceiver: u32, frame: &PerceptionFrame,
     let lost_to_stealth = let_go_of_lost(world, perceiver, data, senses.view);
     let met_stealth = find_newcomers(world, perceiver, frame, data, senses, due);
     if !(lost_to_stealth || met_stealth)
-        && let Some(p) = world.get_mut(perceiver)
+        && let Some(p) = world.creature_mut(perceiver)
     {
-        p.creature.perception.disarm();
+        p.perception.disarm();
     }
 }
 
@@ -320,9 +320,10 @@ fn announce_hostility_changes(world: &mut World, perceiver: u32) {
 /// 0x007CBC50); and it leaves the set. There is no tracking exception: a creature the party tracks beyond 60 m is dropped
 /// here, and step 4 may hold it again in the party's tracked set. Whether any was lost to stealth.
 fn let_go_of_lost(world: &mut World, perceiver: u32, data: &dyn Data, view: &dyn Fn(&World, u32, u32) -> bool) -> bool {
-    let Some(me) = world.get(perceiver) else { return false };
+    let Some(me) = world.creature(perceiver) else {
+        return false;
+    };
     let lost: Vec<(u32, Lost)> = me
-        .creature
         .perception
         .perceived()
         .filter_map(|o| {
@@ -348,9 +349,9 @@ fn let_go_of_lost(world: &mut World, perceiver: u32, data: &dyn Data, view: &dyn
             arm_stealth_check(world, data, perceiver, o, true);
         }
         if selection::controlled(world) == perceiver
-            && let Some(x) = world.get_mut(o)
+            && let Some(x) = world.creature_mut(o)
         {
-            x.creature.seen_by_party = false;
+            x.seen_by_party = false;
         }
         melee_ring::clear_body(world, perceiver, o);
         if let Some(p) = world.creature_mut(perceiver) {
@@ -548,10 +549,10 @@ fn arm_stealth_check(world: &mut World, data: &dyn Data, perceiver: u32, other: 
         return;
     }
     if membership::in_party(world, perceiver) != membership::in_party(world, other)
-        && let Some(o) = world.get_mut(perceiver)
+        && let Some(o) = world.creature_mut(perceiver)
     {
         let ms = crate::global_float(Some(data), STEALTH_CHECK_INTERVAL_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
-        o.creature.perception.arm(ms as f32);
+        o.perception.arm(ms as f32);
     }
 }
 
@@ -596,14 +597,14 @@ pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
 /// (0x006B324D), APPEAR raised either way (`SendPerceptionAppear(other, 0, 0)`), then, for a perceiver in the active party
 /// (0x006B328B), `other` marked seen by the party (+0xB80 = 1, 0x006B3291) whether or not it was taken in.
 fn add_perceived(world: &mut World, perceiver: u32, other: u32, skip_insert: bool) {
-    if !skip_insert && let Some(o) = world.get_mut(perceiver) {
-        o.creature.perception.insert(other);
+    if !skip_insert && let Some(o) = world.creature_mut(perceiver) {
+        o.perception.insert(other);
     }
     send_perception_appear(world, perceiver, other, false, false);
     if membership::is_active_party_member(world, perceiver)
-        && let Some(o) = world.get_mut(other)
+        && let Some(o) = world.creature_mut(other)
     {
-        o.creature.seen_by_party = true;
+        o.seen_by_party = true;
     }
 }
 
@@ -665,9 +666,8 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
 /// cached IsHostile (+0x4E8, 0x006B8531) becomes its hostility to that group, its override counted
 /// (`IsCreatureHostileToGroup` 0x0064B9E0).
 pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32) {
-    let Some(me) = world.get(creature) else { return };
+    let Some(me) = world.creature(creature) else { return };
     let queued: Vec<u32> = me
-        .creature
         .perception
         .perceived()
         .filter(|&p| world.get(p).is_some_and(|o| o.kind == ObjectType::Creature) && group(world, p) == of)
@@ -703,9 +703,9 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     cache_hostility(world, creature);
     let Some(me) = world.get(creature) else { return };
     let (area, new) = (me.area, group(world, creature));
+    let Some(me) = me.creature_data() else { return };
     let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);
     let mine: Vec<u32> = me
-        .creature
         .perception
         .perceived()
         .filter(|&p| world.get(p).is_some_and(|o| o.kind == ObjectType::Creature) && differs(group(world, p)))
@@ -717,9 +717,8 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
         .filter(|&id| {
             in_area
                 && world.get(id).is_some_and(|o| {
-                    o.kind == ObjectType::Creature
-                        && o.area == area
-                        && o.creature.perception.perceives(creature)
+                    o.area == area
+                        && o.creature_data().is_some_and(|c| c.perception.perceives(creature))
                         && differs(group(world, id))
                 })
         })

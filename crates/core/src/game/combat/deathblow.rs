@@ -53,12 +53,13 @@ pub const END_SAFE_REACH: f32 = 5.0;
 
 /// `CCCreature::AdjustControllerInteractionCount` (0x006A0E30): the count (absent is 1, 0x006BA3A4) up or down by one, written
 /// whole (0x006A0E4D); the flag applied with whether the new count is above 0 (`SETG` at 0x006A0E53), and only where that
-/// differs from the old count's (the JZ at 0x006A0E5D).
+/// differs from the old count's (the JZ at 0x006A0E5D). Nothing for an object that is no creature: its callers reach it
+/// through the object's creature cast (slot 0x10, `CSSubActionHandler::PlayAnimation` 0x007A4390 before each call).
 pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: bool) {
-    let Some(o) = world.get_mut(object) else { return };
-    let count = movement::interaction_count(o);
+    let Some(c) = world.creature_mut(object) else { return };
+    let count = c.controller.interaction_count;
     let new = count + if up { 1 } else { -1 };
-    o.creature.controller.interaction_count = new;
+    c.controller.interaction_count = new;
     if (count > 0) != (new > 0) {
         movement::apply_controller_interaction(world, object, u8::from(new > 0));
     }

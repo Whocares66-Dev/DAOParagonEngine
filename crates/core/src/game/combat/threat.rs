@@ -192,7 +192,8 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
     let world = &mut *game.world;
     let ms = world.update_ms(id, ms);
     let Some(o) = world.get(id) else { return };
-    if o.kind != ObjectType::Creature || o.creature.combat.threat().is_empty() || o.creature.combat.state().is_out() {
+    let Some(c) = o.creature_data() else { return };
+    if c.combat.threat().is_empty() || c.combat.state().is_out() {
         return;
     }
     // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
@@ -200,8 +201,7 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
     let at = o.position;
     // Only a creature (`GetCreatureById` at 0x00741B7E) is hated for being close; anything else, and an id no object has,
     // gets 0.
-    let proximities: Vec<f32> = o
-        .creature
+    let proximities: Vec<f32> = c
         .combat
         .threat()
         .entries

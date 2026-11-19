@@ -115,10 +115,7 @@ pub fn sight_ray_from(from: Vec3, target: &crate::world::state::object::Object) 
 /// is no creature has no head (its own `GetHeight` ignores the argument; [`crate::world::objects::get_height`]): 0 here, as no
 /// caller asks it of one.
 pub fn head_height(o: &crate::world::state::object::Object) -> f32 {
-    if o.kind != crate::world::state::object::ObjectType::Creature {
-        return 0.0;
-    }
-    o.creature.head.unwrap_or(DEFAULT_HEAD)
+    o.creature_data().map_or(0.0, |c| c.head.unwrap_or(DEFAULT_HEAD))
 }
 
 /// A placeable's slot 29 point (`CCPlaceable::GetStrikePoint` 0x0074D580): its place, unless its model has a node for crust

@@ -22,7 +22,6 @@ use crate::ai::ai_slice;
 use crate::game::combat::threat::ThreatTable;
 use crate::game::effects::EffectData;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 
 /// How many impact effects the record keeps: `CCCombatData::StoreImpactEffect` (0x007C3840) drops the oldest once a push
 /// leaves more than 5.
@@ -429,10 +428,10 @@ fn whole_ms(seconds: f32) -> i32 {
 /// one's. Whether the target is gone is the world's to answer, so the record is taken out of its creature while it asks
 /// and put back after. Anything not a creature has no record.
 pub(crate) fn clear_creatures_target_if_gone(world: &mut World, creature: u32) {
-    let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    let Some(o) = world.creature_mut(creature) else {
         return;
     };
-    let mut record = std::mem::take(&mut o.creature.combat);
+    let mut record = std::mem::take(&mut o.combat);
     record.clear_target_if_gone(|t| world.get(t).is_none() || world.is_dead(t));
     if let Some(o) = world.creature_mut(creature) {
         o.combat = record;

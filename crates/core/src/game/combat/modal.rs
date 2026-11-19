@@ -125,12 +125,16 @@ impl crate::world::state::object::Object {
     /// `has_party_data`, [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)) and `FindInstance` found an instance of the ability
     /// (`found`, [`crate::game::combat::ability::find_instance`]), the instance's Status (`Attribute<int>::Set`) is the value, which the
     /// interface reads ([`CreatureData::ability_gui`](crate::game::combat::CreatureData)); else nothing is written. Whether it wrote.
-    /// Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A).
+    /// Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A). Nothing for an object that is no creature:
+    /// the stats are a creature's.
     pub fn set_ability_gui_attribute(&mut self, has_party_data: bool, found: bool, ability: i32, value: i32) -> bool {
         if !has_party_data || !found {
             return false;
         }
-        let gui = &mut self.creature.ability_gui;
+        let Some(c) = self.creature_data_mut() else {
+            return false;
+        };
+        let gui = &mut c.ability_gui;
         match gui.iter_mut().find(|g| g.ability == ability) {
             Some(g) => g.value = value,
             None => gui.push(AbilityGuiAttribute { ability, value }),
@@ -203,7 +207,7 @@ fn blend_tree(tables: &dyn Data, ability: i32) -> Option<String> {
 /// [`CreatureData::ability_gui`](crate::game::combat::CreatureData). `SwitchModalAbilityOff` ([`switch_modal_off`](crate::game::combat::modal::switch_modal_off)) is
 /// another path with no hand test.
 pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: bool, quiet: bool) {
-    if game.world.get(creature).is_none() {
+    if game.world.creature(creature).is_none() {
         return;
     }
     let tree = blend_tree(game.tables(), ability);
@@ -214,12 +218,15 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
     let Some(o) = game.world.get_mut(creature) else {
         return;
     };
-    let listed = o.creature.modal.contains(&ability);
+    let Some(c) = o.creature_data_mut() else {
+        return;
+    };
+    let listed = c.modal.contains(&ability);
     let changed = on != listed;
     if on && changed {
-        o.creature.modal.push(ability);
+        c.modal.push(ability);
     } else if changed {
-        o.creature.modal.retain(|&a| a != ability);
+        c.modal.retain(|&a| a != ability);
     }
     // A call that changed nothing still tells the interface, with INT_MIN (the jumps at 0x0071DBBD and 0x0071DC2C past the
     // tree to the call, 0x0071DAD2): SetAbilityGuiAttribute

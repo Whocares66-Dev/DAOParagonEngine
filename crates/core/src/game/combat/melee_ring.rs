@@ -474,19 +474,12 @@ impl MeleeRings {
 
 /// The rings of `creature`, none for an object that is not a creature or one whose model was never built.
 fn rings_of(world: &World, creature: u32) -> Option<&MeleeRings> {
-    world
-        .get(creature)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .map(|o| &o.creature.melee_rings)
-        .filter(|r| r.built())
+    world.creature(creature).map(|o| &o.melee_rings).filter(|r| r.built())
 }
 
 /// The rings of `creature` to change, none for an object that is not a creature.
 fn rings_of_mut(world: &mut World, creature: u32) -> Option<&mut MeleeRings> {
-    world
-        .get_mut(creature)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .map(|o| &mut o.creature.melee_rings)
+    world.creature_mut(creature).map(|o| &mut o.melee_rings)
 }
 
 /// `CCCreature::CreateMeleeRings` (0x006AC2A0), from `BuildModel` (0x006BDC70, at 0x006BE1E6, for a changed appearance) and
@@ -507,9 +500,7 @@ pub fn create_melee_rings(world: &mut World, tables: &dyn Data, creature: u32) {
 
 /// The build for a creature never given its model (a fixture's), at an ask that can write its rings: see the module's head.
 fn build_if_never_built(world: &mut World, tables: &dyn Data, creature: u32) {
-    let never = world
-        .get(creature)
-        .is_some_and(|o| o.kind == ObjectType::Creature && !o.creature.melee_rings.built());
+    let never = world.creature(creature).is_some_and(|o| !o.melee_rings.built());
     if never {
         create_melee_rings(world, tables, creature);
     }
@@ -628,15 +619,18 @@ fn ring_datas(world: &World, tables: &dyn Data, object: u32) -> Vec<RingData> {
 /// creature's position, plus the ring's offset (+0x24) times the orientation vector (+0x130) as it is, its z too
 /// (0x006A3112..0x006A3142). The exe's callers: the client update (`RefreshIsInParty` 0x006BD4D0, CALL 0x006BD5F4, after
 /// the throttle), the owner's refresh for a creature whose visible byte (+0x1AC) is clear (CALL 0x006AC54C) and the build
-/// (CALL 0x006AC4F9). Nothing for a creature whose rings were never built.
+/// (CALL 0x006AC4F9). Nothing for a creature whose rings were never built, nor for an object that is no creature.
 pub fn update_melee_ring_centre(world: &mut World, creature: u32) {
     let Some(o) = world.get_mut(creature) else { return };
     let (position, orientation) = (o.position, o.orientation);
-    let crate::game::combat::CreatureData {
+    let Some(crate::game::combat::CreatureData {
         crust_nodes,
         melee_rings,
         ..
-    } = &mut o.creature;
+    }) = o.creature_data_mut()
+    else {
+        return;
+    };
     for ring in &mut melee_rings.rings {
         let node = crust_nodes
             .iter()

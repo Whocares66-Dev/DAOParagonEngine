@@ -339,17 +339,15 @@ pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
     }
 }
 
+/// A creature's own data; none for any other object (the exe's handlers find the creature with `GetCreatureById`
+/// 0x005D58C0, null for anything else): [`World::creature`].
 pub(crate) fn creature_data(world: &World, o: u32) -> Option<&CreatureData> {
-    world.get(o).map(|o| &o.creature)
+    world.creature(o)
 }
 
-/// A creature's own data; none for any other object (the exe's handlers find the creature
-/// with `GetCreatureById`, null for anything else).
+/// [`creature_data`], to change it: [`World::creature_mut`].
 pub(crate) fn creature_only_mut(world: &mut World, o: u32) -> Option<&mut CreatureData> {
-    world
-        .get_mut(o)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .map(|o| &mut o.creature)
+    world.creature_mut(o)
 }
 
 pub(crate) fn is_creature(world: &World, o: u32) -> bool {

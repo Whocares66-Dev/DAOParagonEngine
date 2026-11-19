@@ -36,7 +36,6 @@ use crate::game::commands::queue;
 use crate::game::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
 
 /// anim_combat 100 `enter`, the start of combat of a creature that is no humanoid (`EnterCombat`'s `SetInteger(0, 100)`).
 pub const ENTER: i32 = 100;
@@ -72,14 +71,14 @@ pub enum BodyChange {
 /// that is a creature, `value` the script's int. The `InCombat` attribute's notification at the end (its slot +0x54) has no
 /// reader in Paragon.
 pub fn set_combat_state(game: &mut Game<'_>, o: u32, value: i32) {
-    let Some(x) = game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+    let Some(x) = game.world.creature_mut(o) else {
         return;
     };
     let state = CombatState::from_script(value);
-    if x.creature.combat.state() == state {
+    if x.combat.state() == state {
         return;
     }
-    x.creature.combat.set_state(state);
+    x.combat.set_state(state);
     if state.is_in_combat() {
         enter(game, o);
     } else {
@@ -104,13 +103,13 @@ struct Readiness {
 
 impl Readiness {
     fn of(world: &World, tables: &dyn Data, o: u32) -> Self {
-        let x = world.get(o);
+        let x = world.creature(o);
         Readiness {
             humanoid: deathblow_start::combat_humanoid(world, tables, o),
-            weapons_drawn: x.is_some_and(|o| o.creature.combat.weapons_drawn()),
-            keeps_weapons_drawn: x.is_some_and(|x| x.creature.combat.keeps_weapons_drawn()),
+            weapons_drawn: x.is_some_and(|x| x.combat.weapons_drawn()),
+            keeps_weapons_drawn: x.is_some_and(|x| x.combat.keeps_weapons_drawn()),
             busy: commands::current_command_type(world, o) != 0,
-            moving: x.is_some_and(|x| x.creature.movement_state != 0),
+            moving: x.is_some_and(|x| x.movement_state != 0),
         }
     }
 }

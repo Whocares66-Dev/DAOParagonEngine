@@ -218,9 +218,7 @@ fn nearest_point_on_segment(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
 
 /// Whether the creature is listed in the area of effect or trigger (IsInAOE, 0x006AE2B0 on its +0xBA8).
 pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
-    world
-        .get(creature)
-        .is_some_and(|c| c.kind == ObjectType::Creature && c.creature.regions.contains(&region))
+    world.creature(creature).is_some_and(|c| c.regions.contains(&region))
 }
 
 /// GetCreaturesInAOE (337, `GetObjectsInAreaOrAOE` 0x00672CC0 → 0x007E5E60): the area's creatures (its +0x680 list)
@@ -389,10 +387,10 @@ pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
 pub(crate) fn attach_to_object(world: &mut World, aoe: u32, owner: u32) {
     let loading = world.game_mode_controller.mode() == GameMode::Loading;
     if loading
-        && let Some(c) = world.get_mut(owner).filter(|c| c.kind == ObjectType::Creature)
-        && !c.creature.regions.contains(&aoe)
+        && let Some(c) = world.creature_mut(owner)
+        && !c.regions.contains(&aoe)
     {
-        c.creature.regions.push(aoe);
+        c.regions.push(aoe);
     }
     if let Some(a) = world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
         a.owner = owner; // 0x007E65FD, 0x007E6610, 0x007E661F
@@ -440,8 +438,8 @@ pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
             raised = true;
         }
     }
-    if raised && let Some(c) = world.get_mut(creature) {
-        c.creature.regions = set;
+    if raised && let Some(c) = world.creature_mut(creature) {
+        c.regions = set;
     }
 }
 
@@ -453,7 +451,7 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
     if world.get(c.area).is_none() {
         return;
     }
-    let had = !c.creature.regions.is_empty();
+    let had = c.creature_data().is_some_and(|c| !c.regions.is_empty());
     let set = regions_at(world, creature);
     if had || !set.is_empty() {
         enter_regions(world, creature, set);
@@ -1125,7 +1123,7 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
     // (`IsInConversation` 0x006A2960, 0x006B3150). `regions_at` is empty for one not active or dead.
     let carries = game.world.get(area).is_some() && !game.world.creature_dead(creature);
     let carries = carries && game.world.get(creature).is_some_and(|c| c.active);
-    let had = game.world.get(creature).is_some_and(|c| !c.creature.regions.is_empty());
+    let had = game.world.creature(creature).is_some_and(|c| !c.regions.is_empty());
     let attached = if carries && !enter_withheld(game.world, creature) {
         owned_areas_of_effect(game.world, creature)
     } else {

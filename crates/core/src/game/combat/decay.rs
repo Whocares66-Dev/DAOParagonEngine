@@ -111,11 +111,11 @@ pub(crate) fn behaviour(world: &World, tables: &dyn Data, creature: u32) -> i32 
 /// starts `ms` + 1 later; a delay set at all lets the corpse decay whatever its behaviour.
 pub fn set_decay_delay(world: &mut World, creature: u32, ms: f64) {
     let total = world.decay.total_ms;
-    if let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
-        if total - o.creature.decay.dead_ms >= FADE_MS {
-            o.creature.decay.dead_ms = total - FADE_MS - ms - 1.0;
+    if let Some(o) = world.creature_mut(creature) {
+        if total - o.decay.dead_ms >= FADE_MS {
+            o.decay.dead_ms = total - FADE_MS - ms - 1.0;
         }
-        o.creature.decay.delay_set = true;
+        o.decay.delay_set = true;
     }
 }
 
@@ -123,22 +123,26 @@ pub fn set_decay_delay(world: &mut World, creature: u32, ms: f64) {
 /// NoPermDeath refusal, is never decayed (`Decay`, 0x006B98E0) and gets no body bag unforced: its pool reference
 /// (`creature.pool`, the area pool of `world::pool`).
 pub(crate) fn pooled(o: &crate::world::state::object::Object) -> bool {
-    o.creature.pool.is_some()
+    o.creature_data().is_some_and(|c| c.pool.is_some())
 }
 
 /// Whether a dead creature may decay (`CanCorpseDecay` 0x006A3AD0, in the exe's order): yes if a delay was set (+0xC8C);
 /// no for a NoPermDeath creature (+0xBD8) that is not pooled (+0xB60), or a non-combatant (the template's Combatant,
 /// +0xBD4, nonzero); no for one in the party's pool (`IsInPartyPool`, not the active party), or one placed dead
-/// (CREATURE_SPAWN_DEAD above 0); else only DecayBehaviour 0 and 3. No effect is consulted.
+/// (CREATURE_SPAWN_DEAD above 0); else only DecayBehaviour 0 and 3. No effect is consulted. No for an object that is no
+/// creature (the test is `CCCreature`'s).
 pub(crate) fn decayable(world: &World, tables: &dyn Data, creature: u32) -> bool {
     let Some(o) = world.get(creature) else {
         return false;
     };
-    if o.creature.decay.delay_set {
+    let Some(c) = o.creature_data() else {
+        return false;
+    };
+    if c.decay.delay_set {
         return true;
     }
-    if (o.creature.profile.no_permanent_death && !pooled(o))
-        || o.creature.profile.combatant != 0
+    if (c.profile.no_permanent_death && !pooled(o))
+        || c.profile.combatant != 0
         || membership::pool(world).contains(&creature)
         || o.locals
             .ints
@@ -163,9 +167,8 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     let Some(o) = game.world.get(creature) else { return };
     // +0x790 against OBJECT_INVALID (`CMP EDI, -0x1` at 0x006B98F3): a recorded -1, as a save may hold, is no bag.
     let bag = super::body_bag::recorded_body_bag(o);
-    if o.creature.decay.stepped
-        || (bag == crate::scripting::value::OBJECT_INVALID && o.creature.decay.dead_ms < NO_BAG_WAIT_MS)
-    {
+    let Some(c) = o.creature_data() else { return };
+    if c.decay.stepped || (bag == crate::scripting::value::OBJECT_INVALID && c.decay.dead_ms < NO_BAG_WAIT_MS) {
         return;
     }
     if !decayable(game.world, game.tables(), creature) || game.world.get(creature).is_some_and(pooled) {
@@ -316,19 +319,19 @@ fn decay_by(game: &mut Game<'_>, id: u32, seconds: f32) {
         set_decay_delay(game.world, id, 0.0);
     }
     let total = game.world.decay.total_ms;
-    let Some(o) = game.world.get_mut(id) else { return };
-    o.creature.decay.dead_ms += f64::from(seconds) * 1000.0;
-    let (dead, stepped) = (o.creature.decay.dead_ms, o.creature.decay.stepped);
+    let Some(o) = game.world.creature_mut(id) else { return };
+    o.decay.dead_ms += f64::from(seconds) * 1000.0;
+    let (dead, stepped) = (o.decay.dead_ms, o.decay.stepped);
     if dead >= total {
         // The end (0x006BC6F9): `SetFade(0.0, false)`: alpha 0, the flag (+0x1A4) false, which `ApplyFade` gives the model as
         // opacity 0 (the model is not drawn: [`CorpseDecay::fade`]), then `DecayCorpse(true)`, which
         // carries its own once-only guard (+0x794), then the pooled creature's `SetActive(0)` (0x006BC7B4), and last the
         // id off the pending list.
-        o.creature.decay.fade = Some(0.0);
+        o.decay.fade = Some(0.0);
         step(game, id, true);
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
         // `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
-        if game.world.get(id).is_some_and(|o| o.creature.pool.is_some()) {
+        if game.world.creature(id).is_some_and(|o| o.pool.is_some()) {
             through_functions(game, |f| f.set_active(id, false));
         }
         game.world.decay.pending.retain(|&p| p != id);
@@ -336,7 +339,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, seconds: f32) {
     }
     let left = total - dead;
     if left < FADE_MS {
-        o.creature.decay.fade = Some((left / FADE_MS) as f32);
+        o.decay.fade = Some((left / FADE_MS) as f32);
         if left <= STEP_LEFT_MS && !stepped {
             step(game, id, false);
         }
