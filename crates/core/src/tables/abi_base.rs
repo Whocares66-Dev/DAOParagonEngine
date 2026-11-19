@@ -39,4 +39,13 @@ table! { abi_base = 1 {
     /// The animation tree a mode plays while on; empty where absent, none (`Engine_SetModalAbilityGUI` 0x0071DA90 and
     /// `CCCreature::SwitchModalAbilityOff` 0x006B9970 read it into an empty string).
     blend_tree: Text "BlendTree" 0x70F463FA, absent "";
+    /// The persistent row of the ability's area of effect, 0 for none; 0 where absent: `ScriptCommand::GETCLUSTERCENTER`
+    /// 0x00671980 stores 0 in the out before the read (`local_e8`, the `GetInt` at 0x006719CF).
+    aoe_idx: Int "AOE_Idx" 0x5D3E0787, absent 0;
+    /// The area of effect's shape, 1 a circle whose radius is doubled in the cluster's search; 0 where absent (0x00671980:
+    /// `local_e0` stored 0 first, the `GetInt` at 0x006719C1).
+    aoe_type: Int "AOE_Type" 0x2EB7565C, absent 0;
+    /// The area of effect's radius where it has no persistent row; 0.0 where absent (0x00671980: `local_120` stored 0
+    /// first, the `GetFloat` at 0x006719F9).
+    aoe_param1: Float "AOE_Param1" 0x5E269FD0, absent 0.0;
 } }

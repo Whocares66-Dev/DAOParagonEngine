@@ -100,7 +100,9 @@ pub mod itemstats;
 pub mod materialrules;
 pub mod materialtypes;
 pub mod passive_abilities;
+pub mod persistent;
 pub mod placeable_types;
+pub mod post_game_save;
 pub mod properties;
 pub mod synccreatureanimations;
 pub mod syncplaceableanimations;
@@ -128,7 +130,9 @@ pub const ALL: &[&[Column]] = &[
     materialrules::COLUMNS,
     materialtypes::COLUMNS,
     passive_abilities::COLUMNS,
+    persistent::COLUMNS,
     placeable_types::COLUMNS,
+    post_game_save::COLUMNS,
     properties::COLUMNS,
     synccreatureanimations::COLUMNS,
     syncplaceableanimations::COLUMNS,

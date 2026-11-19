@@ -6,6 +6,7 @@ use crate::game::combat;
 use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::tables::{abi_base, persistent};
 use crate::world::World;
 use crate::world::area::creature_tree;
 use crate::world::game::Data;
@@ -23,14 +24,14 @@ pub(super) const STEALTH_RADIUS: f32 = 3.0;
 
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
 /// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
-fn ability_radius(d: &dyn Data, ability: i32) -> f32 {
-    let index = d.m2da_int(1, "AOE_Idx", ability, "").unwrap_or(0);
+fn ability_radius(tables: &dyn Data, ability: i32) -> f32 {
+    let index = abi_base::aoe_idx(tables, ability);
     let radius = if index != 0 {
-        d.m2da_float(96, "Radius", index, "").unwrap_or(0.0)
+        persistent::radius(tables, index)
     } else {
-        d.m2da_float(1, "AOE_Param1", ability, "").unwrap_or(0.0)
+        abi_base::aoe_param1(tables, ability)
     };
-    if d.m2da_int(1, "AOE_Type", ability, "") == Some(1) {
+    if abi_base::aoe_type(tables, ability) == 1 {
         radius * 2.0
     } else {
         radius

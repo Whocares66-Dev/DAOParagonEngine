@@ -335,6 +335,17 @@ pub fn height_from_apr_base(cell: impl Fn(&str) -> Option<f32>, gender: i32) -> 
     cell(height_column(is_female(gender))).unwrap_or(PRESET_HEIGHT)
 }
 
+/// [`height_from_apr_base`] of the appearance `row` read from the tables: apr_base's `Height_F` for a woman, its
+/// `Height` for anyone else (0x00748A7C), [`PRESET_HEIGHT`] (0x00748A5D) where the cell is absent.
+pub fn apr_base_height(tables: &dyn crate::world::game::Data, row: i32, gender: i32) -> f32 {
+    let cell = if is_female(gender) {
+        crate::tables::apr_base::height_f(tables, row)
+    } else {
+        crate::tables::apr_base::height(tables, row)
+    };
+    cell.unwrap_or(PRESET_HEIGHT)
+}
+
 /// A template's name as the files have it: a creature made from a pool is saved under the resource's name it was
 /// pooled by, `arl101cr_undead.utc` (the siege night's save; `CreatePool` takes a resource, 0x006598D0), and a script's
 /// `CreateObject` strips the extension the same way (`create::create_object`). Left on, its model and template are
