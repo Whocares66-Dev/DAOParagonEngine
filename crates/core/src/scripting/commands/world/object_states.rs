@@ -58,9 +58,8 @@ impl Functions<'_> {
         let v = self
             .game
             .world
-            .get(o)
-            .filter(|x| x.kind == ObjectType::Creature)
-            .map_or(0, |x| i32::from(x.creature.combat.weapons_drawn()));
+            .creature(o)
+            .map_or(0, |c| i32::from(c.combat.weapons_drawn()));
         m.push(Value::Int(v));
         Ok(())
     }
@@ -106,17 +105,13 @@ impl Functions<'_> {
     /// A creature's state `key` as its getter answers it: the state where the object is a creature (`default` where
     /// it holds none yet), 0 for anything `GetCreatureById` (0x005D58C0) finds no creature for.
     fn creature_field(&self, o: u32, field: impl Fn(&crate::game::combat::CreatureData) -> i32) -> i32 {
-        self.game
-            .world
-            .get(o)
-            .filter(|x| x.kind == ObjectType::Creature)
-            .map_or(0, |x| field(&x.creature))
+        self.game.world.creature(o).map_or(0, field)
     }
 
     /// A creature's records written by `store`; nothing for an object that is no creature.
     fn set_creature_field(&mut self, o: u32, store: impl FnOnce(&mut crate::game::combat::CreatureData)) {
-        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) {
-            store(&mut x.creature);
+        if let Some(c) = self.game.world.creature_mut(o) {
+            store(c);
         }
     }
 
@@ -137,10 +132,7 @@ impl Functions<'_> {
     /// anything else and for no object.
     pub(crate) fn get_creature_racial_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let v = match self.game.world.get(o) {
-            Some(o) if o.kind == ObjectType::Creature => o.creature.identity.race,
-            _ => -1,
-        };
+        let v = self.game.world.creature(o).map_or(-1, |c| c.identity.race);
         m.push(Value::Int(v));
         Ok(())
     }
@@ -198,9 +190,8 @@ impl Functions<'_> {
         let state = self
             .game
             .world
-            .get(o)
-            .filter(|x| x.kind == ObjectType::Creature)
-            .map_or(0, |x| x.creature.combat.state().script_value());
+            .creature(o)
+            .map_or(0, |c| c.combat.state().script_value());
         m.push(Value::Int(state));
         Ok(())
     }
@@ -352,15 +343,18 @@ impl Functions<'_> {
     pub(crate) fn set_creature_gender(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+        let Some(x) = self.game.world.get_mut(o) else {
             return Ok(());
         };
         let held = appearance::gender(x);
+        let Some(c) = x.creature_data_mut() else {
+            return Ok(());
+        };
         if held == v {
             return Ok(());
         }
         let stored = appearance::set_gender(v);
-        x.creature.identity.gender = stored;
+        c.identity.gender = stored;
         crate::game::items::equipment::set_appearance(&mut self.game, o, held != stored); // CALL 0x006C1400 at 0x0065A562
         set_gender(self.game.world, o); // CALL 0x006A68C0 at 0x0065A56E
         Ok(())
@@ -374,13 +368,13 @@ impl Functions<'_> {
     pub(crate) fn set_creature_racial_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
-        let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+        let Some(c) = self.game.world.creature_mut(o) else {
             return Ok(());
         };
-        if x.creature.identity.race == v {
+        if c.identity.race == v {
             return Ok(());
         }
-        x.creature.identity.race = v;
+        c.identity.race = v;
         crate::game::items::equipment::set_appearance(&mut self.game, o, false); // CALL 0x006C1400 at 0x0065A67E
         Ok(())
     }
@@ -393,11 +387,11 @@ impl Functions<'_> {
     pub(crate) fn set_stealth_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
         let loading = self.game.world.game_mode_controller.mode() == GameMode::Loading;
-        let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+        let Some(c) = self.game.world.creature_mut(o) else {
             return Ok(());
         };
-        let changed = loading || x.creature.concealment.stealth_mode != v;
-        x.creature.concealment.stealth_mode = v;
+        let changed = loading || c.concealment.stealth_mode != v;
+        c.concealment.stealth_mode = v;
         if changed {
             effects::set_stealth_enabled(self.game.world, o); // 0x006D78B2
         }
@@ -419,11 +413,11 @@ impl Functions<'_> {
     /// alone; its hand items' effects follow (effects/hand_items.rs).
     pub(crate) fn set_creature_is_ghost(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, v) = Self::pop_object_property_value(m, args)?;
-        let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+        let Some(c) = self.game.world.creature_mut(o) else {
             return Ok(());
         };
-        let changed = x.creature.controller.ghost != v;
-        x.creature.controller.ghost = v;
+        let changed = c.controller.ghost != v;
+        c.controller.ghost = v;
         if changed {
             hand_items::ghost_changed(&mut self.game, o, v != 0);
         }

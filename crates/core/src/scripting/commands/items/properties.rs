@@ -19,7 +19,6 @@ use crate::scripting::commands::names::{
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::tables::bitm_base;
-use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // ADDITEMSUBITEM (822) and REMOVEITEMSUBITEM (823), not in script.ldf (0x00654E40, 0x00654F30): the item, then the rune (822
@@ -174,14 +173,13 @@ impl Functions<'_> {
                 (i.owner, i.base_item) // 0x0065D826
             });
             // GetCreatureById 0x005D58C0: a holder that is no creature (a store, a placeable) is none (JZ at 0x0065D83D).
-            let holder =
-                holder.filter(|&(h, _)| self.game.world.get(h).is_some_and(|o| o.kind == ObjectType::Creature));
+            let holder = holder.filter(|&(h, _)| self.game.world.creature(h).is_some());
             if let Some((holder, base)) = holder {
                 let mask = bitm_base::equippable_slots(self.game.tables(), base) as u32;
                 let masked = character::mask_to_slot(mask); // call at 0x0065D854
                 let slot = character::slot_of_inventory_slot(i32::from(masked)); // 0x0065D85A
-                if let Some(o) = self.game.world.get_mut(holder) {
-                    o.creature.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
+                if let Some(c) = self.game.world.creature_mut(holder) {
+                    c.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
                 }
                 // `SetAppearance` with the holder's own appearance: `BuildModel` (0x006BDC70) unchanged.
                 equipment::build_model(&mut self.game, holder, false);

@@ -8,7 +8,6 @@ use crate::scripting::commands::names::SET_ATTACK_DURATION;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::state::engine_structures::EngineData;
-use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     pub(crate) fn set_attack_result(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -37,13 +36,17 @@ impl Functions<'_> {
         else {
             return Ok(());
         };
+        // `GetCreatureById` (0x005D58C0) at the head: an object that is no creature is left alone (0x0065DF14).
+        let Some(c) = o.creature_data_mut() else {
+            return Ok(());
+        };
         for (hand, (result, effect)) in [(result1, effect1), (result2, effect2)].into_iter().enumerate() {
-            let record = &mut o.creature.attack.hands[hand];
+            let record = &mut c.attack.hands[hand];
             record.result = result;
             record.target = target;
             if result != RESULT_MISS && effect.kind != 0 {
                 record.effect = effect.id;
-                o.creature.combat.store_impact_effect(effect);
+                c.combat.store_impact_effect(effect);
             }
         }
         Ok(())
@@ -55,16 +58,11 @@ impl Functions<'_> {
     pub(crate) fn set_attack_duration(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let object = m.pop_object()?;
         let seconds = m.pop_float()?;
-        if let Some(o) = self
-            .game
-            .world
-            .get_mut(object)
-            .filter(|o| o.kind == ObjectType::Creature)
-        {
+        if let Some(c) = self.game.world.creature_mut(object) {
             if command == SET_ATTACK_DURATION {
-                o.creature.combat.set_attack_duration(seconds);
+                c.combat.set_attack_duration(seconds);
             } else {
-                o.creature.combat.set_aim_loop_duration(seconds);
+                c.combat.set_aim_loop_duration(seconds);
             }
         }
         Ok(())

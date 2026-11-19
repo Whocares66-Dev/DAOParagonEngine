@@ -61,8 +61,8 @@ impl Functions<'_> {
                     sync_align::stop_partner_rate(self.game.world, o); // CALL 0x007C1EA0 at 0x0065565D
                     // The safe branch resets the root motion (0x00655671): a clip held is let go; the unsafe branch and
                     // every other SetPosition do not.
-                    if let Some(c) = self.game.world.get_mut(o) {
-                        c.creature.root_motion.reset();
+                    if let Some(c) = self.game.world.creature_mut(o) {
+                        c.root_motion.reset();
                     }
                 }
                 Some(None) => return Ok(()),

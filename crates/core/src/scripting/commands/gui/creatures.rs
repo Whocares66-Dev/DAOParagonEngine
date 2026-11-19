@@ -18,11 +18,14 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let on = m.pop_int()?;
         let data = self.game.tables();
-        if let Some(c) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-            let first = c.creature.first_appearance.unwrap_or(c.appearance);
-            let has_base = data.model_takes_appearance(first, first).is_some(); // the virtual 0x60 call at 0x006A01BC
-            if has_base {
-                c.creature.weapon_trail = on != 0;
+        if let Some(c) = self.game.world.get_mut(o) {
+            let appearance = c.appearance;
+            if let Some(cd) = c.creature_data_mut() {
+                let first = cd.first_appearance.unwrap_or(appearance);
+                let has_base = data.model_takes_appearance(first, first).is_some(); // the virtual 0x60 call at 0x006A01BC
+                if has_base {
+                    cd.weapon_trail = on != 0;
+                }
             }
         }
         Ok(())

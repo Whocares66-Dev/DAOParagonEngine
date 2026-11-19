@@ -182,8 +182,8 @@ impl Functions<'_> {
         let inside = self
             .game
             .world
-            .get(o)
-            .is_some_and(|c| c.kind == ObjectType::Creature && c.creature.regions.contains(&trigger));
+            .creature(o)
+            .is_some_and(|c| c.regions.contains(&trigger));
         m.push(Value::Int(inside.into()));
         Ok(())
     }

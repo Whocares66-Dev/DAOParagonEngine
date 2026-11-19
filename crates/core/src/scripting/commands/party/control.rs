@@ -89,10 +89,10 @@ impl Functions<'_> {
         if !is_creature(self.game.world, o) {
             return Ok(());
         }
-        if let Some(o) = self.game.world.get_mut(o) {
+        if let Some(c) = self.game.world.creature_mut(o) {
             // ForScript_InitHeartbeat (0x0069F440): the interval (+0xC98) and the accumulator (+0xC9C) = 0.
-            o.creature.heartbeat = Some(interval);
-            o.creature.timers.heartbeat_s = 0.0;
+            c.heartbeat = Some(interval);
+            c.timers.heartbeat_s = 0.0;
         }
         Ok(())
     }
@@ -106,9 +106,9 @@ impl Functions<'_> {
         }
         // ForScript_EndHeartbeat (0x0069F460): the interval (+0xC98) and the sum (+0xC9C) both 0.0; an interval of 0
         // never beats (the update's `> 0` test), which `None` is.
-        if let Some(o) = self.game.world.get_mut(o) {
-            o.creature.heartbeat = None;
-            o.creature.timers.heartbeat_s = 0.0;
+        if let Some(c) = self.game.world.creature_mut(o) {
+            c.heartbeat = None;
+            c.timers.heartbeat_s = 0.0;
         }
         Ok(())
     }

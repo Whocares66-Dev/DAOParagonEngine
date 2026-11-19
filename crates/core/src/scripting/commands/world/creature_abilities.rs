@@ -43,11 +43,7 @@ impl Functions<'_> {
         // The object found by `GetCreatureById` (CALL 0x005D58C0 at 0x0066DDD5): anything not a creature is none and
         // the answer stays 0 (`JZ` at 0x0066DDDC); a creature's stats' modal list (+0xF8) is searched for the
         // ability (`VectorContains` 0x008663A0 at 0x0066DDFC).
-        let on = self
-            .game
-            .world
-            .get(o)
-            .is_some_and(|o| o.kind == ObjectType::Creature && o.creature.modal.contains(&ability));
+        let on = self.game.world.creature(o).is_some_and(|c| c.modal.contains(&ability));
         m.push(Value::Int(on.into()));
         Ok(())
     }

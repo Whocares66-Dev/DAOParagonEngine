@@ -145,12 +145,7 @@ impl Functions<'_> {
         // The exe walks the list in the order the modes were switched on (0x0071DD20), which `modal` keeps.
         let o = m.pop_object()?;
         let conditions = m.pop_int()?;
-        let mut modes: Vec<i32> = self
-            .game
-            .world
-            .get(o)
-            .filter(|o| o.kind == ObjectType::Creature)
-            .map_or(Vec::new(), |o| o.creature.modal.to_vec());
+        let mut modes: Vec<i32> = self.game.world.creature(o).map_or(Vec::new(), |c| c.modal.to_vec());
         modes.retain(|&a| !combat::conditions_met(self.game.world, self.game.tables(), o, a, conditions));
         m.push(Value::array(INTS, modes.into_iter().map(Value::Int).collect()));
         Ok(())
@@ -194,7 +189,7 @@ impl Functions<'_> {
         // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
         // 2 arguments (`CMP [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
         let projectile_target = if args > 2 { m.pop_int()? } else { 0 };
-        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature)
+        if let Some(x) = self.game.world.get_mut(o)
             && let Some(current) = x.current.as_ref()
         {
             // +0 the command's int 0, +4 its object 0, +0x10 its vector 0, +0x3C its object 1 (the item), +8
@@ -203,7 +198,10 @@ impl Functions<'_> {
             let target = current.objects.first().copied().unwrap_or(OBJECT_INVALID);
             let item = current.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
             let point = current.location.map_or(Vec3::ZERO, |l| l.position);
-            let record = &mut x.creature.cast;
+            let Some(c) = x.creature_data_mut() else {
+                return Ok(());
+            };
+            let record = &mut c.cast;
             record.ability = ability;
             record.target = target;
             record.point = point;

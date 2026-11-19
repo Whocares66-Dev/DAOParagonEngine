@@ -55,9 +55,8 @@ impl Functions<'_> {
                     // GetResRef (0x006594E0): the wide string at +0x1CC, the resref the creature was loaded from
                     // (CCCreature::LoadTemplate 0x006A27B0: ResRef::ToCString). A pooled creature was made by
                     // CreatePoolCreatures from the pool's resource as given, extension and all.
-                    o.creature
-                        .pool
-                        .as_ref()
+                    o.creature_data()
+                        .and_then(|c| c.pool.as_ref())
                         .map_or_else(|| o.resref.clone(), |p| p.name.clone())
                 } else if matches!(o.kind, ObjectType::Party | ObjectType::Map) {
                     // GetTag (0x006596A0): an object with no slot 0x18 (0x00659730) has its tag read by its type

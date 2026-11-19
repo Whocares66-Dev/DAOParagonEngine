@@ -43,23 +43,27 @@ impl Functions<'_> {
         // for a kind of 0), and no later call makes another for a creature: the kind mask it gives (+0x10) is that of
         // the first row, whatever the creature becomes after, and a creature whose first row has no kind has no base
         // and no test (0x00674DEB: the base's virtual 0x60, called at 0x00674DE7, answers none).
-        let Some(c) = self.game.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) else {
+        let Some(c) = self.game.world.get_mut(o) else {
             return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
         };
-        let first = *c.creature.first_appearance.get_or_insert(c.appearance);
+        let appearance = c.appearance;
+        let Some(cd) = c.creature_data_mut() else {
+            return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
+        };
+        let first = *cd.first_appearance.get_or_insert(appearance);
         // `SetOriginalType` (0x00747B40 at 0x00674D4E) comes first, before the row's compare and the model's test, so
         // the original is kept even where the row is the same or the model refuses it.
-        let original = c.creature.original_appearance.get_or_insert(c.appearance);
+        let original = cd.original_appearance.get_or_insert(appearance);
         if as_original && id > 0 {
             *original = row;
         }
         let original = *original;
         // 0x00674D57: the popped value's low 16 bits against the row (+0x58); -1's 0xFFFF is no row, so -1 goes on
         // even where the original is the row already.
-        if id > 0 && row == c.appearance {
+        if id > 0 && row == appearance {
             return Ok(());
         }
-        let before = c.appearance;
+        let before = appearance;
         // The copy's row (0x00674D9F for -1, the original +0x5A; 0x00674DA7 for a row).
         let target = if id == -1 { original } else { row };
         // A loaded model whose kind bits do not overlap the copy's (0x00674DF6 to 0x00674E04: `(base +0x10) &
@@ -103,8 +107,8 @@ impl Functions<'_> {
             && self
                 .game
                 .world
-                .get(o)
-                .is_some_and(|o| !o.creature.profile.no_permanent_death);
+                .creature(o)
+                .is_some_and(|c| !c.profile.no_permanent_death);
         m.push(Value::Int(can.into()));
         Ok(())
     }
