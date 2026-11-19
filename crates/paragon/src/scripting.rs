@@ -740,7 +740,6 @@ impl Plugin for ScriptPlugin {
                     place_early,
                     fetch_clips,
                     carry_out,
-                    conjuring_to_world,
                     performer::effects::begin_effect_command,
                 )
                     .chain(),
@@ -963,24 +962,6 @@ pub(crate) fn exit_area(
                 warn!("script {name} on event {kind} of {target}: {e}");
             }
         }
-    }
-}
-
-/// Files on each creature the ability its cast is conjuring, for IsConjuring (0x00659CC0) and the quickbar's
-/// `CanUseAbility` (0x0071D15D): the conjure is a step of the creature's use (`SubActionList::conjuring`).
-fn conjuring_to_world(
-    pass: Res<world_pass::PassCreature>,
-    mut world: ResMut<ScriptWorld>,
-    mut filed: Local<HashMap<u32, i32>>,
-) {
-    // The creature's own conjure changes only in its own step (`carry_out`, just after): its ability is filed then.
-    let now = world.0.get(pass.id).and_then(|o| o.sub_actions.conjuring());
-    if now != filed.get(&pass.id).copied() {
-        paragon_core::game::combat::set_conjuring(&mut world.0, pass.id, now);
-        match now {
-            Some(ability) => filed.insert(pass.id, ability),
-            None => filed.remove(&pass.id),
-        };
     }
 }
 

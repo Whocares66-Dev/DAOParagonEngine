@@ -556,6 +556,13 @@ impl SubActionList {
         &self.entries
     }
 
+    /// `CCCreature::ForScript_IsConjuring` (0x0073C7B0): the type of the list's front step (the record's +0, read through
+    /// the queue's list at +0xC), none for an empty list (the null test at 0x0073C7C7). IsConjuring (0x00659CC0) asks it
+    /// for the conjure, 7.
+    pub fn front_type(&self) -> Option<u32> {
+        self.entries.first().map(|e| e.action.number())
+    }
+
     /// Whether a soft clear ends the command (`ClearCurrentCommand` 0x0073C730 at 0x0073C76D..0x0073C77F): an empty list
     /// does, and a front step (the running one first) whose byte is clear.
     pub fn front_gives_way(&self) -> bool {

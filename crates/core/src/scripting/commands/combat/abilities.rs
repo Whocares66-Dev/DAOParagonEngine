@@ -2,7 +2,7 @@
 
 use crate::game::combat;
 use crate::game::combat::script_commands::{SKILLS, TALENTS};
-use crate::game::combat::{CONJURING, INTS};
+use crate::game::combat::INTS;
 use crate::gui::quickbar;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
@@ -152,17 +152,14 @@ impl Functions<'_> {
     }
 
     pub(crate) fn is_conjuring(&mut self, m: &mut Machine) -> Result<(), String> {
-        // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7,
-        // the current command's first, which is the conjure of an ability's use. The host files it on the creature
-        // (`CONJURING`) as its cast enters and leaves the conjure phase; rules_core's damage test of a caster asks it.
+        // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7 (the
+        // compare at 0x00659CFA), the front step of the current command's list, which is the conjure of an ability's use;
+        // rules_core's damage test of a caster asks it.
         let o = m.pop_object()?;
         // `GetCreatureById` (0x005D58C0, called at 0x00659CEA): anything not a creature answers 0, unasked.
         let yes = combat::is_creature(self.game.world, o)
-            && self
-                .game
-                .world
-                .get(o)
-                .is_some_and(|c| c.state.get(CONJURING).is_some_and(|v| *v != 0));
+            && self.game.world.get(o).and_then(|c| c.sub_actions.front_type())
+                == Some(crate::game::commands::SUBACTION_CONJURE);
         m.push(Value::Int(yes.into()));
         Ok(())
     }

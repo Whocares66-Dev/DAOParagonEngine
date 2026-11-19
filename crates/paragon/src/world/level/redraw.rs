@@ -26,7 +26,7 @@ pub fn redraw_changed(
     }
 }
 
-/// The inventory byte of the cut a creature is drawn for (`character::CUT_WORN`); absent for one drawn in everything.
+/// The inventory byte of the cut a creature is drawn for (`CreatureData::cut_worn`); absent for one drawn in everything.
 #[derive(Component)]
 pub struct DrawnWorn(Option<i32>);
 
@@ -60,13 +60,13 @@ pub fn redraw_worn(
     >,
 ) {
     use crate::creature::character::{template_look, worn_items};
-    use paragon_core::animation::character::{CUT_WORN, cut_keeps, wears_otherwise};
+    use paragon_core::animation::character::{cut_keeps, wears_otherwise};
     if !world.is_changed() {
         return;
     }
     for (entity, object, drawn, hands) in &creatures {
         let Some(o) = world.0.get(object.0) else { continue };
-        let (now, was) = (o.state.get(CUT_WORN).copied(), drawn.and_then(|d| d.0));
+        let (now, was) = (o.creature_data().and_then(|c| c.cut_worn), drawn.and_then(|d| d.0));
         let held = DrawnHands(
             [0, 1]
                 .into_iter()

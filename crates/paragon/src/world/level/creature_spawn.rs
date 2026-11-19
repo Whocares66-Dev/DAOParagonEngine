@@ -255,10 +255,10 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
         })
     });
     // A creature wearing items is drawn in them (a loaded game's), not its template's; any creature a cut has bound in
-    // what that cut leaves it (character::CUT_WORN).
+    // what that cut leaves it (`CreatureData::cut_worn`).
     look.or_else(|| {
         let o = world.get(id)?;
-        let worn = o.state.contains_key(paragon_core::animation::character::CUT_WORN);
+        let worn = o.creature_data().is_some_and(|c| c.cut_worn.is_some());
         (!o.equipped.is_empty() || worn)
             .then(|| {
                 let mut look = crate::creature::character::template_look(

@@ -137,6 +137,12 @@ pub struct CreatureData {
     /// `SetItemMaterialType`): [`SlotLooks`](crate::animation::character::SlotLooks). The model is drawn from them again
     /// when they change (`SetAppearance` 0x006C1400); a save keeps the heraldry list (GFF4 0x3FC6).
     pub slot_looks: crate::animation::character::SlotLooks,
+    /// The inventory byte of the cut's actor it is bound as (`EC::Cutscene::Actor`'s mask, which `Actor::Bind` 0x007E36B0
+    /// hands to `ClearUnmaskedSlots` 0x007CD1C0 on its appearance, 0x007E3BD4..0x007E3BF8): the slots its appearance keeps
+    /// on while the cut holds it ([`cut_keeps`](crate::animation::character::cut_keeps)). None while no cut holds it: each
+    /// bind of it as a mapped actor sets it, and its release ([`crate::conversation::participants::let_go`]) clears it,
+    /// as the release's `RebuildAppearanceFromEquipment` (0x006C1BF0) gives the appearance its items back.
+    pub cut_worn: Option<i32>,
     /// The appearance's decapitated byte (+0x5D): set by the animation event 0x1C (`CCCreature::OnDecapitateEvent` 0x006AAC20),
     /// kept by a save (0x3FC5: `SaveToStruct` 0x00748E90, `LoadFromStruct` 0x0074A890).
     pub decapitated: bool,
@@ -254,21 +260,6 @@ pub struct CreatureData {
     pub model_levels: crate::world::creature::records::ModelLevels,
     /// Its first entry (`CCCreature` +0xC54): 0 as made (`CCCreature::InitMembers` 0x006B4070, at 0x006B4551).
     pub lifecycle: crate::world::state::object::Lifecycle,
-}
-
-/// The state key of a creature whose current command is conjuring an ability (the first sub-action of type 7, which
-/// `ForScript_IsConjuring` 0x0073C7B0 reports to IsConjuring 0x00659CC0). The host files it as a cast enters and leaves
-/// its conjure ([`set_conjuring`]); the cast itself is the host's (`Casting`), out of the script world's reach.
-pub(crate) const CONJURING: &str = "conjuring";
-
-/// Files the ability a creature's use is conjuring (none where it is not), for IsConjuring (731).
-pub fn set_conjuring(world: &mut World, o: u32, conjuring: Option<i32>) {
-    if let Some(c) = world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-        match conjuring {
-            Some(ability) => c.insert_state(CONJURING, ability),
-            None => c.state.remove(CONJURING),
-        };
-    }
 }
 
 /// An object's property of a value type, as `GetCreatureProperty` answers it, for tests.

@@ -66,9 +66,9 @@ pub(super) fn bind(
             let mapped = pair.creature == Some(object);
             if let Some(o) = world.0.get_mut(object) {
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29, for a mapped creature:
-                // 0x007E3BD4..0x007E3BF8; character::CUT_WORN).
-                if mapped {
-                    o.insert_state(paragon_core::animation::character::CUT_WORN, i32::from(actor.inventory));
+                // 0x007E3BD4..0x007E3BF8; CreatureData::cut_worn).
+                if mapped && let Some(c) = o.creature_data_mut() {
+                    c.cut_worn = Some(i32::from(actor.inventory));
                 }
                 // BindObjectToActor (0x007E30B0, the caller of ApplyHenchmanActions): core's rule.
                 if rules::player::bind_object_to_actor_takes_henchman(
@@ -1625,7 +1625,7 @@ mod tests {
         assert_eq!(playing.actors[0].object, Some(chest));
         let o = world.0.get(chest).unwrap();
         assert_eq!(o.unavailable_levels, 0);
-        assert!(!o.state.contains_key(paragon_core::animation::character::CUT_WORN));
+        assert!(o.creature_data().is_none(), "a placeable has no look to keep");
     }
 
     /// `EC::Cutscene::Actor::Bind` (0x007E36B0, 0x007E3BD4..0x007E3C29): a mapped creature's look is cleared of the slots the
@@ -1639,7 +1639,7 @@ mod tests {
             false,
         );
         let o = world.0.get(guard).unwrap();
-        assert_eq!(o.state.get(paragon_core::animation::character::CUT_WORN), Some(&0x37));
+        assert_eq!(o.creature_data().unwrap().cut_worn, Some(0x37));
     }
 
     /// `EC::Cutscene::Actor::Bind` (0x007E36B0): a mapping tag that resolves to an object neither creature nor placeable leaves

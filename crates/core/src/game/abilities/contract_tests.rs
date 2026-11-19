@@ -71,7 +71,6 @@ use crate::game::approach::Approach;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::use_ability::{CastPhase, Casting, Launched};
-use crate::game::combat::CONJURING;
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{
     ABILITY_CAST_IMPACT, AbilityRow, ITEM_TYPE, RESULT_SUCCESS, TARGET_FRIENDLY, TARGET_SELF, UseMoves,
@@ -958,13 +957,12 @@ pub(super) fn area_of(w: &World, o: u32) -> u32 {
     w.get(o).unwrap().area
 }
 
-/// `o` in its conjure of `ability` (or out of it, `None`) as the conjure sub-action leaves a creature; on an object
-/// that is no creature, the same state written as a load could leave it.
+/// `o` in its conjure of `ability` (its list's front step the conjure), or out of it with no step left (`None`), as the
+/// use's steps leave a creature; on an object that is no creature, the same list as a load could leave it.
 pub(super) fn conjure_state(w: &mut World, o: u32, ability: Option<i32>) {
-    if w.get(o).unwrap().kind == ObjectType::Creature {
-        crate::game::combat::set_conjuring(w, o, ability);
-    } else if let Some(ability) = ability {
-        w.get_mut(o).unwrap().insert_state(CONJURING, ability);
+    match ability {
+        Some(ability) => conjuring(w, o, ability),
+        None => w.get_mut(o).unwrap().sub_actions = crate::game::carry_out::SubActionList::default(),
     }
 }
 

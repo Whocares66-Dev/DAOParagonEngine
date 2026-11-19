@@ -240,9 +240,7 @@ fn an_unbind_without_a_conversation_gives_back_only_the_hold_its_bind_made() {
         assert_eq!(reported, froze, "{case}");
         assert!(w.is_frozen(o), "{case}: held");
     }
-    w.get_mut(free)
-        .unwrap()
-        .insert_state(crate::animation::character::CUT_WORN, 1);
+    crate::test_support::creature_data_mut(w.get_mut(free).unwrap()).cut_worn = Some(1);
     let_go(
         &mut w,
         &Released {
@@ -252,12 +250,7 @@ fn an_unbind_without_a_conversation_gives_back_only_the_hold_its_bind_made() {
         },
     );
     assert!(!w.is_frozen(free));
-    assert!(
-        !w.get(free)
-            .unwrap()
-            .state
-            .contains_key(crate::animation::character::CUT_WORN)
-    );
+    assert_eq!(crate::test_support::creature_data(w.get(free).unwrap()).cut_worn, None);
     let_go(
         &mut w,
         &Released {

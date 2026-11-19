@@ -489,7 +489,7 @@ fn is_conjuring_answers_a_creature_in_its_conjure() {
         Row { case: "a creature with no command", who: Who::Creature, conjure: Conjure::Never, answer: 0 },
         Row { case: "a creature in its conjure", who: Who::Creature, conjure: Conjure::Now, answer: 1 },
         Row { case: "a creature past its conjure", who: Who::Creature, conjure: Conjure::Ended, answer: 0 },
-        Row { case: "a placeable with the state written", who: Who::Placeable, conjure: Conjure::Now, answer: 0 },
+        Row { case: "a placeable with a conjure on its list", who: Who::Placeable, conjure: Conjure::Now, answer: 0 },
         Row { case: "no object", who: Who::Nothing, conjure: Conjure::Never, answer: 0 },
         Row { case: "no object, the caller conjuring", who: Who::Nothing, conjure: Conjure::Now, answer: 0 },
     ];

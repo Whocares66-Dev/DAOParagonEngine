@@ -1,10 +1,6 @@
 //! What is pure in resolving a character's looks (issue #392; creature/character.rs is the side that reads the install): which
 //! slots a conversation's cut keeps on, and the hero's first head preset.
 
-/// A creature's state key (`Object::state`) for a cut's actor's inventory byte (Actor::ClearUnmaskedSlots 0x007CD1C0; DAOLib
-/// dev/CUTSCENE.md "Actors: binding and the end"): the slots it keeps on.
-pub const CUT_WORN: &str = "cut_worn";
-
 /// Whether a cut's actor's inventory byte keeps an inventory slot on (Actor::ClearUnmaskedSlots 0x007CD1C0): bit 1 MAIN, 2
 /// OFFHAND and RANGEDAMMO, 4 CHEST, 8 HEAD, 0x10 BOOTS, 0x20 GLOVES (CAppearance::SlotOfInventorySlot 0x007480D0 has the
 /// numbers); any other slot, the cloak's, stays. Each clear is `ClearInventorySlot` (0x007489C0) with no item (the `PUSH 0x0`
@@ -26,7 +22,7 @@ pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
 }
 
 /// Whether a creature's worn items look otherwise under the worn-set `now` than under `was` (each a cut's inventory byte,
-/// [`CUT_WORN`], `None` for none, which wears everything): some slot of `slots` is worn under one and not the other.
+/// [`CreatureData::cut_worn`](crate::game::combat::CreatureData::cut_worn), `None` for none, which wears everything): some slot of `slots` is worn under one and not the other.
 /// `CAppearance::IsDifferentFrom` (0x00747EF0) as the release's `RebuildAppearanceFromEquipment` (0x006C1BF0 at 0x006C1D52)
 /// and the bind ask it: only a look that differs is set again (SetAppearance 0x006C1400), so a bareheaded creature in a cut that
 /// takes helmets off, or one released from it, is not drawn again.

@@ -307,7 +307,7 @@ pub fn let_go(world: &mut crate::world::World, r: &Released) {
     if r.froze {
         world.frozen.remove(&r.id);
     }
-    if let Some(o) = world.get_mut(r.id) {
-        o.state.remove(crate::animation::character::CUT_WORN);
+    if let Some(c) = world.creature_mut(r.id) {
+        c.cut_worn = None;
     }
 }

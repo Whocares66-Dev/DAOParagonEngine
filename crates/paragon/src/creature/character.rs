@@ -215,12 +215,12 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
 /// the bind's SnapshotAppearance 0x0069F3A0 copied) less those slots, each cut's actor from that same appearance, and it stays when a cut ends;
 /// the release (ReleaseLookAt 0x007F2800, in the conversation's end or a script's cut's) builds it from what it has equipped
 /// (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
-use paragon_core::animation::character::{CUT_WORN, cut_keeps};
+use paragon_core::animation::character::cut_keeps;
 
-/// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
+/// What a creature wears of `equipment` as the cut that bound it has it (`CreatureData::cut_worn`).
 pub fn worn_in_cut(o: &paragon_core::world::state::object::Object, equipment: &mut Vec<LookItem>) {
-    if let Some(inventory) = o.state.get(CUT_WORN) {
-        equipment.retain(|item| cut_keeps(*inventory, item.slot));
+    if let Some(inventory) = o.creature_data().and_then(|c| c.cut_worn) {
+        equipment.retain(|item| cut_keeps(inventory, item.slot));
     }
 }
 

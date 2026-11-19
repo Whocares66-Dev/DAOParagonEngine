@@ -5,7 +5,6 @@
 
 use super::*;
 use crate::ai::ai_slice::run_pass;
-use crate::animation::character::CUT_WORN;
 use crate::conversation::participants::{let_go, release_effects};
 use crate::conversation::scene_objects::{AMBIENT_CONTINUE, AMBIENT_ENABLED, release_look_at, send_ambient_continue};
 use crate::frame::{Owed, take_owed};
@@ -127,14 +126,14 @@ fn a_release_drops_the_cuts_worn_set() {
         ("no saved look", None),
     ] {
         if let Some(worn) = worn {
-            w.get_mut(c).unwrap().insert_state(CUT_WORN, worn);
+            crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).cut_worn = Some(worn);
         }
-        let before = w.get(c).unwrap().state.clone();
+        let before = w.get(c).unwrap().records();
         let_go(&mut w, &release);
         let o = w.get(c).unwrap();
-        assert!(!o.state.contains_key(CUT_WORN), "{case}");
+        assert_eq!(crate::test_support::creature_data(o).cut_worn, None, "{case}");
         if worn.is_none() {
-            assert_eq!(o.state, before, "{case}: nothing changes");
+            assert_eq!(o.records(), before, "{case}: nothing changes");
         }
         assert_eq!(
             o.equipped.values().copied().collect::<Vec<_>>(),
@@ -193,7 +192,7 @@ fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
 fn a_released_participant_is_released_inside_the_call() {
     let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
     let o = w.get_mut(c).unwrap();
-    o.insert_state(CUT_WORN, 1);
+    crate::test_support::creature_data_mut(o).cut_worn = Some(1);
     o.locals.ints.insert(AMBIENT_SYSTEM_STATE.into(), AMBIENT_ENABLED);
     let shown = release_bound(&mut w, &mut Watch::default(), &[(c, -1)]);
     assert_eq!(shown.len(), 1);
@@ -204,7 +203,7 @@ fn a_released_participant_is_released_inside_the_call() {
     );
     assert_eq!(w.release_shown.len(), 1, "its animation handed to the host");
     assert!(w.spawn_dead_pending.is_empty(), "no spawn-dead read left for later");
-    assert!(!w.get(c).unwrap().state.contains_key(CUT_WORN));
+    assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).cut_worn, None);
 }
 
 /// When AMBIENT_CONTINUE is sent to a creature, the conversation shall immediately deliver one event 1026 to it, from it,
