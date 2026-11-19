@@ -678,10 +678,14 @@ mod tests {
             ..Default::default()
         };
         for (key, v) in crate::world::area::instance_state(&read, ObjectType::Creature) {
-            w.get_mut(c).unwrap().set_word(key, v);
+            w.get_mut(c)
+                .unwrap()
+                .set_field(key, crate::world::state::record::Value::Int(v));
         }
         assert_eq!(w.get(c).unwrap().allegiance.original_team, 3);
-        w.get_mut(c).unwrap().set_word("allegiance.team", 5);
+        w.get_mut(c)
+            .unwrap()
+            .set_field("allegiance.team", crate::world::state::record::Value::Int(5));
         call(&mut w, c, SET_TEAM_ID, &[O(c), I(6)]);
         let side = &w.get(c).unwrap().allegiance;
         assert_eq!((side.team, side.original_team), (6, 3));
@@ -1131,12 +1135,13 @@ mod tests {
         });
         assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(c)]), [I(1)]);
         for o in [area, w.module()] {
+            let before = w.get(o).unwrap().records();
             call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]);
             call(&mut w, c, SET_PLOT, &[O(o), I(1)]);
             call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(o), I(1)]);
             assert_eq!(call(&mut w, c, IS_IMMORTAL, &[O(o)]), [I(0)]);
             assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)]);
-            assert!(w.get(o).unwrap().state.is_empty());
+            assert_eq!(w.get(o).unwrap().records(), before);
         }
         call(&mut w, c, SET_PLOT, &[O(p), I(9)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
@@ -1238,8 +1243,9 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
         for o in [w.module(), area, party] {
+            let before = w.get(o).unwrap().records();
             call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(o), I(1)]);
-            assert!(w.get(o).unwrap().state.is_empty(), "{o}");
+            assert_eq!(w.get(o).unwrap().records(), before, "{o}");
         }
         let gone = w.add(ObjectType::Placeable, "g", "g", area, Vec3::ZERO);
         w.destroy(gone);
@@ -1330,10 +1336,20 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         call(&mut w, c, SET_PLOT, &[O(p), I(1)]);
-        let before = w.get(p).unwrap().state.clone();
+        // The records but the plot byte's own (the immortal word beside it asked on its own).
+        let others = |w: &World| {
+            let o = w.get(p).unwrap();
+            let rest: Vec<_> = o
+                .records()
+                .into_iter()
+                .filter(|(name, _)| *name != "protection")
+                .collect();
+            (rest, o.protection.immortal)
+        };
+        let before = others(&w);
         call(&mut w, c, SET_PLOT, &[O(p), I(0)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(0)]);
-        assert_eq!(w.get(p).unwrap().state, before);
+        assert_eq!(others(&w), before);
         call(&mut w, c, SET_PLOT, &[O(p), I(1)]);
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
     }
@@ -1364,9 +1380,9 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
         for o in [w.module(), area, party] {
-            let before = w.get(o).unwrap().state.clone();
+            let before = w.get(o).unwrap().records();
             call(&mut w, c, SET_PLOT, &[O(o), I(1)]);
-            assert_eq!(w.get(o).unwrap().state, before, "{o}");
+            assert_eq!(w.get(o).unwrap().records(), before, "{o}");
             assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)], "{o}");
         }
     }
@@ -1467,7 +1483,7 @@ mod tests {
         for o in [area, w.module(), w.party()] {
             call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(o), I(0)]);
             call(&mut w, c, SET_CREATURE_CAN_BE_TRACKED, &[O(o), I(0)]);
-            let held = |key: &str| w.get(o).and_then(|x| x.word(key));
+            let held = |key: &str| w.get(o).and_then(|x| x.field(key).and_then(|v| v.word()));
             assert_eq!(held("interaction.interactive"), Some(1), "{o}");
             assert_eq!(held("creature.concealment.trackable"), None, "{o}");
         }

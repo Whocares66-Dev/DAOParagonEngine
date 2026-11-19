@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 /// One of an object's fields by its state key, as the engine's readers take it.
 fn field(w: &World, o: u32, key: &str) -> Option<i32> {
-    w.get(o).unwrap().word(key)
+    w.get(o).unwrap().field(key).and_then(|v| v.word())
 }
 
 /// The object kinds a case names, made in the area at the origin.
@@ -224,7 +224,7 @@ fn a_plot_flag_on_no_object_changes_nothing() {
     let (mut w, area) = world();
     let c = template_creature(&mut w, area, 0, Vec3::ZERO);
     let p = placeable(&mut w, area, Vec3::ZERO);
-    let states = |w: &World| [c, p].map(|o| w.get(o).unwrap().state.clone());
+    let states = |w: &World| [c, p].map(|o| w.get(o).unwrap().records());
     let before = states(&w);
     for o in [p + 100, OBJECT_INVALID] {
         assert!(call(&mut w, c, SET_PLOT, &[O(o), I(1)]).is_empty(), "{o}");

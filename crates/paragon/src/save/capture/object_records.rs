@@ -1319,7 +1319,7 @@ mod tests {
         ];
         let chest_o = world.get_mut(chest).unwrap();
         for (key, v) in KEPT {
-            chest_o.set_word(key, v);
+            chest_o.set_field(key, paragon_core::world::state::record::Value::Int(v));
         }
         if let Some(h) = chest_o.placeable.as_mut() {
             h.durability.health = 10;
@@ -1351,8 +1351,11 @@ mod tests {
         }
         let kept = fresh.get(chest).unwrap();
         for (key, value) in KEPT {
-            assert_eq!(kept.word(key), Some(value), "{key}");
+            assert_eq!(kept.field(key).and_then(|v| v.word()), Some(value), "{key}");
         }
-        assert_eq!(kept.word("placeable.durability.health"), Some(10));
+        assert_eq!(
+            kept.field("placeable.durability.health").and_then(|v| v.word()),
+            Some(10)
+        );
     }
 }

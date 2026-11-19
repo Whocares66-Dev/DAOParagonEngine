@@ -9,7 +9,6 @@ use crate::world::World;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::script_variables::Locals;
-use std::collections::HashMap;
 use std::collections::VecDeque;
 
 impl World {
@@ -69,7 +68,6 @@ impl World {
                 saved_unavailable_levels: 0,
                 saved_model_level: NO_MODEL_LEVEL,
                 scene: Default::default(),
-                state: HashMap::new(),
                 roam: None,
                 roam_radius: 0.0,
                 gore: 0.0,
@@ -86,7 +84,6 @@ impl World {
                 disabled_events: Default::default(),
                 current_event: None,
                 properties: crate::world::properties::set::CreatureProperties::new(self.property_definitions.clone()),
-                strings: HashMap::new(),
                 destroy_pending: false,
                 posed: Default::default(),
                 creature: (kind == ObjectType::Creature).then(Default::default),
@@ -110,12 +107,12 @@ impl World {
                 ai_level: Default::default(),
                 placement: Default::default(),
                 name: Default::default(),
+                dialog: Default::default(),
                 purse: if kind == ObjectType::Store {
                     crate::world::state::object::Purse::store()
                 } else {
                     Default::default()
                 },
-                refused: Vec::new(),
             },
         );
         if kind.is_object() {

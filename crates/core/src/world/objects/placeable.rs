@@ -385,32 +385,6 @@ impl Placeable {
             _ => None,
         }
     }
-
-    /// Whether a key by name is one a record of the placeable owns: a field's name in any of its records, or a record's
-    /// name (see `Object::insert_state`).
-    pub fn owns(key: &str) -> Option<(&'static str, &'static str)> {
-        use crate::world::state::record::Record;
-        fn find<R: Record>(record: &'static str, key: &str) -> Option<(&'static str, &'static str)> {
-            let field = key
-                .strip_prefix(record)
-                .and_then(|k| k.strip_prefix('.'))
-                .unwrap_or(key);
-            if key == record {
-                return Some((record, ""));
-            }
-            R::FIELDS.iter().find(|f| f.name == field).map(|f| (record, f.name))
-        }
-        find::<Lock>("lock", key)
-            .or_else(|| find::<Key>("key", key))
-            .or_else(|| find::<Trap>("trap", key))
-            .or_else(|| find::<TrapChecks>("checks", key))
-            .or_else(|| find::<Container>("container", key))
-            .or_else(|| find::<Durability>("durability", key))
-            .or_else(|| find::<Rooms>("rooms", key))
-            .or_else(|| find::<Labels>("labels", key))
-            .or_else(|| find::<crate::world::state::object::Lifecycle>("lifecycle", key))
-            .or_else(|| (key == "base_type").then_some(("base_type", "")))
-    }
 }
 
 /// What a state change asks of the placeable's model (`ForScript_SetPlaceableState` 0x0074F9D0, the play calls at 0x0074FA3E
@@ -701,7 +675,7 @@ impl Functions<'_> {
         let named_room = |p: &crate::world::state::object::Object| {
             [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2]
                 .iter()
-                .any(|k| p.word(k).unwrap_or(-1) != -1)
+                .any(|k| p.field(k).and_then(|v| v.word()).unwrap_or(-1) != -1)
         };
         if let Some(area) = self.game.world.get(o).filter(|p| named_room(p)).map(|p| p.area) {
             self.game.world.mark_rooms_changed(area);

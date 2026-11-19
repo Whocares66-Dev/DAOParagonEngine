@@ -670,7 +670,7 @@ mod tests {
     }
 
     fn attribute(w: &World, id: u32, key: &str) -> Option<i32> {
-        w.get(id).unwrap().word(key)
+        w.get(id).unwrap().field(key).and_then(|v| v.word())
     }
 
     fn effect_of(id: i32, kind: i32, flags: i32, objects: Vec<u32>) -> crate::game::effects::EffectData {
@@ -875,7 +875,7 @@ mod tests {
         let timers = |w: &World| crate::test_support::creature_data(w.get(hero).unwrap()).timers;
         let clean = timers(&w);
         assert!(!clean.effects_dirty, "the refresh cleared the byte");
-        let state = w.get(hero).unwrap().state.clone();
+        let state = w.get(hero).unwrap().records();
         mark_effects_dirty(&mut w, hero);
         assert_eq!(
             timers(&w),
@@ -884,7 +884,7 @@ mod tests {
                 ..clean
             }
         );
-        assert_eq!(w.get(hero).unwrap().state, state, "the mark writes no attribute");
+        assert_eq!(w.get(hero).unwrap().records(), state, "the mark writes no attribute");
         mark_effects_dirty(&mut w, hero);
         assert!(timers(&w).effects_dirty);
         refresh_pool_member_state(&mut w, None, hero);

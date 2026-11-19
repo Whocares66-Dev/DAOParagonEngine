@@ -789,7 +789,7 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
     }
     let rooms = crate::world::rooms::gather_member_rooms(f.members(), |m| f.room_of(m));
     let ids = f.world().get(placeable).map_or([None, None], |o| {
-        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2].map(|k| o.word(k))
+        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2].map(|k| o.field(k).and_then(|v| v.word()))
     });
     std::iter::once(f.room_of(placeable))
         .chain(ids)

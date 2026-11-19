@@ -84,7 +84,7 @@ impl Functions<'_> {
             }
             (_, Some(key)) => {
                 if let Some(o) = self.game.world.get_mut(o) {
-                    o.set_word(key, v);
+                    o.set_field(key, crate::world::state::record::Value::Int(v));
                 }
             }
             (_, None) => {}

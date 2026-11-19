@@ -179,28 +179,6 @@ impl Trigger {
             _ => None,
         }
     }
-
-    /// The record and field that own a key by name, where a record of the trigger declares it (see
-    /// `Object::insert_state`).
-    pub fn owns(key: &str) -> Option<(&'static str, &'static str)> {
-        use record::Record;
-        fn find<R: Record>(record: &'static str, key: &str) -> Option<(&'static str, &'static str)> {
-            let field = key
-                .strip_prefix(record)
-                .and_then(|k| k.strip_prefix('.'))
-                .unwrap_or(key);
-            if key == record {
-                return Some((record, ""));
-            }
-            R::FIELDS.iter().find(|f| f.name == field).map(|f| (record, f.name))
-        }
-        find::<Key>("key", key)
-            .or_else(|| find::<Lifecycle>("lifecycle", key))
-            .or_else(|| find::<Trap>("trap", key))
-            .or_else(|| find::<TrapChecks>("checks", key))
-            .or_else(|| find::<MusicVolume>("music_volume", key))
-            .or_else(|| (key == "class").then_some(("class", "")))
-    }
 }
 
 #[cfg(test)]

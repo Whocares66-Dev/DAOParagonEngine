@@ -283,7 +283,7 @@ fn read_party(
                 o.script = template.script;
                 o.locals = template.locals;
                 for (key, v) in template.state {
-                    o.set_word(key, v);
+                    o.set_field(key, paragon_core::world::state::record::Value::Int(v));
                 }
                 paragon_core::world::area::load_template_dialog(o, &template.dialog);
             }

@@ -179,15 +179,12 @@ fn the_set_sound_set_message_to_no_creature_is_not_handled() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     let p = placeable(&mut w, area, Vec3::ZERO);
-    let before = (w.get(c).unwrap().strings.clone(), w.get(p).unwrap().strings.clone());
+    let before = (w.get(c).unwrap().records(), w.get(p).unwrap().records());
     for to in [p, OBJECT_INVALID] {
         assert!(!handle_message_set_sound_set_message(&mut w, to, "ss_a"), "{to}");
     }
     set_sound_set(&mut w, p, "ss_a", true);
-    assert_eq!(
-        (w.get(c).unwrap().strings.clone(), w.get(p).unwrap().strings.clone()),
-        before
-    );
+    assert_eq!((w.get(c).unwrap().records(), w.get(p).unwrap().records()), before);
     assert!(w.sound_set_loads.is_empty() && w.sound_set_unloads.is_empty());
 }
 

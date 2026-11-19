@@ -2338,7 +2338,7 @@ pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off
 
 /// An object's state value under `key`, as the script command that reads it answers.
 pub(super) fn state_of(w: &World, o: u32, key: &str) -> Option<i32> {
-    w.get(o).expect("the object").word(key)
+    w.get(o).expect("the object").field(key).and_then(|v| v.word())
 }
 
 /// An object's event script.
@@ -2934,7 +2934,7 @@ pub(super) fn is_active(w: &World, id: u32) -> bool {
 pub(super) fn flagged(w: &mut World, c: u32, keys: &[&'static str], name: &str, value: i32) {
     let o = w.get_mut(c).expect("the creature");
     for &key in keys {
-        o.set_word(key, 1);
+        o.set_field(key, crate::world::state::record::Value::Int(1));
     }
     o.locals.ints.insert(name.into(), value);
 }
@@ -2942,7 +2942,7 @@ pub(super) fn flagged(w: &mut World, c: u32, keys: &[&'static str], name: &str, 
 /// `c`'s state flag `key` and local int `name`.
 pub(super) fn flag_and_local(w: &World, c: u32, key: &str, name: &str) -> (Option<i32>, Option<i32>) {
     let o = w.get(c).expect("the creature");
-    (o.word(key), o.locals.ints.get(name).copied())
+    (o.field(key).and_then(|v| v.word()), o.locals.ints.get(name).copied())
 }
 
 /// Whether the host was told to move `id`'s drawn body to its new place.

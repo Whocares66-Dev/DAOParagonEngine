@@ -669,16 +669,6 @@ impl Default for World {
 impl World {
     /// The diagnostics noted since the last call, in order, for the host's log.
     pub fn take_notes(&mut self) -> Vec<String> {
-        // A write by name a record refused in a release build ([`Object::insert_state`]): one line for each.
-        for o in self.objects.values_mut() {
-            for key in o.refused.drain(..) {
-                let (record, field) = Object::record_owning(key).unwrap_or_default();
-                self.notes.push(format!(
-                    "object {}: the state key {key:?} is the record field {record}.{field}; the write was refused",
-                    o.id
-                ));
-            }
-        }
         std::mem::take(&mut self.notes)
     }
 

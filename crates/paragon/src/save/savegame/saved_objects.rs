@@ -241,7 +241,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads.
             ("creature.profile.no_permanent_death", c.no_perm_death.into()),
         ] {
-            o.set_word(key, value);
+            o.set_field(key, paragon_core::world::state::record::Value::Int(value));
         }
         // The follower's locked flag, sub-state and follow flag (SavegameFollowerLocked, -SubState, -Follow), put back after
         // `set_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
@@ -815,7 +815,7 @@ mod tests {
     }
 
     fn state_of(world: &World, id: u32, key: &str) -> Option<i32> {
-        world.get(id).unwrap().word(key)
+        world.get(id).unwrap().field(key).and_then(|v| v.word())
     }
 
     /// `CCPlaceable::LoadFromStruct` (0x0074FE30): a set body-bag flag (0x40D9) goes through `SetIsBodyBag(1)` (0x0074FF15),

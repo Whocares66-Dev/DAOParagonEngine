@@ -115,7 +115,7 @@ fn main() {
             ("protection.immortal", CreatureInt::Immortal),
         ] {
             if let Some(v) = utc.int(field) {
-                o.set_word(key, v as i32);
+                o.set_field(key, paragon_core::world::state::record::Value::Int(v as i32));
             }
         }
         for (name, value) in utc.vars() {

@@ -1662,9 +1662,9 @@ fn spawn_body_bag_0x0065e3a0_ignores_an_object_not_a_creature() {
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let before = w.get(p).unwrap().state.clone();
+    let before = w.get(p).unwrap().records();
     assert!(call(&mut w, c, SPAWN_BODY_BAG, &[O(p), I(1)]).is_empty());
-    assert_eq!(w.get(p).unwrap().state, before);
+    assert_eq!(w.get(p).unwrap().records(), before);
     assert_eq!(bags(&w), 0);
 }
 
@@ -2304,7 +2304,7 @@ fn get_can_die_permanently_changes_nothing() {
     crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
         .profile
         .no_permanent_death = true;
-    let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().state.clone());
+    let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().records());
     let before = (states(&w), crate::game::party::membership::pool(&w));
     for o in [c, a, w.hero()] {
         can_die_permanently(&mut w, c, o);

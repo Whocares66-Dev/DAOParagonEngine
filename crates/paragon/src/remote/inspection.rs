@@ -84,7 +84,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         o.script = script.to_owned();
     }
     // With `state` ({name: int}), those of its state are set first (combat_state, for trying a
-    // creature's stance); only names the world already keeps.
+    // creature's stance); only the combat record's words and the records' paths.
     if let Some(Value::Object(states)) = param(&params, "state") {
         let mut script = world.resource_mut::<ScriptWorld>();
         if let Some(o) = script.0.get_mut(id) {
@@ -95,14 +95,10 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
                 {
                     continue;
                 }
-                // A field of the object's records by its path (`allegiance.group`), stored as it is.
-                if let Some(v) = value.as_i64()
-                    && o.set_field(name, paragon_core::world::state::record::Value::Int(v as i32))
-                {
-                    continue;
-                }
-                if let (Some(key), Some(v)) = (o.state.keys().find(|k| **k == name.as_str()).copied(), value.as_i64()) {
-                    o.insert_state(key, v as i32);
+                // A field of the object's records by its path (`allegiance.group`), stored as it is; any other name is
+                // none of the object's.
+                if let Some(v) = value.as_i64() {
+                    o.set_field(name, paragon_core::world::state::record::Value::Int(v as i32));
                 }
             }
         }
@@ -172,14 +168,11 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "appearance": o.appearance,
         "active": o.active,
         "script": o.script,
-        // The object's state and a creature's combat record's words, one map as before.
-        "state": o
-            .state
-            .iter()
-            .map(|(k, v)| (*k, *v))
-            .chain(
-                creature.map(|c| c.combat.words()).into_iter().flatten(),
-            )
+        // A creature's combat record's words (the object's other fields are its records, below).
+        "state": creature
+            .map(|c| c.combat.words())
+            .into_iter()
+            .flatten()
             .collect::<std::collections::BTreeMap<_, _>>(),
         // Its records, each by its name, as their declarations give them.
         "records": record_json(&paragon_core::world::state::record::Value::Record(o.records())),

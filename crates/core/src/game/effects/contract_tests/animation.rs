@@ -2228,7 +2228,7 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
                 door
             }
         };
-        let before = state_of(&w, holder).clone();
+        let before = state_of(&w, holder);
         let mut e = EffectData {
             engine: DataArrays::from(Lists {
                 ints: vec![int0, 0, 0, int3],
@@ -2247,7 +2247,7 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
                 "{case}: placed by its root motion alone"
             );
         } else {
-            assert_eq!(state_of(&w, holder), &before, "{case}: left among the others");
+            assert_eq!(state_of(&w, holder), before, "{case}: left among the others");
         }
     }
 }

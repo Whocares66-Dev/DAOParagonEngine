@@ -543,11 +543,13 @@ pub(super) fn perception_range(w: &mut World, c: u32, metres: f32) {
 }
 
 /// One of `c`'s fields as its template or a script's setter leaves it, by its record's path as a template's list names
-/// it ([`crate::world::state::object::Object::set_word`]): `creature.concealment.stealth_mode` (+0x7F0),
+/// it ([`crate::world::state::object::Object::set_field`]): `creature.concealment.stealth_mode` (+0x7F0),
 /// `creature.profile.combatant` (+0xBD4), `creature.concealment.trackable` (+0xB94), `interaction.interactive` (+0x42C),
 /// `protection.immortal` (+0x2C0), `creature.profile.char_type` (+0x7D4), ...
 pub(super) fn template_field(w: &mut World, c: u32, key: &'static str, value: i32) {
-    w.get_mut(c).unwrap().set_word(key, value);
+    w.get_mut(c)
+        .unwrap()
+        .set_field(key, crate::world::state::record::Value::Int(value));
 }
 
 /// `c` with `event` switched off for its script (`CCObject::SetEventEnabled`, the gate 0x00698490 asks).

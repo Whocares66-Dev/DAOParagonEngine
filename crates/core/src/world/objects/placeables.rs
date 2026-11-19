@@ -120,7 +120,11 @@ impl Functions<'_> {
     }
 
     pub(crate) fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
-        self.game.world.get(o).and_then(|o| o.word(key)).unwrap_or(default)
+        self.game
+            .world
+            .get(o)
+            .and_then(|o| o.field(key).and_then(|v| v.word()))
+            .unwrap_or(default)
     }
 }
 
@@ -428,7 +432,7 @@ pub fn placeable_ai_update(
         NeverSeen
     } else if door {
         // 0x0074D978 and 0x0074D995, each room's +0x100 (0x0074D981, 0x0074D99E).
-        let [a, b] = [ROOM_1, ROOM_2].map(|k| match p.word(k).unwrap_or(-1) {
+        let [a, b] = [ROOM_1, ROOM_2].map(|k| match p.field(k).and_then(|v| v.word()).unwrap_or(-1) {
             -1 => NeverSeen,
             _ if !rooms.engaged => InView, // INFERRED (see the doc)
             room => rooms.state.get(&room).copied().unwrap_or(NeverSeen),

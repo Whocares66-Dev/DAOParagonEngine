@@ -6,8 +6,7 @@ use crate::scripting::commands::names::{
     GET_NAME_STRREF, GET_PLACEABLE_ACTION, GET_PLACEABLE_AUTO_REMOVE_KEY, GET_PLACEABLE_BASE_TYPE,
     GET_PLACEABLE_KEY_REQUIRED, GET_PLACEABLE_KEY_TAG, GET_PLACEABLE_PICK_LOCK_LEVEL, GET_PLACEABLE_POPUP_TEXT,
     GET_PLACEABLE_STATE, GET_PLACEABLE_TREASURE_CATEGORY, GET_PLACEABLE_TREASURE_RANK, GET_TRAP_DETECTION_DIFFICULTY,
-    GET_TRAP_DISARM_DIFFICULTY, HAS_CONVERSATION, PRINT_INTEGER, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE,
-    SET_TRAP_DETECTED,
+    GET_TRAP_DISARM_DIFFICULTY, PRINT_INTEGER, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_TRAP_DETECTED,
 };
 
 use crate::ai::ai_level;
@@ -72,9 +71,8 @@ pub(crate) const SAFE_POSITION_REACH: f32 = 5.0;
 /// `CCCreature::OnPositionChanged` (0x006B5F51) compares `DistanceSquared` (0x0045B080) with.
 pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05;
 
-/// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its key
-/// in the object's state and its default: the template's where the host gives it, else as
-/// scripts set it.
+/// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its path
+/// in the object's records ([`crate::world::state::object::Object::field`]) and its default.
 pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
     // GetPlaceableTreasureRank 0x0065F220 (+0x6BC), GetPlaceableTreasureCategory 0x0065F280 (+0x6C0).
     // The placeable's own fields, apart from a creature's rank and category.

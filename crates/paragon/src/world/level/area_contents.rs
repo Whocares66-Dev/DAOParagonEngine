@@ -681,7 +681,7 @@ fn make_area_contents(
                 o.script = t.script;
                 o.locals = t.locals;
                 for (key, v) in t.state {
-                    o.set_word(key, v);
+                    o.set_field(key, paragon_core::world::state::record::Value::Int(v));
                 }
                 template_abilities = t.abilities;
                 // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
@@ -698,7 +698,7 @@ fn make_area_contents(
             // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
             // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275).
             for (key, v) in placed.instance_state(o.kind) {
-                o.set_word(key, v);
+                o.set_field(key, paragon_core::world::state::record::Value::Int(v));
             }
             // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
             if let Some(r) = placed.fields.interact_radius {

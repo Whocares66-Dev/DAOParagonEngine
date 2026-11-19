@@ -354,34 +354,4 @@ impl crate::game::combat::CreatureData {
             _ => None,
         }
     }
-
-    /// The record and field that own a key by name, where a record of the creature declares it: a field's name in any
-    /// of its records, or a record's name (see `Object::insert_state`).
-    pub fn owns(key: &str) -> Option<(&'static str, &'static str)> {
-        use record::Record;
-        fn find<R: Record>(record: &'static str, key: &str) -> Option<(&'static str, &'static str)> {
-            let field = key
-                .strip_prefix(record)
-                .and_then(|k| k.strip_prefix('.'))
-                .unwrap_or(key);
-            if key == record {
-                return Some((record, ""));
-            }
-            R::FIELDS.iter().find(|f| f.name == field).map(|f| (record, f.name))
-        }
-        find::<Profile>("profile", key)
-            .or_else(|| find::<Identity>("identity", key))
-            .or_else(|| find::<Concealment>("concealment", key))
-            .or_else(|| find::<Controller>("controller", key))
-            .or_else(|| find::<Statue>("statue", key))
-            .or_else(|| find::<Control>("control", key))
-            .or_else(|| find::<SummonLink>("summon_link", key))
-            .or_else(|| find::<AllyMarker>("ally_marker", key))
-            .or_else(|| find::<Gear>("gear", key))
-            .or_else(|| find::<Corpse>("corpse", key))
-            .or_else(|| find::<Voice>("voice", key))
-            .or_else(|| find::<Hostility>("hostility", key))
-            .or_else(|| find::<crate::world::state::object::Lifecycle>("lifecycle", key))
-            .or_else(|| find::<ModelLevels>("model_levels", key))
-    }
 }

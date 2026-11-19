@@ -54,18 +54,4 @@ impl Waypoint {
             _ => None,
         }
     }
-
-    /// The record and field that own a key by name, where a record of the waypoint declares it (see
-    /// `Object::insert_state`).
-    pub fn owns(key: &str) -> Option<(&'static str, &'static str)> {
-        use record::Record;
-        if key == "map_note" {
-            return Some(("map_note", ""));
-        }
-        let field = key.strip_prefix("map_note.").unwrap_or(key);
-        MapNote::FIELDS
-            .iter()
-            .find(|f| f.name == field)
-            .map(|f| ("map_note", f.name))
-    }
 }

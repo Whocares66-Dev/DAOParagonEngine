@@ -1,8 +1,8 @@
 //! The ability script commands' handlers (cooldowns, the ability lists, IsConjuring, SetAbilityResult), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat;
-use crate::game::combat::script_commands::{SKILLS, TALENTS};
 use crate::game::combat::INTS;
+use crate::game::combat::script_commands::{SKILLS, TALENTS};
 use crate::gui::quickbar;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;

@@ -30,9 +30,9 @@ fn read_into(w: &mut World, p: u32, fields: &[(&'static str, i64)]) {
     read_fields(&mut crate::scripting::delivery::functions(w).game, p, &template);
 }
 
-/// A field of the placeable by its path, as its word (`Object::word`).
+/// A field of the placeable by its path, as its word (`Object::field`, then `Value::word`).
 fn word(w: &World, p: u32, key: &str) -> i32 {
-    seen(w, p).word(key).unwrap_or(0)
+    seen(w, p).field(key).and_then(|v| v.word()).unwrap_or(0)
 }
 
 /// When a placeable is made, the placeable shall immediately hold its constructor's fields: AutoRemoveKey 1, a lock of
@@ -43,7 +43,7 @@ fn a_placeable_as_made_holds_the_constructors_fields() {
     use crate::game::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
     let (w, p) = made();
     let o = seen(&w, p);
-    let field = |k: &str| o.word(k).unwrap_or(0);
+    let field = |k: &str| o.field(k).and_then(|v| v.word()).unwrap_or(0);
     let fields = [
         "placeable.lock.key.auto_remove",
         "placeable.lock.pick_lock",
@@ -297,7 +297,9 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         for o in [p, c, area] {
             match (case.field, &case.set) {
-                (Int(key), Value::Int(v)) => object(&mut w, o).set_word(key, *v),
+                (Int(key), Value::Int(v)) => {
+                    _ = object(&mut w, o).set_field(key, crate::world::state::record::Value::Int(*v))
+                }
                 (Text(key), Value::String(v)) => {
                     _ = object(&mut w, o).set_field(key, crate::world::state::record::Value::Text(v.to_string()))
                 }
@@ -369,7 +371,7 @@ fn a_rank_and_a_category_are_each_classs_own() {
     };
     read_into(&mut w, p, &[("Rank", 3), ("TreasureCategory", 13)]);
     for (key, v) in instance_state(&given(5, 7), ObjectType::Creature) {
-        object(&mut w, c).set_word(key, v);
+        object(&mut w, c).set_field(key, crate::world::state::record::Value::Int(v));
     }
     let mut ask = |command, o| call_with(&mut w, None, OBJECT_INVALID, command, &[Value::Object(o)]);
     assert_eq!(ask(GET_PLACEABLE_TREASURE_RANK, p), [Value::Int(3)]);

@@ -213,8 +213,8 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
     assert_ne!(copy, source);
     let (a, b) = (g.w.get(source).unwrap(), g.w.get(copy).unwrap());
     assert_eq!(
-        (&b.tag, &b.resref, &b.script, &b.strings),
-        (&a.tag, &a.resref, &a.script, &a.strings)
+        (&b.tag, &b.resref, &b.script, &b.name),
+        (&a.tag, &a.resref, &a.script, &a.name)
     );
     let (a, b) = (a.item.as_ref().unwrap(), b.item.as_ref().unwrap());
     assert_eq!(
@@ -282,6 +282,21 @@ fn a_copy_takes_the_sources_name() {
         .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
         .unwrap();
     assert_eq!(g.w.get(copy).unwrap().name, g.w.get(source).unwrap().name);
+}
+
+/// When an item is copied, the item shall immediately give the copy the source's plot flag.
+/// [`CCItem::CopyFrom` 0x007589D0: the byte +0x2C4 copied at 0x00758A8C..0x00758A92]
+#[test]
+fn a_copy_takes_the_sources_plot_flag() {
+    for plot in [false, true] {
+        let mut g = Bench::new();
+        let source = g.loose("sword");
+        g.w.get_mut(source).unwrap().protection.plot = plot;
+        let copy = g
+            .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
+            .unwrap();
+        assert_eq!(g.w.get(copy).unwrap().protection.plot, plot, "plot {plot}");
+    }
 }
 
 /// When an item is copied, the item shall immediately give the copy the source's valid effects only, in their order.

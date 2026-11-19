@@ -1286,9 +1286,13 @@ fn the_bar_holds_the_first_four_members_and_their_summons() {
     let (mut w, m) = party_of(4, Vec3::new(0.0, -3.0, 0.0));
     let hero = w.hero();
     let summoned_key = "creature.summon_link.is_summoned";
-    w.get_mut(m[0]).unwrap().set_word(summoned_key, 1);
+    w.get_mut(m[0])
+        .unwrap()
+        .set_field(summoned_key, crate::world::state::record::Value::Int(1));
     assert_eq!(party_bar(&w).members, [hero, m[1], m[2], m[3]], "a summoned member");
-    w.get_mut(m[0]).unwrap().set_word(summoned_key, 0);
+    w.get_mut(m[0])
+        .unwrap()
+        .set_field(summoned_key, crate::world::state::record::Value::Int(0));
     assert_eq!(
         party_bar(&w).members,
         [hero, m[0], m[1], m[2]],
@@ -1300,8 +1304,12 @@ fn the_bar_holds_the_first_four_members_and_their_summons() {
     let area = w.get(hero).unwrap().area;
     let pet = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     let key = "creature.summon_link.summoned_creature";
-    w.get_mut(m[0]).unwrap().set_word(key, pet as i32);
-    w.get_mut(m[1]).unwrap().set_word(key, -1);
+    w.get_mut(m[0])
+        .unwrap()
+        .set_field(key, crate::world::state::record::Value::Int(pet as i32));
+    w.get_mut(m[1])
+        .unwrap()
+        .set_field(key, crate::world::state::record::Value::Int(-1));
     let bar = party_bar(&w);
     assert_eq!(bar.summons, [OBJECT_INVALID, pet, OBJECT_INVALID]);
     assert_eq!(
@@ -1351,7 +1359,9 @@ fn the_bar_counts_its_living_and_selected_members() {
     assert!(set_selection_list(&mut w, &[pet], true));
     assert_eq!(counts(&w).1, 0, "a summon no slot carries");
     let key = "creature.summon_link.summoned_creature";
-    w.get_mut(m[0]).unwrap().set_word(key, pet as i32);
+    w.get_mut(m[0])
+        .unwrap()
+        .set_field(key, crate::world::state::record::Value::Int(pet as i32));
     assert_eq!(counts(&w).1, 1, "a slot's summon");
     assert!(set_selection_list(&mut w, &[m[0], pet], true));
     assert_eq!(counts(&w).1, 2, "a slot and its summon");

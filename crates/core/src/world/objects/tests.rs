@@ -2062,11 +2062,7 @@ fn begin_conversation_answers_whether_the_file_opens() {
         machine.stack().to_vec()
     };
     assert_eq!(ask(&mut world, ""), [Value::Int(0)], "no conversation of its own");
-    world
-        .get_mut(talker)
-        .unwrap()
-        .dialog
-        .conversation = "talker_own".into();
+    world.get_mut(talker).unwrap().dialog.conversation = "talker_own".into();
     assert_eq!(ask(&mut world, ""), [Value::Int(1)]);
     assert_eq!(
         ask(&mut world, "missing.dlg"),

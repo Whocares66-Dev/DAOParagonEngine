@@ -599,9 +599,9 @@ fn commands_of(w: &World, o: u32) -> &std::collections::VecDeque<crate::game::co
     &object_of(w, o).commands
 }
 
-/// The object's state words.
-fn state_of(w: &World, o: u32) -> &std::collections::HashMap<&'static str, i32> {
-    &object_of(w, o).state
+/// The object's records, each by its name.
+fn state_of(w: &World, o: u32) -> Vec<(&'static str, crate::world::state::record::Value)> {
+    object_of(w, o).records()
 }
 
 /// The holder's list as it stands: each effect's type and whether it is invalid.

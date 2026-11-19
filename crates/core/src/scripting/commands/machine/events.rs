@@ -366,9 +366,9 @@ mod tests {
             let listed = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
             let other = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
             assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(listed)]), [I(1)]);
-            let before = w.get(other).unwrap().state.clone();
+            let before = w.get(other).unwrap().records();
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(other)]);
-            assert_eq!(w.get(other).unwrap().state, before, "not in the list: no effect");
+            assert_eq!(w.get(other).unwrap().records(), before, "not in the list: no effect");
             assert_eq!(w.party_state.membership.non_party(), [listed]);
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(listed)]);
             assert!(w.party_state.membership.non_party().is_empty());

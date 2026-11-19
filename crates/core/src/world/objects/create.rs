@@ -125,7 +125,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             o.script = t.script;
             o.locals = t.locals;
             for (key, v) in t.state {
-                o.set_word(key, v);
+                o.set_field(key, crate::world::state::record::Value::Int(v));
             }
             let template_abilities = t.abilities;
             o.appearance = t.appearance;
