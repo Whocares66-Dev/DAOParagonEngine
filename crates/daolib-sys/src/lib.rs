@@ -3591,18 +3591,6 @@ pub struct Gff4Field {
     pub flags: u16,
 }
 
-impl Gff4Field {
-    /// The flag of a list (core's `kList`).
-    pub const LIST: u16 = 0x8000;
-    /// The flag of a struct (core's `kStruct`).
-    pub const STRUCT: u16 = 0x4000;
-
-    /// Whether the field is a list or a struct, which a record's walk does not read.
-    pub fn is_compound(&self) -> bool {
-        self.flags & (Self::LIST | Self::STRUCT) != 0
-    }
-}
-
 /// A struct of a [`Gff4`] file held with the file, so that it can be kept where a [`Gff4Node`]'s borrow cannot (a saved
 /// object's record, between the save's read and the object's load).
 #[derive(Clone)]
