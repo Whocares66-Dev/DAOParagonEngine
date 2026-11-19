@@ -380,6 +380,24 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         paragon_core::conversation::file::open(name, |file| self.install.read(file).ok()).is_some()
     }
 
+    /// A template's fields by name, over the file as DAOLib's GFF3 reader reads it ([`crate::fields::TemplateFields`]).
+    fn with_template_fields(
+        &self,
+        resref: &str,
+        read: &mut dyn FnMut(&dyn paragon_core::world::state::record::Source),
+    ) -> bool {
+        let Some(file) = self
+            .install
+            .read(resref)
+            .ok()
+            .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
+        else {
+            return false;
+        };
+        read(&crate::fields::TemplateFields(&file));
+        true
+    }
+
     /// A `.utc`'s or `.utp`'s script, VarTable, state, abilities and conversation as an area's
     /// spawn reads them (templates.rs's `template_script`), with its Tag, its appearance (a creature's
     /// Appearance Data/Appearance_Type, a placeable's Appearance) and its perception range

@@ -77,10 +77,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         }
         "utp" => {
             let bytes = install.read(template).ok()?;
-            let file = Placeable::parse(&bytes).ok()?;
-            // The same file by its labels, for the fields core's `world::objects::placeables::read_fields` asks by name.
-            let fields = daolib_sys::Gff3::parse(&bytes).ok()?;
-            Some(placeable_script(&file, &fields))
+            Some(placeable_script(&Placeable::parse(&bytes).ok()?))
         }
         "utm" => {
             // A store's template carries a script and a VarTable and nothing else of what the script world takes.
@@ -176,47 +173,17 @@ fn creature_script(file: &Creature) -> TemplateScript {
     }
 }
 
-/// A placeable template's script, VarTable, state, key and conversation, through core's typed view
+/// A placeable template's script, VarTable, conversation and appearance, through core's typed view
 /// (`templates::utp::Placeable`; the creature-only fields the generic access also asked of it, such as IsPlotGiver,
-/// Race and TalentList, are in no placeable template: crates/daolib-sys/tests/templates.rs). The whole-number fields
-/// `CCPlaceable::ReadFields` (0x00750370) itself reads are core's rule (`world::objects::placeables::read_fields`), given the file's fields by
-/// their labels (`fields`); what `CCObject::ReadFields` (0x0069AAD0) reads before them is listed here.
-fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScript {
-    let state = [
-        ("allegiance.group", PlaceableInt::GroupId),
-        ("allegiance.team", PlaceableInt::TeamId),
-        ("allegiance.original_team", PlaceableInt::TeamId),
-        ("protection.plot", PlaceableInt::Plot),
-    ]
-    .into_iter()
-    .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
-    // Its lock, health, trap, treasure and Useable (the interactive flag, +0x42C): the template's, which the .are
-    // instance's then stand over where it has them (`Placed::instance_state`).
-    .chain(paragon_core::world::objects::placeables::read_fields(&|label| {
-        fields.int(label)
-    }))
-    .chain(
-        file.strref(daolib_sys::PlaceableLoc::LocName)
-            .map(|s| ("name.strref", s as i32)),
-    )
-    // LocPopupText (+0x5B8): the string reference, which GetPlaceablePopupText (0x0065F2E0) resolves through the talk table
-    // when it is asked (core's scripting/commands/world/placeable_fields.rs).
-    .chain(
-        file.strref(daolib_sys::PlaceableLoc::PopupText)
-            .map(|s| ("placeable.labels.popup.strref", s as i32)),
-    )
-    .collect();
-    let strings = file
-        .text(PlaceableText::KeyName)
-        .filter(|t| !t.is_empty())
-        .map(|t| ("placeable.lock.key.name", t))
-        .into_iter()
-        .collect();
+/// Race and TalentList, are in no placeable template: crates/daolib-sys/tests/templates.rs). Its fields (the object's
+/// records and the placeable's) are read by its class's template read over the file's fields by name
+/// ([`crate::fields::TemplateFields`], core's `placeable::saved::read_fields`).
+fn placeable_script(file: &Placeable) -> TemplateScript {
     TemplateScript {
         script: file.text(PlaceableText::EventScript).unwrap_or_default(),
         locals: locals_of(file.vars()),
-        state,
-        strings,
+        state: Vec::new(),
+        strings: Vec::new(),
         // sf-creatures: the basement's cannon, bookcase, statue and phylactery talk through their Conversation.
         dialog: file.text(PlaceableText::Conversation).unwrap_or_default(),
         sound_set: String::new(),
@@ -302,21 +269,30 @@ mod tests {
         );
     }
 
-    /// A placeable's lock is its template's: the laboratory key's door keeps its KeyName, which the unlock reads, and its
-    /// flags (issue #142: the door was unlockable by nothing).
+    /// A placeable's lock is its template's, as its class reads the `.utp` by name: the laboratory key's door keeps its
+    /// KeyName, which the unlock reads, and its flags (issue #142: the door was unlockable by nothing).
     #[test]
     fn a_locked_doors_key_is_its_templates() {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        let door = template_script(&install, "bhm200ip_to_spider_cave.utp").expect("door");
-        assert_eq!(
-            door.strings,
-            [("placeable.lock.key.name", "bhm200ip_laboratory_key".to_owned())]
+        let bytes = install.read("bhm200ip_to_spider_cave.utp").expect("door");
+        let file = daolib_sys::Gff3::parse(&bytes).expect("a GFF3 file");
+        let mut world = paragon_core::world::World::default();
+        let door = world.add(
+            paragon_core::world::state::object::ObjectType::Placeable,
+            "door",
+            "bhm200ip_to_spider_cave",
+            0,
+            paragon_core::math::Vec3::ZERO,
         );
-        let state = |k: &str| door.state.iter().find(|s| s.0 == k).map(|s| s.1);
-        assert_eq!(state("placeable.lock.key_required"), Some(1));
-        assert_eq!(state("placeable.lock.key.auto_remove"), Some(1));
-        assert_eq!(state("placeable.lock.pick_lock"), Some(10000));
+        paragon_core::world::objects::placeable::saved::read_fields(
+            &mut paragon_core::scripting::delivery::functions(&mut world),
+            door,
+            &crate::fields::TemplateFields(&file),
+        );
+        let lock = &world.get(door).unwrap().placeable.as_ref().unwrap().lock;
+        assert_eq!(lock.key.name, "bhm200ip_laboratory_key");
+        assert_eq!((lock.key_required, lock.key.auto_remove, lock.pick_lock), (1, 1, 10000));
     }
 }

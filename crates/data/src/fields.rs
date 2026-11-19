@@ -1,7 +1,9 @@
-//! Core's record walkers answered from the install's files: a template's fields by name over DAOLib's GFF3 reader, a
-//! save's struct by number over its GFF4 reader, and a save's struct written through its GFF4 editor
-//! ([`paragon_core::world::state::record::Source`] and [`Sink`]). Each reads or sets what the file has at a label and
-//! knows nothing of what the field is for; a record's declaration says which label a field is and at what width.
+//! Core's record walkers answered from the install's files: a template's fields by name over DAOLib's GFF3 reader, an
+//! area's instance by name over DAOLib's typed view of it, a save's struct by number over its GFF4 reader, and a save's
+//! struct written through its GFF4 editor ([`paragon_core::world::state::record::Source`] and [`Sink`]). Each reads or sets
+//! what the file has at a label and knows nothing of what the field is for; a record's declaration or a class's handle says
+//! which label a field is and at what width. A save's placeable structs are kept with their records for the load
+//! ([`keep_placeable_structs`]) and written again by the placeable's class over DAOLib's typed writer ([`write_placeables`]).
 
 use daolib_sys::{Gff3, Gff4Editor, Gff4Node};
 use paragon_core::scripting::value::OBJECT_INVALID;
@@ -24,8 +26,38 @@ impl Source for TemplateFields<'_> {
                     text: None,
                 })
             }),
+            Width::F32 => self.0.float(name).map(|v| Value::Float(v as f32)),
+            Width::Vec3 | Width::Quat => None,
             _ => self.0.int(name).map(|v| Value::Int(width.narrow(v))),
         }
+    }
+}
+
+/// An area's instance of an object (`.are`'s placeable or creature struct) by name, for the fields DAOLib's typed view of
+/// it carries ([`daolib_sys::InstanceFields`]): the instance's read (`CCPlaceable::ReadFields` 0x00750370 with flag 2) asks
+/// it as it asks a template. A field the view does not carry is none, as one the instance lacks.
+pub struct InstanceFields<'a>(pub &'a daolib_sys::InstanceFields);
+
+impl Source for InstanceFields<'_> {
+    fn get(&self, label: Label, width: Width) -> Option<Value> {
+        let Label::Name(name) = label else {
+            return None;
+        };
+        let f = self.0;
+        let int = match name {
+            "InteractRadius" => return f.interact_radius.map(Value::Float),
+            "TreasureCategory" => f.treasure_category,
+            "PickLock" => f.pick_lock,
+            "TrapDetection" => f.trap_detection,
+            "TrapDisarm" => f.trap_disarm,
+            "IsSelectable" => f.is_selectable.map(i32::from),
+            "Trackable" => f.trackable,
+            "TeamId" => f.team,
+            "Rank" => f.rank,
+            "Useable" => f.useable.map(i32::from),
+            _ => None,
+        };
+        int.map(|v| Value::Int(width.narrow(i64::from(v))))
     }
 }
 
@@ -48,6 +80,11 @@ impl Source for SaveFields<'_> {
                     strref: (strref != OBJECT_INVALID).then_some(strref as i32),
                     text: self.0.tlk_text(number).filter(|t| !t.is_empty()),
                 }))
+            }
+            Width::F32 => self.0.float(number).map(Value::Float),
+            Width::Vec3 | Width::Quat => {
+                let floats = self.0.floats(number);
+                (Some(floats.len()) == width.floats()).then_some(Value::Floats(floats))
             }
             _ => self.0.int(number).map(|v| Value::Int(width.narrow(v))),
         }
@@ -73,7 +110,7 @@ impl Sink for SaveStruct<'_, '_> {
             Width::U8 => i64::from(v as u8),
             Width::U16 => i64::from(v as u16),
             Width::U32 => i64::from(v as u32),
-            Width::I16 | Width::I32 | Width::Text | Width::Tlk => i64::from(v),
+            _ => i64::from(v),
         };
         match value {
             Value::Text(t) => self.editor.string(&self.at, number, t),
@@ -84,9 +121,80 @@ impl Sink for SaveStruct<'_, '_> {
             Value::Object(o) => self
                 .editor
                 .number(&self.at, number, i64::from(o.unwrap_or(OBJECT_INVALID))),
+            Value::Float(v) => self.editor.floats(&self.at, number, &[*v]),
+            Value::Floats(v) => self.editor.floats(&self.at, number, v),
             other => other
                 .word()
                 .is_some_and(|v| self.editor.number(&self.at, number, whole(v))),
         }
     }
+}
+
+/// Each placeable struct of the save's area kept with its record, matched by its ObjectID: the struct the placeable's load
+/// reads its fields from ([`paragon_core::world::objects::placeable::saved::load_from_struct`]). The area is the save's
+/// ARE1 of the same tag (its list 16010); a record no struct matches keeps none.
+pub fn keep_placeable_structs(file: &std::sync::Arc<daolib_sys::Gff4>, area: &mut daolib_sys::save::SavedArea) {
+    use paragon_core::save::labels;
+    let Some(node) = file
+        .root()
+        .into_iter()
+        .flat_map(|r| r.list(labels::AREA_LIST))
+        .find(|a| a.string(labels::TAG).is_some_and(|t| t.eq_ignore_ascii_case(&area.tag)))
+    else {
+        return;
+    };
+    let by_id: std::collections::HashMap<u32, Gff4Node<'_>> = node
+        .list(labels::AREA_PLACEABLES)
+        .into_iter()
+        .filter_map(|p| Some((p.int(labels::OBJECT_ID)? as u32, p)))
+        .collect();
+    for p in &mut area.placeables {
+        p.fields = by_id.get(&p.id).and_then(|n| n.owned(file));
+    }
+}
+
+/// A save's bytes with each placeable struct of every area written again by the placeable's class from the world
+/// ([`paragon_core::world::objects::placeable::saved::save_to_struct`]), over what DAOLib's typed writer wrote: a struct whose
+/// ObjectID is a placeable of the world made from the struct's template. Its lists (items, effects, variables, commands)
+/// are the typed writer's, in the same struct. Each other struct is left as it is.
+pub fn write_placeables(bytes: &[u8], world: &paragon_core::world::World) -> Result<Vec<u8>, String> {
+    use paragon_core::save::labels;
+    use paragon_core::world::state::object::ObjectType;
+    let file = daolib_sys::Gff4::parse(bytes).map_err(|e| e.to_string())?;
+    let root = file.root().ok_or("the save has no top struct")?;
+    let mut editor = file.editor().map_err(|e| e.to_string())?;
+    for area in root.list(labels::AREA_LIST) {
+        for at in area.list(labels::AREA_PLACEABLES) {
+            let Some(id) = at.int(labels::OBJECT_ID).map(|v| v as u32) else {
+                continue;
+            };
+            let template = at.string(labels::TEMPLATE_RES_REF).unwrap_or_default();
+            if !world
+                .get(id)
+                .is_some_and(|o| o.kind == ObjectType::Placeable && o.resref.eq_ignore_ascii_case(&template))
+            {
+                continue;
+            }
+            paragon_core::world::objects::placeable::saved::save_to_struct(
+                world,
+                id,
+                &mut SaveStruct {
+                    at,
+                    editor: &mut editor,
+                },
+                &mut ListsOfTheTypedWriter,
+            );
+        }
+    }
+    Ok(editor.bytes())
+}
+
+/// The lists of a struct DAOLib's typed writer wrote: each is in the struct already.
+struct ListsOfTheTypedWriter;
+
+impl paragon_core::world::state::object::saved::SaveLists for ListsOfTheTypedWriter {
+    fn effects(&mut self, _: &paragon_core::world::World, _: u32, _: &mut dyn Sink) {}
+    fn variables(&mut self, _: &paragon_core::world::World, _: u32, _: &mut dyn Sink) {}
+    fn commands(&mut self, _: &paragon_core::world::World, _: u32, _: &mut dyn Sink) {}
+    fn items(&mut self, _: &paragon_core::world::World, _: u32, _: &mut dyn Sink) {}
 }
