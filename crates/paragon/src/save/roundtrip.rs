@@ -226,13 +226,13 @@ fn install() -> Option<(std::path::PathBuf, Arc<daolib_sys::Index>)> {
 }
 
 /// A save of the original restored into the script world and captured again (the campaign, the hero, the party and the
-/// area the party is in).
-fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
+/// area the party is in), with the world it was captured from.
+fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     let (game, install) = install()?;
     let save = savegame::open(name).ok()?;
     let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
     let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0);
-    let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
+    let saved_area = savegame::read_area(&save, &save.campaign.entry_area).expect("the entry area");
     let area = put_area(&mut world, &saved_area, &install);
     paragon_core::game::party::membership::adopt_party(&mut world, area);
     // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
@@ -252,7 +252,14 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     crate::save::savewrite::with_areas(&mut again);
     crate::save::savewrite::quirks(&mut again, &|_| false);
     let original = std::fs::read(daolib_sys::save::find_save(name)?).expect("read");
-    Some((again, original))
+    Some((again, original, world))
+}
+
+/// The capture written over `base` as a save's write writes it (savewrite.rs's `write_slot`): DAOLib's typed writer, then
+/// each placeable's own struct by its class.
+fn written(again: &Save, world: &World, base: &[u8]) -> Vec<u8> {
+    let typed = again.write_original(base).expect("written");
+    paragon_data::fields::write_placeables(&typed.bytes, world).expect("the placeables written")
 }
 
 fn report(before: &Save, after: &Save) -> BTreeMap<String, (usize, String)> {
@@ -292,15 +299,15 @@ fn names() -> Vec<String> {
 fn a_save_restored_and_captured_is_the_save() {
     let mut wrong = Vec::new();
     for name in names() {
-        let Some((again, original)) = captured(&name) else {
+        let Some((again, original, world)) = captured(&name) else {
             continue;
         };
-        let written = again.write_original(&original).expect("written");
-        keep("paragon.das", &written.bytes);
+        let written = written(&again, &world, &original);
+        keep("paragon.das", &written);
         eprintln!("{name}");
         let out = report(
             &Save::parse(&original).expect("base"),
-            &Save::parse(&written.bytes).expect("reads"),
+            &Save::parse(&written).expect("reads"),
         );
         wrong.extend(
             out.keys()
@@ -316,17 +323,15 @@ fn a_save_restored_and_captured_is_the_save() {
 #[test]
 fn a_save_written_over_the_blank_is_listed_against_the_save() {
     for name in names() {
-        let Some((again, original)) = captured(&name) else {
+        let Some((again, original, world)) = captured(&name) else {
             continue;
         };
-        let written = again
-            .write_original(&daolib_sys::save::blank().expect("blank"))
-            .expect("written");
-        keep("blank.das", &written.bytes);
+        let written = written(&again, &world, &daolib_sys::save::blank().expect("blank"));
+        keep("blank.das", &written);
         eprintln!("{name}");
         report(
             &Save::parse(&original).expect("base"),
-            &Save::parse(&written.bytes).expect("reads"),
+            &Save::parse(&written).expect("reads"),
         );
     }
 }
@@ -355,17 +360,15 @@ fn a_das_reloads_with_what_the_json_keeps() {
     // JSON where the file has an empty list, which both say as no command under way.
     let mut lost = Vec::new();
     for name in names() {
-        let Some((again, _)) = captured(&name) else {
+        let Some((again, _, world)) = captured(&name) else {
             continue;
         };
         // The JSON writer's file, read as a load reads it.
         let json = serde_json::to_vec(&again).expect("json");
         let from_json: Save = serde_json::from_slice(&json).expect("json reads");
-        let written = again
-            .write_original(&daolib_sys::save::blank().expect("blank"))
-            .expect("written");
+        let written = written(&again, &world, &daolib_sys::save::blank().expect("blank"));
         eprintln!("{name}");
-        let out = report(&from_json, &Save::parse(&written.bytes).expect("reads"));
+        let out = report(&from_json, &Save::parse(&written).expect("reads"));
         lost.extend(
             out.keys()
                 .filter(|p| LISTS.iter().any(|l| p.starts_with(l)) && !KNOWN.iter().any(|k| p.starts_with(k)))

@@ -38,15 +38,6 @@ pub fn with_install_data<T>(
     answer
 }
 
-/// A placeable given its template's items as its load gives them (paragon_core's give_placeable_items).
-/// No script runs.
-pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, placeable: u32, utp: &str) {
-    let data = InstallData::new(install, None);
-    let mut functions = paragon_core::scripting::delivery::functions(world);
-    functions.game.tables = Some(&data);
-    paragon_core::game::items::give_placeable_items(&mut functions.game, placeable, utp);
-}
-
 /// A dead creature's lootable body bag ([`paragon_core::game::items::loot::lootable_body_bag`]) with the install's state controllers.
 pub(crate) fn lootable_body_bag(world: &World, install: &daolib_sys::Index, creature: u32) -> Option<u32> {
     let data = InstallData::new(install, None);
@@ -219,6 +210,14 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 
     fn object_template(&self, resref: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
         self.files.object_template(resref)
+    }
+
+    fn with_template_fields(
+        &self,
+        resref: &str,
+        read: &mut dyn FnMut(&dyn paragon_core::world::state::record::Source),
+    ) -> bool {
+        self.files.with_template_fields(resref, read)
     }
 
     fn store_template(&self, resref: &str) -> Option<paragon_core::game::store::StoreTemplate> {

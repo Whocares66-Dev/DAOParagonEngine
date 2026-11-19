@@ -485,11 +485,6 @@ fn make_area_contents(
                 o.insert_state(paragon_core::world::state::object::NO_MODEL, 1);
             }
         }
-        // Its template's items, made by the template's load before the object is added to the area (exe 0x007503a0
-        // calling 0x00761ec0); a restored one's inventory is the save's.
-        if placed.saved.is_none() {
-            crate::scripting::install_data::give_placeable_items(&mut world.0, &install.0, object, &placed.template);
-        }
         let template = {
             let _phase = daolib_sys::profile::phase("template_script utp");
             paragon_data::templates::template_script(&install.0, &format!("{}.utp", placed.template))
@@ -504,12 +499,6 @@ fn make_area_contents(
             }
             o.script = t.script;
             o.locals = t.locals;
-            for (key, v) in t.state {
-                o.set_word(key, v);
-            }
-            for (key, text) in t.strings {
-                o.set_text(key, text);
-            }
             // Its Appearance, for its state controller (paragon-core's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
             // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
@@ -521,27 +510,30 @@ fn make_area_contents(
             }
             placed.set_vars(&mut o.locals);
         }
-        // Its own fields over its template's, as the engine's load sets them: 0x0074EFE0 reads the template
-        // (slot +0x1C0, 0x0074F0BE), then the .are instance's struct with CCPlaceable's field reader (slot +0x5C, flag 2,
-        // 0x0074F0FA) = 0x00750370, whose CCObject part 0x0069AAD0 reads TeamId (to +0x3C0/+0x3C4) and whose own part
-        // reads Rank (to +0x6BC), PickLock, TreasureCategory, the trap difficulties and Useable, each with the current
-        // value as the default (0x00A37050), so a field the instance has replaces the template's and one it lacks leaves
-        // it (area.rs's instance_state; #275). The Circle tower's second floor's barriers are team 134 in the .are and -1
-        // in cir210ip_barrier.utp; the area script drops them on the blood mages' TEAM_DESTROYED with
-        // UT_TeamAppears(134, FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam (#268). Useable is the engine's
-        // interactive flag (+0x42C), which a script reads with GetObjectInteractive (the Fade's portal, fire and weapon
-        // racks are 0 in the .are; Eluvian's GetObjectInteractive agrees): the portal's spawn script picks its effect on
-        // it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
-        if let Some(o) = world.0.get_mut(object) {
-            for (key, v) in placed.instance_state(o.kind) {
-                o.set_word(key, v);
+        // Its fields as the engine's load reads them (`CCPlaceable::LoadFromAreaInstance` 0x0074EFE0): the template's
+        // (slot +0x1C0 at 0x0074F0BE) by its class's reader (`CCPlaceable::ReadFields` 0x00750370, core's
+        // `placeable::saved::read_fields`), with the template's items at its end (0x007503A0 calling 0x00761EC0: a restored
+        // one's inventory is the save's), then the .are instance's struct by the same reader (slot +0x5C, flag 2, 0x0074F0FA),
+        // each field with the current value as the default: a field the instance has replaces the template's and one it
+        // lacks leaves it (#275). The Circle tower's second floor's barriers are team 134 in the .are and -1 in
+        // cir210ip_barrier.utp; the area script drops them on the blood mages' TEAM_DESTROYED with UT_TeamAppears(134,
+        // FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam (#268). Useable is the engine's interactive flag
+        // (+0x42C), which a script reads with GetObjectInteractive (the Fade's portal, fire and weapon racks are 0 in the
+        // .are; Eluvian's GetObjectInteractive agrees): the portal's spawn script picks its effect on it
+        // (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            let utp = format!("{}.utp", placed.template);
+            if let Some(d) = f.game.tables {
+                d.with_template_fields(&utp, &mut |s| {
+                    paragon_core::world::objects::placeable::saved::read_fields(f, object, s)
+                });
             }
-            // Its InteractRadius (+0x3CC), which CCObject's part of the reader (0x0069AAD0) reads with the current value as
-            // the default: the instance's where it has one (no .utp has the field), else the constructor's 0.
-            if let Some(r) = placed.fields.interact_radius {
-                o.interaction_radius = r;
+            if placed.saved.is_none() {
+                paragon_core::game::items::give_placeable_items(&mut f.game, object, &placed.template);
             }
-        }
+            let instance = paragon_data::fields::InstanceFields(&placed.fields);
+            paragon_core::world::objects::placeable::saved::read_fields(f, object, &instance); // CALL 0x0074F0FA
+        });
         // The rest of CCObject's part of the reader (0x0069AAD0, called by the placeable's ReadFields at 0x007503C9) over the
         // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction
         // block, GroupId, AILevel and Conversation, each only where the instance has it.

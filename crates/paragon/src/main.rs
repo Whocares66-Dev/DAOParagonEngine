@@ -263,7 +263,10 @@ fn main() -> AppExit {
         Ok(mut area) => {
             // The creatures the graphics detail chooses (VideoOptions.GraphicsDetailLevel, ClientOptions +0x4F0; #438).
             let detail = render::shadow::graphics_detail();
-            if let Some(saved) = loaded.as_ref().and_then(|l| l.save.area(&area.tag)) {
+            if let Some(saved) = loaded
+                .as_ref()
+                .and_then(|l| save::savegame::read_area(&l.save, &area.tag))
+            {
                 save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
             } else {
                 area.select_creatures(detail);

@@ -128,6 +128,9 @@ pub struct Target<'a> {
     /// `SaveGame::CreateSlotFolder` 0x006460E0 makes one at 0x0064611C only while the name's length field (+0x2C) is
     /// zero); none with no `characters`.
     pub hero_folder: Option<&'a str>,
+    /// The world the save is of, whose placeables write their own structs over what DAOLib's typed writer wrote
+    /// (`CCPlaceable::SaveToStruct` 0x0074D600, paragon-data's `write_placeables`); none: the typed writer's alone.
+    pub objects: Option<&'a paragon_core::world::World>,
 }
 
 /// The hero folder name of the running game: set from the save it was loaded from, or by its first own save, as the
@@ -219,7 +222,10 @@ pub fn write_slot(
     };
     with_areas(&mut save);
     quirks(&mut save, deactivating);
-    let written = save.write_original(&original).map_err(|e| e.to_string())?;
+    let mut written = save.write_original(&original).map_err(|e| e.to_string())?;
+    if let Some(world) = target.objects {
+        written.bytes = paragon_data::fields::write_placeables(&written.bytes, world)?;
+    }
     // The metadata: the base's through core's SaveMeta::Write with this one's fields set (the base's area name where this
     // has none; the story and the file's other fields ride along), or the blank's with all of it set.
     let met_path = match base_folder {
@@ -494,7 +500,10 @@ pub fn save_original(
         name,
         &deactivating,
         meta,
-        &Target::default(),
+        &Target {
+            objects: Some(script),
+            ..Target::default()
+        },
     )
 }
 
@@ -541,6 +550,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
                 characters: Some(&root),
                 replace: true,
                 hero_folder: Some(hero),
+                objects: Some(script),
             };
             write_slot(save, base.as_deref(), Some(&slot), name, &deactivating, meta, &target)
         },
@@ -751,6 +761,7 @@ mod tests {
                     characters: Some(&dir),
                     replace,
                     hero_folder: Some("TestHero"),
+                    objects: None,
                 },
             )
         };
@@ -799,6 +810,7 @@ mod tests {
                 characters: Some(characters),
                 replace: true,
                 hero_folder: Some("TestHero"),
+                objects: None,
             },
         )
     }
@@ -822,6 +834,7 @@ mod tests {
                 characters: Some(&dir),
                 replace: true,
                 hero_folder: None,
+                objects: None,
             },
         );
         assert!(written.is_err());

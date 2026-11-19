@@ -416,150 +416,118 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     f.game.world.truncate_queue(queued);
 }
 
-/// A placeable's saved state: its state (open, closed, ...), whether it can be used, its health,
-/// what it holds, its variables and effects.
+/// A placeable's saved struct over the object its template and its instance made: its class's load
+/// (`CCPlaceable::LoadFromStruct` 0x0074FE30, core's `placeable::saved::load_from_struct`) over the struct the record was
+/// read from where it was read from an original's file, else over the record by label ([`PlaceableRecord`]: Paragon's own
+/// saves and the areas left in this game); its lists (effects, variables, commands, items) from the record, at their places
+/// ([`PlaceableLists`]).
 pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
-    // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
-    // restored below or listed with its reason.
-    let SavedPlaceable {
-        plot_giver: _,
-        active: _,
-        position: _,
-        orientation: _,
-        state: _,
-        useable: _,
-        immortal: _,
-        plot: _,
-        health: _,
-        max_health: _,
-        event_script: _,
-        items: _,
-        treasure_group: _,
-        rank: _,
-        team: _,
-        pick_lock: _,
-        trap_detected: _,
-        detect_check: _,
-        disarm_check: _,
-        body_bag: _,
-        lootable_object: _,
-        lootable_appearance: _,
-        interaction_radius,
-        effects: _,
-        vars: _,
-        commands: _,
-        current_command: _,
-        current_subactions: _,
-        id: _,          // the caller keys the object
-        template: _,    // the caller makes the object from it
-        tag: _,         // the caller names the object
-        max_items,      // MaxItems (16226), read before the list (0x007CA990); None where the record has none
-        name_strref: _, // not restored: the name is the template's
-    } = p;
+    use paragon_core::world::objects::placeable::saved::load_from_struct;
     let queued = f.game.world.queue_len();
-    // `CCPlaceable::LoadFromStruct` (0x0074FE30), in its order. Its state first (16100, +0x658, `GetUInt16` at 0x0074FE5A),
-    // before the base's load: stored with no transition.
-    if let Some(placeable) = f.game.world.get_mut(id).and_then(|o| o.placeable.as_mut()) {
-        placeable.load(p.state.max(0));
-    }
-    // `CCObject::LoadFromStruct` (0x00698ED0, CALL at 0x0074FE65): the position and orientation, the effects, Active,
-    // Immortal, Plot, the variables, the event script, the team, the interaction radius, then the commands.
-    if let Some(o) = f.game.world.get_mut(id) {
-        o.position = paragon_core::math::Vec3::from_array(p.position);
-        o.load_rotation(paragon_core::math::Quat::from_array(p.orientation));
-        o.effects = p.effects.iter().map(effect_of).collect();
-        o.set_loaded_active(p.active);
-        paragon_core::game::effects::visuals::make_loaded(o);
-    }
-    paragon_core::world::creature::immortal::restore_immortal(f.game.world, id, p.immortal.into());
-    if let Some(o) = f.game.world.get_mut(id) {
-        o.protection.plot = p.plot;
-        set_vars(&mut o.locals, &p.vars);
-        if !p.event_script.is_empty() {
-            o.script = p.event_script.clone();
-        }
-        o.allegiance.team = p.team;
-        // InteractionRadius (16262, +0x3CC) where the struct has it, over the instance's (`HasField`, then `GetFloat` with
-        // the current value as the default).
-        if let Some(radius) = *interaction_radius {
-            o.interaction_radius = radius;
-        }
-    }
-    crate::save::savecommand::restore_commands(
-        f.game.world,
-        id,
-        p.current_command.as_ref(),
-        &p.commands,
-        p.current_subactions.as_deref(),
-    );
-    // MaxHealth (16252, +0x670) through SetMaxHealth (slot 0x12C, CALL EDX at 0x0074FE96), a plain store (0x00750F70).
-    if let Some(h) = f.game.world.get_mut(id).and_then(|o| o.placeable.as_mut()) {
-        h.durability.max_health = p.max_health as i32;
-    }
-    // Its health (+0x66C; a gate bashed down stays down after a load, #296) through `SetCurrentHealth(v, 1)` (slot 0x124,
-    // CALL at 0x0074FEC6): below 1 an empty placeable is made not interactive, and the walk patch's lift of a type removed
-    // when dead finds no grid, the placeable not yet in its area.
-    f.set_placeable_current_health(id, p.health as i32);
-    // The Useable byte (0x3EE6) over it through `SetObjectInteractive` (CALL 0x0069BA70 at 0x0074FEEB): the byte, then the
-    // marker its class shows or takes away.
-    paragon_core::game::effects::shimmer::set_object_interactive(&mut f.game, id, p.useable);
-    // The body-bag flag (0x40D9) goes through `SetIsBodyBag` (CALL 0x0074BD70 at 0x0074FF15) whatever it is: a bag is
-    // hidden and anything else shown, at once, and the flag (+0x600) kept as saved.
-    paragon_core::world::objects::placeables::set_is_body_bag(f.game.world, id, p.body_bag.into());
-    if let Some(o) = f.game.world.get_mut(id)
-        && let Some(h) = o.placeable.as_mut()
-    {
-        // A body bag's corpse (+0x664, LootableObjectId, 0x0074FF30): the link a take and the decay step follow, read
-        // whatever the flag, as it is saved whatever the flag (0x0074D600).
-        if let Some(creature) = p.lootable_object {
-            h.container.lootable_object = Some(creature);
-        }
-        // Rank (+0x6BC), PickLock (+0x5E0) and TreasureCategory (+0x6C0), each where the struct has it.
-        h.container.treasure_rank = p.rank;
-        h.lock.pick_lock = p.pick_lock;
-        h.container.treasure_category = p.treasure_group;
-        // Its corpse's appearance (+0x668, LootableCreatureAppearanceType): what names the model a decayed bag is drawn
-        // and met by (`level::corpse_model_of`), kept by the save as the engine's is: stored as read, 0 too, where the
-        // struct has the field (`HasField` at 0x0074FFB1, `GetUInt16` stored at 0x0074FFCD).
-        if let Some(appearance) = p.lootable_appearance {
-            h.container.body_bag_appearance = appearance.into();
-        }
-    }
-    // IsPlotGiver (16455) through the object's SetPlotGiver (slot 0x188, CALL EDX at 0x0075000B).
-    if let Some(o) = f.game.world.get_mut(id) {
-        o.set_plot_giver(p.plot_giver);
-    }
-    if let Some(h) = f.game.world.get_mut(id).and_then(|o| o.placeable.as_mut()) {
-        // A trap found (16259, +0x5EC, stored at 0x0075003B): the glow and the trap's getters follow it.
-        h.load_trap_detected(p.trap_detected.into());
-        // The trap's detection and disarm difficulties (16260 +0x644, 16261 +0x648) where the struct has them: else the
-        // template's stay.
-        if let Some(d) = p.detect_check {
-            h.trap.checks.detection = d;
-        }
-        if let Some(d) = p.disarm_check {
-            h.trap.checks.disarm = d;
-        }
-    }
-    // The item list (16223, the inventory's load at 0x007500AB, `ListItemLocation::LoadItemList` 0x007CA990) with the
-    // interactive byte taken before it (0x0075008B) and put back after it (0x007500AD). The list's load reads MaxItems with
-    // the current limit as its default and sets whatever it reads, 0 and below (unlimited) included: no test before the
-    // setter (slot 0x54, at 0x007CA9C6).
-    let interactive = f.game.world.get(id).is_some_and(|o| o.interaction.interactive);
-    if let Some(slots) = *max_items {
-        f.game.world.set_max_slots(id, slots); // CALL 0x007CA9C6
-    }
-    for item in &p.items {
-        let saved = item_of(item);
-        paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, Holding::Pack);
-        // Each item's add tells the placeable (`ItemLocation::Add` 0x00762240, the owner told at 0x00762589), whose
-        // `OnItemAdded` (0x0074BE00) makes it interactive: the marker its class shows is given, the byte put back below.
-        paragon_core::game::effects::shimmer::set_object_interactive(&mut f.game, id, true);
-    }
-    if let Some(o) = f.game.world.get_mut(id) {
-        o.interaction.interactive = interactive;
+    let mut lists = PlaceableLists(p);
+    match &p.fields {
+        Some(fields) => load_from_struct(f, id, &paragon_data::fields::SaveFields(fields.node()), &mut lists),
+        None => load_from_struct(f, id, &PlaceableRecord(p), &mut lists),
     }
     f.game.world.truncate_queue(queued);
+}
+
+/// A placeable's record of Paragon's own model as the PLC1 struct it stands for, by label: what DAOLib's typed reader and
+/// Paragon's JSON keep of each field. A field the record keeps as absent (none) is absent here, as a struct without it.
+pub struct PlaceableRecord<'a>(pub &'a SavedPlaceable);
+
+impl paragon_core::world::state::record::Source for PlaceableRecord<'_> {
+    fn get(
+        &self,
+        label: paragon_core::world::state::record::Label,
+        width: paragon_core::world::state::record::Width,
+    ) -> Option<paragon_core::world::state::record::Value> {
+        use paragon_core::save::labels as l;
+        use paragon_core::world::state::object::TlkString;
+        use paragon_core::world::state::record::{Label, Value};
+        let p = self.0;
+        let Label::Number(label) = label else { return None };
+        let int = match label {
+            l::POSITION => return Some(Value::Floats(p.position.to_vec())),
+            l::ORIENTATION => return Some(Value::Floats(p.orientation.to_vec())),
+            l::TEMPLATE_RES_REF => return Some(Value::Text(p.template.clone())),
+            l::OBJECT_TAG => return Some(Value::Text(p.tag.clone())),
+            l::OBJECT_EVENT_SCRIPT => return Some(Value::Text(p.event_script.clone())),
+            l::OBJECT_INTERACTION_RADIUS => return p.interaction_radius.map(Value::Float),
+            l::OBJECT_NAME => {
+                return p.name_strref.map(|s| {
+                    Value::Tlk(TlkString {
+                        strref: Some(s as i32),
+                        text: None,
+                    })
+                });
+            }
+            l::OBJECT_ID => Some(p.id as i32),
+            l::AREA_PLACEABLE_STATE => Some(p.state.max(0)),
+            l::AREA_PLACEABLE_USEABLE => Some(i32::from(p.useable)),
+            l::OBJECT_ACTIVE => Some(i32::from(p.active)),
+            l::OBJECT_IMMORTAL => Some(i32::from(p.immortal)),
+            l::OBJECT_PLOT => Some(i32::from(p.plot)),
+            l::OBJECT_HEALTH => Some(p.health as i32),
+            l::OBJECT_MAX_HEALTH => Some(p.max_health as i32),
+            l::OBJECT_TREASURE_GROUP => Some(p.treasure_group),
+            l::OBJECT_RANK => Some(p.rank),
+            l::TEAM_ID => Some(p.team),
+            l::OBJECT_PICK_LOCK => Some(p.pick_lock),
+            l::OBJECT_TRAP_DETECTED => Some(i32::from(p.trap_detected)),
+            l::OBJECT_DC_DETECT_CHECK => p.detect_check,
+            l::OBJECT_DC_DISARM_CHECK => p.disarm_check,
+            l::IS_BODYBAG => Some(i32::from(p.body_bag)),
+            l::LOOTABLE_OBJECT_ID => p.lootable_object.map(|o| o as i32),
+            l::OBJECT_LOOTABLE_CREATURE_APPEARANCE_TYPE => p.lootable_appearance.map(i32::from),
+            l::IS_PLOT_GIVER => Some(i32::from(p.plot_giver)),
+            _ => None,
+        };
+        int.map(|v| Value::Int(width.narrow(i64::from(v))))
+    }
+}
+
+/// A placeable's lists as its record keeps them, each loaded where its class's load reads it.
+pub struct PlaceableLists<'a>(pub &'a SavedPlaceable);
+
+impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_> {
+    fn effects(&mut self, f: &mut Functions<'_>, id: u32) {
+        if let Some(o) = f.game.world.get_mut(id) {
+            o.effects = self.0.effects.iter().map(effect_of).collect();
+        }
+    }
+
+    fn variables(&mut self, f: &mut Functions<'_>, id: u32) {
+        if let Some(o) = f.game.world.get_mut(id) {
+            set_vars(&mut o.locals, &self.0.vars);
+        }
+    }
+
+    fn commands(&mut self, f: &mut Functions<'_>, id: u32) {
+        let p = self.0;
+        crate::save::savecommand::restore_commands(
+            f.game.world,
+            id,
+            p.current_command.as_ref(),
+            &p.commands,
+            p.current_subactions.as_deref(),
+        );
+    }
+
+    /// MaxItems (16226) read before the list with the current limit as its default and set whatever it reads, 0 and below
+    /// (unlimited) included (`ListItemLocation::LoadItemList` 0x007CA990, slot 0x54 at 0x007CA9C6, no test before it); then
+    /// each item, whose add tells the placeable (`ItemLocation::Add` 0x00762240, the owner told at 0x00762589), whose
+    /// `OnItemAdded` (0x0074BE00) makes it interactive: the marker its class shows is given.
+    fn items(&mut self, f: &mut Functions<'_>, id: u32) {
+        if let Some(slots) = self.0.max_items {
+            f.game.world.set_max_slots(id, slots); // CALL 0x007CA9C6
+        }
+        for item in &self.0.items {
+            let saved = item_of(item);
+            paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, Holding::Pack);
+            paragon_core::game::effects::shimmer::set_object_interactive(&mut f.game, id, true);
+        }
+    }
 }
 
 /// A store the save kept, loaded over its template: the record handed to core's store load (`Store::LoadFromAreaStruct`

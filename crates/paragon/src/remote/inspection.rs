@@ -142,6 +142,8 @@ fn record_json(v: &paragon_core::world::state::record::Value) -> Value {
         V::MaybeFlag(b) => json!(b),
         V::Text(t) => json!(t),
         V::Tlk(t) => json!({ "strref": t.strref, "text": t.text }),
+        V::Float(f) => json!(f),
+        V::Floats(f) => json!(f),
         V::Record(fields) => Value::Object(fields.iter().map(|(n, v)| ((*n).to_owned(), record_json(v))).collect()),
     }
 }

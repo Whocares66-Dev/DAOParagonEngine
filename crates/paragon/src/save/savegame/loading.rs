@@ -168,7 +168,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
         .0
         .interface
         .graphics_detail_level;
-    if let Some(saved) = save.area(&area.tag) {
+    if let Some(saved) = crate::save::savegame::read_area(&save, &area.tag) {
         overlay_area(&mut area, &saved, detail);
     } else {
         area.select_creatures(detail);
