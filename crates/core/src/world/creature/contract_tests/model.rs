@@ -95,7 +95,7 @@ fn a_level_swap_refreshes_the_synced_partners_record_and_its_own() {
     let slot = |w: &World, o: u32| w.sync_align(o).and_then(|s| s.record()).and_then(|r| r.a);
     assert_eq!((slot(&w, a), slot(&w, b)), (None, None), "fixture");
     for c in [a, b] {
-        w.get_mut(c).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.get_mut(c).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
     }
     model_callback(&mut w, b, MODEL_LEVEL_SWAPPED);
     assert_eq!(slot(&w, a), Some(HOOK_ID as u32), "the partner's record, bound to b");

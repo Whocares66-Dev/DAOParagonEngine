@@ -533,7 +533,7 @@ pub(crate) fn update_look_at(
                 let Some(o) = object.and_then(|o| world.0.get(o)) else {
                     return Some(at.translation + Vec3::Z * NO_MODEL_EYES);
                 };
-                let pose = o.creature_data().map(ModelPose::of);
+                let pose = o.creature_data().map(|_| ModelPose::of(&o.posed));
                 Some(
                     get_model_placement(pose.as_ref(), None, at.translation.core(), at.rotation.core())
                         .position
@@ -601,8 +601,9 @@ pub(crate) fn update_look_at(
         // Its eyes (`GetObjectEyePlacement` 0x006CABF0): its model's hook 5, 6 or 1 as the model was last posed, with the
         // model's rotation and the offset the hook gives, else its own place and facing.
         let pose = object
-            .and_then(|o| world.0.creature(o))
-            .map(ModelPose::of)
+            .and_then(|o| world.0.get(o))
+            .filter(|o| o.creature_data().is_some())
+            .map(|o| ModelPose::of(&o.posed))
             .filter(|pose| !pose.hooks.is_empty());
         let placement = object_eye_placement(
             pose.as_ref(),

@@ -597,16 +597,16 @@ pub struct ModelPose {
 }
 
 impl ModelPose {
-    /// The pose the host wrote into a creature's data; a hook with no rotation given is no turn.
-    pub fn of(creature: &crate::game::combat::CreatureData) -> Self {
+    /// The pose the app's performer wrote into an object; a hook with no rotation given is no turn.
+    pub fn of(posed: &crate::world::state::posed::Posed) -> Self {
         Self {
-            hooks: creature
+            hooks: posed
                 .crust_nodes
                 .iter()
                 .enumerate()
-                .map(|(i, (id, at))| (*id, *at, creature.crust_turns.get(i).map_or(Quat::IDENTITY, |q| *q)))
+                .map(|(i, (id, at))| (*id, *at, posed.crust_turns.get(i).map_or(Quat::IDENTITY, |q| *q)))
                 .collect(),
-            turn: creature.model_turn.unwrap_or(Quat::IDENTITY),
+            turn: posed.model_turn.unwrap_or(Quat::IDENTITY),
         }
     }
 }
@@ -723,7 +723,7 @@ pub fn get_model_placement(
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
     let o = world.get(object)?;
     // An object of another class holds no model pose: its own place.
-    let pose = o.creature_data().map(ModelPose::of);
+    let pose = o.creature_data().map(|_| ModelPose::of(&o.posed));
     // The flat unit direction of its facing (`Vector3::FromAngle` 0x004EAE30 of `ToAngle`'s degrees).
     let facing = Vec3::from_angle(o.facing());
     Some(object_eye_placement(pose.as_ref(), o.position, facing, None, aim).position)
@@ -3457,7 +3457,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
-        world.get_mut(creature).unwrap().creature.crust_nodes = vec![
+        world.get_mut(creature).unwrap().posed.crust_nodes = vec![
             (1, Vec3::new(1.0, 0.0, 0.0)),
             (5, Vec3::new(2.0, 0.0, 0.0)),
             (5, Vec3::new(3.0, 0.0, 0.0)),
@@ -3499,8 +3499,8 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let creature = world.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 9.0, 0.0));
-        assert!(world.get(creature).unwrap().creature.crust_nodes.is_empty());
-        let empty = ModelPose::of(&world.get(creature).unwrap().creature);
+        assert!(world.get(creature).unwrap().posed.crust_nodes.is_empty());
+        let empty = ModelPose::of(&world.get(creature).unwrap().posed);
         assert_eq!(
             model_eye_placement(Some(&empty), None, Some(&AimInfo { hook: 5, point: None })),
             None

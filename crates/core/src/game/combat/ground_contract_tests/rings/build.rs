@@ -7,7 +7,7 @@ use crate::game::combat::melee_ring::update_melee_ring_centre;
 /// A creature of `row` at `at` with crust nodes `nodes`.
 fn with_nodes(world: &mut World, row: i32, at: Vec3, nodes: &[(i32, Vec3)]) -> u32 {
     let c = creature(world, row, at);
-    world.get_mut(c).unwrap().creature.crust_nodes = nodes.to_vec();
+    world.get_mut(c).unwrap().posed.crust_nodes = nodes.to_vec();
     c
 }
 
@@ -205,7 +205,7 @@ fn a_rings_centre_stays_until_it_is_made_again() {
         let o = world.get_mut(c).unwrap();
         o.position = new_at;
         o.orientation = Vec3::X;
-        o.creature.crust_nodes = vec![(LEFT, new_node)];
+        o.posed.crust_nodes = vec![(LEFT, new_node)];
         match remake {
             Remake::Nothing => {}
             Remake::ClientPass => update_melee_ring_centre(&mut world, c),

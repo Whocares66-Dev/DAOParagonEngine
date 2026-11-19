@@ -105,7 +105,9 @@ pub(in crate::scripting) fn places_to_world(
             prop01,
             root,
         } = nodes.remove(&entity).unwrap_or_default();
-        let Some(c) = o.creature_data_mut() else { continue };
+        // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile aims
+        // at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint` 0x0074D580).
+        let c = &mut o.posed;
         c.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
@@ -303,7 +305,7 @@ mod acting_places {
         app.update();
         let w = &app.world().resource::<ScriptWorld>().0;
         assert_eq!(
-            w.get(id).unwrap().creature.crust_nodes,
+            w.get(id).unwrap().posed.crust_nodes,
             vec![(3, Vec3::new(5.0, 7.0, 9.0).core())]
         );
     }

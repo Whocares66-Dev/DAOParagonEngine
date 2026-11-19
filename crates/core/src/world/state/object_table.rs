@@ -88,6 +88,7 @@ impl World {
                 properties: crate::world::properties::set::CreatureProperties::new(self.property_definitions.clone()),
                 strings: HashMap::new(),
                 destroy_pending: false,
+                posed: Default::default(),
                 creature: Default::default(),
                 item: None,
                 equipped: Default::default(),

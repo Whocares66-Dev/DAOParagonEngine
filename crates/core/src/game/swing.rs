@@ -29,7 +29,7 @@ pub const IMPACT_AT: f32 = 0.5;
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
 pub const NO_SPACE: i32 = -5;
 
-/// Stand-in where the shooter has no Prop01 node posed (`CreatureData::prop01` is the arrow's launch, 0x007E80E0): its
+/// The launch height where the shooter has no Prop01 node posed (`Posed::prop01` is the arrow's launch, 0x007E80E0): its
 /// height measured from vanilla's sweep watch (DAOLib #229, hurlock archers: the first rays at z 0.92 to 0.95).
 pub const ARROW_LAUNCH_HEIGHT: f32 = 0.95;
 

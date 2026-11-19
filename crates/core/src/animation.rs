@@ -1465,8 +1465,8 @@ mod animation_tests {
             let (mut w, area) = world();
             let attacker = creature(&mut w, area, 1, Vec3::ZERO);
             let victim = creature(&mut w, area, VICTIM_GROUP, VICTIM_AT);
-            w.get_mut(victim).unwrap().creature.crust_nodes = vec![(HOOK_ID, VICTIM_AT)];
-            w.get_mut(attacker).unwrap().creature.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
+            w.get_mut(victim).unwrap().posed.crust_nodes = vec![(HOOK_ID, VICTIM_AT)];
+            w.get_mut(attacker).unwrap().posed.root_node = Some((Vec3::ZERO, Quat::IDENTITY));
             (w, attacker, victim)
         }
 

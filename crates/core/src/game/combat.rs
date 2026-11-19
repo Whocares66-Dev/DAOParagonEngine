@@ -2,7 +2,7 @@
 //! stamina and its other properties, its threat table, what it perceives, its tactics, its weapons and its body. The fight itself is played by the host (attack.rs, ability.rs,
 //! melee_ring.rs, aoe.rs, decay.rs and body_bag.rs are its rules); the functions here answer from that state.
 
-use crate::math::{Quat, Vec3};
+use crate::math::Vec3;
 use crate::world::game::Data;
 pub mod ability;
 pub mod aoe;
@@ -113,35 +113,13 @@ pub struct CreatureData {
     /// 0x0071E300 copies property 15's total there at each `AIUpdate` of a combatant, and `InitMembers` 0x006B4070 makes it 0),
     /// which the party's tracking reads ([`crate::game::creature_update::client_update`]).
     pub shown_level: f32,
-    /// Where its model's crust nodes are, by `MMHNodeCrustHookID`, in the order the model has them (the first of an
-    /// id is the node the engine finds, `0x00547D20`), in the game's space: the animated nodes' world positions as
-    /// the host last placed them. The host writes them as it writes the creature's place; the melee rings 1 to 9
-    /// are centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md).
-    pub crust_nodes: Vec<(i32, Vec3)>,
     /// Its melee rings (`CCCreature+0xB44`): the places round it its melee attackers stand on, made at its model's build
     /// ([`crate::game::combat::melee_ring`]).
     pub melee_rings: crate::game::combat::melee_ring::MeleeRings,
-    /// The world rotation of each of [`Self::crust_nodes`] (x, y, z, w; the node's slot 0xC, as `GetModelEyePlacement` 0x006CA450
-    /// reads the hook's), in the same order; empty where the host gave none (each is then no turn).
-    pub crust_turns: Vec<Quat>,
-    /// The model's own world rotation (the object's slot 0x10, which `GetModelEyePlacement` hands out as the eyes' orientation); none
-    /// where the host gave none (no turn).
-    pub model_turn: Option<Quat>,
-    /// Where its model's node `Prop01` (the right hand) is and its world rotation (x, y, z, w), in the game's space, as the
-    /// host last posed it: where a plain ranged attack's arrow is held, and the place and turn it leaves with (0x007E80E0,
-    /// DAOLib dev/COMBAT.md:149, [`crate::game::combat::projectile::Flying::held_in`]); none where it has no such node.
-    pub prop01: Option<(Vec3, Quat)>,
-    /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
-    /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
-    pub head: Option<f32>,
     /// Its movement controller's state (+0xB20) as the host last stepped it: 0 standing, 1 walking, 2 running, 3 stopping, 4
     /// a standing turn (`MovementController::sound_state`). The enter and the leave of combat read whether it is 0
     /// ([`crate::game::combat::combat_state`]).
     pub movement_state: u8,
-    /// Where its model's node named "root" is, in the game's space (the node's slots 8 and 0xC asked with the identity: its world
-    /// place and rotation (x, y, z, w) as the host last posed it), none with no model or no such node. The sync-align's record keeps
-    /// the node (`UpdateRecord` 0x007C17C0's `FindRootNodeByName`) and `AdjustRootMotion` (0x007C1B70) reads its place.
-    pub root_node: Option<(Vec3, Quat)>,
     /// The byte at creature +0xB80: seen by the party. Set when an active party member's `AddPerceived` (0x006B3240, the
     /// APPEAR path, 0x006B3291) takes this creature into its list; cleared when the controlled creature's update loses it
     /// (`UpdatePerception` 0x006B89B0, 0x006B8C2F), and at the creature's making (`InitMembers` 0x006B4070, 0x006B4163). The

@@ -223,7 +223,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
         }
         return;
     };
-    let mut flying = match owner.creature.prop01 {
+    let mut flying = match owner.posed.prop01 {
         Some((node, turn)) => Flying::released_from(node, turn, p.offset),
         None => Flying::new(crate::game::swing::launch_place(owner)),
     };

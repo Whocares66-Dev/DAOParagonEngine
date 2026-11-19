@@ -157,7 +157,7 @@ pub const FALLBACK_TARGET_HOOK: u32 = 1;
 /// so later reads ask hook 1 first. None, the hook left as it was, where the target is gone (0x007E6F1A) or has no model
 /// (0x007E6F29, 0x007E6F34): Paragon's is a target the host has posed no node of.
 pub fn get_target_hook_node(world: &World, target: u32, hook: &mut u32) -> Option<Vec3> {
-    let nodes = &world.get(target)?.creature.crust_nodes;
+    let nodes = &world.get(target)?.posed.crust_nodes;
     if nodes.is_empty() {
         return None;
     }
@@ -868,7 +868,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let t = w.add(ObjectType::Creature, "t", "", area, Vec3::new(4.0, 5.0, 0.0));
-        w.get_mut(t).unwrap().creature.crust_nodes = nodes;
+        w.get_mut(t).unwrap().posed.crust_nodes = nodes;
         (w, t)
     }
 
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(hook, FALLBACK_TARGET_HOOK);
         w.get_mut(t)
             .unwrap()
-            .creature
+            .posed
             .crust_nodes
             .push((3, Vec3::new(4.0, 5.0, 1.6)));
         assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), one);
@@ -953,7 +953,7 @@ mod tests {
         assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(4.0, 5.0, 0.0));
         w.get_mut(t).unwrap().position = Vec3::new(6.0, 5.0, 0.0);
         assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(6.0, 5.0, 0.0));
-        w.get_mut(t).unwrap().creature.crust_nodes = vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(6.0, 5.0, 1.2))];
+        w.get_mut(t).unwrap().posed.crust_nodes = vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(6.0, 5.0, 1.2))];
         assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(6.0, 5.0, 1.2));
     }
 

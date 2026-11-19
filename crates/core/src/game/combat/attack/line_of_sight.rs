@@ -110,21 +110,21 @@ pub fn sight_ray_from(from: Vec3, target: &crate::world::state::object::Object) 
 }
 
 /// `CCCreature::GetHeight(1)` (0x006A1A30, slot 0x1B0, the argument 1 at 0x006A1A69 sending it past the appearance's height):
-/// the `head` node's height above the model's place as the host last posed it (`CreatureData::head`, 0x006A1AF6 found), else
+/// the `head` node's height above the model's place as the host last posed it (`Posed::head`, 0x006A1AF6 found), else
 /// [`DEFAULT_HEAD`] (no model, no animation base, no such node: 0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). An object that
 /// is no creature has no head (its own `GetHeight` ignores the argument; [`crate::world::objects::get_height`]): 0 here, as no
 /// caller asks it of one.
 pub fn head_height(o: &crate::world::state::object::Object) -> f32 {
-    o.creature_data().map_or(0.0, |c| c.head.unwrap_or(DEFAULT_HEAD))
+    o.creature_data().map_or(0.0, |_| o.posed.head.unwrap_or(DEFAULT_HEAD))
 }
 
 /// A placeable's slot 29 point (`CCPlaceable::GetStrikePoint` 0x0074D580): its place, unless its model has a node for crust
 /// hook 1 (`Object::FindCrustHookNode(1)`, slot 0x7C at 0x0074D5C2: the first node of the hook), whose world place then
-/// replaces it ([`crate::world::doors::aim_point`]). The nodes are the host's (`CreatureData::crust_nodes`, as it last posed
+/// replaces it ([`crate::world::doors::aim_point`]). The nodes are the app's (`Posed::crust_nodes`, as it last posed
 /// the model, by hook id in the model's order); with no model there are none (0x0074D5AF, 0x0074D5B9).
 pub fn placeable_strike_point(o: &crate::world::state::object::Object) -> Vec3 {
     let node = o
-        .creature
+        .posed
         .crust_nodes
         .iter()
         .find(|(hook, _)| *hook == 1)

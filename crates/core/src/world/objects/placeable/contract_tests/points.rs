@@ -184,7 +184,7 @@ fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
     for (case, nodes, point) in cases {
         let (mut w, area) = crate::test_support::world();
         let lever = w.add(ObjectType::Placeable, "lever", "lever", area, AT);
-        object(&mut w, lever).creature.crust_nodes = nodes;
+        object(&mut w, lever).posed.crust_nodes = nodes;
         assert_eq!(placeable_strike_point(seen(&w, lever)), point, "{case}");
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let ray = attack_sight_ray(&mut no_rules(&mut w).game, me, lever).unwrap();

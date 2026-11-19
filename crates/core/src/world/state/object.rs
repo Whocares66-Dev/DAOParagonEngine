@@ -221,6 +221,9 @@ pub struct Object {
     pub strings: HashMap<&'static str, String>,
     /// The destroy-pending flag (+0x2BD), set by `DestroyObject` (0x00696A60) with its event 0xB in the queue ([`destroy`](crate::world::destroy)).
     pub destroy_pending: bool,
+    /// Its model as the app's performer last posed it, for every object posed: what the presentation reports back for the
+    /// rules to read (where a hook is, how the model is turned; [`crate::world::state::posed`]).
+    pub posed: crate::world::state::posed::Posed,
     /// Its threat table, cooldowns, perception list, tactics and heartbeat (combat.rs, party.rs).
     pub creature: crate::game::combat::CreatureData,
     /// An item's own values (items.rs); none for any other object.

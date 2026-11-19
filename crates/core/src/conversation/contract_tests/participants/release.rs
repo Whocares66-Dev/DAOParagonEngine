@@ -365,8 +365,8 @@ fn a_spawn_dead_creature_is_replayed_and_lets_go_of_its_pair() {
     for (case, spawn_dead, replay) in [("spawn-dead", true, Some(1)), ("not spawn-dead", false, None)] {
         let (mut w, npc) = world_with(ObjectType::Creature, "npc", Vec3::ZERO);
         let partner = w.add(ObjectType::Creature, "partner", "partner", w.module(), Vec3::ZERO);
-        w.get_mut(partner).unwrap().creature.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
-        w.get_mut(npc).unwrap().creature.root_node = Some((Vec3::ZERO, crate::math::Quat::IDENTITY));
+        w.get_mut(partner).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
+        w.get_mut(npc).unwrap().posed.root_node = Some((Vec3::ZERO, crate::math::Quat::IDENTITY));
         w.sync_bind(npc, partner);
         on_attach_point_event(&mut w, npc, ATTACKER_ATTACH_EVENT, "3");
         assert!(w.sync_rate_runs(npc), "fixture: paired");

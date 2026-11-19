@@ -112,9 +112,9 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
 fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     let (mut w, area) = world();
     let me = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 2.0));
-    w.get_mut(me).unwrap().creature.head = Some(2.4);
+    w.get_mut(me).unwrap().posed.head = Some(2.4);
     let ogre = creature(&mut w, area, 1, Vec3::new(0.0, 4.0, 1.0));
-    w.get_mut(ogre).unwrap().creature.head = Some(3.0);
+    w.get_mut(ogre).unwrap().posed.head = Some(3.0);
     let ray = attack_sight_ray(&mut crate::scripting::delivery::functions(&mut w).game, me, ogre).unwrap();
     assert!(
         close(ray.from, Vec3::new(0.0, 0.0, 4.4)),
@@ -204,7 +204,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
 fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     let (mut w, area) = world();
     let me = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 1.0));
-    w.get_mut(me).unwrap().creature.head = Some(1.6);
+    w.get_mut(me).unwrap().posed.head = Some(1.6);
     let plain = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), None);
     let ray = attack_sight_ray(&mut crate::scripting::delivery::functions(&mut w).game, me, plain).unwrap();
     assert!(close(ray.from, Vec3::new(0.0, 0.0, 2.6)), "{ray:?}");

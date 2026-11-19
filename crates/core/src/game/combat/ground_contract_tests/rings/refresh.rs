@@ -51,7 +51,7 @@ fn a_ring_nobody_claims_is_emptied_at_its_owners_refresh() {
         let (leaves, kept) = (claimant == Leaves, after == Kept);
         let mut world = World::default();
         let owner = creature(&mut world, row, Vec3::ZERO);
-        world.get_mut(owner).unwrap().creature.crust_nodes = vec![(LEFT, NODE)];
+        world.get_mut(owner).unwrap().posed.crust_nodes = vec![(LEFT, NODE)];
         let a = creature(&mut world, HUMAN, xyz(0.0, RING_FAR, 0.0));
         claim(&mut world, a, owner).unwrap();
         let c = centre(&mut world, owner, ring);
