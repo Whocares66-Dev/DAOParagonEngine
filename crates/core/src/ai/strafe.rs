@@ -514,11 +514,11 @@ mod tests {
     /// Every apr_base row with a `PerSpace` of 0.5 and every ring offset `offset`: a range to a placeable of 1.5 + 0.0 + 0.5 =
     /// 2.0 exactly.
     fn spaces(offset: Option<f32>) -> crate::test_support::TableRows {
-        use crate::game::combat::attack::TABLE_APPEARANCE;
+        use crate::tables::apr_base;
         use crate::test_support::{ANY, TableRows};
-        let rows = TableRows::default().float(TABLE_APPEARANCE, "PerSpace", ANY, 0.5);
+        let rows = TableRows::default().float(apr_base::ID, "PerSpace", ANY, 0.5);
         match offset {
-            Some(offset) => rows.float(TABLE_APPEARANCE, "MeleeRingOffset", ANY, offset),
+            Some(offset) => rows.float(apr_base::ID, "MeleeRingOffset", ANY, offset),
             None => rows,
         }
     }
@@ -571,9 +571,9 @@ mod tests {
     #[test]
     fn a_ranged_fighter_takes_no_move_target_0x006a8462() {
         const BOW: crate::test_support::Tables = crate::test_support::Tables {
-            ints: &[(6, "Type", 9, 6)],
+            ints: &[(crate::tables::bitm_base::ID, "Type", 9, 6)],
             strings: &[(
-                crate::game::combat::attack::TABLE_APPEARANCE,
+                crate::tables::apr_base::ID,
                 "CombatModelTree",
                 crate::test_support::ANY,
                 "combat_humanoid",
@@ -763,12 +763,12 @@ mod tests {
     /// Every apr_base row with a `PerSpace` of `space` and ring 0 closed all round (a disabled arc of 360 degrees, which
     /// `NearestUsableRing` 0x007CC1A0 passes over), 0.4 m along the facing.
     fn closed(space: f32) -> crate::test_support::TableRows {
-        use crate::game::combat::attack::TABLE_APPEARANCE;
+        use crate::tables::apr_base;
         use crate::test_support::{ANY, TableRows};
         TableRows::default()
-            .float(TABLE_APPEARANCE, "PerSpace", ANY, space)
-            .float(TABLE_APPEARANCE, "MeleeRingDisabledEnd", ANY, 360.0)
-            .float(TABLE_APPEARANCE, "MeleeRingOffset", ANY, 0.4)
+            .float(apr_base::ID, "PerSpace", ANY, space)
+            .float(apr_base::ID, "MeleeRingDisabledEnd", ANY, 360.0)
+            .float(apr_base::ID, "MeleeRingOffset", ANY, 0.4)
     }
 
     /// Slot 0x6C (0x006A83DD) is `CCObject::IsActive` (0x00699FA0): a target switched off, or one whose deactivation is

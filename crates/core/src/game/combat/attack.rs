@@ -22,8 +22,6 @@ pub mod swing_row;
 pub(crate) mod tests_support;
 pub mod turn_toward;
 
-pub(crate) use crate::TABLE_APPEARANCE;
-
 /// script.ldf's `EVENT_TYPE_COMMAND_PENDING` and `EVENT_TYPE_ATTACK_IMPACT`.
 pub const COMMAND_PENDING: i32 = crate::scripting::event_types::command_pending::KIND;
 pub const ATTACK_IMPACT: i32 = crate::scripting::event_types::attack_impact::KIND;

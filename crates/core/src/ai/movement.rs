@@ -1388,13 +1388,13 @@ mod tests {
             self.m2da_string_hashed(table, column_hash(column) as i32, row)
         }
         fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-            (table == crate::TABLE_APPEARANCE && row == ROW)
+            (table == apr_base::ID && row == ROW)
                 .then(|| self.floats.iter().find(|c| c.0 == column_hash as u32).map(|c| c.1))
                 .flatten()
         }
         fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
             self.asked.borrow_mut().push(column_hash as u32);
-            (table == crate::TABLE_APPEARANCE && row == ROW)
+            (table == apr_base::ID && row == ROW)
                 .then(|| {
                     self.strings
                         .iter()
