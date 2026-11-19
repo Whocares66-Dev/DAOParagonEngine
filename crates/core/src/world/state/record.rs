@@ -22,7 +22,7 @@
 //! (`SetImmortal`, `SetCurrentHealth`), that setter is the rule's, and a caller that wants it runs it.
 //!
 //! The kinds are the fields' Rust types as the exe types them: [`Value::Flag`] a byte flag (`bool`), [`Value::Int`] an
-//! int (`i32`), [`Value::Object`] an object reference (`Option<u32>`, none for OBJECT_INVALID), [`Value::MaybeInt`] an int
+//! int (`i32`), [`Value::Float`] a float (`f32`), [`Value::Object`] an object reference (`Option<u32>`, none for OBJECT_INVALID), [`Value::MaybeInt`] an int
 //! with the flag that says it is set (`Option<i32>`), [`Value::MaybeFlag`] a flag that may be unset (`Option<bool>`),
 //! [`Value::Text`] a text (`String`), [`Value::Tlk`] a talk-table string (the exe's `LocString`),
 //! [`Value::Record`] a record held inside this one.
@@ -42,11 +42,62 @@ pub enum Value {
     Text(String),
     /// A talk-table string: its strref and its text.
     Tlk(crate::world::state::object::TlkString),
+    /// A float (`GetFloat`, `SetFloat`).
+    Float(f32),
+    /// The floats of a vector or a quaternion, in the file's order (x, y, z, then w).
+    Floats(Vec<f32>),
     /// A held record's fields, each by its name.
     Record(Vec<(&'static str, Value)>),
 }
 
 impl Value {
+    /// A whole number read: the int, a flag as 1 or 0, an object as its script id; none for any other value.
+    pub fn as_int(&self) -> Option<i32> {
+        match *self {
+            Value::Int(v) => Some(v),
+            Value::Flag(b) => Some(i32::from(b)),
+            Value::Object(o) => Some(o.map_or(crate::scripting::value::OBJECT_INVALID as i32, |id| id as i32)),
+            _ => None,
+        }
+    }
+
+    /// A byte read as a flag (`GetUInt8(..) != 0`, the exe's `SETNZ`); none for a value that is no whole number.
+    pub fn as_flag(&self) -> Option<bool> {
+        self.as_int().map(|v| v != 0)
+    }
+
+    /// A float read; none for any other value.
+    pub fn as_float(&self) -> Option<f32> {
+        match *self {
+            Value::Float(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// The floats of a vector or quaternion read; none for any other value.
+    pub fn as_floats(&self) -> Option<&[f32]> {
+        match self {
+            Value::Floats(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// A text read; none for any other value.
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Value::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// A talk-table string read; none for any other value.
+    pub fn as_tlk(&self) -> Option<&crate::world::state::object::TlkString> {
+        match self {
+            Value::Tlk(t) => Some(t),
+            _ => None,
+        }
+    }
+
     /// The value as the int word a list that names fields by a string holds it (a template's, an instance's, a save's):
     /// a flag 1 or 0, an object its id; no object and an int not set have none, as such a list leaves them out. A held
     /// record has none.
@@ -57,7 +108,7 @@ impl Value {
             Value::Object(o) => o.map(|id| id as i32),
             Value::MaybeInt(v) => v,
             Value::MaybeFlag(v) => v.map(i32::from),
-            Value::Text(_) | Value::Tlk(_) | Value::Record(_) => None,
+            Value::Text(_) | Value::Tlk(_) | Value::Float(_) | Value::Floats(_) | Value::Record(_) => None,
         }
     }
 }
@@ -71,7 +122,8 @@ pub enum Label {
 }
 
 /// The width the exe's call reads or writes a field at: a whole number of 8, 16 or 32 bits, signed or not
-/// (`GetUInt8`, `ReadFieldSHORT`, `SetInt32`, ...), a text, or a talk-table string.
+/// (`GetUInt8`, `ReadFieldSHORT`, `SetInt32`, ...), a float (`GetFloat`, `ReadFieldFLOAT`), a vector of three floats
+/// (`ReadVector3ById`, `SetVector3`), a quaternion (`GetQuaternion`, `SetQuaternion`), a text, or a talk-table string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Width {
     U8,
@@ -79,6 +131,9 @@ pub enum Width {
     U16,
     I32,
     U32,
+    F32,
+    Vec3,
+    Quat,
     Text,
     Tlk,
 }
@@ -91,7 +146,17 @@ impl Width {
             Width::U8 => i32::from(v as u8),
             Width::I16 => i32::from(v as i16),
             Width::U16 => i32::from(v as u16),
-            Width::I32 | Width::U32 | Width::Text | Width::Tlk => v as i32,
+            _ => v as i32,
+        }
+    }
+
+    /// How many floats a field of this width holds: one, three, four; none for a width that holds no floats.
+    pub fn floats(self) -> Option<usize> {
+        match self {
+            Width::F32 => Some(1),
+            Width::Vec3 => Some(3),
+            Width::Quat => Some(4),
+            _ => None,
         }
     }
 }
@@ -119,6 +184,30 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// A field a save holds at `label` and a template has none of.
+    pub const fn saved(label: u32, width: Width) -> Self {
+        Self {
+            template: None,
+            save: Some((label, width)),
+        }
+    }
+
+    /// A field a template holds by `name` and a save has none of.
+    pub const fn template(name: &'static str, width: Width) -> Self {
+        Self {
+            template: Some((name, width)),
+            save: None,
+        }
+    }
+
+    /// A field both hold: the template by `name`, the save at `label`.
+    pub const fn both(name: &'static str, template: Width, label: u32, save: Width) -> Self {
+        Self {
+            template: Some((name, template)),
+            save: Some((label, save)),
+        }
+    }
+
     /// The field's value in a save's struct; none where the field has no save label or the struct lacks it.
     pub fn read_save(&self, s: &dyn Source) -> Option<Value> {
         let (label, width) = self.save?;
@@ -142,6 +231,7 @@ impl Handle {
 pub enum Kind<R: 'static> {
     Flag(fn(&R) -> bool, fn(&mut R, bool)),
     Int(fn(&R) -> i32, fn(&mut R, i32)),
+    Float(fn(&R) -> f32, fn(&mut R, f32)),
     Object(fn(&R) -> Option<u32>, fn(&mut R, Option<u32>)),
     MaybeInt(fn(&R) -> Option<i32>, fn(&mut R, Option<i32>)),
     MaybeFlag(fn(&R) -> Option<bool>, fn(&mut R, Option<bool>)),
@@ -191,6 +281,7 @@ fn value_of<R: Record>(r: &R, f: &Field<R>) -> Value {
     match &f.kind {
         Kind::Flag(get, _) => Value::Flag(get(r)),
         Kind::Int(get, _) => Value::Int(get(r)),
+        Kind::Float(get, _) => Value::Float(get(r)),
         Kind::Object(get, _) => Value::Object(get(r)),
         Kind::MaybeInt(get, _) => Value::MaybeInt(get(r)),
         Kind::MaybeFlag(get, _) => Value::MaybeFlag(get(r)),
@@ -208,6 +299,7 @@ fn store<R: Record>(r: &mut R, f: &Field<R>, value: Value) -> bool {
         (Kind::Flag(_, store), Value::Flag(b)) => store(r, b),
         (Kind::Flag(_, store), Value::Int(v)) => store(r, v != 0),
         (Kind::Int(_, store), Value::Int(v)) => store(r, v),
+        (Kind::Float(_, store), Value::Float(v)) => store(r, v),
         (Kind::Object(_, store), Value::Object(o)) => store(r, o),
         (Kind::Object(_, store), Value::Int(v)) => store(r, object_from_script(v as u32)),
         (Kind::Text(_, store), Value::Text(t)) => store(r, t),
@@ -331,7 +423,7 @@ fn get_in(fields: &[(&'static str, Value)], path: &str) -> Option<Value> {
 
 /// A record's declaration: `record! { Name { field: Kind, template "Label" Width, save LABEL Width, setter HANDLE; ... } }`,
 /// a line a field, each part after the kind left out where the field has none. The kind is one of `Flag`, `Int`,
-/// `Object`, `MaybeInt`, `MaybeFlag`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has its own
+/// `Float`, `Object`, `MaybeInt`, `MaybeFlag`, `Text`, `Tlk` (a talk-table string) or `Record` (a held record that has its own
 /// block); a `save` label is a constant of [`crate::save::labels`] by its name; a width is a [`Width`](crate::world::state::record::Width).
 /// It makes the record's [`Record::FIELDS`] and a [`Handle`](crate::world::state::record::Handle) constant for each
 /// `setter`.
@@ -379,6 +471,9 @@ macro_rules! record {
     };
     (@kind $name:ident, $field:ident, Int) => {
         $crate::world::state::record::Kind::Int(|r: &$name| r.$field, |r: &mut $name, v| r.$field = v)
+    };
+    (@kind $name:ident, $field:ident, Float) => {
+        $crate::world::state::record::Kind::Float(|r: &$name| r.$field, |r: &mut $name, v| r.$field = v)
     };
     (@kind $name:ident, $field:ident, Object) => {
         $crate::world::state::record::Kind::Object(|r: &$name| r.$field, |r: &mut $name, v| r.$field = v)
