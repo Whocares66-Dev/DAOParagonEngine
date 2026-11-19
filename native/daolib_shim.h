@@ -1530,6 +1530,9 @@ extern "C"
     int dl_g4s_tlk(const dl_g4s *s, uint32_t label, uint32_t *strref);
     // Whether a struct's template has a field of this label (the exe's HasField).
     int dl_g4s_has(const dl_g4s *s, uint32_t label);
+    // A struct's fields as its template lists them: each one's label, type and flags (Gff4.h's Field), up to `most`; the
+    // count the template has.
+    uint32_t dl_g4s_fields(const dl_g4s *s, uint32_t *labels, uint16_t *types, uint16_t *flags, uint32_t most);
 
     // The same file's fields set in a copy of its bytes, through core's gff4::Editor: a struct is named by the file's
     // own handle (dl_g4s), and the file must stay alive as long as the editor. Each call answers 0, setting nothing,
@@ -1539,6 +1542,8 @@ extern "C"
     void dl_g4e_free(dl_g4e *e);
     // A whole number over a scalar field, at the field's own width and sign.
     int dl_g4e_number(dl_g4e *e, const dl_g4s *s, uint32_t label, int64_t value);
+    // The floats of a field made of them: one for an F32, three for a Vector3, four for a Quaternion.
+    int dl_g4e_floats(dl_g4e *e, const dl_g4s *s, uint32_t label, const float *values, uint32_t count);
     // A string (UTF-8) appended and the field pointed at it.
     int dl_g4e_string(dl_g4e *e, const dl_g4s *s, uint32_t label, const char *text);
     // A talk-table string: its reference, and its own text where `text` is not null.

@@ -1384,6 +1384,8 @@ pub mod ffi {
         ) -> i32;
         pub fn dl_g4s_tlk(s: *const dl_g4s, label: u32, strref: *mut u32) -> i32;
         pub fn dl_g4s_has(s: *const dl_g4s, label: u32) -> i32;
+        pub fn dl_g4s_fields(s: *const dl_g4s, labels: *mut u32, types: *mut u16, flags: *mut u16, most: u32) -> u32;
+        pub fn dl_g4e_floats(e: *mut Gff4Editor, s: *const dl_g4s, label: u32, values: *const f32, count: u32) -> i32;
         pub fn dl_g4e_new(gff: *const Gff4) -> *mut Gff4Editor;
         pub fn dl_g4e_free(e: *mut Gff4Editor);
         pub fn dl_g4e_number(e: *mut Gff4Editor, s: *const dl_g4s, label: u32, value: i64) -> i32;
@@ -3540,6 +3542,98 @@ impl Gff4Node<'_> {
     pub fn has(&self, label: u32) -> bool {
         unsafe { ffi::dl_g4s_has(&self.raw, label) != 0 }
     }
+
+    /// The struct's fields as its template lists them, in its order.
+    pub fn fields(&self) -> Vec<Gff4Field> {
+        let n = unsafe {
+            ffi::dl_g4s_fields(
+                &self.raw,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            )
+        } as usize;
+        let (mut labels, mut types, mut flags) = (vec![0u32; n], vec![0u16; n], vec![0u16; n]);
+        let got = unsafe {
+            ffi::dl_g4s_fields(
+                &self.raw,
+                labels.as_mut_ptr(),
+                types.as_mut_ptr(),
+                flags.as_mut_ptr(),
+                n as u32,
+            )
+        } as usize;
+        (0..got.min(n))
+            .map(|i| Gff4Field {
+                label: labels[i],
+                kind: types[i],
+                flags: flags[i],
+            })
+            .collect()
+    }
+
+    /// The struct kept with its file, for a holder that outlives this borrow; none where the node is not of `file`.
+    pub fn owned(&self, file: &std::sync::Arc<Gff4>) -> Option<Gff4Struct> {
+        std::ptr::eq(self.raw.gff, file.0.cast_const()).then(|| Gff4Struct {
+            _file: file.clone(),
+            raw: self.raw,
+        })
+    }
+}
+
+/// A field of a struct's template (core's `gff4::Field`): its label, its type (core's `gff4::Type`, or a template's
+/// index where the flags say it is a struct) and its flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gff4Field {
+    pub label: u32,
+    pub kind: u16,
+    pub flags: u16,
+}
+
+impl Gff4Field {
+    /// The flag of a list (core's `kList`).
+    pub const LIST: u16 = 0x8000;
+    /// The flag of a struct (core's `kStruct`).
+    pub const STRUCT: u16 = 0x4000;
+
+    /// Whether the field is a list or a struct, which a record's walk does not read.
+    pub fn is_compound(&self) -> bool {
+        self.flags & (Self::LIST | Self::STRUCT) != 0
+    }
+}
+
+/// A struct of a [`Gff4`] file held with the file, so that it can be kept where a [`Gff4Node`]'s borrow cannot (a saved
+/// object's record, between the save's read and the object's load).
+#[derive(Clone)]
+pub struct Gff4Struct {
+    /// The file the struct is in, held so that it lives as long as the struct.
+    _file: std::sync::Arc<Gff4>,
+    raw: ffi::dl_g4s,
+}
+
+// The file is immutable after it is parsed and the struct is a place in it.
+unsafe impl Send for Gff4Struct {}
+unsafe impl Sync for Gff4Struct {}
+
+impl Gff4Struct {
+    /// The struct, to read.
+    pub fn node(&self) -> Gff4Node<'_> {
+        Gff4Node::wrap(self.raw)
+    }
+}
+
+impl std::fmt::Debug for Gff4Struct {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Gff4Struct({} at {})", self.node().label(), self.raw.at)
+    }
+}
+
+/// Two holders are equal by their own fields: the struct a record was read from is where it came from, not part of it.
+impl PartialEq for Gff4Struct {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// A [`Gff4`] file's fields set in a copy of its bytes (core's `gff4::Editor`): each struct named by the file's own
@@ -3574,6 +3668,11 @@ impl Gff4Editor<'_> {
     /// A whole number over a scalar field, at the field's own width and sign.
     pub fn number(&mut self, at: &Gff4Node<'_>, label: u32, value: i64) -> bool {
         unsafe { ffi::dl_g4e_number(self.raw, &at.raw, label, value) != 0 }
+    }
+
+    /// The floats of a field made of them: one for an F32, three for a Vector3, four for a Quaternion.
+    pub fn floats(&mut self, at: &Gff4Node<'_>, label: u32, values: &[f32]) -> bool {
+        unsafe { ffi::dl_g4e_floats(self.raw, &at.raw, label, values.as_ptr(), values.len() as u32) != 0 }
     }
 
     /// A string field pointed at the text, appended.

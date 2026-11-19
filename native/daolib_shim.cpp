@@ -3177,6 +3177,21 @@ extern "C"
         return Guard([&]() -> int { return StructOf(*s).Shape().Find(label) != nullptr ? 1 : 0; });
     }
 
+    uint32_t dl_g4s_fields(const dl_g4s *s, uint32_t *labels, uint16_t *types, uint16_t *flags, uint32_t most)
+    {
+        return Guard([&]() -> uint32_t {
+            const auto &fields = StructOf(*s).Shape().fields;
+            const std::size_t n = std::min<std::size_t>(fields.size(), most);
+            for (std::size_t i = 0; i < n; ++i)
+            {
+                labels[i] = fields[i].label;
+                types[i] = fields[i].type;
+                flags[i] = fields[i].flags;
+            }
+            return static_cast<uint32_t>(fields.size());
+        });
+    }
+
     dl_g4e *dl_g4e_new(const dl_gff4 *gff)
     {
         return Guard([&]() -> dl_g4e * { return new dl_g4e{core::gff4::Editor(*gff->parsed.file)}; });
@@ -3190,6 +3205,13 @@ extern "C"
     int dl_g4e_number(dl_g4e *e, const dl_g4s *s, uint32_t label, int64_t value)
     {
         return Guard([&]() -> int { return e->editor.SetNumber(StructOf(*s), label, value) ? 1 : 0; });
+    }
+
+    int dl_g4e_floats(dl_g4e *e, const dl_g4s *s, uint32_t label, const float *values, uint32_t count)
+    {
+        return Guard([&]() -> int {
+            return e->editor.SetFloats(StructOf(*s), label, std::span<const float>(values, count)) ? 1 : 0;
+        });
     }
 
     int dl_g4e_string(dl_g4e *e, const dl_g4s *s, uint32_t label, const char *text)

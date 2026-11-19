@@ -1225,6 +1225,10 @@ pub struct SavedPlaceable {
     pub current_command: Option<SavedCommand>,
     #[serde(default)]
     pub current_subactions: Option<Vec<SavedSubaction>>,
+    /// The PLC1 struct the record was read from, where it was read from an original's file: the fields a load reads by
+    /// their labels (Paragon's `placeable::load_from_struct`). None for a record of Paragon's own model.
+    #[serde(skip)]
+    pub fields: Option<crate::Gff4Struct>,
 }
 
 /// A trigger (`TRGR` and its kinds).
@@ -1992,6 +1996,7 @@ fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
         commands: commands(p.commands, p.command_count),
         current_command: current_command(p.current_command),
         current_subactions: subactions(p.subactions, p.subaction_count, p.has_action_queue),
+        fields: None,
     }
 }
 
@@ -2384,6 +2389,9 @@ impl Meta {
 pub struct Save {
     #[serde(skip)]
     file: Option<Handle>,
+    /// The same file read generically, struct by struct: the structs a class's load reads by label.
+    #[serde(skip)]
+    structs: Option<std::sync::Arc<crate::Gff4>>,
     /// Areas the save holds whole, as Paragon's own saves keep them (an original's are read from the file).
     #[serde(default)]
     pub areas: Vec<SavedArea>,
@@ -2465,6 +2473,7 @@ impl Save {
     ) -> Self {
         Self {
             file: None,
+            structs: None,
             areas,
             campaign,
             hero,
@@ -2537,7 +2546,13 @@ impl Save {
             party: party(&top.party),
             area_tags: strings(top.area_tags, top.area_tag_count),
             file: Some(handle),
+            structs: crate::Gff4::parse(bytes).ok().map(std::sync::Arc::new),
         })
+    }
+
+    /// The file read generically, where the save was read from one (none for a save of Paragon's own model).
+    pub fn structs(&self) -> Option<&std::sync::Arc<crate::Gff4>> {
+        self.structs.as_ref()
     }
 
     /// The area the save keeps under a tag, read whole; none if it keeps none, or keeps one whose ObjectID is -1, which the
