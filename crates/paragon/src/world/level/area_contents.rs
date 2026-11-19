@@ -523,16 +523,15 @@ fn make_area_contents(
         // (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
             let utp = format!("{}.utp", placed.template);
-            if let Some(d) = f.game.tables {
-                d.with_template_fields(&utp, &mut |s| {
-                    paragon_core::world::objects::placeable::saved::read_fields(f, object, s)
-                });
-            }
+            let d = f.game.tables();
+            d.with_template_fields(&utp, &mut |s| {
+                paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, object, s)
+            });
             if placed.saved.is_none() {
                 paragon_core::game::items::give_placeable_items(&mut f.game, object, &placed.template);
             }
             let instance = paragon_data::fields::InstanceFields(&placed.fields);
-            paragon_core::world::objects::placeable::saved::read_fields(f, object, &instance); // CALL 0x0074F0FA
+            paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, object, &instance); // CALL 0x0074F0FA
         });
         // The rest of CCObject's part of the reader (0x0069AAD0, called by the placeable's ReadFields at 0x007503C9) over the
         // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction

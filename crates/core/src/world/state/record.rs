@@ -176,54 +176,149 @@ pub trait Sink {
 }
 
 /// A field read alone by the class's own code: its template label and its save label, each with its width, as the
-/// field's line declares them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Handle {
+/// field's line declares them, and the field's Rust type `T`, which a read gives and a write takes.
+pub struct Handle<T> {
     pub template: Option<(&'static str, Width)>,
     pub save: Option<(u32, Width)>,
+    kind: std::marker::PhantomData<fn() -> T>,
 }
 
-impl Handle {
+impl<T> Handle<T> {
     /// A field a save holds at `label` and a template has none of.
     pub const fn saved(label: u32, width: Width) -> Self {
-        Self {
-            template: None,
-            save: Some((label, width)),
-        }
+        Self::new(None, Some((label, width)))
     }
 
     /// A field a template holds by `name` and a save has none of.
     pub const fn template(name: &'static str, width: Width) -> Self {
-        Self {
-            template: Some((name, width)),
-            save: None,
-        }
+        Self::new(Some((name, width)), None)
     }
 
     /// A field both hold: the template by `name`, the save at `label`.
     pub const fn both(name: &'static str, template: Width, label: u32, save: Width) -> Self {
+        Self::new(Some((name, template)), Some((label, save)))
+    }
+
+    /// A field's handle from its line's labels.
+    pub const fn new(template: Option<(&'static str, Width)>, save: Option<(u32, Width)>) -> Self {
         Self {
-            template: Some((name, template)),
-            save: Some((label, save)),
+            template,
+            save,
+            kind: std::marker::PhantomData,
         }
     }
+}
 
-    /// The field's value in a save's struct; none where the field has no save label or the struct lacks it.
-    pub fn read_save(&self, s: &dyn Source) -> Option<Value> {
+impl<T: FieldValue> Handle<T> {
+    /// The field's value in a save's struct (the exe's `Get*`, the caller's `unwrap_or` its default); none where the
+    /// field has no save label or the struct lacks it.
+    pub fn read_save(&self, s: &dyn Source) -> Option<T> {
         let (label, width) = self.save?;
-        s.get(Label::Number(label), width)
+        T::from_value(&s.get(Label::Number(label), width)?)
     }
 
-    /// The field's value in a template; none where the field has no template label or the template lacks it.
-    pub fn read_template(&self, s: &dyn Source) -> Option<Value> {
+    /// The field's value in a template (the exe's `ReadField*`); none where the field has no template label or the
+    /// template lacks it.
+    pub fn read_template(&self, s: &dyn Source) -> Option<T> {
         let (label, width) = self.template?;
-        s.get(Label::Name(label), width)
+        T::from_value(&s.get(Label::Name(label), width)?)
     }
 
     /// The field's value set into a save's struct at its save label; false where it has none or the struct lacks it.
-    pub fn write_save(&self, s: &mut dyn Sink, value: &Value) -> bool {
+    pub fn write_save(&self, s: &mut dyn Sink, value: &T) -> bool {
         self.save
-            .is_some_and(|(label, width)| s.set(Label::Number(label), width, value))
+            .is_some_and(|(label, width)| s.set(Label::Number(label), width, &value.to_value()))
+    }
+}
+
+/// A field's Rust type as a handle reads and writes it: taken from the value a source gives at the field's width, and
+/// given to a sink as one.
+pub trait FieldValue: Sized {
+    /// The field's value from the value read; none for a value of another kind.
+    fn from_value(v: &Value) -> Option<Self>;
+    /// The value written.
+    fn to_value(&self) -> Value;
+}
+
+impl FieldValue for i32 {
+    fn from_value(v: &Value) -> Option<Self> {
+        v.as_int()
+    }
+    fn to_value(&self) -> Value {
+        Value::Int(*self)
+    }
+}
+
+/// A byte flag: read as `!= 0` (the exe's `SETNZ`), written as 1 or 0.
+impl FieldValue for bool {
+    fn from_value(v: &Value) -> Option<Self> {
+        v.as_flag()
+    }
+    fn to_value(&self) -> Value {
+        Value::Flag(*self)
+    }
+}
+
+impl FieldValue for f32 {
+    fn from_value(v: &Value) -> Option<Self> {
+        v.as_float()
+    }
+    fn to_value(&self) -> Value {
+        Value::Float(*self)
+    }
+}
+
+impl FieldValue for String {
+    fn from_value(v: &Value) -> Option<Self> {
+        v.as_text().map(str::to_owned)
+    }
+    fn to_value(&self) -> Value {
+        Value::Text(self.clone())
+    }
+}
+
+impl FieldValue for crate::world::state::object::TlkString {
+    fn from_value(v: &Value) -> Option<Self> {
+        v.as_tlk().cloned()
+    }
+    fn to_value(&self) -> Value {
+        Value::Tlk(self.clone())
+    }
+}
+
+/// An object reference: OBJECT_INVALID read as none.
+impl FieldValue for Option<u32> {
+    fn from_value(v: &Value) -> Option<Self> {
+        v.as_int().map(|id| object_from_script(id as u32))
+    }
+    fn to_value(&self) -> Value {
+        Value::Object(*self)
+    }
+}
+
+/// A vector of three floats (`ReadVector3ById`, `SetVector3`).
+impl FieldValue for crate::math::Vec3 {
+    fn from_value(v: &Value) -> Option<Self> {
+        match v.as_floats()? {
+            &[x, y, z] => Some(Self::new(x, y, z)),
+            _ => None,
+        }
+    }
+    fn to_value(&self) -> Value {
+        Value::Floats(self.to_array().to_vec())
+    }
+}
+
+/// A quaternion, x, y, z, then w (`GetQuaternion`, `SetQuaternion`).
+impl FieldValue for crate::math::Quat {
+    fn from_value(v: &Value) -> Option<Self> {
+        match v.as_floats()? {
+            &[x, y, z, w] => Some(Self::from_array([x, y, z, w])),
+            _ => None,
+        }
+    }
+    fn to_value(&self) -> Value {
+        Value::Floats(self.to_array().to_vec())
     }
 }
 
@@ -447,7 +542,7 @@ macro_rules! record {
             ];
         }
         impl $name {
-            $($crate::record!(@handle [$($h)?] [$($tl $tw)?] [$($sl $sw)?]);)*
+            $($crate::record!(@handle [$($h)?] $kind [$($tl $tw)?] [$($sl $sw)?]);)*
         }
     };
     (@template) => { None };
@@ -458,14 +553,18 @@ macro_rules! record {
     };
     (@setter) => { false };
     (@setter $h:ident) => { true };
-    (@handle [] [$($t:tt)*] [$($s:tt)*]) => {};
-    (@handle [$h:ident] [$($t:tt)*] [$($s:tt)*]) => {
+    (@handle [] $kind:ident [$($t:tt)*] [$($s:tt)*]) => {};
+    (@handle [$h:ident] $kind:ident [$($t:tt)*] [$($s:tt)*]) => {
         /// The field's handle, for the class's code that reads it alone.
-        pub const $h: $crate::world::state::record::Handle = $crate::world::state::record::Handle {
-            template: $crate::record!(@template $($t)*),
-            save: $crate::record!(@save $($s)*),
-        };
+        pub const $h: $crate::world::state::record::Handle<$crate::record!(@type $kind)> =
+            $crate::world::state::record::Handle::new($crate::record!(@template $($t)*), $crate::record!(@save $($s)*));
     };
+    (@type Flag) => { bool };
+    (@type Int) => { i32 };
+    (@type Float) => { f32 };
+    (@type Object) => { Option<u32> };
+    (@type Text) => { String };
+    (@type Tlk) => { $crate::world::state::object::TlkString };
     (@kind $name:ident, $field:ident, Flag) => {
         $crate::world::state::record::Kind::Flag(|r: &$name| r.$field, |r: &mut $name, v| r.$field = v)
     };
@@ -807,7 +906,7 @@ mod tests {
         );
         assert_eq!(
             Labelled::HEALTH.read_save(&save),
-            Some(Value::Int(0)),
+            Some(0),
             "the setter's handle reads it"
         );
     }

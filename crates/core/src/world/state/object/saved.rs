@@ -23,35 +23,36 @@
 //! GroupForceHsti, AILevel, the effects, the variables and the conversation, which the host reads with the template's
 //! script and variables, and for an instance through [`World::read_instance_reactions`].
 
+use crate::game::Game;
+use crate::math::{Quat, Vec3};
 use crate::save::labels;
-use crate::scripting::commands::Functions;
 use crate::world::World;
-use crate::world::state::object::Protection;
-use crate::world::state::record::{self, Handle, Sink, Source, Value, Width};
+use crate::world::state::object::{Protection, TlkString};
+use crate::world::state::record::{self, Handle, Sink, Source, Width};
 
 /// The object's id (field 23, written by `CGameObject::SaveToStruct` 0x00A582C0 with `SetInt32`; read by the area's
 /// load to make the object, `CCArea::ReadFromSave` 0x006882C0).
-pub const OBJECT_ID: Handle = Handle::saved(labels::OBJECT_ID, Width::I32);
+pub const OBJECT_ID: Handle<i32> = Handle::saved(labels::OBJECT_ID, Width::I32);
 /// Where it stands (field 4, +0x120): read with the current position as the default and set (`ReadVector3ById`, then
 /// `SetPosition`, 0x00698F2C), written always (`SetVector3`).
-pub const POSITION: Handle = Handle::saved(labels::POSITION, Width::Vec3);
+pub const POSITION: Handle<Vec3> = Handle::saved(labels::POSITION, Width::Vec3);
 /// How it is turned (field 5, the quaternion +0x140 whose Y axis is the orientation +0x130), read and written where the
 /// struct has it.
-pub const ORIENTATION: Handle = Handle::saved(labels::ORIENTATION, Width::Quat);
+pub const ORIENTATION: Handle<Quat> = Handle::saved(labels::ORIENTATION, Width::Quat);
 /// Whether it is active (16201, +0x18A), read and written where the struct has it.
-pub const ACTIVE: Handle = Handle::saved(labels::OBJECT_ACTIVE, Width::U8);
+pub const ACTIVE: Handle<bool> = Handle::saved(labels::OBJECT_ACTIVE, Width::U8);
 /// Its template's resref (field 3, +0x1CC): written where the struct has it; read for the tag the save wrote empty.
-pub const TEMPLATE_RES_REF: Handle = Handle::saved(labels::TEMPLATE_RES_REF, Width::Text);
+pub const TEMPLATE_RES_REF: Handle<String> = Handle::saved(labels::TEMPLATE_RES_REF, Width::Text);
 /// Its event script (16221, +0x26C), read where the struct has it and set where it is not empty and not the one it has.
-pub const EVENT_SCRIPT: Handle = Handle::saved(labels::OBJECT_EVENT_SCRIPT, Width::Text);
+pub const EVENT_SCRIPT: Handle<String> = Handle::saved(labels::OBJECT_EVENT_SCRIPT, Width::Text);
 /// Its name (+0xD4): the template's LocName (`ReadFieldCExoLocString`, then `ForScript_SetLocName`), the save's 16255
 /// where the struct has it, a talk-table string.
-pub const NAME: Handle = Handle::both("LocName", Width::Tlk, labels::OBJECT_NAME, Width::Tlk);
+pub const NAME: Handle<TlkString> = Handle::both("LocName", Width::Tlk, labels::OBJECT_NAME, Width::Tlk);
 /// Its tag (16222, +0x1A8), written always.
-pub const TAG: Handle = Handle::saved(labels::OBJECT_TAG, Width::Text);
+pub const TAG: Handle<String> = Handle::saved(labels::OBJECT_TAG, Width::Text);
 /// How near a user comes to use it (+0x3CC): the template's InteractRadius (`ReadFieldFLOAT` with the current value as
 /// the default), the save's 16262 where the struct has it.
-pub const INTERACTION_RADIUS: Handle = Handle::both(
+pub const INTERACTION_RADIUS: Handle<f32> = Handle::both(
     "InteractRadius",
     Width::F32,
     labels::OBJECT_INTERACTION_RADIUS,
@@ -61,14 +62,14 @@ pub const INTERACTION_RADIUS: Handle = Handle::both(
 /// The lists of an object's save struct, each read by its own load where the object's class reads it.
 pub trait LoadLists {
     /// The effect list (16623, `SEffectsHolder::ReadFromSave`, where the struct has it).
-    fn effects(&mut self, f: &mut Functions<'_>, id: u32);
+    fn effects(&mut self, game: &mut Game<'_>, id: u32);
     /// The script variables (17000, `ScriptVariableTable::ReadFromSave`, where the struct has the list).
-    fn variables(&mut self, f: &mut Functions<'_>, id: u32);
+    fn variables(&mut self, game: &mut Game<'_>, id: u32);
     /// The commands (16721, each `Command::Read`) and the action queue (16740, `CurrentActionQueue::Read`).
-    fn commands(&mut self, f: &mut Functions<'_>, id: u32);
+    fn commands(&mut self, game: &mut Game<'_>, id: u32);
     /// A placeable's items with their MaxItems (16223, 16226: its inventory's slot 0x18, `ListItemLocation::LoadItemList`
     /// 0x007CA990).
-    fn items(&mut self, f: &mut Functions<'_>, id: u32);
+    fn items(&mut self, game: &mut Game<'_>, id: u32);
 }
 
 /// The lists of an object's save struct, each written by its own write where the object's class writes it.
@@ -86,18 +87,16 @@ pub trait SaveLists {
 /// `CCObject::LoadFromStruct` (0x00698ED0): the object's own fields of a save's struct over what its template and its
 /// instance gave it, in the function's order. A field the struct lacks leaves the object's own. The looping animation
 /// (0x3F80) is in no object struct a placeable has (PLC1).
-pub fn load_from_struct(f: &mut Functions<'_>, id: u32, s: &dyn Source, lists: &mut dyn LoadLists) {
-    if let Some(o) = f.game.world.get_mut(id) {
-        if let Some(&[x, y, z]) = POSITION.read_save(s).as_ref().and_then(Value::as_floats) {
-            o.position = crate::math::Vec3::new(x, y, z); // SetPosition, 0x00698F2C
-        }
-        if let Some(&[x, y, z, w]) = ORIENTATION.read_save(s).as_ref().and_then(Value::as_floats) {
-            o.load_rotation(crate::math::Quat::from_array([x, y, z, w])); // GetYAxis into SetOrientation, 0x00698F84
+pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mut dyn LoadLists) {
+    if let Some(o) = game.world.get_mut(id) {
+        o.position = POSITION.read_save(s).unwrap_or(o.position); // SetPosition, 0x00698F2C
+        if let Some(rotation) = ORIENTATION.read_save(s) {
+            o.load_rotation(rotation); // GetYAxis into SetOrientation, 0x00698F84
         }
     }
-    lists.effects(f, id);
-    let world = &mut *f.game.world;
-    if let Some(active) = ACTIVE.read_save(s).as_ref().and_then(Value::as_flag)
+    lists.effects(game, id);
+    let world = &mut *game.world;
+    if let Some(active) = ACTIVE.read_save(s)
         && let Some(o) = world.get_mut(id)
     {
         o.set_loaded_active(active);
@@ -107,21 +106,22 @@ pub fn load_from_struct(f: &mut Functions<'_>, id: u32, s: &dyn Source, lists: &
         crate::game::effects::visuals::make_loaded(o);
     }
     // Immortal stored as `!= 0`, the byte alone (no property write).
-    if let Some(immortal) = Protection::IMMORTAL.read_save(s).as_ref().and_then(Value::as_flag) {
-        crate::world::creature::immortal::restore_immortal(world, id, i32::from(immortal));
+    if let Some(immortal) = Protection::IMMORTAL.read_save(s) {
+        crate::world::creature::immortal::restore_immortal(world, id, i32::from(immortal != 0));
     }
     if let Some(o) = world.get_mut(id) {
         record::read_save(&mut o.protection, s); // Plot
     }
-    lists.variables(f, id);
-    let world = &mut *f.game.world;
+    lists.variables(game, id);
+    let world = &mut *game.world;
     if let Some(script) = EVENT_SCRIPT.read_save(s)
         && let Some(o) = world.get_mut(id)
-        && let Some(script) = script.as_text().filter(|t| !t.is_empty() && *t != o.script)
+        && !script.is_empty()
+        && script != o.script
     {
-        o.script = script.to_owned(); // 0x00699177, 0x0069919B
+        o.script = script; // 0x00699177, 0x0069919B
     }
-    if let Some(Value::Tlk(name)) = NAME.read_save(s) {
+    if let Some(name) = NAME.read_save(s) {
         // The class's ForScript_SetLocName with the LocString read.
         crate::world::objects::placeables::for_script_set_loc_name(world, id, name.text, name.strref);
     }
@@ -129,26 +129,17 @@ pub fn load_from_struct(f: &mut Functions<'_>, id: u32, s: &dyn Source, lists: &
     // from the object's (`SetTag` 0x00696590 at 0x0069939D).
     let tag = TAG
         .read_save(s)
-        .and_then(|t| t.as_text().map(str::to_owned))
+        .filter(|t| !t.is_empty())
+        .or_else(|| TEMPLATE_RES_REF.read_save(s))
         .unwrap_or_default();
-    let tag = if tag.is_empty() {
-        TEMPLATE_RES_REF
-            .read_save(s)
-            .and_then(|t| t.as_text().map(str::to_owned))
-            .unwrap_or_default()
-    } else {
-        tag
-    };
     if world.get(id).is_some_and(|o| o.tag != tag) {
         world.retag(id, &tag);
     }
     if let Some(o) = world.get_mut(id) {
         record::read_save(&mut o.allegiance, s); // TeamID, with the current team as the default
-        if let Some(radius) = INTERACTION_RADIUS.read_save(s).as_ref().and_then(Value::as_float) {
-            o.interaction_radius = radius;
-        }
+        o.interaction_radius = INTERACTION_RADIUS.read_save(s).unwrap_or(o.interaction_radius);
     }
-    lists.commands(f, id);
+    lists.commands(game, id);
 }
 
 /// `CCObject::SaveToStruct` (0x00697EE0, after `CGameObject::SaveToStruct` 0x00A582C0's id): the object's own fields
@@ -158,19 +149,19 @@ pub fn load_from_struct(f: &mut Functions<'_>, id: u32, s: &dyn Source, lists: &
 /// tests before writing the script: Paragon keeps no such byte, and writes the script the object has.
 pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn SaveLists) {
     let Some(o) = world.get(id) else { return };
-    OBJECT_ID.write_save(s, &Value::Int(id as i32));
-    POSITION.write_save(s, &Value::Floats(o.position.to_array().to_vec()));
-    ORIENTATION.write_save(s, &Value::Floats(o.saved_rotation().to_array().to_vec()));
+    OBJECT_ID.write_save(s, &(id as i32));
+    POSITION.write_save(s, &o.position);
+    ORIENTATION.write_save(s, &o.saved_rotation());
     lists.effects(world, id, s);
     // An object about to deactivate is written inactive (0x00697FF8 to 0x0069800E).
-    ACTIVE.write_save(s, &Value::Flag(o.active && !o.deactivating));
+    ACTIVE.write_save(s, &(o.active && !o.deactivating));
     record::write_save(&o.protection, s); // Immortal's low byte and Plot
-    TEMPLATE_RES_REF.write_save(s, &Value::Text(o.resref.clone()));
+    TEMPLATE_RES_REF.write_save(s, &o.resref);
     lists.variables(world, id, s);
-    EVENT_SCRIPT.write_save(s, &Value::Text(o.script.clone()));
-    NAME.write_save(s, &Value::Tlk(o.name.clone()));
+    EVENT_SCRIPT.write_save(s, &o.script);
+    NAME.write_save(s, &o.name);
     // A tag equal to the template's resref is written "" (0x00698152).
-    TAG.write_save(s, &Value::Text(crate::game::items::saved::tag_of(&o.tag, &o.resref)));
+    TAG.write_save(s, &crate::game::items::saved::tag_of(&o.tag, &o.resref));
     lists.commands(world, id, s);
 }
 
@@ -179,19 +170,14 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 /// the name (`ForScript_SetLocName` with the LocString read) and the interaction radius, each read with the current
 /// value as the default.
 pub fn read_fields(world: &mut World, id: u32, s: &dyn Source) {
-    let immortal = Protection::IMMORTAL.read_template(s).and_then(|v| v.as_int());
     let name = NAME.read_template(s);
     let Some(o) = world.get_mut(id) else { return };
     record::read_template(&mut o.allegiance, s);
     record::read_template(&mut o.protection, s);
     record::read_template(&mut o.removal, s);
-    if let Some(immortal) = immortal {
-        o.protection.immortal = immortal; // 0x0069AE92
-    }
-    if let Some(radius) = INTERACTION_RADIUS.read_template(s).as_ref().and_then(Value::as_float) {
-        o.interaction_radius = radius;
-    }
-    if let Some(Value::Tlk(name)) = name {
+    o.protection.immortal = Protection::IMMORTAL.read_template(s).unwrap_or(o.protection.immortal); // 0x0069AE92
+    o.interaction_radius = INTERACTION_RADIUS.read_template(s).unwrap_or(o.interaction_radius);
+    if let Some(name) = name {
         crate::world::objects::placeables::for_script_set_loc_name(world, id, name.text, name.strref);
     }
 }

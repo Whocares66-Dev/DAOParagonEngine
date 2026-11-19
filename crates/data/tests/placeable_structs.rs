@@ -11,8 +11,8 @@
 //! install; skipped where either is missing.
 
 use daolib_sys::{Gff4, Gff4Node, Index};
+use paragon_core::game::Game;
 use paragon_core::save::labels;
-use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
 use paragon_core::world::game::Data;
 use paragon_core::world::objects::placeable::saved::{SAVE, load_from_struct, read_fields, save_to_struct};
@@ -71,16 +71,16 @@ const COMMANDS: &[u32] = &[labels::COMMAND_LIST, labels::CURRENT_ACTION_QUEUE];
 const ITEMS: &[u32] = &[labels::ITEMS, labels::MAX_ITEMS];
 
 impl LoadLists for Lists {
-    fn effects(&mut self, _: &mut Functions<'_>, _: u32) {
+    fn effects(&mut self, _: &mut Game<'_>, _: u32) {
         self.loaded.extend(EFFECTS);
     }
-    fn variables(&mut self, _: &mut Functions<'_>, _: u32) {
+    fn variables(&mut self, _: &mut Game<'_>, _: u32) {
         self.loaded.extend(VARIABLES);
     }
-    fn commands(&mut self, _: &mut Functions<'_>, _: u32) {
+    fn commands(&mut self, _: &mut Game<'_>, _: u32) {
         self.loaded.extend(COMMANDS);
     }
-    fn items(&mut self, _: &mut Functions<'_>, _: u32) {
+    fn items(&mut self, _: &mut Game<'_>, _: u32) {
         self.loaded.extend(ITEMS);
     }
 }
@@ -163,14 +163,8 @@ fn every_placeable_struct_is_written_as_it_was_read() {
                 asked: RefCell::default(),
             };
             // The area's load: the object made under the struct's id from its template (`CCArea::ReadFromSave` 0x006882C0).
-            let id = OBJECT_ID
-                .read_save(&source)
-                .and_then(|v| v.as_int())
-                .expect("an ObjectID") as u32;
-            let template = TEMPLATE_RES_REF
-                .read_save(&source)
-                .and_then(|v| v.as_text().map(str::to_owned))
-                .unwrap_or_default();
+            let id = OBJECT_ID.read_save(&source).expect("an ObjectID") as u32;
+            let template = TEMPLATE_RES_REF.read_save(&source).unwrap_or_default();
             let mut world = World::default();
             let p = world.add_as(
                 Some(id),
@@ -185,8 +179,8 @@ fn every_placeable_struct_is_written_as_it_was_read() {
             {
                 let mut f = paragon_core::scripting::delivery::functions(&mut world);
                 f.game.tables = Some(&data);
-                data.with_template_fields(&format!("{template}.utp"), &mut |s| read_fields(&mut f, p, s));
-                load_from_struct(&mut f, p, &source, &mut lists);
+                data.with_template_fields(&format!("{template}.utp"), &mut |s| read_fields(&mut f.game, p, s));
+                load_from_struct(&mut f.game, p, &source, &mut lists);
             }
             let fields = at.fields();
             let mut fresh = Fresh {

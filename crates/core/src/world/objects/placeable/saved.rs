@@ -18,77 +18,66 @@
 //! write is not the file's.
 
 use super::{Container, Durability};
+use crate::game::Game;
 use crate::save::labels;
-use crate::scripting::commands::Functions;
+use crate::scripting::delivery::through_functions;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 use crate::world::state::object::saved::{self as object, LoadLists, SaveLists};
-use crate::world::state::record::{self, Handle, Sink, Source, Value, Width};
+use crate::world::state::record::{self, Handle, Sink, Source, Width};
 
 /// The save's struct template of a placeable.
 pub const SAVE: &str = "PLC1";
 
 /// Its state (16100, +0x658), a row of its state controller: read with the current state as the default before the base
 /// (`GetUInt16` at 0x0074FE5A) and stored with no transition; written always (`SetUInt16`).
-pub const STATE: Handle = Handle::saved(labels::AREA_PLACEABLE_STATE, Width::U16);
+pub const STATE: Handle<i32> = Handle::saved(labels::AREA_PLACEABLE_STATE, Width::U16);
 /// Useable, its interactive byte (+0x42C): the template's and the instance's `ReadFieldBYTE` (0x007506D4), the save's
-/// 16102 (`GetUInt8` at 0x0074FEDD), each handed to `SetObjectInteractive`; written always.
-pub const USEABLE: Handle = Handle::both("Useable", Width::U8, labels::AREA_PLACEABLE_USEABLE, Width::U8);
-/// IsBodyBag (16601, +0x600): the save's read with the current flag as `!= 0` for the default and handed to `SetIsBodyBag`
-/// (0x0074FF15), written as `!= 0` (`SetUInt8`).
-pub const BODY_BAG: Handle = Handle::saved(labels::IS_BODYBAG, Width::U8);
+/// 16102 (`GetUInt8` at 0x0074FEDD), each handed to `SetObjectInteractive` as `!= 0`; written always.
+pub const USEABLE: Handle<bool> = Handle::both("Useable", Width::U8, labels::AREA_PLACEABLE_USEABLE, Width::U8);
+/// IsBodyBag (16601, +0x600): the save's byte, read with the current flag as `!= 0` for the default and handed to
+/// `SetIsBodyBag` (0x0074FF15), written as `!= 0` (`SetUInt8`).
+pub const BODY_BAG: Handle<i32> = Handle::saved(labels::IS_BODYBAG, Width::U8);
 /// IsPlotGiver (16455, +0x25A): read where the struct has it and handed to `SetPlotGiver` (slot 0x188, 0x0075000B),
 /// written where it has it.
-pub const PLOT_GIVER: Handle = Handle::saved(labels::IS_PLOT_GIVER, Width::U8);
+pub const PLOT_GIVER: Handle<bool> = Handle::saved(labels::IS_PLOT_GIVER, Width::U8);
 /// The trap's detected byte (16259, +0x5EC): read where the struct has it and stored (0x0075003B), its low byte written
 /// where it has it (`MOV AL, byte ptr [EDI + 0x5ec]` at 0x0074D7D8).
-pub const TRAP_DETECTED: Handle = Handle::saved(labels::OBJECT_TRAP_DETECTED, Width::U8);
+pub const TRAP_DETECTED: Handle<i32> = Handle::saved(labels::OBJECT_TRAP_DETECTED, Width::U8);
 /// Static (+0x620): a template's 1 makes the placeable plot (`ForScript_SetPlot(1)`, slot 0x164, at 0x00750748).
-pub const STATIC: Handle = Handle::template("Static", Width::U8);
+pub const STATIC: Handle<i32> = Handle::template("Static", Width::U8);
 /// The Static value that makes a placeable plot (`CMP` with 1 at 0x0075073F).
 const STATIC_MAKES_PLOT: i32 = 1;
 
 /// `CCPlaceable::LoadFromStruct` (0x0074FE30): a placeable's save struct over the object its template and instance made, in
 /// the function's order; nothing for an object that is not a placeable.
-pub fn load_from_struct(f: &mut Functions<'_>, id: u32, s: &dyn Source, lists: &mut dyn LoadLists) {
-    if f.game.world.get(id).is_none_or(|o| o.kind != ObjectType::Placeable) {
+pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mut dyn LoadLists) {
+    if game.world.get(id).is_none_or(|o| o.kind != ObjectType::Placeable) {
         return;
     }
-    f.game.world.mark_spawned(id); // spawnHandled = 1
-    if let Some(state) = STATE.read_save(s).as_ref().and_then(Value::as_int)
-        && let Some(p) = placeable_mut(f.game.world, id)
-    {
+    game.world.mark_spawned(id); // spawnHandled = 1
+    if let Some(p) = placeable_mut(game.world, id) {
+        let state = STATE.read_save(s).unwrap_or(p.state());
         p.load(state);
     }
-    object::load_from_struct(f, id, s, lists); // CALL 0x0074FE65
-    let Some(p) = placeable_mut(f.game.world, id) else {
+    object::load_from_struct(game, id, s, lists); // CALL 0x0074FE65
+    let Some(p) = placeable_mut(game.world, id) else {
         return;
     };
     // MaxHealth through SetMaxHealth (slot 0x12C at 0x0074FE96, a plain store 0x00750F70), the current one the default.
-    if let Some(max) = Durability::MAX_HEALTH.read_save(s).as_ref().and_then(Value::as_int) {
-        p.durability.max_health = max;
-    }
+    p.durability.max_health = Durability::MAX_HEALTH.read_save(s).unwrap_or(p.durability.max_health);
     // The health through `SetCurrentHealth(v, 1)` (slot 0x124 at 0x0074FEC6) whether the struct has it or not: below 1 an
     // empty placeable is made not interactive, and the walk patch's lift finds no grid, the placeable not yet in its area.
-    let health = Durability::HEALTH
-        .read_save(s)
-        .as_ref()
-        .and_then(Value::as_int)
-        .unwrap_or(p.durability.health);
-    f.set_placeable_current_health(id, health);
-    let world = &*f.game.world;
-    let interactive = world.get(id).is_some_and(|o| o.interaction.interactive);
-    let useable = USEABLE
-        .read_save(s)
-        .as_ref()
-        .and_then(Value::as_flag)
-        .unwrap_or(interactive);
-    crate::game::effects::shimmer::set_object_interactive(&mut f.game, id, useable); // CALL 0x0069BA70 at 0x0074FEEB
-    let bag = placeable_mut(f.game.world, id).map_or(0, |p| i32::from(p.container.is_body_bag != 0));
-    let bag = BODY_BAG.read_save(s).as_ref().and_then(Value::as_int).unwrap_or(bag);
-    crate::world::objects::placeables::set_is_body_bag(f.game.world, id, bag); // CALL 0x0074BD70 at 0x0074FF15
-    let world = &mut *f.game.world;
-    if let Some(giver) = PLOT_GIVER.read_save(s).as_ref().and_then(Value::as_flag)
+    let health = Durability::HEALTH.read_save(s).unwrap_or(p.durability.health);
+    through_functions(game, |f| f.set_placeable_current_health(id, health));
+    let interactive = game.world.get(id).is_some_and(|o| o.interaction.interactive);
+    let useable = USEABLE.read_save(s).unwrap_or(interactive);
+    crate::game::effects::shimmer::set_object_interactive(game, id, useable); // CALL 0x0069BA70 at 0x0074FEEB
+    let bag = placeable_mut(game.world, id).map_or(0, |p| i32::from(p.container.is_body_bag != 0));
+    let bag = BODY_BAG.read_save(s).unwrap_or(bag);
+    crate::world::objects::placeables::set_is_body_bag(game.world, id, bag); // CALL 0x0074BD70 at 0x0074FF15
+    let world = &mut *game.world;
+    if let Some(giver) = PLOT_GIVER.read_save(s)
         && let Some(o) = world.get_mut(id)
     {
         o.set_plot_giver(giver);
@@ -96,16 +85,16 @@ pub fn load_from_struct(f: &mut Functions<'_>, id: u32, s: &dyn Source, lists: &
     if let Some(p) = placeable_mut(world, id) {
         record::read_save(&mut p.container, s); // LootableObjectId, Rank, TreasureCategory, the corpse's appearance
         record::read_save(&mut p.lock, s); // PickLock
-        if let Some(detected) = TRAP_DETECTED.read_save(s).as_ref().and_then(Value::as_int) {
+        if let Some(detected) = TRAP_DETECTED.read_save(s) {
             p.load_trap_detected(detected);
         }
         record::read_save(&mut p.trap, s); // DCDetectCheck, DCDisarmCheck
     }
     // The items (16223, its inventory's slot 0x18 at 0x007500AB) with the interactive byte taken before them (0x0075008B)
     // and put back after (0x007500AD): each item's add makes the placeable interactive, the marker kept.
-    let interactive = f.game.world.get(id).is_some_and(|o| o.interaction.interactive);
-    lists.items(f, id);
-    if let Some(o) = f.game.world.get_mut(id) {
+    let interactive = game.world.get(id).is_some_and(|o| o.interaction.interactive);
+    lists.items(game, id);
+    if let Some(o) = game.world.get_mut(id) {
         o.interaction.interactive = interactive;
     }
 }
@@ -119,16 +108,16 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     let p = o.placeable.clone().unwrap_or_default();
     object::save_to_struct(world, id, s, lists); // CALL 0x0074D60F
     record::write_save(&p.durability, s); // MaxHealth, Health: GetMaxHealth, GetHealth
-    STATE.write_save(s, &Value::Int(p.state()));
-    USEABLE.write_save(s, &Value::Flag(crate::world::interact::interactive(o)));
-    BODY_BAG.write_save(s, &Value::Flag(p.container.is_body_bag != 0));
+    STATE.write_save(s, &p.state());
+    USEABLE.write_save(s, &crate::world::interact::interactive(o));
+    BODY_BAG.write_save(s, &i32::from(p.container.is_body_bag != 0));
     record::write_save(&p.container, s); // LootableObjectId always; Rank, TreasureCategory, the appearance where it has them
     record::write_save(&p.lock, s); // PickLock where it has it
-    PLOT_GIVER.write_save(s, &Value::Flag(o.map_marker.plot_giver));
+    PLOT_GIVER.write_save(s, &o.map_marker.plot_giver);
     lists.items(world, id, s);
     record::write_save(&o.allegiance, s); // TeamID always (+0x3C4)
-    object::INTERACTION_RADIUS.write_save(s, &Value::Float(o.interaction_radius));
-    TRAP_DETECTED.write_save(s, &Value::Int(p.trap_detected()));
+    object::INTERACTION_RADIUS.write_save(s, &o.interaction_radius);
+    TRAP_DETECTED.write_save(s, &p.trap_detected());
     record::write_save(&p.trap, s); // DCDetectCheck, DCDisarmCheck where it has them
 }
 
@@ -160,12 +149,12 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 /// - InitialState, which the host stores from the instance (no `.utp` has one); Appearance and the `placeable_types`
 ///   cells by it (BaseType, the turn rate, the state controller), the walk patches and the template's items: the host's,
 ///   which needs the install's files.
-pub fn read_fields(f: &mut Functions<'_>, id: u32, s: &dyn Source) {
-    if f.game.world.get(id).is_none_or(|o| o.kind != ObjectType::Placeable) {
+pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
+    if game.world.get(id).is_none_or(|o| o.kind != ObjectType::Placeable) {
         return;
     }
-    object::read_fields(f.game.world, id, s); // CALL 0x0069AAD0 at 0x007503C9
-    let Some(p) = placeable_mut(f.game.world, id) else {
+    object::read_fields(game.world, id, s); // CALL 0x0069AAD0 at 0x007503C9
+    let Some(p) = placeable_mut(game.world, id) else {
         return;
     };
     record::read_template(&mut p.lock, s);
@@ -173,36 +162,26 @@ pub fn read_fields(f: &mut Functions<'_>, id: u32, s: &dyn Source) {
     record::read_template(&mut p.trap, s);
     record::read_template(&mut p.container, s);
     record::read_template(&mut p.rooms, s);
-    let health = Durability::HEALTH
-        .read_template(s)
-        .as_ref()
-        .and_then(Value::as_int)
-        .unwrap_or(p.durability.health);
-    f.set_placeable_current_health(id, health); // CALL at 0x00750491
-    let Some(p) = placeable_mut(f.game.world, id) else {
+    let health = Durability::HEALTH.read_template(s).unwrap_or(p.durability.health);
+    through_functions(game, |f| f.set_placeable_current_health(id, health)); // CALL at 0x00750491
+    let Some(p) = placeable_mut(game.world, id) else {
         return;
     };
-    if let Some(max) = Durability::MAX_HEALTH.read_template(s).as_ref().and_then(Value::as_int) {
-        p.durability.max_health = max;
-    }
-    if let Some(bag) = Container::IS_BODY_BAG.read_template(s).as_ref().and_then(Value::as_int) {
-        p.container.is_body_bag = bag;
-    }
-    let die_when_empty = Container::DIE_WHEN_EMPTY
+    p.durability.max_health = Durability::MAX_HEALTH
         .read_template(s)
-        .as_ref()
-        .and_then(Value::as_flag);
-    if let Some(die) = die_when_empty {
+        .unwrap_or(p.durability.max_health);
+    p.container.is_body_bag = Container::IS_BODY_BAG
+        .read_template(s)
+        .unwrap_or(p.container.is_body_bag);
+    if let Some(die) = Container::DIE_WHEN_EMPTY.read_template(s) {
         p.container.die_when_empty = die;
         if die {
             p.container.cannot_add_items = true; // 0x0075081B
         }
     }
-    let Some(o) = f.game.world.get_mut(id) else { return };
-    if let Some(useable) = USEABLE.read_template(s).as_ref().and_then(Value::as_flag) {
-        o.interaction.interactive = useable;
-    }
-    if STATIC.read_template(s).as_ref().and_then(Value::as_int) == Some(STATIC_MAKES_PLOT) {
+    let Some(o) = game.world.get_mut(id) else { return };
+    o.interaction.interactive = USEABLE.read_template(s).unwrap_or(o.interaction.interactive);
+    if STATIC.read_template(s) == Some(STATIC_MAKES_PLOT) {
         o.protection.plot = true;
     }
 }

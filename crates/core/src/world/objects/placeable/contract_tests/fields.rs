@@ -27,7 +27,7 @@ fn read_into(w: &mut World, p: u32, fields: &[(&'static str, i64)]) {
             .iter()
             .map(|&(label, v)| (Label::Name(label), Field::Int(v as i32))),
     );
-    read_fields(&mut crate::scripting::delivery::functions(w), p, &template);
+    read_fields(&mut crate::scripting::delivery::functions(w).game, p, &template);
 }
 
 /// A field of the placeable by its path, as its word (`Object::word`).

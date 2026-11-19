@@ -461,7 +461,7 @@ mod tests {
         let p = world.add(ObjectType::Placeable, "p", "p", 0, paragon_core::math::Vec3::ZERO);
         let read = |world: &mut paragon_core::world::World, fields: daolib_sys::InstanceFields| {
             paragon_core::world::objects::placeable::saved::read_fields(
-                &mut paragon_core::scripting::delivery::functions(world),
+                &mut paragon_core::scripting::delivery::functions(world).game,
                 p,
                 &paragon_data::fields::InstanceFields(&fields),
             )
@@ -542,14 +542,14 @@ mod tests {
         let pick_lock =
             |world: &paragon_core::world::World| world.get(p).unwrap().placeable.as_ref().unwrap().lock.pick_lock;
         crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
-            let d = f.game.tables.expect("the install's data");
+            let d = f.game.tables();
             assert!(d.with_template_fields("genip_door_tev_lrg_r.utp", &mut |s| {
-                paragon_core::world::objects::placeable::saved::read_fields(f, p, s)
+                paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, p, s)
             }));
         });
         assert_eq!(pick_lock(&world), 1);
         paragon_core::world::objects::placeable::saved::read_fields(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
+            &mut paragon_core::scripting::delivery::functions(&mut world).game,
             p,
             &paragon_data::fields::InstanceFields(&door.fields),
         );

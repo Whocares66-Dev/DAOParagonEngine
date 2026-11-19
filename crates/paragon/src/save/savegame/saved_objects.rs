@@ -426,8 +426,13 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     let queued = f.game.world.queue_len();
     let mut lists = PlaceableLists(p);
     match &p.fields {
-        Some(fields) => load_from_struct(f, id, &paragon_data::fields::SaveFields(fields.node()), &mut lists),
-        None => load_from_struct(f, id, &PlaceableRecord(p), &mut lists),
+        Some(fields) => load_from_struct(
+            &mut f.game,
+            id,
+            &paragon_data::fields::SaveFields(fields.node()),
+            &mut lists,
+        ),
+        None => load_from_struct(&mut f.game, id, &PlaceableRecord(p), &mut lists),
     }
     f.game.world.truncate_queue(queued);
 }
@@ -491,22 +496,22 @@ impl paragon_core::world::state::record::Source for PlaceableRecord<'_> {
 pub struct PlaceableLists<'a>(pub &'a SavedPlaceable);
 
 impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_> {
-    fn effects(&mut self, f: &mut Functions<'_>, id: u32) {
-        if let Some(o) = f.game.world.get_mut(id) {
+    fn effects(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
+        if let Some(o) = game.world.get_mut(id) {
             o.effects = self.0.effects.iter().map(effect_of).collect();
         }
     }
 
-    fn variables(&mut self, f: &mut Functions<'_>, id: u32) {
-        if let Some(o) = f.game.world.get_mut(id) {
+    fn variables(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
+        if let Some(o) = game.world.get_mut(id) {
             set_vars(&mut o.locals, &self.0.vars);
         }
     }
 
-    fn commands(&mut self, f: &mut Functions<'_>, id: u32) {
+    fn commands(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
         let p = self.0;
         crate::save::savecommand::restore_commands(
-            f.game.world,
+            game.world,
             id,
             p.current_command.as_ref(),
             &p.commands,
@@ -518,14 +523,14 @@ impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_>
     /// (unlimited) included (`ListItemLocation::LoadItemList` 0x007CA990, slot 0x54 at 0x007CA9C6, no test before it); then
     /// each item, whose add tells the placeable (`ItemLocation::Add` 0x00762240, the owner told at 0x00762589), whose
     /// `OnItemAdded` (0x0074BE00) makes it interactive: the marker its class shows is given.
-    fn items(&mut self, f: &mut Functions<'_>, id: u32) {
+    fn items(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
         if let Some(slots) = self.0.max_items {
-            f.game.world.set_max_slots(id, slots); // CALL 0x007CA9C6
+            game.world.set_max_slots(id, slots); // CALL 0x007CA9C6
         }
         for item in &self.0.items {
             let saved = item_of(item);
-            paragon_core::game::items::saved::restore_item(&mut f.game, id, &saved, Holding::Pack);
-            paragon_core::game::effects::shimmer::set_object_interactive(&mut f.game, id, true);
+            paragon_core::game::items::saved::restore_item(game, id, &saved, Holding::Pack);
+            paragon_core::game::effects::shimmer::set_object_interactive(game, id, true);
         }
     }
 }

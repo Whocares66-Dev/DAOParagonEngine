@@ -1008,8 +1008,8 @@ mod tests {
         ]);
         let instance = Fields::of([(Name("TeamId"), Int(134)), (Name("Useable"), Int(0))]);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        crate::world::objects::placeable::saved::read_fields(&mut f, p, &template);
-        crate::world::objects::placeable::saved::read_fields(&mut f, p, &instance);
+        crate::world::objects::placeable::saved::read_fields(&mut f.game, p, &template);
+        crate::world::objects::placeable::saved::read_fields(&mut f.game, p, &instance);
         let o = w.get(p).unwrap();
         assert_eq!(o.allegiance.team, 134);
         assert!(!o.interaction.interactive);
@@ -1027,7 +1027,7 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let instance = Fields::of([(Name("TeamId"), Int(134)), (Name("PickLock"), Int(20))]);
         crate::world::objects::placeable::saved::read_fields(
-            &mut crate::scripting::delivery::functions(&mut w),
+            &mut crate::scripting::delivery::functions(&mut w).game,
             p,
             &instance,
         );

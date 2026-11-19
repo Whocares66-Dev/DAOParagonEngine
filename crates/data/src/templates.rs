@@ -287,7 +287,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         paragon_core::world::objects::placeable::saved::read_fields(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
+            &mut paragon_core::scripting::delivery::functions(&mut world).game,
             door,
             &crate::fields::TemplateFields(&file),
         );
