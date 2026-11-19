@@ -48,7 +48,15 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                     orientation: None,
                 };
                 // As the script's CreateObject does (no bNoPermDeath):
-                f.create_object(kind, &template, l, "", true, NO_PERM_DEATH_CLEAR) // CALL 0x00687830 at 0x00669705
+                paragon_core::world::objects::create::create_object(
+                    &mut f.game,
+                    kind,
+                    &template,
+                    l,
+                    "",
+                    true,
+                    NO_PERM_DEATH_CLEAR,
+                ) // CALL 0x00687830 at 0x00669705
             })
         })
     });

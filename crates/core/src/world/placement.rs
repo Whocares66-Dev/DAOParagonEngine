@@ -35,7 +35,6 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::state::object::ObjectType;
 
@@ -344,299 +343,278 @@ fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
     (c1 - c2).dot(c1 - c2).sqrt()
 }
 
-impl Functions<'_> {
-    /// A creature's controller by its height (`GetControllerHeight` 0x0069EE10 over `GetHeight(0)` 0x006A1A30: the
-    /// appearance's Height, Height_F for a woman, a found 0 kept, 1.8 with no cell) and its appearance's PerSpace.
-    pub fn controller_of(&self, object: u32) -> Controller {
-        let appearance = self.game.world.get(object).map_or(0, |o| o.appearance);
-        let height = get_controller_height(crate::world::objects::get_height(
-            self.game.world,
-            self.game.tables,
-            object,
-            true,
-        ));
-        let space = crate::game::combat::attack::reach::per_space_of(self.game.tables(), appearance);
-        // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's compare
-        // (the JPs at 0x006B1FFD and 0x006B2018): a NaN is kept.
-        if crate::game::party::membership::is_active_party_member(self.game.world, object) {
-            let floor = |v: f32, least: f32| if v < least { least } else { v };
-            return Controller::new(floor(height, PARTY_HEIGHT), floor(space, PARTY_SPACE));
-        }
-        Controller::new(height, space)
+/// A creature's controller by its height (`GetControllerHeight` 0x0069EE10 over `GetHeight(0)` 0x006A1A30: the
+/// appearance's Height, Height_F for a woman, a found 0 kept, 1.8 with no cell) and its appearance's PerSpace.
+pub fn controller_of(game: &crate::game::Game<'_>, object: u32) -> Controller {
+    let appearance = game.world.get(object).map_or(0, |o| o.appearance);
+    let height = get_controller_height(crate::world::objects::get_height(game.world, game.tables, object, true));
+    let space = crate::game::combat::attack::reach::per_space_of(game.tables(), appearance);
+    // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's compare
+    // (the JPs at 0x006B1FFD and 0x006B2018): a NaN is kept.
+    if crate::game::party::membership::is_active_party_member(game.world, object) {
+        let floor = |v: f32, least: f32| if v < least { least } else { v };
+        return Controller::new(floor(height, PARTY_HEIGHT), floor(space, PARTY_SPACE));
     }
+    Controller::new(height, space)
+}
 
-    /// What IsLocationSafe's ray needs for a place and not a mover (0x0073DE70): `half` is s, the mover's movement parameters'
-    /// +4, and `except` the mover whose own controller passes, none for a caller with no mover (`ISLOCATIONSAFE` 0x0065AF40
-    /// builds a path whose radius is the literal 0.5). The living creatures' controllers in `area` are the ray's hit
-    /// test's besides the level's shapes. No discs: creatureCheck is for [`Self::safe_probe`].
-    pub fn safe_probe_at(&self, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
-        let others = self
-            .game
-            .world
-            .ids()
-            .into_iter()
-            .filter(|&id| {
-                Some(id) != except
-                    && self
-                        .game
-                        .world
-                        .get(id)
-                        .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
-                    && self.has_controller(id)
-            })
-            .filter_map(|id| {
-                let feet = self.game.world.get(id)?.position;
-                Some(Placed {
-                    controller: self.controller_of(id),
-                    feet,
-                })
-            })
-            .collect();
-        SafeProbe {
-            half,
-            others,
-            ..SafeProbe::default()
-        }
-    }
-
-    /// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6 PerSpace,
-    /// 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area, which the
-    /// ray's hit test counts besides the level's shapes (the mover's own passes).
-    ///
-    /// With `creature_check` (the script SetPosition's GetSafeLocation passes creatureCheck 1, PATHFINDING.md :808) the
-    /// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
-    /// GETSAFELOCATION pass 0.
-    pub fn safe_probe(&self, object: u32, creature_check: bool) -> SafeProbe {
-        let appearance = self.game.world.get(object).map_or(0, |o| o.appearance);
-        let half = (0.6 * crate::game::combat::attack::reach::per_space_of(self.game.tables(), appearance)).max(0.1);
-        let area = self.game.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
-        let SafeProbe { others, .. } = self.safe_probe_at(area, half, Some(object));
-        // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own movement
-        // parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138 GetEffectsEmit =
-        // shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive; DAOLib's PATHFINDING.md
-        // and the items-world second reading). The room test is the creature's flag ([`crate::world::creature::room_visibility::shown_in_room`]).
-        let discs = if creature_check {
-            self.game
-                .world
-                .ids()
-                .into_iter()
-                .filter_map(|id| {
-                    let o = self.game.world.get(id)?;
-                    (id != object
-                        && o.kind == ObjectType::Creature
-                        && o.area == area
-                        && o.is_active()
-                        && !self.game.world.creature_dead(id)
-                        && crate::world::creature::room_visibility::shown_in_room(self.game.world, id))
-                    .then(|| {
-                        let space = crate::game::combat::attack::reach::per_space_of(self.game.tables(), o.appearance);
-                        Disc {
-                            id,
-                            centre: Vec2::new(o.position.x, o.position.y),
-                            radius: (0.6 * space).max(0.1),
-                        }
-                    })
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let mover = self.has_controller(object).then(|| Placed {
-            controller: self.controller_of(object),
-            feet: self.game.world.get(object).map_or(Vec3::ZERO, |o| o.position),
-        });
-        SafeProbe {
-            half,
-            others,
-            mover,
-            discs,
-            contact: Contact::default(),
-        }
-    }
-
-    /// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
-    /// excluded by id): `CCCreature::ControllerOverlaps` (0x006B1600). False for a creature with no controller (+0x770, the
-    /// JZ at 0x006B1636) or no area (slot 0xA0 `GetArea` 0x00695CD0, [`crate::world::World::area`]; the JZ at 0x006B1648). The
-    /// exe's null `position` (the controller's own place) has no caller: SnapToGround always passes its ground point.
-    pub fn placement_overlaps(&self, object: u32, feet: Vec3) -> bool {
-        if !self.has_controller(object) {
-            return false;
-        }
-        let Some(area) = self.game.world.area(object) else {
-            return false;
-        };
-        let me = self.controller_of(object);
-        if self
-            .game
-            .tables
-            .and_then(|d| d.capsule_overlaps(feet, me.radius, me.height, me.above))
-            .unwrap_or(false)
-        {
-            return true;
-        }
-        self.game.world.ids().into_iter().any(|id| {
-            id != object
-                && self
-                    .game
+/// What IsLocationSafe's ray needs for a place and not a mover (0x0073DE70): `half` is s, the mover's movement parameters'
+/// +4, and `except` the mover whose own controller passes, none for a caller with no mover (`ISLOCATIONSAFE` 0x0065AF40
+/// builds a path whose radius is the literal 0.5). The living creatures' controllers in `area` are the ray's hit
+/// test's besides the level's shapes. No discs: creatureCheck is for [`Self::safe_probe`].
+pub fn safe_probe_at(game: &crate::game::Game<'_>, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
+    let others = game
+        .world
+        .ids()
+        .into_iter()
+        .filter(|&id| {
+            Some(id) != except
+                && game
                     .world
                     .get(id)
                     .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
-                && self.has_controller(id)
-                && {
-                    let a = Placed { controller: me, feet };
-                    let b = Placed {
-                        controller: self.controller_of(id),
-                        feet: self.game.world.get(id).map_or(Vec3::ZERO, |o| o.position),
-                    };
-                    self.game
-                        .tables
-                        .and_then(|d| d.controllers_overlap(a, b))
-                        .unwrap_or_else(|| me.overlaps(feet, &b.controller, b.feet))
-                }
+                && has_controller(game, id)
         })
-    }
-
-    /// A creature put at `at` through the snap, kept for the host to move: SetPosition's end for a plain move (the remote
-    /// control's `paragon/setposition`). Answers where it landed.
-    pub fn put_with_snap(&mut self, object: u32, at: Vec3) -> Vec3 {
-        let landed = self.snap_placement(object, at);
-        let Some(was) = self
-            .game
-            .world
-            .get_mut(object)
-            .map(|o| std::mem::replace(&mut o.position, landed))
-        else {
-            return landed;
-        };
-        self.game.world.place(object);
-        // The refresh of the regions OnPositionChanged ends with, inside the call.
-        crate::game::combat::aoe::position_set(self.game.world, object, was);
-        landed
-    }
-
-    /// `CCObject::SetPosition(p, force)` (0x00695540) of an object at run time, as the engine's own callers make it (the
-    /// script's SetPosition 0x006554B0, a release 0x007F2948, a deathblow's end 0x00747360): without `force` nothing where
-    /// `p` equals the object's place already (`Vector3::NotEquals` 0x004D4EF0 at 0x0069555E: exact float equality of x, y
-    /// and z, a NaN unequal); else the place stored and OnPositionChanged (vtable +0x7C, 0x006955A7) run with the place it
-    /// left and the flag 0: for a creature the snap (0x006B1790, [`Self::snap_placement`]) for a move over 0.05 m (0xAF70B0)
-    /// outside the loading mode (0x006B5F76), else the place as given, and its regions refreshed; kept for
-    /// the host to move. The ground cache the store clears (+0x1C4, 0x006955A0) is not kept: the ground is asked afresh.
-    pub(crate) fn set_position(&mut self, object: u32, p: Vec3, force: bool) {
-        let Some(was) = self.game.world.get(object).map(|o| o.position) else {
-            return;
-        };
-        if !force && p == was {
-            return; // JZ 0x006955A9 at 0x00695568
-        }
-        // OnPositionChanged's flag is 0 whatever `force` is (PUSH 0x0 at 0x00695577).
-        let snaps = on_position_changed(self, object, was, p, false);
-        let p = if snaps && self.game.world.game_mode_controller.mode() != crate::gui::GameMode::Loading {
-            self.snap_placement(object, p)
-        } else {
-            p
-        };
-        if let Some(o) = self.game.world.get_mut(object) {
-            o.position = p;
-        }
-        self.game.world.place(object);
-        // The refresh of the regions OnPositionChanged ends with, inside the call (slot 31 is given the place left).
-        crate::game::combat::aoe::position_set(self.game.world, object, was);
-    }
-
-    /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
-    /// (`CCCreature::CreatePhysicsController` 0x006B1ED0): it builds one for a creature that is active (slot 0x6C, the JZ at
-    /// 0x006B1F13; +0x2C5 set and +0x421 clear: [`Object::is_active`](crate::world::state::object::Object::is_active)), not a corpse (`IsDead` slot 0x1D0 and a
-    /// `DecayBehaviour` other than 2, 0x006B1F29..0x006B1F3E, the same test `DEATH` destroys it by: `World::physics_released`),
-    /// not playing dead (`HasSimulateDeath` 0x006B1F49), with script local int 11 clear (0x006B1F6E), in an area (slot 0xA0
-    /// and the area's slot 8, 0x006B1F94 and 0x006B1FB1: [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at
-    /// 0x006B1FC5 after `DestroyPhysicsController`: the `ghost` state SetCreatureIsGhost leaves).
-    pub fn has_controller(&self, object: u32) -> bool {
-        let Some(o) = self.game.world.get(object) else {
-            return false;
-        };
-        if o.kind != ObjectType::Creature || !o.is_active() || crate::game::effects::death::has_simulate_death(o) {
-            return false;
-        }
-        // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F, called at 0x006B1F67).
-        if o.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied().unwrap_or(0) != 0 {
-            return false;
-        }
-        if self.game.world.creature_dead(object)
-            && crate::game::combat::decay::behaviour(self.game.world, self.game.tables(), object) != 2
-        {
-            return false;
-        }
-        self.game.world.area(object).is_some() && o.creature_data().is_some_and(|c| !c.controller.is_ghost())
-    }
-
-    /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
-    /// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
-    /// controller's move direction, `World::move_direction`, flat here), a zero one being the normalizer's (1, 0, 0). None for a
-    /// creature that is not moving (`MovementController::IsMoving` 0x00A630E0, called at 0x006B183B): GetSafeLocation. The
-    /// controller's off byte is asked as it stands now ([`World::movement_enabled`](crate::world::World::movement_enabled): a bind or a release changes it
-    /// between two updates of the walker), the rest as the walker last answered ([`World::moving`](crate::world::World::moving)).
-    fn toward(&self, object: u32) -> Option<Vec2> {
-        if !self.game.world.movement_enabled(object) || !self.game.world.moving.contains(&object) {
-            return None;
-        }
-        let Vec2 { x, y } = self
-            .game
-            .world
-            .move_direction
-            .get(&object)
-            .copied()
-            .unwrap_or(Vec2::ZERO);
-        let Vec3 { x, y, z: _ } = Vec3::new(x, y, 0.0).normalized();
-        Some(Vec2::new(-x, -y))
-    }
-
-    /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
-    /// there the nearest safe place (GetSafeLocation, [`SNAP_REACH`]) when the host finds one, else the ground point.
-    pub fn snap_placement(&self, object: u32, at: Vec3) -> Vec3 {
-        self.snap_to_ground(object, at, false)
-    }
-
-    /// The snap CreatePhysicsController (0x006B1ED0) makes when a creature is put into an area outside the loading mode:
-    /// `SnapToGround(1)` (0x006B1790), whose flag skips the overlap test, so GetSafeLocation always runs and the creature
-    /// is moved from any spot that is not itself safe (the walk grid's IsFree and the ray), as a spot in the void.
-    pub fn snap_placement_forced(&self, object: u32, at: Vec3) -> Vec3 {
-        self.snap_to_ground(object, at, true)
-    }
-
-    /// `CCCreature::SnapToGround` (0x006B1790) with its `forced` flag: nothing for a creature with no physics controller
-    /// (+0x770, the JZ at 0x006B17A4: `at` as given); else the ground's z (`RefreshGroundCache` 0x006954C0, +0x1C0), and the
-    /// search (NearestFree for a moving creature, else GetSafeLocation) where the flag is set or the capsule overlaps there
-    /// (ControllerOverlaps 0x006B1600); the spot it finds, else the ground point. The exe's test of the area before the
-    /// search (slot 0xA0 `GetArea`, the JZ at 0x006B1801) has no case here: [`Self::has_controller`] already answers false
-    /// for a creature in no area, as CreatePhysicsController (0x006B1ED0) builds no controller for one.
-    ///
-    /// Not kept, each being the PhysX controller's own state: the +0x774 "in snap" byte about the exe's SetPosition
-    /// (0x006B18F6, this answers the spot and calls none); the radius and height cached at +0x77C and +0x780 with the
-    /// controller's slots 0x68 and 0x70 (0x006B1902, [`Self::controller_of`] computes them each time); the controller's
-    /// own place at the ground point plus +0x784 (slot 0x1C, 0x006B1979: Paragon keeps one position, the feet's).
-    fn snap_to_ground(&self, object: u32, at: Vec3, forced: bool) -> Vec3 {
-        if !self.has_controller(object) {
-            return at;
-        }
-        let mut ground = at;
-        if let Some(z) = self.game.tables.and_then(|d| d.ground_height(at)) {
-            ground.z = z;
-        }
-        if (forced || self.placement_overlaps(object, ground))
-            && let Some(Some(spot)) = self.game.tables.and_then(|d| {
-                let toward = self.toward(object);
-                let reach = if toward.is_some() {
-                    NEAREST_FREE_REACH
-                } else {
-                    SNAP_REACH
-                };
-                d.snap_location(ground, reach, toward, &self.safe_probe(object, false))
+        .filter_map(|id| {
+            let feet = game.world.get(id)?.position;
+            Some(Placed {
+                controller: controller_of(game, id),
+                feet,
             })
-        {
-            return spot;
-        }
-        ground
+        })
+        .collect();
+    SafeProbe {
+        half,
+        others,
+        ..SafeProbe::default()
     }
+}
+
+/// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6 PerSpace,
+/// 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area, which the
+/// ray's hit test counts besides the level's shapes (the mover's own passes).
+///
+/// With `creature_check` (the script SetPosition's GetSafeLocation passes creatureCheck 1, PATHFINDING.md :808) the
+/// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
+/// GETSAFELOCATION pass 0.
+pub fn safe_probe(game: &crate::game::Game<'_>, object: u32, creature_check: bool) -> SafeProbe {
+    let appearance = game.world.get(object).map_or(0, |o| o.appearance);
+    let half = (0.6 * crate::game::combat::attack::reach::per_space_of(game.tables(), appearance)).max(0.1);
+    let area = game.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
+    let SafeProbe { others, .. } = safe_probe_at(game, area, half, Some(object));
+    // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own movement
+    // parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138 GetEffectsEmit =
+    // shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive; DAOLib's PATHFINDING.md
+    // and the items-world second reading). The room test is the creature's flag ([`crate::world::creature::room_visibility::shown_in_room`]).
+    let discs = if creature_check {
+        game.world
+            .ids()
+            .into_iter()
+            .filter_map(|id| {
+                let o = game.world.get(id)?;
+                (id != object
+                    && o.kind == ObjectType::Creature
+                    && o.area == area
+                    && o.is_active()
+                    && !game.world.creature_dead(id)
+                    && crate::world::creature::room_visibility::shown_in_room(game.world, id))
+                .then(|| {
+                    let space = crate::game::combat::attack::reach::per_space_of(game.tables(), o.appearance);
+                    Disc {
+                        id,
+                        centre: Vec2::new(o.position.x, o.position.y),
+                        radius: (0.6 * space).max(0.1),
+                    }
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mover = has_controller(game, object).then(|| Placed {
+        controller: controller_of(game, object),
+        feet: game.world.get(object).map_or(Vec3::ZERO, |o| o.position),
+    });
+    SafeProbe {
+        half,
+        others,
+        mover,
+        discs,
+        contact: Contact::default(),
+    }
+}
+
+/// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
+/// excluded by id): `CCCreature::ControllerOverlaps` (0x006B1600). False for a creature with no controller (+0x770, the
+/// JZ at 0x006B1636) or no area (slot 0xA0 `GetArea` 0x00695CD0, [`crate::world::World::area`]; the JZ at 0x006B1648). The
+/// exe's null `position` (the controller's own place) has no caller: SnapToGround always passes its ground point.
+pub fn placement_overlaps(game: &crate::game::Game<'_>, object: u32, feet: Vec3) -> bool {
+    if !has_controller(game, object) {
+        return false;
+    }
+    let Some(area) = game.world.area(object) else {
+        return false;
+    };
+    let me = controller_of(game, object);
+    if game
+        .tables
+        .and_then(|d| d.capsule_overlaps(feet, me.radius, me.height, me.above))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    game.world.ids().into_iter().any(|id| {
+        id != object
+            && game
+                .world
+                .get(id)
+                .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
+            && has_controller(game, id)
+            && {
+                let a = Placed { controller: me, feet };
+                let b = Placed {
+                    controller: controller_of(game, id),
+                    feet: game.world.get(id).map_or(Vec3::ZERO, |o| o.position),
+                };
+                game.tables
+                    .and_then(|d| d.controllers_overlap(a, b))
+                    .unwrap_or_else(|| me.overlaps(feet, &b.controller, b.feet))
+            }
+    })
+}
+
+/// A creature put at `at` through the snap, kept for the host to move: SetPosition's end for a plain move (the remote
+/// control's `paragon/setposition`). Answers where it landed.
+pub fn put_with_snap(game: &mut crate::game::Game<'_>, object: u32, at: Vec3) -> Vec3 {
+    let landed = snap_placement(game, object, at);
+    let Some(was) = game
+        .world
+        .get_mut(object)
+        .map(|o| std::mem::replace(&mut o.position, landed))
+    else {
+        return landed;
+    };
+    game.world.place(object);
+    // The refresh of the regions OnPositionChanged ends with, inside the call.
+    crate::game::combat::aoe::position_set(game.world, object, was);
+    landed
+}
+
+/// `CCObject::SetPosition(p, force)` (0x00695540) of an object at run time, as the engine's own callers make it (the
+/// script's SetPosition 0x006554B0, a release 0x007F2948, a deathblow's end 0x00747360): without `force` nothing where
+/// `p` equals the object's place already (`Vector3::NotEquals` 0x004D4EF0 at 0x0069555E: exact float equality of x, y
+/// and z, a NaN unequal); else the place stored and OnPositionChanged (vtable +0x7C, 0x006955A7) run with the place it
+/// left and the flag 0: for a creature the snap (0x006B1790, [`Self::snap_placement`]) for a move over 0.05 m (0xAF70B0)
+/// outside the loading mode (0x006B5F76), else the place as given, and its regions refreshed; kept for
+/// the host to move. The ground cache the store clears (+0x1C4, 0x006955A0) is not kept: the ground is asked afresh.
+pub(crate) fn set_position(game: &mut crate::game::Game<'_>, object: u32, p: Vec3, force: bool) {
+    let Some(was) = game.world.get(object).map(|o| o.position) else {
+        return;
+    };
+    if !force && p == was {
+        return; // JZ 0x006955A9 at 0x00695568
+    }
+    // OnPositionChanged's flag is 0 whatever `force` is (PUSH 0x0 at 0x00695577).
+    let snaps = on_position_changed(game, object, was, p, false);
+    let p = if snaps && game.world.game_mode_controller.mode() != crate::gui::GameMode::Loading {
+        snap_placement(game, object, p)
+    } else {
+        p
+    };
+    if let Some(o) = game.world.get_mut(object) {
+        o.position = p;
+    }
+    game.world.place(object);
+    // The refresh of the regions OnPositionChanged ends with, inside the call (slot 31 is given the place left).
+    crate::game::combat::aoe::position_set(game.world, object, was);
+}
+
+/// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
+/// (`CCCreature::CreatePhysicsController` 0x006B1ED0): it builds one for a creature that is active (slot 0x6C, the JZ at
+/// 0x006B1F13; +0x2C5 set and +0x421 clear: [`Object::is_active`](crate::world::state::object::Object::is_active)), not a corpse (`IsDead` slot 0x1D0 and a
+/// `DecayBehaviour` other than 2, 0x006B1F29..0x006B1F3E, the same test `DEATH` destroys it by: `World::physics_released`),
+/// not playing dead (`HasSimulateDeath` 0x006B1F49), with script local int 11 clear (0x006B1F6E), in an area (slot 0xA0
+/// and the area's slot 8, 0x006B1F94 and 0x006B1FB1: [`crate::world::World::area`]), and not a ghost (+0xC90, the JNZ at
+/// 0x006B1FC5 after `DestroyPhysicsController`: the `ghost` state SetCreatureIsGhost leaves).
+pub fn has_controller(game: &crate::game::Game<'_>, object: u32) -> bool {
+    let Some(o) = game.world.get(object) else {
+        return false;
+    };
+    if o.kind != ObjectType::Creature || !o.is_active() || crate::game::effects::death::has_simulate_death(o) {
+        return false;
+    }
+    // The script local the gate reads is local int 11, PHYSICS_DISABLED (`GetLocalInt` with key {0, 0xB} at 0x006B1F5F, called at 0x006B1F67).
+    if o.locals.ints.get(crate::gui::PHYSICS_DISABLED).copied().unwrap_or(0) != 0 {
+        return false;
+    }
+    if game.world.creature_dead(object) && crate::game::combat::decay::behaviour(game.world, game.tables(), object) != 2
+    {
+        return false;
+    }
+    game.world.area(object).is_some() && o.creature_data().is_some_and(|c| !c.controller.is_ghost())
+}
+
+/// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
+/// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
+/// controller's move direction, `World::move_direction`, flat here), a zero one being the normalizer's (1, 0, 0). None for a
+/// creature that is not moving (`MovementController::IsMoving` 0x00A630E0, called at 0x006B183B): GetSafeLocation. The
+/// controller's off byte is asked as it stands now ([`World::movement_enabled`](crate::world::World::movement_enabled): a bind or a release changes it
+/// between two updates of the walker), the rest as the walker last answered ([`World::moving`](crate::world::World::moving)).
+fn toward(game: &crate::game::Game<'_>, object: u32) -> Option<Vec2> {
+    if !game.world.movement_enabled(object) || !game.world.moving.contains(&object) {
+        return None;
+    }
+    let Vec2 { x, y } = game.world.move_direction.get(&object).copied().unwrap_or(Vec2::ZERO);
+    let Vec3 { x, y, z: _ } = Vec3::new(x, y, 0.0).normalized();
+    Some(Vec2::new(-x, -y))
+}
+
+/// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
+/// there the nearest safe place (GetSafeLocation, [`SNAP_REACH`]) when the host finds one, else the ground point.
+pub fn snap_placement(game: &crate::game::Game<'_>, object: u32, at: Vec3) -> Vec3 {
+    snap_to_ground(game, object, at, false)
+}
+
+/// The snap CreatePhysicsController (0x006B1ED0) makes when a creature is put into an area outside the loading mode:
+/// `SnapToGround(1)` (0x006B1790), whose flag skips the overlap test, so GetSafeLocation always runs and the creature
+/// is moved from any spot that is not itself safe (the walk grid's IsFree and the ray), as a spot in the void.
+pub fn snap_placement_forced(game: &crate::game::Game<'_>, object: u32, at: Vec3) -> Vec3 {
+    snap_to_ground(game, object, at, true)
+}
+
+/// `CCCreature::SnapToGround` (0x006B1790) with its `forced` flag: nothing for a creature with no physics controller
+/// (+0x770, the JZ at 0x006B17A4: `at` as given); else the ground's z (`RefreshGroundCache` 0x006954C0, +0x1C0), and the
+/// search (NearestFree for a moving creature, else GetSafeLocation) where the flag is set or the capsule overlaps there
+/// (ControllerOverlaps 0x006B1600); the spot it finds, else the ground point. The exe's test of the area before the
+/// search (slot 0xA0 `GetArea`, the JZ at 0x006B1801) has no case here: [`Self::has_controller`] already answers false
+/// for a creature in no area, as CreatePhysicsController (0x006B1ED0) builds no controller for one.
+///
+/// Not kept, each being the PhysX controller's own state: the +0x774 "in snap" byte about the exe's SetPosition
+/// (0x006B18F6, this answers the spot and calls none); the radius and height cached at +0x77C and +0x780 with the
+/// controller's slots 0x68 and 0x70 (0x006B1902, [`Self::controller_of`] computes them each time); the controller's
+/// own place at the ground point plus +0x784 (slot 0x1C, 0x006B1979: Paragon keeps one position, the feet's).
+fn snap_to_ground(game: &crate::game::Game<'_>, object: u32, at: Vec3, forced: bool) -> Vec3 {
+    if !has_controller(game, object) {
+        return at;
+    }
+    let mut ground = at;
+    if let Some(z) = game.tables.and_then(|d| d.ground_height(at)) {
+        ground.z = z;
+    }
+    if (forced || placement_overlaps(game, object, ground))
+        && let Some(Some(spot)) = game.tables.and_then(|d| {
+            let toward = toward(game, object);
+            let reach = if toward.is_some() {
+                NEAREST_FREE_REACH
+            } else {
+                SNAP_REACH
+            };
+            d.snap_location(ground, reach, toward, &safe_probe(game, object, false))
+        })
+    {
+        return spot;
+    }
+    ground
 }
 
 /// `CCCreature::OnPositionChanged` (0x006B5EF0)'s gate before the snap: the creature has a physics controller (+0x770, the JZ
@@ -646,9 +624,9 @@ impl Functions<'_> {
 /// more than [`crate::world::objects::script_commands::SNAP_MOVE_SQUARED`] squared from the controller's (its position less the +0x784 lift, 0x006B5F36: the
 /// creature's place before the move, as each OnPositionChanged leaves the controller), or `force` (the call's flag,
 /// 0x006B5F61). The squared distance is `DistanceSquared` (0x0045B080): x, y and z summed as a float; a NaN goes to the flag.
-pub(crate) fn on_position_changed(f: &Functions<'_>, object: u32, was: Vec3, to: Vec3, force: bool) -> bool {
-    let manual = f.game.world.get(object).is_some_and(|o| o.placement.manual);
-    if !f.has_controller(object) || manual {
+pub(crate) fn on_position_changed(game: &crate::game::Game<'_>, object: u32, was: Vec3, to: Vec3, force: bool) -> bool {
+    let manual = game.world.get(object).is_some_and(|o| o.placement.manual);
+    if !has_controller(game, object) || manual {
         return false;
     }
     let (Vec3 { x: tx, y: ty, z: tz }, Vec3 { x: wx, y: wy, z: wz }) = (to, was);

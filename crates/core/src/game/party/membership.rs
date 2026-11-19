@@ -513,7 +513,9 @@ fn add(game: &mut Game<'_>, o: u32) {
         c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     }
     if !game.world.get(o).is_some_and(|c| c.is_active()) {
-        through_functions(game, |f| f.set_active(o, true));
+        through_functions(game, |f| {
+            crate::world::objects::script_commands::set_active(&mut f.game, o, true)
+        });
     }
     game.world.band_pass_due = true;
     perception::refresh_survival(game.world, game.tables());

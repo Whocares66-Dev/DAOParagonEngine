@@ -61,7 +61,7 @@ pub(super) fn ranged_goal_in(
     if f.game.world.walk_grid_of(object).is_none() {
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     }
-    let probe = f.safe_probe(object, false);
+    let probe = paragon_core::world::placement::safe_probe(&f.game, object, false);
     let area = Area::new(install);
     let scene = area.scene();
     let ctx = area.context(&scene);

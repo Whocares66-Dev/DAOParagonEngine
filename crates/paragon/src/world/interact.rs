@@ -62,7 +62,7 @@ fn placeable_collisions(
         let capsule = script
             .bypass_change_detection()
             .0
-            .with_installed_tables(|f| f.controller_of(who));
+            .with_installed_tables(|f| paragon_core::world::placement::controller_of(&f.game, who));
         let CollisionState { enabled, .. } = &mut *state;
         let enabled = std::cell::RefCell::new(enabled);
         let world = &script.0;

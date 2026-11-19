@@ -10,7 +10,6 @@ use crate::scripting::commands::names::{
     SET_TRAP_DETECTED,
 };
 
-use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::World;
@@ -163,72 +162,72 @@ pub(crate) fn get_plot_summary(text: &str) -> &str {
 /// at 0x007C49A2 (signed, so no model's -1 is in).
 pub const VFX_INSTANT_LAST_MODEL_LEVEL: i32 = 2;
 
-impl Functions<'_> {
-    /// `CCObject::OnAnimEventVFXInstant` (0x00696DE0), the animation event 38 "VFXInstant" of a clip: the event's string is
-    /// the visual effect's row (`ForScript_StringToInt`, 0x004C0950, `wcstol` with base 0); a row of 0, or a model whose
-    /// level of detail is above 2 (`Lod::IsModelLevelAtMost2` 0x007C4990: the object's slot 0x64 on its +0x70 interface,
-    /// `GetModelLodLevel` 0x00695DE0, [`World::get_model_lod_level`], at most [`VFX_INSTANT_LAST_MODEL_LEVEL`]; no model's
-    /// -1 passes), does nothing. Else an instant type-4 effect (duration type 1, int 0 the row, duration 0) with the object
-    /// as its creator is added to the object's effects holder (`SEffectsHolder::AddEffect` 0x007A1A20, the holder's
-    /// 0x007A1920): an instant visual is never kept, so it goes to the host to play once (`visuals::Order::PlayOnce`). The
-    /// host calls this where its clip raises the event.
-    pub fn anim_event_vfx_instant(&mut self, object: u32, text: &str) {
-        let row = crate::scripting::strings::wcstol(text);
-        if row == 0 || self.game.world.get_model_lod_level(object) > VFX_INSTANT_LAST_MODEL_LEVEL {
-            return;
-        }
-        // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
-        let creator = crate::game::effects::creator_of(self.game.world, object);
-        let mut e = crate::game::effects::record::new_effect(
-            self.game.world,
-            self.game.tables,
-            crate::game::effects::TYPE_VISUAL_EFFECT,
-            creator,
-        );
-        e.duration_type = crate::game::effects::DURATION_INSTANT;
-        e.script.set_ints(vec![row]);
-        crate::game::effects::life::apply_effect_on_object(&mut self.game, object, e);
+/// `CCObject::OnAnimEventVFXInstant` (0x00696DE0), the animation event 38 "VFXInstant" of a clip: the event's string is
+/// the visual effect's row (`ForScript_StringToInt`, 0x004C0950, `wcstol` with base 0); a row of 0, or a model whose
+/// level of detail is above 2 (`Lod::IsModelLevelAtMost2` 0x007C4990: the object's slot 0x64 on its +0x70 interface,
+/// `GetModelLodLevel` 0x00695DE0, [`World::get_model_lod_level`], at most [`VFX_INSTANT_LAST_MODEL_LEVEL`]; no model's
+/// -1 passes), does nothing. Else an instant type-4 effect (duration type 1, int 0 the row, duration 0) with the object
+/// as its creator is added to the object's effects holder (`SEffectsHolder::AddEffect` 0x007A1A20, the holder's
+/// 0x007A1920): an instant visual is never kept, so it goes to the host to play once (`visuals::Order::PlayOnce`). The
+/// host calls this where its clip raises the event.
+pub fn anim_event_vfx_instant(game: &mut crate::game::Game<'_>, object: u32, text: &str) {
+    let row = crate::scripting::strings::wcstol(text);
+    if row == 0 || game.world.get_model_lod_level(object) > VFX_INSTANT_LAST_MODEL_LEVEL {
+        return;
     }
+    // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
+    let creator = crate::game::effects::creator_of(game.world, object);
+    let mut e = crate::game::effects::record::new_effect(
+        game.world,
+        game.tables,
+        crate::game::effects::TYPE_VISUAL_EFFECT,
+        creator,
+    );
+    e.duration_type = crate::game::effects::DURATION_INSTANT;
+    e.script.set_ints(vec![row]);
+    crate::game::effects::life::apply_effect_on_object(game, object, e);
+}
 
-    /// The object's `SetActive` (slot 0x140) from where the effects' tables are at hand: [`World::set_active`], its
-    /// deactivating tail's `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A in `CCObject::SetActive`
-    /// 0x00698CD0) run inside the call, between the visuals' stop and the clear of the commands.
-    ///
-    /// [`World::set_active`]: crate::world::World::set_active
-    pub(crate) fn set_active(&mut self, o: u32, active: bool) {
-        let data = self.game.tables;
-        self.game.world.set_active_with(data, o, active);
+/// The object's `SetActive` (slot 0x140) from where the effects' tables are at hand: [`World::set_active`], its
+/// deactivating tail's `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A in `CCObject::SetActive`
+/// 0x00698CD0) run inside the call, between the visuals' stop and the clear of the commands.
+///
+/// [`World::set_active`]: crate::world::World::set_active
+pub(crate) fn set_active(game: &mut crate::game::Game<'_>, o: u32, active: bool) {
+    let data = game.tables;
+    game.world.set_active_with(data, o, active);
+}
+
+/// An object array's ids.
+pub(crate) fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
+    match m.pop()? {
+        Value::Array(_, elements) => Ok(elements.to_vec().iter().filter_map(Value::object).collect()),
+        v => Err(format!("an array wanted, {v:?} found")),
     }
+}
 
-    /// An object array's ids.
-    pub(crate) fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
-        match m.pop()? {
-            Value::Array(_, elements) => Ok(elements.to_vec().iter().filter_map(Value::object).collect()),
-            v => Err(format!("an array wanted, {v:?} found")),
+/// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (an area, the module
+/// or the party none), its slot 0x124 called with the value's low 16 bits sign-extended (`MOVSX ECX, word` at 0x0065A298)
+/// and the flag 1 (0x0065A2A5). A creature's is `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's current, which
+/// kills at 0 as any health change does; a placeable's `CCPlaceable::SetCurrentHealth` (0x0074E8E0). Any other object
+/// gets its own class's slot 0x124, while GetHealth's slot 0x120 answers a waypoint 1 and every other object -1
+/// (`properties::health_of`), so Paragon stores no value for it.
+pub fn set_health(game: &mut crate::game::Game<'_>, o: u32, value: i32) {
+    let value = i32::from(value as i16); // 0x0065A298
+    match game.world.object(o).map(|x| x.kind) {
+        Some(ObjectType::Creature) => {
+            crate::world::creature::life::set_property(
+                game,
+                o,
+                crate::game::combat::HEALTH,
+                crate::world::properties::CURRENT,
+                value as f32,
+            );
         }
-    }
-
-    /// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (an area, the module
-    /// or the party none), its slot 0x124 called with the value's low 16 bits sign-extended (`MOVSX ECX, word` at 0x0065A298)
-    /// and the flag 1 (0x0065A2A5). A creature's is `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's current, which
-    /// kills at 0 as any health change does; a placeable's `CCPlaceable::SetCurrentHealth` (0x0074E8E0). Any other object
-    /// gets its own class's slot 0x124, while GetHealth's slot 0x120 answers a waypoint 1 and every other object -1
-    /// (`properties::health_of`), so Paragon stores no value for it.
-    pub fn set_health(&mut self, o: u32, value: i32) {
-        let value = i32::from(value as i16); // 0x0065A298
-        match self.game.world.object(o).map(|x| x.kind) {
-            Some(ObjectType::Creature) => {
-                crate::world::creature::life::set_property(
-                    &mut self.game,
-                    o,
-                    crate::game::combat::HEALTH,
-                    crate::world::properties::CURRENT,
-                    value as f32,
-                );
-            }
-            Some(ObjectType::Placeable) => self.set_placeable_current_health(o, value),
-            _ => {}
+        Some(ObjectType::Placeable) => {
+            crate::scripting::delivery::through_functions(game, |f| f.set_placeable_current_health(o, value))
         }
+        _ => {}
     }
 }
 
@@ -433,7 +432,7 @@ impl World {
         };
         let mut f = crate::scripting::delivery::functions(self);
         f.game.tables = data;
-        let landed = f.snap_placement_forced(o, at);
+        let landed = crate::world::placement::snap_placement_forced(&f.game, o, at);
         if landed == at {
             return;
         }
@@ -671,7 +670,11 @@ mod tests {
             creator: owner,
             ..AoeData::default()
         });
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(aoe, "7");
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            aoe,
+            "7",
+        );
         assert_eq!(w.visuals.played_once().len(), 1);
         assert_eq!(w.visuals.played_once()[0].1.creator, owner);
     }
@@ -683,11 +686,23 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         for text in ["0", "", "none"] {
-            crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, text);
+            crate::world::objects::script_commands::anim_event_vfx_instant(
+                &mut crate::scripting::delivery::functions(&mut w).game,
+                c,
+                text,
+            );
         }
         assert!(w.visuals.played_once().is_empty());
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "0x10");
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "12abc");
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            "0x10",
+        );
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            "12abc",
+        );
         let rows: Vec<&[i32]> = w.visuals.played_once().iter().map(|(_, e)| e.script.ints()).collect();
         assert_eq!(rows, [&[16][..], &[12][..]]);
     }
@@ -701,11 +716,19 @@ mod tests {
             c,
             crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL + 1,
         );
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "5");
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            "5",
+        );
         assert!(w.visuals.played_once().is_empty());
         w.model_levels
             .insert(c, crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL);
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "5");
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            "5",
+        );
         assert_eq!(w.visuals.played_once().len(), 1);
     }
 
@@ -719,7 +742,11 @@ mod tests {
             w.get_model_lod_level(c),
             crate::rendering::model_lod_level::NO_MODEL_LEVEL
         );
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "5");
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            "5",
+        );
         assert_eq!(w.visuals.played_once().len(), 1);
     }
 
@@ -728,7 +755,11 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_makes_an_instant_visual_effect_of_the_row() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "1514");
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            "1514",
+        );
         let (target, e) = &w.visuals.played_once()[0];
         assert_eq!(*target, c);
         assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
@@ -742,7 +773,11 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_makes_the_object_its_creator() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "3");
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            "3",
+        );
         assert_eq!(w.visuals.played_once()[0].1.creator, c);
     }
 
@@ -753,7 +788,11 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::scripting::delivery::functions(&mut w).anim_event_vfx_instant(c, "3");
+        crate::world::objects::script_commands::anim_event_vfx_instant(
+            &mut crate::scripting::delivery::functions(&mut w).game,
+            c,
+            "3",
+        );
         assert_eq!(w.visuals.played_once().len(), 1);
         assert_eq!(w.visuals.played_once()[0].0, c);
         crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w));
@@ -1700,7 +1739,7 @@ mod creature_set_active_tests {
     fn set(w: &mut World, host: &Ground, c: u32, active: bool) {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(host);
-        f.set_active(c, active);
+        crate::world::objects::script_commands::set_active(&mut f.game, c, active);
     }
 
     fn wait() -> CommandData {
@@ -1938,11 +1977,20 @@ mod creature_set_active_tests {
     fn creature_set_active_0x006b5d90_a_deactivation_destroys_the_controller() {
         let (mut w, area) = world();
         let c = alive(&mut w, area);
-        assert!(crate::scripting::delivery::functions(&mut w).has_controller(c));
+        assert!(crate::world::placement::has_controller(
+            &crate::scripting::delivery::functions(&mut w).game,
+            c
+        ));
         w.set_active(c, false);
-        assert!(!crate::scripting::delivery::functions(&mut w).has_controller(c));
+        assert!(!crate::world::placement::has_controller(
+            &crate::scripting::delivery::functions(&mut w).game,
+            c
+        ));
         w.set_active(c, true);
-        assert!(crate::scripting::delivery::functions(&mut w).has_controller(c));
+        assert!(crate::world::placement::has_controller(
+            &crate::scripting::delivery::functions(&mut w).game,
+            c
+        ));
     }
 }
 

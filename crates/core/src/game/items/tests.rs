@@ -27,7 +27,9 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
         facing: 0.0,
         orientation: None,
     };
-    let c = b.with(|f| f.create_object(32, "mage.utc", l, "", true, NO_PERM_DEATH_CLEAR));
+    let c = b.with(|f| {
+        crate::world::objects::create::create_object(&mut f.game, 32, "mage.utc", l, "", true, NO_PERM_DEATH_CLEAR)
+    });
     let w = &b.w;
     let o = w.get(c).unwrap();
     assert_eq!(o.appearance, 12);

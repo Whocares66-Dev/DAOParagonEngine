@@ -8245,13 +8245,22 @@ fn set_object_property_0x0066be50_physics_controller_enabling_gives_the_creature
         .locals
         .ints
         .insert(PHYSICS_DISABLED.to_owned(), 1);
-    assert!(!crate::scripting::delivery::functions(&mut world).has_controller(c));
+    assert!(!crate::world::placement::has_controller(
+        &crate::scripting::delivery::functions(&mut world).game,
+        c
+    ));
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(1)]);
     assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&0));
-    assert!(crate::scripting::delivery::functions(&mut world).has_controller(c));
+    assert!(crate::world::placement::has_controller(
+        &crate::scripting::delivery::functions(&mut world).game,
+        c
+    ));
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
     assert_eq!(world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
-    assert!(!crate::scripting::delivery::functions(&mut world).has_controller(c));
+    assert!(!crate::world::placement::has_controller(
+        &crate::scripting::delivery::functions(&mut world).game,
+        c
+    ));
 }
 
 /// Case 0x347 is the creature cast's: a placeable's count and locals are left as they are.

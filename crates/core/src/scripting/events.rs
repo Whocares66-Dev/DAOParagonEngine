@@ -296,7 +296,7 @@ fn dispatch_within(
                 .map_or(crate::scripting::value::OBJECT_INVALID, |c| c.area);
             let mut functions = crate::scripting::delivery::functions(world);
             functions.game.tables = data;
-            functions.create_pool_creatures(area);
+            crate::world::objects::create::create_pool_creatures(&mut functions.game, area);
             done.log.append(&mut functions.game.take_printed());
         }
         if matches!(kind, 38 | 42)

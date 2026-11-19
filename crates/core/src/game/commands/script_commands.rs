@@ -12,7 +12,6 @@ use crate::scripting::delivery;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{Engine, Value};
 use crate::world::World;
-use crate::world::placement;
 use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 
@@ -56,7 +55,9 @@ pub fn set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3,
     if current != area && game.world.get(area).is_some_and(|a| a.kind == ObjectType::Area) {
         class_set_location(game, object, area, position, SET_LOCATION_MODE_MOVE);
     }
-    delivery::through_functions(game, |f| f.set_position(object, position, false));
+    delivery::through_functions(game, |f| {
+        crate::world::placement::set_position(&mut f.game, object, position, false)
+    });
     if let (Some(orientation), Some(o)) = (orientation, game.world.get_mut(object)) {
         o.orientation = orientation;
     }
@@ -207,7 +208,9 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
         // `carry_attached`'s below. Another kind holds no linked area of effect (`MoveLinkedObjects` 0x006969F0, CALL at
         // 0x00697AE3, walks a list only a creature's `AttachToObject` 0x007E64D0 fills).
         if !removed {
-            delivery::through_functions(game, |f| f.set_position(object, position, true));
+            delivery::through_functions(game, |f| {
+                crate::world::placement::set_position(&mut f.game, object, position, true)
+            });
         } else if let Some(o) = game.world.get_mut(object) {
             o.position = position;
         }
@@ -273,13 +276,17 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
         let built = if loading {
             at
         } else {
-            delivery::through_functions(game, |f| f.snap_placement_forced(object, at))
+            delivery::through_functions(game, |f| {
+                crate::world::placement::snap_placement_forced(&f.game, object, at)
+            })
         };
         let snaps = delivery::through_functions(game, |f| {
-            placement::on_position_changed(f, object, position, built, true)
+            crate::world::placement::on_position_changed(&f.game, object, position, built, true)
         });
         let landed = if snaps && !loading {
-            delivery::through_functions(game, |f| f.snap_placement(object, built))
+            delivery::through_functions(game, |f| {
+                crate::world::placement::snap_placement(&f.game, object, built)
+            })
         } else {
             built
         };

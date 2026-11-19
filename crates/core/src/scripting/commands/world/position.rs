@@ -45,9 +45,11 @@ impl Functions<'_> {
             }
             let found = safe
                 .then(|| {
-                    self.game
-                        .tables()
-                        .safe_location(p, SAFE_POSITION_REACH, &self.safe_probe(o, true))
+                    self.game.tables().safe_location(
+                        p,
+                        SAFE_POSITION_REACH,
+                        &crate::world::placement::safe_probe(&self.game, o, true),
+                    )
                 })
                 .flatten();
             match found {
@@ -73,7 +75,7 @@ impl Functions<'_> {
         // 0x00655698): nothing for the place it holds; else for a creature the snap (0x006B1790, placement.rs)
         // by OnPositionChanged's gate, the ground's z and the nearest safe place where the capsule would
         // overlap a shape or a creature's controller there, but in the loading mode (0x006B5F76).
-        self.set_position(o, p, false);
+        crate::world::placement::set_position(&mut self.game, o, p, false);
         Ok(())
     }
 

@@ -72,7 +72,7 @@ impl Functions<'_> {
         self.collect_node_points(o); // 0x0075207D
         if let Some(active) = self.game.world.get(o).map(|p| p.is_active()) {
             // 0x00752096: the whole `SetActive`, not the byte alone.
-            self.set_active(o, active);
+            crate::world::objects::script_commands::set_active(&mut self.game, o, active);
         }
         // The model's entry to the scene (`AddToScene` 0x0074F7A0), which the host's drawing makes with its readiness: its
         // last act is the door's collision and fade (`UpdateDoorCollision(0)`).

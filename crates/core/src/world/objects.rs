@@ -45,12 +45,12 @@
 //! - `ForScript_RemoveCommandByIndex` 0x0073CA90: scripting/commands/creature_commands/command_queue.rs 535.
 //! - `SetCurrentCommand` 0x0073CB20: Object.previous set by the command's end (commands/queue.rs).
 
-mod create;
+pub mod create;
 pub mod door;
 pub mod placeable;
 pub mod placeables;
 pub mod plot_actions;
-pub(crate) mod script_commands;
+pub mod script_commands;
 pub mod shapes;
 pub mod sound;
 pub mod trigger;

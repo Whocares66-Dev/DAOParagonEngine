@@ -438,7 +438,9 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
         if stepped.length_squared() > MOVED_SQUARED {
             world.move_direction.insert(object, stepped);
         }
-        delivery::through_functions(cx.game, |f| f.set_position(object, to, false));
+        delivery::through_functions(cx.game, |f| {
+            crate::world::placement::set_position(&mut f.game, object, to, false)
+        });
     }
     if let Some(o) = cx.game.world.get_mut(object) {
         o.orientation = facing;

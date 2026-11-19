@@ -360,7 +360,11 @@ mod tests {
             0,
             paragon_core::math::Vec3::ZERO,
         );
-        paragon_core::scripting::delivery::functions(&mut script.0).set_health(id, if dead { 0 } else { 5 });
+        paragon_core::world::objects::script_commands::set_health(
+            &mut paragon_core::scripting::delivery::functions(&mut script.0).game,
+            id,
+            if dead { 0 } else { 5 },
+        );
         assert_eq!(script.0.creature_dead(id), dead);
         let controlled = app
             .world_mut()

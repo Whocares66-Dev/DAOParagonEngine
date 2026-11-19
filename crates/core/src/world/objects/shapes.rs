@@ -3,7 +3,6 @@
 
 use crate::game::commands::Location;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::game::Data;
@@ -188,180 +187,183 @@ pub(super) fn kind_of(bit: i32) -> Option<ObjectType> {
     .find(|k| k.bit() == bit)
 }
 
-impl Functions<'_> {
-    /// `ScriptCommand::FilterOrGetObjectsInShape` (0x00670EB0): the objects of `among` (FilterObjectsInShape, the array
-    /// given, in its order, repeats kept, whatever area each is in: the location's area is not asked) or, with none
-    /// (GetObjectsInShape), of the location's area's list (+0x690, in its x order, [`crate::world::World::objects_by_x`];
-    /// none where the location's area is no area, `GetAreaById` 0x00671040) that are in the shape. An id is kept when it
-    /// names an object (`GetObjectById` 0x006710B5), active (slot 0x6C of +0x70, 0x006710CD, `CCObject::IsActive`
-    /// 0x00699FA0: active with no deactivation pending, [`crate::world::state::object::Object::is_active`]), of the type mask
-    /// (`IsOfTypeMask` 0x006710DE), with `exclude_dead` not dead (`ForScript_IsDead` 0x00695300, any object whose health
-    /// is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal space its
-    /// slot 39, 0x9C).
-    pub(crate) fn filter_or_get_objects_in_shape(
-        &self,
-        among: Option<Vec<u32>>,
-        kind: i32,
-        shape: i32,
-        l: &Location,
-        a: f32,
-        b: f32,
-        exclude_dead: bool,
-    ) -> Vec<Value> {
-        let mut ids = among.unwrap_or_else(|| match self.game.world.get(l.area) {
-            Some(area) if area.kind == ObjectType::Area => self.game.world.objects_by_x(l.area),
-            _ => Vec::new(),
-        });
-        ids.retain(|&id| {
-            self.game.world.get(id).is_some_and(|o| {
-                o.is_active()
-                    && o.kind.bit() & kind != 0
-                    && !(exclude_dead && self.game.world.is_dead(id))
-                    && in_shape(
-                        o.position,
-                        crate::game::combat::attack::reach::space_of_target(self.game.world, self.game.tables(), id),
-                        shape,
-                        l,
-                        a,
-                        b,
-                    )
-            })
-        });
-        ids.into_iter().map(Value::Object).collect()
-    }
+/// `ScriptCommand::FilterOrGetObjectsInShape` (0x00670EB0): the objects of `among` (FilterObjectsInShape, the array
+/// given, in its order, repeats kept, whatever area each is in: the location's area is not asked) or, with none
+/// (GetObjectsInShape), of the location's area's list (+0x690, in its x order, [`crate::world::World::objects_by_x`];
+/// none where the location's area is no area, `GetAreaById` 0x00671040) that are in the shape. An id is kept when it
+/// names an object (`GetObjectById` 0x006710B5), active (slot 0x6C of +0x70, 0x006710CD, `CCObject::IsActive`
+/// 0x00699FA0: active with no deactivation pending, [`crate::world::state::object::Object::is_active`]), of the type mask
+/// (`IsOfTypeMask` 0x006710DE), with `exclude_dead` not dead (`ForScript_IsDead` 0x00695300, any object whose health
+/// is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal space its
+/// slot 39, 0x9C).
+pub(crate) fn filter_or_get_objects_in_shape(
+    game: &crate::game::Game<'_>,
+    among: Option<Vec<u32>>,
+    kind: i32,
+    shape: i32,
+    l: &Location,
+    a: f32,
+    b: f32,
+    exclude_dead: bool,
+) -> Vec<Value> {
+    let mut ids = among.unwrap_or_else(|| match game.world.get(l.area) {
+        Some(area) if area.kind == ObjectType::Area => game.world.objects_by_x(l.area),
+        _ => Vec::new(),
+    });
+    ids.retain(|&id| {
+        game.world.get(id).is_some_and(|o| {
+            o.is_active()
+                && o.kind.bit() & kind != 0
+                && !(exclude_dead && game.world.is_dead(id))
+                && in_shape(
+                    o.position,
+                    crate::game::combat::attack::reach::space_of_target(game.world, game.tables(), id),
+                    shape,
+                    l,
+                    a,
+                    b,
+                )
+        })
+    });
+    ids.into_iter().map(Value::Object).collect()
+}
 
-    /// `GetClusterCenter` (0x00671980, DAOLib dev/script_commands/effect_access.md): the middle of the best cluster of
-    /// the creator's enemies an ability's area would take. The candidates are what the area's creature tree meets in a
-    /// sphere about the creator of its perception range (the float at +0x68 of the stats attribute, +0x7C4: the
-    /// creature's `PrimaryRange`, DAOLib dev/COMBAT.md), in the walk's order (`creatures_near`, the tree the frame's
-    /// rebuild left: the creatures in a room, alive and active then); a stealthed one is kept only within its
-    /// [`STEALTH_RADIUS`] of the creator (0x00671C30). Each
-    /// living hostile candidate seeds a cluster of the living candidates in order, each joining when within the radius
-    /// of the seed and of the members already in, as the exe tests it: a member is held to the new one by the distance
-    /// worked out when it was a seed itself (a member that was no seed, an ally, or one after this seed is not held to
-    /// it, the seed's own distance standing in for the latter; a seed that took an earlier seed's distance to a candidate
-    /// keeps 0 for it). The score is enemies less allies; a cluster with at
-    /// least `size` enemies and a score of at least the best so far (the first best -1; ties to the later) is then
-    /// refused when `Random(100) < allies * ally_fail` (wrapping). The location is the sum of the best cluster's members
-    /// in the slots whose index is no ally member's candidate index, over its enemies' count (0/0 where it has none),
-    /// orientation 0, in the creator's area; the default (area none) where there is none, or when the best was seeded by
-    /// the first candidate (`cmp [best],0; jle` 0x00672043).
-    pub(crate) fn cluster_center(&mut self, creator: u32, ability: i32, size: i32, ally_fail: i32) -> Location {
-        let none = Location {
-            area: OBJECT_INVALID,
-            ..Location::default()
-        };
-        let Some(me) = self.game.world.get(creator) else {
-            return none;
-        };
-        let Some(perception) = me.creature_data().map(|c| &c.perception) else {
-            return none;
-        };
-        if self.game.world.get(me.area).is_none() {
-            return none;
-        }
-        let (area, at) = (me.area, me.position);
-        let range = match perception.range() {
-            r if r > 0.0 => r,
-            _ => crate::game::combat::perception::DEFAULT_RANGE,
-        };
-        let radius = ability_radius(self.game.tables, ability);
-        // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
-        // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).
-        // One killed since the rebuild is in the list, and held out of the clusters below as the exe holds it (slot 0x1D0).
-        // The query is made with the mask of the creator's room (`GetRoomById` of its +0x150, +0x278, 0x00671BD2).
-        let query = self
-            .game
-            .tables
-            .and_then(|d| d.rooms_seen(self.game.world, creator))
-            .unwrap_or(crate::world::rooms::RoomMask::ALL);
-        let found: Vec<(u32, Vec3, bool, bool)> =
-            crate::world::area::creature_tree::creatures_near(self.game.world, area, query, at, range)
-                .into_iter()
-                .filter_map(|id| self.game.world.get(id).map(|o| (id, o)))
-                .filter(|&(_, o)| {
+/// `GetClusterCenter` (0x00671980, DAOLib dev/script_commands/effect_access.md): the middle of the best cluster of
+/// the creator's enemies an ability's area would take. The candidates are what the area's creature tree meets in a
+/// sphere about the creator of its perception range (the float at +0x68 of the stats attribute, +0x7C4: the
+/// creature's `PrimaryRange`, DAOLib dev/COMBAT.md), in the walk's order (`creatures_near`, the tree the frame's
+/// rebuild left: the creatures in a room, alive and active then); a stealthed one is kept only within its
+/// [`STEALTH_RADIUS`] of the creator (0x00671C30). Each
+/// living hostile candidate seeds a cluster of the living candidates in order, each joining when within the radius
+/// of the seed and of the members already in, as the exe tests it: a member is held to the new one by the distance
+/// worked out when it was a seed itself (a member that was no seed, an ally, or one after this seed is not held to
+/// it, the seed's own distance standing in for the latter; a seed that took an earlier seed's distance to a candidate
+/// keeps 0 for it). The score is enemies less allies; a cluster with at
+/// least `size` enemies and a score of at least the best so far (the first best -1; ties to the later) is then
+/// refused when `Random(100) < allies * ally_fail` (wrapping). The location is the sum of the best cluster's members
+/// in the slots whose index is no ally member's candidate index, over its enemies' count (0/0 where it has none),
+/// orientation 0, in the creator's area; the default (area none) where there is none, or when the best was seeded by
+/// the first candidate (`cmp [best],0; jle` 0x00672043).
+pub(crate) fn cluster_center(
+    game: &mut crate::game::Game<'_>,
+    creator: u32,
+    ability: i32,
+    size: i32,
+    ally_fail: i32,
+) -> Location {
+    let none = Location {
+        area: OBJECT_INVALID,
+        ..Location::default()
+    };
+    let Some(me) = game.world.get(creator) else {
+        return none;
+    };
+    let Some(perception) = me.creature_data().map(|c| &c.perception) else {
+        return none;
+    };
+    if game.world.get(me.area).is_none() {
+        return none;
+    }
+    let (area, at) = (me.area, me.position);
+    let range = match perception.range() {
+        r if r > 0.0 => r,
+        _ => crate::game::combat::perception::DEFAULT_RANGE,
+    };
+    let radius = ability_radius(game.tables, ability);
+    // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
+    // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).
+    // One killed since the rebuild is in the list, and held out of the clusters below as the exe holds it (slot 0x1D0).
+    // The query is made with the mask of the creator's room (`GetRoomById` of its +0x150, +0x278, 0x00671BD2).
+    let query = game
+        .tables
+        .and_then(|d| d.rooms_seen(game.world, creator))
+        .unwrap_or(crate::world::rooms::RoomMask::ALL);
+    let found: Vec<(u32, Vec3, bool, bool)> =
+        crate::world::area::creature_tree::creatures_near(game.world, area, query, at, range)
+            .into_iter()
+            .filter_map(|id| game.world.get(id).map(|o| (id, o)))
+            .filter(|&(_, o)| {
                     o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0)
                         || at.distance(o.position) <= STEALTH_RADIUS
                 })
-                .map(|(id, o)| {
-                    let hostile = crate::game::combat::hostile_to(self.game.world, creator, id);
-                    (id, o.position, hostile, self.game.world.creature_dead(id))
-                })
-                .collect();
-        let n = found.len();
-        // Each seed's distances to the candidates after it, kept as the exe keeps them (zero where never worked out).
-        let mut seen = vec![vec![0.0f32; n]; n];
-        let mut best: Option<(usize, i32, Vec<usize>, Vec<bool>)> = None;
-        for (seed, s) in found.iter().enumerate() {
-            if !s.2 || s.3 {
+            .map(|(id, o)| {
+                let hostile = crate::game::combat::hostile_to(game.world, creator, id);
+                (id, o.position, hostile, game.world.creature_dead(id))
+            })
+            .collect();
+    let n = found.len();
+    // Each seed's distances to the candidates after it, kept as the exe keeps them (zero where never worked out).
+    let mut seen = vec![vec![0.0f32; n]; n];
+    let mut best: Option<(usize, i32, Vec<usize>, Vec<bool>)> = None;
+    for (seed, s) in found.iter().enumerate() {
+        if !s.2 || s.3 {
+            continue;
+        }
+        let mut members: Vec<usize> = Vec::new();
+        // The cluster's ally flags (its ByteArray, +0x10), set by candidate index (0x00671FC8).
+        let mut ally = vec![false; n];
+        let mut allies = 0;
+        for (j, c) in found.iter().enumerate() {
+            if j != seed && c.3 {
                 continue;
             }
-            let mut members: Vec<usize> = Vec::new();
-            // The cluster's ally flags (its ByteArray, +0x10), set by candidate index (0x00671FC8).
-            let mut ally = vec![false; n];
-            let mut allies = 0;
-            for (j, c) in found.iter().enumerate() {
-                if j != seed && c.3 {
-                    continue;
+            // An earlier seed's nonzero distance to this one is taken as it is and not written again here
+            // (0x00671E27 jumps past the store at 0x00671E8B), so this seed's own entry for it stays 0.
+            let d = match j {
+                j if j == seed => 0.0,
+                j if j < seed && seen[j][seed] != 0.0 => seen[j][seed],
+                j => {
+                    let d = s.1.distance(c.1);
+                    seen[seed][j] = d;
+                    d
                 }
-                // An earlier seed's nonzero distance to this one is taken as it is and not written again here
-                // (0x00671E27 jumps past the store at 0x00671E8B), so this seed's own entry for it stays 0.
-                let d = match j {
-                    j if j == seed => 0.0,
-                    j if j < seed && seen[j][seed] != 0.0 => seen[j][seed],
-                    j => {
-                        let d = s.1.distance(c.1);
-                        seen[seed][j] = d;
-                        d
-                    }
-                };
-                // Out when the radius is below it, or either is NaN (`TEST AH,0x1` at 0x00671E95).
-                if d.is_nan() || radius.is_nan() || d > radius {
-                    continue;
-                }
-                if d > 0.0
-                    && members.iter().any(|&m| {
-                        let held = if seed < m { s.1.distance(found[m].1) } else { seen[m][j] };
-                        held > radius
-                    })
-                {
-                    continue;
-                }
-                members.push(j);
-                if !c.2 {
-                    allies += 1;
-                    ally[j] = true;
-                }
+            };
+            // Out when the radius is below it, or either is NaN (`TEST AH,0x1` at 0x00671E95).
+            if d.is_nan() || radius.is_nan() || d > radius {
+                continue;
             }
-            let enemies = members.len() as i32 - allies;
-            let score = enemies - allies;
-            if enemies >= size && score >= best.as_ref().map_or(-1, |b| b.1) {
-                // `IMUL` (0x0067200B): the product wraps.
-                if self.random(100) < allies.wrapping_mul(ally_fail) {
-                    continue;
-                }
-                best = Some((seed, score, members, ally));
+            if d > 0.0
+                && members.iter().any(|&m| {
+                    let held = if seed < m { s.1.distance(found[m].1) } else { seen[m][j] };
+                    held > radius
+                })
+            {
+                continue;
+            }
+            members.push(j);
+            if !c.2 {
+                allies += 1;
+                ally[j] = true;
             }
         }
-        match best {
-            Some((seed, _, members, ally)) if seed > 0 => {
-                // The sum takes the member in slot k where the flag at index k is clear (0x00672085 reads the flags by
-                // slot, though they were set by candidate index), and is divided by the enemies' count (0x006720C2).
-                let sum = members
-                    .iter()
-                    .enumerate()
-                    .filter(|&(k, _)| !ally[k])
-                    .map(|(_, &m)| found[m].1)
-                    .fold(Vec3::ZERO, |s, p| s + p);
-                let n = (members.len() - ally.iter().filter(|&&a| a).count()) as f32;
-                Location {
-                    area,
-                    position: Vec3::new(sum.x / n, sum.y / n, sum.z / n),
-                    facing: 0.0,
-                    orientation: None,
-                }
+        let enemies = members.len() as i32 - allies;
+        let score = enemies - allies;
+        if enemies >= size && score >= best.as_ref().map_or(-1, |b| b.1) {
+            // `IMUL` (0x0067200B): the product wraps.
+            if game.world.random_below(100) < allies.wrapping_mul(ally_fail) {
+                continue;
             }
-            _ => none,
+            best = Some((seed, score, members, ally));
         }
+    }
+    match best {
+        Some((seed, _, members, ally)) if seed > 0 => {
+            // The sum takes the member in slot k where the flag at index k is clear (0x00672085 reads the flags by
+            // slot, though they were set by candidate index), and is divided by the enemies' count (0x006720C2).
+            let sum = members
+                .iter()
+                .enumerate()
+                .filter(|&(k, _)| !ally[k])
+                .map(|(_, &m)| found[m].1)
+                .fold(Vec3::ZERO, |s, p| s + p);
+            let n = (members.len() - ally.iter().filter(|&&a| a).count()) as f32;
+            Location {
+                area,
+                position: Vec3::new(sum.x / n, sum.y / n, sum.z / n),
+                facing: 0.0,
+                orientation: None,
+            }
+        }
+        _ => none,
     }
 }

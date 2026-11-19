@@ -1291,7 +1291,7 @@ pub(super) fn engine_set_active(w: &mut World, o: u32, on: bool, rows: Option<&c
         Some(rows) => {
             let mut f = functions(w);
             f.game.tables = Some(rows);
-            f.set_active(o, on);
+            crate::world::objects::script_commands::set_active(&mut f.game, o, on);
         }
         None => w.set_active(o, on),
     }
@@ -1400,7 +1400,8 @@ pub(super) fn create(
 ) -> u32 {
     let mut f = functions(w);
     f.game.tables = data;
-    f.create_object(
+    crate::world::objects::create::create_object(
+        &mut f.game,
         made.kind,
         made.template,
         at,
@@ -3056,7 +3057,7 @@ pub(super) fn hero_record(
 ) -> Option<([f32; 3], [f32; 4])> {
     let mut f = functions(w);
     f.game.tables = cells.map(|c| c as &dyn crate::world::game::Data);
-    crate::world::transition::game_mode_loading_worker_hero_place(&mut f, kind)
+    crate::world::transition::game_mode_loading_worker_hero_place(&mut f.game, kind)
 }
 
 /// The quaternion an object facing along `facing` is saved with.
@@ -3256,12 +3257,12 @@ pub(super) fn make_pool_creatures(w: &mut World, area: u32, templates: bool) {
     if templates {
         f.game.tables = Some(&Templates);
     }
-    f.create_pool_creatures(area);
+    crate::world::objects::create::create_pool_creatures(&mut f.game, area);
 }
 
 /// `id` deactivated by the engine (`CCCreature::SetActive(0)` 0x006B5D90).
 pub(super) fn deactivated(w: &mut World, id: u32) {
-    functions(w).set_active(id, false);
+    crate::world::objects::script_commands::set_active(&mut functions(w).game, id, false);
 }
 
 /// `id`'s head gone (its appearance's +0x5D), as a decapitating deathblow leaves it.
@@ -3349,12 +3350,12 @@ pub(super) fn team_list(w: &World, area: u32, team: i32) -> Vec<u32> {
 /// The pooled creature `id` taken by CreateObject reset (`CCCreature::ResetPooledCreature` 0x006AB900), one run.
 pub(super) fn reset_taken(w: &mut World, id: u32) {
     w.set_pool_available(id, false);
-    functions(w).reset_pooled_creature(id);
+    crate::world::objects::create::reset_pooled_creature(&mut functions(w).game, id);
 }
 
 /// The pooled creature `id`, still available, run through the reset (`CCCreature::ResetPooledCreature` 0x006AB900).
 pub(super) fn reset_untaken(w: &mut World, id: u32) {
-    functions(w).reset_pooled_creature(id);
+    crate::world::objects::create::reset_pooled_creature(&mut functions(w).game, id);
 }
 
 /// The creatures the host was asked to play the idle row on (slot 0xB0, `Play(1, 1.0, -1.0, 1)`), in order.

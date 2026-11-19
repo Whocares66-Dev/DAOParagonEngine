@@ -381,7 +381,7 @@ fn push(
         + crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), b);
     let spot = p + (away * spaces);
     let reach = PUSH_REACH * crate::game::combat::attack::reach::per_space(f.game.world, f.game.tables(), b);
-    let probe_b = f.safe_probe(b, false);
+    let probe_b = crate::world::placement::safe_probe(&f.game, b, false);
     let Some(Some(found)) = f.game.tables.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
         return false;
     };

@@ -138,7 +138,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     let area = player::controlled_area(game.world);
     if game.world.get(area).is_some() {
         let to = if pooled {
-            let probe = through_functions(game, |f| f.safe_probe(creature, false));
+            let probe = through_functions(game, |f| crate::world::placement::safe_probe(&f.game, creature, false));
             game.tables()
                 .safe_location(place, GET_SAFE_LOCATION_RADIUS, &probe)
                 .flatten()
@@ -150,7 +150,9 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
             None
         };
         if let Some(to) = to {
-            through_functions(game, |f| f.set_position(creature, to, false));
+            through_functions(game, |f| {
+                crate::world::placement::set_position(&mut f.game, creature, to, false)
+            });
         }
     }
     let ambient = state & AMBIENT_ENABLED != 0 && !pooled;

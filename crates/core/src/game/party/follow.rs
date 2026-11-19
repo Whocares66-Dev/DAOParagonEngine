@@ -280,7 +280,7 @@ pub fn would_be_location(
         }
         _ => {
             let data = in_area(leader).then_some(game.tables());
-            let probe = through_functions(game, |f| f.safe_probe(follower, true));
+            let probe = through_functions(game, |f| crate::world::placement::safe_probe(&f.game, follower, true));
             match data.and_then(|d| d.safe_search_beyond(leader_at, 0.0, PAST_SLOTS_SAFE_REACH, &probe)) {
                 Some(
                     crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p),
@@ -471,7 +471,7 @@ pub fn arrival_reach(
     }
     let away =
         reach::per_space(game.world, game.tables(), leader) + reach::per_space(game.world, game.tables(), follower);
-    let probe = through_functions(game, |f| f.safe_probe(follower, true));
+    let probe = through_functions(game, |f| crate::world::placement::safe_probe(&f.game, follower, true));
     match data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe) {
         Some(crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p)) => p,
         _ => spot,

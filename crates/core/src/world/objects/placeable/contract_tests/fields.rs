@@ -211,7 +211,8 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
         facing: 90.0,
         orientation: None,
     };
-    let made = functions(&mut w, &Lever, None).create_object(
+    let made = crate::world::objects::create::create_object(
+        &mut functions(&mut w, &Lever, None).game,
         PLACEABLE_TYPE,
         "lever",
         at,

@@ -100,7 +100,7 @@ impl Functions<'_> {
         let size = m.pop_int()?;
         let ally_fail = m.pop_int()?;
         m.pop_int()?; // bReturnFirstMatch: popped and never read by the exe
-        let l = self.cluster_center(creator, ability, size, ally_fail);
+        let l = crate::world::objects::shapes::cluster_center(&mut self.game, creator, ability, size, ally_fail);
         let v = script_commands::keep_location(self.game.world, l);
         m.push(v);
         Ok(())
@@ -110,7 +110,7 @@ impl Functions<'_> {
     /// The handler of `GET_OBJECTS_IN_SHAPE | FILTER_OBJECTS_IN_SHAPE`.
     pub(crate) fn get_objects_in_shape(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         let among = if command == FILTER_OBJECTS_IN_SHAPE {
-            Some(Self::pop_objects(m)?)
+            Some(crate::world::objects::script_commands::pop_objects(m)?)
         } else {
             None
         };
@@ -125,7 +125,16 @@ impl Functions<'_> {
         } else {
             0
         }) != 0;
-        let found = self.filter_or_get_objects_in_shape(among, kind, shape, &l, a, b, exclude_dead);
+        let found = crate::world::objects::shapes::filter_or_get_objects_in_shape(
+            &self.game,
+            among,
+            kind,
+            shape,
+            &l,
+            a,
+            b,
+            exclude_dead,
+        );
         m.push(Value::array(OBJECTS, found));
         Ok(())
     }

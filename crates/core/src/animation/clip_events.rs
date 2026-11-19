@@ -353,7 +353,9 @@ fn object_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &Cl
         // `CCObject::OnAnimEventGameSpeed` 0x00696D20.
         ClipEventKind::GameSpeed => f.game.world.interface.time_scale.animation_event(text, object),
         // `CCObject::OnAnimEventVFXInstant` 0x00696DE0.
-        ClipEventKind::VfxInstant => f.anim_event_vfx_instant(object, text),
+        ClipEventKind::VfxInstant => {
+            crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, object, text)
+        }
         _ => return false,
     }
     true

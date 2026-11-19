@@ -307,7 +307,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     let make = |w: &mut World, x: f32| {
         let mut f = crate::scripting::delivery::functions(w);
         f.game.tables = Some(&Made);
-        f.create_object(32, "hurlock", at(x), "", true, NO_PERM_DEATH_CLEAR)
+        crate::world::objects::create::create_object(&mut f.game, 32, "hurlock", at(x), "", true, NO_PERM_DEATH_CLEAR)
     };
     let inside = make(&mut w, 5.0);
     assert_eq!(w.get(inside).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
@@ -359,7 +359,8 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
     let (area, first, _) = pooled(&mut w);
     w.get_mut(first).unwrap().script = "old_script".into();
     let mut f = crate::scripting::delivery::functions(&mut w);
-    let taken = f.create_object(
+    let taken = crate::world::objects::create::create_object(
+        &mut f.game,
         CREATURE_TYPE,
         "hurlock",
         here(area),
@@ -369,7 +370,8 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
     );
     assert_eq!(taken, first);
     assert_eq!(f.game.world.get(first).unwrap().script, "new_script");
-    let made = f.create_object(
+    let made = crate::world::objects::create::create_object(
+        &mut f.game,
         CREATURE_TYPE,
         "wolf",
         here(area),
@@ -416,7 +418,15 @@ fn load_template_0x006a27b0_a_missing_utc_makes_no_creature() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&WolfTemplate);
     assert_eq!(
-        f.create_object(CREATURE_TYPE, "bear", here(area), "", true, NO_PERM_DEATH_CLEAR),
+        crate::world::objects::create::create_object(
+            &mut f.game,
+            CREATURE_TYPE,
+            "bear",
+            here(area),
+            "",
+            true,
+            NO_PERM_DEATH_CLEAR
+        ),
         OBJECT_INVALID
     );
     assert_eq!(f.game.world.ids().len(), before);
@@ -430,7 +440,15 @@ fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
     let area = area_with(&mut w);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&WolfTemplate);
-    let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    let id = crate::world::objects::create::create_object(
+        &mut f.game,
+        CREATURE_TYPE,
+        "wolf",
+        here(area),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
     let o = f.game.world.get(id).expect("made");
     assert_eq!(o.kind, ObjectType::Creature);
     assert_eq!((o.tag.as_str(), o.script.as_str()), ("grey_wolf", "wolf_core"));
@@ -445,7 +463,15 @@ fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
     let area = area_with(&mut w);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&WolfTemplate);
-    let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    let id = crate::world::objects::create::create_object(
+        &mut f.game,
+        CREATURE_TYPE,
+        "wolf",
+        here(area),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
     assert_ne!(id, OBJECT_INVALID);
     let answer = crate::game::combat::tests::call(
         &mut w,
@@ -1119,7 +1145,7 @@ fn the_cluster_of_enemies_an_area_takes() {
         rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(world);
         f.game.tables = Some(&AREAS);
-        f.cluster_center(me, 10, size, fail)
+        crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, size, fail)
     };
     // Two enemies and an ally between them; no ally fails it. The tree's walk meets me, (10, 0), (11, 0), then the ally
     // (10.5, 1): the best cluster (the later seed's, a tie) has the three in that order, its ally flag set at candidate
@@ -1135,7 +1161,10 @@ fn the_cluster_of_enemies_an_area_takes() {
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = crate::scripting::delivery::functions(&mut world);
     f.game.tables = Some(&AREAS);
-    assert_eq!(f.cluster_center(p, 10, 1, 0).area, OBJECT_INVALID);
+    assert_eq!(
+        crate::world::objects::shapes::cluster_center(&mut f.game, p, 10, 1, 0).area,
+        OBJECT_INVALID
+    );
 }
 
 /// The cluster centre is where the most enemies stand within the ability's radius, however far or near it is, and
@@ -1160,7 +1189,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = crate::scripting::delivery::functions(&mut world);
     f.game.tables = Some(&AREAS);
-    let l = f.cluster_center(me, 10, 2, 0);
+    let l = crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, 2, 0);
     assert_eq!(l.area, area);
     assert!(
         l.position.y > 19.0,
@@ -1168,7 +1197,10 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
         l.position
     );
     // Four wanted: the lone one is no cluster and the three are too few.
-    assert_eq!(f.cluster_center(me, 10, 4, 0).area, OBJECT_INVALID);
+    assert_eq!(
+        crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, 4, 0).area,
+        OBJECT_INVALID
+    );
 }
 
 /// The candidates are the area's creature tree as the frame's rebuild left it (`GetClusterCenter` 0x00671980 asks
@@ -1190,7 +1222,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let cluster = |world: &mut World| {
         let mut f = crate::scripting::delivery::functions(world);
         f.game.tables = Some(&AREAS);
-        f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
+        crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, 2, 0).area != OBJECT_INVALID
     };
     let a = enemy(&mut world, Vec3::new(10.0, 0.0, 0.0));
     let b = enemy(&mut world, Vec3::new(10.5, 0.5, 0.0));
@@ -1227,7 +1259,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(&mut world);
         f.game.tables = Some(&AREAS);
-        f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
+        crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, 2, 0).area != OBJECT_INVALID
     };
     assert!(stealthy(Vec3::new(2.0, 0.0, 0.0)), "a pair within the radius is seen");
     assert!(!stealthy(Vec3::new(8.0, 0.0, 0.0)), "beyond the radius they are not");
@@ -1297,7 +1329,7 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
 fn cluster_with(world: &mut World, data: &dyn crate::world::game::Data, me: u32, size: i32, fail: i32) -> Location {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = Some(data);
-    f.cluster_center(me, 10, size, fail)
+    crate::world::objects::shapes::cluster_center(&mut f.game, me, 10, size, fail)
 }
 
 /// The default location the exe pushes when it finds no cluster (the CScriptLocation constructor 0x007ABD00: area -1).
@@ -1939,11 +1971,11 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     world.model_levels.insert(c, 3);
     {
         let mut f = crate::scripting::delivery::functions(&mut world);
-        f.anim_event_vfx_instant(c, "0");
-        f.anim_event_vfx_instant(c, "1514");
+        crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "0");
+        crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "1514");
         assert!(f.game.world.visuals.played_once().is_empty());
         f.game.world.model_levels.insert(c, 0);
-        f.anim_event_vfx_instant(c, "1514");
+        crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "1514");
     }
     assert_eq!(world.visuals.played_once().len(), 1);
     let (target, e) = &world.visuals.played_once()[0];

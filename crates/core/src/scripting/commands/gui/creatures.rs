@@ -52,7 +52,7 @@ impl Functions<'_> {
         if !self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
             return Ok(()); // the creature cast, slot 0x10 at 0x0066BEB8
         }
-        let had = self.has_controller(o);
+        let had = crate::world::placement::has_controller(&self.game, o);
         if let Some(c) = self
             .game
             .world
@@ -98,7 +98,8 @@ impl Functions<'_> {
         let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
         let size = m.pop_int()?; // StackPopInteger, 0x0065994D
         let area = selection::get_controlled_creature_area(self.game.world); // CALL 0x005D6B30 at 0x0065995C
-        let made = area.is_some_and(|area| self.create_pool(area, &template, size)); // CALL 0x00687410 at 0x00659981
+        let made =
+            area.is_some_and(|area| crate::world::objects::create::create_pool(&mut self.game, area, &template, size)); // CALL 0x00687410 at 0x00659981
         m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
         Ok(())
     }

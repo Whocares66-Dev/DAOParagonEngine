@@ -51,7 +51,7 @@ impl Functions<'_> {
             if pending {
                 self.game.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
             }
-            self.set_active(o, true); // slot 0x140(1), with the tables: a creature's activation snaps it
+            crate::world::objects::script_commands::set_active(&mut self.game, o, true); // slot 0x140(1), with the tables: a creature's activation snaps it
             // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of the
             // clip's milliseconds less their blend (`Animation::BlendLength` 0x00694FE0 with the code -2.0 at
             // 0x00AFF63C, called at 0x00661A23: a fifth, in whole ms) is queued at the front (DAOLib dev/PARTY.md
@@ -99,7 +99,7 @@ impl Functions<'_> {
                 // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
                 // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
                 // dev/PARTY.md), so it stays active with its commands.
-                self.set_active(o, false); // slot 0x140(0), called at 0x00661B40
+                crate::world::objects::script_commands::set_active(&mut self.game, o, false); // slot 0x140(0), called at 0x00661B40
             }
         }
         // The visual effect, for either path where an animation was given and no effect animation outranks it

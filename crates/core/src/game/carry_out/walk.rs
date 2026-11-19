@@ -254,7 +254,8 @@ pub(super) fn step_search<N>(
         Search::Regoal => true,
         Search::Retarget | Search::Repath | Search::Respot => false,
     };
-    let probe = (first && chooses).then(|| delivery::through_functions(cx.game, |f| f.safe_probe(object, false)));
+    let probe = (first && chooses)
+        .then(|| delivery::through_functions(cx.game, |f| crate::world::placement::safe_probe(&f.game, object, false)));
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
     {

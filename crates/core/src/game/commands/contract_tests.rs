@@ -561,7 +561,7 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
             if stepped.length_squared() > 0.0 {
                 f.game.world.move_direction.insert(o, stepped);
             }
-            f.set_position(o, to, false);
+            crate::world::placement::set_position(&mut f.game, o, to, false);
         }
     }
 }

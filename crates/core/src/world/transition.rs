@@ -513,15 +513,15 @@ pub const POST_CAMPAIGN_ORIENTATION_HASHES: [u32; 3] = [0x256D_749B, 0x3C76_45DA
 /// and the post-campaign save that finds no hero creature (`JZ` at 0x006C6719), which writes no player at all: the party
 /// of a game in play has its hero.
 pub fn game_mode_loading_worker_hero_place(
-    f: &mut crate::scripting::commands::Functions<'_>,
+    game: &mut crate::game::Game<'_>,
     save_kind: i32,
 ) -> Option<([f32; 3], [f32; 4])> {
     if save_kind != SAVE_KIND_POST_CAMPAIGN {
         return None;
     }
-    let data = f.game.tables?;
-    let hero = f.game.world.hero();
-    let (place, turn) = f.game.world.get(hero).map(|h| (h.position, h.orientation))?;
+    let data = game.tables?;
+    let hero = game.world.hero();
+    let (place, turn) = game.world.get(hero).map(|h| (h.position, h.orientation))?;
     let cells = |hashes: [u32; 3]| {
         let [x, y, z] = hashes.map(|hash| {
             data.m2da_float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW)
@@ -531,18 +531,17 @@ pub fn game_mode_loading_worker_hero_place(
     };
     let table_place = cells(POST_CAMPAIGN_POSITION_HASHES);
     let table_turn = cells(POST_CAMPAIGN_ORIENTATION_HASHES);
-    f.set_position(hero, table_place, false); // CALL 0x00695540 at 0x006C67D7
-    if let Some(h) = f.game.world.get_mut(hero) {
+    crate::world::placement::set_position(game, hero, table_place, false); // CALL 0x00695540 at 0x006C67D7
+    if let Some(h) = game.world.get_mut(hero) {
         h.orientation = table_turn; // CALL 0x00694CE0 at 0x006C6830
     }
     // `CCPlayer::WriteToSave` (CALL at 0x006C6841): the record's place and quaternion, read while the hero stands there.
-    let written = f
-        .game
+    let written = game
         .world
         .get(hero)
         .map(|h| (h.position.to_array(), h.saved_rotation().to_array()));
-    f.set_position(hero, place, false); // CALL 0x00695540 at 0x006C684F
-    if let Some(h) = f.game.world.get_mut(hero) {
+    crate::world::placement::set_position(game, hero, place, false); // CALL 0x00695540 at 0x006C684F
+    if let Some(h) = game.world.get_mut(hero) {
         h.orientation = turn; // CALL 0x00694CE0 at 0x006C685E
     }
     written

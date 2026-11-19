@@ -1127,7 +1127,7 @@ impl crate::scripting::commands::Functions<'_> {
             let Some(at) = self.game.world.get(creature).map(|o| o.position) else {
                 continue;
             };
-            let snapped = self.snap_placement(creature, at);
+            let snapped = crate::world::placement::snap_placement(&self.game, creature, at);
             if snapped != at {
                 if let Some(o) = self.game.world.get_mut(creature) {
                     o.position = snapped;
@@ -1195,7 +1195,7 @@ pub fn plain_placed(world: &mut World, data: Option<&dyn Data>, creature: u32) -
     }
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = data;
-    !f.has_controller(creature)
+    !crate::world::placement::has_controller(&f.game, creature)
 }
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
@@ -1246,7 +1246,8 @@ pub fn obstacles(
                 return None;
             }
             let feet = positions.get(&id).copied().unwrap_or(o.position);
-            ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH).then(|| (feet, f.controller_of(id)))
+            ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH)
+                .then(|| (feet, crate::world::placement::controller_of(&f.game, id)))
         })
         .collect()
 }

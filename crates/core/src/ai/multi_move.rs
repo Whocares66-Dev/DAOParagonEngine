@@ -629,7 +629,7 @@ pub fn first_goals(
     }
     let mut f = crate::scripting::delivery::functions(world);
     f.game.tables = ctx.data;
-    let probe = f.safe_probe(object, false);
+    let probe = crate::world::placement::safe_probe(&f.game, object, false);
     let mover = mover_of(ctx.data, world, object);
     let Some(grid) = world.walk_grid_of(object) else {
         return places.to_vec();

@@ -184,7 +184,7 @@ pub fn update_cursor(
     // controllers). Read through the script functions, which borrow the world mutably; nothing in it changes.
     let controlled = paragon_core::game::party::selection::controlled(&world.0);
     let probe = crate::scripting::with_functions(world.bypass_change_detection(), &install.0, &mut cache, None, |f| {
-        f.safe_probe(controlled, false)
+        paragon_core::world::placement::safe_probe(&f.game, controlled, false)
     });
     let w = &world.0;
     let picked = 'pick: {
@@ -1092,10 +1092,13 @@ mod tests {
         );
         w.get_mut(other).unwrap().active = true;
         assert!(
-            paragon_core::scripting::delivery::functions(&mut w)
-                .safe_probe(hero, false)
-                .discs
-                .is_empty()
+            paragon_core::world::placement::safe_probe(
+                &paragon_core::scripting::delivery::functions(&mut w).game,
+                hero,
+                false
+            )
+            .discs
+            .is_empty()
         );
         assert!(can_move_to(true, true, free, &probe, Some(&grid)));
         let with_disc = paragon_core::world::placement::SafeProbe {

@@ -235,7 +235,9 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
     if let Some(z) = ground {
         let mut p = b.position;
         p.z = z;
-        through_functions(game, |f| f.set_position(bag, p, false));
+        through_functions(game, |f| {
+            crate::world::placement::set_position(&mut f.game, bag, p, false)
+        });
     }
 }
 
@@ -332,7 +334,9 @@ fn decay_by(game: &mut Game<'_>, id: u32, seconds: f32) {
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
         // `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
         if game.world.creature(id).is_some_and(|o| o.pool.is_some()) {
-            through_functions(game, |f| f.set_active(id, false));
+            through_functions(game, |f| {
+                crate::world::objects::script_commands::set_active(&mut f.game, id, false)
+            });
         }
         game.world.decay.pending.retain(|&p| p != id);
         return;

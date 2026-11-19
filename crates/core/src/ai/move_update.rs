@@ -150,7 +150,7 @@ pub fn request_path(
     let probe = repairs.then(|| {
         let mut functions = crate::scripting::delivery::functions(world);
         functions.game.tables = ctx.data;
-        functions.safe_probe(object, false)
+        crate::world::placement::safe_probe(&functions.game, object, false)
     });
     let (Some(grid), random) = world.walk_grid_and_random(object) else {
         return Answer::NoPath;
