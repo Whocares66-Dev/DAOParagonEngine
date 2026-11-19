@@ -591,13 +591,6 @@ pub(crate) mod tests {
         fn strafes(&self) -> bool {
             self.strafes
         }
-        fn table_speed(&self, _in_combat: bool) -> f32 {
-            if self.controller.running {
-                self.controller.run_speed
-            } else {
-                self.controller.walk_speed
-            }
-        }
         fn has_clip(&self, _: i32) -> bool {
             false
         }

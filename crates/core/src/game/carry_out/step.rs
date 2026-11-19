@@ -98,10 +98,6 @@ pub trait CommandHost<N> {
     fn posed(&self) -> bool;
     /// Whether it has the combat movement tree's strafe leaves: only such a one takes a move target.
     fn strafes(&self) -> bool;
-    /// The table speed of its gait now, metres a second (the table part of `GetSpeed` 0x00A63120): apr_base's
-    /// `Game_CbtStrFSpeed` with a move target in combat, else `Game_RunSpeed` where its move runs and it has a run,
-    /// else `Game_WalkSpeed`.
-    fn table_speed(&self, in_combat: bool) -> f32;
     /// `HasAnimation` (0x00694E70): a node of the creature's trees for the row.
     fn has_clip(&self, row: i32) -> bool;
     /// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them; none where the creature has no clip for the row.

@@ -620,8 +620,28 @@ fn on_a_path(landing: Option<Vec3>) -> Bare {
 /// Where the stage's walker starts and where it is sent.
 const START: Vec3 = Vec3::new(5.0, 10.0, 0.0);
 const GOAL: Vec3 = Vec3::new(9.0, 10.0, 0.0);
-/// The walker's walking speed, metres a second.
+/// The walker's walking speed, metres a second: its appearance's `Game_WalkSpeed`, which `GetSpeed` (0x00A63120) reads.
 const WALK_SPEED: f32 = 2.0;
+/// The tables of a walker that walks at [`WALK_SPEED`].
+const WALKING: Tables = Tables {
+    floats: &[(
+        crate::tables::apr_base::ID,
+        "Game_WalkSpeed",
+        crate::test_support::ANY,
+        WALK_SPEED,
+    )],
+    ..Tables::NONE
+};
+/// The tables of a walker whose walking speed is 0: it never leaves its place.
+const STANDING: Tables = Tables {
+    floats: &[(
+        crate::tables::apr_base::ID,
+        "Game_WalkSpeed",
+        crate::test_support::ANY,
+        0.0,
+    )],
+    ..Tables::NONE
+};
 /// How near its place a walk that arrived has put its creature, metres: the search may move the goal to the nearest
 /// free spot of the grid's half-metre cells.
 const ARRIVED_WITHIN: f32 = 0.5;
@@ -642,7 +662,7 @@ fn walker(drawn: bool) -> (Stage, u32) {
     let mut s = Stage::new();
     s.give_ground(open_field());
     let c = s.creature(START);
-    s.bodies.get_mut(&c).unwrap().controller.walk_speed = WALK_SPEED;
+    s.data = Some(&WALKING);
     if drawn {
         s.animate(c);
     } else {
@@ -1230,7 +1250,7 @@ fn a_drawn_walker_is_never_moved_by_its_moves_runs() {
     let mut s = Stage::new();
     s.give_ground(open_field());
     let c = s.creature(START);
-    s.bodies.get_mut(&c).unwrap().controller.walk_speed = WALK_SPEED;
+    s.data = Some(&WALKING);
     send(&mut s, c, GOAL);
     s.frames(20);
     assert_eq!(away(&s, c, START), 0.0);
@@ -1347,7 +1367,7 @@ fn a_walker_that_stands_for_two_seconds_fails_with_invalid_path_and_drops_its_wa
     const TWO_SECONDS: usize = (2000.0 / FRAME_MS) as usize;
     for (case, drawn) in [("not drawn", false), ("drawn", true)] {
         let (mut s, c) = walker(drawn);
-        s.bodies.get_mut(&c).unwrap().controller.walk_speed = 0.0;
+        s.data = Some(&STANDING);
         send(&mut s, c, GOAL);
         let frames = stood_until_over(&mut s, c);
         assert!(
@@ -1551,7 +1571,7 @@ fn a_moves_immediate_end_runs_its_handler_before_it_deactivates_the_owner() {
         let (mut s, c) = walker(true);
         s.listen(c, on(COMMAND_COMPLETE, queue_a_wait_and_count_the_queue()));
         if stands {
-            s.bodies.get_mut(&c).unwrap().controller.walk_speed = 0.0;
+            s.data = Some(&STANDING);
         }
         send(&mut s, c, GOAL);
         s.w.get_mut(c).unwrap().commands[0].set_flag(FLAG_DEACTIVATE, true);

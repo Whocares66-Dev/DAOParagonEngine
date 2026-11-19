@@ -1417,7 +1417,12 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
         e.engine.set_floats(vec![0.0, by]);
         e
     };
-    let moves = |w: &World| crate::ai::movement::get_speed(w, c, RUN);
+    /// The creature's appearance runs at [`RUN`].
+    const RUNS: Tables = Tables {
+        floats: &[(crate::tables::apr_base::ID, "Game_RunSpeed", ANY, RUN)],
+        ..Tables::NONE
+    };
+    let moves = |w: &World| crate::ai::movement::get_speed(w, &RUNS, c, crate::ai::movement::SpeedColumn::Run);
     let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
     assert!(near(moves(&w), RUN), "no effect: the table speed");
     rule(&mut w, None, |f| {

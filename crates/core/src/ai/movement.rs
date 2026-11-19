@@ -162,20 +162,83 @@ pub fn root_motion_update(ms: i32, rate: f32) -> Option<RootUpdate> {
     (step_ms >= 1).then_some(RootUpdate { step_ms, lerp_ms: ms })
 }
 
-/// `MovementController::GetSpeed` (0x00A63120) in its moving states (1 and 2, the jump table's entries at 0x00A63174): the speed
-/// a creature's controller wants, `table_speed` (the apr_base column the state and the combat flags choose, read at
-/// 0x00A6318A) plus the speed offset (+0xDC, the followers' catch-up: `FADD` at 0x00A63195), times the speed multiplier
-/// (+0xD4: `FLD` at 0x00A6319D, `FMUL` at 0x00A631A4), the product of the creature's movement rate effects
-/// (`CCCreature::SetMovementSpeedMultiplier` 0x006A3700 from `ApplyMovementRate` 0x007A0610 and `RemoveMovementRate`
-/// 0x007A0690). The other states (0, 3 and 4, the entries at 0x00A63170) want 0 times the multiplier, which no caller
-/// here asks.
-pub fn get_speed(world: &World, creature: u32, table_speed: f32) -> f32 {
+/// The apr_base column `MovementController::GetSpeed` (0x00A63120) reads the speed a mover wants from, chosen by the
+/// controller's combat flag (+0xF9, `SetCombatSpeed` 0x00A631D0, set with the combat trees by `CCCreature::SetCombatTrees`
+/// 0x006A7F30), its move target (hasMoveTarget +0xF8) and, out of combat, its state (+0xF0: 1 walking, 2 running).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpeedColumn {
+    /// `Game_WalkSpeed`: the combat flag clear and state 1 (`CMP ECX, 1` at 0x00A63153, the hash at 0x00A63158).
+    Walk,
+    /// `Game_RunSpeed`: the combat flag clear and any other state (the hash at 0x00A6315F), a run's state 2 the one asked.
+    Run,
+    /// `Game_CbtSpeed`: the combat flag set and no move target (the `SBB` mask 0 at 0x00A63145, the hash added at 0x00A6314C).
+    Combat,
+    /// `Game_CbtStrFSpeed`: the combat flag set and a move target (the mask's 0xF55474A2 at 0x00A63147 plus 0x0DC3EBB2 at
+    /// 0x00A6314C, 0x03186054), whatever the state: a strafe's walk and run go at one speed.
+    Strafe,
+}
+
+impl SpeedColumn {
+    /// The column for a controller whose move `running` (state 2, else 1), with the combat flag `combat_speed` and a move
+    /// target or none (`has_move_target`): the combat flag decides first (`CMP byte [ESI+0xF9], 0` at 0x00A6312E), then the
+    /// move target in combat (0x00A6313D) or the state out of it (0x00A63153).
+    pub fn of(running: bool, combat_speed: bool, has_move_target: bool) -> Self {
+        match (combat_speed, has_move_target, running) {
+            (true, true, _) => SpeedColumn::Strafe,
+            (true, false, _) => SpeedColumn::Combat,
+            (false, _, false) => SpeedColumn::Walk,
+            (false, _, true) => SpeedColumn::Run,
+        }
+    }
+
+    /// The column's cell of `appearance`'s row (`CRules::GetFloat` 0x00A2CC80 of table 2, the `PUSH 0x2` at 0x00A63188), or
+    /// [`GET_SPEED_PRESET`] where the row or the cell is absent: `GetFloat` then answers false and writes nothing.
+    fn cell(self, tables: &dyn Data, appearance: i32) -> f32 {
+        let kept = |cell: Option<f32>| cell.unwrap_or(GET_SPEED_PRESET);
+        match self {
+            SpeedColumn::Walk => kept(apr_base::game_walk_speed(tables, appearance)),
+            SpeedColumn::Run => kept(apr_base::game_run_speed(tables, appearance)),
+            SpeedColumn::Combat => kept(apr_base::game_cbt_speed(tables, appearance)),
+            // The column's one exe reader is this one, so its declaration holds the preset itself.
+            SpeedColumn::Strafe => apr_base::game_cbt_str_f_speed(tables, appearance),
+        }
+    }
+}
+
+/// The speed `GetSpeed` (0x00A63120) holds before its read (`FLD float [0x00AE7308]`, 5.0, stored to its local at
+/// 0x00A6312A), which `GetFloat` leaves where the appearance's row lacks the column's cell: such a mover wants 5 m/s.
+/// (`LoadAppearance` 0x00A6B2B0 presets the same columns to 1 for the anim controller's own copies, [`load_appearance`].)
+pub const GET_SPEED_PRESET: f32 = 5.0;
+
+/// The table part of `GetSpeed` (0x00A63120) in its moving states: the cell of `column` in `appearance`'s apr_base row (the
+/// controller's +0xEC, the row of `GetFloat` at 0x00A6318A), or [`GET_SPEED_PRESET`] where it is absent.
+pub fn table_speed(tables: &dyn Data, appearance: i32, column: SpeedColumn) -> f32 {
+    column.cell(tables, appearance)
+}
+
+/// `MovementController::GetSpeed` (0x00A63120): the speed `creature`'s controller wants, which `UpdateSpeed` (0x00A635D0,
+/// its one caller) writes as the target speed and eases toward. In the moving states (1 and 2, the jump table's entries at
+/// 0x00A63174) it is [`table_speed`] of the creature's appearance for `column` ([`SpeedColumn::of`] the controller's flags,
+/// [`movement_controller::MovementController::speed_column`]) plus the speed offset (+0xDC, the followers' catch-up: `FADD`
+/// at 0x00A63195), times the speed multiplier (+0xD4: `FLD` at 0x00A6319D, `FMUL` at 0x00A631A4), the product of the
+/// creature's movement rate effects (`CCCreature::SetMovementSpeedMultiplier` 0x006A3700 from `ApplyMovementRate` 0x007A0610
+/// and `RemoveMovementRate` 0x007A0690).
+///
+/// Its other branches are never reached, so they have no port: states 0, 3 and 4 (the entries at 0x00A63170) want 0 and a
+/// state over 4 (`JA` at 0x00A63167) the preset 5, each times the multiplier, but `UpdateSpeed`'s callers, `FollowPath`
+/// (0x00A64350, which calls it before its own `SetState(3)`) and `StepPosition` (0x00A63D50), run only in states 1 and 2
+/// (`MovementController::Update` 0x00A644E0 turns in 3 and 4 and does nothing in 0).
+pub fn get_speed(world: &World, tables: &dyn Data, creature: u32, column: SpeedColumn) -> f32 {
+    // A creature of the world has its appearance row; an id of none has no row, and `GetFloat` leaves the preset.
+    let table = world
+        .get(creature)
+        .map_or(GET_SPEED_PRESET, |o| table_speed(tables, o.appearance, column));
     let offset = world.party_state.catch_up.get(&creature).copied().unwrap_or(0.0);
     let multiplier = world
         .creature(creature)
         .and_then(|o| o.speed_multiplier)
         .unwrap_or(SPEED_MULTIPLIER_INITIAL);
-    (table_speed + offset) * multiplier
+    (table + offset) * multiplier
 }
 
 /// The movement controller's speed multiplier (+0xD4) before any movement rate effect writes it (movement-sheets: the
@@ -259,7 +322,7 @@ const FEMALE: i32 = 2;
 
 /// The value `LoadAppearance` gives each of the seven speeds before it reads them (`FLD1` at 0x00A6B4C6, copied to +0x20..+0x38
 /// by the `MOVSD.REP` at 0x00A6B4FB), which a cell the table lacks leaves: the game speeds' own (their other reader,
-/// `GetSpeed` 0x00A63120, keeps 5), as apr_base's `game_walk_speed` says.
+/// `GetSpeed` 0x00A63120, keeps [`GET_SPEED_PRESET`]), as apr_base's `game_walk_speed` says.
 const LOADED_SPEED_PRESET: f32 = 1.0;
 
 /// What `MovementAnimController::LoadAppearance` (0x00A6B2B0) keeps of an appearance's apr_base row: its two movement trees

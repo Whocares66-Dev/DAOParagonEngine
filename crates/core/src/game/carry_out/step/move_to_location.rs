@@ -407,7 +407,8 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
         return;
     };
     let in_combat = approach::is_in_combat(cx.game.world, object);
-    let pace = movement::get_speed(cx.game.world, object, host.table_speed(in_combat));
+    let column = host.parts().1.speed_column(in_combat);
+    let pace = movement::get_speed(cx.game.world, cx.game.tables(), object, column);
     let (moved, moving, facing) = {
         let world = &*cx.game.world;
         let w = host.parts().1;

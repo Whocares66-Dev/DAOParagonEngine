@@ -581,10 +581,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_, '_> {
         self.walker.strafe.is_some()
     }
 
-    fn table_speed(&self, in_combat: bool) -> f32 {
-        self.walker.table_speed(in_combat)
-    }
-
     fn has_clip(&self, row: i32) -> bool {
         self.performer.clips.contains_key(&row)
     }

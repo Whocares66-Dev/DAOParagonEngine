@@ -552,16 +552,19 @@ pub(super) fn walk(
         let ms = controller_ms(gated_dt);
         // The byte +0x74 (`CCCreature::SetVisible`) the controller's update tests for its anim controller.
         let drawn = object.is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(&script.0, o.0));
-        // With a move target in combat (`GetSpeed` 0x00A63120: the combat flag +0xF9 and hasMoveTarget +0xF8) the speed is
-        // apr_base's Game_CbtStrFSpeed, else the combat or the exploring one.
+        // The combat flag (+0xF9, set with the combat trees): with a move target the strafe leaves play.
         let in_combat = performer.is_some_and(|p| p.in_combat());
         let strafe = walker.strafe.filter(|_| in_combat && walker.move_target.is_some());
-        let table_speed = walker.table_speed(in_combat);
-        // The speed wanted (`GetSpeed` 0x00A63120): the table's plus the follow's catch-up (the offset +0xDC, for a follower
-        // out of the camera's view, `PartyFollow::SetCatchUp`), times the movement rate effects' multiplier (+0xD4).
-        let pace = object.map_or(table_speed, |o| {
-            paragon_core::ai::movement::get_speed(&script.0, o.0, table_speed)
-        });
+        // The speed wanted (`GetSpeed` 0x00A63120), core's: the apr_base column of the controller's flags, the follow's
+        // catch-up and the movement rate effects. A walker with no script object has neither: its appearance's table speed.
+        let column = walker.speed_column(in_combat);
+        let tables: &dyn paragon_core::world::game::Data = data.as_ref().map_or(&paragon_core::game::NoTables, |d| d);
+        let pace = match object {
+            Some(o) => paragon_core::ai::movement::get_speed(&script.0, tables, o.0, column),
+            None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
+                paragon_core::ai::movement::table_speed(tables, p.appearance_row, column)
+            }),
+        };
         // The ground's normal under a creature that may step this frame (the frame's +0x20, `RefreshGroundCache`).
         let ground_normal = if walker.is_walking() || walker.motion == Motion::Moving {
             ground

@@ -43,6 +43,9 @@ table! { apr_base = 2 {
     /// The combat speed; absent, as `game_walk_speed` (`PUSH` at 0x00A6B5A5; `GetSpeed`'s in combat with no move target,
     /// 0x00A6314C).
     game_cbt_speed: Float "Game_CbtSpeed" 0x0DC3EBB2, absent by reader;
+    /// The combat speed with a move target. Where absent, `game_cbt_str_f_speed` shall answer 5.0: its one exe reader,
+    /// `GetSpeed` 0x00A63120 (the hash made at 0x00A63147 and 0x00A6314C), keeps the 5 it stored at its head.
+    game_cbt_str_f_speed: Float "Game_CbtStrFSpeed" 0x03186054, absent crate::ai::movement::GET_SPEED_PRESET;
     /// The appearance's bump level, which decides whether a walker of no party pushes a party member aside
     /// (`HandleCreaturesInTheWay` 0x007A3810 reads the appearance entry's +0xA4). Where absent, `bump_level` shall answer
     /// 100: the entry's constructor `AppearanceCache::AppearanceEntry::AppearanceEntry` 0x0074A260 stores 100 at +0xA4

@@ -62,17 +62,6 @@ pub struct StrafeClips {
 }
 
 impl Walker {
-    /// The table speed of its gait now (the table part of `GetSpeed` 0x00A63120): with a move target in combat (the
-    /// combat flag +0xF9 and hasMoveTarget +0xF8) apr_base's `Game_CbtStrFSpeed`, for a creature with the strafe
-    /// leaves; else its run's where its move runs and it has a run (#34), else its walk's.
-    pub fn table_speed(&self, in_combat: bool) -> f32 {
-        match self.strafe.filter(|_| in_combat && self.move_target.is_some()) {
-            Some(set) => set.speed,
-            None if self.running && self.run.is_some() => self.run_speed,
-            None => self.walk_speed,
-        }
-    }
-
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its path, its
     /// facing, its speed now); a transition clip of the old graph's is dropped.
     pub(super) fn refigure(&mut self, figure: Walker) {

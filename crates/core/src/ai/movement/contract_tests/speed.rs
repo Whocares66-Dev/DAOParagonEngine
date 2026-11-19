@@ -222,3 +222,109 @@ fn a_run_uphill_is_cut_by_the_slope() {
         "the speed shown to the animation"
     );
 }
+
+/// The appearance row the speed tests' creature has.
+const SPEED_ROW: i32 = 7;
+
+/// A creature of appearance [`SPEED_ROW`] on a world of its own.
+fn speed_creature() -> (World, u32) {
+    let (mut w, area) = crate::test_support::world();
+    let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+    w.get_mut(c).unwrap().appearance = SPEED_ROW;
+    (w, c)
+}
+
+/// apr_base's four speeds of [`SPEED_ROW`], each its own.
+const FOUR_SPEEDS: crate::test_support::Tables = crate::test_support::Tables {
+    floats: &[
+        (crate::tables::apr_base::ID, "Game_WalkSpeed", SPEED_ROW, 1.5),
+        (crate::tables::apr_base::ID, "Game_RunSpeed", SPEED_ROW, 6.0),
+        (crate::tables::apr_base::ID, "Game_CbtSpeed", SPEED_ROW, 4.0),
+        (crate::tables::apr_base::ID, "Game_CbtStrFSpeed", SPEED_ROW, 2.5),
+    ],
+    ..crate::test_support::Tables::NONE
+};
+
+/// When the movement controller asks the speed it wants while walking or running, it shall immediately take its
+/// appearance's apr_base cell of the column its flags choose: with the combat flag clear `Game_WalkSpeed` walking and
+/// `Game_RunSpeed` running, a move target or none; with it set `Game_CbtStrFSpeed` with a move target and
+/// `Game_CbtSpeed` without, walking or running. [GetSpeed 0x00A63120: 0x00A6312E, 0x00A6313D..0x00A6314C,
+/// 0x00A63153..0x00A6315F, 0x00A6318A (`CRules::GetFloat` 0x00A2CC80 of table 2, the row +0xEC); SetCombatSpeed
+/// 0x00A631D0]
+#[test]
+fn the_speed_wanted_is_the_appearances_column_of_the_controllers_flags() {
+    struct Case {
+        name: &'static str,
+        running: bool,
+        combat: bool,
+        move_target: Option<u32>,
+        wanted: f32,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "walking out of combat: Game_WalkSpeed", running: false, combat: false, move_target: None, wanted: 1.5 },
+        Case { name: "running out of combat: Game_RunSpeed", running: true, combat: false, move_target: None, wanted: 6.0 },
+        Case { name: "a move target out of combat, walking", running: false, combat: false, move_target: Some(MOVE_TARGET), wanted: 1.5 },
+        Case { name: "a move target out of combat, running", running: true, combat: false, move_target: Some(MOVE_TARGET), wanted: 6.0 },
+        Case { name: "walking in combat: Game_CbtSpeed", running: false, combat: true, move_target: None, wanted: 4.0 },
+        Case { name: "running in combat: Game_CbtSpeed", running: true, combat: true, move_target: None, wanted: 4.0 },
+        Case { name: "walking in combat with a move target: Game_CbtStrFSpeed", running: false, combat: true, move_target: Some(MOVE_TARGET), wanted: 2.5 },
+        Case { name: "running in combat with a move target: Game_CbtStrFSpeed", running: true, combat: true, move_target: Some(MOVE_TARGET), wanted: 2.5 },
+    ];
+    let (w, c) = speed_creature();
+    for case in cases {
+        let mut controller = walker_in(if case.running { 2 } else { 1 });
+        controller.move_target = case.move_target;
+        let column = controller.speed_column(case.combat);
+        assert_eq!(
+            crate::ai::movement::get_speed(&w, &FOUR_SPEEDS, c, column),
+            case.wanted,
+            "{}",
+            case.name
+        );
+    }
+}
+
+/// Where the creature's appearance row lacks the cell of the column its flags choose, the movement controller shall
+/// immediately want 5 m/s, plus the follow's catch-up and times the movement rate effects' multiplier as a cell's speed
+/// is. [GetSpeed 0x00A63120: 0x00A63121..0x00A6312A (the float 5.0 at 0x00AE7308 stored before the read), 0x00A6318A
+/// (`CRules::GetFloat` 0x00A2CC80 answers false and writes nothing), 0x00A63195, 0x00A631A4]
+#[test]
+fn a_speed_whose_cell_is_absent_is_5() {
+    /// Another row's speeds, which are not the creature's.
+    const OTHER_ROW: crate::test_support::Tables = crate::test_support::Tables {
+        floats: &[
+            (crate::tables::apr_base::ID, "Game_WalkSpeed", SPEED_ROW + 1, 1.5),
+            (crate::tables::apr_base::ID, "Game_RunSpeed", SPEED_ROW + 1, 6.0),
+            (crate::tables::apr_base::ID, "Game_CbtSpeed", SPEED_ROW + 1, 4.0),
+            (crate::tables::apr_base::ID, "Game_CbtStrFSpeed", SPEED_ROW + 1, 2.5),
+        ],
+        ..crate::test_support::Tables::NONE
+    };
+    // (case, running, combat, move target)
+    let flags = [
+        ("walking", false, false, None),
+        ("running", true, false, None),
+        ("in combat", false, true, None),
+        ("in combat with a move target", false, true, Some(MOVE_TARGET)),
+    ];
+    let (mut w, c) = speed_creature();
+    for (case, running, combat, move_target) in flags {
+        let mut controller = walker_in(if running { 2 } else { 1 });
+        controller.move_target = move_target;
+        let column = controller.speed_column(combat);
+        let wanted =
+            |w: &World, tables: &dyn crate::world::game::Data| crate::ai::movement::get_speed(w, tables, c, column);
+        assert_eq!(wanted(&w, &crate::test_support::Tables::NONE), 5.0, "{case}: no table");
+        assert_eq!(wanted(&w, &OTHER_ROW), 5.0, "{case}: only another row's cell");
+        w.party_state.catch_up.insert(c, 1.0);
+        w.creature_mut(c).unwrap().speed_multiplier = Some(0.5);
+        assert_eq!(
+            wanted(&w, &OTHER_ROW),
+            3.0,
+            "{case}: (5 + the catch-up) times the multiplier"
+        );
+        w.party_state.catch_up.remove(&c);
+        w.creature_mut(c).unwrap().speed_multiplier = None;
+    }
+}

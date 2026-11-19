@@ -99,7 +99,6 @@ use crate::ai::movement::transition::{Held, Kind};
 use crate::ai::movement::{MoveFlags, MoveInput};
 use crate::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
 use crate::game::carrier::recorded::Recorded;
-use crate::game::carry_out::CommandHost;
 use crate::game::carry_out::tests::{Bare, nowhere};
 use crate::game::carry_out::{StepCx, step_commands};
 use crate::game::combat::attack::tests_support::pending_turn_recorder;
@@ -510,7 +509,8 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
         };
         let drawn = crate::world::objects::scene::controller_drawn(f.game.world, o);
         let in_combat = crate::game::approach::is_in_combat(f.game.world, o);
-        let pace = crate::ai::movement::get_speed(f.game.world, o, body.table_speed(in_combat));
+        let column = body.controller.speed_column(in_combat);
+        let pace = crate::ai::movement::get_speed(f.game.world, f.game.tables(), o, column);
         let (updated, to) = {
             let functions = &*f;
             let target = body.controller.move_target;

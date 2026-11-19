@@ -197,6 +197,12 @@ impl<N> MovementController<N> {
         step * factor
     }
 
+    /// The apr_base column `GetSpeed` (0x00A63120) reads this controller's wanted speed from in its moving states: by the
+    /// combat flag `combat_speed` (+0xF9), its move target (+0xF8) and its run (state 2) or walk (state 1).
+    pub fn speed_column(&self, combat_speed: bool) -> super::SpeedColumn {
+        super::SpeedColumn::of(self.running, combat_speed, self.move_target.is_some())
+    }
+
     /// `MovementController::ClearMoveTarget` (0x00742D30): no move target (+0xD0 = -1, +0xF8 = 0), whether or not it had one;
     /// nothing else of the controller changes. The point it zeroes (+0xC0..+0xC8) is zero whatever sets the target
     /// (`SetMoveTarget` 0x007A3400 zeroes it too), and the aim byte (+0xF7) goes with the target.
