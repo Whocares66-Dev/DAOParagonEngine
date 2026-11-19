@@ -1061,12 +1061,11 @@ pub fn on_anim_event(world: &World, creature: u32) -> bool {
 /// `SetControllerInteractionCount` passes the count's low byte, `RefreshControllerInteraction` and
 /// `AdjustControllerInteractionCount` whether the count is above 0.
 pub fn apply_controller_interaction(world: &mut World, creature: u32, argument: u8) {
-    if let Some(o) = world
-        .get_mut(creature)
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-    {
+    if let Some(o) = world.get_mut(creature) {
         let include = argument != 0 && o.scene.shown();
-        o.creature.controller.included = Some(include);
+        if let Some(c) = o.creature_data_mut() {
+            c.controller.included = Some(include);
+        }
     }
 }
 
@@ -1088,9 +1087,10 @@ pub fn refresh_controller_interaction(world: &mut World, creature: u32) {
     apply_controller_interaction(world, creature, u8::from(above));
 }
 
-/// The creature's interaction count (+0x778, [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)).
+/// The creature's interaction count (+0x778, [`Controller::interaction_count`](crate::world::creature::records::Controller::interaction_count)); 0
+/// for an object of another class, which has no controller to include.
 pub fn interaction_count(o: &crate::world::state::object::Object) -> i32 {
-    o.creature.controller.interaction_count
+    o.creature_data().map_or(0, |c| c.controller.interaction_count)
 }
 
 /// What the controller's creation applies (`RefreshControllerInteraction` 0x0069EBD0 at 0x006B21A4): the count above 0 and the
@@ -1101,11 +1101,10 @@ fn controller_included_now(o: &crate::world::state::object::Object) -> bool {
 
 /// The controller's flag as last applied ([`Controller::included`](crate::world::creature::records::Controller::included)), or, before any call, what the controller's creation
 /// applies (`RefreshControllerInteraction` at 0x006B21A4).
+/// An object of another class has no controller: not included.
 pub fn controller_included(o: &crate::world::state::object::Object) -> bool {
-    o.creature
-        .controller
-        .included
-        .unwrap_or_else(|| controller_included_now(o))
+    let Some(c) = o.creature_data() else { return false };
+    c.controller.included.unwrap_or_else(|| controller_included_now(o))
 }
 
 impl World {
@@ -1146,13 +1145,13 @@ impl crate::scripting::commands::Functions<'_> {
 /// (+0x6A), which `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::ai::movement::root_motion::RootMotion::is_lunging`]). Nothing for an object
 /// that is no creature.
 pub fn disable_controller_collision(world: &mut World, creature: u32) {
-    let Some(o) = world
-        .get_mut(creature)
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-    else {
+    let Some(o) = world.get_mut(creature) else {
         return;
     };
-    o.creature.root_motion.run_without_clip();
+    let Some(c) = o.creature_data_mut() else {
+        return;
+    };
+    c.root_motion.run_without_clip();
     o.placement.manual = true;
     set_controller_interaction_count(world, creature, 0);
 }

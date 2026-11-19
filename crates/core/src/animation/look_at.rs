@@ -722,10 +722,11 @@ pub fn get_model_placement(
 /// its own place.
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
     let o = world.get(object)?;
-    let pose = ModelPose::of(&o.creature);
+    // An object of another class holds no model pose: its own place.
+    let pose = o.creature_data().map(ModelPose::of);
     // The flat unit direction of its facing (`Vector3::FromAngle` 0x004EAE30 of `ToAngle`'s degrees).
     let facing = Vec3::from_angle(o.facing());
-    Some(object_eye_placement(Some(&pose), o.position, facing, None, aim).position)
+    Some(object_eye_placement(pose.as_ref(), o.position, facing, None, aim).position)
 }
 
 /// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the object it holds
@@ -751,7 +752,7 @@ pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
         .and_then(|p| p.projectile.as_ref());
     match projectile {
         None => AttackSlot {
-            slot: o.creature.combat.attack_target(),
+            slot: o.creature_data().and_then(|c| c.combat.attack_target()),
             aim: AimInfo::default(),
         },
         Some(p) if p.target != crate::scripting::value::OBJECT_INVALID => AttackSlot {

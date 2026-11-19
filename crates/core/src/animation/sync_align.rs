@@ -530,7 +530,7 @@ impl crate::world::World {
         let record = self.sync_aligns.get(&owner)?.record()?;
         let (rate, bound) = (record.rate, record.creature?);
         let place_of = |w: &crate::world::World, creature: u32| -> Option<NodePlace> {
-            let c = &w.get(creature)?.creature;
+            let c = w.creature(creature)?;
             let at = c.crust_nodes.iter().position(|(id, _)| *id == HOOK_ID)?;
             Some(NodePlace {
                 position: c.crust_nodes[at].1,
@@ -538,7 +538,7 @@ impl crate::world::World {
             })
         };
         let root_of = |w: &crate::world::World, creature: u32| -> Option<NodePlace> {
-            let (position, rotation) = w.get(creature)?.creature.root_node?;
+            let (position, rotation) = w.creature(creature)?.root_node?;
             Some(NodePlace { position, rotation })
         };
         if rate > EPS {

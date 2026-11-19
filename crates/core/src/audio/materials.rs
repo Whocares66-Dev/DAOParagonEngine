@@ -115,12 +115,14 @@ fn get_slot_sound_mat_type(data: &dyn Data, base_item: u16, variation: u8) -> Op
 /// above 0: materialtypes' Sound_MatType of that material is written over it as read, whatever its value (the table's read
 /// at 0x006A0C5C writes its out argument), and the slot's variation row's SoundMatType replaces it where that is above 0
 /// (`GetSlotSoundMatType` 0x007485D0). A value the sound tables have no row for is Flesh ([`clamp_armour`]).
-pub fn set_sound_materials(data: &dyn Data, o: &Object) -> Materials {
+///
+/// The function is `CCCreature`'s: none for an object of another class.
+pub fn set_sound_materials(data: &dyn Data, o: &Object) -> Option<Materials> {
     let a = o.appearance;
     let apr = "apr_base";
     let flag = |c: &str| cell_int(data, apr, a, c).unwrap_or(0) != 0;
     let unarmed = cell_int(data, apr, a, "Sound_Unarmed");
-    let looks = &o.creature.slot_looks;
+    let looks = &o.creature_data()?.slot_looks;
     let mut armour = cell_int(data, apr, a, "Sound_Default_Armor").unwrap_or(0);
     let material = looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
     if !flag("Disabled_Armor_Sounds") && material > 0 {
@@ -149,14 +151,14 @@ pub fn set_sound_materials(data: &dyn Data, o: &Object) -> Materials {
         let text = text.as_deref().unwrap_or(MISSING_SOUND_LABEL);
         trim(text, &SPACE_AND_TAB).unwrap_or(MISSING_SOUND_LABEL).to_owned()
     };
-    Materials {
+    Some(Materials {
         footstep: label("Sound_Footstep_Type"),
         size: label("Sound_Monster_Size"),
         armour: clamp_armour(armour),
         // The appearance slots of the hands (`SlotOfInventorySlot` 0x007480D0), whose base items the rule reads.
         right: hand(slot_of_inventory_slot(SLOT_MAIN)),
         left: hand(slot_of_inventory_slot(SLOT_OFFHAND)),
-    }
+    })
 }
 
 impl Materials {
@@ -182,7 +184,10 @@ pub fn material_label(data: &dyn Data, row: i32) -> Option<String> {
 /// (0x006A0397, 0x006A03A6; [`Data`]'s columns ignore case). A label of only spaces or tabs makes the trim's `substr`
 /// throw: none, and nothing plays.
 pub fn impact_armour_label(data: &dyn Data, target: &Object) -> Option<String> {
-    let mut material = target.creature.slot_looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
+    let mut material = target
+        .creature_data()?
+        .slot_looks
+        .get_slot_material_type(CHEST_APPEARANCE_SLOT);
     if let Some(m) = cell_int(data, "materialtypes", material, "Sound_MatType") {
         material = m;
     }
@@ -331,7 +336,8 @@ pub fn hit(
     if event == EVENT_CAST && !text.contains("|PlayHit") {
         return None;
     }
-    let record = attacker.creature.attack.hands[usize::from(left)];
+    // The attack record is the creature's (+0xC60): an attacker of another class asks for no sound.
+    let record = attacker.creature_data()?.attack.hands[usize::from(left)];
     if event == EVENT_IMPACT && matches!(record.result, NO_ATTACK | RESULT_MISS | RESULT_NO_TARGET) {
         return None;
     }
@@ -442,7 +448,7 @@ mod tests {
     /// chest's material over the default armour.
     #[test]
     fn set_sound_materials_reads_the_appearance_the_hands_and_the_chest() {
-        let m = set_sound_materials(&tables(), &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
+        let m = set_sound_materials(&tables(), &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF)).unwrap();
         assert_eq!(m.footstep, "Humanoid_Large", "trimmed");
         assert_eq!(m.size, "Unknown", "the default where the row lacks the cell");
         assert_eq!(
@@ -452,14 +458,17 @@ mod tests {
         );
         assert_eq!(m.armour, 12);
         // No material on the chest: the appearance's default armour.
-        assert_eq!(set_sound_materials(&tables(), &creature(None, 0, 0xFF)).armour, 17);
+        assert_eq!(
+            set_sound_materials(&tables(), &creature(None, 0, 0xFF)).unwrap().armour,
+            17
+        );
     }
 
     /// 0x006A0ABE and 0x006A0BF3: a hand whose cell cannot be read stays at -1.
     #[test]
     fn set_sound_materials_leaves_a_hand_at_minus_one_where_its_cell_is_missing() {
         let bare = Cells::default();
-        let m = set_sound_materials(&bare, &creature(Some(SWORD), 0, 0xFF));
+        let m = set_sound_materials(&bare, &creature(Some(SWORD), 0, 0xFF)).unwrap();
         assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
         assert_eq!(
             m.armour, 16,
@@ -471,7 +480,7 @@ mod tests {
     #[test]
     fn set_sound_materials_reads_unarmed_for_both_hands_where_weapon_sounds_are_disabled() {
         let t = tables().int("apr_base", APPEARANCE, "Disabled_Weapon_Sounds", 1);
-        let m = set_sound_materials(&t, &creature(Some(SWORD), 0, 0xFF));
+        let m = set_sound_materials(&t, &creature(Some(SWORD), 0, 0xFF)).unwrap();
         assert_eq!((m.right, m.left), (9, 9));
     }
 
@@ -480,11 +489,13 @@ mod tests {
     #[test]
     fn set_sound_materials_takes_the_materials_sound_type_whatever_its_value() {
         let zero = tables().int("materialtypes", CHAIN_MATERIAL, "Sound_MatType", 0);
-        let m = set_sound_materials(&zero, &creature(None, CHAIN_MATERIAL, 0xFF));
+        let m = set_sound_materials(&zero, &creature(None, CHAIN_MATERIAL, 0xFF)).unwrap();
         assert_eq!(m.armour, 16, "not the default armour's 17");
         let silent = tables().int("apr_base", APPEARANCE, "Disabled_Armor_Sounds", 1);
         assert_eq!(
-            set_sound_materials(&silent, &creature(None, CHAIN_MATERIAL, 0xFF)).armour,
+            set_sound_materials(&silent, &creature(None, CHAIN_MATERIAL, 0xFF))
+                .unwrap()
+                .armour,
             17
         );
     }
@@ -493,9 +504,9 @@ mod tests {
     #[test]
     fn set_sound_materials_reads_the_footstep_type_and_size_or_unknown() {
         let t = tables().text("apr_base", APPEARANCE, "Sound_Monster_Size", "Large");
-        let m = set_sound_materials(&t, &creature(None, 0, 0xFF));
+        let m = set_sound_materials(&t, &creature(None, 0, 0xFF)).unwrap();
         assert_eq!((m.footstep.as_str(), m.size.as_str()), ("Humanoid_Large", "Large"));
-        let bare = set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF));
+        let bare = set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF)).unwrap();
         assert_eq!(
             (bare.footstep.as_str(), bare.size.as_str()),
             (MISSING_SOUND_LABEL, MISSING_SOUND_LABEL)
@@ -509,7 +520,7 @@ mod tests {
         let t = tables()
             .text("apr_base", APPEARANCE, "Sound_Footstep_Type", "\t Humanoid Large \t")
             .text("apr_base", APPEARANCE, "Sound_Monster_Size", " Large\n");
-        let m = set_sound_materials(&t, &creature(None, 0, 0xFF));
+        let m = set_sound_materials(&t, &creature(None, 0, 0xFF)).unwrap();
         assert_eq!(m.footstep, "Humanoid Large");
         assert_eq!(m.size, "Large\n");
     }
@@ -522,21 +533,21 @@ mod tests {
         let t = tables().int("bitm_base", i32::from(SHIELD), "InvSoundType", 4);
         let mut o = creature(Some(SWORD), 0, 0xFF);
         o.creature.slot_looks.base_item[usize::from(slot_of_inventory_slot(SLOT_OFFHAND))] = SHIELD;
-        let m = set_sound_materials(&t, &o);
+        let m = set_sound_materials(&t, &o).unwrap();
         assert_eq!((m.right, m.left), (1, 4));
         assert_eq!((m.hand(false), m.hand(true)), (1, 4));
         let mut unknown = creature(Some(99), 0, 0xFF);
         unknown.creature.slot_looks.base_item[usize::from(slot_of_inventory_slot(SLOT_OFFHAND))] = SHIELD;
-        let m = set_sound_materials(&tables(), &unknown);
+        let m = set_sound_materials(&tables(), &unknown).unwrap();
         assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
     }
 
     /// 0x006A0AFE to 0x006A0B53: an empty hand takes Sound_Unarmed, -1 where the row lacks it.
     #[test]
     fn an_empty_hand_takes_the_unarmed_sound_or_minus_one() {
-        let m = set_sound_materials(&tables(), &creature(None, 0, 0xFF));
+        let m = set_sound_materials(&tables(), &creature(None, 0, 0xFF)).unwrap();
         assert_eq!((m.right, m.left), (9, 9));
-        let m = set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF));
+        let m = set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF)).unwrap();
         assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
     }
 
@@ -547,7 +558,7 @@ mod tests {
         let t = Cells::default()
             .int("apr_base", APPEARANCE, "Disabled_Weapon_Sounds", 1)
             .int("bitm_base", i32::from(SWORD), "InvSoundType", 1);
-        let m = set_sound_materials(&t, &creature(Some(SWORD), 0, 0xFF));
+        let m = set_sound_materials(&t, &creature(Some(SWORD), 0, 0xFF)).unwrap();
         assert_eq!((m.right, m.left), (NO_HAND_MATERIAL, NO_HAND_MATERIAL));
     }
 
@@ -555,9 +566,11 @@ mod tests {
     #[test]
     fn the_armour_starts_at_the_default_armour_or_zero() {
         let t = tables().int("apr_base", APPEARANCE, "Sound_Default_Armor", 11);
-        assert_eq!(set_sound_materials(&t, &creature(None, 0, 0xFF)).armour, 11);
+        assert_eq!(set_sound_materials(&t, &creature(None, 0, 0xFF)).unwrap().armour, 11);
         assert_eq!(
-            set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF)).armour,
+            set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF))
+                .unwrap()
+                .armour,
             16
         );
     }
@@ -572,7 +585,10 @@ mod tests {
             .int("bitm_base", i32::from(CHEST), "Variation_Worksheet", SHEET)
             .int(&SHEET.to_string(), 3, "SoundMatType", 23);
         for material in [0, -1] {
-            assert_eq!(set_sound_materials(&t, &creature(None, material, 3)).armour, 17);
+            assert_eq!(
+                set_sound_materials(&t, &creature(None, material, 3)).unwrap().armour,
+                17
+            );
         }
     }
 
@@ -596,7 +612,7 @@ mod tests {
         ] {
             let t = Cells::default().int("apr_base", APPEARANCE, "Sound_Default_Armor", default);
             assert_eq!(
-                set_sound_materials(&t, &creature(None, 0, 0xFF)).armour,
+                set_sound_materials(&t, &creature(None, 0, 0xFF)).unwrap().armour,
                 armour,
                 "{default}"
             );
@@ -622,7 +638,7 @@ mod tests {
             .int(&DEFAULT_VARIATION_SHEET.to_string(), 0xFF, "SoundMatType", 24);
         let mut o = creature(None, CHAIN_MATERIAL, variation);
         o.creature.slot_looks.base_item[usize::from(CHEST_APPEARANCE_SLOT)] = base_item;
-        set_sound_materials(&t, &o).armour
+        set_sound_materials(&t, &o).unwrap().armour
     }
 
     fn with_sheet() -> Cells {
@@ -667,7 +683,9 @@ mod tests {
         let t = cells.iter().fold(with_sheet(), |t, (row, v)| {
             t.int(&SHEET.to_string(), *row, "SoundMatType", *v)
         });
-        set_sound_materials(&t, &creature(None, CHAIN_MATERIAL, variation)).armour
+        set_sound_materials(&t, &creature(None, CHAIN_MATERIAL, variation))
+            .unwrap()
+            .armour
     }
 
     /// 0x007485F0 to 0x00748610: the row is the variation byte read unsigned, a byte above 0x7F its own row; 0xFF is row
@@ -678,7 +696,9 @@ mod tests {
         assert_eq!(armour_by_variation(VARIATION, &[(i32::from(VARIATION), 23)]), 23);
         let default = with_sheet().int(&DEFAULT_VARIATION_SHEET.to_string(), 255, "SoundMatType", 24);
         assert_eq!(
-            set_sound_materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF)).armour,
+            set_sound_materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF))
+                .unwrap()
+                .armour,
             24
         );
     }
@@ -714,7 +734,9 @@ mod tests {
                 24,
             );
         assert_eq!(
-            set_sound_materials(&t, &creature(None, CHAIN_MATERIAL, VARIATION)).armour,
+            set_sound_materials(&t, &creature(None, CHAIN_MATERIAL, VARIATION))
+                .unwrap()
+                .armour,
             12
         );
     }
@@ -729,18 +751,24 @@ mod tests {
             .int("bitm_base", i32::from(CHEST), "Variation_Worksheet", SHEET)
             .int(&SHEET.to_string(), i32::from(VARIATION), "SoundMatType", 23);
         assert_eq!(
-            set_sound_materials(&t, &creature(None, CHAIN_MATERIAL, VARIATION)).armour,
+            set_sound_materials(&t, &creature(None, CHAIN_MATERIAL, VARIATION))
+                .unwrap()
+                .armour,
             23
         );
         let none = t.int(&SHEET.to_string(), i32::from(VARIATION), "SoundMatType", 0);
         assert_eq!(
-            set_sound_materials(&none, &creature(None, CHAIN_MATERIAL, VARIATION)).armour,
+            set_sound_materials(&none, &creature(None, CHAIN_MATERIAL, VARIATION))
+                .unwrap()
+                .armour,
             12
         );
         // No variation (0xFF): the default sheet's row 0xFF.
         let default = tables().int(&DEFAULT_VARIATION_SHEET.to_string(), 0xFF, "SoundMatType", 24);
         assert_eq!(
-            set_sound_materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF)).armour,
+            set_sound_materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF))
+                .unwrap()
+                .armour,
             24
         );
     }
@@ -750,7 +778,7 @@ mod tests {
         let mut world = World::default();
         let victim = creature_in(&mut world, None, chest_material, 0xFF);
         let mut attacker = creature(Some(SWORD), 0, 0xFF);
-        let m = set_sound_materials(t, &attacker);
+        let m = set_sound_materials(t, &attacker).unwrap();
         attacker.creature.attack.hands[0].target = victim;
         attacker.creature.attack.hands[0].result = 1;
         hit(t, &world, &attacker, &m, EVENT_IMPACT, "", false).expect("a struck impact asks for a sound")
@@ -997,7 +1025,7 @@ mod tests {
             .text("sound_weapon_actions", 9, "Swish", "fist/swish")
             .text("sound_vegetation_type", 2, "Unknown", "veg/grass")
             .text("placeable_types", 40, "ClosedToOpened", "door/open");
-        let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
+        let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF)).unwrap();
         assert_eq!(footstep(&t, &m, 5, "").as_deref(), Some("fs/large/stone"));
         assert_eq!(footstep(&t, &m, 5, SCUFF_MARK).as_deref(), Some("fs/scuff/stone"));
         assert_eq!(foley(&t, &m, " Run ").as_deref(), Some("foley/chain/run"));
@@ -1074,7 +1102,7 @@ mod tests {
     fn only_a_spider_footstep_type_takes_a_new_instance_each_step() {
         let with_type = |label: &str| {
             let t = Cells::default().text("apr_base", APPEARANCE, "Sound_Footstep_Type", label);
-            set_sound_materials(&t, &creature(None, 0, 0xFF))
+            set_sound_materials(&t, &creature(None, 0, 0xFF)).unwrap()
         };
         assert!(steps_take_new_instances(&with_type(SPIDER_FOOTSTEP_TYPE)));
         assert!(steps_take_new_instances(&with_type("spider")));
@@ -1085,7 +1113,7 @@ mod tests {
         assert!(!steps_take_new_instances(&with_type("Humanoid_Large")));
         assert!(!steps_take_new_instances(&with_type("Spiders")));
         assert!(
-            !steps_take_new_instances(&set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF))),
+            !steps_take_new_instances(&set_sound_materials(&Cells::default(), &creature(None, 0, 0xFF)).unwrap()),
             "no cell is Unknown"
         );
     }
@@ -1106,7 +1134,7 @@ mod tests {
         let t = tables()
             .text("sound_movement_footsteps", 5, "Humanoid_Large", "fs/large/stone")
             .text("sound_movement_scuffing", 5, "ScuffingSound", "fs/scuff/stone");
-        let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
+        let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF)).unwrap();
         assert_eq!(footstep(&t, &m, 5, "Left|Scuff").as_deref(), Some("fs/scuff/stone"));
         assert_eq!(footstep(&t, &m, 5, "|Scuff|Right").as_deref(), Some("fs/scuff/stone"));
         assert_eq!(
@@ -1126,7 +1154,7 @@ mod tests {
     #[test]
     fn build_foot_down_sound_key_takes_the_surface_from_the_low_nibble() {
         let t = tables().text("sound_movement_footsteps", 5, "Humanoid_Large", "fs/large/stone");
-        let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
+        let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF)).unwrap();
         assert_eq!(surface_of(0x05), 5);
         assert_eq!(surface_of(0xF5), 5);
         assert_eq!(
@@ -1144,7 +1172,7 @@ mod tests {
         let chain = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
         let bare = creature_in(&mut world, None, 0, 0xFF);
         let mut attacker = creature(Some(SWORD), 0, 0xFF);
-        let m = set_sound_materials(&t, &attacker);
+        let m = set_sound_materials(&t, &attacker).unwrap();
         let mut struck = |target: u32| {
             attacker.creature.attack.hands[0].target = target;
             attacker.creature.attack.hands[0].result = 1;
@@ -1162,7 +1190,7 @@ mod tests {
         let mut world = World::default();
         let victim = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
         let mut attacker = creature(Some(SWORD), 0, 0xFF);
-        let m = set_sound_materials(&t, &attacker);
+        let m = set_sound_materials(&t, &attacker).unwrap();
         for target in [
             crate::game::combat::attack::attack_record::Hand::RESET.target,
             victim + 100,
@@ -1194,7 +1222,7 @@ mod tests {
         let crate_ = world.add(ObjectType::Placeable, "crate", "", 0, Vec3::ZERO);
         world.get_mut(crate_).expect("the crate").appearance = 40;
         let mut attacker = creature(Some(SWORD), 0, 0xFF);
-        let m = set_sound_materials(&t, &attacker);
+        let m = set_sound_materials(&t, &attacker).unwrap();
         let mut struck = |target: u32, result: i32, event: u32, text: &str| {
             attacker.creature.attack.hands[0].target = target;
             attacker.creature.attack.hands[0].result = result;

@@ -164,7 +164,7 @@ pub fn class_has_mana(world: &World, data: Option<&dyn crate::world::game::Data>
 /// for one it lacks; its rank the attribute +0x4B0 (state `rank`); its flags [`stats_flags`] of the cached IsHostile, the
 /// in-party byte (given, `in_party`), the combat word, the class's mana (given: the class table's BUsesMana) and dead.
 pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has_mana: bool) -> StatsNumbers {
-    let Some(o) = world.get(owner).filter(|o| o.kind == ObjectType::Creature) else {
+    let Some(o) = world.creature(owner) else {
         return StatsNumbers {
             flags: STATS_NAME,
             ..StatsNumbers::default()
@@ -175,13 +175,13 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
         flags: stats_flags(StatsFlagInputs {
             hostile: crate::gui::explore_actions::is_hostile(world, owner),
             in_party,
-            in_combat: o.creature.combat.is_in_combat(),
+            in_combat: o.combat.is_in_combat(),
             class_has_mana,
             dead: world.creature_dead(owner),
         }),
         current: health(crate::world::properties::CURRENT),
         total: health(crate::world::properties::TOTAL),
-        rank: o.creature.profile.rank,
+        rank: o.profile.rank,
     }
 }
 

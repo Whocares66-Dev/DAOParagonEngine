@@ -41,7 +41,7 @@ pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
     if o == controlled(world) {
         return AI_CONTROLLED;
     }
-    if !c.creature.combat.state().is_out() {
+    if c.creature_data().is_some_and(|cd| !cd.combat.state().is_out()) {
         return banded(world, o, 2);
     }
     if in_party(world, o) {

@@ -38,7 +38,7 @@ pub struct PathContext<'a> {
 
 /// The ghost flag a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
 fn is_ghost(o: &crate::world::state::object::Object) -> bool {
-    o.creature.controller.is_ghost()
+    o.creature_data().is_some_and(|c| c.controller.is_ghost())
 }
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its

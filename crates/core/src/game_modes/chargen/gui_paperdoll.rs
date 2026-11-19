@@ -105,12 +105,9 @@ impl PortraitRecord {
 /// record (`PortraitProperties::PortraitProperties` 0x006A9F10), so the game cannot reach a hero with none.
 pub fn set_portrait_background(world: &mut World, value: f32) -> bool {
     let hero = world.hero();
-    match world
-        .get_mut(hero)
-        .filter(|h| h.kind == crate::world::state::object::ObjectType::Creature)
-    {
+    match world.creature_mut(hero) {
         Some(h) => {
-            h.creature.portrait_background = Some(value);
+            h.portrait_background = Some(value);
             true
         }
         None => false,

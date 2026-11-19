@@ -43,10 +43,8 @@ pub fn update_selected_target_marker(world: &mut World, data: Option<&dyn Data>)
         return;
     }
     for (id, on) in [(target, true), (marked, false)] {
-        if let Some(c) = id.and_then(|id| world.get_mut(id))
-            && c.kind == crate::world::state::object::ObjectType::Creature
-        {
-            c.creature.cursor_targeted = on;
+        if let Some(c) = id.and_then(|id| world.creature_mut(id)) {
+            c.cursor_targeted = on;
         }
     }
     world.interface.marked_target = target;

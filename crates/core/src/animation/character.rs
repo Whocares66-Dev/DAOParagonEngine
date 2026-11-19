@@ -777,14 +777,11 @@ pub fn on_decapitate_event(
     creature: u32,
     set: impl FnMut(&str, bool) -> bool,
 ) -> bool {
-    let Some(o) = world
-        .get_mut(creature)
-        .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-    else {
+    let Some(c) = world.creature_mut(creature) else {
         return true;
     };
-    o.creature.decapitated = true;
-    update_head_part_visibility(o.creature.decapitated, set);
+    c.decapitated = true;
+    update_head_part_visibility(c.decapitated, set);
     true
 }
 

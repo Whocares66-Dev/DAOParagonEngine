@@ -60,7 +60,7 @@ pub fn within_approach_range(
     }
     let (o, target) = (
         f.game.world.get(me)?,
-        f.game.world.get(me)?.creature.combat.attack_target()?,
+        f.game.world.creature(me)?.combat.attack_target()?,
     );
     let t = f.game.world.get(target)?;
     let here = o.position;

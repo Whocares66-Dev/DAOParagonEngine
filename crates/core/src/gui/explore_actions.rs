@@ -251,8 +251,8 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
         return match which {
             Which::Secondary => KIND_INVALID,
             // A member talks only while the controlled creature's combat word is 0: the click swaps control to it.
-            Which::Primary => match world.get(controlled) {
-                Some(c) if c.creature.combat.state().is_out() => KIND_TALK,
+            Which::Primary => match world.creature(controlled) {
+                Some(c) if c.combat.state().is_out() => KIND_TALK,
                 _ => KIND_INVALID,
             },
         };
@@ -309,8 +309,8 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
             for member in members {
                 attack_order(f, member, target);
                 // The member's combat data's attack target (+0xC60's +4), written after the order (0x00712A60).
-                if let Some(m) = f.game.world.get_mut(member).filter(|m| m.kind == ObjectType::Creature) {
-                    m.creature.combat.set_attack_target(Some(target));
+                if let Some(m) = f.game.world.creature_mut(member) {
+                    m.combat.set_attack_target(Some(target));
                 }
             }
         }
@@ -582,8 +582,8 @@ pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost,
         if hostile_target_of_creature(f.game.world, controlled).is_some() {
             perform_primary_action(f, host, cursor_object);
         }
-        if let Some(m) = f.game.world.get_mut(member).filter(|m| m.kind == ObjectType::Creature) {
-            m.creature.combat.set_attack_target(Some(cursor_object));
+        if let Some(m) = f.game.world.creature_mut(member) {
+            m.combat.set_attack_target(Some(cursor_object));
         }
     }
 }

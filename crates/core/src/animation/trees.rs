@@ -47,21 +47,21 @@ impl World {
         if name.is_empty() {
             return;
         }
-        let Some(o) = self.get_mut(creature) else { return };
-        o.creature.tree_orders.push(crate::world::properties::TreeOrder::Apply {
+        let Some(c) = self.creature_mut(creature) else { return };
+        c.tree_orders.push(crate::world::properties::TreeOrder::Apply {
             kind,
             name: name.to_owned(),
         });
         if temporary && matches!(kind, APPLY | APPLY_FIRST) {
-            o.creature.temporary_trees.push(name.to_owned());
+            c.temporary_trees.push(name.to_owned());
         }
     }
 
     /// `CCCreature::RemoveTemporaryAnimationTrees` (0x006B5D00): each tree of the temporary list (+0xCA0) removed, in the list's
     /// order (`ApplyAnimationTree(2, name, 0)`), and the list cleared.
     pub fn remove_temporary_animation_trees(&mut self, creature: u32) {
-        let Some(o) = self.get_mut(creature) else { return };
-        let names = std::mem::take(&mut o.creature.temporary_trees);
+        let Some(c) = self.creature_mut(creature) else { return };
+        let names = std::mem::take(&mut c.temporary_trees);
         for name in names {
             self.apply_animation_tree(creature, REMOVE, &name, false);
         }
@@ -599,13 +599,15 @@ pub fn built_trees_of(
     has_resource: &dyn Fn(&str) -> bool,
 ) -> Option<TreeSet> {
     let o = world.get(creature)?;
+    // `BuildModel` is the creature's: an object of another class has no animation set from it.
+    let c = o.creature_data()?;
     let a = AppearanceTrees::of(data, o.appearance);
-    let record = o.creature.combat.weapon_set();
+    let record = c.combat.weapon_set();
     Some(built_trees(
         &a,
         crate::world::creature::appearance::gender(o) == crate::gui::portrait::GENDER_FEMALE,
         has_resource,
-        o.creature.combat.is_in_combat(),
+        c.combat.is_in_combat(),
         &mode_trees(world, data, creature),
         record,
         main_hand_wield(world, data, creature).as_ref(),

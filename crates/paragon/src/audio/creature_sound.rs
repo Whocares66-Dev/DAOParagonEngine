@@ -198,9 +198,9 @@ fn surface_byte(grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, at
 }
 
 /// A creature's sound materials (`CCCreature::SetSoundMaterials` 0x006A0910, core's `set_sound_materials`); none for no
-/// such object.
+/// such object and for an object that is no creature.
 fn materials(data: &InstallData, world: &paragon_core::world::World, id: u32) -> Option<Materials> {
-    world.get(id).map(|o| set_sound_materials(data, o))
+    world.get(id).and_then(|o| set_sound_materials(data, o))
 }
 
 /// Plays an event once at a place, picking one wave of each of its parts. `at` is the game's

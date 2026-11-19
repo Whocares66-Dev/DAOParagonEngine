@@ -13,7 +13,6 @@ use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
 use crate::scripting::commands::Functions;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::Object;
-use crate::world::state::object::ObjectType;
 
 /// The experience property, whose total is the file's `XP` (`PUSH 0x13` at 0x007B9232, its slot +0xC).
 const EXPERIENCE: i32 = 19;
@@ -264,7 +263,8 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     let world = &*f.game.world;
     let data = f.game.tables;
     let hero = world.hero();
-    let h = world.get(hero).filter(|h| h.kind == ObjectType::Creature)?;
+    let h = world.get(hero)?;
+    let hc = h.creature_data()?;
     // `LocString::GetText` (0x004D1EB0): the talk table's text of a name's string reference.
     let text = |o: &Object| {
         let strref = o.name.strref.filter(|&id| id >= 0);
@@ -297,12 +297,12 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     root.set_attribute("Folder", folder);
     root.set_attribute("Portrait", format!("{folder}{PORTRAIT_SUFFIX}"));
     root.set_attribute("Avatar", format!("{folder}{AVATAR_SUFFIX}"));
-    root.set_attribute("Race", h.creature.identity.race);
+    root.set_attribute("Race", hc.identity.race);
     root.set_attribute("Class", value(CLASS, BASE));
     root.set_attribute("Gender", crate::world::creature::appearance::gender(h) as u8);
     root.set_attribute("Area", area);
     root.set_attribute("Origin", value(BACKGROUND, BASE));
-    root.set_attribute("SoundSet", h.creature.voice.sound_set.as_str());
+    root.set_attribute("SoundSet", hc.voice.sound_set.as_str());
     root.set_attribute("Money", world.money(hero));
     root.set_attribute("CurrentHealth", value(HEALTH, CURRENT));
     root.set_attribute("MaxHealth", value(HEALTH, TOTAL));
@@ -312,7 +312,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     root.set_attribute("XP", xp);
     root.set_attribute("XPNeeded", xp_needed);
     root.set_attribute("Platform", "PC");
-    let tint = h.creature.portrait_background.unwrap_or(PORTRAIT_TINT_START);
+    let tint = hc.portrait_background.unwrap_or(PORTRAIT_TINT_START);
     root.set_attribute("Tint", tint as i32);
 
     for (list, entry, kind) in [
@@ -428,6 +428,7 @@ mod tests {
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{Fixture, Strings, TableRows};
     use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
     /// Fixture: the tables the function reads, by what it asks them.
     trait HeroTables {

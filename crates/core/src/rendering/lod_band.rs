@@ -66,10 +66,11 @@ pub fn set_band(world: &mut World, o: u32, band: Option<i32>) {
     let Some(c) = world.get_mut(o) else { return };
     // The level the model takes for the band (CALL 0x00A5CB10 at 0x00A5D5D5, the row walked at 0x00A5D5F0).
     let level = crate::rendering::model_node::lod_level_from_band(band, c.unavailable_levels).map(|l| l as i32);
-    if c.creature.model_levels.level == level {
+    let Some(c) = c.creature_data_mut() else { return };
+    if c.model_levels.level == level {
         return;
     }
-    c.creature.model_levels.level = level;
+    c.model_levels.level = level;
     update_ai_level(world, o);
 }
 

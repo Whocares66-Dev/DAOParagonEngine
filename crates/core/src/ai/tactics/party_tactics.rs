@@ -20,7 +20,6 @@ use super::row::{ItemTemplateDisplay, TacticRow};
 use super::saved::TacticsRecord;
 use crate::scripting::commands::Functions;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 
 /// The rows a new object has (`SetNumTactics(4)` at 0x007B162E).
 pub const ROWS_AT_FIRST: usize = 4;
@@ -105,28 +104,18 @@ impl PartyTactics {
     /// A creature's tactics (`PartyTactics::Of` 0x007AD0D0): none for an object that is not a creature
     /// (`GetCreatureById` 0x005D58C0) or a creature that has none.
     pub fn of(world: &World, creature: u32) -> Option<&PartyTactics> {
-        world
-            .get(creature)
-            .filter(|o| o.kind == ObjectType::Creature)?
-            .creature
-            .tactics
-            .as_ref()
+        world.creature(creature)?.tactics.as_ref()
     }
 
     pub fn of_mut(world: &mut World, creature: u32) -> Option<&mut PartyTactics> {
-        world
-            .get_mut(creature)
-            .filter(|o| o.kind == ObjectType::Creature)?
-            .creature
-            .tactics
-            .as_mut()
+        world.creature_mut(creature)?.tactics.as_mut()
     }
 
     /// A creature joining the pool is given tactics unless it has some (`CCCreature::EnsurePartyTactics` 0x006A9030,
     /// from `CCParty::AddToPool` at 0x0063A100, and from a load that has them at 0x006BECBF).
     pub fn ensure(world: &mut World, creature: u32) -> Option<&mut PartyTactics> {
-        let o = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature)?;
-        Some(o.creature.tactics.get_or_insert_with(|| PartyTactics::new(creature)))
+        let c = world.creature_mut(creature)?;
+        Some(c.tactics.get_or_insert_with(|| PartyTactics::new(creature)))
     }
 
     /// A creature leaving the pool loses its tactics, rows, slots and all (`CCCreature::DestroyTactics` 0x006A3710 from
