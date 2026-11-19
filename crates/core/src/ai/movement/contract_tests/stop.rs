@@ -77,13 +77,26 @@ fn a_stop_asked_takes_a_walker_to_its_stop_and_a_turn_to_idle() {
 /// 0x006A944A, PlaceObstacle 0x006A3BC0 at 0x006A9455 (soft in 1 and 2, 0x006A3BDA)]
 #[test]
 fn a_stop_with_none_asked_clears_the_path_and_keeps_the_state() {
-    for (state, soft) in [(0, false), (1, true), (2, true), (3, false), (4, false)] {
-        let mut c = walker_in(state);
+    struct Kept {
+        name: &'static str,
+        state: u8,
+        soft: bool,
+    }
+    #[rustfmt::skip]
+    let kept = [
+        Kept { name: "idle: a hard stamp", state: 0, soft: false },
+        Kept { name: "starting: a soft one", state: 1, soft: true },
+        Kept { name: "moving: a soft one", state: 2, soft: true },
+        Kept { name: "stopping: a hard one", state: 3, soft: false },
+        Kept { name: "turning: a hard one", state: 4, soft: false },
+    ];
+    for case in kept {
+        let mut c = walker_in(case.state);
         c.stop_movement(false);
         let l = left(&c);
-        assert_eq!(l.state, state, "state {state} kept");
-        assert!(l.path_gone && l.stamp_asked, "state {state}");
-        assert_eq!(c.stamps_soft(), soft, "state {state}");
+        assert_eq!(l.state, case.state, "{}: the state kept", case.name);
+        assert!(l.path_gone && l.stamp_asked, "{}", case.name);
+        assert_eq!(c.stamps_soft(), case.soft, "{}", case.name);
     }
     // The path's own clear (`MovementPath::Clear` 0x00A62F30) alone keeps the state and asks no stamp.
     let mut c = walker_in(1);

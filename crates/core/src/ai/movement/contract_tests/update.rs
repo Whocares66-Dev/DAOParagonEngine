@@ -179,13 +179,26 @@ fn an_undrawn_creature_ends_its_stop_in_the_update_its_path_ends() {
 /// controller plays no start, stop or turn clip, and only in state 3. [Update 0x00A644E0: 0x00A64575..0x00A6458D]
 #[test]
 fn a_stop_ends_not_drawn_or_out_of_its_clip() {
-    for (name, drawn, clip_playing, over) in [
-        ("not drawn, a clip playing", false, true, true),
-        ("not drawn, no clip", false, false, true),
-        ("drawn, no clip", true, false, true),
-        ("drawn, a clip playing", true, true, false),
-    ] {
-        assert_eq!(walker_in(3).stop_over(drawn, clip_playing), over, "{name}");
+    struct Case {
+        name: &'static str,
+        drawn: bool,
+        clip_playing: bool,
+        over: bool,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "not drawn, a clip playing", drawn: false, clip_playing: true, over: true },
+        Case { name: "not drawn, no clip", drawn: false, clip_playing: false, over: true },
+        Case { name: "drawn, no clip", drawn: true, clip_playing: false, over: true },
+        Case { name: "drawn, a clip playing", drawn: true, clip_playing: true, over: false },
+    ];
+    for case in cases {
+        assert_eq!(
+            walker_in(3).stop_over(case.drawn, case.clip_playing),
+            case.over,
+            "{}",
+            case.name
+        );
     }
     for state in [0, 1, 4] {
         assert!(!walker_in(state).stop_over(false, false), "state {state}");
@@ -255,19 +268,24 @@ fn the_anim_input_is_what_the_step_left() {
         input.speed == 0.0 && !crate::ai::movement::compute_move_flags(&input).moves(),
         "the speed as the step left it"
     );
-    for (combat, target, strafing) in [
-        (false, None, false),
-        (true, None, false),
-        (false, Some(MOVE_TARGET), false),
-        (true, Some(MOVE_TARGET), true),
-    ] {
+    struct Strafe {
+        name: &'static str,
+        combat: bool,
+        target: Option<u32>,
+        strafing: bool,
+    }
+    #[rustfmt::skip]
+    let strafes = [
+        Strafe { name: "out of combat, no target", combat: false, target: None, strafing: false },
+        Strafe { name: "in combat, no target", combat: true, target: None, strafing: false },
+        Strafe { name: "a target out of combat", combat: false, target: Some(MOVE_TARGET), strafing: false },
+        Strafe { name: "a target in combat strafes", combat: true, target: Some(MOVE_TARGET), strafing: true },
+    ];
+    for case in strafes {
         let mut c = running();
-        c.move_target = target;
-        assert_eq!(
-            c.push_anim_input(true, 0.0, combat).unwrap().strafing,
-            strafing,
-            "combat {combat}, target {target:?}"
-        );
+        c.move_target = case.target;
+        let strafing = c.push_anim_input(true, 0.0, case.combat).unwrap().strafing;
+        assert_eq!(strafing, case.strafing, "{}", case.name);
     }
     // The facing the input carries is the one the update began with, not the turned one.
     let began = Vec3::from_angle(28.0);
@@ -347,16 +365,32 @@ fn a_clips_event_reaches_the_anim_controller_only_while_drawn() {
 /// restart the count for a chosen one alone. [MoveUpdate 0x007A9130: 0x007A9240..0x007A92A7]
 #[test]
 fn a_search_settles_and_a_chosen_one_restarts_the_count() {
-    for (name, chosen, repath, settles, restarts) in [
-        ("a search chosen", true, false, true, true),
-        ("a repath", false, true, true, false),
-        ("both", true, true, true, false),
-        ("neither", false, false, false, false),
-    ] {
-        assert_eq!(
-            search_block(chosen, repath),
-            SearchBlock { settles, restarts },
-            "{name}"
-        );
+    struct Case {
+        name: &'static str,
+        chosen: bool,
+        repath: bool,
+        block: SearchBlock,
+    }
+    const SETTLES_AND_RESTARTS: SearchBlock = SearchBlock {
+        settles: true,
+        restarts: true,
+    };
+    const SETTLES: SearchBlock = SearchBlock {
+        settles: true,
+        restarts: false,
+    };
+    const NEITHER: SearchBlock = SearchBlock {
+        settles: false,
+        restarts: false,
+    };
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "a search chosen", chosen: true, repath: false, block: SETTLES_AND_RESTARTS },
+        Case { name: "a repath", chosen: false, repath: true, block: SETTLES },
+        Case { name: "both", chosen: true, repath: true, block: SETTLES },
+        Case { name: "neither", chosen: false, repath: false, block: NEITHER },
+    ];
+    for case in cases {
+        assert_eq!(search_block(case.chosen, case.repath), case.block, "{}", case.name);
     }
 }

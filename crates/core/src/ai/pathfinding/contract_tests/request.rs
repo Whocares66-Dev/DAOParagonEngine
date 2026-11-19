@@ -91,17 +91,7 @@ fn a_search_under_way_keeps_its_ends() {
     let first = search.as_ref().map(|s| (s.start, s.goal)).expect("the search");
     let g = strip(STRIP_BLOCKS);
     let (c, d) = (centre(&g, 2, 3), centre(&g, 2, 8 * STRIP_BLOCKS - 5));
-    g.request(
-        &mut search,
-        c,
-        d,
-        Mover::default(),
-        Some(0),
-        &|_| false,
-        None,
-        None,
-        &mut Randoms::default(),
-    );
+    request_once(&g, &mut search, c, d, None);
     let s = search.as_ref().expect("the search");
     assert_ne!(first, (c, d));
     assert_eq!(
@@ -286,19 +276,11 @@ fn a_straight_walk_is_answered_as_the_two_ends() {
         ..Mover::default()
     };
     assert!(!g.direct(from, to, between), "RequestPath's own straight walk: wide");
-    let answer = g
-        .request(
-            &mut None,
-            from,
-            to,
-            between,
-            Some(0),
-            &|_| false,
-            None,
-            None,
-            &mut Randoms::default(),
-        )
-        .answer;
+    let ask = PathAsk {
+        mover: between,
+        ..PathAsk::plain(from, to)
+    };
+    let answer = ask.on(&g, &mut None, &mut Randoms::default()).answer;
     let Answer::Path { points, done: true } = answer else {
         panic!("the driver's straight walk answers the two ends: {answer:?}");
     };
@@ -423,19 +405,13 @@ fn the_far_goal_byte_is_taken_afresh_each_call_and_settles_only_a_finished_path(
     let far = std::cell::Cell::new(false);
     let mut search = None;
     let mut rng = Randoms::default();
+    let goal_far = |_: Vec2| far.get();
     let mut call = || {
-        g.request(
-            &mut search,
-            a,
-            b,
-            Mover::default(),
-            Some(0),
-            &|_| far.get(),
-            None,
-            None,
-            &mut rng,
-        )
-        .answer
+        let ask = PathAsk {
+            far: &goal_far,
+            ..PathAsk::plain(a, b)
+        };
+        ask.on(&g, &mut search, &mut rng).answer
     };
     for n in 0..300 {
         let answer = call();

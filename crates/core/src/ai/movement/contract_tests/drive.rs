@@ -23,6 +23,16 @@ fn steer(heading: f32, run: bool) -> Steer {
     }
 }
 
+/// A steering of three different angles, to tell its floats apart: heading 30, facing 40, yaw 50.
+fn apart(run: bool) -> Steer {
+    Steer {
+        heading: 30.0,
+        facing: 40.0,
+        yaw: 50.0,
+        run,
+    }
+}
+
 /// A creature at (1, 2, 0) in an area of its own.
 fn driver(w: &mut World) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -123,17 +133,7 @@ fn a_drive_under_way_is_refreshed_in_place() {
     let c = w.get_mut(a).unwrap().current.as_mut().unwrap();
     c.set_flag(FLAG_STARTED, true);
     c.set_flag(FLAG_REFRESHED, false);
-    steer_drive(
-        &mut w,
-        a,
-        30.0,
-        Steer {
-            heading: 30.0,
-            facing: 40.0,
-            yaw: 50.0,
-            run: false,
-        },
-    );
+    steer_drive(&mut w, a, 30.0, apart(false));
     assert!(w.get(a).unwrap().commands.is_empty(), "nothing queued");
     let c = current(&w, a);
     assert_eq!((c.id, c.kind, c.floats.clone()), (id, DRIVE, vec![30.0, 40.0, 50.0]));
@@ -198,17 +198,7 @@ fn without_a_drive_under_way_a_new_drive_is_queued_alone() {
                 None
             }
         };
-        steer_drive(
-            &mut w,
-            a,
-            30.0,
-            Steer {
-                heading: 30.0,
-                facing: 40.0,
-                yaw: 50.0,
-                run: true,
-            },
-        );
+        steer_drive(&mut w, a, 30.0, apart(true));
         let o = w.get(a).unwrap();
         assert_eq!(o.commands.len(), 1, "{}", case.name);
         let c = &o.commands[0];
@@ -279,17 +269,7 @@ fn a_creatures_drive_begins_on_its_data_with_the_movement_mode() {
         }
         combat.set_keeps_weapons_drawn(case.drawn);
         assert_eq!(movement_mode(case.combat, case.drawn), case.mode, "{}", case.name);
-        steer_drive(
-            &mut w,
-            a,
-            30.0,
-            Steer {
-                heading: 30.0,
-                facing: 40.0,
-                yaw: 50.0,
-                run: true,
-            },
-        );
+        steer_drive(&mut w, a, 30.0, apart(true));
         let queued = w.get(a).unwrap().commands[0].clone();
         let begun = w
             .start_next(a, &crate::game::NoTables)

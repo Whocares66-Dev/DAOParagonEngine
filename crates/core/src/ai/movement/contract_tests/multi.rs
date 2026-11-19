@@ -792,26 +792,8 @@ fn freeing_the_alternate_takes_it_out_of_use() {
 fn walker_with_found_search(grid: &WalkGrid) -> MovementController {
     let mut search = None;
     let (a, b) = (grid.centre(10, 2).xy(), grid.centre(10, 17).xy());
-    let answer = grid
-        .request(
-            &mut search,
-            a,
-            b,
-            Mover::default(),
-            Some(0),
-            &|_| false,
-            None,
-            None,
-            &mut crate::random::Randoms::default(),
-        )
-        .answer;
-    assert!(
-        matches!(
-            answer,
-            crate::ai::pathfinding::request_path::Answer::Path { done: true, .. }
-        ),
-        "{answer:?}"
-    );
+    let answer = request_once(grid, &mut search, a, b, None).answer;
+    assert!(matches!(answer, Answer::Path { done: true, .. }), "{answer:?}");
     MovementController {
         path: vec![Vec3::ZERO, Vec3::X, x(2.0)],
         next: 2,
@@ -844,24 +826,8 @@ fn a_reset_path_has_no_waypoints_no_index_and_no_search() {
     walker.stop_movement(false);
     assert!(walker.path.is_empty() && walker.next == 0 && walker.search.is_none());
     let (a, b) = (grid.centre(4, 4).xy(), grid.centre(15, 15).xy());
-    let again = grid
-        .request(
-            &mut walker.search,
-            a,
-            b,
-            Mover::default(),
-            Some(0),
-            &|_| false,
-            None,
-            None,
-            &mut crate::random::Randoms::default(),
-        )
-        .answer;
-    assert_ne!(
-        again,
-        crate::ai::pathfinding::request_path::Answer::Found,
-        "searched afresh"
-    );
+    let again = request_once(&grid, &mut walker.search, a, b, None).answer;
+    assert_ne!(again, Answer::Found, "searched afresh");
     // The waypoint held before the reset is the one it walks to after; the path itself is gone.
     let mut walker = on_path(&[Vec3::ZERO, Vec3::X, x(2.0)]);
     let held = walker.hold_at_waypoint();

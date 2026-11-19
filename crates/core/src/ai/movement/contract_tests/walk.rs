@@ -125,18 +125,12 @@ fn a_far_goal_ends_the_search_with_its_legs() {
         let mut random = crate::random::Randoms::default();
         (0..60)
             .map(|_| {
-                g.request(
-                    &mut search,
-                    a,
-                    b,
-                    Mover::default(),
-                    Some(0),
-                    &|_| far,
-                    None,
-                    None,
-                    &mut random,
-                )
-                .answer
+                let goal_far = |_: Vec2| far;
+                let ask = PathAsk {
+                    far: &goal_far,
+                    ..PathAsk::plain(a, b)
+                };
+                ask.on(&g, &mut search, &mut random).answer
             })
             .collect::<Vec<_>>()
     };
@@ -581,16 +575,21 @@ fn a_plain_goal_asks_the_safe_spot_then_nearest_free_by_the_band() {
         assert_eq!(asks, want, "{}", case.name);
     }
     // The radius: most - least, at least 0.5, every ask.
-    for (band, radius) in [
-        ((3.0, 1.0), 2.0),
-        ((2.25, 2.0), PLAIN_GOAL_RADIUS),
-        ((1.0, 3.0), PLAIN_GOAL_RADIUS),
-    ] {
-        let (_, asks) = plain_goal_asking(&none_found, Vec3::ZERO, Vec2::new(0.0, 10.0), band);
-        assert!(
-            !asks.is_empty() && asks.iter().all(|a| a.1 == radius),
-            "{band:?}: {asks:?}"
-        );
+    struct Radius {
+        name: &'static str,
+        band: (f32, f32),
+        radius: f32,
+    }
+    #[rustfmt::skip]
+    let radii = [
+        Radius { name: "a band of 2", band: (3.0, 1.0), radius: 2.0 },
+        Radius { name: "a band under 0.5: the least radius", band: (2.25, 2.0), radius: PLAIN_GOAL_RADIUS },
+        Radius { name: "a band reversed: the least radius", band: (1.0, 3.0), radius: PLAIN_GOAL_RADIUS },
+    ];
+    for case in radii {
+        let (_, asks) = plain_goal_asking(&none_found, Vec3::ZERO, Vec2::new(0.0, 10.0), case.band);
+        let every = !asks.is_empty() && asks.iter().all(|a| a.1 == case.radius);
+        assert!(every, "{}: {asks:?}", case.name);
     }
 }
 

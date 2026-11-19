@@ -5,7 +5,8 @@
 //! it through it; a requirement's file adds nothing of its own here but through the area's keeper.
 //!
 //! One vocabulary: a grid is made by [`make`] (or a named grid built on it), a mover is [`narrow_mover`],
-//! [`wide_mover`] or [`class`]; a walk's request is [`request_once`]; a controller's update is [`step_undrawn`] (a
+//! [`wide_mover`] or [`class`]; a walk's request is [`request_once`], or a [`PathAsk`] where it is asked more than the grid,
+//! the ends and a scene; a controller's update is [`step_undrawn`] (a
 //! creature not drawn) or [`step_frame`] (the frame's step); a rule is called on the game [`on_game`] gives.
 
 // The walk grid's: a grid, its cells, its levels, its movers, one request.
@@ -490,17 +491,57 @@ pub(crate) fn request_once(
     to: Vec2,
     scene: Option<&dyn Scene>,
 ) -> Request {
-    g.request(
-        search,
-        from,
-        to,
-        Mover::default(),
-        Some(0),
-        &|_| false,
+    PathAsk {
         scene,
-        None,
-        &mut Randoms::default(),
-    )
+        ..PathAsk::plain(from, to)
+    }
+    .on(g, search, &mut Randoms::default())
+}
+
+/// The far-goal byte clear: no goal is far from the camera's focus.
+pub(crate) fn never_far(_: Vec2) -> bool {
+    false
+}
+
+/// One RequestPath call's inputs past the grid, the search and the random stream, by name; [`PathAsk::plain`] gives a
+/// walk no creature makes (a mover of no table row, follower 0, the far-goal byte clear, no scene, no probe).
+pub(crate) struct PathAsk<'a> {
+    pub(crate) from: Vec2,
+    pub(crate) to: Vec2,
+    pub(crate) mover: Mover,
+    pub(crate) follower: Option<usize>,
+    pub(crate) far: &'a dyn Fn(Vec2) -> bool,
+    pub(crate) scene: Option<&'a dyn Scene>,
+    pub(crate) probe: Option<&'a SafeProbe>,
+}
+
+impl<'a> PathAsk<'a> {
+    pub(crate) fn plain(from: Vec2, to: Vec2) -> Self {
+        Self {
+            from,
+            to,
+            mover: Mover::default(),
+            follower: Some(0),
+            far: &never_far,
+            scene: None,
+            probe: None,
+        }
+    }
+
+    /// The call, over `g` with `search` and `rng`.
+    pub(crate) fn on(self, g: &WalkGrid, search: &mut Option<PathSearch>, rng: &mut Randoms) -> Request {
+        g.request(
+            search,
+            self.from,
+            self.to,
+            self.mover,
+            self.follower,
+            self.far,
+            self.scene,
+            self.probe,
+            rng,
+        )
+    }
 }
 
 /// The strip's upper first-level blocks `from..=to` (block c of the upper row is block c), each at entrance 0.
@@ -770,19 +811,11 @@ pub(crate) fn grid_call(
 ) -> crate::ai::pathfinding::request_path::Answer {
     let own = grid.creature_stamp(object).copied();
     grid.lift_creature(object);
-    let answer = grid
-        .request(
-            search,
-            from,
-            to,
-            Mover::default(),
-            Some(next),
-            &|_| false,
-            None,
-            None,
-            &mut Randoms::default(),
-        )
-        .answer;
+    let ask = PathAsk {
+        follower: Some(next),
+        ..PathAsk::plain(from, to)
+    };
+    let answer = ask.on(grid, search, &mut Randoms::default()).answer;
     if let Some(stamp) = own {
         grid.place_creature(object, stamp);
     }

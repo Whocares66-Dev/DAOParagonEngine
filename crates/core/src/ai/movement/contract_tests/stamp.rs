@@ -393,9 +393,23 @@ fn a_ring_step_adds_one_under_3_and_keeps_the_low_six_bits() {
         soft: true,
         ..at(5.25, 5.25, 0.0)
     };
-    for (id, counter) in [(1, 1), (2, 2), (3, RING_MOST), (4, RING_MOST), (5, RING_MOST)] {
-        g.place_creature(id, soft);
-        assert_eq!((g.ring_of(10, 11), byte(&g, i) & 0x3F), (counter, low), "stamp {id}");
+    struct Stamped {
+        name: &'static str,
+        id: u32,
+        counter: u8,
+    }
+    #[rustfmt::skip]
+    let stamps = [
+        Stamped { name: "the first counts 1", id: 1, counter: 1 },
+        Stamped { name: "the second 2", id: 2, counter: 2 },
+        Stamped { name: "the third reaches the most", id: 3, counter: RING_MOST },
+        Stamped { name: "the fourth stays at the most", id: 4, counter: RING_MOST },
+        Stamped { name: "the fifth likewise", id: 5, counter: RING_MOST },
+    ];
+    for case in stamps {
+        g.place_creature(case.id, soft);
+        let read = (g.ring_of(10, 11), byte(&g, i) & 0x3F);
+        assert_eq!(read, (case.counter, low), "{}", case.name);
     }
     let mut g = ones();
     for id in 1..=5 {

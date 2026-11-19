@@ -132,18 +132,46 @@ fn on_steep_ground_the_slide_grows_and_pushes_downhill() {
 /// 0x008382DE, 0x008382EB]
 #[test]
 fn a_move_that_hit_overhead_is_made_again_without_a_step() {
-    for (name, bits, sides, up, down, again) in [
-        ("overhead", 2, false, true, false, true),
-        ("all three", 1 | 2 | 4, true, true, true, true),
-        ("the sides", 1, true, false, false, false),
-        ("below", 4, false, false, true, false),
-        ("the sides and below", 1 | 4, true, false, true, false),
-        ("nothing", 0, false, false, false, false),
-        ("an unknown bit", 8, false, false, false, false),
-    ] {
-        let flags = Flags::from_bits(bits);
-        assert_eq!(flags, Flags { sides, up, down }, "{name}");
-        assert_eq!(retry_step_offset(flags), again.then_some(0.0), "{name}");
+    struct Case {
+        name: &'static str,
+        bits: u32,
+        hit: Flags,
+        again: bool,
+    }
+    const SIDES: Flags = Flags {
+        sides: true,
+        up: false,
+        down: false,
+    };
+    const UP: Flags = Flags {
+        sides: false,
+        up: true,
+        down: false,
+    };
+    const DOWN: Flags = Flags {
+        sides: false,
+        up: false,
+        down: true,
+    };
+    const NONE: Flags = Flags {
+        sides: false,
+        up: false,
+        down: false,
+    };
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "overhead", bits: 2, hit: UP, again: true },
+        Case { name: "all three", bits: 1 | 2 | 4, hit: Flags { sides: true, up: true, down: true }, again: true },
+        Case { name: "the sides", bits: 1, hit: SIDES, again: false },
+        Case { name: "below", bits: 4, hit: DOWN, again: false },
+        Case { name: "the sides and below", bits: 1 | 4, hit: Flags { sides: true, up: false, down: true }, again: false },
+        Case { name: "nothing", bits: 0, hit: NONE, again: false },
+        Case { name: "an unknown bit", bits: 8, hit: NONE, again: false },
+    ];
+    for case in cases {
+        let flags = Flags::from_bits(case.bits);
+        assert_eq!(flags, case.hit, "{}", case.name);
+        assert_eq!(retry_step_offset(flags), case.again.then_some(0.0), "{}", case.name);
     }
 }
 

@@ -91,16 +91,9 @@ fn a_step_goes_toward_the_next_waypoint_and_never_past_it() {
         assert_eq!((got.passed, got.done), (case.passed, case.done), "{}", a.name);
     }
     // Past the path, the step blends the kept aim with itself: made unit.
+    let short = [v(0.0, 0.0), v(1.0, 0.0)];
     for next in [2, 3] {
-        let a = advance_along_path(
-            v(0.5, 0.5),
-            &[v(0.0, 0.0), v(1.0, 0.0)],
-            next,
-            0.0,
-            0.1,
-            v(0.0, 2.0),
-            false,
-        );
+        let a = advance_along_path(v(0.5, 0.5), &short, next, 0.0, 0.1, v(0.0, 2.0), false);
         assert!(
             a.direction.distance(v(0.0, 1.0)) < 1e-6,
             "index {next}: {:?}",
@@ -143,15 +136,8 @@ fn the_heading_is_blended_into_the_last_one() {
     assert!(along.direction.distance(v(0.0, 1.0)) < 1e-6, "already along the aim");
     let fresh = advance_along_path(v(0.0, 0.0), &NORTHWARD, 1, 0.0, 0.05, v(1.0, 0.0), true);
     assert_eq!(fresh.direction, v(0.0, 1.0), "a first step takes the aim whole");
-    let early = advance_along_path(
-        v(2.8, 0.0),
-        &[v(0.0, 0.0), v(3.0, 0.0)],
-        1,
-        0.5,
-        0.01,
-        v(0.0, 1.0),
-        true,
-    );
+    let line = [v(0.0, 0.0), v(3.0, 0.0)];
+    let early = advance_along_path(v(2.8, 0.0), &line, 1, 0.5, 0.01, v(0.0, 1.0), true);
     assert!(early.done);
     assert!(
         early.direction.distance(unit(3.0, -1.0)) < 1e-6,
@@ -239,13 +225,20 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
         band.stop && step.position.distance(v(0.0, 0.1)) < 1e-5 && step.slope == 1.0,
         "uncut"
     );
-    for (name, remaining, stops) in [
-        ("none left", 0.0, true),
-        ("behind", -1.0, true),
-        ("NaN", f32::NAN, false),
-    ] {
-        let f = follow_path(follow(remaining));
-        assert_eq!((f.step.is_none(), f.stop), (true, stops), "{name}");
+    struct Left {
+        name: &'static str,
+        remaining: f32,
+        stops: bool,
+    }
+    #[rustfmt::skip]
+    let lefts = [
+        Left { name: "none left", remaining: 0.0, stops: true },
+        Left { name: "behind", remaining: -1.0, stops: true },
+        Left { name: "NaN", remaining: f32::NAN, stops: false },
+    ];
+    for case in lefts {
+        let f = follow_path(follow(case.remaining));
+        assert_eq!((f.step.is_none(), f.stop), (true, case.stops), "{}", case.name);
     }
     assert!(follow_path(follow(0.001)).step.is_some());
     // The step is the follower's.
@@ -265,15 +258,8 @@ fn a_followed_step_is_the_step_times_the_slope_along_the_followers_aim() {
         ..follow(10.0)
     };
     let own = follow_path(FollowPathInput { ..east }).step.unwrap();
-    let blended = advance_along_path(
-        v(0.0, 0.0),
-        &[v(0.0, 0.0), v(0.0, 10.0)],
-        1,
-        0.0,
-        0.1,
-        v(1.0, 0.0),
-        false,
-    );
+    let north = [v(0.0, 0.0), v(0.0, 10.0)];
+    let blended = advance_along_path(v(0.0, 0.0), &north, 1, 0.0, 0.1, v(1.0, 0.0), false);
     assert_eq!(own.move_dir, blended.direction.extend(0.0).normalized().xy());
     let aimed = follow_path(FollowPathInput {
         target_direction: Some(Vec3::new(-1.0, 0.0, 0.0)),
@@ -423,29 +409,38 @@ fn a_driven_controller_steps_along_its_drive() {
 /// 0x00A63E4A; SetNextWaypoint 0x00A625F0; HoldAtWaypoint 0x00A62BC0: 0x00A62C1A]
 #[test]
 fn a_waypoint_passed_moves_the_index_on_and_the_last_is_held() {
-    for (next, len, answer) in [
-        (0, 4, Some(1)),
-        (1, 4, Some(2)),
-        (2, 4, Some(3)),
-        (0, 2, Some(1)),
-        (3, 4, None),
-        (4, 4, None),
-        (7, 4, None),
-        (0, 0, None),
-        (1, 0, None),
-        (0, 1, None),
-    ] {
-        assert_eq!(advance_waypoint(next, len), answer, "index {next} of {len}");
+    struct Passed {
+        name: &'static str,
+        next: usize,
+        waypoints: usize,
+        then: Option<usize>,
+    }
+    #[rustfmt::skip]
+    let passes = [
+        Passed { name: "the first of four", next: 0, waypoints: 4, then: Some(1) },
+        Passed { name: "the second of four", next: 1, waypoints: 4, then: Some(2) },
+        Passed { name: "the third of four", next: 2, waypoints: 4, then: Some(3) },
+        Passed { name: "the first of two", next: 0, waypoints: 2, then: Some(1) },
+        Passed { name: "the last of four: none after it", next: 3, waypoints: 4, then: None },
+        Passed { name: "at the count", next: 4, waypoints: 4, then: None },
+        Passed { name: "past the count", next: 7, waypoints: 4, then: None },
+        Passed { name: "an empty path", next: 0, waypoints: 0, then: None },
+        Passed { name: "an index into an empty path", next: 1, waypoints: 0, then: None },
+        Passed { name: "a path of one", next: 0, waypoints: 1, then: None },
+    ];
+    for case in passes {
+        assert_eq!(advance_waypoint(case.next, case.waypoints), case.then, "{}", case.name);
     }
     let last = Vec3::new(4.0, 5.0, 6.0);
+    let middle = Vec3::new(1.0, 2.0, 3.0);
     let three = |next: usize| MovementController::<()> {
-        path: vec![Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0), last],
+        path: vec![Vec3::ZERO, middle, last],
         next,
         ..Default::default()
     };
-    for (next, held) in [(0, Vec3::ZERO), (1, Vec3::new(1.0, 2.0, 3.0)), (2, last)] {
-        assert_eq!(three(next).hold_at_waypoint(), Some(held), "index {next}");
-    }
+    assert_eq!(three(0).hold_at_waypoint(), Some(Vec3::ZERO), "the first");
+    assert_eq!(three(1).hold_at_waypoint(), Some(middle), "the middle");
+    assert_eq!(three(2).hold_at_waypoint(), Some(last), "the last");
     let mut c = three(1);
     c.pass_waypoint();
     assert_eq!(look(&c).next, 2);

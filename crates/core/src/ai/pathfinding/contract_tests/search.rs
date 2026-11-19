@@ -16,18 +16,11 @@ fn calls(g: &WalkGrid, from: Vec2, to: Vec2, n: usize, follower: impl Fn(usize) 
     let mut rng = Randoms::default();
     (0..n)
         .map(|call| {
-            g.request(
-                &mut search,
-                from,
-                to,
-                Mover::default(),
-                Some(follower(call)),
-                &|_| false,
-                None,
-                None,
-                &mut rng,
-            )
-            .answer
+            let ask = PathAsk {
+                follower: Some(follower(call)),
+                ..PathAsk::plain(from, to)
+            };
+            ask.on(g, &mut search, &mut rng).answer
         })
         .collect()
 }
@@ -233,20 +226,7 @@ fn after_a_door_the_search_sets_up_the_first_level_again_and_starts_the_legs_ove
     let (a, b) = (centre(&shut, 1, 1), centre(&shut, 1, 8 * 8 - 3));
     let mut search = None;
     let mut rng = Randoms::default();
-    let mut ask = |g: &WalkGrid, search: &mut Option<PathSearch>| {
-        g.request(
-            search,
-            a,
-            b,
-            Mover::default(),
-            Some(0),
-            &|_| false,
-            None,
-            None,
-            &mut rng,
-        )
-        .answer
-    };
+    let mut ask = |g: &WalkGrid, search: &mut Option<PathSearch>| PathAsk::plain(a, b).on(g, search, &mut rng).answer;
     assert_eq!(ask(&shut, &mut search), Answer::Searching, "the second level's search");
     assert_eq!(ask(&shut, &mut search), Answer::Searching, "the first level's");
     assert!(
