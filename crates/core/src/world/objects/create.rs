@@ -206,7 +206,7 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
     let Some(id) = game.world.first_available_pooled(area, name) else {
         return OBJECT_INVALID;
     };
-    game.print(format!(
+    game.note(format!(
         "create_object: pooled {name} -> {id:x} given location ({:.2}, {:.2}, {:.2}) area {:x} (from {:?})",
         l.position.x,
         l.position.y,
@@ -227,7 +227,7 @@ fn take_pooled(game: &mut Game<'_>, area: u32, name: &str, l: Location, script: 
     {
         o.script = script.to_string();
     }
-    game.print(format!(
+    game.note(format!(
         "create_object: {id:x} after the snap at {:?}",
         game.world.get(id).map(|o| o.position)
     ));
