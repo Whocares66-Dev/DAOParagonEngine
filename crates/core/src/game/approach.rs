@@ -1884,7 +1884,7 @@ mod approach_tests {
         let f = crate::scripting::delivery::functions(&mut w);
         // The root splits x at -0.9 (the left tail), the query centre is past it: the right side first, whose y split puts the
         // centre's own leaf, then the east one; the west leaf last. By id it would be west, east.
-        let order: Vec<u32> = crate::ai::in_way::near(&f.game, me, &see)
+        let order: Vec<u32> = crate::ai::in_way::near(f.game.world, f.game.tables(), me, &see)
             .iter()
             .map(|n| n.id)
             .collect();

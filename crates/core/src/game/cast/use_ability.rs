@@ -701,15 +701,7 @@ impl Casting {
                 .world
                 .get(target)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-        match host.walk(
-            game.world,
-            &mut self.approach,
-            object,
-            goal,
-            look_ahead,
-            stop_left,
-            true,
-        ) {
+        match host.walk(game, &mut self.approach, object, goal, look_ahead, stop_left, true) {
             Some(status) => self.end(host, object, status),
             None => Answer::GoingOn,
         }

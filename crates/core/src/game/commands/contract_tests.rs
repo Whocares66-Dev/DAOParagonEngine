@@ -582,13 +582,11 @@ fn step_body(
         body.here = o.position;
     }
     let update_ms = f.game.world.update_ms(id, ms);
-    let data = f.game.tables;
     body.carrier = fighters.remove(&id).unwrap_or_default();
     {
         let mut cx = StepCx {
             game: &mut f.game,
             ctx: crate::ai::move_update::PathContext {
-                data,
                 scene: None,
                 focus: None,
                 safe_spot: &nowhere,

@@ -183,7 +183,7 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
     };
     let straight = |answer: &Answer| matches!(answer, Answer::Path { points, done: true } if points.len() == 2);
     w.get_mut(mover).unwrap().current = Some(crate::game::commands::CommandData::default());
-    let not_lifted = request_on(&mut w, &ctx, &mut g, &mut None, call);
+    let not_lifted = request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
     assert!(!straight(&not_lifted), "{not_lifted:?}");
     assert_eq!(g.creature_stamp(target), Some(&stamp));
     let command = crate::game::commands::CommandData {
@@ -191,7 +191,7 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
         ..Default::default()
     };
     w.get_mut(mover).unwrap().current = Some(command);
-    let lifted = request_on(&mut w, &ctx, &mut g, &mut None, call);
+    let lifted = request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
     assert!(straight(&lifted), "{lifted:?}");
     assert_eq!(g.creature_stamp(target), Some(&stamp));
 }
@@ -223,6 +223,7 @@ fn wide_door() -> WalkGrid {
 /// the stamp checked back after each.
 fn search_to_answer(
     w: &mut World,
+    tables: &dyn crate::world::game::Data,
     ctx: &PathContext<'_>,
     g: &mut WalkGrid,
     object: u32,
@@ -234,6 +235,7 @@ fn search_to_answer(
     for _ in 0..20 {
         let last = request_on(
             w,
+            tables,
             ctx,
             g,
             &mut search,
@@ -263,11 +265,8 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     let (mut w, area, object) = area_with_creature();
     w.get_mut(object).unwrap().position = a.extend(0.0);
     g.place_creature(object, stamp_at(a));
-    let ctx = PathContext {
-        data: Some(&Patches),
-        ..walk_context(&nowhere)
-    };
-    let Answer::Barred(at) = search_to_answer(&mut w, &ctx, &mut g, object, a, b) else {
+    let ctx = walk_context(&nowhere);
+    let Answer::Barred(at) = search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b) else {
         panic!("the shut cells bar the way");
     };
     assert_eq!(w.path_blockers.get(&object), Some(&OBJECT_INVALID), "no placeable yet");
@@ -276,7 +275,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     let aside = placeable_at(&mut w, area, SMALL_PATCH, barred - Vec3::new(2.5, 0.0, 0.0));
     let over = placeable_at(&mut w, area, SMALL_PATCH, barred);
     assert_eq!(
-        search_to_answer(&mut w, &ctx, &mut g, object, a, b),
+        search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b),
         Answer::Barred(at),
         "the same cell"
     );
@@ -290,7 +289,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     w.get_mut(object).unwrap().position = a.extend(0.0);
     g.place_creature(object, stamp_at(a));
     assert!(matches!(
-        search_to_answer(&mut w, &ctx, &mut g, object, a, b),
+        search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b),
         Answer::Barred(_)
     ));
     assert_eq!(w.path_blockers.get(&object), Some(&door));
@@ -332,7 +331,7 @@ fn the_path_blocker_is_the_first_covering_placeable_within_5_m() {
             .collect();
         let want = case.blocker.map_or(OBJECT_INVALID, |i| ids[i]);
         assert_eq!(
-            path_blocker(&w, Some(&Patches), creature, position(case.at)),
+            path_blocker(&w, &Patches, creature, position(case.at)),
             want,
             "{}",
             case.name
@@ -342,38 +341,35 @@ fn the_path_blocker_is_the_first_covering_placeable_within_5_m() {
     let (mut w, area, creature) = area_with_creature();
     let door = placeable_at(&mut w, area, SMALL_PATCH, Vec3::new(1.0, 1.0, 0.0));
     w.get_mut(door).unwrap().set_facing(90.0);
-    assert_eq!(
-        path_blocker(&w, Some(&Patches), creature, Vec3::new(1.5, 0.5, 0.0)),
-        door
-    );
+    assert_eq!(path_blocker(&w, &Patches, creature, Vec3::new(1.5, 0.5, 0.0)), door);
     // A state with no patch, then one; no host data.
     let (mut w, area, creature) = area_with_creature();
     let shut = placeable_at(&mut w, area, BIG_PATCH, Vec3::new(1.0, 0.0, 0.0));
     w.get_mut(shut).unwrap().placeable.as_mut().unwrap().load(1);
-    assert_eq!(path_blocker(&w, Some(&Patches), creature, Vec3::ZERO), OBJECT_INVALID);
+    assert_eq!(path_blocker(&w, &Patches, creature, Vec3::ZERO), OBJECT_INVALID);
     assert_eq!(
-        path_blocker(&w, None, creature, Vec3::ZERO),
+        path_blocker(&w, &crate::game::NoTables, creature, Vec3::ZERO),
         OBJECT_INVALID,
         "no host data"
     );
     w.get_mut(shut).unwrap().placeable.as_mut().unwrap().load(0);
-    assert_eq!(path_blocker(&w, Some(&Patches), creature, Vec3::ZERO), shut);
+    assert_eq!(path_blocker(&w, &Patches, creature, Vec3::ZERO), shut);
     // Only placeables of the creature's own area: a creature over the position, and a placeable elsewhere, skipped.
     let (mut w, area, creature) = area_with_creature();
     let other = w.add(ObjectType::Area, "other", "other", w.module(), Vec3::ZERO);
     placeable_at(&mut w, other, BIG_PATCH, Vec3::ZERO);
     let bystander = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     w.get_mut(bystander).unwrap().appearance = BIG_PATCH;
-    assert_eq!(path_blocker(&w, Some(&Patches), creature, Vec3::ZERO), OBJECT_INVALID);
+    assert_eq!(path_blocker(&w, &Patches, creature, Vec3::ZERO), OBJECT_INVALID);
     let here = placeable_at(&mut w, area, BIG_PATCH, Vec3::new(0.5, 0.0, 0.0));
-    assert_eq!(path_blocker(&w, Some(&Patches), creature, Vec3::ZERO), here);
+    assert_eq!(path_blocker(&w, &Patches, creature, Vec3::ZERO), here);
     // A creature in no area, or no creature: none.
     let mut w = World::default();
     let lost = w.add(ObjectType::Creature, "walker", "walker", 999, Vec3::ZERO);
     placeable_at(&mut w, 999, BIG_PATCH, Vec3::ZERO);
-    assert_eq!(path_blocker(&w, Some(&Patches), lost, Vec3::ZERO), OBJECT_INVALID);
+    assert_eq!(path_blocker(&w, &Patches, lost, Vec3::ZERO), OBJECT_INVALID);
     assert_eq!(
-        path_blocker(&w, Some(&Patches), 12345, Vec3::ZERO),
+        path_blocker(&w, &Patches, 12345, Vec3::ZERO),
         OBJECT_INVALID,
         "no creature"
     );
@@ -610,7 +606,7 @@ fn walk_once(
             ms: 33.0,
             here,
             z: 0.0,
-            world: w,
+            game: &mut crate::scripting::delivery::functions(w).game,
             ctx: walk_context(&nowhere),
             walker,
             strafes: false,
@@ -643,7 +639,7 @@ fn a_walker_waiting_for_a_creature_in_its_way_does_nothing() {
             ms: 33.0,
             here,
             z: 0.0,
-            world: &mut w,
+            game: &mut crate::scripting::delivery::functions(&mut w).game,
             ctx: walk_context(&nowhere),
             walker: &mut walker,
             strafes: false,

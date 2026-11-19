@@ -217,7 +217,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         return arrived(cx, host, &mut step.walk);
     };
     let away = step.away;
-    let mover = mover_of(cx.ctx.data, cx.game.world, object);
+    let mover = mover_of(cx.game.world, cx.game.tables(), object);
     let (grid, random) = cx.game.world.walk_grid_and_random(object);
     let goal = grid.and_then(|g| {
         // The mover as the pathfinder sees it, its class too: a ghost (the wisps) minds no creature's stamp (kind 6).

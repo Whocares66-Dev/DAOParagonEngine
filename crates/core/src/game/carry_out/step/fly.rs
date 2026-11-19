@@ -42,7 +42,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         .and_then(|o| o.current.as_ref())
         .and_then(|c| c.flags.first().copied())
         .unwrap_or(false);
-    let mover = mover_of(cx.ctx.data, cx.game.world, object);
+    let mover = mover_of(cx.game.world, cx.game.tables(), object);
     // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
     let personal_space = reach::per_space(cx.game.world, cx.game.tables(), object);
     // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations the

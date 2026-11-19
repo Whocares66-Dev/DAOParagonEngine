@@ -313,7 +313,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
 
     fn walk(
         &mut self,
-        world: &mut World,
+        game: &mut paragon_core::game::Game<'_>,
         approach: &mut Approach,
         object: u32,
         goal: CoreVec2,
@@ -326,7 +326,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         let here = body.at.translation;
         let ground = self.ground;
         let mut unblocked = paragon_core::ai::in_way::Blocked::Clear;
-        let area = super::route::Area::new(self.install);
+        let area = super::route::Area::new();
         let scene = area.scene();
         let strafes = body.walker.strafe.is_some();
         let cx = MoveCx {
@@ -334,7 +334,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
             ms: self.ms,
             here: here.truncate().core(),
             z: here.z,
-            world,
+            game,
             ctx: area.context(&scene),
             walker: &mut body.walker.controller,
             strafes,
@@ -438,7 +438,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         most: f32,
         least: f32,
     ) -> CoreVec2 {
-        ranged_goal_in(f, self.install, object, here.glam(), place.glam(), most, least).core()
+        ranged_goal_in(f, object, here.glam(), place.glam(), most, least).core()
     }
 }
 

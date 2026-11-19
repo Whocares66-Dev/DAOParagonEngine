@@ -332,11 +332,11 @@ fn apply(
             transform.rotation = crate::vector::yaw_rotation(orientation);
             continue;
         };
-        let plain = paragon_core::ai::movement::plain_placed(
-            world,
-            data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
-            object.0,
-        );
+        let tables: &dyn paragon_core::world::game::Data = match &data {
+            Some(d) => d,
+            None => &paragon_core::game::NoTables,
+        };
+        let plain = paragon_core::ai::movement::plain_placed(world, tables, object.0);
         let place = match (ground.as_deref(), walker) {
             // A dead creature without a capsule is placed plainly (`paragon_core::ai::movement::plain_placed`): `CreatePhysicsController`
             // (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and `UpdateController` (0x006B6880) then
@@ -473,11 +473,11 @@ fn apply_sync(
             continue;
         };
         let goal = step.goal.glam();
-        let plain = paragon_core::ai::movement::plain_placed(
-            &mut script.bypass_change_detection().0,
-            data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
-            object.0,
-        );
+        let tables: &dyn paragon_core::world::game::Data = match &data {
+            Some(d) => d,
+            None => &paragon_core::game::NoTables,
+        };
+        let plain = paragon_core::ai::movement::plain_placed(&script.0, tables, object.0);
         let mut walker = walker;
         let placed = match (ground.as_deref(), walker.as_deref_mut()) {
             (g, _) if plain => {

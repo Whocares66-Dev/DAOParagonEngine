@@ -276,7 +276,7 @@ pub fn approach_run(
             .get(target)
             .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
     match host.walk(
-        f.game.world,
+        &mut f.game,
         &mut step.approach,
         object,
         goal,

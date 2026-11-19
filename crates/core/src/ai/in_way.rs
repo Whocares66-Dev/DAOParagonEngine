@@ -14,6 +14,7 @@
 //!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]).
 
 use crate::game::Game;
+use crate::game::combat::attack::reach;
 use crate::game::commands::{Location, PLAY_ANIMATION, WAIT};
 use crate::game::creature_update;
 use crate::game::party::membership;
@@ -21,6 +22,7 @@ use crate::game::party::selection;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::area::creature_tree;
+use crate::world::game::Data;
 use crate::world::placement;
 
 /// The farthest the probe goes toward the next waypoint (the float 0x00C0F69C, 0x007A3869).
@@ -137,8 +139,8 @@ pub enum Verdict {
 }
 
 /// A creature's stamp radius, what 0x0073F230 reads at `[[c+0xA40]+0x10]+4`: max(0.6 x PerSpace, 0.1) (0x00A62730).
-fn radius(game: &Game<'_>, o: u32) -> f32 {
-    (0.6 * crate::game::combat::attack::reach::per_space(game.world, game.tables(), o)).max(0.1)
+fn radius(world: &World, tables: &dyn Data, o: u32) -> f32 {
+    (0.6 * reach::per_space(world, tables, o)).max(0.1)
 }
 
 /// The point of the line through `a` and `b` nearest `p`: `Geometry::ProjectOnLine` (0x004EE610), t not clamped.
@@ -284,36 +286,35 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
 /// 0x00685B50 over the tree `BuildCreatureTreeNode` 0x00685D20 made): the creatures alive and active, in their places, as the
 /// frame's rebuild saw them, the nearer side of each branch first; the sphere is centred on the mover's own position (+0x120,
 /// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party filter (0x0073F0E0's third argument) is 0.
-pub fn near(game: &Game<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
-    let Some((area, centre)) = game.world.get(mover).map(|o| (o.area, o.position)) else {
+pub fn near(world: &World, tables: &dyn Data, mover: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
+    let Some((area, centre)) = world.get(mover).map(|o| (o.area, o.position)) else {
         return Vec::new();
     };
-    if !view(game.world, mover, mover) {
+    if !view(world, mover, mover) {
         return Vec::new();
     }
-    let reach = crate::game::combat::attack::reach::per_space(game.world, game.tables(), mover) + NEAR_PAD;
+    let reach = reach::per_space(world, tables, mover) + NEAR_PAD;
     // The query is made with the mask of the room at the mover's place (`RoomAt` of +0x120, its +0x278, 0x0073F156).
-    let query = game
-        .tables
-        .and_then(|d| d.rooms_seen(game.world, mover))
+    let query = tables
+        .rooms_seen(world, mover)
         .unwrap_or(crate::world::rooms::RoomMask::ALL);
-    creature_tree::creatures_near(game.world, area, query, centre, reach)
+    creature_tree::creatures_near(world, area, query, centre, reach)
         .into_iter()
         .filter(|&id| id != mover)
         .filter_map(|id| {
-            let o = game.world.get(id)?;
+            let o = world.get(id)?;
             if o.locals
                 .ints
                 .get(crate::game::effects::death::SPAWN_DEAD)
                 .is_some_and(|d| *d >= 1)
-                || !view(game.world, mover, id)
+                || !view(world, mover, id)
             {
                 return None;
             }
             Some(Near {
                 id,
                 at: o.position,
-                radius: radius(game, id),
+                radius: radius(world, tables, id),
             })
         })
         .collect()
@@ -326,31 +327,29 @@ fn ghost(world: &World, o: u32) -> bool {
 
 /// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the column
 /// hash 0x744DFB70); 0 where the table has none.
-fn bump_level(game: &Game<'_>, o: u32) -> i32 {
-    let appearance = game.world.get(o).map_or(0, |o| o.appearance);
-    game.tables
-        .and_then(|d| {
-            d.m2da_int(
-                crate::game::combat::attack::TABLE_APPEARANCE,
-                "BumpLevel",
-                appearance,
-                "",
-            )
-        })
+fn bump_level(world: &World, tables: &dyn Data, o: u32) -> i32 {
+    let appearance = world.get(o).map_or(0, |o| o.appearance);
+    tables
+        .m2da_int(
+            crate::game::combat::attack::TABLE_APPEARANCE,
+            "BumpLevel",
+            appearance,
+            "",
+        )
         .unwrap_or(0)
 }
 
 /// Whether a creature can be pushed aside (0x006A8D10): one whose party byte is set (+0xC95, `creature_update::party_byte`:
 /// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
 /// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
-pub fn pushable(game: &Game<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
-    if b == selection::controlled(game.world) && in_combat(game.world, b) {
+pub fn pushable(world: &World, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
+    if b == selection::controlled(world) && in_combat(world, b) {
         return false;
     }
-    if !creature_update::party_byte(game.world, b) {
+    if !creature_update::party_byte(world, b) {
         return false;
     }
-    game.world.get(b).is_some_and(|o| {
+    world.get(b).is_some_and(|o| {
         o.commands.is_empty()
             && o.current
                 .as_ref()
@@ -372,7 +371,7 @@ fn push(
     b: u32,
     in_combat: &dyn Fn(&World, u32) -> bool,
 ) -> bool {
-    if !pushable(game, b, in_combat) {
+    if !pushable(game.world, b, in_combat) {
         return false;
     }
     let Some((there, area, facing)) = game.world.get(b).map(|o| (o.position, o.area, o.facing())) else {
@@ -380,12 +379,11 @@ fn push(
     };
     let p = project_on_line(at, probe, there);
     let away = ((there - p).normalized() + (there - at).normalized()).normalized();
-    let spaces = crate::game::combat::attack::reach::per_space(game.world, game.tables(), mover)
-        + crate::game::combat::attack::reach::per_space(game.world, game.tables(), b);
+    let spaces = reach::per_space(game.world, game.tables(), mover) + reach::per_space(game.world, game.tables(), b);
     let spot = p + (away * spaces);
-    let reach = PUSH_REACH * crate::game::combat::attack::reach::per_space(game.world, game.tables(), b);
+    let reach = PUSH_REACH * reach::per_space(game.world, game.tables(), b);
     let probe_b = placement::safe_probe(game.world, game.tables(), b, false);
-    let Some(Some(found)) = game.tables.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
+    let Some(Some(found)) = game.tables().snap_location(spot, reach, None, &probe_b) else {
         return false;
     };
     // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6 clear,
@@ -429,7 +427,7 @@ pub fn judge(
     in_combat: &dyn Fn(&World, u32) -> bool,
 ) -> Verdict {
     let mover_in_party = creature_update::party_byte(game.world, mover);
-    let mover_bump = bump_level(game, mover);
+    let mover_bump = bump_level(game.world, game.tables(), mover);
     let controlled = selection::controlled(game.world);
     let mut blocked = false;
     for &b in list {
@@ -438,7 +436,9 @@ pub fn judge(
         }
         let b_in_party = creature_update::party_byte(game.world, b);
         let pushed = if !mover_in_party {
-            b_in_party && bump_level(game, b) <= mover_bump && push(game, mover, at, probe, b, in_combat)
+            b_in_party
+                && bump_level(game.world, game.tables(), b) <= mover_bump
+                && push(game, mover, at, probe, b, in_combat)
         } else if !b_in_party {
             false
         } else if b != controlled {
@@ -511,8 +511,8 @@ pub fn step(
         return Verdict::Clear;
     }
     let probe = probe(at, delta);
-    let near = near(game, mover, view);
-    let list = in_the_way(at, radius(game, mover), probe, &near);
+    let near = near(game.world, game.tables(), mover, view);
+    let list = in_the_way(at, radius(game.world, game.tables(), mover), probe, &near);
     if fighting {
         react(game.world, blocked, mover, &list);
         return if list.is_empty() {
@@ -545,7 +545,7 @@ pub fn drive(
         return;
     }
     let probe = probe(at, direction);
-    let near = near(game, mover, view);
-    let list = in_the_way(at, radius(game, mover), probe, &near);
+    let near = near(game.world, game.tables(), mover, view);
+    let list = in_the_way(at, radius(game.world, game.tables(), mover), probe, &near);
     judge(game, mover, at, probe, &list, false, in_combat);
 }

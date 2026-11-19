@@ -50,7 +50,6 @@ pub(super) fn stop_left(
 /// core's asking its host, the script functions in hand.
 pub(super) fn ranged_goal_in(
     f: &mut paragon_core::scripting::commands::Functions<'_>,
-    install: &daolib_sys::Index,
     object: u32,
     here: Vec2,
     place: Vec3,
@@ -62,10 +61,10 @@ pub(super) fn ranged_goal_in(
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     }
     let probe = paragon_core::world::placement::safe_probe(f.game.world, f.game.tables(), object, false);
-    let area = Area::new(install);
+    let area = Area::new();
     let scene = area.scene();
     let ctx = area.context(&scene);
-    let mover = paragon_core::ai::move_update::mover_of(ctx.data, f.game.world, object);
+    let mover = paragon_core::ai::move_update::mover_of(f.game.world, f.game.tables(), object);
     let Some(grid) = f.game.world.walk_grid_of(object) else {
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     };

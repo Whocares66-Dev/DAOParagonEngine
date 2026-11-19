@@ -34,6 +34,7 @@ use crate::ai::move_update::{PathCall, PathContext, mover_of, plain_goal, reques
 use crate::ai::movement;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::pathfinding::request_path::Answer;
+use crate::game::Game;
 use crate::game::approach;
 use crate::game::approach::{decides_run_or_walk, fighting};
 use crate::game::combat::melee_ring::within_band;
@@ -41,8 +42,8 @@ use crate::game::commands::queue;
 use crate::game::performing::runs;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::scripting::delivery;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::placement;
 
 /// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) with the search (0x007A9BD0 passes 7).
@@ -415,8 +416,9 @@ impl SlotPath {
 /// and takes it back after, so that the slot the controller's +0x10 names is the one walked, as in the exe, and a path is never
 /// held twice. The in-the-way state lives on the path object (`[creature+0xA40]` is the current path's +0), so it moves with its
 /// slot too.
-pub struct MultiMoveWalker<'a, N> {
-    pub world: &'a mut World,
+pub struct MultiMoveWalker<'a, 'g, N> {
+    /// The game the walk runs in, for its world and its tables.
+    pub game: &'a mut Game<'g>,
     pub ctx: PathContext<'a>,
     pub object: u32,
     /// The creature's place (creature +0x120).
@@ -432,7 +434,7 @@ pub struct MultiMoveWalker<'a, N> {
     pub reached: Vec<(usize, usize)>,
 }
 
-impl<N> MultiMoveWalker<'_, N> {
+impl<N> MultiMoveWalker<'_, '_, N> {
     /// `MoveUpdate` 0x007A9130 before `FilterMoveResult` (0x007A3190), which [`Mover::move_update`] applies to every answer.
     fn update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         let here = self.here;
@@ -483,7 +485,8 @@ impl<N> MultiMoveWalker<'_, N> {
                 from: from.xy(),
                 to: goal.xy(),
             };
-            let answer = request_path(self.world, &self.ctx, &mut slot.search, call);
+            let tables = self.game.tables();
+            let answer = request_path(self.game.world, tables, &self.ctx, &mut slot.search, call);
             walk.new_goal = false;
             match answer {
                 // Answer 4: still searching (flags 0 and 4 set, 0x007A9471); the walker's state is left as it is.
@@ -515,12 +518,12 @@ impl<N> MultiMoveWalker<'_, N> {
                     if points.len() > 1 {
                         // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
                         let moving = self.walker.is_moving(
-                            self.world.movement_enabled(self.object),
-                            crate::world::objects::scene::controller_drawn(self.world, self.object),
+                            self.game.world.movement_enabled(self.object),
+                            crate::world::objects::scene::controller_drawn(self.game.world, self.object),
                         );
                         if decides_run_or_walk(false, moving) {
                             self.walker.running =
-                                runs(flag, fighting(self.world, self.object), points[0], goal, &points);
+                                runs(flag, fighting(self.game.world, self.object), points[0], goal, &points);
                         }
                         slot.next = movement::grown_path_next(slot.next, points.len());
                         slot.path = points;
@@ -535,11 +538,12 @@ impl<N> MultiMoveWalker<'_, N> {
                     // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
                     // `RequestPath` 0x0073EA80), the goal the search's.
                     let moving = self.walker.is_moving(
-                        self.world.movement_enabled(self.object),
-                        crate::world::objects::scene::controller_drawn(self.world, self.object),
+                        self.game.world.movement_enabled(self.object),
+                        crate::world::objects::scene::controller_drawn(self.game.world, self.object),
                     );
                     if decides_run_or_walk(true, moving) {
-                        self.walker.running = runs(flag, fighting(self.world, self.object), points[0], goal, &points);
+                        self.walker.running =
+                            runs(flag, fighting(self.game.world, self.object), points[0], goal, &points);
                     }
                     slot.next = 1.min(points.len());
                     slot.path = points;
@@ -564,8 +568,8 @@ impl<N> MultiMoveWalker<'_, N> {
             return 1;
         }
         // The standing count (0x007A9785-0x007A9851): stood too long, stopped, -4.
-        let quick = approach::quick_stall(self.world, self.object);
-        let level = ai_level::ai_level(self.world, self.object);
+        let quick = approach::quick_stall(self.game.world, self.object);
+        let level = ai_level::ai_level(self.game.world, self.object);
         if self.stall.stood(here.xy(), self.ms, quick, level) {
             self.stop_current();
             return -4;
@@ -575,7 +579,8 @@ impl<N> MultiMoveWalker<'_, N> {
 
     /// The command's flag 1, the run decided on a path found (#277, [`crate::game::performing::run_flag`]).
     fn run_flag(&self) -> bool {
-        self.world
+        self.game
+            .world
             .get(self.object)
             .and_then(|o| o.current.as_ref())
             .is_some_and(crate::game::performing::run_flag)
@@ -588,7 +593,7 @@ impl<N> MultiMoveWalker<'_, N> {
     }
 }
 
-impl<N> Mover for MultiMoveWalker<'_, N> {
+impl<N> Mover for MultiMoveWalker<'_, '_, N> {
     type Path = SlotPath;
 
     fn slots(&mut self) -> &mut PathSlots<SlotPath> {
@@ -601,12 +606,7 @@ impl<N> Mover for MultiMoveWalker<'_, N> {
 
     fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         let answer = self.update(walk, flags);
-        queue::filter_move_result(
-            self.world,
-            self.ctx.data.unwrap_or(&crate::game::NoTables),
-            self.object,
-            answer,
-        )
+        queue::filter_move_result(self.game.world, self.game.tables(), self.object, answer)
     }
 
     fn place_stall(&mut self) {
@@ -623,7 +623,8 @@ impl<N> Mover for MultiMoveWalker<'_, N> {
 /// 0 and 1 as the data holds them: the exe reads them (0x007A9CC6, 0x007A9CD3) before `ClampRangeFloats` (0x007A9D53)
 /// clamps them.
 pub fn first_goals(
-    world: &mut World,
+    world: &World,
+    tables: &dyn Data,
     ctx: &PathContext<'_>,
     object: u32,
     here: Vec2,
@@ -633,10 +634,8 @@ pub fn first_goals(
     if world.walk_grid_of(object).is_none() {
         return places.to_vec();
     }
-    let mut f = delivery::functions(world);
-    f.game.tables = ctx.data;
-    let probe = placement::safe_probe(f.game.world, f.game.tables(), object, false);
-    let mover = mover_of(ctx.data, world, object);
+    let probe = placement::safe_probe(world, tables, object, false);
+    let mover = mover_of(world, tables, object);
     let Some(grid) = world.walk_grid_of(object) else {
         return places.to_vec();
     };

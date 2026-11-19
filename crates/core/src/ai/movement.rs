@@ -26,8 +26,6 @@ mod contract_tests;
 use crate::ai::ai_slice::SECONDS_PER_MS;
 use crate::animation::clip_set::WeightTween;
 use crate::conversation::cutscene;
-use crate::game::Game;
-use crate::scripting::delivery;
 use crate::world::state::object::ObjectType;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -1123,17 +1121,17 @@ impl World {
 
 /// The snaps the ended manual placements asked for (`SnapToGround(0)` in `EndManualPlacement` 0x006BA870): each creature put on
 /// the ground under it where that is elsewhere.
-pub fn snap_ended_placements(game: &mut Game<'_>) {
-    for creature in std::mem::take(&mut game.world.placement_snaps) {
-        let Some(at) = game.world.get(creature).map(|o| o.position) else {
+pub fn snap_ended_placements(world: &mut World, tables: &dyn Data) {
+    for creature in std::mem::take(&mut world.placement_snaps) {
+        let Some(at) = world.get(creature).map(|o| o.position) else {
             continue;
         };
-        let snapped = crate::world::placement::snap_placement(game.world, game.tables(), creature, at);
+        let snapped = crate::world::placement::snap_placement(world, tables, creature, at);
         if snapped != at {
-            if let Some(o) = game.world.get_mut(creature) {
+            if let Some(o) = world.get_mut(creature) {
                 o.position = snapped;
             }
-            game.world.place(creature);
+            world.place(creature);
         }
     }
 }
@@ -1184,7 +1182,7 @@ pub fn enable_controller_collision(world: &mut World, creature: u32) {
 /// has its ghost byte +0xC90 set (0x006B1FBE, the `ghost` state). `placement::has_controller` is that test, and a
 /// creature without a capsule is moved by `UpdateController` (0x006B6880) through `CCObject::SetPosition`. A creature that is
 /// not dead is never placed plainly here.
-pub fn plain_placed(world: &mut World, data: Option<&dyn Data>, creature: u32) -> bool {
+pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
     // `ApplyRootMotion` (0x006A3150) tests +0x420 alone (CMP byte ptr [ESI + 0x420], 0 at 0x006A3492, the JNZ at 0x006A349D to the
     // plain `SetPosition`): a creature that is not dead too, a deathblow's attacker (`DeathblowStart` sets it, 0x007463D9) among them.
     if world.get(creature).is_some_and(|o| o.placement.manual) {
@@ -1193,9 +1191,7 @@ pub fn plain_placed(world: &mut World, data: Option<&dyn Data>, creature: u32) -
     if !world.creature_dead(creature) {
         return false;
     }
-    let mut f = delivery::functions(world);
-    f.game.tables = data;
-    !crate::world::placement::has_controller(f.game.world, f.game.tables(), creature)
+    !crate::world::placement::has_controller(world, tables, creature)
 }
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
@@ -1221,36 +1217,33 @@ pub const OBSTACLE_REACH: f32 = 6.0;
 /// `Controller::move` 0x10005FC0's in nxcharacter.dll (DAOLib dev/PATHFINDING.md), read. The creatures farther than
 /// [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them.
 pub fn obstacles(
-    game: &Game<'_>,
+    world: &World,
+    tables: &dyn Data,
     object: u32,
     positions: &HashMap<u32, Vec3>,
     toward: Vec2,
 ) -> Vec<(Vec3, crate::world::placement::Controller)> {
-    let Some(area) = game.world.get(object).map(|o| o.area) else {
+    let Some(area) = world.get(object).map(|o| o.area) else {
         return Vec::new();
     };
     // The area's scene's creatures as the frame's rebuild found them (perception.rs's `SceneCreatures`), not a walk over the
     // world: `Controller::move` meets the controllers of the mover's own scene.
-    game.world
+    world
         .scene_creatures
         .of(area)
         .iter()
         .copied()
         .filter(|&id| id != object)
         .filter_map(|id| {
-            let o = game.world.get(id)?;
+            let o = world.get(id)?;
             // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state now: an
             // EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
             if o.kind != ObjectType::Creature || o.area != area || !controller_included(o) {
                 return None;
             }
             let feet = positions.get(&id).copied().unwrap_or(o.position);
-            ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH).then(|| {
-                (
-                    feet,
-                    crate::world::placement::controller_of(game.world, game.tables(), id),
-                )
-            })
+            ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH)
+                .then(|| (feet, crate::world::placement::controller_of(world, tables, id)))
         })
         .collect()
 }
@@ -2283,10 +2276,16 @@ mod controller_tests {
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let met = |w: &mut crate::world::World| {
             let f = crate::scripting::delivery::functions(w);
-            obstacles(&f.game, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
-                .iter()
-                .map(|(at, _)| *at)
-                .collect::<Vec<_>>()
+            obstacles(
+                f.game.world,
+                f.game.tables(),
+                walker,
+                &HashMap::new(),
+                Vec2::new(1.0, 0.0),
+            )
+            .iter()
+            .map(|(at, _)| *at)
+            .collect::<Vec<_>>()
         };
         // A creature made in the area is in its scene at once, before any rebuild.
         creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
@@ -2321,7 +2320,14 @@ mod controller_tests {
                 crate::world::rooms::RoomMask::ALL
             });
             let f = crate::scripting::delivery::functions(w);
-            obstacles(&f.game, walker, &HashMap::new(), Vec2::new(1.0, 0.0)).len()
+            obstacles(
+                f.game.world,
+                f.game.tables(),
+                walker,
+                &HashMap::new(),
+                Vec2::new(1.0, 0.0),
+            )
+            .len()
         };
         crate::test_support::set_health(&mut w, other, 10.0);
         // The world's own hero is shown and has a controller too (nothing reads health: only the visible byte and the count).
@@ -2382,7 +2388,7 @@ mod controller_tests {
         disable_controller_collision(&mut w, c);
         assert_eq!(i32::from(w.get(c).unwrap().placement.manual), 1);
         assert!(
-            plain_placed(&mut w, None, c),
+            plain_placed(&w, &crate::game::NoTables, c),
             "+0x420 alone places it plainly, alive or not"
         );
     }
@@ -2496,9 +2502,15 @@ mod controller_tests {
         let meets_other = |w: &mut crate::world::World| {
             let f = crate::scripting::delivery::functions(w);
             let at = f.game.world.get(other).unwrap().position;
-            obstacles(&f.game, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
-                .iter()
-                .any(|(feet, _)| *feet == at)
+            obstacles(
+                f.game.world,
+                f.game.tables(),
+                walker,
+                &HashMap::new(),
+                Vec2::new(1.0, 0.0),
+            )
+            .iter()
+            .any(|(feet, _)| *feet == at)
         };
         assert!(meets_other(&mut w));
         set_controller_interaction_count(&mut w, other, LOW_BYTE_ZERO);
@@ -2820,13 +2832,13 @@ mod controller_tests {
         }
         w.get_mut(kept).unwrap().appearance = 2;
         let d = Decay;
-        assert!(crate::ai::movement::plain_placed(&mut w, Some(&d), corpse));
+        assert!(crate::ai::movement::plain_placed(&w, &d, corpse));
         assert!(
-            !crate::ai::movement::plain_placed(&mut w, Some(&d), kept),
+            !crate::ai::movement::plain_placed(&w, &d, kept),
             "decay 2: the capsule stays"
         );
-        assert!(!crate::ai::movement::plain_placed(&mut w, Some(&d), alive));
+        assert!(!crate::ai::movement::plain_placed(&w, &d, alive));
         disable_controller_collision(&mut w, kept);
-        assert!(crate::ai::movement::plain_placed(&mut w, Some(&d), kept), "+0x420 set");
+        assert!(crate::ai::movement::plain_placed(&w, &d, kept), "+0x420 set");
     }
 }

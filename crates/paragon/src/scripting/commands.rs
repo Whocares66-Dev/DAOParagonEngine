@@ -337,7 +337,7 @@ pub(crate) fn carry_out(
     let now = creature_clock(&world);
     let log = super::script_trace();
     let frame_ms = time.delta_secs() * paragon_core::ai::ai_slice::MS_PER_SECOND;
-    let area = super::route::Area::new(&install.0);
+    let area = super::route::Area::new();
     let scene = area.scene();
     let mut shots = Vec::new();
     let mut motions = Vec::new();

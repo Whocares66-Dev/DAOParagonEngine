@@ -197,7 +197,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     host.parts().0.approach_timer = None;
     let place = place
         .xy()
-        .extend(cx.ctx.data.and_then(|d| d.ground_height(place)).unwrap_or(place.z));
+        .extend(cx.game.tables().ground_height(place).unwrap_or(place.z));
     let (most, least) = approach::clamp_range(step.range.0, step.range.1);
     if melee_ring::within_band(host.here().xy(), place.xy(), most, least) {
         return arrived(cx, host, &mut step.walk);
@@ -467,9 +467,14 @@ fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, h
         w.clear_move_target();
     } else if strafes {
         let goal = w.path.last().copied().unwrap_or(here);
-        let target = delivery::through_functions(cx.game, |f| {
-            strafe::within_approach_range(&mut f.game, object, goal, false, w.move_target.is_some())
-        });
+        let target = strafe::within_approach_range(
+            cx.game.world,
+            cx.game.tables(),
+            object,
+            goal,
+            false,
+            w.move_target.is_some(),
+        );
         w.take_move_target(target);
     }
 }
@@ -496,20 +501,18 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     let follow = current.is_some_and(|c| c.flag(in_way::FLAG_FOLLOW));
     let in_combat = approach::is_in_combat(cx.game.world, object);
     let mut blocked = host.parts().0.blocked;
-    let verdict = delivery::through_functions(cx.game, |f| {
-        in_way::step(
-            &mut f.game,
-            object,
-            here,
-            next - here,
-            follow,
-            in_combat,
-            &mut blocked,
-            &|w, o| approach::is_in_combat(w, o),
-            // The rooms' visibility (the candidates' room mask, as perception's; every room without a ground).
-            &|w, a, b| host.views(w, a, b),
-        )
-    });
+    let verdict = in_way::step(
+        cx.game,
+        object,
+        here,
+        next - here,
+        follow,
+        in_combat,
+        &mut blocked,
+        &|w, o| approach::is_in_combat(w, o),
+        // The rooms' visibility (the candidates' room mask, as perception's; every room without a ground).
+        &|w, a, b| host.views(w, a, b),
+    );
     let (c, w) = host.parts();
     c.blocked = blocked;
     let met = verdict == Verdict::Done;

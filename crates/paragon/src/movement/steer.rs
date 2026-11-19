@@ -268,7 +268,8 @@ pub(crate) fn drive_leader(
         let ahead = at.translation + apply.facing.glam().extend(0.0) * paragon_core::ai::strafe::DRIVE_AHEAD;
         let target = walker.strafe.and_then(|_| {
             paragon_core::ai::strafe::within_approach_range(
-                &mut f.game,
+                f.game.world,
+                f.game.tables(),
                 object.0,
                 ahead.core(),
                 true,

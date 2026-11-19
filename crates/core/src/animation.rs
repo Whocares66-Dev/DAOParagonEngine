@@ -1537,7 +1537,7 @@ mod animation_tests {
         #[test]
         fn a_living_attacker_with_its_manual_placement_set_is_placed_plainly() {
             let (mut w, attacker, victim) = deathblow_pair();
-            assert!(!crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
+            assert!(!crate::ai::movement::plain_placed(&w, &NO_TABLES, attacker));
             crate::game::combat::deathblow::deathblow_bind(
                 &mut w,
                 &crate::game::NoTables,
@@ -1547,7 +1547,7 @@ mod animation_tests {
                 Some(1),
                 Some(1),
             );
-            assert!(crate::ai::movement::plain_placed(&mut w, Some(&NO_TABLES), attacker));
+            assert!(crate::ai::movement::plain_placed(&w, &NO_TABLES, attacker));
         }
     }
 

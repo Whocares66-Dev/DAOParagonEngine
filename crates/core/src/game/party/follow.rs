@@ -468,7 +468,7 @@ pub fn arrival_reach(
     spot: Vec3,
     leader_at: Vec3,
 ) -> Vec3 {
-    let mover = move_update::mover_of(Some(data), game.world, follower);
+    let mover = move_update::mover_of(game.world, data, follower);
     if data.walk_straight(spot, leader_at, mover) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }

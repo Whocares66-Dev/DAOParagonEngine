@@ -827,10 +827,9 @@ pub(crate) fn nowhere(_: &WalkGrid, _: Vec3, _: f32, _: Option<Vec2>, _: &SafePr
     None
 }
 
-/// A move update's context: no tables, no physics scene, no camera focus, `safe_spot` the safe-spot search.
+/// A move update's context: no physics scene, no camera focus, `safe_spot` the safe-spot search.
 pub(crate) fn walk_context(safe_spot: crate::ai::move_update::SafeSpot<'_>) -> crate::ai::move_update::PathContext<'_> {
     crate::ai::move_update::PathContext {
-        data: None,
         scene: None,
         focus: None,
         safe_spot,
@@ -840,13 +839,14 @@ pub(crate) fn walk_context(safe_spot: crate::ai::move_update::SafeSpot<'_>) -> c
 /// One RequestPath call (`crate::ai::move_update::request_path`) with `grid` as the walk grid of the mover's area.
 pub(crate) fn request_on(
     w: &mut World,
+    tables: &dyn Data,
     ctx: &crate::ai::move_update::PathContext<'_>,
     grid: &mut WalkGrid,
     search: &mut Option<PathSearch>,
     call: crate::ai::move_update::PathCall,
 ) -> crate::ai::pathfinding::request_path::Answer {
     crate::test_support::on_walk_grid(w, call.object, grid, |w| {
-        crate::ai::move_update::request_path(w, ctx, search, call)
+        crate::ai::move_update::request_path(w, tables, ctx, search, call)
     })
 }
 

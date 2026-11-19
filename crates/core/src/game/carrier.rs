@@ -57,10 +57,11 @@ pub trait CarrierHost {
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// One run of the approach's move update (0x007A9130) toward `goal`: the walk begun or gone on with, its cycle
     /// played where it starts; `runs` is the sub-action's flag 1, a run on a long path. The status the walk ended with,
-    /// none while it goes on.
+    /// none while it goes on. It is given the game: a creature pushed aside from the walker's way is given a command whose
+    /// event its script receives at once (`QueueCommand` 0x0073CD10).
     fn walk(
         &mut self,
-        world: &mut World,
+        game: &mut crate::game::Game<'_>,
         approach: &mut Approach,
         object: u32,
         goal: Vec2,
@@ -219,7 +220,7 @@ pub(crate) mod recorded {
         }
         fn walk(
             &mut self,
-            _world: &mut World,
+            _game: &mut crate::game::Game<'_>,
             _approach: &mut Approach,
             _object: u32,
             _goal: Vec2,

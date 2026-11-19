@@ -307,7 +307,7 @@ fn the_first_run_places_the_count_sets_its_flags_and_makes_the_goals() {
     let mut stall = crate::game::combat::melee_ring::Stall::default();
     stall.placed(Vec2::new(40.0, 0.0));
     let mut mover = MultiMoveWalker {
-        world: &mut w,
+        game: &mut crate::scripting::delivery::functions(&mut w).game,
         ctx: walk_context(&nowhere),
         object: 1,
         here,
@@ -347,11 +347,11 @@ fn the_first_goals_take_the_floats_before_they_are_clamped() {
     let places = [x(5.0)];
     // A float 1 below 0 puts the goal on the far side of the place, where no spot is safe.
     assert_eq!(
-        first_goals(&mut w, &ctx, 1, Vec2::ZERO, &places, (1.0, -2.0)),
+        first_goals(&w, &crate::game::NoTables, &ctx, 1, Vec2::ZERO, &places, (1.0, -2.0)),
         vec![x(7.0)]
     );
     assert_eq!(
-        first_goals(&mut w, &ctx, 1, Vec2::ZERO, &places, (1.0, 2.0)),
+        first_goals(&w, &crate::game::NoTables, &ctx, 1, Vec2::ZERO, &places, (1.0, 2.0)),
         vec![x(3.0)]
     );
 }
@@ -895,7 +895,7 @@ fn multi_update(walk: &mut MultiMove, here: Vec3, blocked: Blocked, flags: u32) 
     let mut slots = PathSlots::new(SlotPath::default());
     slots.current().blocked = blocked;
     let mut mover = MultiMoveWalker {
-        world: &mut w,
+        game: &mut crate::scripting::delivery::functions(&mut w).game,
         ctx: walk_context(&nowhere),
         object: 1,
         here,

@@ -1,6 +1,7 @@
 //! The area a walker's path is searched in, as the engine's RequestPath finds it on the walk grid. The mover, the call, the
 //! goal's choice and the sub-actions' own state are paragon-core's (`paragon_core::ai::move_update`, `paragon_core::game::carry_out`);
-//! this is the area they ask ([`Area`]): the install's tables, the physics scene, the camera's focus and the safe-spot search.
+//! this is the area they ask ([`Area`]): the physics scene, the camera's focus and the safe-spot search (the tables are the
+//! game's, handed beside it).
 
 use super::install_data::InstallData;
 use crate::vector::ToGlam;
@@ -12,21 +13,18 @@ pub(crate) fn mover_of(
     object: u32,
 ) -> paragon_core::ai::pathfinding::Mover {
     let data = InstallData::new(install, None);
-    paragon_core::ai::move_update::mover_of(Some(&data), world, object)
+    paragon_core::ai::move_update::mover_of(world, &data, object)
 }
 
-/// The area a move update searches in, as core's `PathContext` asks it: the install's tables, the physics scene of the area
-/// shown ([`crate::movement::ground::current`]), the camera rig's focus ([`crate::camera::focus`]) and the safe-spot search
+/// The area a move update searches in, as core's `PathContext` asks it: the physics scene of the area shown ([`crate::movement::ground::current`]), the camera rig's focus ([`crate::camera::focus`]) and the safe-spot search
 /// ([`safe_spot`]).
-pub(crate) struct Area<'a> {
-    data: InstallData<'a>,
+pub(crate) struct Area {
     ground: Option<crate::movement::ground::Ground>,
 }
 
-impl<'a> Area<'a> {
-    pub(crate) fn new(install: &'a daolib_sys::Index) -> Self {
+impl Area {
+    pub(crate) fn new() -> Self {
         Self {
-            data: InstallData::new(install, None),
             ground: crate::movement::ground::current(),
         }
     }
@@ -42,7 +40,6 @@ impl<'a> Area<'a> {
         scene: &'s crate::movement::walkgrid::SceneOf<'s>,
     ) -> paragon_core::ai::move_update::PathContext<'s> {
         paragon_core::ai::move_update::PathContext {
-            data: Some(&self.data),
             scene: Some(scene),
             focus: crate::camera::focus(),
             safe_spot: &safe_spot,

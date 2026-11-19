@@ -78,7 +78,6 @@ fn step_with(
         let mut cx = StepCx {
             game: &mut f.game,
             ctx: crate::ai::move_update::PathContext {
-                data,
                 scene: None,
                 focus: None,
                 safe_spot: &nowhere,
@@ -2905,13 +2904,7 @@ fn a_uses_walk_keeps_no_move_target() {
         now += 0.05;
     }
     assert_eq!(
-        crate::ai::strafe::within_approach_range(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            at,
-            false,
-            false
-        ),
+        crate::ai::strafe::within_approach_range(&w, &crate::game::NoTables, c, at, false, false),
         Some(foe),
         "fixture: the range would answer the target"
     );

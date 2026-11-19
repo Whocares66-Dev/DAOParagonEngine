@@ -751,7 +751,6 @@ pub(crate) mod tests {
         let mut cx = StepCx {
             game: &mut f.game,
             ctx: crate::ai::move_update::PathContext {
-                data: None,
                 scene: None,
                 focus: None,
                 safe_spot: &nowhere,

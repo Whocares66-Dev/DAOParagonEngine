@@ -263,7 +263,7 @@ pub(super) fn step_search<N>(
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
     {
-        let mover = mover_of(cx.ctx.data, cx.game.world, object);
+        let mover = mover_of(cx.game.world, cx.game.tables(), object);
         search.goal = plain_goal(&cx.ctx, g, &probe, mover, search.goal, here.xy(), search.range);
         // A re-goal moves vector 1 at once and keeps float 2 (0x007AA2F0).
         if search.kind == Search::Regoal
@@ -417,7 +417,8 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
         from: here.xy(),
         to: goal.xy(),
     };
-    let answer = move_update::request_path(cx.game.world, &cx.ctx, &mut w.search, call);
+    let tables = cx.game.tables();
+    let answer = move_update::request_path(cx.game.world, tables, &cx.ctx, &mut w.search, call);
     if let Answer::Barred(barred) = &answer {
         let blocker = cx.game.world.path_blockers.get(&object).copied();
         host.debug(&format!(

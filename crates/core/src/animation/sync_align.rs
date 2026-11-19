@@ -2058,14 +2058,17 @@ mod tests {
     fn the_manual_placement_alone_places_a_creature_plainly() {
         let (mut w, owner, _) = pair(HOOK);
         assert!(
-            !crate::ai::movement::plain_placed(&mut w, None, owner),
+            !crate::ai::movement::plain_placed(&w, &crate::game::NoTables, owner),
             "clear: the controller"
         );
         w.get_mut(owner).unwrap().placement.manual = true;
-        assert!(crate::ai::movement::plain_placed(&mut w, None, owner), "set: plainly");
+        assert!(
+            crate::ai::movement::plain_placed(&w, &crate::game::NoTables, owner),
+            "set: plainly"
+        );
         w.get_mut(owner).unwrap().placement.manual = false;
         assert!(
-            !crate::ai::movement::plain_placed(&mut w, None, owner),
+            !crate::ai::movement::plain_placed(&w, &crate::game::NoTables, owner),
             "a zero byte is clear"
         );
     }
