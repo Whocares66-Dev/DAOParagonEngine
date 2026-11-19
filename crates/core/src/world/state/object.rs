@@ -94,6 +94,12 @@ impl ObjectType {
 }
 
 /// One of the game's objects.
+///
+/// Each class's own part (a creature's [`Self::creature`], a placeable's, a trigger's, a sound's, a waypoint's, a store's,
+/// an area of effect's) is an `Option` the object table's constructor makes `Some` for an object of that class and `None`
+/// for every other: an object holds its own class's part and no other's. A reader asks the class by asking for the part
+/// ([`Self::creature_data`], `World::creature`, as `CServerExoAppInternal::GetCreatureById` 0x005D58C0 answers null for an
+/// object of another class), so the compiler holds every reader to the answer it gives an object of another class.
 #[derive(Clone, Debug)]
 pub struct Object {
     pub id: u32,
@@ -225,7 +231,8 @@ pub struct Object {
     /// rules to read (where a hook is, how the model is turned; [`crate::world::state::posed`]).
     pub posed: crate::world::state::posed::Posed,
     /// A creature's own fields (`CCCreature`'s): its threat table, cooldowns, perception list, tactics and heartbeat
-    /// (combat.rs, party.rs).
+    /// (combat.rs, party.rs). Some exactly for an object made as a creature; read it through [`Self::creature_data`] or
+    /// `World::creature`.
     pub creature: Option<crate::game::combat::CreatureData>,
     /// An item's own values (items.rs); none for any other object.
     pub item: Option<crate::game::items::ItemData>,
