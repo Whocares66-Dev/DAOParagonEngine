@@ -402,11 +402,10 @@ pub(super) fn locked_quickbar(w: &mut World, c: u32) {
     w.interface.quickbars.insert(c, bar);
 }
 
-/// A creature of a humanoid template (its enter's draw is a command) at the origin of `area`, as [`creature`] makes it.
+/// A creature at the origin of `area`, as [`creature`] makes it: whether it is a humanoid is its appearance's
+/// (`CAppearance::IsCombatHumanoid` 0x0069F030), which nothing stores on the creature.
 pub(super) fn humanoid(w: &mut World, area: u32) -> u32 {
-    let c = creature(w, area, 0, Vec3::ZERO);
-    template_field(w, c, "humanoid", 1);
-    c
+    creature(w, area, 0, Vec3::ZERO)
 }
 
 /// An item in `c`'s main hand (equipment slot 0), as its equip leaves it.

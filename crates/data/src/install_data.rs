@@ -401,8 +401,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     /// A `.utc`'s or `.utp`'s script, VarTable, state, abilities and conversation as an area's
     /// spawn reads them (templates.rs's `template_script`), with its Tag, its appearance (a creature's
     /// Appearance Data/Appearance_Type, a placeable's Appearance) and its perception range
-    /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid`
-    /// state as `body_states` gives a placed one's.
+    /// (ranges.gda's PrimaryRange at its PerceptionClass).
     fn object_template(&self, resref: &str) -> Option<paragon_core::world::game::ObjectTemplate> {
         let t = crate::templates::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
@@ -429,9 +428,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         // A placeable's BaseType, kept at its template's load in the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0).
         if !creature && let Some(base) = crate::placeable_types::base_type(self.install, appearance) {
             state.push(("placeable.base_type", base));
-        }
-        if creature && appearance > 0 {
-            state.extend(body_states(self.install, appearance));
         }
         Some(paragon_core::world::game::ObjectTemplate {
             tag: tag.unwrap_or_default(),
@@ -573,13 +569,11 @@ impl paragon_core::world::game::Data for InstallTable {
     }
 }
 
-/// What a creature's appearance says about its body: `humanoid`, what the scripts' IsHumanoid answers
-/// (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains
-/// "combat_humanoid", with its case (`CAppearance::IsCombatHumanoid` 0x0069F030). It gates the scripts' SetAttackDuration and SetAimLoopDuration (combat_h), the weapon style and the
-/// draw and sheathe (DAOLib dev/ANIMATION.md). A genlock or a hurlock is one (ModelType H). The deathblow's row filter does
-/// not use the appearance's ModelType: its `Partsbased` is the gore option with a non-empty `Neck_Model` and its `Appearance`
-/// column apr_base's `ValidDeathBlows` (`deathblow_choice`, `Commands::DeathblowStart` 0x00745E10), so no such state is kept.
-pub fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'static str, i32); 1] {
+/// Whether an appearance is a humanoid's, what the scripts' IsHumanoid answers (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib
+/// dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains "combat_humanoid", with its case
+/// (`CAppearance::IsCombatHumanoid` 0x0069F030). The exe asks the appearance each time and keeps no such state on the
+/// creature.
+pub fn is_combat_humanoid(install: &daolib_sys::Index, appearance: i32) -> bool {
     let text = |column: &str| {
         install
             .table_cell("apr_base.gda", appearance, column)
@@ -587,14 +581,13 @@ pub fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'static s
             .and_then(|c| c.text().map(str::to_owned))
     };
     // `CAppearance::IsCombatHumanoid` (0x0069F030), core's rule: the name searched with its case.
-    let humanoid = text("CombatModelTree").is_some_and(|combat_model| {
+    text("CombatModelTree").is_some_and(|combat_model| {
         paragon_core::animation::trees::AppearanceTrees {
             combat_model,
             ..Default::default()
         }
         .is_combat_humanoid()
-    });
-    [("humanoid", i32::from(humanoid))]
+    })
 }
 
 /// Whether a placeable's state blocks sight (its state controller's BlockVis): none where it has no

@@ -293,9 +293,6 @@ fn read_party(
             paragon_core::game::party::membership::set_follower_state(f.game.world, id, state);
             apply_creature(f, id, m);
             barred.push((id, m));
-            if let Some(o) = f.game.world.get_mut(id) {
-                o.insert_state("humanoid", 1);
-            }
         }
         // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world lacks
         // is no change, the field's default being the current leader, 0x00637ED3). The selection (`controlledIdAcrossLoad`,
@@ -367,7 +364,6 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
         } else {
             h.event_script.clone()
         };
-        o.insert_state("humanoid", 1);
     }
 }
 

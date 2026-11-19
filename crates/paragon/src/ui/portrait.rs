@@ -755,7 +755,7 @@ fn make(
         pose.apply_moves(&paper_moves(&tree.0.lock().unwrap()));
     }
     // The appearance's type as a humanoid's or not (`ForScript_IsHumanoid` 0x006A25A0).
-    let humanoid = paragon_data::install_data::body_states(&install.0, appearance)[0].1 != 0;
+    let humanoid = paragon_data::install_data::is_combat_humanoid(&install.0, appearance);
     // The figure's looks, without the weapons and the helmet, and the clip it is held in (`refresh_clone`, 0x007F4440).
     let (file, mut look) = sitter_look(&install.0, &world.0, member, paper.iter().next().map(|(_, p)| p));
     let worn = look.as_mut().map(|look| std::mem::take(&mut look.equipment));

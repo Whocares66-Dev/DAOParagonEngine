@@ -101,14 +101,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
                 {
                     continue;
                 }
-                if let (Some(key), Some(v)) = (
-                    o.state
-                        .keys()
-                        .find(|k| **k == name.as_str())
-                        .copied()
-                        .or_else(|| paragon_core::world::creature::state_key(name)),
-                    value.as_i64(),
-                ) {
+                if let (Some(key), Some(v)) = (o.state.keys().find(|k| **k == name.as_str()).copied(), value.as_i64()) {
                     o.insert_state(key, v as i32);
                 }
             }

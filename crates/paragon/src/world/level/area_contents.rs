@@ -675,11 +675,6 @@ fn make_area_contents(
             }
             o.active = placed.active;
             o.appearance = appearance.unwrap_or(0);
-            if let Some(a) = appearance {
-                for (key, v) in paragon_data::install_data::body_states(&install.0, a) {
-                    o.insert_state(key, v);
-                }
-            }
             if let Some(t) = template {
                 // sf-creatures (#18): kept with the object, as CreateObject keeps a made one's, so that it is drawn
                 // with it in another area (draw_made): the camp's recruits in the Wilds, where

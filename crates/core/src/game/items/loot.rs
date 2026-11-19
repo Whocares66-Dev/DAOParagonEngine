@@ -49,9 +49,8 @@ pub(crate) const CANNOT_ADD: &str = "placeable.container.cannot_add_items";
 /// 0x00750370 at 0x00750813, `placeable::saved::read_fields`).
 #[cfg(test)]
 pub(crate) const DESTROY_WHEN_EMPTY: &str = "placeable.container.die_when_empty";
-/// The model of a coin bag, whose emptying destroys it (string 0x00B1BD68). The world keeps no placeable's
-/// model (`strings["model"]` is for the host to fill); a body bag's is its corpse model, read from the
-/// appearance the decay step kept on it.
+/// The model of a coin bag, whose emptying destroys it (string 0x00B1BD68). A body bag's model is its corpse model
+/// (`GetBodyBagModelName` 0x0074CB80), read from the appearance the decay step kept on it.
 const COIN_BAG_MODEL: &str = "plc_bagcoin03_0";
 
 /// What a take did: the items it moved (the item as it was, one that merged into a stack too), and whether

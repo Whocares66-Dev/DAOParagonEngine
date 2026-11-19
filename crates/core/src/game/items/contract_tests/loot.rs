@@ -43,9 +43,7 @@ const MERGES: bool = true;
 const NON_COMBATANT: bool = true;
 const NOT_PLOT: bool = false;
 const NO_DECAY: bool = false;
-const NO_MODEL: bool = false;
 const OUTSIDE: bool = false;
-const OWN_MODEL: bool = true;
 const PLOT: bool = true;
 const REST_LEFT: bool = false;
 const TAKE_ALL: bool = true;
@@ -875,31 +873,28 @@ fn an_emptied_body_bag_is_made_not_interactive() {
 /// [HandleEmptiedContainer 0x0074E77C, GetBodyBagModelName 0x0074CB80 at 0x0074E7A5]
 #[test]
 fn an_emptied_coin_bag_is_destroyed() {
-    struct Row<T0, T1, T2, T3, T4> {
+    struct Row<T0, T1, T2, T3> {
         case: T0,
         linked: T1,
         appearance: T2,
-        model: T3,
-        destroyed: T4,
+        destroyed: T3,
     }
-    let row = |case, linked, appearance, model, destroyed| Row {
+    let row = |case, linked, appearance, destroyed| Row {
         case,
         linked,
         appearance,
-        model,
         destroyed,
     };
     let (coin, other) = (Some(COIN_BAG_APPEARANCE), Some(OTHER_APPEARANCE));
     let cases = [
-        row("the coin bag's model", LINKED, coin, NO_MODEL, DESTROYED),
-        row("another corpse model", LINKED, other, NO_MODEL, KEPT),
-        row("own model, none linked", UNLINKED, None, OWN_MODEL, KEPT),
+        row("the coin bag's model", LINKED, coin, DESTROYED),
+        row("another corpse model", LINKED, other, KEPT),
+        row("none linked", UNLINKED, None, KEPT),
     ];
     for Row {
         case,
         linked,
         appearance,
-        model,
         destroyed,
     } in cases
     {
@@ -919,9 +914,6 @@ fn an_emptied_coin_bag_is_destroyed() {
             && let Some(h) = o.placeable.as_mut()
         {
             h.container.body_bag_appearance = a;
-        }
-        if model {
-            o.insert_string("model", COIN_BAG_MODEL.to_owned());
         }
         s.give(bag, "arrows", 3);
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, bag));

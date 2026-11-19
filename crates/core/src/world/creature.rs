@@ -46,20 +46,11 @@ pub mod setters;
 #[cfg(test)]
 pub(crate) mod tests_support;
 
-/// The keys of the states the object-state script commands keep in an object's state (their handlers:
-/// scripting/commands/world/object_states.rs), for setting one an object has not been given yet.
-const STATE_KEYS: &[&str] = &["humanoid", "background_defaults_index"];
-
 /// The combat block's drawn byte of the main hand (`CCCombatData` +0x08, set by EquipR and UnequipR) and of the off hand
 /// (+0x09, EquipL and UnequipL): the one place a creature's drawn state is kept (`CCCombatData::SetWeaponsDrawn`
 /// 0x007C33D0, read by `WeaponsDrawn` 0x007C34C0). Both are 0 when a creature is made (`CCCombatData::CCCombatData` 0x007C37A0).
 /// An ability record's GUIType (+0x1B8) that raises no alert: `AddUberAbilityAlert` skips 0xC (`CMP EAX, 0xC` at 0x0062921A).
 const GUI_TYPE_HIDDEN: i32 = 12;
-
-/// A state's key by its name, for setting one an object has not been given yet.
-pub fn state_key(name: &str) -> Option<&'static str> {
-    STATE_KEYS.iter().copied().find(|k| *k == name)
-}
 
 /// The body of script command 433 (GetNearestObject) and of 127, 434 and 435 (GetNearestObjectByHostility,
 /// GetNearestObjectToLocation, GetNearestObjectByTag), which share its handler 0x00671510.

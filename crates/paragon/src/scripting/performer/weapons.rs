@@ -394,7 +394,6 @@ mod figure_tests {
                 entities: vec![entity],
                 ..Default::default()
             });
-            set(&mut app, id, "humanoid", 1);
             set(&mut app, id, "combat_state", combat);
             {
                 let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();

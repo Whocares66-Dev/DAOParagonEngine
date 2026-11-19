@@ -748,14 +748,6 @@ impl Object {
         true
     }
 
-    /// One text entry of a list by name (a template's KeyName) stored: in the record that has the path
-    /// ([`Self::set_field`]), else in the text kept by name.
-    pub fn set_text(&mut self, key: &'static str, text: String) {
-        if !self.set_field(key, record::Value::Text(text.clone())) && !key.contains('.') {
-            self.insert_string(key, text);
-        }
-    }
-
     /// An entry of a list as [`Self::set_word`] stores it: a record's field as its word ([`record::Value::word`]), else the
     /// state kept by name; none for a name neither has.
     pub fn word(&self, key: &str) -> Option<i32> {

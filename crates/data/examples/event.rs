@@ -102,9 +102,6 @@ fn main() {
         let o = world.get_mut(creature).unwrap();
         o.script = utc.text(CreatureText::EventScript).unwrap_or_default();
         o.appearance = utc.int(CreatureInt::AppearanceType).unwrap_or(0) as i32;
-        let tree = index.table_cell("apr_base.gda", o.appearance, "CombatModelTree").ok();
-        let humanoid = tree.and_then(|c| c.text().map(|t| t.contains("combat_humanoid")));
-        o.insert_state("humanoid", humanoid.unwrap_or(false).into());
         for (key, field) in [
             ("allegiance.group", CreatureInt::GroupId),
             ("allegiance.team", CreatureInt::TeamId),
