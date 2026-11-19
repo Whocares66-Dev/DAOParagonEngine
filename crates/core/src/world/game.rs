@@ -340,6 +340,15 @@ pub trait Data {
     fn object_template(&self, _resref: &str) -> Option<ObjectTemplate> {
         None
     }
+    /// A template's fields by name (`<resref>` with its extension: a `.utp`), handed to `read` as the source its class's
+    /// template read walks (`CCPlaceable::ReadFields` 0x00750370); false, nothing read, where there is no such template.
+    fn with_template_fields(
+        &self,
+        _resref: &str,
+        _read: &mut dyn FnMut(&dyn crate::world::state::record::Source),
+    ) -> bool {
+        false
+    }
     /// Where the use-point nodes of a placeable type's model (placeable_types' row `appearance`, its ModelName) are in the
     /// model's own frame, at rest, in the order the model lists them; empty where it has none or the host cannot say. They
     /// are the model file's `usrp` nodes (`UserPoint01`, `UserPoint02`): `GraphicsStructures::ReadUsePointBlueprint`

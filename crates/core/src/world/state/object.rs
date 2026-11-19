@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::hash::Hash;
 
+pub mod saved;
+
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectType {

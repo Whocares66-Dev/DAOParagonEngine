@@ -148,6 +148,15 @@ impl Functions<'_> {
                     &template_abilities,
                     crate::game::abilities::giving::Acquisition::Live,
                 );
+                // A placeable's template read by its class (`CCPlaceable::ReadFields` 0x00750370, from the template's load
+                // 0x0074BB30): its records' fields by name and its setters, in the function's order.
+                if k == ObjectType::Placeable
+                    && let Some(d) = self.game.tables
+                {
+                    d.with_template_fields(&format!("{name}.{extension}"), &mut |s| {
+                        crate::world::objects::placeable::saved::read_fields(self, id, s)
+                    });
+                }
                 // The template's GroupId goes through `SetGroupId` (`CCCreature::ReadFields` 0x006C0833), which caches the
                 // creature's IsHostile (`OnGroupChanged` 0x006B8250).
                 if k == ObjectType::Creature {

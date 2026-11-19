@@ -86,13 +86,9 @@ pub fn declared_locals(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InstanceValues {
     pub treasure_category: Option<i32>,
-    pub pick_lock: Option<i32>,
-    pub trap_detection: Option<i32>,
-    pub trap_disarm: Option<i32>,
     pub is_selectable: Option<bool>,
     /// A creature's Trackable (+0xB94), the int as the file has it.
     pub trackable: Option<i32>,
-    pub useable: Option<bool>,
     pub team: Option<i32>,
     pub rank: Option<i32>,
 }
@@ -193,7 +189,7 @@ impl World {
     ///   then the lock (+0x2B4 = 1 at 0x0069B18D) against later changes;
     /// - Conversation, lowered (`CResRef::CopyLowered`, CALL 0x00A2A090 at 0x0069B21F): the object's dialog.
     ///
-    /// TeamId and InteractRadius, read between them, are `instance_state`'s.
+    /// TeamId and InteractRadius, read between them, are a creature's `instance_state`'s and a placeable's class's reader's.
     pub fn read_instance_reactions(&mut self, object: u32, r: &InstanceReactions) {
         let Some(o) = self.get_mut(object) else {
             return;
@@ -249,42 +245,26 @@ impl World {
     }
 }
 
-/// An instance's own fields as script states, those it has alone, to be set over its template's (#275). The engine loads the
-/// template, then runs the object's field reader over the .are instance (a placeable: 0x0074EFE0 loads the .utp through slot +0x1C0
-/// at 0x0074F0BE, then CCPlaceable::ReadFields 0x00750370 through slot +0x5C with flag 2 at 0x0074F0FA; a creature:
-/// CCCreature::ReadFields 0x006C06F0), each field read with the current value as its default (0x00A37050), so a field the instance
-/// has replaces the template's and one it lacks leaves it. The states are the getters' (objects.rs FIELDS and creature.rs STATES):
-/// PickLock getter 157's, TrapDetection 411's and TrapDisarm 413's, TreasureCategory a placeable's 817's and a creature's 315's,
-/// IsSelectable the interactive flag (SetObjectInteractive, getter 677), Useable a placeable's interactive flag (the same), TeamId
-/// and Rank GetTeam's (807) and GetCreatureRank's (183), Trackable a creature's +0xB94 as the int the instance holds
-/// (0x006C0AB5, the store at 0x006C0AC0), which the party's tracking and GetCreatureCanBeTracked (765) read. InteractRadius is the
-/// host's (the object's own interaction radius).
+/// A creature instance's own fields as script states, those it has alone, to be set over its template's (#275). The engine
+/// loads the template, then runs the creature's field reader over the .are instance (`CCCreature::ReadFields` 0x006C06F0),
+/// each field read with the current value as the default (0x00A37050), so a field the instance has replaces the template's
+/// and one it lacks leaves it: TreasureCategory (+0xBD0, getter 315's), IsSelectable the interactive flag
+/// (SetObjectInteractive, getter 677), TeamId (GetTeam's, 807, into both teams as `CCObject::ReadFields` 0x0069AAD0 reads
+/// it), Rank (GetCreatureRank's, 183) and Trackable (+0xB94, as the int the instance holds: 0x006C0AB5, the store at
+/// 0x006C0AC0), which the party's tracking and GetCreatureCanBeTracked (765) read. InteractRadius is the host's (the object's
+/// own interaction radius). A placeable's instance is read by its class's reader
+/// ([`crate::world::objects::placeable::saved::read_fields`]); any other kind has none of these.
 pub fn instance_state(f: &InstanceValues, kind: ObjectType) -> Vec<(&'static str, i32)> {
-    // A placeable's Rank and TreasureCategory are its treasure's (+0x6BC, +0x6C0), a creature's its own (+0x4B0, +0xBD0).
-    let (rank, category) = if kind == ObjectType::Placeable {
-        (
-            crate::world::objects::placeables::TREASURE_RANK,
-            crate::world::objects::placeables::TREASURE_CATEGORY,
-        )
-    } else {
-        ("creature.profile.rank", "creature.profile.treasure_category")
-    };
-    // Each class's reader reads its own fields: a placeable's (0x00750370) its lock, its trap and Useable, a creature's
-    // (0x006C06F0) IsSelectable and Trackable; neither reads the other's.
-    let placeable = kind == ObjectType::Placeable;
-    let creature = kind == ObjectType::Creature;
-    let own = |read_by: bool, value: Option<i32>| value.filter(|_| read_by);
+    if kind != ObjectType::Creature {
+        return Vec::new();
+    }
     [
-        (category, f.treasure_category),
-        ("placeable.lock.pick_lock", own(placeable, f.pick_lock)),
-        ("placeable.trap.checks.detection", own(placeable, f.trap_detection)),
-        ("placeable.trap.checks.disarm", own(placeable, f.trap_disarm)),
-        ("interaction.interactive", own(creature, f.is_selectable.map(i32::from))),
-        ("creature.concealment.trackable", own(creature, f.trackable)),
-        ("interaction.interactive", own(placeable, f.useable.map(i32::from))),
+        ("creature.profile.treasure_category", f.treasure_category),
+        ("interaction.interactive", f.is_selectable.map(i32::from)),
+        ("creature.concealment.trackable", f.trackable),
         ("allegiance.team", f.team),
         ("allegiance.original_team", f.team),
-        (rank, f.rank),
+        ("creature.profile.rank", f.rank),
     ]
     .into_iter()
     .filter_map(|(key, value)| value.map(|v| (key, v)))
@@ -1015,29 +995,22 @@ mod tests {
     /// replaces the template's, one it lacks leaves it.
     #[test]
     fn load_from_area_instance_0x0074f0fa_the_instances_fields_go_over_the_templates() {
+        use crate::test_support::Fields;
+        use crate::world::state::record::{Label::Name, Value::Int};
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        let o = w.get_mut(p).unwrap();
-        // The template's.
-        for (key, v) in [
-            ("allegiance.team", -1),
-            ("placeable.container.treasure_rank", 1),
-            ("placeable.lock.pick_lock", 30),
-            ("interaction.interactive", 1),
-        ] {
-            o.set_word(key, v);
-        }
-        // The instance's.
-        for (key, v) in instance_state(
-            &InstanceValues {
-                team: Some(134),
-                useable: Some(false),
-                ..Default::default()
-            },
-            ObjectType::Placeable,
-        ) {
-            o.set_word(key, v);
-        }
+        let template = Fields::of([
+            (Name("TeamId"), Int(-1)),
+            (Name("Rank"), Int(1)),
+            (Name("PickLock"), Int(30)),
+            (Name("Useable"), Int(1)),
+            (Name("Health"), Int(5)),
+        ]);
+        let instance = Fields::of([(Name("TeamId"), Int(134)), (Name("Useable"), Int(0))]);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        crate::world::objects::placeable::saved::read_fields(&mut f, p, &template);
+        crate::world::objects::placeable::saved::read_fields(&mut f, p, &instance);
+        let o = w.get(p).unwrap();
         assert_eq!(o.allegiance.team, 134);
         assert!(!o.interaction.interactive);
         assert_eq!(o.placeable.as_ref().map(|h| h.container.treasure_rank), Some(1));
@@ -1048,19 +1021,16 @@ mod tests {
     /// 0x0074F0A7), but its own fields are still read (0x0074F0FA) and the add still follows the load.
     #[test]
     fn load_from_area_instance_0x0074f0a7_an_instance_without_a_template_still_reads_its_fields() {
+        use crate::test_support::Fields;
+        use crate::world::state::record::{Label::Name, Value::Int};
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        let fields = instance_state(
-            &InstanceValues {
-                team: Some(134),
-                pick_lock: Some(20),
-                ..Default::default()
-            },
-            ObjectType::Placeable,
+        let instance = Fields::of([(Name("TeamId"), Int(134)), (Name("PickLock"), Int(20))]);
+        crate::world::objects::placeable::saved::read_fields(
+            &mut crate::scripting::delivery::functions(&mut w),
+            p,
+            &instance,
         );
-        for (key, v) in fields {
-            w.get_mut(p).unwrap().set_word(key, v);
-        }
         w.read_instance_reactions(
             p,
             &InstanceReactions {

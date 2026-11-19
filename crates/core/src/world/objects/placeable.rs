@@ -29,6 +29,8 @@ use crate::world::state::object::{Object, ObjectType};
 
 #[cfg(test)]
 pub(crate) mod contract_support;
+pub mod saved;
+
 #[cfg(test)]
 mod contract_tests;
 
@@ -231,9 +233,9 @@ impl Default for Container {
 }
 
 crate::record! { Container {
-    // Both reads hand it to SetIsBodyBag (0x0074BD70: ReadFields at 0x00750696, LoadFromStruct at 0x0074FF15); the save
-    // writes `!= 0` (0x0074D600).
-    is_body_bag: Int, template "IsBodyBag" U8, save IS_BODYBAG U8, setter IS_BODY_BAG;
+    // Both reads hand it to SetIsBodyBag (0x0074BD70: ReadFields at 0x00750696, LoadFromStruct at 0x0074FF15), and the
+    // save writes it as `!= 0` (0x0074D600): its save label is the class's ([`saved::BODY_BAG`]).
+    is_body_bag: Int, template "IsBodyBag" U8, setter IS_BODY_BAG;
     // One set makes the container take nothing more (0x0075081B), the template load's code; not in the save.
     die_when_empty: Flag, template "DieWhenEmpty" U8, setter DIE_WHEN_EMPTY;
     // OpenInventory's alone; not in the template or the save.

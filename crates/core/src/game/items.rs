@@ -568,9 +568,14 @@ pub fn give_template_items(game: &mut Game<'_>, creature: u32, utc: &str) {
 /// list loader as a creature's backpack (0x00761ec0, called from `CCPlaceable`'s load of a GFF struct,
 /// 0x007503a0, whose own StackSize, Droppable and Stealable the item takes), before its SPAWN. A load
 /// from a save does not call this: the save's inventory is the placeable's. `utp` is the template's
-/// resref, with or without ".utp".
+/// resref, with or without ".utp". The interactive byte is as it was before the items (`CCPlaceable::ReadFields` 0x00750370
+/// keeps +0x42C around `LoadItemsFromTemplate`), though each item's add makes the placeable interactive.
 pub fn give_placeable_items(game: &mut Game<'_>, placeable: u32, utp: &str) {
+    let kept = game.world.get(placeable).map(|o| o.interaction.interactive);
     crate::game::items::inventory::load_placeable_items(game, placeable, utp);
+    if let (Some(kept), Some(o)) = (kept, game.world.get_mut(placeable)) {
+        o.interaction.interactive = kept;
+    }
 }
 
 /// What an equip or unequip from the interface asks of the host: whether it was done, and the `sound_gui` row to play
