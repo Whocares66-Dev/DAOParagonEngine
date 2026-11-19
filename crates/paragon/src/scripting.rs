@@ -71,7 +71,9 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     h.script = t.script;
     h.locals = t.locals;
     // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).
-    h.creature.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
+    if let Some(c) = h.creature_data_mut() {
+        c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
+    }
     // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
     paragon_core::world::creature::set_sound_set::load_sound_set(world, hero, &t.sound_set);
     lay_template_looks(world, install, hero, template);
@@ -92,12 +94,17 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
     let Some(c) = world.get_mut(creature) else {
         return;
     };
-    if let Some(r) = resolved {
+    if let Some(r) = &resolved {
         c.appearance = r.appearance;
-        c.creature.identity.gender = r.gender;
+    }
+    let Some(c) = c.creature_data_mut() else {
+        return;
+    };
+    if let Some(r) = resolved {
+        c.identity.gender = r.gender;
     }
     if let Some(race) = race {
-        c.creature.identity.race = race as i32;
+        c.identity.race = race as i32;
     }
 }
 

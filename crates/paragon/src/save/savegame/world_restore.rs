@@ -277,8 +277,9 @@ fn read_party(
             {
                 // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9),
                 // the save's laid over it by `apply_creature`.
-                o.creature.morph_name =
-                    paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
+                if let Some(c) = o.creature_data_mut() {
+                    c.morph_name = paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
+                }
                 o.script = template.script;
                 o.locals = template.locals;
                 for (key, v) in template.state {

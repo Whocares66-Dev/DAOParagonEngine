@@ -677,8 +677,10 @@ fn make_area_contents(
         if let Some(o) = world.0.get_mut(object) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
             // save's laid over it below.
-            if let Some(t) = &template {
-                o.creature.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
+            if let Some(t) = &template
+                && let Some(c) = o.creature_data_mut()
+            {
+                c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
             }
             o.active = placed.active;
             o.appearance = appearance.unwrap_or(0);
@@ -704,8 +706,9 @@ fn make_area_contents(
                 if let Some(range) = t
                     .perception_class
                     .and_then(|c| install.0.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
+                    && let Some(c) = o.creature_data_mut()
                 {
-                    o.creature.perception.set_range(range as f32);
+                    c.perception.set_range(range as f32);
                 }
             }
             placed.set_vars(&mut o.locals);
@@ -720,14 +723,18 @@ fn make_area_contents(
             }
             // Its Importance (+0xCF8): the instance's (`CCCreature::ReadFields` 0x006C06F0, 0x006C076A) or the save's
             // (`LoadFromStruct` 0x006BE980, 0x3F87), which its save writes again (`SaveToStruct` 0x006B2470).
-            if let Some(importance) = placed.importance {
-                o.creature.profile.importance = importance;
+            if let Some(importance) = placed.importance
+                && let Some(c) = o.creature_data_mut()
+            {
+                c.profile.importance = importance;
             }
             // Its WeaponsDrawn (the instance's, combat data +0xA): read by `CCCreature::ReadFields` (0x006C06F0, the store at
             // 0x006C0AE5); its model's load (`OnModelLoaded` 0x006C04C0) then draws its weapons at once with no clip
             // (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check (`scripting::idle_twitch`).
-            if placed.weapons_drawn {
-                o.creature.combat.set_keeps_weapons_drawn(true);
+            if placed.weapons_drawn
+                && let Some(c) = o.creature_data_mut()
+            {
+                c.combat.set_keeps_weapons_drawn(true);
             }
         }
         // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`), before its items: each

@@ -398,6 +398,8 @@ pub(super) fn refresh_tree(
     let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
     let mut view = |id: u32| -> Option<Member> {
         let o = w.get(id)?;
+        // A member is a creature: its own fields.
+        let c = o.creature_data()?;
         let mut attributes = std::collections::HashMap::new();
         let mut bases = std::collections::HashMap::new();
         // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
@@ -442,9 +444,9 @@ pub(super) fn refresh_tree(
             // while the creature was knocked down; the queue's first, `std::list::front` of +0x2CC, 0x006AE550).
             action: commands.action,
             pending: commands.pending,
-            race: o.creature.identity.race,
+            race: c.identity.race,
             race_name: race_names
-                .entry(o.creature.identity.race)
+                .entry(c.identity.race)
                 .or_insert_with_key(|race| {
                     let name = install
                         .0
@@ -458,9 +460,9 @@ pub(super) fn refresh_tree(
             // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
             // The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B4DB4, named at 0x006B5297), which `SetCombatState`
             // (0x006AE0A0) sets to `state == 1` (0x006AE0D7 to 0x006AE0E9) with the state's own write.
-            in_combat: o.creature.combat.is_in_combat(),
-            ability_upkeep_cost: o.creature.ability_upkeep_cost,
-            equipment_locked: !o.creature.gear.can_change_equipment,
+            in_combat: c.combat.is_in_combat(),
+            ability_upkeep_cost: c.ability_upkeep_cost,
+            equipment_locked: !c.gear.can_change_equipment,
             equipment_layout: layout.layout,
             can_switch_weapon_sets: layout.can_switch_weapon_sets,
             // The party data's attribute `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0) reads, which `CCParty::Add` writes.
@@ -468,7 +470,7 @@ pub(super) fn refresh_tree(
             can_level_up,
             portrait_level_up: w.interface.can_level_up.contains(&id),
             equipment,
-            weapon_set: o.creature.gear.active_weapon_set,
+            weapon_set: c.gear.active_weapon_set,
             abilities: o.abilities.clone(),
             tactics: paragon_core::ai::tactics::party_tactics::PartyTactics::of(w, id).cloned(),
             effects: effect_icons(o.effects.valid(), |kind| {
@@ -479,7 +481,7 @@ pub(super) fn refresh_tree(
             name: creature_name(o, &install.0, &talks, creature_names),
             tag: o.tag.clone(),
             portrait: portraits.0.get(&id).cloned(),
-            portrait_tint: paragon_core::gui::portrait::member_tint(o.creature.portrait_background, || {
+            portrait_tint: paragon_core::gui::portrait::member_tint(c.portrait_background, || {
                 *tints
                     .entry(o.tag.clone())
                     .or_insert_with_key(|tag| crate::ui::portrait::tint_of(&install.0, tag))
@@ -637,9 +639,9 @@ pub(super) fn refresh_tree(
             slot.error = error;
             // The instance's Status, which Engine_SetModalAbilityGUI sets (the slot's ActiveHighlight).
             slot.status = w
-                .get(selected_id)
+                .creature(selected_id)
                 .filter(|_| slot.ability != 0)
-                .map_or(0, |o| o.creature.ability_status(slot.ability));
+                .map_or(0, |c| c.ability_status(slot.ability));
             slot
         })
         .collect();

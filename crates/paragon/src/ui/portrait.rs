@@ -747,8 +747,8 @@ fn make(
     // (`SetAppearanceType` records one when it first changes the type).
     let original = world
         .0
-        .get(member)
-        .and_then(|o| o.creature.original_appearance)
+        .creature(member)
+        .and_then(|c| c.original_appearance)
         .unwrap_or(appearance);
     let mut pose = row_of(&install.0, &tag, appearance, original, record);
     if member == PAPERDOLL {

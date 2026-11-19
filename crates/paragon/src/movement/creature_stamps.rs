@@ -37,7 +37,7 @@ const DECAY_KEPT: i32 = 2;
 
 /// The ghost word a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
 pub fn is_ghost(o: &paragon_core::world::state::object::Object) -> bool {
-    o.creature.controller.is_ghost()
+    o.creature_data().is_some_and(|c| c.controller.is_ghost())
 }
 
 /// A creature's apr_base row: its PerSpace (the stamp's size) and its DecayBehaviour.

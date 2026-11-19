@@ -92,8 +92,8 @@ pub(super) fn overlay(
     for (object, mut overlay, mut performer, mut player, graph, rest, tree) in &mut creatures {
         // The ask `ApplyWieldModelTrees` made at an equip, taken (the world is only written where there is one).
         let wield = world.0.creature(object.0).is_some_and(|o| o.wield_overlay_ask);
-        if wield && let Some(o) = world.0.get_mut(object.0) {
-            o.creature.wield_overlay_ask = false;
+        if wield && let Some(c) = world.0.creature_mut(object.0) {
+            c.wield_overlay_ask = false;
         }
         let w = &world.0;
         let Some(o) = w.get(object.0) else { continue };

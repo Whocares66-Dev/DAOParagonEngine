@@ -574,8 +574,8 @@ pub(super) fn walk(
         // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890 reads it
         // through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
         let mut root = object
-            .and_then(|o| script.0.get(o.0))
-            .map_or_else(RecordView::default, |o| RecordView::of(&o.creature.root_motion));
+            .and_then(|o| script.0.creature(o.0))
+            .map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
         let Walker {
             controller,
             walk,

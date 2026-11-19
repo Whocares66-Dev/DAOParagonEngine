@@ -231,17 +231,18 @@ pub fn worn_in_cut(o: &paragon_core::world::state::object::Object, equipment: &m
 /// race is chosen.
 pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
+    let creature = hero.creature_data()?;
     (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
         gender: paragon_core::world::creature::appearance::gender(hero),
         // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
         head_morph: made_head()
             .or_else(|| {
-                build_appearance_model_takes_player_morph(hero.appearance, hero.creature.original_appearance)
+                build_appearance_model_takes_player_morph(hero.appearance, creature.original_appearance)
                     .then(embedded_morph)
                     .flatten()
             })
-            .unwrap_or_else(|| hero_preset(Some(hero.creature.identity.race), Some(hero.creature.identity.gender))),
+            .unwrap_or_else(|| hero_preset(Some(creature.identity.race), Some(creature.identity.gender))),
         hair_color: 0,
         skin_tint: 0,
         eyes_color: 0,

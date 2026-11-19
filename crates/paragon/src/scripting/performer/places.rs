@@ -76,7 +76,9 @@ pub(in crate::scripting) fn places_to_world(
     for (entity, object, mut at, walker, acting) in &mut creatures {
         let Some(o) = world.0.get_mut(object.0) else { continue };
         // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's call.
-        o.creature.movement_state = walker.as_deref().map_or(0, |w| w.sound_state());
+        if let Some(c) = o.creature_data_mut() {
+            c.movement_state = walker.as_deref().map_or(0, |w| w.sound_state());
+        }
         if placed.contains(&object.0) {
             // Its effects' emitters leave no streak along the move (SetPlaceTeleport 0x00547940).
             teleports.write(crate::render::vfx::PlaceTeleport(entity));
@@ -103,19 +105,20 @@ pub(in crate::scripting) fn places_to_world(
             prop01,
             root,
         } = nodes.remove(&entity).unwrap_or_default();
-        o.creature.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
+        let Some(c) = o.creature_data_mut() else { continue };
+        c.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
         // a hook by its id).
         crust.sort_by_key(|(id, ..)| *id);
-        o.creature.crust_nodes = crust.iter().map(|(id, at, _)| (*id, at.core())).collect();
+        c.crust_nodes = crust.iter().map(|(id, at, _)| (*id, at.core())).collect();
         // Their world rotations and the model's own, which the look-at's eye placement reads (`GetModelEyePlacement` 0x006CA450).
-        o.creature.crust_turns = crust.iter().map(|(_, _, turn)| turn.core()).collect();
-        o.creature.model_turn = Some(at.rotation.core());
+        c.crust_turns = crust.iter().map(|(_, _, turn)| turn.core()).collect();
+        c.model_turn = Some(at.rotation.core());
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
-        o.creature.head = head.map(|h| h.z - at.translation.z);
+        c.head = head.map(|h| h.z - at.translation.z);
         // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::render::vfx::hold_point` finds it, crust 0).
-        o.creature.prop01 = prop01.map(|(at, turn)| (at.core(), turn.core()));
+        c.prop01 = prop01.map(|(at, turn)| (at.core(), turn.core()));
     }
 }
 

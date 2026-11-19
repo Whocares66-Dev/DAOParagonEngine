@@ -202,8 +202,8 @@ fn tilt(
         let rate = rate(
             walker.map_or(tilt_rules::STATE_STANDING, |w| w.sound_state()),
             object
-                .and_then(|o| world.0.get(o.0))
-                .is_some_and(|o| o.creature.root_motion.is_root_motion_clip_held()),
+                .and_then(|o| world.0.creature(o.0))
+                .is_some_and(|c| c.root_motion.is_root_motion_clip_held()),
         );
         // The area is the ground's: a creature is only here with a level up.
         let moved = body.tilt.update(mode, true, rate, dt, || {

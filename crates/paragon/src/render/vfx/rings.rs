@@ -97,10 +97,10 @@ pub(crate) fn selection_rings(
     // The pass of a paused or held world (`UpdateObjectsPaused` 0x0064A100, 0x0064A18A) chooses for every creature.
     let paused_pass = w.paused() || w.world_held();
     for (entity, object, ring, state, gate, figure) in &mut objects {
-        let Some(o) = w
-            .get(object.0)
-            .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-        else {
+        let Some(o) = w.get(object.0) else {
+            continue;
+        };
+        let Some(c) = o.creature_data() else {
             continue;
         };
         let Some(mut state) = state else {
@@ -113,23 +113,23 @@ pub(crate) fn selection_rings(
             active: o.is_active(),
             party: members.contains(&object.0),
             controlled: object.0 == controlled,
-            seen: o.creature.seen_by_party,
+            seen: c.seen_by_party,
             interactive: crate::render::glow::interactive(o),
             // The cached IsHostile byte (+0x4E8, 0x006AAD81): the relation (`GetGroupHostility` 0x0064B9A0, as RestoreState
             // 0x006A8AC0 calls it at 0x006A8BC8 and `OnGroupChanged` 0x006B8250) of the party's group (party+0x1E4) to the
             // creature's, read as 1, and 0 with no party (0x006A8BF1); a reaction override (0x0064B900) is not part of it.
             // A group not given is the constructor's -1 (0x00699670). Core keeps the byte (`cache_hostility`).
             hostile: paragon_core::gui::explore_actions::is_hostile(w, object.0),
-            in_combat: o.creature.combat.is_in_combat(),
+            in_combat: c.combat.is_in_combat(),
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
             // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on the one before.
-            targeted: o.creature.cursor_targeted,
+            targeted: c.cursor_targeted,
             controlled_has_ability,
         };
         // The callers of `UpdateSelectionRing` (EFFECTS.md): the creature's update (`AIUpdate` 0x006BD4D0, 0x006BD6C7: one
         // the throttle let through, and not a `Combatant` +0xBD4), the paused pass, a model's build (force 1, 0x006BE1CA) and
         // the cursor coming onto or off the creature (`SetCursorTargeted` 0x006AAE00, 0x006AAE12).
-        let updated = UpdateGate::dt(gate, time.delta_secs()).is_some() && o.creature.profile.combatant == 0;
+        let updated = UpdateGate::dt(gate, time.delta_secs()).is_some() && c.profile.combatant == 0;
         let built = figure.is_some_and(|f| f.is_changed());
         let cursor = state.targeted != inputs.targeted;
         state.targeted = inputs.targeted;

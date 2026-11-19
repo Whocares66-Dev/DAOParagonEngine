@@ -108,11 +108,11 @@ pub(in crate::scripting) fn additive_animations(
                         .map(|c| c.0)
                         == Some(node);
                     if unequip
-                        && let Some(o) = world.0.get(object.0)
+                        && let Some(c) = world.0.creature(object.0)
                         && paragon_core::game::performing::finished_animation_ends_stance(
                             paragon_core::game::performing::UNEQUIP_ROW,
-                            o.creature.combat.state(),
-                            o.creature.combat.weapons_drawn(),
+                            c.combat.state(),
+                            c.combat.weapons_drawn(),
                         )
                     {
                         performer.stance_wanted = false;

@@ -91,7 +91,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
             for (name, value) in states {
                 // The combat record's words (combat_state, drawn_main, ...) are its own, written as given.
                 if let Some(v) = value.as_i64()
-                    && o.creature.combat.set_word(name, v as i32)
+                    && o.creature_data_mut().is_some_and(|c| c.combat.set_word(name, v as i32))
                 {
                     continue;
                 }
@@ -166,6 +166,8 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         .collect();
     let mut abilities: Vec<_> = o.abilities.iter().copied().collect();
     abilities.sort_unstable();
+    // A creature's own fields; an object of another class has none, and answers null for each.
+    let creature = o.creature_data();
     json!({
         "id": id,
         "tag": o.tag,
@@ -181,10 +183,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             .iter()
             .map(|(k, v)| (*k, *v))
             .chain(
-                (o.kind == paragon_core::world::state::object::ObjectType::Creature)
-                    .then(|| o.creature.combat.words())
-                    .into_iter()
-                    .flatten(),
+                creature.map(|c| c.combat.words()).into_iter().flatten(),
             )
             .collect::<std::collections::BTreeMap<_, _>>(),
         // Its records, each by its name, as their declarations give them.
@@ -195,10 +194,10 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "properties": properties,
         "abilities": abilities,
         // sf-objects: its perception list and modal abilities on (paragon-core's combat.rs).
-        "perceived": o.creature.perception.perceived().collect::<Vec<_>>(),
+        "perceived": creature.map(|c| c.perception.perceived().collect::<Vec<_>>()),
         // Its threat table, [enemy, value] in the order the AI reads it (GetThreatEnemy, GetThreatValueByObjectID).
-        "threat": o.creature.combat.threat().entries().iter().map(|e| json!([e.enemy(), e.hatred()])).collect::<Vec<_>>(),
-        "modal": o.creature.modal,
+        "threat": creature.map(|c| c.combat.threat().entries().iter().map(|e| json!([e.enemy(), e.hatred()])).collect::<Vec<_>>()),
+        "modal": creature.map(|c| &c.modal),
         // The command queue (kind, id) behind the current one, and whether the current one is finished.
         "queue": o.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>(),
         "finished": script.finished(id),
@@ -253,7 +252,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
             .collect::<Vec<_>>(),
         "money": script.get(script.pack_of(o.id)).map_or(0, |p| p.purse.money),
         // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
-        "decay": json!({ "deadMs": o.creature.decay.dead_ms, "stepped": o.creature.decay.stepped, "fade": o.creature.decay.fade, "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface.graphics_detail_level) }),
+        "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface.graphics_detail_level) }),
         "maxInventory": script.max_slots(o.id),
         "sharedInventory": script.pack_of(o.id) != o.id,
         "item": o.item.as_ref().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
@@ -343,6 +342,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     };
     let mut listed = serde_json::Map::new();
     for o in &creatures {
+        let Some(c) = o.creature_data() else { continue };
         let key = &keys[&o.id];
         let effects: Vec<Value> = o
             .effects
@@ -373,8 +373,8 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "dead": script.is_dead(o.id),
                 "active": o.is_active(),
                 "group": o.allegiance.group,
-                "combatState": o.creature.combat.state().script_value(),
-                "attackTarget": o.creature.combat.attack_target().map_or(Value::Null, key_of),
+                "combatState": c.combat.state().script_value(),
+                "attackTarget": c.combat.attack_target().map_or(Value::Null, key_of),
                 "command": o.current.as_ref().map(|c| c.kind),
                 "effects": effects,
             }),

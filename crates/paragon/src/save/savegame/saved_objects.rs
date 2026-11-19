@@ -248,15 +248,17 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // They go through `ForScript_SetFollowerSubState`, `ForScript_SetFollowerLocked` and `ForScript_SetFollowPartyLeader`
         // (CALL 0x00632880 at 0x006BEC1B, CALL 0x00632950 at 0x006BEC55, CALL 0x00632A20 at 0x006BEC89), after this borrow.
         // The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath), which the decay tick goes on adding to.
-        if let Some(bag) = c.body_bag_id {
-            o.creature.corpse.body_bag = Some(bag);
-        }
-        o.creature.decay.dead_ms = f64::from(c.time_since_death.max(0));
-        // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).
-        o.creature.items_scaled = c.items_scaled;
-        // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
-        if let Some(gender) = c.appearance.gender {
-            o.creature.identity.gender = paragon_core::world::creature::appearance::set_gender(gender); // CALL 0x0074A99A
+        if let Some(cd) = o.creature_data_mut() {
+            if let Some(bag) = c.body_bag_id {
+                cd.corpse.body_bag = Some(bag);
+            }
+            cd.decay.dead_ms = f64::from(c.time_since_death.max(0));
+            // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).
+            cd.items_scaled = c.items_scaled;
+            // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
+            if let Some(gender) = c.appearance.gender {
+                cd.identity.gender = paragon_core::world::creature::appearance::set_gender(gender); // CALL 0x0074A99A
+            }
         }
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
@@ -267,14 +269,18 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             let from_race = data
                 .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", APPEARANCE_RACE_INDEX, ""))
                 .filter(|&t| t != 0);
-            o.creature.original_appearance = Some(from_race.unwrap_or(kind));
+            if let Some(cd) = o.creature_data_mut() {
+                cd.original_appearance = Some(from_race.unwrap_or(kind));
+            }
         }
         // SavegameAppearanceOriginalType (16327), the appearance's +0x5A (the writer 0x00748E90, DAOLib
         // dev/SAVE_WRITER.md section H; read back by 0x0074A890 with the type): what SetAppearanceType(-1) goes back
         // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load. A saved 0
         // is not stored (`JZ` at 0x0074A965).
-        if let Some(original) = c.appearance.original.filter(|&t| t != 0) {
-            o.creature.original_appearance = Some(original);
+        if let Some(original) = c.appearance.original.filter(|&t| t != 0)
+            && let Some(cd) = o.creature_data_mut()
+        {
+            cd.original_appearance = Some(original);
         }
         if let Some(name) = &c.name {
             o.name.text = Some(name.clone());
@@ -283,13 +289,14 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0 is
         // unordered, so the JP at 0x00747C4D is taken.
         o.set_gore(c.appearance.gore); // CALL 0x0074A9D1
-        // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
-        o.creature.decapitated = c.appearance.decapitated;
-        // `CAppearance::LoadFromStruct` (0x0074A890): a head-morph name the save holds (0x3FC8) is the appearance's, through
-        // `SetMorphName` (0x0074AAF6); an empty one leaves the name it has (the length test at 0x0074AAC8).
-        if !c.appearance.morph_name.is_empty() {
-            o.creature.morph_name =
-                paragon_core::animation::character::set_morph_name(&c.appearance.morph_name).to_owned();
+        if let Some(cd) = o.creature_data_mut() {
+            // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
+            cd.decapitated = c.appearance.decapitated;
+            // `CAppearance::LoadFromStruct` (0x0074A890): a head-morph name the save holds (0x3FC8) is the appearance's,
+            // through `SetMorphName` (0x0074AAF6); an empty one leaves the name it has (the length test at 0x0074AAC8).
+            if !c.appearance.morph_name.is_empty() {
+                cd.morph_name = paragon_core::animation::character::set_morph_name(&c.appearance.morph_name).to_owned();
+            }
         }
         o.roam_radius = c.roam_radius;
         if c.roam_radius > 0.0 {
@@ -382,9 +389,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     paragon_core::game::items::make_ammo(&mut f.game, id);
     // `CAppearance::LoadFromStruct` (0x0074A890, reached at 0x006BF007 after the equipment's load at 0x006BEF69): the saved
     // heraldry list (0x3FC6) over what the equips wrote.
-    if let Some(o) = f.game.world.get_mut(id) {
+    if let Some(cd) = f.game.world.creature_mut(id) {
         let heraldry: Vec<u8> = c.appearance.heraldry.iter().map(|&h| h as u8).collect(); // GetListElementByte: one byte
-        o.creature.slot_looks.load_from_struct(&heraldry);
+        cd.slot_looks.load_from_struct(&heraldry);
     }
     if !paragon_core::game::party::membership::pool(f.game.world).contains(&id) && id != f.game.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {

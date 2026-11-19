@@ -297,8 +297,8 @@ impl Host for Hook {
                     paragon_core::gui::system::gui_fs_command_is_modal_ability_active(args, |creature, ability| {
                         lent.world
                             .0
-                            .get(creature)
-                            .map(|o| o.creature.modal.contains(&(ability as i32)))
+                            .creature(creature)
+                            .map(|c| c.modal.contains(&(ability as i32)))
                     })
                 })?;
                 Some(

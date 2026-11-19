@@ -200,8 +200,8 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         // (`ScriptCommand::COMMANDDEATHBLOW` 0x0066E860 sets the static word at 0x0066E973), queued below.
         "deathblow" => {
             let t = target.ok_or_else(|| bad("deathblow wants a target (a tag)"))?;
-            if let Some(o) = script.get_mut(object) {
-                o.creature.attack.hands[0] = paragon_core::game::combat::attack::attack_record::Hand {
+            if let Some(c) = script.creature_mut(object) {
+                c.attack.hands[0] = paragon_core::game::combat::attack::attack_record::Hand {
                     result: paragon_core::game::combat::attack::RESULT_DEATHBLOW,
                     target: t,
                     effect: 0,
@@ -388,8 +388,8 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     let controlled = paragon_core::game::party::selection::controlled(script);
     let perceived = script
-        .get(controlled)
-        .map(|o| o.creature.perception.perceived().collect::<Vec<_>>())
+        .creature(controlled)
+        .map(|c| c.perception.perceived().collect::<Vec<_>>())
         .unwrap_or_default();
     let mut members = paragon_core::game::party::membership::members(script);
     let outside: Vec<u32> = script

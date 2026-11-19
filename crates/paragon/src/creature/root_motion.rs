@@ -127,8 +127,8 @@ pub fn write_record(world: &mut World, entity: Entity, write: impl FnOnce(&mut R
     let Some(mut script) = world.get_resource_mut::<crate::scripting::ScriptWorld>() else {
         return;
     };
-    if let Some(o) = script.bypass_change_detection().0.get_mut(id) {
-        write(&mut o.creature.root_motion);
+    if let Some(c) = script.bypass_change_detection().0.creature_mut(id) {
+        write(&mut c.root_motion);
     }
 }
 
