@@ -9,6 +9,7 @@ use crate::math::Vec3;
 use crate::tables::apr_base;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::placement;
 pub mod anim_controller;
 pub mod controller;
 pub mod frame_step;
@@ -1111,7 +1112,7 @@ pub fn snap_ended_placements(world: &mut World, tables: &dyn Data) {
         let Some(at) = world.get(creature).map(|o| o.position) else {
             continue;
         };
-        let snapped = crate::world::placement::snap_placement(world, tables, creature, at);
+        let snapped = placement::snap_placement(world, tables, creature, at);
         if snapped != at {
             if let Some(o) = world.get_mut(creature) {
                 o.position = snapped;
@@ -1176,7 +1177,7 @@ pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
     if !world.creature_dead(creature) {
         return false;
     }
-    !crate::world::placement::has_controller(world, tables, creature)
+    !placement::has_controller(world, tables, creature)
 }
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
@@ -1207,7 +1208,7 @@ pub fn obstacles(
     object: u32,
     positions: &HashMap<u32, Vec3>,
     toward: Vec2,
-) -> Vec<(Vec3, crate::world::placement::Controller)> {
+) -> Vec<(Vec3, placement::Controller)> {
     let Some(area) = world.get(object).map(|o| o.area) else {
         return Vec::new();
     };
@@ -1228,7 +1229,7 @@ pub fn obstacles(
             }
             let feet = positions.get(&id).copied().unwrap_or(o.position);
             ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH)
-                .then(|| (feet, crate::world::placement::controller_of(world, tables, id)))
+                .then(|| (feet, placement::controller_of(world, tables, id)))
         })
         .collect()
 }

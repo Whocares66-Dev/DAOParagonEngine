@@ -16,7 +16,8 @@ pub(crate) fn mover_of(
     paragon_core::ai::move_update::mover_of(world, &data, object)
 }
 
-/// The area a move update searches in, as core's `PathContext` asks it: the physics scene of the area shown ([`crate::movement::ground::current`]), the camera rig's focus ([`crate::camera::focus`]) and the safe-spot search
+/// The area a move update searches in, as core's `PathContext` asks it: the physics scene of the area shown
+/// ([`crate::movement::ground::current`]), the camera rig's focus ([`crate::camera::focus`]) and the safe-spot search
 /// ([`safe_spot`]).
 pub(crate) struct Area {
     ground: Option<crate::movement::ground::Ground>,

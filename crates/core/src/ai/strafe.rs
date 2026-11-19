@@ -12,6 +12,9 @@
 //!   the strafe's forward or backward flag and the weight `s`, and its side by the sign of their cross product;
 //!   `UpdateStrafeWeights` (0x00A6B9B0) sets the six leaves of the combat movement tree by them: [`weights`].
 
+use crate::game::combat::attack::reach;
+use crate::game::combat::melee_ring;
+use crate::game::items::equipment;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
@@ -69,25 +72,16 @@ pub fn within_approach_range(
     // The target's place and radius: its position and slot 39 (0x006A840B: a creature's `PersonalSpace`, any other object's
     // 0.0), else, for a creature (its slot 0x10 cast, 0x006A8418), its nearest usable ring from the creature (0x006A842B).
     let ring = match t.kind {
-        crate::world::state::object::ObjectType::Creature => {
-            crate::game::combat::melee_ring::nearest_usable_ring(world, target, here)
-        }
+        crate::world::state::object::ObjectType::Creature => melee_ring::nearest_usable_ring(world, target, here),
         _ => None,
     };
-    let (place, radius) = ring.unwrap_or_else(|| {
-        (
-            t.position,
-            crate::game::combat::attack::reach::space_of_target(world, tables, target),
-        )
-    });
-    if crate::game::items::equipment::has_ranged_weapon(world, tables, me) {
+    let (place, radius) = ring.unwrap_or_else(|| (t.position, reach::space_of_target(world, tables, target)));
+    if equipment::has_ranged_weapon(world, tables, me) {
         return None;
     }
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };
     // The three summed on the x87 stack and stored once as a float (0x006A8494..0x006A84AA), then squared to a float.
-    let reach = (f64::from(extra)
-        + f64::from(radius)
-        + f64::from(crate::game::combat::attack::reach::per_space(world, tables, me))) as f32;
+    let reach = (f64::from(extra) + f64::from(radius) + f64::from(reach::per_space(world, tables, me))) as f32;
     let limit = reach * reach;
     // `FCOMPP`, `TEST AH, 0x41` (0x006A84C4, 0x006A84E4): on only where the limit is greater, a NaN distance failing.
     let within = |p: Vec3| place.distance_squared(p) < limit;
@@ -118,7 +112,7 @@ pub fn aim_point(world: &World, target: u32, from: Vec3) -> Vec3 {
     if world.get(target).is_none() {
         return MOVE_TARGET_POINT;
     }
-    crate::game::combat::melee_ring::striking_point(world, target, from)
+    melee_ring::striking_point(world, target, from)
 }
 
 /// The direction a creature with a move target turns toward (`MovementController::DirectionToTarget` 0x00A63770): the 3D delta
