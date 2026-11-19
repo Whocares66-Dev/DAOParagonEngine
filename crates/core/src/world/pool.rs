@@ -19,7 +19,6 @@
 
 use super::World;
 use crate::math::Vec3;
-use crate::world::state::object::ObjectType;
 
 /// A pool's slot not yet filled (`CCArea::CreatePool` writes -1).
 pub const EMPTY_SLOT: u32 = u32::MAX;
@@ -155,10 +154,10 @@ impl World {
 
     /// `CreaturePoolRef::Ensure` (0x0069FCC0): a creature without a pool reference gets one, available (0x0069F870).
     pub fn ensure_pool_ref(&mut self, id: u32, name: &str) {
-        if let Some(o) = self.get_mut(id)
-            && o.creature.pool.is_none()
+        if let Some(c) = self.creature_mut(id)
+            && c.pool.is_none()
         {
-            o.creature.pool = Some(PoolRef {
+            c.pool = Some(PoolRef {
                 name: name.to_owned(),
                 available: true,
             });
@@ -167,15 +166,15 @@ impl World {
 
     /// `CreaturePoolRef::SetAvailable` (0x0069E300): nothing for a creature without a pool reference.
     pub fn set_pool_available(&mut self, id: u32, available: bool) {
-        if let Some(p) = self.get_mut(id).and_then(|o| o.creature.pool.as_mut()) {
+        if let Some(p) = self.creature_mut(id).and_then(|c| c.pool.as_mut()) {
             p.available = available;
         }
     }
 
     /// Part of `CreaturePoolRef::GetAvailable`: `CreaturePoolRef::GetAvailable` (0x0069E310): false for a creature without one.
     pub fn get_pool_available(&self, id: u32) -> bool {
-        self.get(id)
-            .and_then(|o| o.creature.pool.as_ref())
+        self.creature(id)
+            .and_then(|c| c.pool.as_ref())
             .is_some_and(|p| p.available)
     }
 
@@ -183,8 +182,8 @@ impl World {
     /// empty where the area has none), appended unless already in it. Nothing for a creature with no pool or a nameless one.
     pub fn add_pooled_object(&mut self, area: u32, id: u32) {
         let Some(name) = self
-            .get(id)
-            .and_then(|o| o.creature.pool.as_ref())
+            .creature(id)
+            .and_then(|c| c.pool.as_ref())
             .map(|p| p.name.clone())
             .filter(|n| !n.is_empty())
         else {
@@ -212,9 +211,9 @@ impl World {
     /// loop over the slots, `GetCreatureById` non-null and `GetAvailable`).
     pub fn first_available_pooled(&self, area: u32, name: &str) -> Option<u32> {
         self.pool(area, name)?.iter().copied().find(|&id| {
-            self.get(id).is_some_and(|o| {
-                o.kind == ObjectType::Creature && o.creature.pool.as_ref().is_some_and(|p| p.available)
-            })
+            self.creature(id)
+                .and_then(|c| c.pool.as_ref())
+                .is_some_and(|p| p.available)
         })
     }
 

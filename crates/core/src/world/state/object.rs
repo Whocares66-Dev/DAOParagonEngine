@@ -537,7 +537,8 @@ impl Object {
                 .map(|p| ("placeable", record::Value::Record(p.records()))),
         )
         .chain(
-            (self.kind == ObjectType::Creature).then(|| ("creature", record::Value::Record(self.creature.records()))),
+            self.creature_data()
+                .map(|c| ("creature", record::Value::Record(c.records()))),
         )
         .chain(
             self.trigger
@@ -558,7 +559,7 @@ impl Object {
     /// `CCPlaceable::SetLocation` 0x00750B10, `CCTrigger::SetLocation` 0x0079B6B0).
     pub fn lifecycle(&self) -> Option<&Lifecycle> {
         match self.kind {
-            ObjectType::Creature => Some(&self.creature.lifecycle),
+            ObjectType::Creature => self.creature_data().map(|c| &c.lifecycle),
             ObjectType::Placeable => self.placeable.as_ref().map(|p| &p.lifecycle),
             ObjectType::Trigger => self.trigger.as_ref().map(|t| &t.lifecycle),
             _ => None,
@@ -579,7 +580,7 @@ impl Object {
     /// [`Self::lifecycle`], to change it.
     pub fn lifecycle_mut(&mut self) -> Option<&mut Lifecycle> {
         match self.kind {
-            ObjectType::Creature => Some(&mut self.creature.lifecycle),
+            ObjectType::Creature => self.creature_data_mut().map(|c| &mut c.lifecycle),
             ObjectType::Placeable => self.placeable.as_mut().map(|p| &mut p.lifecycle),
             ObjectType::Trigger => self.trigger.as_mut().map(|t| &mut t.lifecycle),
             _ => None,
@@ -605,7 +606,7 @@ impl Object {
             "name" => self.name.set(rest, value),
             "purse" => record::set(&mut self.purse, rest, value),
             // A creature's records: nothing for an object that is not one, as `GetCreatureById` answers for it.
-            "creature" => self.kind == ObjectType::Creature && self.creature.set_field(rest, value),
+            "creature" => self.creature_data_mut().is_some_and(|c| c.set_field(rest, value)),
             // A placeable's records: nothing for an object that is not one, as `GetPlaceableById` answers for it.
             "placeable" => self.placeable.as_mut().is_some_and(|p| p.set_field(rest, value)),
             // A trigger's records: nothing for an object that is not one.
@@ -633,7 +634,7 @@ impl Object {
             "scene" => record::get(&self.scene, rest),
             "name" => self.name.get(rest),
             "purse" => record::get(&self.purse, rest),
-            "creature" => (self.kind == ObjectType::Creature).then(|| self.creature.field(rest))?,
+            "creature" => self.creature_data()?.field(rest),
             "placeable" => self.placeable.as_ref()?.field(rest),
             "trigger" => self.trigger.as_ref()?.field(rest),
             "sound" => record::get(self.sound.as_ref()?, rest),

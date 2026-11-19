@@ -8,7 +8,8 @@ use crate::world::state::object::ObjectType;
 pub fn shown_in_room(world: &crate::world::World, creature: u32) -> bool {
     world.get(creature).is_some_and(|o| {
         o.shown_in_room
-            && (crate::game::party::membership::in_party(world, creature) || o.creature.concealment.stealth_mode == 0)
+            && (crate::game::party::membership::in_party(world, creature)
+                || o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0))
     })
 }
 

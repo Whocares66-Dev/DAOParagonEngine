@@ -187,7 +187,9 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
         // visibility's alpha, the one writer of the stored fade (+0x190) that a corpse's end leaves at 0: a creature shown
         // again (a pooled one taken, `SetActive` 0x00698CD0 -> `SetVisible(1)`) is drawn whole. The visibility's own alpha is
         // `Scene::alpha`, drawn beside the stored fade, so the stored fade goes back to none.
-        c.creature.decay.fade = None;
+        if let Some(cd) = c.creature_data_mut() {
+            cd.decay.fade = None;
+        }
     }
     let scene = &mut c.scene;
     if fades {
@@ -249,7 +251,9 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
     c.scene.settled = false;
     if shown {
         // The fade steps that follow end in `SetFade` (`UpdateFade` 0x00695A90): see [`set_visible`].
-        c.creature.decay.fade = None;
+        if let Some(cd) = c.creature_data_mut() {
+            cd.decay.fade = None;
+        }
     }
     world.track_visible(o);
 }
@@ -277,7 +281,9 @@ pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
     c.scene.shown = shown;
     if alpha > 0.0 {
         // `SetFade` with the whole alpha (0x00695C6E): the target is 1 or 0 (`FLD1`, `FLDZ` in 0x00695A60).
-        c.creature.decay.fade = None;
+        if let Some(cd) = c.creature_data_mut() {
+            cd.decay.fade = None;
+        }
     }
     c.scene.alpha = alpha;
     c.scene.settled = !shown;

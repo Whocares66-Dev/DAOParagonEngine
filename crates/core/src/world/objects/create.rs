@@ -43,9 +43,9 @@ impl Functions<'_> {
             if id != OBJECT_INVALID {
                 self.reset_pooled_creature(id);
                 if no_perm_death != 0
-                    && let Some(o) = self.game.world.get_mut(id)
+                    && let Some(c) = self.game.world.creature_mut(id)
                 {
-                    o.creature.profile.no_permanent_death = true;
+                    c.profile.no_permanent_death = true;
                 }
             }
             return id;
@@ -102,8 +102,10 @@ impl Functions<'_> {
                 }
                 let o = self.game.world.get_mut(id).expect("just added");
                 // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).
-                if let Some(t) = read.as_ref().filter(|_| k == ObjectType::Creature) {
-                    o.creature.morph_name = crate::animation::character::set_morph_name(&t.head_morph).to_owned();
+                if let Some(t) = read.as_ref()
+                    && let Some(c) = o.creature_data_mut()
+                {
+                    c.morph_name = crate::animation::character::set_morph_name(&t.head_morph).to_owned();
                 }
                 // The location's orientation vector as it is (`CCObject::SetOrientation` at 0x00669734), (0, 0, 0) for a
                 // default location's.
@@ -128,8 +130,10 @@ impl Functions<'_> {
                     template_abilities = t.abilities;
                     o.appearance = t.appearance;
 
-                    if let Some(range) = t.perception_range {
-                        o.creature.perception.set_range(range);
+                    if let Some(range) = t.perception_range
+                        && let Some(c) = o.creature_data_mut()
+                    {
+                        c.perception.set_range(range);
                     }
                     crate::world::area::load_template_dialog(o, &t.dialog);
                 }

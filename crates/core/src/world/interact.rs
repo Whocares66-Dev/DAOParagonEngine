@@ -126,7 +126,7 @@ pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) 
         || crate::gui::explore_actions::is_hostile(world, creature)
         || crate::game::party::membership::in_party(world, creature)
         || world.game_mode_controller.mode() != crate::gui::GameMode::Combat
-        || !o.creature.combat.state().is_out()
+        || o.creature_data().is_some_and(|c| !c.combat.state().is_out())
 }
 
 /// `GameModeExplore::UpdateHoverObject` (0x0070D170), from the explore (and combat) mode's update: the hover object after

@@ -1,7 +1,5 @@
 //! `CCCreature`'s small setters.
 
-use crate::world::state::object::ObjectType;
-
 /// `CCCreature::SetGender` (0x006A68C0, from SetCreatureGender 0x0065A470 at 0x0065A56E), after the gender is stored on the
 /// creature's appearance (`CAppearance::SetGender` at 0x006A68CF, the gender its caller stored): where the creature is
 /// the party's leader (party +0x1E8 against the creature's id, 0x006A68F2), the talk tables are ordered by its gender
@@ -25,10 +23,10 @@ pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
 /// host's: the change is queued for it ([`crate::world::World::statues`]). The update's statue block, which a statue skips, is the turn's
 /// [`Turn::statue_block`](crate::frame::Turn::statue_block). Nothing for a thing that is not a creature.
 pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
-    let Some(x) = world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
+    let Some(x) = world.creature_mut(o) else {
         return;
     };
-    x.creature.statue.is_statue = statue; // MOV byte [ESI + 0xC94], AL at 0x0069F4A9
+    x.statue.is_statue = statue; // MOV byte [ESI + 0xC94], AL at 0x0069F4A9
     if statue {
         // PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3: hard and and_static, a static command under way ended too.
         world.clear_all_commands_with(o, true, true);
@@ -59,10 +57,10 @@ pub fn set_animation_paused(world: &mut crate::world::World, o: u32, paused: boo
 /// (0x0065F490) and the creature's load, once for each entry of SavegameCreatureClassRankList (`CCCreature::LoadFromStruct`
 /// 0x006BE980, CALL 0x006BEF48). Anything not a creature: nothing.
 pub fn set_class_rank(world: &mut crate::world::World, creature: u32, class: i32, rank: i32) {
-    let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    let Some(o) = world.creature_mut(creature) else {
         return;
     };
-    let ranks = &mut o.creature.class_ranks;
+    let ranks = &mut o.class_ranks;
     match ranks.iter().position(|&(c, _)| c == class) {
         Some(at) if rank == 0 => {
             ranks.remove(at);

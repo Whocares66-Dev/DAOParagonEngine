@@ -338,8 +338,7 @@ impl World {
         self.vfx_removals.push((id, o.kind != ObjectType::Creature));
         // A creature that has a sound set (+0x980, its name's length, tested at 0x006BB3CD) lets its project go
         // (`SoundManager::UnloadProject` 0x005B8630, CALL 0x006BB3E4).
-        if o.kind == ObjectType::Creature
-            && let set = &o.creature.voice.sound_set
+        if let Some(set) = o.creature_data().map(|c| &c.voice.sound_set)
             && !set.is_empty()
         {
             self.sound_set_unloads.push((self.sound_set_loads.len(), set.clone()));
@@ -356,8 +355,8 @@ impl World {
         // An area of effect gone leaves no creature listed in it (the engine's creature drops the id at its next
         // crossing, GetObjectById answering none).
         if o.kind == ObjectType::AreaOfEffect {
-            for c in self.objects.values_mut() {
-                c.creature.regions.retain(|&a| a != id);
+            for c in self.objects.values_mut().filter_map(Object::creature_data_mut) {
+                c.regions.retain(|&a| a != id);
             }
         }
         if let Some(item) = &o.item {

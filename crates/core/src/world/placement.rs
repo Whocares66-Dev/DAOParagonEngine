@@ -566,7 +566,7 @@ impl Functions<'_> {
         {
             return false;
         }
-        self.game.world.area(object).is_some() && !o.creature.controller.is_ghost()
+        self.game.world.area(object).is_some() && o.creature_data().is_some_and(|c| !c.controller.is_ghost())
     }
 
     /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement

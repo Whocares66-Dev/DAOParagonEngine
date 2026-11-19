@@ -21,7 +21,6 @@ use crate::world::area_index;
 use crate::world::creature::nearest::Nearest;
 use crate::world::game::Data;
 use crate::world::properties;
-use crate::world::state::object::ObjectType;
 
 pub mod appearance;
 pub mod char_type;
@@ -95,9 +94,8 @@ pub(crate) fn get_nearest_objects(
     what: &Nearest,
 ) -> Vec<Value> {
     let seen = world
-        .get(from)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .map(|o| o.creature.perception.perceived().collect::<Vec<_>>())
+        .creature(from)
+        .map(|c| c.perception.perceived().collect::<Vec<_>>())
         .unwrap_or_default();
     let passes = |o: &crate::world::state::object::Object| {
         (o.is_active() || !what.tag.is_empty())

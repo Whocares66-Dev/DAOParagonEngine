@@ -30,9 +30,10 @@ pub fn equip_animation_event(o: &mut crate::world::state::object::Object, id: i3
 /// which the host that has the set does in its turn, in order with the creature's other tree orders
 /// ([`crate::world::properties::TreeOrder::WeaponTrees`]); a creature with no figure has nothing to move (0x006A591E).
 pub fn update_weapon_trees(o: &mut crate::world::state::object::Object, equip: bool, which: DrawnHand) {
-    o.creature.combat.set_weapons_drawn(equip, which);
-    o.creature
-        .tree_orders
+    // A `CCCreature` method: an object of another class has no hands to move.
+    let Some(c) = o.creature_data_mut() else { return };
+    c.combat.set_weapons_drawn(equip, which);
+    c.tree_orders
         .push(crate::world::properties::TreeOrder::WeaponTrees { equip });
 }
 
@@ -41,7 +42,7 @@ pub fn update_weapon_trees(o: &mut crate::world::state::object::Object, equip: b
 /// but the weapon hands' (0 and 1), where the events 3 and 4 are raised again to hang them; otherwise both hands go to
 /// sheathed (`UpdateWeaponTrees(0, 0)`).
 pub fn refresh_wielded_weapons(o: &mut crate::world::state::object::Object, slot: i32) {
-    if o.creature.combat.weapons_drawn() && !matches!(slot, 0 | 1) {
+    if o.creature_data().is_some_and(|c| c.combat.weapons_drawn()) && !matches!(slot, 0 | 1) {
         equip_animation_event(o, 3);
         equip_animation_event(o, 4);
     } else {
@@ -68,8 +69,12 @@ pub enum Recheck {
 /// template's byte (+0x0A), or `force`, the events 3 and 4 at once for a template that is drawn (the creature's load, 0x006C04C0
 /// at 0x006C061C; a look change, `SetItemMaterialType` 0x00756540); nothing for one that is not.
 pub fn recheck_instant(o: &mut crate::world::state::object::Object, force: bool) -> Recheck {
-    let template = o.creature.combat.keeps_weapons_drawn();
-    if o.creature.combat.weapons_drawn() == template && !force {
+    // A `CCCreature` method: an object of another class has nothing drawn to re-check.
+    let Some(c) = o.creature_data() else {
+        return Recheck::Same;
+    };
+    let template = c.combat.keeps_weapons_drawn();
+    if c.combat.weapons_drawn() == template && !force {
         return Recheck::Same;
     }
     if template {

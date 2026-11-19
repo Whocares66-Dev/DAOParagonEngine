@@ -12,7 +12,6 @@
 //! constructor's [`NO_CHAR_TYPE`] unless their template has the field.
 
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 
 /// The CharType of a creature whose template has none: the constructor's. `CCCreature::InitMembers` (0x006B4070) first
 /// writes 0xFF to the byte +0x7D4 (0x006B419A) and later 0 over it (0x006B453E), so a creature is made with 0, which its
@@ -24,7 +23,6 @@ impl World {
     /// other value, an object not a creature or none, false). The stored flag, not the controlled creature nor the
     /// party leader.
     pub fn is_hero(&self, o: u32) -> bool {
-        self.get(o)
-            .is_some_and(|o| o.kind == ObjectType::Creature && o.creature.profile.char_type == 1)
+        self.creature(o).is_some_and(|c| c.profile.char_type == 1)
     }
 }

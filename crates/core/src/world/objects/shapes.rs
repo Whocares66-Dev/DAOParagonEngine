@@ -251,14 +251,17 @@ impl Functions<'_> {
             area: OBJECT_INVALID,
             ..Location::default()
         };
-        let Some(me) = self.game.world.get(creator).filter(|o| o.kind == ObjectType::Creature) else {
+        let Some(me) = self.game.world.get(creator) else {
+            return none;
+        };
+        let Some(perception) = me.creature_data().map(|c| &c.perception) else {
             return none;
         };
         if self.game.world.get(me.area).is_none() {
             return none;
         }
         let (area, at) = (me.area, me.position);
-        let range = match me.creature.perception.range() {
+        let range = match perception.range() {
             r if r > 0.0 => r,
             _ => crate::game::combat::perception::DEFAULT_RANGE,
         };
@@ -276,7 +279,10 @@ impl Functions<'_> {
             crate::world::area::creature_tree::creatures_near(self.game.world, area, query, at, range)
                 .into_iter()
                 .filter_map(|id| self.game.world.get(id).map(|o| (id, o)))
-                .filter(|&(_, o)| o.creature.concealment.stealth_mode == 0 || at.distance(o.position) <= STEALTH_RADIUS)
+                .filter(|&(_, o)| {
+                    o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0)
+                        || at.distance(o.position) <= STEALTH_RADIUS
+                })
                 .map(|(id, o)| {
                     let hostile = crate::game::combat::hostile_to(self.game.world, creator, id);
                     (id, o.position, hostile, self.game.world.creature_dead(id))

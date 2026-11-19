@@ -11,7 +11,6 @@ use crate::game::Game;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
 use crate::world::creature::life;
 use crate::world::properties;
-use crate::world::state::object::ObjectType;
 
 /// The milliseconds between two regeneration steps, out of combat and in it (0x0071B0F5, 0x0071B101).
 const PERIOD_MS: f32 = 3000.0;
@@ -27,17 +26,19 @@ pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
     let world = &mut *game.world;
     let own_ms = world.update_ms(id, seconds * 1000.0);
     let Some(o) = world.get_mut(id) else { return };
-    if o.kind != ObjectType::Creature {
-        return;
-    }
+    let Some(c) = o.creature_data_mut() else { return };
     // In combat is the combat state equal to 1, not merely set (0x006BE80A to 0x006BE81A, `CMP dword [EAX],1; SETZ`).
-    let in_combat = o.creature.combat.is_in_combat();
+    let in_combat = c.combat.is_in_combat();
     let period = if in_combat { PERIOD_IN_COMBAT_MS } else { PERIOD_MS };
+    c.regenerate_ms += own_ms;
+    let mut steps = 0_u32;
+    while c.regenerate_ms > period {
+        c.regenerate_ms -= period;
+        steps += 1;
+    }
     let old_health = o.properties.current(HEALTH);
     let old_mana = o.properties.current(MANA_STAMINA);
-    o.creature.regenerate_ms += own_ms;
-    while o.creature.regenerate_ms > period {
-        o.creature.regenerate_ms -= period;
+    for _ in 0..steps {
         // Only a current strictly above 0 steps (`FLDZ; FCOMP; TEST AH, 0x5; JP` at 0x0071B1D2 to 0x0071B1DD): a NaN is
         // skipped as 0 is.
         if o.properties.current(HEALTH) > 0.0 {

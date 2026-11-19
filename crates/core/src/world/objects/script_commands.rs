@@ -404,7 +404,7 @@ impl World {
             // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes available
             // again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's +0x5D, the
             // Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the event sets).
-            let headless = self.get(o).is_some_and(|x| x.creature.decapitated);
+            let headless = self.creature(o).is_some_and(|c| c.decapitated);
             if !headless {
                 self.set_pool_available(o, true);
             }
@@ -456,10 +456,7 @@ impl World {
     pub(crate) fn deactivate_hostiles(&mut self) {
         for id in self.visible_order().to_vec() {
             let hostile = self.get(id).is_some_and(|o| {
-                o.kind == ObjectType::Creature
-                    && !self.creature_dead(id)
-                    && o.creature.hostility.is_hostile
-                    && o.is_active()
+                o.creature_data().is_some_and(|c| c.hostility.is_hostile) && !self.creature_dead(id) && o.is_active()
             });
             if hostile {
                 self.set_active(id, false);

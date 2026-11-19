@@ -9,6 +9,6 @@ use crate::world::World;
 pub fn is_pickable(world: &World, o: u32) -> bool {
     let Some(obj) = world.get(o) else { return false };
     let interactive = crate::world::interact::interactive(obj);
-    let stealth = obj.creature.concealment.stealth_mode != 0;
+    let stealth = obj.creature_data().is_some_and(|c| c.concealment.stealth_mode != 0);
     crate::gui::floaty_stats::is_pickable(interactive, stealth, in_party(world, o))
 }
