@@ -2981,14 +2981,14 @@ pub(super) fn to_area_load_steps(w: &mut World) -> bool {
 /// A save's kind: the post-campaign save's, which writes the epilogue's entry (`SaveKind::PostCampaign`).
 pub(super) const POST_CAMPAIGN: i32 = crate::save::ask::SaveKind::PostCampaign as i32;
 
-/// The post-campaign table (0x120, row 1) with its list cell and its area cell, each where given.
+/// The post-campaign table (post_game_save, row 1) with its list cell and its area cell, each where given.
 pub(super) fn post_campaign_names(list: Option<&str>, area: Option<&str>) -> crate::test_support::TableRows {
-    use crate::world::transition::{POST_CAMPAIGN_AREA_HASH, POST_CAMPAIGN_ENTRY_ROW, POST_CAMPAIGN_ENTRY_TABLE};
+    use crate::tables::post_game_save;
+    use crate::world::transition::POST_CAMPAIGN_ENTRY_ROW;
     let mut cells = crate::test_support::TableRows::default();
-    let list_hash = crate::world::transition::POST_CAMPAIGN_LIST_HASH;
-    for (hash, value) in [(list_hash, list), (POST_CAMPAIGN_AREA_HASH, area)] {
+    for (column, value) in [("AreaList", list), ("Area", area)] {
         if let Some(v) = value {
-            cells = cells.text_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW, v);
+            cells = cells.text(post_game_save::ID, column, POST_CAMPAIGN_ENTRY_ROW, v);
         }
     }
     cells
@@ -3001,18 +3001,23 @@ pub(super) fn post_campaign_place(
     orientation: [f32; 3],
     missing: &[usize],
 ) -> crate::test_support::TableRows {
-    use crate::world::transition::{
-        POST_CAMPAIGN_ENTRY_ROW, POST_CAMPAIGN_ENTRY_TABLE, POST_CAMPAIGN_ORIENTATION_HASHES,
-        POST_CAMPAIGN_POSITION_HASHES,
-    };
+    use crate::tables::post_game_save;
+    use crate::world::transition::POST_CAMPAIGN_ENTRY_ROW;
     let mut cells = crate::test_support::TableRows::default();
-    for (k, (hash, value)) in POST_CAMPAIGN_POSITION_HASHES.into_iter().zip(position).enumerate() {
+    for (k, (column, value)) in ["PositionX", "PositionY", "PositionZ"]
+        .into_iter()
+        .zip(position)
+        .enumerate()
+    {
         if !missing.contains(&k) {
-            cells = cells.float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW, value);
+            cells = cells.float(post_game_save::ID, column, POST_CAMPAIGN_ENTRY_ROW, value);
         }
     }
-    for (hash, value) in POST_CAMPAIGN_ORIENTATION_HASHES.into_iter().zip(orientation) {
-        cells = cells.float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW, value);
+    for (column, value) in ["OrientationX", "OrientationY", "OrientationZ"]
+        .into_iter()
+        .zip(orientation)
+    {
+        cells = cells.float(post_game_save::ID, column, POST_CAMPAIGN_ENTRY_ROW, value);
     }
     cells
 }
@@ -3048,14 +3053,14 @@ pub(super) fn save_entry(
     crate::world::transition::module_write_to_save_entry(w, kind, tables).map(|e| (e.area_list, e.area, e.creature))
 }
 
-/// The install's post-campaign entry table (`POST_CAMPAIGN_ENTRY_TABLE`) holding `cells`: its one row, as the shipped table
-/// has it, so the save's readers find the table.
+/// The install's post-campaign entry table (post_game_save) holding `cells`: its one row, as the shipped table has it, so
+/// the save's readers find the table.
 fn entry_table(cells: &crate::test_support::TableRows) -> crate::test_support::TableRows {
-    use crate::world::transition::{POST_CAMPAIGN_ENTRY_ROW, POST_CAMPAIGN_ENTRY_TABLE};
+    use crate::world::transition::POST_CAMPAIGN_ENTRY_ROW;
     let mut table = cells.clone();
     table
         .ids
-        .push((POST_CAMPAIGN_ENTRY_TABLE, vec![POST_CAMPAIGN_ENTRY_ROW]));
+        .push((crate::tables::post_game_save::ID, vec![POST_CAMPAIGN_ENTRY_ROW]));
     table
 }
 
