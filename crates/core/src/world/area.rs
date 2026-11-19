@@ -128,16 +128,14 @@ pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, 
 
 /// A template's conversation as its load keeps it: a creature's DialogResRef (`CCCreature::ReadFields` 0x006C06F0, read at
 /// 0x006C0B69) and a placeable's Conversation (`CCObject::ReadFields` 0x0069AAD0), each copied in lower case
-/// (`CResRef::CopyLowered` 0x00A2A090, the calls at 0x006C0B87 and 0x0069B21F) into the object's dialog (+0x3D8), with
-/// HasConversation's answer whether the name is set (`ForScript_HasConversation` 0x00A29F60 into +0x860, 0x006C0B98).
-/// `dialog` is empty for a template without the field or with an empty one, which on an object just made are the same:
-/// no dialog and no conversation.
+/// (`CResRef::CopyLowered` 0x00A2A090, the calls at 0x006C0B87 and 0x0069B21F) into the object's dialog (+0x3D8), which
+/// HasConversation asks ([`Dialog::is_set`](crate::world::state::object::Dialog::is_set)). `dialog` is empty for a
+/// template without the field or with an empty one, which on an object just made are the same: no dialog.
 pub fn load_template_dialog(o: &mut crate::world::state::object::Object, dialog: &str) {
     if dialog.is_empty() {
         return;
     }
-    o.insert_string("dialog", dialog.to_ascii_lowercase());
-    o.insert_state("has_conversation", 1);
+    o.dialog.conversation = dialog.to_ascii_lowercase();
 }
 
 /// What `CCObject::ReadFields` (0x0069AAD0) reads of an `.are` instance besides its template's fields: none where the instance
@@ -238,9 +236,8 @@ impl World {
         if let Some(dialog) = r.conversation.as_ref()
             && let Some(o) = self.get_mut(object)
         {
-            // HasConversation answers the resref's being set (the template load's `has_conversation`, level.rs).
-            o.insert_state("has_conversation", i32::from(!dialog.is_empty()));
-            o.insert_string("dialog", dialog.to_lowercase());
+            // An empty one is no conversation: HasConversation answers the resref's being set (`Dialog::is_set`).
+            o.dialog.conversation = dialog.to_lowercase();
         }
     }
 }
@@ -1206,15 +1203,15 @@ mod tests {
         assert_eq!(state["interaction.interactive"], 1);
     }
 
-    /// 0x006C0B87 (`CResRef::CopyLowered`) and 0x006C0B98: a found DialogResRef is the creature's dialog in lower case, and
-    /// HasConversation is then 1.
+    /// 0x006C0B87 (`CResRef::CopyLowered`): a found DialogResRef is the creature's dialog in lower case, and HasConversation
+    /// is then 1.
     #[test]
     fn read_fields_0x006c06f0_the_dialog_is_kept_in_lower_case_with_has_conversation() {
         let (mut world, id) = listened();
         load_template_dialog(world.get_mut(id).unwrap(), "PRE100_Duncan_Talk");
         let o = world.get(id).unwrap();
-        assert_eq!(o.strings.get("dialog").map(String::as_str), Some("pre100_duncan_talk"));
-        assert_eq!(o.state.get("has_conversation"), Some(&1));
+        assert_eq!(o.dialog.conversation, "pre100_duncan_talk");
+        assert!(o.dialog.is_set());
     }
 
     /// 0x006C0B6E: with no DialogResRef the copy and the HasConversation byte are both jumped past.
@@ -1223,8 +1220,8 @@ mod tests {
         let (mut world, id) = listened();
         load_template_dialog(world.get_mut(id).unwrap(), "");
         let o = world.get(id).unwrap();
-        assert!(!o.strings.contains_key("dialog"));
-        assert!(!o.state.contains_key("has_conversation"));
+        assert_eq!(o.dialog.conversation, "");
+        assert!(!o.dialog.is_set());
     }
 
     /// `CResRef::IsNotEmpty` (0x00A29F60) tests only the name's first byte (+0x21, `SETNZ` at 0x00A29F65): a name of one
@@ -1234,8 +1231,8 @@ mod tests {
         let (mut world, id) = listened();
         load_template_dialog(world.get_mut(id).unwrap(), "X");
         let o = world.get(id).unwrap();
-        assert_eq!(o.strings.get("dialog").map(String::as_str), Some("x"));
-        assert_eq!(o.state.get("has_conversation"), Some(&1));
+        assert_eq!(o.dialog.conversation, "x");
+        assert!(o.dialog.is_set());
     }
 
     /// `CResRef::IsNotEmpty` (0x00A29F60): an instance's empty Conversation over a template's set one is an empty resref,
@@ -1252,7 +1249,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        assert_eq!(w.get(c).unwrap().state.get("has_conversation"), Some(&0));
+        assert!(!w.get(c).unwrap().dialog.is_set());
     }
 
     /// A restored placeable stands between the rooms of the file's placeable at its place, whatever that one's template, and

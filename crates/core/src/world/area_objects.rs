@@ -119,6 +119,8 @@ pub struct Area {
     waiting_creatures: Vec<u32>,
     /// What the party has seen of the area's rooms, and the doors between them ([`crate::world::rooms::AreaRooms`]).
     pub(crate) rooms: crate::world::rooms::AreaRooms,
+    /// Its creature filter (+0x23C, [`crate::world::area_index::CreatureFilter`]).
+    pub(crate) creature_filter: crate::world::area_index::CreatureFilter,
 }
 
 impl Area {

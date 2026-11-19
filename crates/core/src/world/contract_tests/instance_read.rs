@@ -70,7 +70,7 @@ fn an_instances_fields_go_over_the_templates() {
         if block.is_destroyable.is_some() {
             assert!(!destroyable(&w, c), "{}", row.name);
             assert_eq!(state_of(&w, c, "protection.immortal"), Some(1), "{}", row.name);
-            assert_eq!(state_of(&w, c, "has_conversation"), Some(1), "{}", row.name);
+            assert!(w.get(c).unwrap().dialog.is_set(), "{}", row.name);
         }
     }
 }

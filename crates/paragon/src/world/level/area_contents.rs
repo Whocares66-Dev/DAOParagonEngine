@@ -315,8 +315,8 @@ fn make_area_object(world: &mut paragon_core::world::World, area: &crate::world:
         world.save_marks.area_built_from_tree(id);
     }
     // The area's minimum creature importance (+0x23C), which its save writes (`CCArea::WriteToSave` 0x00683C80).
-    if let (Some(min), Some(a)) = (area.min_importance, world.get_mut(id)) {
-        a.insert_state(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, min);
+    if let Some(min) = area.min_importance {
+        world.set_min_importance(id, min);
     }
     // The rooms the party had seen in it (field 0x3E92, read by `CCArea::Load` 0x0068B1B0).
     if area.saved_id.is_some() {
@@ -481,8 +481,8 @@ fn make_area_contents(
             if let Some(h) = o.placeable.as_mut() {
                 h.rooms.room_2 = placed.rooms.1;
             }
-            if bare {
-                o.insert_state(paragon_core::world::state::object::NO_MODEL, 1);
+            if bare && let Some(h) = o.placeable.as_mut() {
+                h.no_model = true;
             }
         }
         let template = {
@@ -490,13 +490,10 @@ fn make_area_contents(
             paragon_data::templates::template_script(&install.0, &format!("{}.utp", placed.template))
         };
         if let (Some(o), Some(t)) = (world.0.get_mut(object), template) {
-            // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, `CCObject::ReadFields`
-            // 0x0069AAD0), which BeginConversation with none named plays, and HasConversation's answer (paragon-core's
-            // has_conversation), which placeable_core asks before BeginConversation (the basement's talking statue).
-            if !t.dialog.is_empty() {
-                o.insert_string("dialog", t.dialog.clone());
-                o.insert_state("has_conversation", 1);
-            }
+            // sf-creatures: its conversation (the template's Conversation, the object's +0x3D8, in lower case:
+            // `CCObject::ReadFields` 0x0069AAD0, `CopyLowered` at 0x0069B21F), which BeginConversation with none named plays
+            // and HasConversation asks, which placeable_core asks before BeginConversation (the basement's talking statue).
+            paragon_core::world::area::load_template_dialog(o, &t.dialog);
             o.script = t.script;
             o.locals = t.locals;
             // Its Appearance, for its state controller (paragon-core's objects.rs).

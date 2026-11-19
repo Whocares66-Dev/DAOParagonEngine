@@ -1720,9 +1720,9 @@ pub(super) fn rotations(w: &World, o: u32) -> (crate::math::Quat, crate::math::Q
 
 /// A placeable whose model never loaded (the no-model mark).
 pub(super) fn modelless(w: &mut World, p: u32) {
-    w.get_mut(p)
-        .expect("the placeable")
-        .insert_state(crate::world::state::object::NO_MODEL, 1);
+    if let Some(h) = w.get_mut(p).expect("the placeable").placeable.as_mut() {
+        h.no_model = true;
+    }
 }
 
 /// The facing a creature loaded with `rotation` takes (`CCObject` +0x130 from the quaternion's Y axis, 0x00698F7C).
@@ -2333,7 +2333,7 @@ pub(super) fn from_template(w: &mut World, o: u32, script: &str, group: i32, off
     obj.protection.plot = true;
     obj.allegiance.group = group;
     obj.disabled_events.insert(off);
-    obj.insert_string("dialog", dialog.into());
+    obj.dialog.conversation = dialog.into();
 }
 
 /// An object's state value under `key`, as the script command that reads it answers.
@@ -2375,7 +2375,7 @@ pub(super) fn in_list_named(w: &mut World, area: u32, list: &str) {
 
 /// `o`'s dialog (its conversation's name), if it has one.
 pub(super) fn dialog_of(w: &World, o: u32) -> Option<String> {
-    w.get(o).expect("the object").strings.get("dialog").cloned()
+    Some(w.get(o).expect("the object").dialog.conversation.clone())
 }
 
 /// Whether `o` may be destroyed (its destroyable byte).

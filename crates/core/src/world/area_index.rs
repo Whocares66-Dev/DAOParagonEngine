@@ -151,8 +151,30 @@ pub fn importance_filter_matches(importance: i32, area_min_importance: i32, mode
     }
 }
 
-/// The area object's state key for its minimum creature importance (`CCArea` +0x23C, saved as `AreaMinImportance`, field 0x3E94).
-pub const AREA_MIN_IMPORTANCE: &str = "area_min_importance";
+/// An area's creature filter (`CCArea`): what the importance of the creatures it takes from its file and a save is held to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CreatureFilter {
+    /// The minimum importance (+0x23C): set by the area's choice of its creatures (`CCArea::ReadCreatureList` 0x00683820,
+    /// [`CreatureSelection::area_min`]); none before it. A save writes it as `AreaMinImportance` (`CCArea::WriteToSave`
+    /// 0x00683C80, the field 0x3E94 at 0x00684092).
+    pub min_importance: Option<i32>,
+}
+
+crate::record! { CreatureFilter {
+    min_importance: MaybeInt, save AREA_MIN_CREATURE_IMPORTANCE I32;
+} }
+
+impl crate::world::World {
+    /// `area`'s creature filter, as made where its lists hold nothing yet.
+    pub fn creature_filter(&self, area: u32) -> CreatureFilter {
+        self.area_lists(area).map(|a| a.creature_filter).unwrap_or_default()
+    }
+
+    /// `area`'s minimum importance set, as its choice of its creatures leaves it (`CCArea::ReadCreatureList` 0x00683820).
+    pub fn set_min_importance(&mut self, area: u32, min: i32) {
+        self.area_entry(area).creature_filter.min_importance = Some(min);
+    }
+}
 
 /// Which creatures an area takes from its file and from a save (`CCArea::ReadCreatureList` 0x00683820): the area's minimum
 /// importance (+0x23C) is 1 when the graphics detail (`VideoOptions.GraphicsDetailLevel`, client options +0x4F0, read at the

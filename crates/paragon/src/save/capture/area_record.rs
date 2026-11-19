@@ -36,10 +36,7 @@ pub(crate) fn area_of(
             .cloned()
             .unwrap_or_default(),
         // AreaMinImportance (0x3E94) from the area's +0x23C (0x00684092).
-        min_creature_importance: a
-            .state
-            .get(paragon_core::world::area_index::AREA_MIN_IMPORTANCE)
-            .copied(),
+        min_creature_importance: world.creature_filter(area).min_importance,
         // The rooms the party has seen in it (+0x460, field 0x3E92), which the area keeps.
         rooms_viewed: world
             .rooms_ever_seen(area)
@@ -132,10 +129,7 @@ mod tests {
             saved.creatures.iter().map(|c| c.id).collect::<Vec<_>>(),
             [second, first]
         );
-        world
-            .get_mut(area)
-            .unwrap()
-            .insert_state(paragon_core::world::area_index::AREA_MIN_IMPORTANCE, FIXTURE_MIN);
+        world.set_min_importance(area, FIXTURE_MIN);
         let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
         assert_eq!(saved.min_creature_importance, Some(FIXTURE_MIN));
     }

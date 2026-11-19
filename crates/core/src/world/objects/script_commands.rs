@@ -101,8 +101,6 @@ pub(crate) const FIELDS: &[(u16, u16, &str, i32)] = &[
     (PRINT_INTEGER, 751, "map_marker.plot_giver", 0),
     // SetPlaceableHealth 0x0065A250 (`script_commands::set_health`: the object's slot 0x124, a creature's or a placeable's).
     (PRINT_INTEGER, 234, HEALTH_PATH, 0),
-    // Whether a conversation is set on it (the template's, which the host says; ForScript_HasConversation 0x00A29F60 reads the byte +0x21).
-    (HAS_CONVERSATION, 0, "has_conversation", 0),
     // Its name's string id; -1 where the host gives none.
     (GET_NAME_STRREF, 0, "name.strref", -1),
 ];
@@ -135,9 +133,8 @@ pub(crate) const PLACEABLE_ONLY: &[u16] = &[
     GET_PLACEABLE_POPUP_TEXT,
 ];
 
-/// The fields whose getters answer 0 for anything not a `CCObject` (HasConversation,
-/// GetNameStrref).
-pub(crate) const OBJECT_ONLY: &[u16] = &[HAS_CONVERSATION, GET_NAME_STRREF];
+/// The fields whose getters answer 0 for anything not a `CCObject` (GetNameStrref; HasConversation's own handler alike).
+pub(crate) const OBJECT_ONLY: &[u16] = &[GET_NAME_STRREF];
 
 /// What `GetPlaceableState` (0x0065F590, placeables.md) answers for an object that is not a
 /// placeable.

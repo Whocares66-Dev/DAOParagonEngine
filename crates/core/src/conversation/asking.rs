@@ -34,12 +34,8 @@ pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) 
 /// An object's own conversation (`CCObject` +0x3D8, the template's `Conversation` lowered, `CCObject::ReadFields` 0x0069AAD0;
 /// a creature's DialogResRef): none where it has none.
 pub fn conversation_resref(world: &World, id: u32) -> Option<&str> {
-    world
-        .get(id)?
-        .strings
-        .get("dialog")
-        .map(String::as_str)
-        .filter(|d| !d.is_empty())
+    let dialog = &world.get(id)?.dialog;
+    dialog.is_set().then_some(dialog.conversation.as_str())
 }
 
 /// Every object with a conversation of its own ([`conversation_resref`]), in id order.

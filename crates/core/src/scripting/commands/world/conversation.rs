@@ -36,6 +36,16 @@ impl Functions<'_> {
         Ok(())
     }
 
+    // HasConversation (0x0065DB60, DAOLib dev/script_commands/dialog.md): `GetObjectById` (0x005D5BE0, the call at
+    // 0x0065DB95: an object not there, an area, the module or the party answers 0), then `CResRef::IsNotEmpty` (0x00A29F60)
+    // of its dialog (+0x3D8, 0x0065DB9E).
+    pub(crate) fn has_conversation(&mut self, m: &mut Machine) -> Result<(), String> {
+        let o = m.pop_object()?;
+        let set = self.game.world.object(o).is_some_and(|o| o.dialog.is_set());
+        m.push(Value::Int(set.into()));
+        Ok(())
+    }
+
     // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
     pub(crate) fn begin_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginConversation(oInitiator, oTarget, rDialogFile): the name cut at its first '.', the initiator the

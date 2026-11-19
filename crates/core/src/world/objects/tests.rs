@@ -626,7 +626,7 @@ fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
     let (module, party) = (world.module(), world.party());
     for o in [area, module, party] {
         if let Some(x) = world.get_mut(o) {
-            x.insert_state("has_conversation", 1);
+            x.dialog.conversation = "own".into();
         }
         assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(o)]), [I(0)]);
     }
@@ -831,8 +831,8 @@ fn read_fields_0x006c06f0_a_made_creature_keeps_its_templates_dialog_in_lower_ca
     let area = area_with(&mut world);
     let talker = create(&mut world, area, "talker.utc", "", 1);
     let o = world.get(talker).unwrap();
-    assert_eq!(o.strings.get("dialog").map(String::as_str), Some("pre100_talker_main"));
-    assert_eq!(o.state.get("has_conversation"), Some(&1));
+    assert_eq!(o.dialog.conversation, "pre100_talker_main");
+    assert!(o.dialog.is_set());
 }
 
 /// The name `CAppearance::SaveToStruct` (0x00748E90) writes is the one the template's read gave the appearance
@@ -895,8 +895,8 @@ fn create_reads_its_template_and_spawns() {
     assert!(o.abilities.holds(90081) && o.abilities.holds(90102));
     assert_eq!(crate::test_support::creature_data(o).perception.range(), 30.0);
     assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
-    assert_eq!(o.strings.get("dialog").map(String::as_str), Some("bhm600_demon_new"));
-    assert_eq!(o.state.get("has_conversation"), Some(&1));
+    assert_eq!(o.dialog.conversation, "bhm600_demon_new");
+    assert!(o.dialog.is_set());
     // Its template's sound set, as its set and its default (0x006C06F0).
     assert_eq!(
         crate::test_support::creature_data(o).voice.sound_set,
@@ -2065,7 +2065,8 @@ fn begin_conversation_answers_whether_the_file_opens() {
     world
         .get_mut(talker)
         .unwrap()
-        .insert_string("dialog", "talker_own".into());
+        .dialog
+        .conversation = "talker_own".into();
     assert_eq!(ask(&mut world, ""), [Value::Int(1)]);
     assert_eq!(
         ask(&mut world, "missing.dlg"),
@@ -2108,7 +2109,7 @@ fn talker_and_initiator(world: &mut World) -> (u32, u32) {
     let area = area_with(world);
     let talker = world.add(ObjectType::Creature, "talker", "talker", area, Vec3::ZERO);
     world.set_dead_for_test(talker, false);
-    world.get_mut(talker).unwrap().insert_string("dialog", "own".into());
+    world.get_mut(talker).unwrap().dialog.conversation = "own".into();
     let initiator = world.add(ObjectType::Creature, "asker", "asker", area, Vec3::new(1.0, 0.0, 0.0));
     world.set_dead_for_test(initiator, false);
     (talker, initiator)
@@ -2228,7 +2229,7 @@ fn begin_conversation_0x0065d9a0_of_an_area_answers_0() {
     let (_, initiator) = talker_and_initiator(&mut world);
     let area = world.add(ObjectType::Area, "a2", "a2", world.module(), Vec3::ZERO);
     world.set_dead_for_test(area, false);
-    world.get_mut(area).unwrap().insert_string("dialog", "own".into());
+    world.get_mut(area).unwrap().dialog.conversation = "own".into();
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, area, ""),
         [Value::Int(0)]

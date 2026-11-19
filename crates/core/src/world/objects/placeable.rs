@@ -80,6 +80,10 @@ pub struct Placeable {
     pub base_type: Option<i32>,
     /// Its first entry (+0x6D0): 0 as made (0x0074ECB0).
     pub lifecycle: crate::world::state::object::Lifecycle,
+    /// Whether it has no model: its appearance's ModelName is empty (a body bag's too), so its model holder never answers
+    /// one (`CCObject::GetAnimation` 0x0069A000, the `CALL EAX` of slot 0x60 at 0x00697F4A in `SaveToStruct` 0x00697EE0).
+    /// Off as made; set by the host that draws it, which reads the appearance.
+    pub no_model: bool,
     /// Its use points (+0x698): where its model's use-point nodes stood, in the game's space, when the model was made
     /// (`CCPlaceable::CollectNodePoints` 0x00751EA0,
     /// [`collect_node_points`](crate::scripting::commands::Functions::collect_node_points)), in the model's order; none as
@@ -329,6 +333,7 @@ impl Placeable {
             ("labels", Value::Record(view(&self.labels))),
             ("base_type", Value::MaybeInt(self.base_type)),
             ("lifecycle", Value::Record(view(&self.lifecycle))),
+            ("no_model", Value::Flag(self.no_model)),
         ]
     }
 
@@ -352,6 +357,13 @@ impl Placeable {
                 }
                 _ => false,
             },
+            "no_model" => match value.as_flag() {
+                Some(b) => {
+                    self.no_model = b;
+                    true
+                }
+                None => false,
+            },
             _ => false,
         }
     }
@@ -369,6 +381,7 @@ impl Placeable {
             "labels" => get(&self.labels, rest),
             "lifecycle" => get(&self.lifecycle, rest),
             "base_type" => Some(crate::world::state::record::Value::MaybeInt(self.base_type)),
+            "no_model" => Some(crate::world::state::record::Value::Flag(self.no_model)),
             _ => None,
         }
     }

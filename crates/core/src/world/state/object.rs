@@ -281,6 +281,8 @@ pub struct Object {
     pub name: TlkString,
     /// Its purse and its backpack's size, where its items are kept in an `Inventory` or an `ItemRepository`.
     pub purse: Purse,
+    /// Its own conversation.
+    pub dialog: Dialog,
     /// The keys a write by name was refused, because a record owns them ([`Object::insert_state`]), for the host's log;
     /// it goes with the state kept by name.
     pub refused: Vec<&'static str>,
@@ -510,6 +512,31 @@ impl Purse {
     }
 }
 
+/// An object's own conversation (`CCObject` +0x3D8, a `CResRef`): what BeginConversation with no name given opens
+/// (`CCObject::BeginConversation` 0x006976B0) and what HasConversation asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dialog {
+    /// The resref, in lower case: empty as made; its template's `Conversation` (`CCObject::ReadFields` 0x0069AAD0,
+    /// `CResRef::CopyLowered` at 0x0069B21F) or a creature's `DialogResRef` (`CCCreature::ReadFields` 0x006C06F0, the copy
+    /// at 0x006C0B87), then an area instance's `Conversation` over it. No save writes it (`CCObject::SaveToStruct`
+    /// 0x00697EE0, `CCCreature::SaveToStruct` 0x006B2470, `CCPlaceable::SaveToStruct` 0x0074D600 have no +0x3D8): a loaded
+    /// object has its template's.
+    pub conversation: String,
+}
+
+crate::record! { Dialog {
+    // CCObject::ReadFields 0x0069AAD0 "Conversation" (0x0069B1F6); a creature's own reader adds "DialogResRef".
+    conversation: Text, template "Conversation" Text;
+} }
+
+impl Dialog {
+    /// `CResRef::IsNotEmpty` (0x00A29F60): whether the resref's first byte (+0x21) is set, HasConversation's answer
+    /// (0x0065DB60, the call on +0x3D8 at 0x0065DBA4).
+    pub fn is_set(&self) -> bool {
+        !self.conversation.is_empty()
+    }
+}
+
 /// A store's backpack limit: -1, unlimited (`Store::ReadFields` 0x007EBDD0).
 pub const STORE_UNLIMITED_SLOTS: i32 = -1;
 
@@ -542,6 +569,7 @@ impl Object {
             ("scene", R(view(&self.scene))),
             ("name", record::Value::Tlk(self.name.clone())),
             ("purse", R(view(&self.purse))),
+            ("dialog", R(view(&self.dialog))),
         ]
         .into_iter()
         .chain(
@@ -617,6 +645,7 @@ impl Object {
             "scene" => record::set(&mut self.scene, rest, value),
             "name" => self.name.set(rest, value),
             "purse" => record::set(&mut self.purse, rest, value),
+            "dialog" => record::set(&mut self.dialog, rest, value),
             // A creature's records: nothing for an object that is not one, as `GetCreatureById` answers for it.
             "creature" => self.creature_data_mut().is_some_and(|c| c.set_field(rest, value)),
             // A placeable's records: nothing for an object that is not one, as `GetPlaceableById` answers for it.
@@ -646,6 +675,7 @@ impl Object {
             "scene" => record::get(&self.scene, rest),
             "name" => self.name.get(rest),
             "purse" => record::get(&self.purse, rest),
+            "dialog" => record::get(&self.dialog, rest),
             "creature" => self.creature_data()?.field(rest),
             "placeable" => self.placeable.as_ref()?.field(rest),
             "trigger" => self.trigger.as_ref()?.field(rest),
@@ -771,7 +801,7 @@ impl Object {
     /// answers them, level 1 always set.
     ///
     /// Left: the 0 it answers an object with no model (0x0069525A). Its one caller is `SaveLodState` (0x006952A0), whose one
-    /// caller is `Conversation::BindLookAt` (0x007F2460), and that cannot bind a placeable with no model ([`NO_MODEL`]): for
+    /// caller is `Conversation::BindLookAt` (0x007F2460), and that cannot bind a placeable with no model ([`Placeable::no_model`](crate::world::objects::placeable::Placeable::no_model)): for
     /// the object its slot 0x24 (`AsPlaceable`) answers it reads through `CCObject::GetModelObject` (0x006958D0), null
     /// without a model, with no test (0x007F26A5..0x007F26AC). Any other kind without a model has no levels that anything
     /// reads, and `SetUnavailableLevels` (0x00695220) stores none for it.
@@ -849,14 +879,15 @@ impl Object {
     /// (`OnModelReady` 0x00751FB0 at 0x00752015), so it writes the file's quaternion until it is turned, then that pitch and roll under the
     /// new yaw. The model is not kept here: a placeable whose vector is still its loaded quaternion's Y axis has not been
     /// turned since, which is what the save can see (a turn to the very same vector gives back the same quaternion to a
-    /// rounding). Whether the holder answers an object (the `CALL EAX` of slot 0x60 at 0x00697F4A, `CCObject::GetAnimation` 0x0069A000, the pointer the model's load stores) is the model's being made: a placeable whose appearance has no model (an empty ModelName, a body bag) never has one, which the host marks with [`NO_MODEL`] and which is saved as any object without a model; one that has is saved after its area's load, in the explore mode, with its model (the orientation enters at 0x00752015, when `OnModelReady`'s callback says it loaded).
+    /// rounding). Whether the holder answers an object (the `CALL EAX` of slot 0x60 at 0x00697F4A, `CCObject::GetAnimation` 0x0069A000, the pointer the model's load stores) is the model's being made: a placeable whose appearance has no model (an empty ModelName, a body bag) never has one, which the host marks on the placeable
+    /// ([`Placeable::no_model`](crate::world::objects::placeable::Placeable::no_model)) and which is saved as any object without a model; one that has is saved after its area's load, in the explore mode, with its model (the orientation enters at 0x00752015, when `OnModelReady`'s callback says it loaded).
     pub fn saved_rotation(&self) -> crate::math::Quat {
         use crate::math::Quat;
         let v = self.orientation;
         let yaw = v.to_angle();
         match self.kind {
             ObjectType::Creature => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0),
-            ObjectType::Placeable if self.state.contains_key(NO_MODEL) => {
+            ObjectType::Placeable if self.placeable.as_ref().is_some_and(|p| p.no_model) => {
                 Quat::from_yaw_pitch_roll(yaw, v.elevation(), 0.0)
             }
             ObjectType::Placeable if self.rotation.y_axis() == v => self.rotation,
@@ -888,9 +919,6 @@ impl Object {
         self.kind.is_object() && self.removal.destroyable
     }
 }
-
-/// The state key of a placeable that has no model (its appearance's ModelName is empty), set by the host that draws it.
-pub const NO_MODEL: &str = "no_model";
 
 impl World {
     /// A made object put as `CCObject`'s constructor leaves it (0x00699670): the visible byte (+0x1AC) clear (0x00699841), so
