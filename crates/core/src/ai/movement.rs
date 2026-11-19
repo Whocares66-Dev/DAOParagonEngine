@@ -26,7 +26,7 @@ mod contract_tests;
 use crate::ai::ai_slice::SECONDS_PER_MS;
 use crate::animation::clip_set::WeightTween;
 use crate::conversation::cutscene;
-use crate::scripting::commands::Functions;
+use crate::game::Game;
 use crate::scripting::delivery;
 use crate::world::state::object::ObjectType;
 use std::cmp::Ordering;
@@ -1112,7 +1112,7 @@ pub fn controller_included(o: &crate::world::state::object::Object) -> bool {
 impl World {
     /// `CCCreature::EndManualPlacement` (0x006BA870, the creature's slot +0x178): where +0x420 is set it is cleared and the creature
     /// snapped to the ground (`SnapToGround(0)`), which the host's pass asks of the walk grid (`World::placement_snaps`,
-    /// `Functions::snap_ended_placements`).
+    /// [`snap_ended_placements`]).
     pub fn end_manual_placement(&mut self, creature: u32) {
         let Some(o) = self.get_mut(creature) else { return };
         if std::mem::take(&mut o.placement.manual) && !self.placement_snaps.contains(&creature) {
@@ -1121,21 +1121,19 @@ impl World {
     }
 }
 
-impl crate::scripting::commands::Functions<'_> {
-    /// The snaps the ended manual placements asked for (`SnapToGround(0)` in `EndManualPlacement` 0x006BA870): each creature put on
-    /// the ground under it where that is elsewhere.
-    pub fn snap_ended_placements(&mut self) {
-        for creature in std::mem::take(&mut self.game.world.placement_snaps) {
-            let Some(at) = self.game.world.get(creature).map(|o| o.position) else {
-                continue;
-            };
-            let snapped = crate::world::placement::snap_placement(self.game.world, self.game.tables(), creature, at);
-            if snapped != at {
-                if let Some(o) = self.game.world.get_mut(creature) {
-                    o.position = snapped;
-                }
-                self.game.world.place(creature);
+/// The snaps the ended manual placements asked for (`SnapToGround(0)` in `EndManualPlacement` 0x006BA870): each creature put on
+/// the ground under it where that is elsewhere.
+pub fn snap_ended_placements(game: &mut Game<'_>) {
+    for creature in std::mem::take(&mut game.world.placement_snaps) {
+        let Some(at) = game.world.get(creature).map(|o| o.position) else {
+            continue;
+        };
+        let snapped = crate::world::placement::snap_placement(game.world, game.tables(), creature, at);
+        if snapped != at {
+            if let Some(o) = game.world.get_mut(creature) {
+                o.position = snapped;
             }
+            game.world.place(creature);
         }
     }
 }
@@ -1223,25 +1221,24 @@ pub const OBSTACLE_REACH: f32 = 6.0;
 /// `Controller::move` 0x10005FC0's in nxcharacter.dll (DAOLib dev/PATHFINDING.md), read. The creatures farther than
 /// [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them.
 pub fn obstacles(
-    f: &Functions,
+    game: &Game<'_>,
     object: u32,
     positions: &HashMap<u32, Vec3>,
     toward: Vec2,
 ) -> Vec<(Vec3, crate::world::placement::Controller)> {
-    let Some(area) = f.game.world.get(object).map(|o| o.area) else {
+    let Some(area) = game.world.get(object).map(|o| o.area) else {
         return Vec::new();
     };
     // The area's scene's creatures as the frame's rebuild found them (perception.rs's `SceneCreatures`), not a walk over the
     // world: `Controller::move` meets the controllers of the mover's own scene.
-    f.game
-        .world
+    game.world
         .scene_creatures
         .of(area)
         .iter()
         .copied()
         .filter(|&id| id != object)
         .filter_map(|id| {
-            let o = f.game.world.get(id)?;
+            let o = game.world.get(id)?;
             // The controller's flag as last applied (ApplyControllerInteraction 0x0069EB60), not the creature's state now: an
             // EXCLUDEd controller (a count with a low byte of 0, or hidden when applied) is met by no sweep.
             if o.kind != ObjectType::Creature || o.area != area || !controller_included(o) {
@@ -1251,7 +1248,7 @@ pub fn obstacles(
             ((feet.x - toward.x).hypot(feet.y - toward.y) <= OBSTACLE_REACH).then(|| {
                 (
                     feet,
-                    crate::world::placement::controller_of(f.game.world, f.game.tables(), id),
+                    crate::world::placement::controller_of(game.world, game.tables(), id),
                 )
             })
         })
@@ -2286,7 +2283,7 @@ mod controller_tests {
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let met = |w: &mut crate::world::World| {
             let f = crate::scripting::delivery::functions(w);
-            obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
+            obstacles(&f.game, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
                 .iter()
                 .map(|(at, _)| *at)
                 .collect::<Vec<_>>()
@@ -2324,7 +2321,7 @@ mod controller_tests {
                 crate::world::rooms::RoomMask::ALL
             });
             let f = crate::scripting::delivery::functions(w);
-            obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0)).len()
+            obstacles(&f.game, walker, &HashMap::new(), Vec2::new(1.0, 0.0)).len()
         };
         crate::test_support::set_health(&mut w, other, 10.0);
         // The world's own hero is shown and has a controller too (nothing reads health: only the visible byte and the count).
@@ -2499,7 +2496,7 @@ mod controller_tests {
         let meets_other = |w: &mut crate::world::World| {
             let f = crate::scripting::delivery::functions(w);
             let at = f.game.world.get(other).unwrap().position;
-            obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
+            obstacles(&f.game, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
                 .iter()
                 .any(|(feet, _)| *feet == at)
         };

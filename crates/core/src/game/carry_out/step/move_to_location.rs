@@ -468,7 +468,7 @@ fn take_move_target<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, h
     } else if strafes {
         let goal = w.path.last().copied().unwrap_or(here);
         let target = delivery::through_functions(cx.game, |f| {
-            strafe::within_approach_range(f, object, goal, false, w.move_target.is_some())
+            strafe::within_approach_range(&mut f.game, object, goal, false, w.move_target.is_some())
         });
         w.take_move_target(target);
     }
@@ -498,7 +498,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     let mut blocked = host.parts().0.blocked;
     let verdict = delivery::through_functions(cx.game, |f| {
         in_way::step(
-            f,
+            &mut f.game,
             object,
             here,
             next - here,

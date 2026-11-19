@@ -254,7 +254,7 @@ pub(crate) fn drive_leader(
     // `Drive` (0x007A8C20, 0x007A8F3A) asks 0x007A3810 about the creatures in the way of its direction each frame: a party
     // member there is pushed aside (a move to a safe spot beside the line), as for a move's walk (`in_way::judge`).
     paragon_core::ai::in_way::drive(
-        &mut f,
+        &mut f.game,
         object.0,
         at.translation.core(),
         step.direction.extend(0.0),
@@ -268,7 +268,7 @@ pub(crate) fn drive_leader(
         let ahead = at.translation + apply.facing.glam().extend(0.0) * paragon_core::ai::strafe::DRIVE_AHEAD;
         let target = walker.strafe.and_then(|_| {
             paragon_core::ai::strafe::within_approach_range(
-                &mut f,
+                &mut f.game,
                 object.0,
                 ahead.core(),
                 true,

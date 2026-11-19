@@ -531,7 +531,7 @@ fn the_drive_pushes_an_idle_member_in_its_way_aside() {
     rebuild_trees(&mut w);
     let tables = PushTables::even();
     on_game(&mut w, Some(&tables), |f| {
-        crate::ai::in_way::drive(f, walker, at, Vec3::Y, &|_, _| false, &|_, _, _| true)
+        crate::ai::in_way::drive(&mut f.game, walker, at, Vec3::Y, &|_, _| false, &|_, _, _| true)
     });
     assert_eq!(queued_kinds(&w, one), [MOVE_TO_LOCATION]);
     assert!(

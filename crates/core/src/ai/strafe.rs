@@ -12,8 +12,8 @@
 //!   the strafe's forward or backward flag and the weight `s`, and its side by the sign of their cross product;
 //!   `UpdateStrafeWeights` (0x00A6B9B0) sets the six leaves of the combat movement tree by them: [`weights`].
 
+use crate::game::Game;
 use crate::math::Vec3;
-use crate::scripting::commands::Functions;
 use crate::world::World;
 
 /// The range a melee creature takes its target as the move target from, beyond both its personal space and the target's (the
@@ -48,21 +48,18 @@ fn combat_state(world: &World, o: u32) -> crate::game::combat::combat_data::Comb
 /// creature and `point` are to be nearer than that to the target's place in 3-D, and with `check_facing` the direction to
 /// `point` must not point away from the one to the target (a negative dot product fails). Answers the target.
 pub fn within_approach_range(
-    f: &mut Functions<'_>,
+    game: &mut Game<'_>,
     me: u32,
     point: Vec3,
     check_facing: bool,
     has_target: bool,
 ) -> Option<u32> {
     // `IsInCombat` (0x006A83A7) compares the combat state with 1 exactly.
-    if !combat_state(f.game.world, me).is_in_combat() {
+    if !combat_state(game.world, me).is_in_combat() {
         return None;
     }
-    let (o, target) = (
-        f.game.world.get(me)?,
-        f.game.world.creature(me)?.combat.attack_target()?,
-    );
-    let t = f.game.world.get(target)?;
+    let (o, target) = (game.world.get(me)?, game.world.creature(me)?.combat.attack_target()?);
+    let t = game.world.get(target)?;
     let here = o.position;
     // Slot 0x6C of the target's +0x70 (0x006A83D9) is `CCObject::IsActive` (0x00699FA0): active, no deactivation pending.
     if !t.is_active() {
@@ -72,17 +69,17 @@ pub fn within_approach_range(
     // 0.0), else, for a creature (its slot 0x10 cast, 0x006A8418), its nearest usable ring from the creature (0x006A842B).
     let ring = match t.kind {
         crate::world::state::object::ObjectType::Creature => {
-            crate::game::combat::melee_ring::nearest_usable_ring(f.game.world, target, here)
+            crate::game::combat::melee_ring::nearest_usable_ring(game.world, target, here)
         }
         _ => None,
     };
     let (place, radius) = ring.unwrap_or_else(|| {
         (
             t.position,
-            crate::game::combat::attack::reach::space_of_target(f.game.world, f.game.tables(), target),
+            crate::game::combat::attack::reach::space_of_target(game.world, game.tables(), target),
         )
     });
-    if crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, me) {
+    if crate::game::combat::attack::reach::has_ranged_weapon(game, me) {
         return None;
     }
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };
@@ -90,8 +87,8 @@ pub fn within_approach_range(
     let reach = (f64::from(extra)
         + f64::from(radius)
         + f64::from(crate::game::combat::attack::reach::per_space(
-            f.game.world,
-            f.game.tables(),
+            game.world,
+            game.tables(),
             me,
         ))) as f32;
     let limit = reach * reach;
@@ -343,7 +340,7 @@ mod tests {
         {
             let mut f = crate::scripting::delivery::functions(&mut w);
             assert_eq!(
-                within_approach_range(&mut f, hero, toward, true, false),
+                within_approach_range(&mut f.game, hero, toward, true, false),
                 None,
                 "not in combat"
             );
@@ -353,21 +350,21 @@ mod tests {
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         w.get_mut(foe).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, toward, true, false), Some(foe));
+        assert_eq!(within_approach_range(&mut f.game, hero, toward, true, false), Some(foe));
         // Away from the target: the facing check fails it; unchecked (a move's goal) it holds.
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(-0.1, 0.0, 0.0), true, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(-0.1, 0.0, 0.0), true, false),
             None
         );
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(-0.1, 0.0, 0.0), false, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(-0.1, 0.0, 0.0), false, false),
             Some(foe)
         );
         drop(f);
         // Far beyond the range (the foe's ring and both radii and the 1.5 m): no, hysteresis or not.
         w.get_mut(foe).unwrap().position = Vec3::new(30.0, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, toward, true, true), None);
+        assert_eq!(within_approach_range(&mut f.game, hero, toward, true, true), None);
     }
 
     /// The gate is per creature, not the controlled one's: an enemy in combat whose attack target is a party member takes it as
@@ -384,7 +381,7 @@ mod tests {
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
+            within_approach_range(&mut f.game, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
             None,
             "no attack target"
         );
@@ -394,7 +391,7 @@ mod tests {
             .set_attack_target(Some(hero));
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
+            within_approach_range(&mut f.game, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
             Some(hero)
         );
         drop(f);
@@ -402,7 +399,7 @@ mod tests {
         w.get_mut(hero).unwrap().active = false;
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
+            within_approach_range(&mut f.game, foe, Vec3::new(0.9, 0.0, 0.0), true, false),
             None
         );
     }
@@ -422,7 +419,7 @@ mod tests {
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             Some(foe)
         );
         drop(f);
@@ -431,7 +428,7 @@ mod tests {
             .set_state(crate::game::combat::combat_data::CombatState::from_script(2));
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             None
         );
     }
@@ -481,7 +478,7 @@ mod tests {
         for id in f.game.world.ids() {
             crate::game::combat::melee_ring::create_melee_rings(f.game.world, f.game.tables(), id);
         }
-        within_approach_range(&mut f, hero, point, facing, false)
+        within_approach_range(&mut f.game, hero, point, facing, false)
     }
 
     /// An attack target id that names no object (0x006A83CA, `GetObjectById` null) is not taken.
@@ -490,7 +487,7 @@ mod tests {
         let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             Some(foe)
         );
         drop(f);
@@ -499,7 +496,7 @@ mod tests {
             .set_attack_target(Some(foe + 1000));
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             None
         );
     }
@@ -551,11 +548,14 @@ mod tests {
         let chest = chest(&mut w, hero, Vec3::new(2.0, 0.0, 0.0));
         let point = Vec3::new(0.5, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, false), Some(chest));
+        assert_eq!(
+            within_approach_range(&mut f.game, hero, point, false, false),
+            Some(chest)
+        );
         drop(f);
         w.get_mut(chest).unwrap().position = Vec3::new(2.2, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, false), None);
+        assert_eq!(within_approach_range(&mut f.game, hero, point, false, false), None);
     }
 
     /// A creature target is measured from its nearest usable ring's centre with the ring's radius (0x006A842B): PerSpace 0.5
@@ -600,16 +600,22 @@ mod tests {
         );
         let point = Vec3::new(0.5, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, false), None);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, true), Some(chest));
+        assert_eq!(within_approach_range(&mut f.game, hero, point, false, false), None);
+        assert_eq!(
+            within_approach_range(&mut f.game, hero, point, false, true),
+            Some(chest)
+        );
         drop(f);
         w.get_mut(chest).unwrap().position = Vec3::new(APPROACH_EXTRA + r - 0.05, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, false), Some(chest));
+        assert_eq!(
+            within_approach_range(&mut f.game, hero, point, false, false),
+            Some(chest)
+        );
         drop(f);
         w.get_mut(chest).unwrap().position = Vec3::new(APPROACH_EXTRA + r + APPROACH_HYSTERESIS + 0.05, 0.0, 0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, true), None);
+        assert_eq!(within_approach_range(&mut f.game, hero, point, false, true), None);
     }
 
     /// The creature must be strictly nearer than the range (`FCOMPP`, `TEST AH, 0x41` at 0x006A84C4): exactly 2.0 m fails.
@@ -645,15 +651,15 @@ mod tests {
         let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(0.0, 1.0, 0.0), true, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(0.0, 1.0, 0.0), true, false),
             Some(foe)
         );
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(-0.1, 1.0, 0.0), true, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(-0.1, 1.0, 0.0), true, false),
             None
         );
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(-0.1, 1.0, 0.0), false, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(-0.1, 1.0, 0.0), false, false),
             Some(foe)
         );
     }
@@ -677,15 +683,15 @@ mod tests {
         let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().deactivating = true;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, false), None);
+        assert_eq!(within_approach_range(&mut f.game, hero, point, false, false), None);
         drop(f);
         w.get_mut(foe).unwrap().deactivating = false;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, false), Some(foe));
+        assert_eq!(within_approach_range(&mut f.game, hero, point, false, false), Some(foe));
         drop(f);
         w.get_mut(foe).unwrap().active = false;
         let mut f = crate::scripting::delivery::functions(&mut w);
-        assert_eq!(within_approach_range(&mut f, hero, point, false, false), None);
+        assert_eq!(within_approach_range(&mut f.game, hero, point, false, false), None);
     }
 
     /// A creature with no usable ring (`NearestUsableRing` null, 0x006A8432) keeps its position and its personal space
@@ -814,11 +820,11 @@ mod tests {
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(0.0, 0.0, 0.0), true, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(0.0, 0.0, 0.0), true, false),
             None
         );
         assert_eq!(
-            within_approach_range(&mut f, hero, Vec3::new(0.0, 0.0, 0.0), false, false),
+            within_approach_range(&mut f.game, hero, Vec3::new(0.0, 0.0, 0.0), false, false),
             Some(foe)
         );
     }

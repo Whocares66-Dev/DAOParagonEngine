@@ -503,7 +503,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: boo
         let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
         let mut f = delivery::functions(cx.world);
         f.game.tables = cx.ctx.data;
-        let target = strafe::within_approach_range(&mut f, cx.object, end, false, cx.walker.move_target.is_some());
+        let target = strafe::within_approach_range(&mut f.game, cx.object, end, false, cx.walker.move_target.is_some());
         cx.walker.take_move_target(target);
     }
     // The creature in the walker's way, after the step along the path (the move update's walk part, parameter bit 2,
@@ -516,7 +516,7 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, N>, goal: Vec2, flag: boo
         let mut f = delivery::functions(cx.world);
         f.game.tables = cx.ctx.data;
         let verdict = in_way::step(
-            &mut f,
+            &mut f.game,
             cx.object,
             at,
             next - at,

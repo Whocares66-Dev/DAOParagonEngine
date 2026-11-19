@@ -293,7 +293,7 @@ pub fn deathblow_bind(
 /// it stays.
 pub fn deathblow_safe_places(game: &mut Game<'_>) {
     // `EndManualPlacement`'s `SnapToGround(0)` (0x006BA870) comes before the safe place is looked for.
-    through_functions(game, |f| f.snap_ended_placements());
+    through_functions(game, |f| crate::ai::movement::snap_ended_placements(&mut f.game));
     for attacker in std::mem::take(&mut game.world.deathblow_ends) {
         let Some(at) = game.world.get(attacker).map(|o| o.position) else {
             continue;

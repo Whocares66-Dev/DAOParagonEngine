@@ -759,7 +759,7 @@ pub(crate) fn controller_move(
     let mut f = paragon_core::scripting::delivery::functions(&mut script.0);
     f.game.tables = data;
     let capsule = paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), object);
-    let others = paragon_core::ai::movement::obstacles(&f, object, positions, next.core());
+    let others = paragon_core::ai::movement::obstacles(&f.game, object, positions, next.core());
     // A step that found no ground left the capsule apart from the creature: it starts from there.
     let start = walker
         .capsule

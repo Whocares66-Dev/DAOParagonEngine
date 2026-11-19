@@ -213,7 +213,7 @@ fn the_creatures_near_a_walker_are_those_its_room_sees_within_its_reach() {
             ints.insert(crate::game::effects::death::SPAWN_DEAD.into(), v);
         }
         rebuild_trees(&mut w);
-        let ids: Vec<u32> = on_game(&mut w, None, |f| near(f, a, &|_, _, o| !(case.hidden && o == b)))
+        let ids: Vec<u32> = on_game(&mut w, None, |f| near(&f.game, a, &|_, _, o| !(case.hidden && o == b)))
             .iter()
             .map(|n| n.id)
             .collect();
@@ -223,13 +223,13 @@ fn the_creatures_near_a_walker_are_those_its_room_sees_within_its_reach() {
     let (mut w, a) = walker_world();
     rebuild_trees(&mut w);
     assert!(
-        on_game(&mut w, None, |f| near(f, a, &|_, _, _| true)).is_empty(),
+        on_game(&mut w, None, |f| near(&f.game, a, &|_, _, _| true)).is_empty(),
         "never itself"
     );
     let _b = creature(&mut w, Vec3::new(0.0, 0.5, 0.0));
     rebuild_trees(&mut w);
     assert!(
-        on_game(&mut w, None, |f| near(f, a, &|_, s, o| s != o)).is_empty(),
+        on_game(&mut w, None, |f| near(&f.game, a, &|_, s, o| s != o)).is_empty(),
         "a walker in no room has no one near"
     );
 }
@@ -307,7 +307,7 @@ fn only_an_idle_creature_with_the_party_byte_can_be_pushed() {
         }
         w.get_mut(b).unwrap().current = case.current.map(command);
         let fighting = case.hero_fighting;
-        let got = on_game(&mut w, None, |f| pushable(f, b, &|_, _| fighting));
+        let got = on_game(&mut w, None, |f| pushable(&f.game, b, &|_, _| fighting));
         assert_eq!(got, case.pushable, "{}", case.name);
     }
 }
@@ -792,7 +792,7 @@ fn in_combat_a_walker_in_no_room_does_nothing() {
     let verdict = on_game(&mut w, None, |f| {
         let at = f.game.world.get(walker).unwrap().position;
         crate::ai::in_way::step(
-            f,
+            &mut f.game,
             walker,
             at,
             Vec3::Y,

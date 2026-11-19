@@ -2906,7 +2906,7 @@ fn a_uses_walk_keeps_no_move_target() {
     }
     assert_eq!(
         crate::ai::strafe::within_approach_range(
-            &mut crate::scripting::delivery::functions(&mut w),
+            &mut crate::scripting::delivery::functions(&mut w).game,
             c,
             at,
             false,

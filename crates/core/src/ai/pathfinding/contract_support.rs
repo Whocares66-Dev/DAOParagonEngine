@@ -764,7 +764,7 @@ pub(crate) fn way_step(
 ) -> Verdict {
     let at = f.game.world.get(walker).map_or(Vec3::ZERO, |o| o.position);
     crate::ai::in_way::step(
-        f,
+        &mut f.game,
         walker,
         at,
         delta,
@@ -779,7 +779,7 @@ pub(crate) fn way_step(
 /// `HandleCreaturesInTheWay`'s judgement (0x007A3810) out of combat of `list` in the way of `walker` at `at` toward
 /// `probe`, `follow` its move's flag 12.
 pub(crate) fn judged(f: &mut Functions<'_>, walker: u32, at: Vec3, probe: Vec3, list: &[u32], follow: bool) -> Verdict {
-    crate::ai::in_way::judge(f, walker, at, probe, list, follow, &|_, _| false)
+    crate::ai::in_way::judge(&mut f.game, walker, at, probe, list, follow, &|_, _| false)
 }
 
 /// [`row_of_blocks`] walled off along column 8 by walls (kind 8), with, where `door` is `(kind, gap)`, rows 2 and 3 of
