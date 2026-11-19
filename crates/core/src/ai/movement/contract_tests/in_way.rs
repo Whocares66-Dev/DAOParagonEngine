@@ -674,8 +674,8 @@ fn a_follow_move_meeting_the_controlled_one_is_done_at_once() {
     let _ = hero;
 }
 
-/// Out of combat, the in-the-way handler shall judge the list in this order, the list's, passing ghosts over and making
-/// every push, blocked if any blocked. [HandleCreaturesInTheWay 0x007A3810: 0x007A391A, 0x007A3949,
+/// Out of combat, the in-the-way handler shall judge every entry of the list, passing ghosts over and making every
+/// push, blocked if any blocked. [HandleCreaturesInTheWay 0x007A3810: 0x007A391A, 0x007A3949,
 /// 0x007A39B6-0x007A39CD]
 #[test]
 fn every_entry_is_judged_in_the_lists_order_ghosts_passed_over() {

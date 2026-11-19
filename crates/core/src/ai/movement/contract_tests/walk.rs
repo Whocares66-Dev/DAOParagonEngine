@@ -6,7 +6,7 @@
 //! plain approach's goal (`PlainApproachGoal` 0x007A31C0).
 
 use super::*;
-use crate::ai::move_update::{MoveCx, PLAIN_GOAL_RADIUS, PathCall, PathContext, Walk, path_blocker, plain_goal, walk};
+use crate::ai::move_update::{MoveCx, PathCall, PathContext, Walk, path_blocker, plain_goal, walk};
 use crate::ai::movement::search_block;
 use crate::ai::pathfinding::CreatureStamp;
 use crate::ai::pathfinding::request_path::Answer;
@@ -583,8 +583,8 @@ fn a_plain_goal_asks_the_safe_spot_then_nearest_free_by_the_band() {
     #[rustfmt::skip]
     let radii = [
         Radius { name: "a band of 2", band: (3.0, 1.0), radius: 2.0 },
-        Radius { name: "a band under 0.5: the least radius", band: (2.25, 2.0), radius: PLAIN_GOAL_RADIUS },
-        Radius { name: "a band reversed: the least radius", band: (1.0, 3.0), radius: PLAIN_GOAL_RADIUS },
+        Radius { name: "a band under 0.5: the least radius", band: (2.25, 2.0), radius: 0.5 },
+        Radius { name: "a band reversed: the least radius", band: (1.0, 3.0), radius: 0.5 },
     ];
     for case in radii {
         let (_, asks) = plain_goal_asking(&none_found, Vec3::ZERO, Vec2::new(0.0, 10.0), case.band);
@@ -981,7 +981,7 @@ fn a_fresh_search_stops_only_a_walk_not_begun_and_settles() {
             assert!(walker.path.is_empty(), "the path dropped");
             assert_eq!(walker.motion, Motion::Stopping);
         }
-        assert_eq!(blocked, Blocked::Settling(crate::ai::in_way::SETTLE_MS));
+        assert_eq!(blocked, Blocked::Settling(200));
     }
 }
 

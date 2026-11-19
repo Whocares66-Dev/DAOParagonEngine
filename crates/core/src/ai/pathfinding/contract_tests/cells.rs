@@ -36,14 +36,14 @@ fn a_cells_kind_is_the_low_four_bits_of_its_byte_and_9_off_the_grid() {
         Read { name: "2 by 3: the last cell", grid: counted(2, 3), cell: (1, 2), kind: 5 },
         Read { name: "3 by 2: the columns are the stride", grid: counted(3, 2), cell: (1, 0), kind: 2 },
         Read { name: "3 by 2: the last cell", grid: counted(3, 2), cell: (2, 1), kind: 5 },
-        Read { name: "a row below 0", grid: counted(3, 4), cell: (-1, 1), kind: OFF_GRID },
-        Read { name: "a column below 0, not the row before's last", grid: counted(3, 4), cell: (1, -1), kind: OFF_GRID },
+        Read { name: "a row below 0", grid: counted(3, 4), cell: (-1, 1), kind: OFF_THE_GRID },
+        Read { name: "a column below 0, not the row before's last", grid: counted(3, 4), cell: (1, -1), kind: OFF_THE_GRID },
         Read { name: "the last row reads its byte", grid: counted(3, 4), cell: (2, 2), kind: 10 },
-        Read { name: "a row at the count", grid: counted(3, 4), cell: (3, 0), kind: OFF_GRID },
-        Read { name: "a row past the count", grid: counted(3, 4), cell: (4, 0), kind: OFF_GRID },
+        Read { name: "a row at the count", grid: counted(3, 4), cell: (3, 0), kind: OFF_THE_GRID },
+        Read { name: "a row past the count", grid: counted(3, 4), cell: (4, 0), kind: OFF_THE_GRID },
         Read { name: "the last column reads its byte", grid: counted(3, 4), cell: (0, 3), kind: 3 },
-        Read { name: "a column at the count, not the next row's first", grid: counted(3, 4), cell: (0, 4), kind: OFF_GRID },
-        Read { name: "a grid holding no cells", grid: make(Vec::new(), 3), cell: (1, 2), kind: OFF_GRID },
+        Read { name: "a column at the count, not the next row's first", grid: counted(3, 4), cell: (0, 4), kind: OFF_THE_GRID },
+        Read { name: "a grid holding no cells", grid: make(Vec::new(), 3), cell: (1, 2), kind: OFF_THE_GRID },
     ];
     for row in rows {
         assert_eq!(row.grid.kind(row.cell.0, row.cell.1), row.kind, "{}", row.name);
@@ -211,7 +211,11 @@ fn a_points_cell_is_the_rounded_row_of_y_and_column_of_x_clamped_below() {
     for row in rows {
         assert_eq!(g.point_cell(row.at), row.cell, "{}", row.name);
     }
-    assert_eq!(g.kind(10, 0), OFF_GRID, "the cell past the far edge is off the grid");
+    assert_eq!(
+        g.kind(10, 0),
+        OFF_THE_GRID,
+        "the cell past the far edge is off the grid"
+    );
     // Base 0, padding a quarter, cells of a half: the shifted value is 2v, truncated toward zero.
     let g = make(vec![0u8; 4], 2);
     #[rustfmt::skip]

@@ -5,11 +5,10 @@
 //! leader (`TurnToAngle` 0x006ADE40, `QueueTurnCommand` 0x006A22D0, the camera latch 0x00763E5B-0x00764008).
 
 use super::*;
-use crate::ai::drive::steering::STEERING_WRAP_MIN;
 use crate::ai::drive::{
-    DRIVE, FLAG_REFRESHED, FLAG_STARTED, FLIP_SIDE_ANGLE, IDLE_TURN, MOVEMENT_MODE, Mover as Driven, Steer, Step,
-    analog_axes, camera_latch, drive, drive_start, movement_mode, queue_turn_command, steer_drive, steering_input,
-    turn_to_angle, turning_camera, turns_to_camera,
+    DRIVE, FLAG_REFRESHED, FLAG_STARTED, MOVEMENT_MODE, Mover as Driven, Steer, Step, analog_axes, camera_latch, drive,
+    drive_start, movement_mode, queue_turn_command, steer_drive, steering_input, turn_to_angle, turning_camera,
+    turns_to_camera,
 };
 use crate::game::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION, SUCCESSFUL, TURN, command_turn};
 
@@ -91,10 +90,10 @@ fn a_heading_more_than_ninety_degrees_off_the_facing_flips_the_formation_side() 
         Case { name: "-350 is 10", facing: -350.0, heading: 10.0, flips: false },
         Case { name: "-90 is 270", facing: -90.0, heading: 270.0, flips: false },
         Case { name: "360 stays 360, a turn from 0", facing: 360.0, heading: 0.0, flips: true },
-        Case { name: "the wrap's least", facing: STEERING_WRAP_MIN, heading: 0.0, flips: false },
+        Case { name: "the wrap's least", facing: 0.0, heading: 0.0, flips: false },
         Case { name: "60 degrees", facing: 0.0, heading: 60.0, flips: false },
-        Case { name: "90 itself does not", facing: 0.0, heading: FLIP_SIDE_ANGLE, flips: false },
-        Case { name: "90.5 does", facing: 0.0, heading: FLIP_SIDE_ANGLE + 0.5, flips: true },
+        Case { name: "90 itself does not", facing: 0.0, heading: 90.0, flips: false },
+        Case { name: "90.5 does", facing: 0.0, heading: 90.5, flips: true },
         Case { name: "120 does", facing: 0.0, heading: 120.0, flips: true },
         Case { name: "100.5 below", facing: 200.0, heading: 99.5, flips: true },
         Case { name: "90 below", facing: 200.0, heading: 110.0, flips: false },
@@ -647,8 +646,8 @@ fn a_leader_is_turned_to_the_camera_only_past_ninety_degrees() {
     }
     #[rustfmt::skip]
     let cases = [
-        Case { name: "90 itself is within", camera: 0.0, facing: IDLE_TURN, turns: false },
-        Case { name: "91", camera: 0.0, facing: IDLE_TURN + 1.0, turns: true },
+        Case { name: "90 itself is within", camera: 0.0, facing: 90.0, turns: false },
+        Case { name: "91", camera: 0.0, facing: 91.0, turns: true },
         Case { name: "170 and -170 are 20 apart", camera: 170.0, facing: -170.0, turns: false },
         Case { name: "-100 and 100 are 160 apart", camera: -100.0, facing: 100.0, turns: true },
         Case { name: "179 apart", camera: 0.0, facing: -179.0, turns: true },

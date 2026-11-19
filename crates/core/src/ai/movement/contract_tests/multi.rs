@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::ai::multi_move::{
-    EVENT_REACHED, LOOP_FLAG, MOVE_AHEAD, MOVE_WALK, Mover as Walks, MultiMove, MultiMoveWalker, PASS_RADIUS,
-    PLACES_FIRST_VECTOR, PathSlots, Points, SlotPath, deliver_reached, first_goals, reached_event,
+    EVENT_REACHED, LOOP_FLAG, MOVE_AHEAD, MOVE_WALK, Mover as Walks, MultiMove, MultiMoveWalker, PLACES_FIRST_VECTOR,
+    PathSlots, Points, SlotPath, deliver_reached, first_goals, reached_event,
 };
 use crate::game::commands::{CommandData, Location, MOVE_TO_POINTS, SUBACTION_MOVE_POINTS};
 
@@ -437,8 +437,8 @@ fn a_walk_that_goes_on_arrives_within_the_pass_radius() {
     }
     #[rustfmt::skip]
     let cases = [
-        Case { name: "just within 1.5", place: PASS_RADIUS - 0.1, most: 0.0, reached: true },
-        Case { name: "just past 1.5", place: PASS_RADIUS + 0.1, most: 0.0, reached: false },
+        Case { name: "just within 1.5", place: 1.4, most: 0.0, reached: true },
+        Case { name: "just past 1.5", place: 1.6, most: 0.0, reached: false },
         Case { name: "a radius of 3 kept", place: 2.5, most: 3.0, reached: true },
     ];
     for case in cases {
@@ -510,7 +510,7 @@ fn a_fresh_look_ahead_searches_to_the_next_place_on_the_alternate() {
     assert_eq!(walk.run(&mut s), 0);
     let a = s.aheads();
     assert_eq!(a.len(), 1);
-    assert_eq!((a[0].flags, a[0].goal, a[0].ahead_from), (MOVE_AHEAD, x(10.0), x(5.0)));
+    assert_eq!((a[0].flags, a[0].goal, a[0].ahead_from), (9, x(10.0), x(5.0)));
     assert!(a[0].new_goal && a[0].searching && a[0].on_alternate);
     assert_eq!((walk.ahead, walk.ahead_from), (1, x(5.0)));
     assert!(!s.calls[0].on_alternate, "the walk's own update on the primary");
@@ -929,7 +929,7 @@ fn the_walks_move_update_waits_fails_or_arrives() {
         Case { name: "waiting out a creature in the way", begun: false, at_goal: false, blocked: Blocked::Waiting(300), flags: MOVE_WALK, answer: 0, motion: Motion::Moving },
         Case { name: "no path: stopped, -4", begun: false, at_goal: false, blocked: Blocked::Clear, flags: MOVE_WALK, answer: -4, motion: Motion::Stopping },
         Case { name: "within the band: stopped, 1", begun: true, at_goal: true, blocked: Blocked::Clear, flags: MOVE_WALK, answer: 1, motion: Motion::Stopping },
-        Case { name: "the look-ahead never walks", begun: true, at_goal: true, blocked: Blocked::Clear, flags: MOVE_AHEAD, answer: 0, motion: Motion::Moving },
+        Case { name: "the look-ahead never walks", begun: true, at_goal: true, blocked: Blocked::Clear, flags: 9, answer: 0, motion: Motion::Moving },
     ];
     for case in cases {
         let mut walk = two_places();

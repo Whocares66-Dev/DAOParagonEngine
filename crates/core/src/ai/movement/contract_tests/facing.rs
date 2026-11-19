@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::ai::movement::transition::fast_turn;
-use crate::ai::movement::{DesiredFacing, TURN_ANGLE, desired_facing_along, set_desired_facing};
+use crate::ai::movement::{DesiredFacing, desired_facing_along, set_desired_facing};
 
 const NORTH: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 const EAST: Vec3 = Vec3::new(1.0, 0.0, 0.0);
@@ -42,8 +42,8 @@ fn a_facing_asked_is_stored_and_turns_only_an_idle_free_controller() {
         Case { name: "straight up is east", direction: up, facing: NORTH, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Turn(EAST) },
         Case { name: "straight up asked of one facing east", direction: up, facing: EAST, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Faced(EAST) },
         Case { name: "the same facing", direction: NORTH, facing: NORTH, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Faced(NORTH) },
-        Case { name: "under the turn angle is faced", direction: from_north(TURN_ANGLE - 0.01), facing: NORTH, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Faced(from_north(TURN_ANGLE - 0.01)) },
-        Case { name: "over the turn angle turns", direction: from_north(TURN_ANGLE + 0.01), facing: NORTH, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Turn(from_north(TURN_ANGLE + 0.01)) },
+        Case { name: "under the turn angle is faced", direction: from_north(0.999_999 - 0.01), facing: NORTH, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Faced(from_north(0.999_999 - 0.01)) },
+        Case { name: "over the turn angle turns", direction: from_north(0.999_999 + 0.01), facing: NORTH, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Turn(from_north(0.999_999 + 0.01)) },
         Case { name: "no facing goes to the state test, idle", direction: EAST, facing: Vec3::ZERO, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Turn(EAST) },
         Case { name: "no facing goes to the state test, busy", direction: EAST, facing: Vec3::ZERO, idle: false, drawn: false, clip_held: false, answer: DesiredFacing::Held(EAST) },
         Case { name: "a NaN facing turns nothing", direction: EAST, facing: nan, idle: true, drawn: false, clip_held: false, answer: DesiredFacing::Faced(EAST) },
@@ -164,7 +164,7 @@ fn each_update_turns_by_the_fast_turns_share() {
     assert_eq!(look(&c).state, 4, "not round in one update");
     walk_out(&mut c, Vec3::ZERO);
     assert!(
-        look(&c).orientation.angle_between(asked) < TURN_ANGLE,
+        look(&c).orientation.angle_between(asked) < 0.999_999,
         "{:?}",
         look(&c).orientation
     );
@@ -173,7 +173,7 @@ fn each_update_turns_by_the_fast_turns_share() {
     let mut walk = on_path(&[Vec3::ZERO, end]);
     let at = walk_out(&mut walk, Vec3::ZERO);
     assert!(at.xy().distance(end.xy()) < 1e-4, "{at:?}");
-    assert!(look(&walk).orientation.angle_between(Vec3::X) < TURN_ANGLE);
+    assert!(look(&walk).orientation.angle_between(Vec3::X) < 0.999_999);
 }
 
 /// When the movement controller's stop ends, it shall immediately be in state 0 and ask the turn to its desired facing
@@ -284,7 +284,7 @@ fn a_faced_standing_turn_ends_unless_drawn_with_a_clip() {
         ..Default::default()
     };
     let turned = c.frame_turn(None, 33).expect("state 4 turns");
-    assert!(turned.angle_between(asked) < TURN_ANGLE);
+    assert!(turned.angle_between(asked) < 0.999_999);
     c.end_turn_when_faced(true, false, turned);
     assert_eq!(look(&c).state, 0);
 }

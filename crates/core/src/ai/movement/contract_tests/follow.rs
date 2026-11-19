@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::ai::movement::{
-    BLEND_KEEP, FollowPathInput, LOOK_PAST, STOP_BAND_EPSILON, advance_along_path, advance_waypoint, aim_along_path,
-    follow_path, heading_blend, step_length, step_position,
+    FollowPathInput, LOOK_PAST, advance_along_path, advance_waypoint, aim_along_path, follow_path, heading_blend,
+    step_length, step_position,
 };
 
 /// One step's aim along a path: where the mover is, the path, the next index, the stop radius, the step and the
@@ -120,9 +120,9 @@ fn the_heading_is_blended_into_the_last_one() {
     }
     #[rustfmt::skip]
     let cases = [
-        Case { name: "under one unit is one", step: 0.05, blend: 1.0 - BLEND_KEEP },
-        Case { name: "exactly one unit", step: 0.075, blend: 1.0 - BLEND_KEEP },
-        Case { name: "two units", step: 0.1, blend: 1.0 - BLEND_KEEP * BLEND_KEEP },
+        Case { name: "under one unit is one", step: 0.05, blend: 1.0 - 0.9 },
+        Case { name: "exactly one unit", step: 0.075, blend: 1.0 - 0.9 },
+        Case { name: "two units", step: 0.1, blend: 1.0 - 0.9 * 0.9 },
         Case { name: "no step, no blend", step: 0.0, blend: 0.0 },
     ];
     for case in cases {
@@ -189,8 +189,8 @@ fn the_stop_begins_where_the_stop_clip_would_carry_the_mover_to_the_end() {
         Case { name: "over the travel plus a millionth", remaining: 0.100_002, guard: Some(0.01), travel_left: 0.1, stops: false },
         Case { name: "far over", remaining: 0.2, guard: Some(0.01), travel_left: 0.1, stops: false },
         Case { name: "a NaN distance", remaining: f32::NAN, guard: Some(0.01), travel_left: 0.1, stops: false },
-        Case { name: "nothing counted, under the millionth", remaining: (STOP_BAND_EPSILON / 2.0) as f32, guard: None, travel_left: 0.0, stops: true },
-        Case { name: "nothing counted, over the millionth", remaining: (STOP_BAND_EPSILON * 2.0) as f32, guard: None, travel_left: 0.0, stops: false },
+        Case { name: "nothing counted, under the millionth", remaining: 0.5e-6, guard: None, travel_left: 0.0, stops: true },
+        Case { name: "nothing counted, over the millionth", remaining: 2e-6, guard: None, travel_left: 0.0, stops: false },
     ];
     for case in cases {
         let f = follow_path(FollowPathInput {

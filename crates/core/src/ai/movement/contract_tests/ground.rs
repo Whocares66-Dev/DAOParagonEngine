@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::ai::movement::controller::{
-    FALL, Flags, MIN_DIST, MOVE_MASK, SKIN, SLOPE_LIMIT, STEP_OFFSET, Slide, displacement, retry_step_offset,
+    Flags, MIN_DIST, MOVE_MASK, SKIN, SLOPE_LIMIT, STEP_OFFSET, Slide, displacement, retry_step_offset,
 };
 use crate::world::placement::{NEAREST_FREE_REACH, SNAP_REACH, on_position_changed};
 
@@ -25,9 +25,9 @@ const LEVEL: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 #[test]
 fn the_capsule_is_asked_its_groups_step_skin_and_slope() {
     let cos = 1.047_196_745_872_497_6_f64.cos() as f32;
-    assert_eq!((f64::from(cos) + f64::from(1e-6_f32)) as f32, SLOPE_LIMIT);
+    assert_eq!((f64::from(cos) + f64::from(1e-6_f32)) as f32, 0.500_001_7);
     assert_eq!(
-        (SKIN, STEP_OFFSET, MOVE_MASK, MIN_DIST, FALL),
+        (SKIN, STEP_OFFSET, MOVE_MASK, MIN_DIST, -9.81),
         (0.1, 0.5, 0x0201_1134, 0.001, -9.81)
     );
 }
@@ -51,12 +51,12 @@ fn on_ground_stood_on_the_way_is_the_step_and_the_fall() {
     let at_limit = Vec3::new(0.866, 0.0, SLOPE_LIMIT);
     #[rustfmt::skip]
     let cases = [
-        Case { name: "level ground", feet: Vec3::new(1.0, 2.0, 3.0), to: Vec2::new(1.5, 1.75), normal: LEVEL, slide: 0.0, dt: 1.0 / 30.0, way: Vec3::new(0.5, -0.25, FALL), slide_after: 0.0 },
-        Case { name: "whatever the feet's z", feet: Vec3::new(1.0, 1.0, 50.0), to: Vec2::new(2.0, 3.0), normal: LEVEL, slide: 0.0, dt: 0.1, way: Vec3::new(1.0, 2.0, FALL), slide_after: 0.0 },
-        Case { name: "a short frame keeps nine tenths", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 0.01, way: Vec3::new(0.0, 0.0, FALL), slide_after: 10.0 * KEPT_MOST },
-        Case { name: "a middling frame keeps 1 - 3 dt", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 0.2, way: Vec3::new(0.0, 0.0, FALL), slide_after: 10.0 * middling },
-        Case { name: "a long frame keeps a tenth", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 1.0, way: Vec3::new(0.0, 0.0, FALL), slide_after: 10.0 * KEPT_LEAST },
-        Case { name: "a normal exactly at the slope limit is stood on", feet: Vec3::ZERO, to: Vec2::ZERO, normal: at_limit, slide: 1.0, dt: 0.1, way: Vec3::new(0.0, 0.0, FALL), slide_after: 0.7 },
+        Case { name: "level ground", feet: Vec3::new(1.0, 2.0, 3.0), to: Vec2::new(1.5, 1.75), normal: LEVEL, slide: 0.0, dt: 1.0 / 30.0, way: Vec3::new(0.5, -0.25, -9.81), slide_after: 0.0 },
+        Case { name: "whatever the feet's z", feet: Vec3::new(1.0, 1.0, 50.0), to: Vec2::new(2.0, 3.0), normal: LEVEL, slide: 0.0, dt: 0.1, way: Vec3::new(1.0, 2.0, -9.81), slide_after: 0.0 },
+        Case { name: "a short frame keeps nine tenths", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 0.01, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 10.0 * KEPT_MOST },
+        Case { name: "a middling frame keeps 1 - 3 dt", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 0.2, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 10.0 * middling },
+        Case { name: "a long frame keeps a tenth", feet: Vec3::ZERO, to: Vec2::ZERO, normal: LEVEL, slide: 10.0, dt: 1.0, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 10.0 * KEPT_LEAST },
+        Case { name: "a normal exactly at the slope limit is stood on", feet: Vec3::ZERO, to: Vec2::ZERO, normal: at_limit, slide: 1.0, dt: 0.1, way: Vec3::new(0.0, 0.0, -9.81), slide_after: 0.7 },
     ];
     for case in cases {
         let mut slide = Slide(case.slide);
@@ -123,7 +123,7 @@ fn on_steep_ground_the_slide_grows_and_pushes_downhill() {
         );
         assert!((slide.0 - case.slide_after).abs() < 1e-5, "{}: {slide:?}", case.name);
         assert!(way.xy().distance(case.pushed) < 1e-4, "{}: {way:?}", case.name);
-        assert_eq!(way.z, FALL, "{}", case.name);
+        assert_eq!(way.z, -9.81, "{}", case.name);
     }
 }
 

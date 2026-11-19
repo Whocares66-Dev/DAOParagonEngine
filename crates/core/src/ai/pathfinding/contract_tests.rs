@@ -51,7 +51,6 @@
 //!   gets none here, where the exe builds them.
 
 use super::contract_support::*;
-use crate::ai::pathfinding::grid::OFF_GRID;
 
 /// A door's cell kind (a shut door's patch), which bars a leg and blocks an end.
 const DOOR: u8 = 7;
@@ -59,6 +58,8 @@ const DOOR: u8 = 7;
 const WALL: u8 = 8;
 /// The cell kind off the walkable ground: no step out of it either.
 const OUTSIDE: u8 = 9;
+/// The kind the walk grid answers for a cell off it (0x00A49070).
+const OFF_THE_GRID: u8 = 9;
 /// An ordinary creature's stamp kind.
 const STANDING: u8 = 6;
 /// A ghost's stamp kind.

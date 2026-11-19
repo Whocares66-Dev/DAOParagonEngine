@@ -3,10 +3,8 @@
 //! 0x00763850), and the drive it asks (`ApplySteering` 0x007636A0).
 
 use super::*;
-use crate::ai::drive::steering::{
-    KEYS_DISABLED, PlayerSteering, SNAP_ANGLE, TURN_RATE, UNIT_LENGTH, WALK_SCALE, read_direction, read_input,
-};
-use crate::ai::drive::{RUN_LENGTH, runs, steering_input, wrap};
+use crate::ai::drive::steering::{KEYS_DISABLED, PlayerSteering, UNIT_LENGTH, WALK_SCALE, read_direction, read_input};
+use crate::ai::drive::{runs, steering_input, wrap};
 use crate::camera::Trail;
 use crate::input::tables::NumberedInput::{
     self, CameraControlMode, LookAndRunForward, MoveCameraLeft, MoveCameraRight, MoveCharacterBackward,
@@ -148,8 +146,8 @@ fn the_direction_is_made_a_unit_above_a_millionth_and_its_length_kept_as_read() 
         Case { name: "a run left", read: Vec3::new(-1.0, 0.0, 0.0), unit: -Vec3::X, length: 1.0 },
         Case { name: "a run diagonal", read: Vec3::new(1.0, 1.0, 0.0), unit: Vec3::new(d, d, 0.0), length: 2.0f32.sqrt() },
         Case { name: "a walked diagonal", read: Vec3::new(0.5, 0.5, 0.0), unit: Vec3::new(d, d, 0.0), length: d },
-        Case { name: "just above the threshold: Normalized's (1, 0, 0)", read: Vec3::new(0.0, UNIT_LENGTH * 2.0, 0.0), unit: Vec3::X, length: UNIT_LENGTH * 2.0 },
-        Case { name: "under it: kept as read", read: tiny, unit: tiny, length: UNIT_LENGTH / 2.0 },
+        Case { name: "just above the threshold: Normalized's (1, 0, 0)", read: Vec3::new(0.0, 2e-6, 0.0), unit: Vec3::X, length: 2e-6 },
+        Case { name: "under it: kept as read", read: tiny, unit: tiny, length: 0.5e-6 },
         Case { name: "nothing", read: Vec3::ZERO, unit: Vec3::ZERO, length: 0.0 },
     ];
     for case in cases {
@@ -205,15 +203,15 @@ fn the_direction_turns_at_most_360_degrees_a_second_unless_it_snaps() {
         Case { name: "a small turn is reached", from: Vec3::Y, to: at(-5.0), dt: 0.05, angle: -5.0 },
         Case { name: "10 within a 0.1 s step", from: Vec3::Y, to: at(10.0), dt: 0.1, angle: 10.0 },
         Case { name: "-10 within a 0.1 s step", from: Vec3::Y, to: at(-10.0), dt: 0.1, angle: -10.0 },
-        Case { name: "a positive turn held", from: Vec3::Y, to: at(60.0), dt: 0.05, angle: TURN_RATE * 0.05 },
-        Case { name: "a negative turn held", from: at(20.0), to: at(-40.0), dt: 0.05, angle: 20.0 - TURN_RATE * 0.05 },
-        Case { name: "across the seam from 170 to -170: +", from: at(170.0), to: at(-170.0), dt: 0.01, angle: 170.0 + TURN_RATE * 0.01 },
-        Case { name: "across the seam from -170 to 170: -", from: at(-170.0), to: at(170.0), dt: 0.01, angle: -170.0 - TURN_RATE * 0.01 },
+        Case { name: "a positive turn held", from: Vec3::Y, to: at(60.0), dt: 0.05, angle: 18.0 },
+        Case { name: "a negative turn held", from: at(20.0), to: at(-40.0), dt: 0.05, angle: 20.0 - 18.0 },
+        Case { name: "across the seam from 170 to -170: +", from: at(170.0), to: at(-170.0), dt: 0.01, angle: 170.0 + 3.6 },
+        Case { name: "across the seam from -170 to 170: -", from: at(-170.0), to: at(170.0), dt: 0.01, angle: -170.0 - 3.6 },
         Case { name: "99 is eased", from: Vec3::Y, to: at(99.0), dt: 0.01, angle: 3.6 },
-        Case { name: "100 snaps", from: Vec3::Y, to: at(SNAP_ANGLE), dt: 0.01, angle: SNAP_ANGLE },
-        Case { name: "a frame of 0.01 s", from: Vec3::Y, to: Vec3::X, dt: 0.01, angle: -TURN_RATE * 0.01 },
-        Case { name: "a frame of 0.02 s", from: Vec3::Y, to: Vec3::X, dt: 0.02, angle: -TURN_RATE * 0.02 },
-        Case { name: "a frame of 0.1 s", from: Vec3::Y, to: Vec3::X, dt: 0.1, angle: -TURN_RATE * 0.1 },
+        Case { name: "100 snaps", from: Vec3::Y, to: at(100.0), dt: 0.01, angle: 100.0 },
+        Case { name: "a frame of 0.01 s", from: Vec3::Y, to: Vec3::X, dt: 0.01, angle: -3.6 },
+        Case { name: "a frame of 0.02 s", from: Vec3::Y, to: Vec3::X, dt: 0.02, angle: -7.2 },
+        Case { name: "a frame of 0.1 s", from: Vec3::Y, to: Vec3::X, dt: 0.1, angle: -36.0 },
     ];
     for case in cases {
         let eased = kept(case.from).limit_turn_rate(case.to, case.dt);
@@ -223,7 +221,7 @@ fn the_direction_turns_at_most_360_degrees_a_second_unless_it_snaps() {
     // The eased direction is FromAngle's: unit in x and y, z 0, whatever z the new one had.
     let eased = kept(Vec3::Y).limit_turn_rate(Vec3::new(-0.5, 0.5, 0.7).normalized(), 0.05);
     assert_eq!(eased.z, 0.0);
-    assert!((eased - Vec3::from_angle(TURN_RATE * 0.05)).length() < 1e-5);
+    assert!((eased - Vec3::from_angle(18.0)).length() < 1e-5);
 }
 
 /// When a new direction is eased and either it or the kept one is zero, or the two are the same or opposite, the
@@ -404,8 +402,8 @@ fn the_drive_is_asked_on_a_change_or_when_not_driven() {
     }
     #[rustfmt::skip]
     let cases = [
-        Case { name: "0.95 itself walks", length: RUN_LENGTH, run: false },
-        Case { name: "a float above runs", length: f32::from_bits(RUN_LENGTH.to_bits() + 1), run: true },
+        Case { name: "0.95 itself walks", length: 0.95, run: false },
+        Case { name: "a float above runs", length: f32::from_bits(0.95_f32.to_bits() + 1), run: true },
         Case { name: "a walk's 0.5", length: 0.5, run: false },
         Case { name: "a run's 1.0", length: 1.0, run: true },
         Case { name: "a walked diagonal's 0.707", length: read_input(held(&[MoveCharacterForward, MoveCharacterRight]), false, 0).length(), run: false },
@@ -518,5 +516,5 @@ fn a_zero_direction_kept_this_update_ends_a_driven_creatures_drive() {
     let (unit, length) = read_direction(Vec3::X, &mut trail);
     let eased = s.limit_turn_rate(unit, 0.05);
     s.keep_direction(eased, length);
-    assert!((s.direction.to_angle() + TURN_RATE * 0.05).abs() < ANGLE_TOLERANCE && s.length == 1.0);
+    assert!((s.direction.to_angle() + 18.0).abs() < ANGLE_TOLERANCE && s.length == 1.0);
 }

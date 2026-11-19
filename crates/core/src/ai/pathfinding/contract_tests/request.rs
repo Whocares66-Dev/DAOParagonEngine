@@ -182,7 +182,7 @@ fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
         .expect("a route to the blocked goal's neighbour");
     let end = route.points.last().unwrap().xy();
     assert!(g.is_free(end, m.stamp_radius()));
-    assert!(end.distance(blocked) <= GOAL_REACH);
+    assert!(end.distance(blocked) <= 2.0);
     assert!(end.y > blocked.y, "back toward the start (larger y)");
     assert!(route.moved_start.is_none());
     // Nothing free within 2 m: the goal kept, and the path ends at the start's cell, short of it.
@@ -218,12 +218,12 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
     let near = g
         .nearest_free(blocked, open - blocked, START_REACH, m)
         .expect("ground within 5 m");
-    assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= START_REACH);
+    assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= 5.0);
     // The fan finds nothing within 5 m; NearestFree's rows reach a pocket 6 m across the way: the creature is put there.
     let mut g = make(vec![OUTSIDE; 6400], 80);
     let (start, goal) = (centre(&g, 40, 20), centre(&g, 40, 40));
     let pocket = start + Vec2::new(1.5, 6.0);
-    assert!(pocket.distance(start) > START_REACH);
+    assert!(pocket.distance(start) > 5.0);
     for middle in [g.cell_of(pocket), g.cell_of(goal)] {
         for r in middle.0 - 1..=middle.0 + 1 {
             for c in middle.1 - 1..=middle.1 + 1 {

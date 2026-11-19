@@ -182,8 +182,8 @@ fn a_run_uphill_is_cut_by_the_slope() {
     #[rustfmt::skip]
     let cases = [
         Case { name: "a run up 30 degrees", state: 2, combat: false, normal: UP_30, heading: NORTH, factor: up_30 },
-        Case { name: "a heading twice as long cuts twice", state: 2, combat: false, normal: UP_30, heading: Vec3::new(0.0, 2.0, 0.0), factor: 1.0 - SLOPE_CUT as f32 },
-        Case { name: "straight into a wall, unit heading", state: 2, combat: false, normal: wall, heading: NORTH, factor: 1.0 - SLOPE_CUT as f32 },
+        Case { name: "a heading twice as long cuts twice", state: 2, combat: false, normal: UP_30, heading: Vec3::new(0.0, 2.0, 0.0), factor: 1.0 - 0.65 },
+        Case { name: "straight into a wall, unit heading", state: 2, combat: false, normal: wall, heading: NORTH, factor: 1.0 - 0.65 },
         Case { name: "d of one or more stops the step", state: 2, combat: false, normal: wall, heading: Vec3::new(0.0, 2.0, 0.0), factor: 0.0 },
         Case { name: "level ground", state: 2, combat: false, normal: LEVEL, heading: NORTH, factor: 1.0 },
         Case { name: "downhill", state: 2, combat: false, normal: UP_30, heading: Vec3::new(0.0, -1.0, 0.0), factor: 1.0 },
@@ -212,7 +212,7 @@ fn a_run_uphill_is_cut_by_the_slope() {
             case.name
         );
     }
-    assert_eq!(slope_factor(wall, NORTH), 1.0 - SLOPE_CUT as f32);
+    assert_eq!(slope_factor(wall, NORTH), 1.0 - 0.65);
     let mut c = walker_in(2);
     c.speed = 4.0;
     c.slope_factor(0.5, UP_30, NORTH, false);

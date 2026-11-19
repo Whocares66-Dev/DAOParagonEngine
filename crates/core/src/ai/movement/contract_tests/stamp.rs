@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::ai::movement::Motion;
-use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR, RECORD_MARGIN, get_stamp_record_size};
+use crate::ai::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
 use crate::ai::pathfinding::CreatureStamp;
 
 /// An ordinary creature's core kind.
@@ -580,9 +580,9 @@ fn the_stamp_radius_is_six_tenths_of_the_personal_space_and_at_least_a_tenth() {
     let cases = [
         Case { name: "a human", ps: HUMAN, radius: 0.21 },
         Case { name: "0.5", ps: 0.5, radius: 0.3 },
-        Case { name: "1.0", ps: 1.0, radius: RADIUS_FACTOR },
-        Case { name: "0: the least", ps: 0.0, radius: MIN_RADIUS },
-        Case { name: "0.1: the least", ps: 0.1, radius: MIN_RADIUS },
+        Case { name: "1.0", ps: 1.0, radius: 0.6 },
+        Case { name: "0: the least", ps: 0.0, radius: 0.1 },
+        Case { name: "0.1: the least", ps: 0.1, radius: 0.1 },
         Case { name: "an ogre", ps: OGRE, radius: 0.9 },
     ];
     for case in cases {

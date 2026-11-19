@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::ai::movement::path_search::{
-    DEFAULT_CELL_SIZE, EngineHeap, HeapItem, HeapState, RADIUS_FACTOR, RECORD_MARGIN, corner_is_obtuse, get_cell_size,
+    DEFAULT_CELL_SIZE, EngineHeap, HeapItem, HeapState, RADIUS_FACTOR, corner_is_obtuse, get_cell_size,
     get_stamp_record_size, pushed_g2, relaxed_g2,
 };
 
@@ -312,11 +312,11 @@ fn a_mover_is_wide_when_its_stamp_radius_is_over_the_areas_cell() {
     }
     #[rustfmt::skip]
     let rows = [
-        Cell { name: "no grid", grid: None, cell: DEFAULT_CELL_SIZE },
-        Cell { name: "no columns", grid: Some((0, 10, 2.0)), cell: DEFAULT_CELL_SIZE },
-        Cell { name: "negative columns", grid: Some((-1, 10, 2.0)), cell: DEFAULT_CELL_SIZE },
-        Cell { name: "no rows", grid: Some((10, 0, 2.0)), cell: DEFAULT_CELL_SIZE },
-        Cell { name: "negative rows", grid: Some((10, -1, 2.0)), cell: DEFAULT_CELL_SIZE },
+        Cell { name: "no grid", grid: None, cell: 0.5 },
+        Cell { name: "no columns", grid: Some((0, 10, 2.0)), cell: 0.5 },
+        Cell { name: "negative columns", grid: Some((-1, 10, 2.0)), cell: 0.5 },
+        Cell { name: "no rows", grid: Some((10, 0, 2.0)), cell: 0.5 },
+        Cell { name: "negative rows", grid: Some((10, -1, 2.0)), cell: 0.5 },
         Cell { name: "one cell of 2 m", grid: Some((1, 1, 2.0)), cell: 2.0 },
         Cell { name: "cells of a quarter metre", grid: Some((10, 10, 0.25)), cell: 0.25 },
     ];
@@ -383,7 +383,7 @@ fn a_stamp_record_is_a_bit_a_cell_of_its_square_in_whole_bytes() {
         Record { name: "negative rows", grid: Some((10, -1, 0.5)), radius: 1.0, bytes: -1 },
         Record { name: "side 4 exactly: 16 bits", grid: Some((10, 10, 0.5)), radius: 1.0, bytes: 2 },
         Record { name: "side ceil 4.04 = 5: 25 bits", grid: Some((10, 10, 0.5)), radius: 1.01, bytes: 4 },
-        Record { name: "a human's radius and margin: side 5", grid: Some((10, 10, 0.5)), radius: RADIUS_FACTOR * 0.35 + RECORD_MARGIN, bytes: 4 },
+        Record { name: "a human's radius and margin: side 5", grid: Some((10, 10, 0.5)), radius: 0.6 * 0.35 + 1.0, bytes: 4 },
         Record { name: "side 3: 9 bits", grid: Some((10, 10, 1.0)), radius: 1.5, bytes: 2 },
         Record { name: "side 2: 4 bits", grid: Some((10, 10, 1.0)), radius: 1.0, bytes: 1 },
         Record { name: "side 8: 64 bits exactly", grid: Some((10, 10, 1.0)), radius: 4.0, bytes: 8 },
