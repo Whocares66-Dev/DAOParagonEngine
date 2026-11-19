@@ -645,7 +645,9 @@ fn a_bump_level_the_table_lacks_is_100() {
     struct NoBumpFor4(PushTables);
     impl Data for NoBumpFor4 {
         fn m2da_int(&self, table: i32, column: &str, row: i32, prefix: &str) -> Option<i32> {
-            (row != 4).then(|| self.0.m2da_int(table, column, row, prefix)).flatten()
+            (row != 4)
+                .then(|| self.0.m2da_int(table, column, row, prefix))
+                .flatten()
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, prefix: &str) -> Option<f32> {
             self.0.m2da_float(table, column, row, prefix)
@@ -676,8 +678,15 @@ fn a_bump_level_the_table_lacks_is_100() {
         let met = member(&mut w, Vec3::new(0.1, 0.5, 0.0));
         w.get_mut(met).unwrap().appearance = case.met;
         let tables = NoBumpFor4(PushTables::even());
-        on_game(&mut w, Some(&tables), |f| judged(f, walker, Vec3::ZERO, AHEAD, &[met], false));
-        assert_eq!(queued_kinds(&w, met) == [MOVE_TO_LOCATION], case.pushed, "{}", case.name);
+        on_game(&mut w, Some(&tables), |f| {
+            judged(f, walker, Vec3::ZERO, AHEAD, &[met], false)
+        });
+        assert_eq!(
+            queued_kinds(&w, met) == [MOVE_TO_LOCATION],
+            case.pushed,
+            "{}",
+            case.name
+        );
     }
 }
 

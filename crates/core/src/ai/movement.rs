@@ -6,6 +6,7 @@
 use crate::math::Quat;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::tables::apr_base;
 use crate::world::World;
 use crate::world::game::Data;
 pub mod anim_controller;
@@ -246,27 +247,6 @@ pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
     f64::from(speed) > f64::from(run_speed) - RUN_SPEED_EPSILON
 }
 
-/// apr_base's `MovementTree` column, as `LoadAppearance` gives its hash to `CRules::GetString` (`PUSH` at 0x00A6B394).
-pub const MOVEMENT_TREE_COLUMN: u32 = 0xEB48_D02A;
-/// apr_base's `CombatMoveTree` column (`PUSH` at 0x00A6B3B0).
-pub const COMBAT_MOVE_TREE_COLUMN: u32 = 0x75F4_92EC;
-/// apr_base's `Anim_WalkSpeed` column, read into +0x20 (`PUSH` at 0x00A6B533).
-pub const ANIM_WALK_SPEED_COLUMN: u32 = 0xCD9C_C343;
-/// apr_base's `Anim_RunSpeed` column, read into +0x24 (`PUSH` at 0x00A6B554).
-pub const ANIM_RUN_SPEED_COLUMN: u32 = 0xBD6D_4446;
-/// apr_base's `Anim_CbtStrFSpeed` column, read into +0x28 (`PUSH` at 0x00A6B4F6).
-pub const ANIM_STRAFE_SPEED_COLUMN: u32 = 0x7FB8_C4E9;
-/// apr_base's `Anim_CbtSpeed` column, read into +0x2C (`PUSH` at 0x00A6B521).
-pub const ANIM_COMBAT_SPEED_COLUMN: u32 = 0x1072_7878;
-/// apr_base's `Game_WalkSpeed` column, read into +0x30 (`PUSH` at 0x00A6B56F; `GetSpeed` 0x00A63120 takes the same hash for
-/// a walk, 0x00A63158).
-pub const GAME_WALK_SPEED_COLUMN: u32 = 0x958F_23C8;
-/// apr_base's `Game_RunSpeed` column, read into +0x34 (`PUSH` at 0x00A6B584; `GetSpeed`'s for a run, 0x00A6315F).
-pub const GAME_RUN_SPEED_COLUMN: u32 = 0xA0DC_D78C;
-/// apr_base's `Game_CbtSpeed` column, read into +0x38 (`PUSH` at 0x00A6B5A5; `GetSpeed`'s in combat with no move target,
-/// 0x00A6314C).
-pub const GAME_COMBAT_SPEED_COLUMN: u32 = 0x0DC3_EBB2;
-
 /// What a female's tree is named past its stem where the install has it (the wide strings at 0x00B0F400, `_fem.anb`, and
 /// 0x00B59AD4, `_fem`).
 const FEMALE_TREE_SUFFIX: &str = "_fem";
@@ -275,6 +255,11 @@ const FEMALE_TREE_SUFFIX: &str = "_fem";
 const TREE_EXTENSION: &str = ".anb";
 /// The gender whose trees are the `_fem` ones (`CMP byte ptr [ESP + 0x60], 0x2` at 0x00A6B403).
 const FEMALE: i32 = 2;
+
+/// The value `LoadAppearance` gives each of the seven speeds before it reads them (`FLD1` at 0x00A6B4C6, copied to +0x20..+0x38
+/// by the `MOVSD.REP` at 0x00A6B4FB), which a cell the table lacks leaves: the game speeds' own (their other reader,
+/// `GetSpeed` 0x00A63120, keeps 5), as apr_base's `game_walk_speed` says.
+const LOADED_SPEED_PRESET: f32 = 1.0;
 
 /// What `MovementAnimController::LoadAppearance` (0x00A6B2B0) keeps of an appearance's apr_base row: its two movement trees
 /// and its seven speeds.
@@ -313,7 +298,7 @@ impl AppearanceMovement {
 }
 
 /// `MovementAnimController::LoadAppearance` (0x00A6B2B0): the movement trees and speeds of the apr_base row `appearance`
-/// (table 2) for a creature of `gender`, read by the columns' hashes as the exe gives them to `CRules`.
+/// for a creature of `gender`, through apr_base's declarations.
 /// - The trees: `MovementTree` into +0x140, then, only where that was found, `CombatMoveTree` into +0x15C (0x00A6B3A3 skips
 ///   the second read). Each name that is not empty loses its last four characters, the extension (0x00A6B3D7, 0x00A6B3EC),
 ///   whether or not both were found. Where both were found and the gender is 2, each takes `_fem` where the install has
@@ -335,15 +320,15 @@ impl AppearanceMovement {
 /// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four characters again:
 ///   here a column not found is an empty name, the first load's.
 pub fn load_appearance(
-    data: &dyn Data,
+    tables: &dyn Data,
     appearance: i32,
     gender: i32,
     has_resource: &dyn Fn(&str) -> bool,
 ) -> AppearanceMovement {
-    let table = crate::TABLE_APPEARANCE;
-    let tree = |column: u32| data.m2da_string_hashed(table, column as i32, appearance);
-    let movement = tree(MOVEMENT_TREE_COLUMN);
-    let combat = movement.as_ref().and_then(|_| tree(COMBAT_MOVE_TREE_COLUMN));
+    let movement = apr_base::movement_tree(tables, appearance);
+    let combat = movement
+        .as_ref()
+        .and_then(|_| apr_base::combat_move_tree(tables, appearance));
     let both = combat.is_some();
     let named = |cell: Option<String>| {
         let cell = cell.unwrap_or_default();
@@ -354,17 +339,17 @@ pub fn load_appearance(
         }
         name
     };
-    let speed = |column: u32| data.m2da_float_hashed(table, column as i32, appearance).unwrap_or(1.0);
+    let game_speed = |speed: Option<f32>| speed.unwrap_or(LOADED_SPEED_PRESET);
     AppearanceMovement {
         movement_tree: named(movement),
         combat_move_tree: named(combat),
-        anim_walk_speed: speed(ANIM_WALK_SPEED_COLUMN),
-        anim_run_speed: speed(ANIM_RUN_SPEED_COLUMN),
-        anim_strafe_speed: speed(ANIM_STRAFE_SPEED_COLUMN),
-        anim_combat_speed: speed(ANIM_COMBAT_SPEED_COLUMN),
-        walk_speed: speed(GAME_WALK_SPEED_COLUMN),
-        run_speed: speed(GAME_RUN_SPEED_COLUMN),
-        combat_speed: speed(GAME_COMBAT_SPEED_COLUMN),
+        anim_walk_speed: apr_base::anim_walk_speed(tables, appearance),
+        anim_run_speed: apr_base::anim_run_speed(tables, appearance),
+        anim_strafe_speed: apr_base::anim_cbt_str_f_speed(tables, appearance),
+        anim_combat_speed: apr_base::anim_cbt_speed(tables, appearance),
+        walk_speed: game_speed(apr_base::game_walk_speed(tables, appearance)),
+        run_speed: game_speed(apr_base::game_run_speed(tables, appearance)),
+        combat_speed: game_speed(apr_base::game_cbt_speed(tables, appearance)),
     }
 }
 
@@ -1359,6 +1344,27 @@ mod tests {
     use super::*;
     use crate::tables::column_hash;
 
+    /// apr_base's `MovementTree` column, as `LoadAppearance` gives its hash to `CRules::GetString` (`PUSH` at 0x00A6B394).
+    const MOVEMENT_TREE_COLUMN: u32 = 0xEB48_D02A;
+    /// apr_base's `CombatMoveTree` column (`PUSH` at 0x00A6B3B0).
+    const COMBAT_MOVE_TREE_COLUMN: u32 = 0x75F4_92EC;
+    /// apr_base's `Anim_WalkSpeed` column, read into +0x20 (`PUSH` at 0x00A6B533).
+    const ANIM_WALK_SPEED_COLUMN: u32 = 0xCD9C_C343;
+    /// apr_base's `Anim_RunSpeed` column, read into +0x24 (`PUSH` at 0x00A6B554).
+    const ANIM_RUN_SPEED_COLUMN: u32 = 0xBD6D_4446;
+    /// apr_base's `Anim_CbtStrFSpeed` column, read into +0x28 (`PUSH` at 0x00A6B4F6).
+    const ANIM_STRAFE_SPEED_COLUMN: u32 = 0x7FB8_C4E9;
+    /// apr_base's `Anim_CbtSpeed` column, read into +0x2C (`PUSH` at 0x00A6B521).
+    const ANIM_COMBAT_SPEED_COLUMN: u32 = 0x1072_7878;
+    /// apr_base's `Game_WalkSpeed` column, read into +0x30 (`PUSH` at 0x00A6B56F; `GetSpeed` 0x00A63120 takes the same hash for
+    /// a walk, 0x00A63158).
+    const GAME_WALK_SPEED_COLUMN: u32 = 0x958F_23C8;
+    /// apr_base's `Game_RunSpeed` column, read into +0x34 (`PUSH` at 0x00A6B584; `GetSpeed`'s for a run, 0x00A6315F).
+    const GAME_RUN_SPEED_COLUMN: u32 = 0xA0DC_D78C;
+    /// apr_base's `Game_CbtSpeed` column, read into +0x38 (`PUSH` at 0x00A6B5A5; `GetSpeed`'s in combat with no move target,
+    /// 0x00A6314C).
+    const GAME_COMBAT_SPEED_COLUMN: u32 = 0x0DC3_EBB2;
+
     /// The appearance row the `load_appearance` tests read.
     const ROW: i32 = 7;
 
@@ -1375,11 +1381,11 @@ mod tests {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            self.m2da_float_hashed(table, column_hash(column) as i32, row)
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            self.m2da_string_hashed(table, column_hash(column) as i32, row)
         }
         fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
             (table == crate::TABLE_APPEARANCE && row == ROW)
