@@ -325,8 +325,13 @@ fn ghost(world: &World, o: u32) -> bool {
     world.creature(o).is_some_and(|o| o.controller.is_ghost())
 }
 
+/// The bump level an appearance entry holds before its row is read: `AppearanceCache::AppearanceEntry::AppearanceEntry`
+/// (0x0074A260) stores 100 at +0xA4 (0x0074A2F0), which `AppearanceEntry::Load` (0x00748370) leaves where apr_base has
+/// no cell.
+const BUMP_LEVEL_PRESET: i32 = 100;
+
 /// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the column
-/// hash 0x744DFB70); 0 where the table has none.
+/// hash 0x744DFB70); [`BUMP_LEVEL_PRESET`] where the table has none.
 fn bump_level(world: &World, tables: &dyn Data, o: u32) -> i32 {
     let appearance = world.get(o).map_or(0, |o| o.appearance);
     tables
@@ -336,7 +341,7 @@ fn bump_level(world: &World, tables: &dyn Data, o: u32) -> i32 {
             appearance,
             "",
         )
-        .unwrap_or(0)
+        .unwrap_or(BUMP_LEVEL_PRESET)
 }
 
 /// Whether a creature can be pushed aside (0x006A8D10): one whose party byte is set (+0xC95, `creature_update::party_byte`:

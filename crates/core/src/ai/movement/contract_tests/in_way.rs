@@ -636,6 +636,51 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
     );
 }
 
+/// Out of combat, where apr_base has no BumpLevel for a creature's appearance, the in-the-way handler shall take its bump
+/// level as 100. [AppearanceEntry::AppearanceEntry 0x0074A260: 0x0074A2F0; AppearanceEntry::Load 0x00748370;
+/// HandleCreaturesInTheWay 0x007A3810: 0x007A3954-0x007A3983]
+#[test]
+fn a_bump_level_the_table_lacks_is_100() {
+    /// [`PushTables::even`] (BumpLevel 120 for appearance 2, 100 for the rest) with no BumpLevel for appearance 4.
+    struct NoBumpFor4(PushTables);
+    impl Data for NoBumpFor4 {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, prefix: &str) -> Option<i32> {
+            (row != 4).then(|| self.0.m2da_int(table, column, row, prefix)).flatten()
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, prefix: &str) -> Option<f32> {
+            self.0.m2da_float(table, column, row, prefix)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn snap_location(&self, at: Vec3, reach: f32, toward: Option<Vec2>, probe: &SafeProbe) -> Option<Option<Vec3>> {
+            self.0.snap_location(at, reach, toward, probe)
+        }
+    }
+    struct Case {
+        name: &'static str,
+        met: i32,
+        pushed: bool,
+    }
+    #[rustfmt::skip]
+    let cases = [
+        Case { name: "a stranger with none pushes a member of 100", met: 1, pushed: true },
+        Case { name: "a stranger with none is blocked by a member of 120", met: 2, pushed: false },
+    ];
+    for case in cases {
+        let mut w = World::default();
+        let hero = w.hero();
+        crate::game::party::selection::restore_selected(&mut w, hero, hero);
+        let walker = creature(&mut w, Vec3::ZERO);
+        w.get_mut(walker).unwrap().appearance = 4;
+        let met = member(&mut w, Vec3::new(0.1, 0.5, 0.0));
+        w.get_mut(met).unwrap().appearance = case.met;
+        let tables = NoBumpFor4(PushTables::even());
+        on_game(&mut w, Some(&tables), |f| judged(f, walker, Vec3::ZERO, AHEAD, &[met], false));
+        assert_eq!(queued_kinds(&w, met) == [MOVE_TO_LOCATION], case.pushed, "{}", case.name);
+    }
+}
+
 /// If a follow move (flag 12) meets the controlled creature, then the in-the-way handler shall immediately answer done,
 /// pushing no one listed after it. [HandleCreaturesInTheWay 0x007A3810: 0x007A39F4-0x007A3A08]
 #[test]
