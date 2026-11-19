@@ -284,8 +284,8 @@ pub fn select_all(world: &mut World) {
 /// offered (the party's members) is the callers'.
 fn selectable(world: &World, o: u32) -> bool {
     world
-        .get(o)
-        .is_some_and(|c| c.kind == ObjectType::Creature && !world.creature_dead(o) && c.creature.control.controllable)
+        .creature(o)
+        .is_some_and(|c| !world.creature_dead(o) && c.control.controllable)
 }
 
 /// script.ldf's `EVENT_TYPE_ON_SELECT`.

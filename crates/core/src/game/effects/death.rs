@@ -244,8 +244,9 @@ pub fn death_placement(world: &World, data: &dyn Data, creature: u32) -> Option<
 /// where it holds none or the creator is no creature). The exe asks the object's slot 0x10 (0x0069584B, `CALL EDX` from `[vftable + 0x10]`) for the creature and takes the step
 /// as it is where that is none, so this is `None` for anything but a creature.
 pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
-    let record = |o: &crate::world::state::object::Object| o.creature.combat.weapon_set();
-    let own = world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
+    let record = |c: &crate::game::combat::CreatureData| c.combat.weapon_set();
+    let own = world.get(creature)?;
+    let own_creature = own.creature_data()?;
     let killer = own
         .effects
         .list
@@ -253,10 +254,9 @@ pub fn killer_rows(world: &World, creature: u32) -> Option<(i32, i32)> {
         // CollectEffects is called with skip = 1 (0x006BF91A, the collection at 0x006BF931): no invalid-word matcher, only TypeIs(7), so an invalid
         // death effect is the first one too.
         .find(|e| e.kind == TYPE_DEATH)
-        .and_then(|e| world.get(e.creator))
-        .filter(|o| o.kind == ObjectType::Creature);
+        .and_then(|e| world.creature(e.creator));
     Some((
-        crate::animation::get_deathblow_attack_animation_id(record(own)),
+        crate::animation::get_deathblow_attack_animation_id(record(own_creature)),
         killer.map_or(0, |k| crate::animation::get_killer_death_animation(record(k))),
     ))
 }

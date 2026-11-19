@@ -571,7 +571,10 @@ fn melee_swing(
         .get(object)
         .map_or(crate::game::combat::combat_data::WeaponStyle::None, |o| {
             if !o.equipped.is_empty() {
-                o.creature.combat.weapon_style()
+                o.creature_data()
+                    .map_or(crate::game::combat::combat_data::WeaponStyle::None, |c| {
+                        c.combat.weapon_style()
+                    })
             } else if host.built_dual_wield() {
                 crate::game::combat::combat_data::WeaponStyle::DualWield
             } else {
@@ -613,7 +616,9 @@ fn melee_swing(
     // lunge's target and flags are set beside it after.
     if let Some(o) = f.game.world.get_mut(object) {
         let (place, orientation) = (o.position, o.orientation);
-        o.creature.root_motion.play(None, place, orientation, speed);
+        if let Some(c) = o.creature_data_mut() {
+            c.root_motion.play(None, place, orientation, speed);
+        }
     }
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the attacker's
     // ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read, 0x006A8F47).

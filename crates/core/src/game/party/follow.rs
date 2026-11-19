@@ -488,10 +488,11 @@ impl Object {
 }
 
 /// `PartyFollow::LeaderPerceives` (0x00760940): whether `leader` perceives `follower`, the follower's id in the leader's
-/// perception set (+0xC18); with either missing (a null pointer, 0x00760945-0x0076094F) it is taken as perceived.
+/// perception set (+0xC18); with either missing (a null pointer, 0x00760945-0x0076094F; the two are creatures, so an
+/// object that is no creature is one missing) it is taken as perceived.
 pub fn leader_perceives(world: &World, leader: u32, follower: u32) -> bool {
-    match (world.get(leader), world.get(follower)) {
-        (Some(l), Some(_)) => l.creature.perception.perceives(follower),
+    match (world.creature(leader), world.creature(follower)) {
+        (Some(l), Some(_)) => l.perception.perceives(follower),
         _ => true,
     }
 }
@@ -507,6 +508,10 @@ pub fn leader_perceives(world: &World, leader: u32, follower: u32) -> bool {
 /// (0x00760ABD `TEST AH, 0x41`).
 pub fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32, slot: usize) -> bool {
     let (Some(o), Some(l)) = (world.get(follower), world.get(leader)) else {
+        return false;
+    };
+    // `PartyFollow::ShouldMove` (0x00760980) is given the two creatures.
+    let (Some(oc), Some(lc)) = (o.creature_data(), l.creature_data()) else {
         return false;
     };
     let motion = world.party_state.motion.get(&leader);
@@ -533,8 +538,8 @@ pub fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32,
     // SetHero branch), and the followers outside the party are not IsInParty's.
     if o.area == l.area
         && !world.creature_dead(follower)
-        && o.creature.combat.state().is_out()
-        && o.creature.combat.attack_target().is_none()
+        && oc.combat.state().is_out()
+        && oc.combat.attack_target().is_none()
     {
         match o.doing() {
             None => return true,
@@ -551,8 +556,8 @@ pub fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32,
             _ => {}
         }
     }
-    !l.creature.combat.state().is_in_combat()
-        && !o.creature.combat.state().is_in_combat()
+    !lc.combat.state().is_in_combat()
+        && !oc.combat.state().is_in_combat()
         && !world.creature_dead(follower)
         && !leader_perceives(world, leader, follower)
 }
@@ -578,7 +583,8 @@ pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
     let (Some(l), Some(o)) = (world.get(leader), world.get(follower)) else {
         return;
     };
-    if !o.creature.combat.state().is_out() {
+    // The follower is a creature (`PartyFollow::SetCatchUp` 0x00760460 reads its combat data, +0xC60).
+    if !o.creature_data().is_some_and(|c| c.combat.state().is_out()) {
         return;
     }
     // The difference in single precision (`SUBPS`, 0x00760491), its squares summed on the x87 stack unrounded, x² + y²

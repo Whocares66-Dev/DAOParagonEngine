@@ -112,7 +112,11 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
     let Some(o) = world.get(caster) else {
         return Err(no(FAILED, None, "the caster is gone".into()));
     };
-    if o.creature.modal.contains(&ability) {
+    // The stats asked are a creature's (`CCCreatureStats`): its callers have the creature's.
+    let Some(c) = o.creature_data() else {
+        return Err(no(FAILED, None, "the caster is not a creature".into()));
+    };
+    if c.modal.contains(&ability) {
         return Ok(None); // 0x0071CF95
     }
     let mask = disabled_mask(ability_type) | crate::game::effects::FLAG_DISABLE_INPUT;
@@ -126,7 +130,7 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
     let property = |p: i32, kind: crate::world::properties::PropertyValue| o.properties.value(p, kind);
     let mana = property(crate::game::combat::MANA_STAMINA, CURRENT);
     let cost = engine_cost(abi_base::cost(tables, ability), property(FATIGUE, MODIFIER));
-    if cost > mana && !o.creature.modal.contains(&BLOOD_MAGIC) {
+    if cost > mana && !c.modal.contains(&BLOOD_MAGIC) {
         let uses_mana = uses_mana(tables, property(CURRENT_CLASS, BASE) as i32);
         return Err(no(
             FAILED,

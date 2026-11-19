@@ -68,8 +68,8 @@ impl Default for UpdateTimers {
 /// `CCCreature::MarkEffectsDirty` (0x0069EB30, the holder's slot 0x34): the creature's effects-dirty byte set, for the next
 /// [`refresh_pool_member_state`]. Nothing for an object that is no creature (a placeable's holder has no such byte here).
 pub(crate) fn mark_effects_dirty(world: &mut World, holder: u32) {
-    if let Some(o) = world.get_mut(holder).filter(|o| o.kind == ObjectType::Creature) {
-        o.creature.timers.effects_dirty = true;
+    if let Some(o) = world.creature_mut(holder) {
+        o.timers.effects_dirty = true;
     }
 }
 
@@ -100,8 +100,8 @@ pub fn refresh_pool_member_state_in_update(world: &mut World, data: Option<&dyn 
 /// ([`refresh_input_effect_groups`]) are asked of the host by [`crate::game::party::selection::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
 pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
-    let Some(o) = world.get_mut(id) else { return };
-    if !std::mem::take(&mut o.creature.timers.effects_dirty) {
+    let Some(o) = world.creature_mut(id) else { return };
+    if !std::mem::take(&mut o.timers.effects_dirty) {
         return;
     }
     if world.get(world.party()).is_none() || !crate::game::party::membership::in_pool(world, id) {
@@ -118,12 +118,13 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
     }
     let Some(o) = world.get_mut(id) else { return };
-    o.creature.gear.can_change_equipment = flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0;
     // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no validity asked.
     let summoned = crate::game::effects::holder::is_summoned_creature(o.effects.with_invalid(), id);
     let summoned_id = crate::game::effects::holder::summoned_creature_id(o.effects.with_invalid(), id);
-    o.creature.summon_link.is_summoned = summoned;
-    o.creature.summon_link.summoned_creature = Some(summoned_id.map_or(-1, |id| id as i32) as u32);
+    let Some(c) = o.creature_data_mut() else { return };
+    c.gear.can_change_equipment = flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0;
+    c.summon_link.is_summoned = summoned;
+    c.summon_link.summoned_creature = Some(summoned_id.map_or(-1, |id| id as i32) as u32);
 }
 
 /// Whether `CCCreature::Update` runs for the creature at all: a creature in an AI level list (level 0 to 4), active,
@@ -153,9 +154,7 @@ pub(crate) fn object_updates(world: &World, id: u32) -> bool {
 /// Combatant alone: the client pass is `ClientAIMaster`'s, over its id list ([`crate::world::objects::scene::client_listed`]), not
 /// `CCCreature::Update`'s, so none of [`updates`]' tests (the AI level list, active, the slice's budget, a hold) applies.
 pub fn client_update_combatant_block(world: &World, id: u32) -> bool {
-    world
-        .get(id)
-        .is_some_and(|o| o.kind == ObjectType::Creature && o.creature.profile.combatant == 0)
+    world.creature(id).is_some_and(|o| o.profile.combatant == 0)
 }
 
 /// Queues an event to the creature through `AIMaster::AddEventDeltaTime` (0x0064ACE0) with no delay, the creature the
@@ -206,7 +205,8 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     if radius == 0.0 {
         return;
     }
-    let t = &mut o.creature.timers;
+    let Some(c) = o.creature_data_mut() else { return };
+    let t = &mut c.timers;
     let mut out = false;
     if t.roam_ms > ROAM_CHECK_MS {
         let d = centre.distance(at);
@@ -331,17 +331,18 @@ pub fn ambient(
     let ms = world.update_ms(id, frame_ms);
     let Some(o) = world.get_mut(id) else { return };
     let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
+    let at = o.position;
+    let Some(c) = o.creature_data_mut() else { return };
     // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
     // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
-    o.creature.timers.ambient_ms += ms;
-    if o.creature.timers.ambient_ms <= AMBIENT_PERIOD_MS {
+    c.timers.ambient_ms += ms;
+    if c.timers.ambient_ms <= AMBIENT_PERIOD_MS {
         return;
     }
-    o.creature.timers.ambient_ms = 0.0;
+    c.timers.ambient_ms = 0.0;
     if state & AMBIENT_RUNNING != 0 {
         return;
     }
-    let at = o.position;
     // 0x006BE65F `CALL CCParty::FindMemberWithinRange2D`, 0x006BE664 `TEST AL, AL; JZ` (none near: nothing); the event
     // 0x402 at 0x006BE69B, creator +0x24 and target +0x28 the creature, object 0 the member (0x006BE6B8), run by
     // `CCObject::RunEventScript` at 0x006BE6CB.
@@ -585,8 +586,8 @@ pub fn client_update(
 /// 15, its +0x78) made property 15's total. The interface's other copies are read from the properties themselves.
 pub fn refresh_shown_level(world: &mut World, id: u32) {
     let level = world.property(id, LEVEL, crate::world::properties::TOTAL);
-    if let Some(o) = world.get_mut(id) {
-        o.creature.shown_level = level;
+    if let Some(o) = world.creature_mut(id) {
+        o.shown_level = level;
     }
 }
 

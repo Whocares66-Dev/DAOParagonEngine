@@ -227,10 +227,12 @@ fn end<N>(
 }
 
 /// One run of a tree change (sub-action 5, `CSSubActionHandler::ApplyOrRemoveAnimationTree` 0x007A2110): the order handed to
-/// the creature's trees (`ApplyAnimationTree(kind, name)`), done at once.
+/// the creature's trees (`ApplyAnimationTree(kind, name)`), done at once; for an owner that is no creature (its slot 0x10
+/// answering null) the command fails with -1 (0x007A2110).
 pub(super) fn apply_tree(cx: &mut StepCx<'_, '_>, order: &TreeOrder) -> Answer {
-    if let Some(o) = cx.game.world.get_mut(cx.object) {
-        o.creature.tree_orders.push(order.clone());
-    }
+    let Some(o) = cx.game.world.creature_mut(cx.object) else {
+        return Answer::Failed(crate::game::combat::attack::FAILED);
+    };
+    o.tree_orders.push(order.clone());
     Answer::Done
 }

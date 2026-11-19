@@ -144,8 +144,10 @@ impl Object {
         let name = ability_tree(tables, ability);
         let count = self.abilities.trees.entry(name.clone()).or_insert(0);
         *count += 1;
-        if *count == 1 {
-            self.creature.tree_orders.push(TreeOrder::Apply { kind: 0, name });
+        if *count == 1
+            && let Some(c) = self.creature_data_mut()
+        {
+            c.tree_orders.push(TreeOrder::Apply { kind: 0, name });
         }
     }
 
@@ -158,7 +160,9 @@ impl Object {
         *count -= 1;
         if *count == 0 {
             self.abilities.trees.remove(&name);
-            self.creature.tree_orders.push(TreeOrder::Apply { kind: 2, name });
+            if let Some(c) = self.creature_data_mut() {
+                c.tree_orders.push(TreeOrder::Apply { kind: 2, name });
+            }
         }
     }
 }

@@ -1181,7 +1181,9 @@ pub fn scene_fade_needs_write(alpha: f32, last: Option<f32>) -> bool {
 /// `ApplyAnimationTree(creature, 2, tree, 0)` of the switch-off of a creature under a command (0x006B9970). A mode's tree put on
 /// or off through the queue is a play-animation command instead (`queue_blend_tree`, 0x0073D150).
 pub fn due_blend_tree_changes(o: &mut Object) -> Vec<(String, i32)> {
-    std::mem::take(&mut o.creature.blend_tree_changes)
+    o.creature_data_mut()
+        .map(|c| std::mem::take(&mut c.blend_tree_changes))
+        .unwrap_or_default()
         .into_iter()
         .map(|change| (change.tree, crate::animation::trees::REMOVE))
         .collect()
@@ -1225,7 +1227,10 @@ pub fn animation_tree_order(
 /// empty name (0x006B5B3E), so those are dropped here: every guitypes row of the install has an empty `BlendTree`, which makes an
 /// ability's order empty unless an add-in gives one.
 pub fn due_tree_orders(o: &mut Object) -> Vec<crate::world::properties::TreeOrder> {
-    let mut orders = std::mem::take(&mut o.creature.tree_orders);
+    let mut orders = o
+        .creature_data_mut()
+        .map(|c| std::mem::take(&mut c.tree_orders))
+        .unwrap_or_default();
     orders.retain(|t| !matches!(t, crate::world::properties::TreeOrder::Apply { name, .. } if name.is_empty()));
     orders
 }
@@ -1234,19 +1239,18 @@ pub fn due_tree_orders(o: &mut Object) -> Vec<crate::world::properties::TreeOrde
 pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
     for id in world.ids() {
         if !drawn.contains(&id)
-            && let Some(o) = world.get_mut(id)
+            && let Some(o) = world.creature_mut(id)
         {
-            o.creature.blend_tree_changes.clear();
+            o.blend_tree_changes.clear();
             // What a figure made later is built by, its ability trees and wield trees included ([`crate::animation::trees::built_trees`]), is not kept:
             // but the last move of the trees at a draw or a sheathe is, as the arrangement the list is left in.
             let last = o
-                .creature
                 .tree_orders
                 .iter()
                 .rposition(|t| matches!(t, crate::world::properties::TreeOrder::WeaponTrees { .. }));
-            let kept = last.map(|at| o.creature.tree_orders.swap_remove(at));
-            o.creature.tree_orders.clear();
-            o.creature.tree_orders.extend(kept);
+            let kept = last.map(|at| o.tree_orders.swap_remove(at));
+            o.tree_orders.clear();
+            o.tree_orders.extend(kept);
         }
     }
 }

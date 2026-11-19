@@ -229,8 +229,8 @@ pub fn lootable_body_bag(world: &World, tables: &dyn Data, creature: u32) -> Opt
 fn handle_emptied_body_bag(game: &mut Game<'_>, creature: u32, coin_bag: bool) {
     shimmer::remove_markers(game, creature);
     shimmer::set_object_interactive(game, creature, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
-    if coin_bag && let Some(c) = game.world.get_mut(creature) {
-        c.creature.corpse.body_bag = None;
+    if coin_bag && let Some(c) = game.world.creature_mut(creature) {
+        c.corpse.body_bag = None;
     }
     if decay::decayable(game.world, game.tables(), creature) {
         decay::set_decay_delay(game.world, creature, 0.0);

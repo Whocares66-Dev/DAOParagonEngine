@@ -494,12 +494,8 @@ impl Casting {
         };
         // The step's checks passed: it writes the target at the creature's combat data +4 (0x00744204), before the approach.
         let chosen = Some(target).filter(|&t| game.world.get(t).is_some());
-        if let Some(o) = game
-            .world
-            .get_mut(object)
-            .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        {
-            o.creature.combat.ability_target_chosen(object, chosen);
+        if let Some(o) = game.world.creature_mut(object) {
+            o.combat.ability_target_chosen(object, chosen);
         }
         let melee = target != object && row.range == 0 && game.world.get(target).is_some();
         // The conjure's length, its clip's speed and its visual effect, all made by the builder before the approach

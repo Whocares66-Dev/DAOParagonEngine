@@ -5,7 +5,6 @@ use crate::game::party::selection::selection;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::creature::pickable::is_pickable;
-use crate::world::state::object::ObjectType;
 
 /// The party bar's slots (CCParty+0xC8, built by 0x00635B60): the active party in its order, the first four (the four-entry
 /// arrays made at 0x00635B8F, the walk's `CMP dword ptr [ESP + 0x14], 0x4` at 0x00635CB7).
@@ -47,21 +46,17 @@ pub fn party_bar(world: &World) -> PartyBar {
         if bar.members.len() == BAR_SLOTS {
             break;
         }
-        let Some(creature) = world.get(id).filter(|o| o.kind == ObjectType::Creature) else {
+        let Some(creature) = world.creature(id) else {
             continue;
         };
         if is_pickable(world, id) && !world.creature_dead(id) {
             bar.selectable += 1;
         }
-        if creature.creature.summon_link.is_summoned {
+        if creature.summon_link.is_summoned {
             continue;
         }
         // The attribute is -1 until `RefreshPoolMemberState` finds a link (`PUSH -1` at 0x006BBED1).
-        let summon = creature
-            .creature
-            .summon_link
-            .summoned_creature
-            .unwrap_or(OBJECT_INVALID);
+        let summon = creature.summon_link.summoned_creature.unwrap_or(OBJECT_INVALID);
         bar.selected += usize::from(selection.contains(&id)) + usize::from(selection.contains(&summon));
         bar.members.push(id);
         bar.summons.push(summon);

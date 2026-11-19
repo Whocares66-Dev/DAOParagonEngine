@@ -424,7 +424,7 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
 
 /// A creature's active weapon set (`SwitchWeaponSet`'s, combat.rs), 0 until switched.
 pub(crate) fn active_set(world: &World, creature: u32) -> i32 {
-    world.get(creature).map_or(0, |o| o.creature.gear.active_weapon_set)
+    world.creature(creature).map_or(0, |o| o.gear.active_weapon_set)
 }
 
 /// A creature's weapon set switched as `CommandSwitchWeaponSet`'s sub-action 22 does it

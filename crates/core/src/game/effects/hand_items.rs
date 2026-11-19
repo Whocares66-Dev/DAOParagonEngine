@@ -157,11 +157,11 @@ pub(crate) fn set_stealth_enabled(world: &mut World, creature: u32) {
 // INFERRED: core clears the byte at once for a creature outside the party; the exe requires the creature's model, with its
 // physics object (the test at 0x006BC48A), and till then keeps the byte set and runs ApplyShownInRoomFlag again each update.
 pub(crate) fn refresh_hand_item_stealth(game: &mut Game<'_>, creature: u32) {
-    let Some(o) = game.world.get(creature) else { return };
-    if !o.creature.timers.stealth_dirty {
+    let Some(o) = game.world.creature(creature) else { return };
+    if !o.timers.stealth_dirty {
         return;
     }
-    let stealth = o.creature.concealment.stealth_mode != 0;
+    let stealth = o.concealment.stealth_mode != 0;
     let in_party = crate::game::party::membership::in_party(game.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
     if in_party {
         for item in hand_items(game.world, creature) {

@@ -27,7 +27,6 @@
 
 use super::{EffectData, TYPE_UPKEEP};
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EFFECT_TYPE_MOVEMENT_RATE`: a multiplier on how fast its holder moves.
 pub(super) const TYPE_MOVEMENT_RATE: i32 = 9;
@@ -87,8 +86,8 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
             // The rate effects' multipliers first, then the debuffs', as the exe's two calls go (the type 9 pushed for the call at 0x007A0648, the type 11 for the one at 0x007A0662).
             let rates = product(others(), TYPE_MOVEMENT_RATE, own);
             let rate = product(others(), TYPE_MOVEMENT_RATE_DEBUFF, rates);
-            if object.kind == ObjectType::Creature {
-                object.creature.speed_multiplier = Some(rate);
+            if let Some(c) = object.creature_data_mut() {
+                c.speed_multiplier = Some(rate);
             }
         }
         Total::Fade => {
@@ -98,8 +97,12 @@ pub(super) fn recompute(world: &mut World, holder: u32, changed: &EffectData, ch
         Total::UpkeepCost => {
             // Unlike the products, the sum asks no validity (the exe's loops at 0x007A1120 and 0x007A09B2 test the type
             // and the id alone): an upkeep effect that has ended still costs until its holder's update drops it.
+            // The sum is handed to the holder's slot +0x80, a creature's `SEffectsHolder_SetAbilityUpkeepCost`
+            // (`EffectsManager::ApplyEffect` 0x007A0E30): only a creature keeps it.
             let listed: f32 = others().filter(|e| e.kind == TYPE_UPKEEP).map(upkeep_cost).sum();
-            object.creature.ability_upkeep_cost = if applied { upkeep_cost(changed) + listed } else { listed };
+            if let Some(c) = object.creature_data_mut() {
+                c.ability_upkeep_cost = if applied { upkeep_cost(changed) + listed } else { listed };
+            }
         }
     }
 }

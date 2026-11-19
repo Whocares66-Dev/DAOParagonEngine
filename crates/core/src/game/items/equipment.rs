@@ -135,8 +135,8 @@ pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
     let Some(original) = game
         .world
         .get(creature)
-        .filter(|o| changed && o.kind == ObjectType::Creature)
-        .map(|o| o.creature.original_appearance.unwrap_or(o.appearance))
+        .filter(|_| changed)
+        .and_then(|o| Some(o.creature_data()?.original_appearance.unwrap_or(o.appearance)))
     else {
         return;
     };
@@ -463,13 +463,13 @@ pub(crate) fn weapon_column(world: &World, tables: &dyn Data, creature: u32, mai
 /// whose MaterialProgress is not 0 takes that cell's material, a 0 or unread cell skipping
 /// it, by `SetItemMaterialType` even where the material is the same (its stats off and on).
 pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i32) {
-    let Some(o) = game.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+    let Some(o) = game.world.get(creature) else {
         return;
     };
-    if (o.creature.items_scaled && level == 0)
-        || o.creature.profile.combatant != 0
-        || membership::in_party(game.world, creature)
-    {
+    let Some(c) = o.creature_data() else {
+        return;
+    };
+    if (c.items_scaled && level == 0) || c.profile.combatant != 0 || membership::in_party(game.world, creature) {
         return;
     }
     let area = o.area;
@@ -607,9 +607,9 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
                 .set_slot_from_item(slot, base_item, variation, heraldry, material);
         }
     } else if !keeps_style_on_unequip(game.world, game.tables(), creature)
-        && let Some(o) = game.world.get_mut(creature)
+        && let Some(o) = game.world.creature_mut(creature)
     {
-        o.creature.slot_looks.clear_inventory_slot(slot);
+        o.slot_looks.clear_inventory_slot(slot);
     }
     if kind != EVENT_UNEQUIP || !keeps_style_on_unequip(game.world, game.tables(), creature) {
         let stored = weapon_record(game.world, creature);
@@ -847,10 +847,7 @@ pub(crate) fn hands(world: &World, tables: &dyn Data, creature: u32) -> (Option<
 /// and has a body bag (`+0x790`) with loot (`0x006A90D0`) or a non-empty inventory (`+0x678`) (`0x006AB100`,
 /// `0x006C1A6F`).
 pub(crate) fn weapon_style(world: &World, creature: u32) -> i32 {
-    let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
-        return 0;
-    };
-    o.creature.combat.weapon_style().number()
+    world.creature(creature).map_or(0, |o| o.combat.weapon_style().number())
 }
 
 /// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three

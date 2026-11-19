@@ -26,7 +26,6 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::creature::setters;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
 
 /// Whether a move's own end handler calls `CCCreature::DropWalk` (0x006A2A20, the path cleared and state 0) before
 /// `EndShared`: a move to a location, through places or to an object, or a drive (`Commands::MoveToLocationEnd`
@@ -173,8 +172,10 @@ impl World {
             let target = (next.kind == ATTACK).then(|| next.objects.first().copied()).flatten();
             let target = target.filter(|&t| self.get(t).is_some());
             let o = self.get_mut(object)?;
-            if let Some(t) = target.filter(|_| o.kind == crate::world::state::object::ObjectType::Creature) {
-                o.creature.combat.set_attack_target(Some(t));
+            if let Some(t) = target
+                && let Some(c) = o.creature_data_mut()
+            {
+                c.combat.set_attack_target(Some(t));
             }
             o.deactivating |= pending;
             let execute_effect = next.kind == crate::game::commands::EXECUTE_EFFECT;
@@ -312,10 +313,9 @@ impl World {
             .filter(|c| c.kind == ATTACK)
             .and_then(|c| c.objects.first().copied());
         if let Some(t) = target.filter(|&t| self.get(t).is_some())
-            && let Some(o) = self.get_mut(object)
-            && o.kind == crate::world::state::object::ObjectType::Creature
+            && let Some(o) = self.creature_mut(object)
         {
-            o.creature.combat.set_attack_target(Some(t));
+            o.combat.set_attack_target(Some(t));
         }
         true
     }
@@ -498,22 +498,22 @@ impl World {
     /// picks which of the look-at's two sets of part flags `LookAt::Apply` (0x006CA150) uses, the loaded one with parts 0
     /// and 1 off and part 2 on; Paragon's look-at has no such set, so the clear has no counterpart yet.
     pub(crate) fn end_shared_creature(&mut self, object: u32, done: &CommandData, status: i32) {
-        if self.get(object).is_none_or(|o| o.kind != ObjectType::Creature) {
+        if self.creature(object).is_none() {
             return;
         }
         if let Some(&target) = done.objects.first() {
             melee_ring::release_melee_ring_claim(self, object, target);
         }
-        if let Some(o) = self.get_mut(object) {
-            o.creature.attack.end_command();
-            o.creature.combat.end_command();
+        if let Some(o) = self.creature_mut(object) {
+            o.attack.end_command();
+            o.combat.end_command();
             // `Commands::AttackEnd` (0x00746B30) runs `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) first,
             // zeroing the end time with the flags; every end's `EndShared` clears the ease and no-clip bytes (+0xE8..+0xEA,
             // 0x00746AD3-0x00746AE1): a swing's lunge is over, the clip held kept.
             if done.kind == crate::game::commands::ATTACK {
-                o.creature.root_motion.clear_root_motion_flags();
+                o.root_motion.clear_root_motion_flags();
             } else {
-                o.creature.root_motion.clear_flags();
+                o.root_motion.clear_flags();
             }
         }
         crate::game::combat::ability::reset_cast_record(self, object);
@@ -624,15 +624,11 @@ impl World {
         }
         // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the jump at
         // 0x00746BE0 straight to EndShared).
-        if done.kind == USE_ABILITY
-            && self
-                .get(object)
-                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        {
+        if done.kind == USE_ABILITY && self.creature(object).is_some() {
             // The end's write of the attack target (0x00746D32), the record's.
             let in_party = creature_update::party_byte(self, object);
-            if let Some(o) = self.get_mut(object) {
-                o.creature.combat.ability_ended(in_party);
+            if let Some(o) = self.creature_mut(object) {
+                o.combat.ability_ended(in_party);
             }
             // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in success (its
             // status, +0x50, 1: 0x00746BE6; the impact let the place go already); else it lets go the place an item ability held
@@ -643,7 +639,7 @@ impl World {
                 // The conjure visual's removal by the ability's ConjureVFX (0x00746C29), the host's (`World::failed_uses`), past
                 // the status test's jump (0x00746BEC).
                 self.failed_uses.push((object, done.ints.first().copied().unwrap_or(0)));
-                let item = self.get(object).map_or(OBJECT_INVALID, |o| o.creature.cast.item);
+                let item = self.creature(object).map_or(OBJECT_INVALID, |o| o.cast.item);
                 can_use::release_for_use(self, object, item);
             }
         }
@@ -743,14 +739,10 @@ pub(crate) fn apply_add_behaviour(game: &mut Game<'_>, object: u32, command: &Co
     let hard = match add_behaviour(game.world, game.tables(), object, command.kind, overridden) {
         ADD_SOFT_CLEAR => false,
         ADD_HARD_CLEAR => true,
-        ADD_BY_TARGET => game
-            .world
-            .get(object)
-            .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-            .is_some_and(|o| {
-                let target = o.creature.combat.attack_target().unwrap_or(OBJECT_INVALID);
-                command.objects.first().copied().unwrap_or(OBJECT_INVALID) != target
-            }),
+        ADD_BY_TARGET => game.world.creature(object).is_some_and(|o| {
+            let target = o.combat.attack_target().unwrap_or(OBJECT_INVALID);
+            command.objects.first().copied().unwrap_or(OBJECT_INVALID) != target
+        }),
         _ => return,
     };
     clear(game, object, hard);
