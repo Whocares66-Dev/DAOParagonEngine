@@ -124,7 +124,7 @@ impl DerefMut for RoomVisibility {
 }
 
 pub(crate) fn update_rooms(
-    time: Res<Time>,
+    clock: crate::frame::ModeClock,
     ground: Option<Res<crate::movement::ground::Ground>>,
     level: Option<Res<LevelName>>,
     mut script: ResMut<ScriptWorld>,
@@ -175,7 +175,11 @@ pub(crate) fn update_rooms(
     if vis.suspended {
         return; // the test of +0x3FC at 0x0068AF68
     }
-    vis.advance_fades(time.delta_secs());
+    // Each room's fade steps by the frame clock (`EclipseGame` +0xB4's slot 8, CALL at 0x0068AFE5 in `CCArea::Update`
+    // 0x0068AF30: the timer `FrameStep` 0x004025C0 advances), which the game's pause does not stop
+    // (`SetWorldClocksStopped` 0x005D5540 stops the world timer, the animation manager and physics alone): a fade under way
+    // runs on while paused, as the mode's update does.
+    vis.advance_fades(clock.delta_secs());
     // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature or a placeable is not among them:
     // each is drawn by its shown-in-room flag, which its update makes from its room's darkness or its rooms' state
     // (`paragon_core::world::creature::room_visibility::shown_in_its_room`).
