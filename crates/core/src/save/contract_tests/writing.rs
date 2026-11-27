@@ -102,19 +102,29 @@ fn a_finished_save_hands_the_game_back_at_the_next_update() {
 #[test]
 fn a_saves_finish_files_nothing_and_a_request_made_meanwhile_comes_first() {
     let mut w = world();
-    let base = (w.game_mode_controller.base_request_mode(), w.game_mode_controller.base_request_force());
+    let base = (
+        w.game_mode_controller.base_request_mode(),
+        w.game_mode_controller.base_request_force(),
+    );
     let asked = ask(&mut w, SaveKind::Manual, 1, 1).expect("begun");
     w.ask_save(asked);
     update(&mut w, 1.0);
     w.ask_gui_mode();
     w.finish_save();
     assert_eq!(
-        (w.game_mode_controller.base_request_mode(), w.game_mode_controller.base_request_force()),
+        (
+            w.game_mode_controller.base_request_mode(),
+            w.game_mode_controller.base_request_force()
+        ),
         base,
         "the base request as it was"
     );
     update(&mut w, 2.0);
-    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui, "the request filed meanwhile");
+    assert_eq!(
+        w.game_mode_controller.mode(),
+        GameMode::Gui,
+        "the request filed meanwhile"
+    );
 }
 
 /// From the frame the loading mode takes a save until the save is finished, the game shall be paused, and unpaused at the

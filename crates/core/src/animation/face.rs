@@ -272,7 +272,9 @@ impl HandedBone {
     };
 
     /// A record's start: `PoseVector::Resize` (0x00850850) makes each entry's two turns (0, 0, 0, 1). Its moves it leaves
-    /// unset (inferred, #169: taken as none here). The node's own start is no turn and no move (`ObjectNode::ObjectNode`
+    /// unset: the entry's constructor writes the two turns and nothing else (daodecomp
+    /// `include/FacialAnimation/FacialAnimationPlayer.h`, `PoseEntry()`), so a move starts as the allocation's bytes, which
+    /// no rule can follow; taken as none here. The node's own start is no turn and no move (`ObjectNode::ObjectNode`
     /// 0x0055ED20: the FaceFX turn at node +0xF0 made (0, 0, 0, 1), 0x0055EDB3 to 0x0055EDCD, and the move at +0x130 the
     /// zero vector, 0x0055EE5B to 0x0055EE7F; `SetFaceFXTransform` is reached through the interface at node +8), so a
     /// bone no face has been put on is left as its animation has it.
