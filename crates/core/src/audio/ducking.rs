@@ -33,7 +33,7 @@ pub struct DuckOrder {
 
 /// A `#duck:` order of an event's parameter name (`SoundEventInstance::ParseEventParameters` 0x005B9750). The order's rest
 /// ([`order_rest`]) before its first comma, its spaces removed (0x005B98BB, 0x005B9922), is the category (the whole rest where
-/// it has no comma: `Left` with `Find`'s -1, read as `substr`'s keeping all, INFERRED). Each of the attack, hold and release
+/// it has no comma: `Left` with `Find`'s -1, which `ECString::Left` 0x004C30F0 clamps to the length). Each of the attack, hold and release
 /// (+0x24, +0x28, +0x2C) is then the number the rest past the next comma starts with (`ForScript_StringToFloat` 0x004C09D0,
 /// [`crate::scripting::strings::wcstod_f32`]) times 0.001 to seconds, and the dB after them (+0x1C) a gain by `Audio::DecibelsToGain`
 /// (0x005B6110, [`decibels_to_gain`]); where a comma is missing the rest is kept and read again (`past_comma`), so the last

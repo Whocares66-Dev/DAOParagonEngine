@@ -373,8 +373,9 @@ use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_
 /// The hero's name is the text of its name LocString (+0xD4; `GetText`, called at 0x006481A4): the name a script or the player gave it,
 /// else its string id's text, empty where it has neither. The module list and the override list are the hero's own with the
 /// module being played added (`GetModuleListWithCurrent` called at 0x00648225, `GetModuleOverrideListWithCurrent` at 0x00648267; [`paragon_core::gui::panels::saves`]).
-/// The story (0x407F) is the text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330); what sets that
-/// LocString has no reading yet (listed for a sweep), so Paragon gives no story and the file's rides along.
+/// The story (0x407F) is the text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330), which
+/// `Journal::SetStoryText` (0x006EAF40, from `PlotManager::SetFlag`) sets to a plot flag's story string: core's
+/// `journal.story_text`. Where no story was set the field is left empty, and the file's rides along.
 fn meta_of(world: &World, save: &Save) -> Meta {
     let script = world.resource::<crate::scripting::ScriptWorld>();
     let w = &script.0;
@@ -411,8 +412,12 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         ),
         race: w.creature(h).map_or(0, |o| o.identity.race),
         background: w.property(h, 37, paragon_core::world::properties::PropertyValue::Total) as i32,
-        // Not written: the file's own rides along (dl_save_meta_write).
-        story: String::new(),
+        // Empty where no story was set: the file's own rides along (dl_save_meta_write).
+        story: Some(w.journal.story_text)
+            .filter(|&id| id != u32::MAX)
+            .zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
+            .and_then(|(id, talks)| talks.string(id))
+            .unwrap_or_default(),
         modules,
         module_overrides,
     }

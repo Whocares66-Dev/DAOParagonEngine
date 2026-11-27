@@ -66,8 +66,9 @@ enum SecondTake {
 /// ([`World::update_game_mode`], the head of the frame's walk [`crate::frame::FrameRun`]). The thirteen mode objects of its table (+0x58) are [`GameMode`]'s
 /// answers and the modes' own state; the camera rig (+0x5C), the explore camera controller (+0x60) and the roof fade
 /// (+0xB0) are the camera's and the host's. The three words the switch stores beside the mode (+0x7C the mode the
-/// request was filed in, +0x80 its force, +0x84 zeroed at each switch, 0x00641E2C to 0x00641E4C) are read by the
-/// copy constructor 0x00641050 alone and are not held.
+/// request was filed in, +0x80 its force, +0x84 zeroed at each switch, 0x00641E2C to 0x00641E4C) are not held: +0x80 and
+/// +0x84 are read by the copy constructor 0x00641050 alone, and +0x7C also by the loading mode's worker, whose `default`
+/// case (`GameModeLoading::Worker` 0x006C6520, a step of 0 or past 11, which no save reaches) asks for that mode again.
 #[derive(Clone, Debug)]
 pub struct GameModeController {
     /// The current mode's number (+0x78, stored by the switch at 0x00641E2C; -1 with no mode).

@@ -7217,7 +7217,7 @@ gog,decision,note
 0x0064cab0,not-needed,ShowCreditsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064caf0,not-needed,GameMode::StaticClassInfo: Class-info singleton.
 0x0064cd20,replaced,"GameModePregame::Update: the start menu is ui/; its once-only flag waits for the core rim files, which Paragon reads at start"
-0x0064cf30,replaced,"GameModePregame::Leave: Frees the popup, stops the movie player and, when a load has begun, shows the HUD and hides the start menu; ui/gui.rs moves from the start menu to the HUD on the mode's change."
+0x0064cf30,replaced,"GameModePregame::Leave: frees the popup, stops the movie player and turns its crop-to-fill off, and when a load has begun (EclipseGame +0x1E8) closes the start menu and pops every full screen; then the input mode GameModePregame off. It shows no HUD: the HUD is OnGameModeChanged's (0x0060BC60). ui/gui.rs moves from the start menu to the HUD on the mode's change."
 0x0064d06c,left,"ShowCreditsMessage (0x0064D050) #2: the scene-0x3e lookup (vslot 0x60 of the GUI system) is null only before the GUI system has the credits scene; Paragon always has the credits screen, so the skip is never taken."
 0x0064d0f0,not-needed,"GameModePregame::RegisterHandler_ShowCreditsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0064d180,not-needed,"GameModePregameData::FreeContents: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."

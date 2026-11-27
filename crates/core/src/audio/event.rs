@@ -164,7 +164,7 @@ pub struct MusicOrder {
 ///
 /// The first comma's place in the order's rest ([`crate::audio::mixer::order_rest`]) is found before the rest's spaces are removed
 /// (0x005B9D90, then `ReplaceAll` at 0x005B9DDA), and the track (+0x98) is as many characters of the spaceless rest
-/// (`Left` at 0x005B9E14; all of it where there is no comma, INFERRED as for the duck's category), so a space before the
+/// (`Left` at 0x005B9E14; all of it where there is no comma, `Left` 0x004C30F0 clamping -1 to the length), so a space before the
 /// comma keeps as many characters past it. The hand-back to `main` (+0xB4) is cleared (0x005B9E51) and, past the first comma
 /// of the spaceless rest, set where the number there (`ForScript_StringToInt` 0x004C0950, [`crate::scripting::strings::wcstol`]) is 1 or more
 /// (`JLE` at 0x005B9EBD) and the track is neither `combat` nor `main` (`FUN_004c0e50`, a case-sensitive not-equal, at
