@@ -283,7 +283,7 @@ fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Optio
 /// the creature side's).
 fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32) {
     if let Some(event) = region_event(world, region, enter, creature) {
-        let at = world.now;
+        let at = world.world_ms();
         world.queue_delayed_to(
             region,
             Queued {
@@ -810,12 +810,11 @@ fn remove_from_area(game: &mut Game<'_>, aoe: u32) {
 /// script events off, 0x007A16F0) ends it the same way. Only an area of effect (slot 0xC, 0x007A0564; none for any other
 /// object or an id no object has) is touched.
 pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
-    let now = world.now;
     let Some(a) = world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) else {
         return;
     };
     a.effect = -1; // 0x007A056C
-    destroy::queue(world, aoe, now); // slot 0x198 at 0x007A0580
+    destroy::queue(world, aoe, 0); // slot 0x198 at 0x007A0580
 }
 
 /// The walk grid's part of a stationary area of effect's placement (`CCAreaOfEffectObject::SetLocation`, slot 62,
@@ -984,7 +983,6 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
     if game.world.update_held(aoe) || game.world.get(aoe).is_none_or(|o| o.aoe.is_none()) {
         return false;
     }
-    let now = game.world.now;
     // The update's `ObjectTimer` +8 (whole milliseconds: `ObjectTimer::Update` 0x006FA1D0).
     let elapsed_ms = game.world.update_ms(aoe, frame_ms) as u32;
 
@@ -1008,7 +1006,7 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
     // else slot 0x198 (`DestroyObject(0)`) and `RET`.
     if a.duration_type == crate::game::effects::DURATION_TEMPORARY {
         if a.duration_ms <= elapsed_ms {
-            destroy::queue(game.world, aoe, now);
+            destroy::queue(game.world, aoe, 0);
             return false;
         }
         a.duration_ms -= elapsed_ms;

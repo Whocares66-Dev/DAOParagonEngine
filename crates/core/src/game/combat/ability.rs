@@ -929,7 +929,7 @@ pub fn queue_ability_cast_impact(
 /// `AIMaster::AddEventDeltaTime(0, 0, ...)` in `CProjectile::QueueAbilityCastImpact` (0x007E71C0, the call at 0x007E7370), a
 /// queued event.
 fn queue_impact(world: &mut World, caster: u32, event: EventData) {
-    let at = world.now;
+    let at = world.world_ms();
     world.queue_delayed_to(
         caster,
         Queued {
@@ -1024,7 +1024,7 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
         hit,
         not_left,
     );
-    let at = world.now;
+    let at = world.world_ms();
     // AddEventDeltaTime(0, 0, creature, creature, 10, event), the CALL at 0x006AF5C6: a queued event.
     world.queue_delayed_to(
         creature,

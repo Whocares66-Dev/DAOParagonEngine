@@ -246,7 +246,7 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // this answers, in a paused game and in a mode that does not run the world too.
         script.deliver_now(object, e, None);
     } else {
-        let at = script.now + delay;
+        let at = script.world_ms() + (delay * 1000.0) as i64;
         script.queue_to(
             object,
             paragon_core::scripting::events::Queued {

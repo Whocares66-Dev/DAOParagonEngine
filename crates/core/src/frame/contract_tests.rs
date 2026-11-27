@@ -79,7 +79,7 @@ fn creature(w: &mut World, level: i32) -> u32 {
 fn queue_due(w: &mut World, to: u32) {
     let mut event = crate::scripting::events::EventData::new(crate::scripting::event_types::heartbeat2::KIND);
     event.target = to;
-    let at = w.now;
+    let at = w.world_ms();
     w.queue_delayed(crate::scripting::events::Queued {
         at,
         event,

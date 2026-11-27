@@ -721,7 +721,7 @@ fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &Projectile, receiver: u
 
 /// An event queued to `to`, due now.
 fn queue_now(world: &mut World, to: u32, event: EventData) {
-    let at = world.now;
+    let at = world.world_ms();
     world.queue_delayed_to(
         to,
         crate::scripting::events::Queued {

@@ -1305,7 +1305,10 @@ fn a_clears_command_complete_is_queued_for_the_next_drain() {
         .collect();
     assert_eq!(queued.len(), 1);
     let q = queued.remove(0);
-    assert_eq!((q.at, q.event.target, q.event.data.ints()[1]), (4.0, c, CLEARED));
+    assert_eq!(
+        (q.at, q.event.target, q.event.data.ints()[1]),
+        (w.world_ms(), c, CLEARED)
+    );
 }
 
 /// Whenever the world is held, the delayed event queue shall keep a clear's COMMAND_COMPLETE until the hold ends, and a

@@ -48,7 +48,7 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
         e.target = target;
         e.creator = user;
         // `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)`: delivered by the AI master's update only.
-        let at = world.now;
+        let at = world.world_ms();
         world.queue_delayed(Queued {
             at,
             event: e,
@@ -118,7 +118,7 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
     e.target = placeable;
     e.creator = placeable;
     e.data.set_objects(vec![creature]);
-    let at = world.now;
+    let at = world.world_ms();
     world.queue_delayed(Queued {
         at,
         event: e,
@@ -141,7 +141,7 @@ pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32
     e.data.set_objects(vec![object]);
     // An event's vector is a location's position alone (`SetEventLocation` 0x006585F0 keeps no area or facing).
     e.data.set_vectors(vec![position]);
-    let at = world.now;
+    let at = world.world_ms();
     world.queue_delayed(Queued {
         at,
         event: e,

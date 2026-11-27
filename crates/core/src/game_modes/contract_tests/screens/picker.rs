@@ -637,7 +637,7 @@ fn accept_queues_the_dropped_then_the_added_in_slot_order_then_closed() {
             let from_and_to = (to, q.event.creator, q.at);
             assert_eq!(
                 from_and_to,
-                (module, module, w.now),
+                (module, module, w.world_ms()),
                 "{}: to and from the module, due now",
                 case.case
             );

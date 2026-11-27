@@ -264,7 +264,7 @@ fn a_list_left_is_destroyed_without_events_and_comes_back_under_its_ids() {
     let other = object(&mut w, a, ObjectType::Creature, "o", Vec3::ZERO);
     let mut held = crate::scripting::events::EventData::new(1001);
     held.target = other;
-    let at = w.now;
+    let at = w.world_ms();
     w.queue_delayed(crate::scripting::events::Queued {
         at,
         event: held,

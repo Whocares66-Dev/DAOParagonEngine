@@ -602,8 +602,7 @@ pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u
     }
     if crate::world::properties::health_of(world, o) <= 0 && removed_when_dead(data, appearance) {
         crate::world::objects::scene::set_visibility_target(world, o, false);
-        let at = world.now + DEAD_REMOVAL_DELAY;
-        crate::world::destroy::queue(world, o, at);
+        crate::world::destroy::queue(world, o, DEAD_REMOVAL_DELAY_MS);
     }
 }
 
@@ -611,8 +610,8 @@ pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u
 const PLACEABLE_TYPES: i32 = 93;
 
 /// How long after its last animation ends a dead placeable of a type removed when dead is destroyed (the 3000 ms
-/// `ForScript_DestroyObject` is given at 0x0074D234), in seconds.
-const DEAD_REMOVAL_DELAY: f64 = 3.0;
+/// `ForScript_DestroyObject` is given at 0x0074D234), in milliseconds.
+const DEAD_REMOVAL_DELAY_MS: i32 = 3000;
 
 impl Functions<'_> {
     /// SetPlaceableState as the script commands call it (SETPLACEABLESTATE 0x0065EE60): a change that is not at once.
@@ -660,8 +659,7 @@ impl Functions<'_> {
             if crate::world::properties::health_of(self.game.world, o) <= 0
                 && removed_when_dead(self.game.tables, appearance)
             {
-                let now = self.game.world.now;
-                crate::world::destroy::queue(self.game.world, o, now);
+                crate::world::destroy::queue(self.game.world, o, 0);
             }
             (Look::Idle { state }, None)
         } else {

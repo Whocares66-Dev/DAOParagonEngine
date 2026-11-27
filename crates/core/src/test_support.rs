@@ -805,3 +805,9 @@ impl crate::world::state::record::Sink for Fields {
         true
     }
 }
+
+/// The world timer's millisecond ([`World::world_ms`]) at the clock's `seconds`: now's, moved by the whole milliseconds
+/// from now to then.
+pub(crate) fn ms_at(w: &crate::world::World, seconds: f64) -> i64 {
+    w.world_ms() + ((seconds - w.now) * 1000.0).round() as i64
+}

@@ -868,7 +868,7 @@ fn entry_events_queue_enter_then_a_dead_creatures_death() {
     let (mut w, hero, _, _) = party_of_three();
     let module = w.module();
     w.truncate_queue(0);
-    let at = w.now;
+    let at = w.world_ms();
     let mut earlier = crate::scripting::events::EventData::new(1);
     earlier.target = module;
     w.queue(crate::scripting::events::Queued {

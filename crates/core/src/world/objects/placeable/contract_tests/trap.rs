@@ -193,7 +193,10 @@ fn a_placeable_collision_queues_event_77_with_the_creature() {
     let queued = w
         .take_last_queued(p, PLACEABLE_COLLISION)
         .expect("queued to the placeable");
-    assert_eq!((queued.event.creator, queued.event.target, queued.at), (p, p, w.now));
+    assert_eq!(
+        (queued.event.creator, queued.event.target, queued.at),
+        (p, p, w.world_ms())
+    );
     assert_eq!(queued.event.data.objects(), [hero]);
     assert!(queued.event.data.ints().is_empty() && queued.event.data.vectors().is_empty() && queued.script.is_none());
 }

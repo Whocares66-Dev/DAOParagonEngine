@@ -32,11 +32,10 @@ impl Functions<'_> {
         // destroy is pending still leaves its holder on a later call with no delay.
         let item = x.kind == ObjectType::Item;
         // The pending flag's test and set are the base slot's (`destroy::queue`, 0x00696A60..0x00696A6F).
-        let at = self.game.world.now + f64::from(delay.max(0)) / 1000.0;
         if item {
-            inventory::for_script_destroy_object(&mut self.game, o, delay, at); // slot 0x198, CALL EDX at 0x00659A37
+            inventory::for_script_destroy_object(&mut self.game, o, delay); // slot 0x198, CALL EDX at 0x00659A37
         } else {
-            destroy::queue(self.game.world, o, at); // slot 0x198, CALL EDX at 0x00659A37
+            destroy::queue(self.game.world, o, delay.max(0)); // slot 0x198, CALL EDX at 0x00659A37
         }
         Ok(())
     }
@@ -137,7 +136,7 @@ mod destroy_object_tests {
             assert!(x.destroy_pending);
             assert_eq!(destroys_queued(&w, o), 1);
             let due = due_at(&w, o).unwrap();
-            assert!((due - (10.0 + f64::from(ms) / 1000.0)).abs() < 1e-9, "{due}");
+            assert_eq!(due, w.world_ms() + i64::from(ms));
         }
     }
 
@@ -149,7 +148,7 @@ mod destroy_object_tests {
         destroy_object(&mut w, p, 3000);
         destroy_object(&mut w, p, 0);
         assert_eq!(destroys_queued(&w, p), 1);
-        assert!((due_at(&w, p).unwrap() - 3.0).abs() < 1e-9);
+        assert_eq!(due_at(&w, p), Some(w.world_ms() + 3000));
     }
 
     /// A chest holding one item in its backpack.
@@ -200,7 +199,7 @@ mod destroy_object_tests {
         destroy_object(&mut w, item, 0);
         assert!(!held(&w, chest, item));
         assert_eq!(destroys_queued(&w, item), 1);
-        assert!((due_at(&w, item).unwrap() - 3.0).abs() < 1e-9);
+        assert_eq!(due_at(&w, item), Some(w.world_ms() + 3000));
     }
 
     /// `CCItem::ForScript_DestroyObject` 0x00752C90 destroys nothing itself: an item with no delay is out of its holder but
@@ -256,7 +255,7 @@ mod destroy_object_tests {
         destroy_object(&mut w, item, 0);
         assert!(w.get(item).expect("there until its event").destroy_pending);
         assert_eq!(destroys_queued(&w, item), 1);
-        assert!((due_at(&w, item).unwrap() - 4.0).abs() < 1e-9);
+        assert_eq!(due_at(&w, item), Some(crate::test_support::ms_at(&w, 4.0)));
         w.destroy_due();
         assert!(w.get(item).is_none());
     }
@@ -269,7 +268,7 @@ mod destroy_object_tests {
         let (mut w, area) = world();
         let (chest, item) = chest_with_item(&mut w, area);
         w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 1;
-        let now = w.now;
+        let now = w.world_ms();
         assert!(w.restore_plain_event(0x10, item, item, now));
         // The whole drain: what it hands on (the chest's INVENTORY_REMOVED) is the holder's, not this rule's, and the
         // event 0xB stands behind it in the queue.
@@ -329,7 +328,7 @@ mod destroy_object_tests {
         assert!(!w.get(p).unwrap().destroy_pending);
         let stack = run(&mut w, Value::Object(p), Value::Int(2000)).unwrap();
         assert_eq!(stack, [Value::Int(5)]);
-        assert!((due_at(&w, p).unwrap() - (w.now + 2.0)).abs() < 1e-9);
+        assert_eq!(due_at(&w, p), Some(w.world_ms() + 2000));
     }
 }
 

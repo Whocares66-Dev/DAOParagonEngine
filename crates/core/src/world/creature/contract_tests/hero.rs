@@ -86,7 +86,7 @@ fn a_destroy_spares_a_char_type_1_creature() {
         let (mut w, area) = world();
         let it = creature(&mut w, area, 0, Vec3::ZERO);
         template_field(&mut w, it, "creature.profile.char_type", c.char_type);
-        crate::world::destroy::queue(&mut w, it, 0.0);
+        crate::world::destroy::queue(&mut w, it, 0);
         w.destroy_due();
         assert_eq!(w.get(it).is_some(), c.kept, "{}", c.name);
     }

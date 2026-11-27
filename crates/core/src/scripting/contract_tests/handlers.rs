@@ -24,8 +24,8 @@ fn an_engine_event_24_places_the_named_creature() {
     w.mark_spawned(mover);
     w.get_mut(mover).unwrap().set_facing(90.0);
     let mut book = reporters(&["rec"]);
-    let now = w.now;
-    w.restore_location_event(receiver, location_event(now + 1.0, Vec3::new(1.0, 2.0, 3.0), mover));
+    let now = w.world_ms();
+    w.restore_location_event(receiver, location_event(now + 1000, Vec3::new(1.0, 2.0, 3.0), mover));
     assert!(drain(&mut w, &mut book).ran.is_empty());
     assert_eq!(w.get(mover).unwrap().area, elsewhere, "not due yet");
     later(&mut w, 1000);
@@ -35,7 +35,7 @@ fn an_engine_event_24_places_the_named_creature() {
     assert!((m.facing() - 90.0).abs() < 1e-3, "the facing kept");
     // A mover that is not a creature, or a receiver that is not one, places nothing.
     let placeable = object_in(&mut w, elsewhere, ObjectType::Placeable, "p", "");
-    let now = w.now;
+    let now = w.world_ms();
     w.restore_location_event(receiver, location_event(now, Vec3::new(5.0, 5.0, 5.0), placeable));
     w.restore_location_event(placeable, location_event(now, Vec3::new(5.0, 5.0, 5.0), mover));
     assert!(drain(&mut w, &mut book).ran.is_empty());
@@ -54,7 +54,7 @@ fn an_engine_event_24_to_a_receiver_in_no_area_places_nothing() {
     let mover = object_in(&mut w, a, ObjectType::Creature, "m", "");
     w.put_in_area(receiver, OBJECT_INVALID);
     let before = w.get(mover).unwrap().position;
-    let now = w.now;
+    let now = w.world_ms();
     w.restore_location_event(receiver, location_event(now, Vec3::new(7.0, 8.0, 9.0), mover));
     assert!(drain(&mut w, &mut reporters(&["rec"])).ran.is_empty(), "no script runs");
     let m = w.get(mover).unwrap();
@@ -125,10 +125,10 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
         };
         let mut book = reporters(&["rec"]);
         let before = w.get(o).map(|x| (x.area, x.position));
-        let now = w.now;
-        assert!(w.restore_plain_event(kind, o, o, now + 1.0), "{case}");
+        let now = w.world_ms();
+        assert!(w.restore_plain_event(kind, o, o, now + 1000), "{case}");
         if matches!(then, Then::Stack(..)) {
-            assert!(w.restore_plain_event(kind, o, o, now + 2.0), "{case}");
+            assert!(w.restore_plain_event(kind, o, o, now + 2000), "{case}");
         }
         assert!(drain(&mut w, &mut book).ran.is_empty(), "{case}: not due yet");
         later(&mut w, 1000);

@@ -679,7 +679,7 @@ fn remove_items_by_tag_destroys_each_match_by_an_event_due_now() {
     assert!(held(&g, chest).is_empty(), "out of the chest at once");
     let o = g.w.get(sword).expect("not destroyed before its event");
     assert!(o.destroy_pending);
-    assert_eq!(due_at(&g.w, sword), Some(g.w.now));
+    assert_eq!(due_at(&g.w, sword), Some(g.w.world_ms()));
     g.w.destroy_due();
     assert!(g.w.get(sword).is_none(), "its event 0xB destroys it");
 }

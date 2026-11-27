@@ -674,7 +674,7 @@ impl World {
                 .set_object(2, self.path_blockers.get(&object).copied().unwrap_or(OBJECT_INVALID));
         }
         let queued = Queued {
-            at: self.now,
+            at: self.world_ms(),
             event,
             script: None,
         };

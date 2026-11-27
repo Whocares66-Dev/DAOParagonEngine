@@ -319,6 +319,38 @@ fn the_drain_delivers_from_the_front_while_it_is_due() {
     }
 }
 
+/// When two events are due in the same millisecond of the world timer, the AI master shall hold them due together,
+/// whatever fraction of a millisecond the clock stood at when each was queued: an `AddEventLater` event goes in front of
+/// one already queued for that millisecond, an `AddEventNow` event behind it, and each is due once the timer's
+/// millisecond reaches its own. [`AIMaster::AddEventDeltaTime` 0x0064ACE0 keys an event by `WorldTime` 0x00A35AF0's
+/// whole (day, ms) plus its delay (`WorldTimer::AddTime` 0x00A35B90); `AddEventLater` 0x0064A740, `AddEventNow`
+/// 0x0064A630 and `EventPending` 0x0064A850 compare those pairs (`CompareTimes` 0x00A35BE0); `Advance` 0x00A35A10
+/// truncates the clock to whole microseconds and `WorldTime` to whole milliseconds]
+#[test]
+fn events_due_in_one_millisecond_are_due_together() {
+    #[rustfmt::skip]
+    let inserts = [
+        Insert { name: "a delay in front of one queued for its millisecond a fraction earlier", steps: &[Put(1.0, 0, 1_000, 1), Put(1.0006, 0, 1_000, 2)], order: &[2, 1] },
+        Insert { name: "no delay behind one due in its millisecond, queued at a fraction past it", steps: &[Put(1.0006, 0, 1_000, 1), Put(2.0, 0, 0, 2)], order: &[1, 2] },
+    ];
+    for row in inserts {
+        let w = made(row.steps);
+        assert_eq!(waiting_kinds(&w), row.order, "{}", row.name);
+    }
+    #[rustfmt::skip]
+    let drains = [
+        Delivered { name: "due at its millisecond, though queued at a fraction past one", steps: &[Put(1.0006, 0, 1_000, 1)], at_s: 2.0, delivered: &[1], left: &[] },
+        Delivered { name: "not due in the millisecond before", steps: &[Put(1.0006, 0, 1_000, 1)], at_s: 1.9999, delivered: &[], left: &[1] },
+    ];
+    for row in drains {
+        let mut w = made(row.steps);
+        frame(&mut w, row.at_s);
+        let delivered: Vec<i32> = due(&mut w).into_iter().map(|(_, kind, _)| kind).collect();
+        assert_eq!(delivered, row.delivered, "{}", row.name);
+        assert_eq!(waiting_kinds(&w), row.left, "{}", row.name);
+    }
+}
+
 #[derive(Debug)]
 struct AsGiven {
     name: &'static str,

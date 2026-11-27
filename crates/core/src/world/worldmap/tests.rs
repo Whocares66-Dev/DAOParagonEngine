@@ -392,7 +392,7 @@ fn poll_at_step_7(motion: Option<(bool, bool)>) -> (bool, bool) {
     let mut world = World::default();
     let mut e = EventData::new(39);
     e.target = world.module();
-    let at = world.now;
+    let at = world.world_ms();
     world.queue(Queued {
         at,
         event: e,
@@ -437,7 +437,7 @@ fn the_held_load_pauses_and_its_release_unpauses() {
     let mut w = World::default();
     let mut e = EventData::new(39);
     e.target = w.module();
-    let at = w.now;
+    let at = w.world_ms();
     w.queue(Queued {
         at,
         event: e,

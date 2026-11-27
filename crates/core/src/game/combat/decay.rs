@@ -176,12 +176,11 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     if !decayable(game.world, game.tables(), creature) || game.world.get(creature).is_some_and(pooled) {
         return;
     }
-    let delay = if at_end { 0.0 } else { STEP_LEFT_MS / 1000.0 };
-    let at = game.world.now + delay;
+    let delay_ms = if at_end { 0 } else { STEP_LEFT_MS as i32 };
     if let Some(o) = game.world.creature_mut(creature) {
         o.decay.stepped = true;
     }
-    destroy::queue(game.world, creature, at);
+    destroy::queue(game.world, creature, delay_ms);
     // The recorded bag as `GetPlaceableById` (0x005D5B40, CALL 0x006B993E) answers it: none when it is gone or no placeable
     // (0x006B9947 `JZ`), and then nothing more.
     if game.world.get(bag).is_some_and(|b| b.kind == ObjectType::Placeable) {
@@ -422,7 +421,10 @@ mod tests {
         // The step ran at 59 s and queued the destroy 1.5 s ahead.
         assert_eq!(
             crate::world::destroy::due_at(&w, c),
-            Some(STEP_SECONDS + STEP_LEFT_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
+            Some(crate::test_support::ms_at(
+                &w,
+                STEP_SECONDS + STEP_LEFT_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND)
+            ))
         );
         run(&mut w, 1.0, 2);
         assert!(w.get(c).is_none());
@@ -734,7 +736,7 @@ mod tests {
         }
         crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         crate::world::objects::placeables::set_is_body_bag(&mut w, dying, 1);
-        crate::world::destroy::queue(&mut w, dying, 1.0);
+        crate::world::destroy::queue(&mut w, dying, 1000);
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, c);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, plain, c);
@@ -785,7 +787,7 @@ mod tests {
             crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
             bags.push(bag);
         }
-        crate::world::destroy::queue(&mut w, bags[1], 1.0);
+        crate::world::destroy::queue(&mut w, bags[1], 1000);
         let dying_facing = w.get(bags[1]).unwrap().facing();
         w.get_mut(c).unwrap().set_facing(1.25);
         let data = Behaviours;
@@ -978,10 +980,10 @@ mod tests {
         decay_corpse(&mut w, end, true);
         decay_corpse(&mut w, before, false);
         assert!(stepped(&w, end) && stepped(&w, before));
-        assert_eq!(crate::world::destroy::due_at(&w, end), Some(10.0));
+        assert_eq!(crate::world::destroy::due_at(&w, end), Some(w.world_ms()));
         assert_eq!(
             crate::world::destroy::due_at(&w, before),
-            Some(10.0 + STEP_LEFT_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
+            Some(w.world_ms() + STEP_LEFT_MS as i64)
         );
     }
 
@@ -1074,7 +1076,7 @@ mod tests {
         decay_corpse(&mut w, c, true);
         assert!(stepped(&w, c));
         assert_eq!(w.money(c), PURSE);
-        assert_eq!(crate::world::destroy::due_at(&w, c), Some(w.now));
+        assert_eq!(crate::world::destroy::due_at(&w, c), Some(w.world_ms()));
         w.destroy_due();
         assert!(w.get(c).is_none());
     }
@@ -1291,7 +1293,7 @@ mod tests {
         assert!(crate::test_support::creature_data(w.get(c).unwrap()).decay.stepped);
         assert_eq!(
             crate::world::destroy::due_at(&w, c),
-            Some(w.now + STEP_LEFT_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
+            Some(w.world_ms() + STEP_LEFT_MS as i64)
         );
     }
 
@@ -1319,7 +1321,10 @@ mod tests {
         }
         let d = &crate::test_support::creature_data(w.get(c).unwrap()).decay;
         assert_eq!((d.fade, d.stepped), (Some(0.0), true));
-        assert_eq!(crate::world::destroy::due_at(&w, c), Some(5.0));
+        assert_eq!(
+            crate::world::destroy::due_at(&w, c),
+            Some(crate::test_support::ms_at(&w, 5.0))
+        );
         assert!(w.get(c).unwrap().active, "not pooled: left active");
         let p = w.get(pooled).unwrap();
         assert_eq!(crate::test_support::creature_data(p).decay.fade, Some(0.0));

@@ -438,7 +438,7 @@ fn completing_a_quest_queues_event_98_with_its_name() {
             ..named("part", Some(2), 0)
         };
         let mut w = journal_world(vec![named("q", case.title, 0), part], Vec::new(), Vec::new());
-        let (module, now) = (w.module(), w.now);
+        let (module, now) = (w.module(), w.world_ms());
         complete(&mut w, "q", case.fire);
         let want: Vec<Vec<String>> = case
             .fire

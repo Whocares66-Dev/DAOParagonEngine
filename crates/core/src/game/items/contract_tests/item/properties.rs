@@ -775,7 +775,7 @@ fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held(
     let hero = b.w.hero();
     let target = b.stranger();
     let item = with_properties(&mut b, LONGSWORD, &[(ON_HIT, 1), (ON_HIT_NO_VISUAL, 2)]);
-    let at = b.w.now;
+    let at = b.w.world_ms();
     b.w.queue_to(
         hero,
         Queued {

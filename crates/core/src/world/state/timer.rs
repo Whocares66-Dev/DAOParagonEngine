@@ -477,6 +477,14 @@ impl World {
         self.timer_frozen.unwrap_or_else(|| self.timer_after(0.0))
     }
 
+    /// The world timer now as one count of whole milliseconds, its day times [`DAY_MS`] and its milliseconds of the day
+    /// (`WorldTime` 0x00A35AF0, a frozen timer's kept reading included): the moment the AI master's queue keys its events
+    /// by and asks them due against (`AIMaster::AddEventDeltaTime` 0x0064ACE0 and `EventPending` 0x0064A850 read it).
+    pub fn world_ms(&self) -> i64 {
+        let (day, ms) = self.world_timer();
+        i64::from(day) * DAY_MS + i64::from(ms)
+    }
+
     /// The world timer `seconds` from now: what an event due then is saved with. The running total there is
     /// [`world_timer_advance`]'s whole microseconds, of which `WorldTime` (0x00A35AF0) takes the whole milliseconds
     /// (`__alldiv` by 1,000 at 0x00A35B25).

@@ -124,7 +124,7 @@ fn a_temporary_area_effect_counts_its_time_down_then_asks_its_destroy() {
         let due = crate::world::destroy::due_at(&w, aoe);
         assert_eq!(
             (w.get(aoe).unwrap().destroy_pending, due),
-            (asked, asked.then_some(5.0)),
+            (asked, asked.then_some(w.world_ms())),
             "{case}"
         );
     }
@@ -363,7 +363,7 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
                 o.removal.destroyable = false;
             }
         }
-        crate::world::destroy::queue(&mut w, aoe, 0.0);
+        crate::world::destroy::queue(&mut w, aoe, 0);
         frame(&mut w, 16);
         let valid_now = w.get(plate).unwrap().effects.iter().any(|e| !e.invalid);
         assert_eq!(valid_now, valid, "{case:?}: the owner's effect after the event");

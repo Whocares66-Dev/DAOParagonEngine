@@ -70,7 +70,7 @@ fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: 
     event.target = creature;
     event.data.set_objects(vec![creature, item]);
     event.data.set_ints(vec![sign, ability]);
-    let at = world.now;
+    let at = world.world_ms();
     world.queue_delayed(crate::scripting::events::Queued {
         at,
         event,

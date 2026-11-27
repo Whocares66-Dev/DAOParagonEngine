@@ -288,7 +288,7 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     e.creator = module;
     e.target = module;
     e.data.set_objects(object.into_iter().collect());
-    let at = world.now;
+    let at = world.world_ms();
     world.queue_delayed(Queued {
         at,
         event: e,

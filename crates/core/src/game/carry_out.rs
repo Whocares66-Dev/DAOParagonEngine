@@ -388,7 +388,7 @@ pub fn use_object(world: &mut World, tables: &dyn Data, target: u32, user: u32, 
     e.target = target;
     e.creator = user;
     e.data.set_ints(vec![i32::from(front)]);
-    let at = world.now;
+    let at = world.world_ms();
     world.queue_delayed(Queued {
         at,
         event: e,

@@ -92,7 +92,7 @@ fn a_whole_imports_events_wait_while_the_world_is_held_behind_those_before() {
     let mut w = world();
     w.truncate_queue(0);
     let module = w.module();
-    let at = w.now;
+    let at = w.world_ms();
     let mut earlier = EventData::new(1);
     earlier.target = module;
     w.queue(crate::scripting::events::Queued {

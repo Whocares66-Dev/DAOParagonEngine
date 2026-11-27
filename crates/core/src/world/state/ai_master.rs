@@ -127,7 +127,7 @@ impl World {
     /// the destroy (0xB) included, goes into the queue, as the list read
     /// back is ([`World::queue_restored`], which `GameModeLoading::UpdateGameLoad` calls at 0x006C820E), marked [`EventData::plain`]: it is never handed to a script, and is freed when due
     /// ([`World::stack_uses_due`]).
-    pub fn restore_plain_event(&mut self, id: i32, caller: u32, target: u32, at: f64) -> bool {
+    pub fn restore_plain_event(&mut self, id: i32, caller: u32, target: u32, at: i64) -> bool {
         if !SAVED_PLAIN_EVENTS.contains(&id) {
             return false; // CAIEvent::ReadFromSave, the switch at 0x0079C0F0: deleted at 0x0064ABBF
         }
@@ -157,7 +157,7 @@ impl World {
     /// item gets the base handler's nothing. The others do nothing here (see [`World::restore_plain_event`]). The event
     /// 0x1D ([`NAMED_SCRIPT_EVENT`]) is not one of them: it runs a script, so it stays for the drain.
     pub fn stack_uses_due(&mut self) {
-        let now = self.now;
+        let now = self.world_ms();
         let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(_, q, ..)| {
             q.event
                 .plain
@@ -272,7 +272,7 @@ impl World {
             .iter()
             .map(|(to, q, caller)| {
                 let id = q.event.plain.unwrap_or(SCRIPT_EVENT);
-                let (day, time) = self.timer_after(q.at - self.now);
+                let (day, time) = (q.at.div_euclid(DAY_MS) as i32, q.at.rem_euclid(DAY_MS) as i32);
                 WrittenEvent {
                     script_template: id == SCRIPT_EVENT, // 0x0079BDF0
                     day,
@@ -410,7 +410,9 @@ impl World {
         if i64::from(ms) >= DAY_MS {
             return false;
         }
-        let at = self.now + (i64::from(days) * DAY_MS + i64::from(ms)) as f64 / 1000.0;
+        // WorldTimer::AddTime (0x00A35B90): the days and the milliseconds added to the world time now, a carry past a day
+        // made into the day; as one count of milliseconds the sum is the same moment.
+        let at = self.world_ms() + i64::from(days) * DAY_MS + i64::from(ms);
         let queued = Queued { at, event, script };
         if ms == 0 {
             self.insert_now(to, queued, caller);
@@ -427,7 +429,7 @@ impl World {
     /// drain (`AIMaster::UpdateState` 0x0064AE30) delivers it, in a frame that runs the world. A delivery at once is
     /// never here ([`World::deliver_now`]).
     fn push_queued(&mut self, to: u32, queued: Queued, caller: u32) {
-        if queued.at == self.now {
+        if queued.at == self.world_ms() {
             self.insert_now(to, queued, caller);
         } else {
             self.insert_later(to, queued, caller);
@@ -437,14 +439,14 @@ impl World {
     /// `AddEventLater` (0x0064A740; the client master's 0x00649FA0): the new event goes before every queued event of
     /// its time (the scan runs from the back and stops after the first strictly earlier, `CompareTimes` 0x00A35BE0
     /// answering -1), so events due together come out newest first. Times compare as the engine's do, day first and
-    /// then the time of day, here the one count of seconds.
+    /// then the time of day, here the one count of whole milliseconds ([`World::world_ms`]).
     /// The scan is the exe's walk itself, not a search of a sorted queue: one read back from a save keeps the file's order
     /// ([`World::queue_restored`]).
     fn insert_later(&mut self, to: u32, queued: Queued, caller: u32) {
         let at = self
             .queue
             .iter()
-            .rposition(|(_, q, ..)| q.at.total_cmp(&queued.at).is_lt())
+            .rposition(|(_, q, ..)| q.at < queued.at)
             .map_or(0, |earlier| earlier + 1);
         self.queue.insert(at, (to, queued, caller));
     }
@@ -456,7 +458,7 @@ impl World {
         let at = self
             .queue
             .iter()
-            .position(|(_, q, ..)| q.at.total_cmp(&queued.at).is_gt())
+            .position(|(_, q, ..)| q.at > queued.at)
             .unwrap_or(self.queue.len());
         self.queue.insert(at, (to, queued, caller));
     }
@@ -503,8 +505,7 @@ impl World {
     pub fn load(&mut self, records: impl IntoIterator<Item = ReadEvent>) -> usize {
         let mut kept = 0;
         for record in records {
-            let moment_ms = f64::from(record.day) * DAY_MS as f64 + f64::from(record.time);
-            let at = (moment_ms - self.timer_offset_ms) / 1000.0;
+            let at = i64::from(record.day) * DAY_MS + i64::from(record.time);
             if SAVED_PLAIN_EVENTS.contains(&record.id) {
                 kept += usize::from(self.restore_plain_event(record.id, record.caller, record.target, at));
                 continue;
@@ -546,7 +547,7 @@ impl World {
     /// ([`Self::next_due_event`]).
     #[cfg(test)]
     pub(crate) fn destroy_due(&mut self) {
-        let now = self.now;
+        let now = self.world_ms();
         let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(to, q, ..)| {
             q.event.plain == Some(destroy::DESTROY_EVENT)
                 && q.at <= now
@@ -633,6 +634,6 @@ impl World {
             .queue
             .iter()
             .position(|(_, q, _)| !self.world_map_holds(q.event.kind))?; // load step 7, 0x006C91F2
-        (self.queue[front].1.at <= self.now).then_some(front)
+        (self.queue[front].1.at <= self.world_ms()).then_some(front)
     }
 }

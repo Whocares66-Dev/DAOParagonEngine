@@ -156,7 +156,7 @@ mod tests {
         let mut spawn = EventData::new(3);
         spawn.target = creature;
         world.queue(Queued {
-            at: 0.0,
+            at: 0,
             event: spawn,
             script: None,
         });

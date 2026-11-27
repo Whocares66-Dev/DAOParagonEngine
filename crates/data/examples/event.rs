@@ -144,7 +144,7 @@ fn main() {
     event.target = creature;
     event.creator = creature;
     world.queue(Queued {
-        at: 0.0,
+        at: world.world_ms(),
         event,
         script: None,
     });

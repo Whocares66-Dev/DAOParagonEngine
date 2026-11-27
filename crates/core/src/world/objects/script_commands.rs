@@ -1258,7 +1258,7 @@ mod reactivate_hostiles_tests {
         let kept = grouped(&mut w, area, 1);
         w.switch_mode_at_once(GameMode::Dialog, true);
         assert!(!active(&w, gone) && !active(&w, kept));
-        crate::world::destroy::queue(&mut w, gone, 0.0);
+        crate::world::destroy::queue(&mut w, gone, 0);
         w.destroy_due();
         assert!(w.get(gone).is_none());
         w.switch_mode_at_once(GameMode::Explore, true);

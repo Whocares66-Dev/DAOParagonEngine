@@ -464,7 +464,7 @@ pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>, fallback: f32)
 pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swing) {
     for hand in swing.hands.iter().filter(|h| h.result != 0) {
         let e = crate::scripting::event_types::attack_impact::swing(attacker, target, hand.result, hand.effect);
-        let at = world.now;
+        let at = world.world_ms();
         world.queue_delayed_to(
             attacker,
             Queued {

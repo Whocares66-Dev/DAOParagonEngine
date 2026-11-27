@@ -863,7 +863,7 @@ mod tests {
         event.target = hero;
         event.data.set_ints(vec![5]);
         world.queue(Queued {
-            at: 53.5,
+            at: world.world_ms() + 3_500,
             event,
             script: Some("gen00pt_test".into()),
         });
@@ -1993,8 +1993,8 @@ mod tests {
         assert!(p.approval_desc.contains(&(ids[0] as i32, 371)));
     }
 
-    /// Fixture: how long after the world's time the door's destroy is due (seconds).
-    const DESTROY_AFTER_S: f64 = 1.5;
+    /// Fixture: how long after the world's time the door's destroy is due (milliseconds).
+    const DESTROY_AFTER_MS: i32 = 1_500;
 
     /// A pending destroy (`DestroyObject`'s plain event 0xB) is in the save's event queue and comes back: on its object, or,
     /// for an object placed only after the load (an area's, under its saved id), on that object once it is added, and it
@@ -2019,8 +2019,7 @@ mod tests {
             area,
             Vec3::new(1.0, 2.0, 0.0).core(),
         );
-        let due = world.now + DESTROY_AFTER_S;
-        paragon_core::world::destroy::queue(&mut world, door, due);
+        paragon_core::world::destroy::queue(&mut world, door, DESTROY_AFTER_MS);
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         let destroy = first
@@ -2062,7 +2061,7 @@ mod tests {
         );
         assert_eq!(
             paragon_core::world::destroy::due_at(&again, placed),
-            Some(901.5),
+            Some(again.world_ms() + i64::from(DESTROY_AFTER_MS)),
             "due as far on as it was"
         );
         again.now = 902.0;
@@ -2088,7 +2087,7 @@ mod tests {
         event.data.set_objects(vec![42]);
         event.data.set_strings(vec!["s".into()]);
         paragon_core::scripting::events::Queued {
-            at: w.now + 2.0,
+            at: w.world_ms() + 2_000,
             event,
             script: Some("gen00pt_test".into()),
         }
@@ -2139,7 +2138,7 @@ mod tests {
     #[test]
     fn write_to_save_0x0079bf10_any_other_type_is_written_without_data() {
         let mut w = event_world();
-        let at = w.now + 2.0;
+        let at = w.world_ms() + 2_000;
         assert!(w.restore_plain_event(paragon_core::world::destroy::DESTROY_EVENT, 7, 9, at));
         // 0x10: the item's use of its stack (`CCItem::EventHandler` 0x00753B10).
         assert!(w.restore_plain_event(0x10, 11, 12, at));

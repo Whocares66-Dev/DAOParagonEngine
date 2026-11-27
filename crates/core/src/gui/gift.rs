@@ -66,7 +66,7 @@ mod tests {
         let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
         w.get_mut(g).unwrap().script = "waiting".into();
         let item = w.add(ObjectType::Item, "i", "", w.module(), Vec3::ZERO);
-        let at = w.now;
+        let at = w.world_ms();
         w.queue_to(
             g,
             crate::scripting::events::Queued {

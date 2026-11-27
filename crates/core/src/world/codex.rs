@@ -350,7 +350,7 @@ impl Functions<'_> {
             e.data.set_strings(vec![resref.to_owned()]);
             e.data
                 .set_ints(vec![i32::from(update.was_locked), update.name as i32, text as i32]);
-            let at = self.game.world.now;
+            let at = self.game.world.world_ms();
             self.game.world.queue_delayed_to(
                 module,
                 Queued {
@@ -806,7 +806,7 @@ mod tests {
             .unwrap()
             .1
             .at;
-        assert_eq!(at, w.now);
+        assert_eq!(at, w.world_ms());
     }
 
     /// `Journal::UpdateCodexEntry` (0x006F42D0): the event's string 0 is the resref (0x006F45AD); int 0 is 1 for an entry locked

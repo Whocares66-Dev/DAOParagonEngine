@@ -228,7 +228,7 @@ fn the_frames_drain_stops_strictly_past_its_budget_and_goes_on_next_frame_in_ord
     let (mut w, _, mut book) = budgeted(1, &[0, 1_000_000]);
     let a = area(&mut w);
     let p = object_in(&mut w, a, ObjectType::Placeable, "p", "");
-    crate::world::destroy::queue(&mut w, p, 0.0);
+    crate::world::destroy::queue(&mut w, p, 0);
     frame_drain(&mut w, &mut book);
     assert!(w.get(p).is_some(), "the clock is past the budget after the first event");
     frame_drain(&mut w, &mut book);
@@ -245,7 +245,7 @@ fn a_destroy_is_delivered_at_its_place_in_the_queue() {
     let a = area(&mut w);
     let p = object_in(&mut w, a, ObjectType::Placeable, "p", "rec");
     queue(&mut w, p, 0, event(SCRIPTS_OWN, OBJECT_INVALID, OBJECT_INVALID));
-    crate::world::destroy::queue(&mut w, p, 0.0);
+    crate::world::destroy::queue(&mut w, p, 0);
     let done = drain(&mut w, &mut reporters(&["rec"]));
     assert_eq!(
         ran(&done),

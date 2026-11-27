@@ -102,7 +102,7 @@ impl Walked {
             .running(COOLING, "", COOLDOWN, COOLDOWN);
         let mut event = crate::scripting::events::EventData::new(crate::scripting::event_types::heartbeat2::KIND);
         event.target = hero;
-        let at = w.now;
+        let at = w.world_ms();
         w.queue_delayed(crate::scripting::events::Queued {
             at,
             event,

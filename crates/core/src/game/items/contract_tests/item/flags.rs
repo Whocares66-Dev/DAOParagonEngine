@@ -719,7 +719,11 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
                     (OBJECT_INVALID, stack.max(0)),
                     "{case}"
                 );
-                assert_eq!(crate::world::destroy::due_at(&b.w, item), Some(b.w.now), "{case}");
+                assert_eq!(
+                    crate::world::destroy::due_at(&b.w, item),
+                    Some(b.w.world_ms()),
+                    "{case}"
+                );
                 b.w.destroy_due();
                 assert!(b.w.get(item).is_none(), "{case}");
             }
@@ -740,7 +744,7 @@ fn a_destroy_event_destroys_an_unheld_item_and_leaves_one_that_cannot_be_destroy
     b.w.get_mut(kept).unwrap().removal.destroyable = false;
     b.w.take_due_events_for_test();
     for item in [unheld, kept] {
-        crate::world::destroy::queue(&mut b.w, item, 0.0);
+        crate::world::destroy::queue(&mut b.w, item, 0);
     }
     b.w.destroy_due();
     let holder = b.w.pack_of(hero);

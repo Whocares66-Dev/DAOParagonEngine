@@ -113,7 +113,7 @@ fn an_event_for_an_unloaded_creature_reaches_the_rebuilt_one_unless_due_while_ab
     let c = object_in(&mut w, a, ObjectType::Creature, "c", "rec");
     let mut book = reporters(&["rec"]);
     // One falls due at 5 s, while the creature is away; one at 20 s, after it is back.
-    for at in [5.0, 20.0] {
+    for at in [5.0, 20.0].map(|s| crate::test_support::ms_at(&w, s)) {
         w.queue(Queued {
             at,
             event: event(100, OBJECT_INVALID, c),
@@ -794,7 +794,7 @@ fn a_named_script_event_runs_the_script_it_names() {
         let mut e = event(1066, OBJECT_INVALID, other);
         e.data.set_strings(name.map(str::to_owned).into_iter().collect());
         e.plain = Some(NAMED_SCRIPT_EVENT);
-        let at = w.now;
+        let at = w.world_ms();
         w.queue_to(
             c,
             Queued {

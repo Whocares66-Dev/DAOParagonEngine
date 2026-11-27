@@ -49,7 +49,7 @@ fn the_resurrect_queues_death_res_party_for_the_controlled_creature() {
         let e = &q.event;
         assert_eq!(
             (to, e.kind, e.creator, q.at, q.script.as_ref()),
-            (module, DEATH_RES_PARTY, module, now, None),
+            (module, DEATH_RES_PARTY, module, w.world_ms(), None),
             "{case}"
         );
         assert_eq!(e.data.objects(), [c], "{case}");

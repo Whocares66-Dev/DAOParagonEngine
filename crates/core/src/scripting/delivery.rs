@@ -126,7 +126,7 @@ impl World {
     /// `AIMaster::DeliverNow` (0x0064AD80), and `CCObject::RunEventScript` (0x00698960) where the engine calls it on
     /// an object directly (a player's command added, 0x0073CDD1; a command's immediate end, 0x00743EFA).
     pub fn deliver_now(&mut self, to: u32, event: EventData, script: Option<String>) {
-        let at = self.now;
+        let at = self.world_ms();
         let delivery = Queued { at, event, script };
         #[cfg(test)]
         self.raised_now.push((to, delivery.clone()));

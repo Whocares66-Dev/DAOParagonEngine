@@ -399,9 +399,9 @@ pub(crate) fn labels(w: &World, p: u32) -> (Option<String>, Option<String>) {
     )
 }
 
-/// When `o`'s destroy falls due, if one is queued.
+/// When `o`'s destroy falls due, if one is queued, as the clock's seconds: the queue's millisecond less now's, from now.
 pub(crate) fn destroy_due(w: &World, o: u32) -> Option<f64> {
-    crate::world::destroy::due_at(w, o)
+    crate::world::destroy::due_at(w, o).map(|ms| w.now + (ms - w.world_ms()) as f64 / 1000.0)
 }
 
 /// Whether `o` has a destroy pending (+0x2BD).

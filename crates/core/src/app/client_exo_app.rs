@@ -104,7 +104,7 @@ mod tests {
     /// An event of `kind` due at once, with no script of its own.
     fn waiting(kind: i32) -> Queued {
         Queued {
-            at: 0.0,
+            at: 0,
             event: crate::scripting::events::EventData::new(kind),
             script: None,
         }
@@ -138,7 +138,7 @@ mod tests {
         w.queue_to(
             to,
             Queued {
-                at: 30.0,
+                at: i64::MAX,
                 ..waiting(1002)
             },
         );

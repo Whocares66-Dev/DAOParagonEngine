@@ -58,7 +58,7 @@ fn projectile(w: &World, id: u32) -> Option<&Projectile> {
 }
 
 /// The events due, each with its receiver, its due time and the event, the queue emptied.
-fn due(w: &mut World) -> Vec<(u32, f64, EventData)> {
+fn due(w: &mut World) -> Vec<(u32, i64, EventData)> {
     let mut found = Vec::new();
     while let Some((to, q)) = w.next_due_to() {
         found.push((to, q.at, q.event));
@@ -262,7 +262,7 @@ fn impacting(base_item: i32) -> (World, u32, u32, u32) {
 }
 
 /// The projectile's arrival where it is, as its flight's end runs it (`Arrive` 0x007E90B0): the events it raised.
-fn land(w: &mut World, id: u32) -> Vec<(u32, f64, EventData)> {
+fn land(w: &mut World, id: u32) -> Vec<(u32, i64, EventData)> {
     let p = projectile(w, id).cloned().unwrap();
     rule(w, None, |f| {
         crate::game::effects::projectiles::arrive(&mut f.game, &mut NoLevel, id, p)
@@ -273,7 +273,7 @@ fn land(w: &mut World, id: u32) -> Vec<(u32, f64, EventData)> {
 
 /// A projectile of [`sweep_world`] (a script's, DynamicCollisions) flown two clear frames, whose next step's sweep
 /// passes through `struck`: (world, projectile, receiver, the events it raised).
-fn swept(struck: &[u32]) -> (World, u32, u32, Vec<(u32, f64, EventData)>) {
+fn swept(struck: &[u32]) -> (World, u32, u32, Vec<(u32, i64, EventData)>) {
     let (mut w, id, receiver, _) = sweep_world(sweeping(false, true, 0.0), false);
     clear_frame(&mut w);
     clear_frame(&mut w);
@@ -1031,22 +1031,23 @@ fn a_projectiles_own_impact_event_is_raised_in_place_of_the_attack_impact() {
 fn the_impact_is_queued_from_the_projectile_to_its_event_target_due_now() {
     let (mut w, id, receiver, _) = impacting(7);
     w.now = 5.0;
+    let landed = w.world_ms();
     let landing = land(&mut w, id);
     let (sw, sid, sreceiver, sweep) = swept(&[40, 41]);
     struct Case {
         case: &'static str,
-        found: Vec<(u32, f64, EventData)>,
+        found: Vec<(u32, i64, EventData)>,
         p: u32,
         to: u32,
-        at: f64,
+        at: i64,
     }
     #[rustfmt::skip]
     let cases: [Case; 2] = [
-        Case { case: "a landing", found: landing, p: id, to: receiver, at: 5.0 },
-        Case { case: "a sweep", found: sweep, p: sid, to: sreceiver, at: sw.now },
+        Case { case: "a landing", found: landing, p: id, to: receiver, at: landed },
+        Case { case: "a sweep", found: sweep, p: sid, to: sreceiver, at: sw.world_ms() },
     ];
     for Case { case, found, p, to, at } in cases {
-        let sent: Vec<(u32, f64, i32, u32)> = found.iter().map(|(t, a, e)| (*t, *a, e.kind, e.creator)).collect();
+        let sent: Vec<(u32, i64, i32, u32)> = found.iter().map(|(t, a, e)| (*t, *a, e.kind, e.creator)).collect();
         assert_eq!(sent, [(to, at, ATTACK_IMPACT, p)], "{case}");
     }
 }
@@ -1847,7 +1848,7 @@ fn the_individual_impact_is_due_its_base_delay_and_one_draw_later() {
     const FIRST_DRAW_MS: i32 = 0;
     let (mut w, area, me) = impact_caller();
     let l = location(&mut w, area, Vec3::ZERO);
-    let start = w.now;
+    let (start, start_ms) = (w.now, w.world_ms());
     cmd(
         &mut w,
         None,
@@ -1858,7 +1859,7 @@ fn the_individual_impact_is_due_its_base_delay_and_one_draw_later() {
     w.now = start + 10.0;
     let queued = w.next_due().expect("queued");
     assert_eq!(queued.event.kind, INDIVIDUAL_IMPACT);
-    let due_ms = ((queued.at - start) * 1000.0).round() as i32;
+    let due_ms = (queued.at - start_ms) as i32;
     assert_eq!(
         due_ms,
         BASE_MS + FIRST_DRAW_MS,

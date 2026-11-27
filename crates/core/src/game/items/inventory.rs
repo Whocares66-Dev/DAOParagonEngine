@@ -174,17 +174,17 @@ pub(crate) fn remove_and_destroy(game: &mut Game<'_>, item: u32) {
 }
 
 /// `CCItem::ForScript_DestroyObject` (0x00752C90), an item's slot 0x198 asked with `delay` milliseconds, its destroy due
-/// `at`: with no delay (the `JNZ` at 0x00752C9D) the item first leaves its holder (`ForScript_RemoveItem(item, -1)`,
+/// that long from now (a negative delay as none): with no delay (the `JNZ` at 0x00752C9D) the item first leaves its holder (`ForScript_RemoveItem(item, -1)`,
 /// CALL 0x00752CA7: UNEQUIP, INVENTORY_REMOVED; the move it answers is dropped by `~ItemMove` 0x007616C0, which frees
 /// its own vector and string and destroys nothing), whether or not a destroy is already pending; then the base slot
 /// (`CCObject::ForScript_DestroyObject` 0x00696A60, CALL 0x00752CBB) queues the event 0xB unless one is pending
 /// ([`crate::world::destroy::queue`]). The item is destroyed only when that event is delivered, and only if destroyable
 /// ([`crate::world::destroy::deliver`]).
-pub(crate) fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i32, at: f64) {
+pub(crate) fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i32) {
     if delay == 0 {
         take_item(game, item); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
     }
-    destroy::queue(game.world, item, at); // CALL 0x00696A60 at 0x00752CBB
+    destroy::queue(game.world, item, delay.max(0)); // CALL 0x00696A60 at 0x00752CBB
 }
 
 /// One entry of a template's item list made and added (the list loader 0x00761EC0 and its entry reader
@@ -561,9 +561,8 @@ pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Opti
 /// ([`crate::game::items::saved::restore_item`]) calls nothing here. The read of `s_default` (0x00762211) is for an index
 /// past the list, which the loop's own test at 0x007621F8 has ruled out.
 pub(crate) fn for_script_remove_items_by_tag(game: &mut Game<'_>, moved: Vec<u32>) {
-    let now = game.world.now;
     for item in moved {
-        for_script_destroy_object(game, item, 0, now); // CALL EAX at 0x00762222
+        for_script_destroy_object(game, item, 0); // CALL EAX at 0x00762222
     }
 }
 
@@ -886,8 +885,7 @@ pub(crate) fn consume_one(game: &mut Game<'_>, item: u32) {
         return;
     };
     if stack < 2 {
-        let now = game.world.now;
-        for_script_destroy_object(game, item, 0, now); // CALL EDX at 0x00753B6C
+        for_script_destroy_object(game, item, 0); // CALL EDX at 0x00753B6C
     } else if let Some(i) = crate::game::items::inventory::item_mut(game.world, item) {
         i.stack = stack - 1;
     }

@@ -64,8 +64,12 @@ impl EventData {
 /// An event waiting for its time.
 #[derive(Clone, Debug)]
 pub struct Queued {
-    /// The world's time it is due at, in seconds.
-    pub at: f64,
+    /// The world timer's moment it is due at, in whole milliseconds: its day times [`DAY_MS`] and its milliseconds of
+    /// that day, the (day, ms) pair the exe's `CAIEvent` keeps (+4, +8) as one count ([`World::world_ms`]).
+    ///
+    /// [`DAY_MS`]: crate::world::state::timer::DAY_MS
+    /// [`World::world_ms`]: crate::world::World::world_ms
+    pub at: i64,
     pub event: EventData,
     /// The script to run in place of the target's own (`DelayEvent`'s `scriptname`).
     pub script: Option<String>,
@@ -291,7 +295,7 @@ fn dispatch_within(
         if matches!(kind, 39 | 43) && world.list_scripts.due() {
             list_scripts::run_due(world, scripts, data, &mut done);
             let mut queued = queued;
-            queued.at = queued.at.max(world.now);
+            queued.at = queued.at.max(world.world_ms());
             world.queue_delayed_to(target, queued); // a queued event still (AddEventDeltaTime at 0x006C9320)
             continue;
         }
@@ -412,7 +416,7 @@ pub(crate) fn run_event_now(
     target: u32,
     event: EventData,
 ) {
-    let at = world.now;
+    let at = world.world_ms();
     deliver(
         world,
         scripts,
@@ -541,7 +545,7 @@ fn tell_listeners(
                 }
             }
             _ => {
-                let at = world.now;
+                let at = world.world_ms();
                 let queued = Queued {
                     at,
                     event: heard,
@@ -1056,7 +1060,7 @@ mod tests {
         for kind in [38, 39] {
             let mut e = EventData::new(kind);
             e.target = area;
-            let at = world.now;
+            let at = world.world_ms();
             world.queue(Queued {
                 at,
                 event: e,

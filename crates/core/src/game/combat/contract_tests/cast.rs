@@ -229,7 +229,7 @@ fn an_ability_impact_event_queues_cast_impact_from_the_cast_record() {
     let q = impact(&mut w, None, caster, filled(target), "");
     assert_eq!(
         (q.at, q.event.kind, q.script.as_deref()),
-        (5.0, ABILITY_CAST_IMPACT, Some(ABILITY_CORE))
+        (w.world_ms(), ABILITY_CAST_IMPACT, Some(ABILITY_CORE))
     );
     assert_eq!((q.event.creator, q.event.target), (caster, target));
     assert_eq!(q.event.data.objects(), [caster, OBJECT_INVALID, target]);
@@ -681,7 +681,7 @@ fn an_ability_projectiles_arrival_queues_cast_impact_to_its_receiver() {
         let (to, q) = w.next_due_to().unwrap();
         assert_eq!(
             (to, q.at, q.event.kind, q.script.as_deref()),
-            (receiver, 5.0, ABILITY_CAST_IMPACT, Some(ABILITY_CORE)),
+            (receiver, w.world_ms(), ABILITY_CAST_IMPACT, Some(ABILITY_CORE)),
             "{case}"
         );
         assert_eq!(q.event.target, OBJECT_INVALID, "{case}: left for the dispatcher");
@@ -757,7 +757,7 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
     let (to, q) = w.next_due_to().unwrap();
     assert_eq!(
         (to, q.at, q.event.kind, q.script.as_deref()),
-        (caster, 2.0, ABILITY_CAST_IMPACT, Some(ABILITY_CORE))
+        (caster, w.world_ms(), ABILITY_CAST_IMPACT, Some(ABILITY_CORE))
     );
     assert_eq!(q.event.target, OBJECT_INVALID, "left for the dispatcher");
     assert_eq!(

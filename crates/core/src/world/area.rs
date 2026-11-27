@@ -573,7 +573,7 @@ pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&
         for kind in [AREALOAD_PRELOADEXIT + saved_step, AREALOAD_POSTLOADEXIT + saved_step] {
             let mut e = EventData::new(kind); // MOV [EDI+0x20], ECX at 0x006C90D1 and 0x006C92E0
             e.creator = crate::game::party::selection::controlled(world); // MOV [EDI+0x24], EAX at 0x006C90DC and 0x006C92EB
-            let at = world.now;
+            let at = world.world_ms();
             // AddEventDeltaTime(0, 0, ...): a queued event, which the load's own drains deliver.
             world.queue_delayed_to(
                 area,
@@ -621,7 +621,7 @@ pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
         let mut e = EventData::new(kind);
         e.target = module;
         e.creator = module;
-        let at = world.now;
+        let at = world.world_ms();
         // AddEventDeltaTime(0, 0, module, module, 10, event): CALL 0x0064ACE0 at 0x00605653 (20) and 0x0060574D (19).
         world.queue_delayed(Queued {
             at,
@@ -795,7 +795,7 @@ pub fn add_store(
 /// area due now, for the tests that read what the steps made rather than the order a script hears them in.
 #[cfg(test)]
 pub(crate) fn queue_handed_on(world: &mut World, area: u32, event: EventData) {
-    let at = world.now;
+    let at = world.world_ms();
     world.queue_to(
         area,
         Queued {
@@ -902,14 +902,13 @@ mod tests {
     fn set_location_0x0079b6b0_the_first_entry_queues_spawn_from_and_to_the_trigger_now() {
         let mut w = World::default();
         let t = trigger_with(&mut w, &InstanceReactions::default());
-        let now = w.now;
         let spawns: Vec<_> = std::iter::from_fn(|| w.next_due_to())
             .filter(|(_, q)| q.event.kind == SPAWN)
             .collect();
         assert_eq!(spawns.len(), 1);
         let (to, q) = &spawns[0];
         assert_eq!((*to, q.event.target, q.event.creator), (t, t, t));
-        assert_eq!(q.at, now);
+        assert_eq!(q.at, w.world_ms());
     }
 
     /// `CCTrigger::SetLocation` (0x0079B6B0): +0x500 is set at 0x0079B79F whether or not SPAWN was enabled (the `JNZ` at

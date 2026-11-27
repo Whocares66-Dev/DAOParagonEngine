@@ -154,8 +154,7 @@ impl Functions<'_> {
                         // `0066a96d` calls the item's slot 0x198 with 0 (PUSH 0x0 at 0x0066A969):
                         // `CCItem::ForScript_DestroyObject` 0x00752C90, out of its holder now, destroyed by
                         // its event 0xB.
-                        let now = self.game.world.now;
-                        inventory::for_script_destroy_object(&mut self.game, item, 0, now); // CALL EDX at 0x0066A96D
+                        inventory::for_script_destroy_object(&mut self.game, item, 0); // CALL EDX at 0x0066A96D
                     }
                 }
             }

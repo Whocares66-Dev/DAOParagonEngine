@@ -6,15 +6,16 @@
 //! save writes the event with the rest of the queue (`AIMaster::WriteEventQueue` 0x0064A9D0, `CAIEvent::WriteToSave`
 //! 0x0079BF10); the flag is no field of the save (`CCObject`'s load, 0x00698ED0, reads none), so a loaded object has it clear.
 
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::world::World;
 
 /// The engine event `DestroyObject` queues (`AddEventDeltaTime(.., 0xB, null)` in 0x00696A60; handler 0xB, NWN's EVENT_DESTROY_OBJECT).
 pub const DESTROY_EVENT: i32 = 0xB;
 
 /// What `CCObject` slot 0x198 (0x00696A60) does for an object whose flag is clear: sets it and queues event 0xB to the object,
-/// from itself, due `at`. An object already pending, or none, is left (the first delay wins).
-pub fn queue(world: &mut World, id: u32, at: f64) {
+/// from itself, `delay_ms` milliseconds from now (`AddEventDeltaTime(0, ms, ..)`, [`World::add_event_delta_time`]). An
+/// object already pending, or none, is left (the first delay wins).
+pub fn queue(world: &mut World, id: u32, delay_ms: i32) {
     let Some(o) = world.get_mut(id) else { return };
     if std::mem::replace(&mut o.destroy_pending, true) {
         return;
@@ -23,25 +24,18 @@ pub fn queue(world: &mut World, id: u32, at: f64) {
     event.creator = id;
     event.target = id;
     event.plain = Some(DESTROY_EVENT);
-    world.queue_delayed_to(
-        id,
-        Queued {
-            at,
-            event,
-            script: None,
-        },
-    );
+    world.add_event_delta_time(id, 0, delay_ms, event, None);
 }
 
-/// When the first event 0xB queued for the object falls due, none if there is none (a destroy refused or already delivered
-/// leaves the flag set and no event).
-pub fn due_at(world: &World, id: u32) -> Option<f64> {
+/// When the first event 0xB queued for the object falls due, as the world timer's milliseconds ([`World::world_ms`]), none
+/// if there is none (a destroy refused or already delivered leaves the flag set and no event).
+pub fn due_at(world: &World, id: u32) -> Option<i64> {
     world
         .queue
         .iter()
         .filter(|(to, q, ..)| *to == id && q.event.plain == Some(DESTROY_EVENT))
         .map(|(_, q, ..)| q.at)
-        .min_by(f64::total_cmp)
+        .min()
 }
 
 /// One event 0xB delivered to `id`, as the drain takes it from the queue's front at its turn (`AIMaster::ProcessEvent`

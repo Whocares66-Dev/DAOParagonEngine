@@ -159,7 +159,7 @@ fn the_frame_delivers_queued_events_only_where_the_world_runs_and_in_character_c
         w.game_mode_controller.set_mode_for_test(current);
         let mut event = EventData::new(100);
         event.target = w.hero();
-        let at = w.now;
+        let at = w.world_ms();
         w.queue_delayed(Queued {
             at,
             event,

@@ -390,7 +390,7 @@ impl World {
     fn queue_area_event(&mut self, area: u32, kind: i32, creature: u32) {
         let mut event = EventData::new(kind);
         (event.creator, event.target) = (creature, area);
-        let at = self.now;
+        let at = self.world_ms();
         self.queue_delayed(Queued {
             at,
             event,
@@ -457,7 +457,7 @@ impl World {
             let mut spawn = EventData::new(crate::scripting::events::SPAWN);
             spawn.target = object;
             spawn.creator = object;
-            let at = self.now;
+            let at = self.world_ms();
             // AIMaster::AddEventDeltaTime(0, 0, self, self, 10, event): CALL 0x006B6C7F, 0x00750BB1, 0x0079B78D.
             self.queue_delayed(Queued {
                 at,
