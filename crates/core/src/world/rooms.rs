@@ -341,7 +341,8 @@ pub struct RoomVisibility {
     pub state: HashMap<i32, RoomSeen>,
     /// Each room's darkness now.
     pub dark: HashMap<i32, SineFade>,
-    /// The first run is instant (game mode Loading).
+    /// The first run is instant: it stands for the area load step's `RoomsSeen` (`GameModeLoading::AreaLoadSteps`
+    /// 0x006C8EF0, made in game mode 9).
     pub first: bool,
     /// Area +0x3FC cleared: the cut has suspended the area (`SuspendForCutscene` 0x0067C980 writes 0 at 0x0067C9F9;
     /// `ResumeAfterCutscene` 0x0067CAD0 writes 1 at 0x0067CADE; `CCArea::CCArea` 1 at 0x006891B9). While it is, the area's
@@ -432,10 +433,17 @@ impl RoomVisibility {
     /// ([`rooms_in_view`], the doors' blocks between pairs), each added to the area's rooms ever seen, and every room's
     /// state made and its fade started again (slot +0x58, `CRoom::SetSeen` 0x005D2210, at 0x00688944 and
     /// 0x0068897D/0x00688985, for every room whether its state changed or not: [`SineFade::start_darkness_fade`]), at once
-    /// on the first run, as the area loads (game mode 9). The rooms in view, where it ran. A changed list sets +0x608 and is
+    /// on the first run (the load step's) and in game mode 9 (`loading`: `StartDarknessFade` 0x005D2150 asks
+    /// `GetGameMode() == 9`; RoomsSeen's own flag is 0). The rooms in view, where it ran. A changed list sets +0x608 and is
     /// kept (`CCArea::Update` 0x0068AFB1/0x0068AFB8); an area with no rooms (`GetRoomCount` 0 at 0x00688724) is then left as
     /// it is, +0x608 set.
-    pub fn rooms_seen(&mut self, area: &mut AreaRooms, party: &[i32], doors: &[Door]) -> Option<Vec<i32>> {
+    pub fn rooms_seen(
+        &mut self,
+        area: &mut AreaRooms,
+        party: &[i32],
+        doors: &[Door],
+        loading: bool,
+    ) -> Option<Vec<i32>> {
         if area.party_rooms != party {
             area.changed = true;
             area.party_rooms = party.to_vec();
@@ -468,7 +476,7 @@ impl RoomVisibility {
                 self.dark
                     .entry(room)
                     .or_insert_with(|| SineFade::settled(DARK_HIDDEN))
-                    .start_darkness_fade(state, self.first);
+                    .start_darkness_fade(state, self.first || loading);
             }
             Some(view)
         } else {
@@ -632,11 +640,12 @@ impl World {
         self.get(area)
             .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?;
         let doors = self.area_doors(area, data);
+        let loading = self.game_mode_controller.mode() == crate::gui::GameMode::Loading;
         let rooms = &mut self.area_entry(area).rooms;
         if vis.suspended_for_cut(cut, rooms) {
             return None;
         }
-        vis.rooms_seen(rooms, party, &doors)
+        vis.rooms_seen(rooms, party, &doors, loading)
     }
 }
 

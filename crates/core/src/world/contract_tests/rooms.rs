@@ -284,8 +284,8 @@ fn every_rooms_fade_restarts_toward_its_states_darkness_over_0_7_seconds() {
 }
 
 /// When the area's rooms are first worked out, as it loads, the area shall immediately set each room at its state's
-/// darkness, and fade at the later ones. [`CCArea::RoomsSeen` 0x006886F0: immediate in game mode 9;
-/// `StartDarknessFade` 0x005D2150]
+/// darkness, and fade at the later ones. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0 runs the first `RoomsSeen` in game
+/// mode 9; `StartDarknessFade` 0x005D2150]
 #[test]
 fn the_first_working_out_sets_the_darkness_at_once_and_the_later_ones_fade() {
     let (mut w, _, a, _) = two_areas();
@@ -297,6 +297,23 @@ fn the_first_working_out_sets_the_darkness_at_once_and_the_later_ones_fade() {
     assert_eq!(
         (fade_of(&rooms, 1), fade_of(&rooms, 2)),
         ((0.0, DARK_SEEN_BEFORE, 0.0, 0.0), (DARK_HIDDEN, 0.0, 0.0, DARK_HIDDEN))
+    );
+}
+
+/// While the game mode is loading (9), the area shall immediately set each room it works out at its state's darkness,
+/// whichever working-out it is. [`CRoom::StartDarknessFade` 0x005D2150: no fade where `GetGameMode() == 9`]
+#[test]
+fn a_working_out_while_loading_sets_the_darkness_at_once() {
+    let (mut w, _, a, _) = two_areas();
+    let mut rooms = layout(&[(1, &[]), (2, &[])], &[]);
+    rooms_update(&mut w, a, &mut rooms, &[1], false);
+    fades(&mut rooms, 0.0);
+    in_mode(&mut w, crate::gui::GameMode::Loading);
+    rooms_update(&mut w, a, &mut rooms, &[2], false);
+    assert_eq!(
+        (fade_of(&rooms, 1).3, fade_of(&rooms, 2).3),
+        (DARK_SEEN_BEFORE, 0.0),
+        "the second working-out, in mode 9"
     );
 }
 
