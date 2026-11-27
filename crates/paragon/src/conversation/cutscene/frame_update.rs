@@ -462,12 +462,9 @@ pub(super) fn update(
         }
         let mut set: Vec<(AnimationNodeIndex, f32, f32)> = Vec::with_capacity(playing_now.len());
         for (node, weight, clip_time, length) in playing_now {
-            // A clip past its length wraps (inferred in the reading).
-            let seek = if length > 0.0 {
-                clip_time.rem_euclid(length)
-            } else {
-                clip_time
-            };
+            // The clip's play position as the tree keeps it (`Entry::SetTime` 0x00813670): its last pose at its length,
+            // wrapping past it.
+            let seek = paragon_core::animation::clip_time::seek_time(clip_time, length);
             if !player.is_playing_animation(node) {
                 player.play(node);
             }

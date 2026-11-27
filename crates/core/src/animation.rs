@@ -24,6 +24,7 @@ pub mod character;
 pub mod clip_end;
 pub mod clip_events;
 pub mod clip_set;
+pub mod clip_time;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
