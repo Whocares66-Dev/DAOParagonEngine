@@ -104,7 +104,7 @@ impl Functions<'_> {
             .filter(|o| o.kind.has_script_state())
             .map(|o| &o.locals)
         else {
-            m.push(Value::Engine(Engine { kind: EVENT, id: 0 }));
+            m.push(Value::Engine(Engine::null(EVENT)));
             return Ok(());
         };
         let e = locals.events.get(&*name).cloned().unwrap_or_else(|| EventData::new(0));

@@ -1073,13 +1073,16 @@ impl Arith {
 /// and 0x00A30B98) is compared by `ECBase::ECString::EqualsNoCase` 0x004C0A50 (the CALL at 0x00A30BFE): the same length,
 /// then `WideEqualNoCase` 0x004C0350, which folds A to Z and no other letter. The compiler types a resource as a string,
 /// so one side may be a resource and the other a string (gen00tr_talk's `rDialogOverride != NONE`): the texts are
-/// compared whichever each is. An int, a float, an object and an engine structure are compared by value. A cell of
+/// compared whichever each is. An engine structure (tags 0x10 to 0x19) is compared by the implementer's slot +0x1C
+/// (0x00A30BC0 to 0x00A30BE4: `CompareGameDefinedStructure` 0x00652CF0, [`crate::scripting::value::Engine::script_equals`]): by its contents
+/// as its type has them, a null one equal to none. An int, a float and an object are compared by value. A cell of
 /// any other tag, an array's among them, has no case: the tag less 0x10 is above 9 and the run ends with -648 (`JA
 /// 0x00A31BCF` at 0x00A30BAA), so no two arrays are ever compared by a script.
 fn same_cell(a: &Value, b: &Value) -> Result<bool, String> {
     Ok(match (a, b) {
         (Value::String(a) | Value::Resource(a), Value::String(b) | Value::Resource(b)) => a.eq_ignore_ascii_case(b),
         (_, Value::Array(tag, _)) => return Err(format!("a comparison of a cell tagged {tag:#x} (-648)")),
+        (Value::Engine(a), Value::Engine(b)) => a.script_equals(b),
         _ => a == b,
     })
 }

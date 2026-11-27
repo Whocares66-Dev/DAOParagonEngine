@@ -63,8 +63,8 @@ fn fixture() -> Fixture {
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
     let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
-    let place = location(&mut w, OBJECT_INVALID, PLACE, TOWARD);
-    let jump_place = location(&mut w, PLACE_AREA, PLACE, TOWARD);
+    let place = location(OBJECT_INVALID, PLACE, TOWARD);
+    let jump_place = location(PLACE_AREA, PLACE, TOWARD);
     Fixture {
         w,
         c,
@@ -75,22 +75,24 @@ fn fixture() -> Fixture {
     }
 }
 
-/// A location value held by the world: in `area`, at `position`, its orientation vector `toward` kept as it is.
-fn location(w: &mut World, area: u32, position: Vec3, toward: Vec3) -> Value {
+/// A location value: in `area`, at `position`, its orientation vector `toward` kept as it is.
+fn location(area: u32, position: Vec3, toward: Vec3) -> Value {
     let l = Location {
         area,
         position,
         ..Location::default()
     }
     .with_vector(toward);
-    let id = w.keep(EngineData::Location(l));
-    Value::Engine(Engine { kind: LOCATION, id })
+    Value::Engine(Engine::new(LOCATION, EngineData::Location(l)))
 }
 
 /// The command a value holds.
-fn held(w: &World, v: &Value) -> CommandData {
+fn held(v: &Value) -> CommandData {
     match v {
-        Value::Engine(Engine { kind: COMMAND, id }) => match w.engine(*id) {
+        Value::Engine(Engine {
+            kind: COMMAND,
+            data: id,
+        }) => match id.as_deref() {
             Some(EngineData::Command(c)) => c.clone(),
             other => panic!("{other:?}"),
         },
@@ -99,8 +101,8 @@ fn held(w: &World, v: &Value) -> CommandData {
 }
 
 /// The record a save writes of the command a value holds (`Command::Write` 0x007439C0).
-fn record(w: &World, v: &Value) -> SavedCommand {
-    held(w, v).to_saved()
+fn record(v: &Value) -> SavedCommand {
+    held(v).to_saved()
 }
 
 /// The command a script command pushed alone.
@@ -120,8 +122,8 @@ fn null(w: &mut World, c: u32) -> Value {
     made(w, c, GET_CURRENT_COMMAND, &[O(c)])
 }
 
-/// A command handle to no command (id 0).
-const NO_COMMAND: Value = Value::Engine(Engine { kind: COMMAND, id: 0 });
+/// The null command.
+const NO_COMMAND: Value = Value::Engine(Engine::null(COMMAND));
 
 /// A script run by `caller` that pushes `below` (the deepest first), then `args` (the first popped first, as
 /// [`call`] gives them), and calls `command` with `count` arguments: whether it ran, and the stack it left.
@@ -500,7 +502,7 @@ fn a_constructor_pushes_a_command_holding_its_type_and_arguments_in_the_exes_lay
     let mut f = fixture();
     for Made(case, command, args, want) in constructor_cases(&f) {
         let v = made(&mut f.w, f.c, command, &args);
-        assert_eq!(record(&f.w, &v), want.0, "{case}");
+        assert_eq!(record(&v), want.0, "{case}");
     }
 }
 
@@ -512,7 +514,7 @@ fn each_constructor_call_makes_a_new_command_queued_nowhere() {
     for Made(case, command, args, _) in constructor_cases(&f) {
         let first = made(&mut f.w, f.c, command, &args);
         let second = made(&mut f.w, f.c, command, &args);
-        let (a, b) = (held(&f.w, &first).id, held(&f.w, &second).id);
+        let (a, b) = (held(&first).id, held(&second).id);
         assert!(a != 0 && b != 0 && a != b, "{case}: {a} {b}");
         assert_eq!(answer(&mut f.w, f.c, GET_COMMAND_QUEUE_SIZE, &[O(f.c)]), I(0), "{case}");
         let current = null(&mut f.w, f.c);
@@ -546,7 +548,7 @@ fn a_turn_keeps_the_script_facings_direction_as_its_vector_0() {
     let mut f = fixture();
     for (case, facing, way) in cases {
         let v = made(&mut f.w, f.c, COMMAND_TURN, &[F(facing)]);
-        let mut got = record(&f.w, &v);
+        let mut got = record(&v);
         assert_eq!((got.kind, got.is_static), (TURN as u8, false), "{case}");
         let vectors = got.data.vectors().to_vec();
         got.data.set_vectors(Vec::new());
@@ -584,7 +586,7 @@ fn a_move_through_places_keeps_its_count_its_first_place_and_each_position() {
     for Case(case, count, first, run, looped, ints) in cases {
         let array: Vec<Value> = places[..count]
             .iter()
-            .map(|p| location(&mut f.w, PLACE_AREA, *p, TOWARD))
+            .map(|p| location(PLACE_AREA, *p, TOWARD))
             .collect();
         let array = Value::array(0x41, array);
         let v = made(
@@ -593,7 +595,7 @@ fn a_move_through_places_keeps_its_count_its_first_place_and_each_position() {
             COMMAND_MOVE_TO_MULTI_LOCATIONS,
             &[array, I(run), I(first), I(looped)],
         );
-        let got = record(&f.w, &v);
+        let got = record(&v);
         assert_eq!(got.kind, MOVE_TO_POINTS as u8, "{case}");
         assert_eq!(got.data.ints()[4..7], ints, "{case}");
         let on = |i: usize| got.data.flags().get(i).copied().unwrap_or(0);
@@ -617,7 +619,7 @@ fn a_conversation_made_for_no_valid_self_is_a_command_of_no_type() {
             COMMAND_START_CONVERSATION,
             &[O(f.t), Value::Resource("d".into())],
         );
-        assert_eq!(record(&f.w, &v), rec(0).0, "{case}");
+        assert_eq!(record(&v), rec(0).0, "{case}");
     }
 }
 
@@ -659,9 +661,9 @@ fn a_queued_command_keeps_the_commands_record_with_add_commands_static_word() {
     for (i, (case, v, is_static)) in cases.into_iter().enumerate() {
         call(&mut f.w, c, ADD_COMMAND, &[O(c), v.clone(), I(0), I(is_static), I(0)]);
         let queued = made(&mut f.w, c, GET_COMMAND_BY_INDEX, &[O(c), I(i as i32)]);
-        let mut want = record(&f.w, &v);
+        let mut want = record(&v);
         want.is_static = is_static == 1;
-        assert_eq!(record(&f.w, &queued), want, "{case}");
+        assert_eq!(record(&queued), want, "{case}");
     }
 }
 
@@ -945,16 +947,16 @@ fn reading_a_command_changes_neither_it_nor_the_queued_copy() {
         let v = made(&mut f.w, c, COMMAND_MOVE_TO_OBJECT, &[O(t), I(1), F(1.0), I(0), F(3.0)]);
         call(&mut f.w, c, ADD_COMMAND, &[O(c), v.clone(), I(0), I(0), I(0)]);
         let queued = made(&mut f.w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]);
-        let (before, queued_before) = (record(&f.w, &v), record(&f.w, &queued));
+        let (before, queued_before) = (record(&v), record(&queued));
         let args: Vec<Value> = std::iter::once(v.clone()).chain(rest).collect();
         let first = answer(&mut f.w, c, reader, &args);
         assert_eq!(answer(&mut f.w, c, reader, &args), first, "{case}");
-        assert_eq!(record(&f.w, &v), before, "{case}");
+        assert_eq!(record(&v), before, "{case}");
         let queued = made(&mut f.w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]);
-        assert_eq!(record(&f.w, &queued), queued_before, "{case}");
+        assert_eq!(record(&queued), queued_before, "{case}");
         assert_eq!(
-            held(&f.w, &queued).id,
-            held(&f.w, &v).id,
+            held(&queued).id,
+            held(&v).id,
             "{case}: the queued copy keeps its number"
         );
     }
@@ -1004,13 +1006,13 @@ fn set_command_int_changes_no_command() {
         (0..2)
             .map(|i| {
                 let v = made(w, c, GET_COMMAND_BY_INDEX, &[O(c), I(i)]);
-                record(w, &v)
+                record(&v)
             })
             .collect()
     };
-    let (current_before, queue_before) = (record(w, &current), queue(w));
+    let (current_before, queue_before) = (record(&current), queue(w));
     for (case, v, value, index) in cases {
-        let before = (v != NO_COMMAND).then(|| record(w, &v));
+        let before = (v != NO_COMMAND).then(|| record(&v));
         let ints_before = answer(w, c, GET_COMMAND_INT, &[v.clone(), I(index)]);
         assert!(
             call(w, c, SET_COMMAND_INT, &[v.clone(), I(value), I(index)]).is_empty(),
@@ -1022,10 +1024,10 @@ fn set_command_int_changes_no_command() {
             "{case}"
         );
         if let Some(before) = before {
-            assert_eq!(record(w, &v), before, "{case}");
+            assert_eq!(record(&v), before, "{case}");
         }
         let now = made(w, c, GET_CURRENT_COMMAND, &[O(c)]);
-        assert_eq!(record(w, &now), current_before, "{case}");
+        assert_eq!(record(&now), current_before, "{case}");
         assert_eq!(queue(w), queue_before, "{case}");
     }
 }
@@ -1052,14 +1054,14 @@ fn set_command_float_pushes_a_copy_with_the_float_set() {
     let mut f = fixture();
     let (c, t) = (f.c, f.t);
     let v = made(&mut f.w, c, COMMAND_MOVE_TO_OBJECT, &[O(t), I(0), F(1.0), I(0), F(3.0)]);
-    let before = record(&f.w, &v);
+    let before = record(&v);
     for (case, value, index, floats) in cases {
         let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[v.clone(), F(value), I(index)]);
         let mut want = before.clone();
         want.data.set_floats(floats.to_vec());
-        assert_eq!(record(&f.w, &copy), want, "{case}");
-        assert_eq!(held(&f.w, &copy).id, held(&f.w, &v).id, "{case}: the same number");
-        assert_eq!(record(&f.w, &v), before, "{case}: the command passed is unchanged");
+        assert_eq!(record(&copy), want, "{case}");
+        assert_eq!(held(&copy).id, held(&v).id, "{case}: the same number");
+        assert_eq!(record(&v), before, "{case}: the command passed is unchanged");
         for (i, want) in floats.iter().chain([&0.0]).enumerate() {
             let got = answer(&mut f.w, c, GET_COMMAND_FLOAT, &[copy.clone(), I(i as i32)]);
             assert_eq!(got, F(*want), "{case}: float {i}");
@@ -1089,7 +1091,7 @@ fn set_command_float_never_changes_a_waits_time() {
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
     for (case, index) in [("index 0", 0), ("past the end", 2), ("index -1", -1)] {
         let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(index)]);
-        assert_eq!(record(&f.w, &copy), rec(WAIT).ints(&[1000]).0, "{case}");
+        assert_eq!(record(&copy), rec(WAIT).ints(&[1000]).0, "{case}");
     }
 }
 
@@ -1127,7 +1129,7 @@ fn set_command_object_pushes_a_copy_with_the_object_set() {
         ("a null command comes back null", null(w, c), 0, vec![]),
     ];
     for (case, v, index, objects) in cases {
-        let before = record(w, &v);
+        let before = record(&v);
         let copy = made(w, c, SET_COMMAND_OBJECT, &[v.clone(), O(SET), I(index)]);
         for (i, want) in objects.iter().chain([&OBJECT_INVALID]).enumerate() {
             let got = answer(w, c, GET_COMMAND_OBJECT, &[copy.clone(), I(i as i32)]);
@@ -1135,8 +1137,8 @@ fn set_command_object_pushes_a_copy_with_the_object_set() {
         }
         let type_of = |w: &mut World, v: &Value| answer(w, c, GET_COMMAND_TYPE, std::slice::from_ref(v));
         assert_eq!(type_of(w, &copy), type_of(w, &v), "{case}: the type kept");
-        assert_eq!(held(w, &copy).id, held(w, &v).id, "{case}: the same number");
-        assert_eq!(record(w, &v), before, "{case}: the command passed is unchanged");
+        assert_eq!(held(&copy).id, held(&v).id, "{case}: the same number");
+        assert_eq!(record(&v), before, "{case}: the command passed is unchanged");
     }
     let copy = made(w, c, SET_COMMAND_OBJECT, &[attack, O(SET), I(0)]);
     assert_eq!(
@@ -1228,7 +1230,7 @@ fn a_loaded_commands_record_is_the_saved_one() {
         ("a turn keeps its direction", made(w, c, COMMAND_TURN, &[F(30.0)])),
     ];
     for (case, v) in cases {
-        let saved = record(w, &v);
+        let saved = record(&v);
         assert_eq!(
             CommandData::from_saved(&saved, OWNER_AREA, 0.0).to_saved(),
             saved,
@@ -1565,7 +1567,7 @@ fn a_script_command_pops_its_arguments_and_pushes_its_return_alone() {
                     matches!(got, Value::Engine(Engine { kind: COMMAND, .. })),
                     "{case}: {got:?}"
                 ),
-                Cell::Record(r) => assert_eq!(record(w, got), r.0, "{case}"),
+                Cell::Record(r) => assert_eq!(record(got), r.0, "{case}"),
             }
         }
     }
@@ -1786,20 +1788,20 @@ fn a_local_command_set_is_read_back_as_the_last_set() {
         let second = made(&mut f.w, c, COMMAND_WAIT, &[F(4.0)]);
         set_local(&mut f.w, c, object, "CMD", &first, None);
         let got = get_local(&mut f.w, c, object, "CMD");
-        assert_eq!(record(&f.w, &got), record(&f.w, &first), "{case}");
-        assert_eq!(held(&f.w, &got).id, held(&f.w, &first).id, "{case}: its number");
+        assert_eq!(record(&got), record(&first), "{case}");
+        assert_eq!(held(&got).id, held(&first).id, "{case}: its number");
         set_local(&mut f.w, c, object, "CMD", &second, None);
         let got = get_local(&mut f.w, c, object, "CMD");
-        assert_eq!(record(&f.w, &got), rec(WAIT).ints(&[4000]).0, "{case}: the last set");
+        assert_eq!(record(&got), rec(WAIT).ints(&[4000]).0, "{case}: the last set");
     }
     // A command the player ordered keeps its word through the local (a load's stored command).
     let order = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-    let mut stored = held(&f.w, &order);
+    let mut stored = held(&order);
     stored.player_issued = true;
     let id = stored.id;
     f.w.get_mut(c).unwrap().locals.commands.insert("ORDER".into(), stored);
     let got = get_local(&mut f.w, c, c, "ORDER");
-    assert_eq!(held(&f.w, &got).id, id);
+    assert_eq!(held(&got).id, id);
     assert_eq!(answer(&mut f.w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[got]), I(1));
 }
 
@@ -1820,7 +1822,6 @@ fn a_local_command_is_a_copy_both_ways() {
     assert_eq!(answer(&mut f.w, c, GET_COMMAND_FLOAT, &[changed, I(0)]), F(9.0));
     assert_eq!(local_record(&f.w, c, "CMD"), stored, "the copy changed");
     let again = get_local(&mut f.w, c, c, "CMD");
-    assert_ne!(again, got, "each read is a cell of its own");
     assert_eq!(answer(&mut f.w, c, GET_COMMAND_FLOAT, &[again, I(0)]), F(3.0));
 }
 
@@ -1836,7 +1837,7 @@ fn get_local_command_answers_the_null_command_where_none_is_found() {
     let map = f.w.add(ObjectType::Map, "map", "map", area, Vec3::ZERO);
     let party = f.w.party();
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-    let stored = held(&f.w, &wait);
+    let stored = held(&wait);
     for o in [map, party, c, area] {
         if let Some(o) = f.w.get_mut(o) {
             o.locals.commands.insert("next".into(), stored.clone());

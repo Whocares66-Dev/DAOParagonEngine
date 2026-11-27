@@ -23,7 +23,7 @@ impl Functions<'_> {
     // Left: the -0x27E of a push out of memory (0x0066E1D4): `Machine::push` cannot fail.
     pub(crate) fn add_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let object = m.pop_object()?;
-        let mut c = script_commands::pop_command(self.game.world, m)?;
+        let mut c = script_commands::pop_command(m)?;
         // QueueCommand, called at 0x0066E1AF with the raw int, tests it against 1 (`0073ce93`), so 2 queues at the back.
         let front = m.pop_int()? == ADD_COMMAND_FRONT; // CALL StackPopInteger at 0x0066E143
         // The handler overwrites the command's static word with bStatic (0x0066E19B,
@@ -56,7 +56,7 @@ impl Functions<'_> {
         // command is released either way (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x0066EB86,
         // the drop here) and nothing is pushed (0x0066EB8B returns 0).
         let object = m.pop_object()?;
-        let c = script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(m)?;
         if c.id == 0 || self.game.world.object(object).is_none() {
             return Ok(());
         }
@@ -124,14 +124,14 @@ impl Functions<'_> {
                 .object(object)
                 .and_then(|o| o.commands.get(queue_index(i)).cloned()),
         };
-        let v = script_commands::keep_command(self.game.world, c.unwrap_or_default());
+        let v = script_commands::command_value(self.game.world, c.unwrap_or_default());
         m.push(v);
         Ok(())
     }
 
     // GetCommandType 0x0066EBA0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_command_type(&mut self, m: &mut Machine) -> Result<(), String> {
-        let c = script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(m)?;
         m.push(Value::Int(c.kind));
         Ok(())
     }
@@ -151,7 +151,7 @@ impl Functions<'_> {
         // a wait keeps none; a null command skips the read (`JZ` at 0x0066EE08) and pushes the 0.0 stored first
         // (0x0066EDBA), and the copy is released after the push (0x0066EE45).
         // Left: the -0x27E of a push out of memory (0x0066ECE0, 0x0066EE32): `Machine::push` cannot fail.
-        let c = script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(m)?;
         let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         m.push(match command {
             GET_COMMAND_INT => Value::Int(c.get_integer(index)),
@@ -178,7 +178,7 @@ impl Functions<'_> {
     pub(crate) fn set_command_int(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetCommandInt (0x0066ED10, commands.md): set on the handler's own copy, which it
         // then frees, returning nothing: it changes no command at all.
-        script_commands::pop_command(self.game.world, m)?;
+        script_commands::pop_command(m)?;
         m.pop_int()?;
         m.pop_int()?;
         Ok(())
@@ -194,12 +194,12 @@ impl Functions<'_> {
     // unsigned with the size and resizes to index + 1, 0x00534B10 → the vector resize 0x00533920, a size
     // of 0 for -1: commands.md).
     // Left: the -0x27E of a push out of memory (0x0066EEF9, 0x0066F058): `Machine::push` cannot fail. The set
-    // on a command that is there with type 0 (the exe skips only a null pointer, 0x0066F02C): `keep_command`
+    // on a command that is there with type 0 (the exe skips only a null pointer, 0x0066F02C): `command_value`
     // and `pop_command` hold type 0 as the null command, and only CommandStartConversation run for an invalid
     // OBJECT_SELF (0x0066E1F0) makes one. SetCommandObject's index below -1 (`CommandData::clear_objects`).
     /// The handler of `SET_COMMAND_FLOAT | SET_COMMAND_OBJECT`.
     pub(crate) fn set_command_float(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut c = script_commands::pop_command(self.game.world, m)?;
+        let mut c = script_commands::pop_command(m)?;
         let value = m.pop()?;
         let index = m.pop_int()?;
         if c.kind != 0 {
@@ -213,7 +213,7 @@ impl Functions<'_> {
                 (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
             }
         }
-        let v = script_commands::keep_command(self.game.world, c);
+        let v = script_commands::command_value(self.game.world, c);
         m.push(v);
         Ok(())
     }
@@ -221,7 +221,7 @@ impl Functions<'_> {
     // GetPreviousCommand 0x0065BE80: handler (DAOLib dev/script_commands). The object is `GetObjectById`'s
     // (0x005D5BE0 at 0x0065BEB2, `World::object`), and its +0x2C8 (`CCObject::GetPreviousCommand` 0x0073C5E0 at
     // 0x0065BEBD) the command its last end kept; an id not found, or the module's, an area's or the party's, pushes
-    // the null command (ESI cleared at 0x0065BEB0), type 0, which `keep_command` makes no id for.
+    // the null command (ESI cleared at 0x0065BEB0), type 0, which `command_value` makes no id for.
     // Left: the -0x27E of a push out of memory (0x0065BEDB): `Machine::push` cannot fail.
     pub(crate) fn get_previous_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
@@ -231,7 +231,7 @@ impl Functions<'_> {
             .object(object)
             .and_then(|o| o.previous.clone())
             .unwrap_or_default();
-        let v = script_commands::keep_command(self.game.world, c);
+        let v = script_commands::command_value(self.game.world, c);
         m.push(v);
         Ok(())
     }
@@ -271,14 +271,14 @@ impl Functions<'_> {
     // GetCommandIsPlayerIssued (0x00651090): the command's +0x10 (read at 0x006510C0), which QueuePlayerCommand sets
     // (`player_issued`), 0 for a script's own and for the null command.
     pub(crate) fn get_command_is_player_issued(&mut self, m: &mut Machine) -> Result<(), String> {
-        let c = script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(m)?;
         m.push(Value::Int(c.player_issued.into())); // CALL 0x006510CA
         Ok(())
     }
 
     // GetCommandPriority (0x0066EC10): always 0, nothing read.
     pub(crate) fn get_command_priority(&mut self, m: &mut Machine) -> Result<(), String> {
-        script_commands::pop_command(self.game.world, m)?;
+        script_commands::pop_command(m)?;
         m.push(Value::Int(0));
         Ok(())
     }
@@ -289,7 +289,7 @@ impl Functions<'_> {
         let object = m.pop_object()?;
         let name = m.pop_string()?;
         // A missing object, table (the party, a map and a pin have none, 0x00657500) or variable pushes the null command
-        // (0x00657620: EDI stays 0 on every failure path): type 0, which `keep_command` makes no id for.
+        // (0x00657620: EDI stays 0 on every failure path): type 0, which `command_value` makes no id for.
         let c = self
             .game
             .world
@@ -298,7 +298,7 @@ impl Functions<'_> {
             .and_then(|o| o.locals.commands.get(&*name))
             .cloned()
             .unwrap_or_default();
-        let v = script_commands::keep_command(self.game.world, c);
+        let v = script_commands::command_value(self.game.world, c);
         m.push(v);
         Ok(())
     }
@@ -312,7 +312,7 @@ impl Functions<'_> {
         // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020).
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let c = script_commands::pop_command(self.game.world, m)?;
+        let c = script_commands::pop_command(m)?;
         // ForScript_SetLocalCommand (0x00704020): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
         // create 0, `PUSH 0x0` at 0x0066E520), as the other setters; the command stored as a copy (`Command_copy`
         // 0x00741F30 into a new record, `CopyFrom` 0x00741FC0 over one already there).

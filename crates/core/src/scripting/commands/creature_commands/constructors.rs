@@ -26,7 +26,7 @@ impl Functions<'_> {
                 *slot = m.pop_int()?;
             }
         }
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: PLAY_ANIMATION,
@@ -46,7 +46,7 @@ impl Functions<'_> {
         let seconds = m.pop_float()?;
         let seconds = if seconds > 0.0 { seconds } else { 0.0 };
         let ms = ai_slice::ms_of(seconds);
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: WAIT,
@@ -63,7 +63,7 @@ impl Functions<'_> {
         // CommandMoveToLocation (0x0066F080, lib-agent-2's reading): flag 1 bRunToLocation,
         // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
         // host reads it (Paragon's own).
-        let l = script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(m)?;
         let (ints, flags) = if command == COMMAND_MOVE_TO_LOCATION {
             let run = m.pop_int()? != 0;
             let deactivate = (if args > 2 { m.pop_int()? } else { 0 }) != 0; // 0x0066F104
@@ -77,7 +77,7 @@ impl Functions<'_> {
             // (`CommandData::object`).
             (Vec::new(), vec![true])
         };
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: if command == COMMAND_MOVE_TO_LOCATION {
@@ -106,7 +106,7 @@ impl Functions<'_> {
         // minimum (0x0066F3B7) and flag 5 bUseOriginalPosition (0x0066F3C5). The handler looks the target up
         // nowhere: any id, OBJECT_INVALID too, is stored as it is.
         // Left: the null command pushed without a command pool (`JZ` at 0x0066F33E): the pool is made with
-        // the game, and `keep_command` always has the world. The -0x27E of a push out of memory (0x0066F3E8):
+        // the game, and `command_value` always has the world. The -0x27E of a push out of memory (0x0066F3E8):
         // `Machine::push` cannot fail. The data's failed operator new (0x0066F374) and the release of the
         // handler's reference (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x0066F409): memory management,
         // the command a value here. The flags' raw ints (`CDataArrays::SetFlag` 0x00A5B890 is handed the int
@@ -119,7 +119,7 @@ impl Functions<'_> {
         let max = m.pop_float()?;
         let mut flags = vec![false; 6];
         (flags[1], flags[5]) = (run, original);
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: MOVE_TO_OBJECT,
@@ -136,7 +136,7 @@ impl Functions<'_> {
     // CommandJumpToObject 0x0066FEF0: handler (DAOLib dev/script_commands)
     pub(crate) fn command_jump_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let target = m.pop_object()?;
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: JUMP_TO_OBJECT,
@@ -156,7 +156,7 @@ impl Functions<'_> {
         let mut locations = Vec::new();
         for p in places {
             m.push(p);
-            locations.push(script_commands::pop_location(self.game.world, m)?);
+            locations.push(script_commands::pop_location(m)?);
         }
         // CommandMoveToMultiLocations (0x00673280, commands.md): type 22, int 4 the count,
         // ints 5 and 6 the first place (lowered to the last when past it, never raised:
@@ -170,7 +170,7 @@ impl Functions<'_> {
         let first = if first >= count { count - 1 } else { first };
         let mut flags = vec![false; 16];
         (flags[1], flags[15]) = (run, looped);
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: MOVE_TO_POINTS,
@@ -187,7 +187,7 @@ impl Functions<'_> {
     pub(crate) fn command_attack(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let target = m.pop_object()?;
         let forced = if args > 1 { m.pop_int()? } else { 0 };
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: ATTACK,
@@ -202,7 +202,7 @@ impl Functions<'_> {
 
     pub(crate) fn command_turn(&mut self, m: &mut Machine) -> Result<(), String> {
         let facing = m.pop_float()?;
-        let v = script_commands::keep_command(self.game.world, commands::command_turn(facing));
+        let v = script_commands::command_value(self.game.world, commands::command_turn(facing));
         m.push(v);
         Ok(())
     }
@@ -216,7 +216,7 @@ impl Functions<'_> {
     // (0x0067033F).
     // Left: the -1.0 stored before the float's pop (0x00670258): a failed pop ends the handler (0x00670274)
     // before it is read. The null command pushed without a command pool (`JZ` at 0x006702B4): the pool is made
-    // with the game, and `keep_command` always has the world. The -0x27E of a push out of memory (0x00670373):
+    // with the game, and `command_value` always has the world. The -0x27E of a push out of memory (0x00670373):
     // `Machine::push` cannot fail. The data's failed operator new (0x006702E9) and the release of the
     // handler's reference (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x00670383): memory management, the
     // command a value here.
@@ -226,7 +226,7 @@ impl Functions<'_> {
         let point = m.pop_vector()?;
         let conjure = m.pop_float()?;
         let item = m.pop_string()?.to_string();
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: USE_ABILITY,
@@ -250,7 +250,7 @@ impl Functions<'_> {
     pub(crate) fn command_use_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let target = m.pop_object()?;
         let action = m.pop_int()?;
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: USE_OBJECT,
@@ -271,7 +271,7 @@ impl Functions<'_> {
         let run = m.pop_int()? != 0;
         let mut flags = vec![false; 6];
         (flags[1], flags[5]) = (run, true);
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: MOVE_TO_OBJECT,
@@ -290,9 +290,9 @@ impl Functions<'_> {
         // static as CommandDeathBlow's is; flag 0 is a second int script.ldf does not declare, popped after
         // the location only when the call gives more than one argument (`if (1 < paramCount)`). The
         // shipped scripts give it: rules_core and ai_main_h_2's users push FALSE then the location.
-        let l = script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(m)?;
         let flag = if args > 1 { m.pop_int()? != 0 } else { false };
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: FLY,
@@ -309,7 +309,7 @@ impl Functions<'_> {
     // CommandSwitchWeaponSet 0x0066FA20: handler (DAOLib dev/script_commands)
     pub(crate) fn command_switch_weapon_set(&mut self, m: &mut Machine) -> Result<(), String> {
         let set = m.pop_int()?;
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: SWITCH_WEAPON_SETS,
@@ -324,7 +324,7 @@ impl Functions<'_> {
     /// The handler of `COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS`.
     pub(crate) fn command_sheathe_weapons(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // Sheathing (0x0066FB30, commands.md), int 0 whether it sheathes (0) or draws (1).
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: SHEATHING,
@@ -346,7 +346,7 @@ impl Functions<'_> {
         if args > DEATHBLOW_DECLARED_ARGUMENTS {
             target = m.pop_object()?;
         }
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind: DEATHBLOW,
@@ -380,7 +380,7 @@ impl Functions<'_> {
         } else {
             CommandData::default()
         };
-        let v = script_commands::keep_command(self.game.world, c);
+        let v = script_commands::command_value(self.game.world, c);
         m.push(v);
         Ok(())
     }
@@ -413,7 +413,7 @@ impl Functions<'_> {
         } else {
             (UNEQUIP_ITEM, Vec::new())
         };
-        let v = script_commands::keep_command(
+        let v = script_commands::command_value(
             self.game.world,
             CommandData {
                 kind,

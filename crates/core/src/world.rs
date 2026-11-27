@@ -14,7 +14,6 @@ use crate::world::plots::manager::PlotManager;
 use crate::world::state::death_effect::Dying;
 use crate::world::state::effect_pictures::Pictures;
 use crate::world::state::effects_holder::HolderEffects;
-use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
 use crate::world::state::script_variables::Locals;
@@ -105,10 +104,6 @@ pub struct World {
     paused: bool,
     /// How far `now` is behind the host's clock: the seconds the world has been held so far ([`Self::tick`]).
     held_for: f64,
-    // Handles are never freed yet: a script's stack, a saved action or a local may hold one, and
-    // what holds them is not tracked. Bounded by what the scripts make; to be collected later.
-    engines: HashMap<u64, EngineData>,
-    next_engine: u64,
     /// The next command sequence number to give (`CommandPool::New` 0x007468C0; the handler's word +0x48).
     next_command: u16,
     hero: u32,
@@ -528,8 +523,6 @@ impl Default for World {
             timer_frozen: None,
             paused: false,
             held_for: 0.0,
-            engines: HashMap::new(),
-            next_engine: 1,
             // `CSCommandHandler::CSCommandHandler` (0x00746840) starts the word at 1 (0x0074689C), so the first command is 1.
             next_command: 1,
             hero: OBJECT_INVALID,

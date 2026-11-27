@@ -57,7 +57,7 @@ impl Functions<'_> {
         let mut from = crate::scripting::value::OBJECT_INVALID;
         let mut location = None;
         if command == GET_NEAREST_OBJECT_TO_LOCATION {
-            location = Some(script_commands::pop_location(self.game.world, m)?);
+            location = Some(script_commands::pop_location(m)?);
         } else {
             from = m.pop_object()?;
         }
@@ -324,7 +324,7 @@ mod tests {
         w.add(ObjectType::Creature, "other", "", elsewhere, at);
         let creature = ObjectType::Creature.bit();
         let mut to_location = |count: i32| {
-            let l = place(&mut w, area, at);
+            let l = place(area, at);
             nearest_ids(call(
                 &mut w,
                 me,
@@ -345,7 +345,7 @@ mod tests {
         let nowhere = crate::scripting::value::OBJECT_INVALID;
         let me = w.add(ObjectType::Creature, "me", "", nowhere, Vec3::ZERO);
         w.add(ObjectType::Creature, "other", "", nowhere, Vec3::new(1.0, 0.0, 0.0));
-        let l = place(&mut w, nowhere, Vec3::new(0.5, 0.0, 0.0));
+        let l = place(nowhere, Vec3::new(0.5, 0.0, 0.0));
         let command = crate::scripting::commands::names::GET_NEAREST_OBJECT_TO_LOCATION;
         let got = call(&mut w, me, command, &[l, I(-1), I(5)]);
         assert_eq!(got, [Value::array(0x43, vec![])]);

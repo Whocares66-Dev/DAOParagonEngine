@@ -300,7 +300,7 @@ fn keep_vectors(data: &mut DataArrays, before: &DataArrays) {
 }
 
 /// A creature's, placeable's or trigger's commands: the vectors of those that are the file's still.
-fn keep_commands(
+fn command_values(
     (current, queue, subs): (
         &mut Option<SavedCommand>,
         &mut [SavedCommand],
@@ -376,7 +376,7 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         &mut save.hero.orientation,
         (base.hero.position, base.hero.orientation),
     );
-    keep_commands(
+    command_values(
         (
             &mut save.hero.current_command,
             &mut save.hero.commands,
@@ -391,7 +391,7 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     for c in &mut save.party.pool {
         if let Some(b) = base.party.pool.iter().find(|b| b.id == c.id) {
             keep_pose(&mut c.position, &mut c.orientation, (b.position, b.orientation));
-            keep_commands(
+            command_values(
                 (&mut c.current_command, &mut c.commands, &mut c.current_subactions),
                 (&b.current_command, &b.commands, &b.current_subactions),
             );
@@ -415,7 +415,7 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         for c in &mut a.creatures {
             if let Some(b) = b.creatures.iter().find(|b| b.id == c.id) {
                 keep_pose(&mut c.position, &mut c.orientation, (b.position, b.orientation));
-                keep_commands(
+                command_values(
                     (&mut c.current_command, &mut c.commands, &mut c.current_subactions),
                     (&b.current_command, &b.commands, &b.current_subactions),
                 );
@@ -424,7 +424,7 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         for p in &mut a.placeables {
             if let Some(b) = b.placeables.iter().find(|b| b.id == p.id) {
                 keep_pose(&mut p.position, &mut p.orientation, (b.position, b.orientation));
-                keep_commands(
+                command_values(
                     (&mut p.current_command, &mut p.commands, &mut p.current_subactions),
                     (&b.current_command, &b.commands, &b.current_subactions),
                 );

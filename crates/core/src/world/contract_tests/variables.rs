@@ -110,7 +110,7 @@ fn a_set_on_an_undeclared_variable_stores_nothing() {
         let event = event_holding(&mut w, 7, 1);
         call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text(row.variable), event]);
         let got = call_declared(&mut w, GET_LOCAL_EVENT, &[O(c), text(row.variable)]);
-        let kind = event_held(&w, &got[0]).map(|e| e.kind);
+        let kind = event_held(&got[0]).map(|e| e.kind);
         assert_eq!(kind, Some(0), "an event: {}: the default event", row.name);
     }
     let stands = call_declared(&mut w, GET_LOCAL_INT, &[O(c), text("OTHER")]);
@@ -206,7 +206,7 @@ fn a_get_leaves_one_value_and_makes_no_variable() {
     let (ran, stack) = run_cells(&mut w, c, GET_LOCAL_EVENT, &[below.clone(), text("X"), O(c)], 2);
     assert!(ran && stack.len() == 2 && stack[0] == below, "an event: {stack:?}");
     assert_eq!(
-        event_held(&w, &stack[1]).map(|e| e.kind),
+        event_held(&stack[1]).map(|e| e.kind),
         Some(0),
         "an event: the default event"
     );
@@ -214,7 +214,7 @@ fn a_get_leaves_one_value_and_makes_no_variable() {
     call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text("X"), event]);
     let got = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("X")]);
     assert_eq!(
-        event_held(&w, &got[0]).map(|e| e.kind),
+        event_held(&got[0]).map(|e| e.kind),
         Some(0),
         "an event: no variable made"
     );
@@ -277,11 +277,7 @@ fn a_wrongly_typed_argument_fails_the_script() {
         assert!(!ran, "an event: {}", row.name);
     }
     let got = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("E")]);
-    assert_eq!(
-        event_held(&w, &got[0]).map(|e| e.kind),
-        Some(0),
-        "an event: nothing stored"
-    );
+    assert_eq!(event_held(&got[0]).map(|e| e.kind), Some(0), "an event: nothing stored");
 }
 
 /// When a script sets a declared local, the variable table shall immediately hold the value as popped under the name in
@@ -377,13 +373,13 @@ fn a_local_event_is_answered_as_a_copy() {
     for (holder, o) in variable_holders(&mut w, area) {
         declared_event(&mut w, o, "E");
         let event = event_holding(&mut w, 7, 1);
-        let given = event_held(&w, &event);
+        let given = event_held(&event);
         call_declared(&mut w, SET_LOCAL_EVENT, &[O(o), text("E"), event]);
         let got = call(&mut w, hero, GET_LOCAL_EVENT, &[O(o), text("E")]);
-        assert_eq!(event_held(&w, &got[0]), given, "{holder}");
+        assert_eq!(event_held(&got[0]), given, "{holder}");
         event_set_int(&mut w, got[0].clone(), 99);
         let again = call(&mut w, hero, GET_LOCAL_EVENT, &[O(o), text("E")]);
-        assert_eq!(event_held(&w, &again[0]), given, "{holder}: the one held unchanged");
+        assert_eq!(event_held(&again[0]), given, "{holder}: the one held unchanged");
     }
 }
 
@@ -396,20 +392,16 @@ fn a_local_event_set_holds_a_copy() {
     let (mut w, c) = declared_creature();
     declared_event(&mut w, c, "E");
     let first = event_holding(&mut w, 7, 1);
-    let given = event_held(&w, &first);
+    let given = event_held(&first);
     call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text("E"), first.clone()]);
     event_set_int(&mut w, first, 99);
     let held = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("E")]);
-    assert_eq!(
-        event_held(&w, &held[0]),
-        given,
-        "the script's change leaves the one held"
-    );
+    assert_eq!(event_held(&held[0]), given, "the script's change leaves the one held");
     let second = event_holding(&mut w, 8, 2);
-    let replacing = event_held(&w, &second);
+    let replacing = event_held(&second);
     call_declared(&mut w, SET_LOCAL_EVENT, &[O(c), text("E"), second]);
     let held = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text("E")]);
-    assert_eq!(event_held(&w, &held[0]), replacing, "a second set replaces it");
+    assert_eq!(event_held(&held[0]), replacing, "a second set replaces it");
 }
 
 /// If a script gets a local event whose name the event table does not hold, then the variable table shall immediately
@@ -424,7 +416,7 @@ fn a_local_event_not_held_is_the_default_event() {
     }
     for (case, name) in [("a name nothing holds", "X"), ("a name the other types hold", "SHARED")] {
         let got = call(&mut w, c, GET_LOCAL_EVENT, &[O(c), text(name)]);
-        let e = event_held(&w, &got[0]).expect("not the null event");
+        let e = event_held(&got[0]).expect("not the null event");
         assert_eq!(
             (e.kind, e.creator, e.target),
             (0, OBJECT_INVALID, OBJECT_INVALID),
@@ -449,7 +441,7 @@ fn a_local_event_of_no_table_is_the_null_event() {
     }
     for (case, o) in asked {
         let got = call(&mut w, hero, GET_LOCAL_EVENT, &[O(o), text("E")]);
-        assert_eq!(event_held(&w, &got[0]), None, "{case}");
+        assert_eq!(event_held(&got[0]), None, "{case}");
         assert_eq!(event_int(&mut w, got[0].clone()), I(-1), "{case}");
     }
 }
@@ -507,7 +499,7 @@ fn a_save_writes_the_five_types_as_held() {
         Written { name: "a resource keeps its kind", set: SET_LOCAL_RESOURCE, value: Value::Resource(Arc::from("some_res")), saved: Some(SavedVar::Resource("some_res".into())) },
         Written { name: "an object", set: SET_LOCAL_OBJECT, value: Value::Object(42), saved: Some(SavedVar::Object(42)) },
         Written { name: "the invalid object, unsigned", set: SET_LOCAL_OBJECT, value: Value::Object(OBJECT_INVALID), saved: Some(SavedVar::Object(OBJECT_INVALID)) },
-        Written { name: "a player", set: SET_LOCAL_PLAYER, value: Value::Engine(Engine { kind: crate::world::objects::script_commands::PLAYER, id: 9 }), saved: None },
+        Written { name: "a player", set: SET_LOCAL_PLAYER, value: Value::Engine(Engine::player(9)), saved: None },
     ];
     for row in rows {
         let (mut w, c) = declared_creature();
@@ -599,12 +591,7 @@ fn a_local_is_found_by_exactly_its_name() {
             "{other}"
         );
     }
-    let player = |id| {
-        Value::Engine(Engine {
-            kind: crate::world::objects::script_commands::PLAYER,
-            id,
-        })
-    };
+    let player = |id| Value::Engine(Engine::player(id));
     call(&mut w, c, SET_LOCAL_PLAYER, &[Value::Object(c), text("P"), player(9)]);
     assert_eq!(
         call(&mut w, c, GET_LOCAL_PLAYER, &[Value::Object(c), text("P")]),
@@ -623,12 +610,8 @@ fn a_local_is_found_by_exactly_its_name() {
 #[test]
 fn the_item_property_locals_fail_with_nothing_popped() {
     use crate::scripting::commands::names::{GET_LOCAL_ITEM_PROPERTY, SET_LOCAL_ITEM_PROPERTY};
-    use crate::scripting::value::Engine;
     let (mut w, c) = declared_creature();
-    let property = Value::Engine(Engine {
-        kind: crate::world::objects::script_commands::ITEM_PROPERTY,
-        id: 4,
-    });
+    let property = crate::test_support::structure(crate::world::objects::script_commands::ITEM_PROPERTY, 4);
     #[rustfmt::skip]
     let asks = [
         (SET_LOCAL_ITEM_PROPERTY, vec![property, text("I"), Value::Object(c)], 3),
@@ -661,12 +644,12 @@ fn a_location_local_is_a_value() {
     );
     let got = call(&mut w, c, GET_LOCAL_LOCATION, &[Value::Object(c), text("L")]);
     let moved = call(&mut w, c, SET_LOCATION_AREA, &[got[0].clone(), Value::Object(other)]);
-    let l = location_of(&w, &moved[0]);
+    let l = location_of(&moved[0]);
     assert_eq!((l.area, l.position), (other, Vec3::new(1.0, 2.0, 0.0)));
     let kept = call(&mut w, c, GET_LOCAL_LOCATION, &[Value::Object(c), text("L")]);
-    assert_eq!(location_of(&w, &kept[0]).area, here, "the local unchanged");
+    assert_eq!(location_of(&kept[0]).area, here, "the local unchanged");
     let never = call(&mut w, c, GET_LOCAL_LOCATION, &[Value::Object(c), text("NONE")]);
-    assert_eq!(location_of(&w, &never[0]).area, OBJECT_INVALID);
+    assert_eq!(location_of(&never[0]).area, OBJECT_INVALID);
 }
 
 /// When a VarTable is read, the variable table shall immediately store its entries in the list's order, each by its

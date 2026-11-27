@@ -65,26 +65,26 @@ pub fn set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3,
     game.world.place(object);
 }
 
-pub(crate) fn keep_location(world: &mut World, l: Location) -> Value {
-    let id = world.keep(EngineData::Location(l));
-    Value::Engine(Engine { kind: LOCATION, id })
+/// A location as a script cell holds it.
+pub(crate) fn location_value(l: Location) -> Value {
+    Value::Engine(Engine::new(LOCATION, EngineData::Location(l)))
 }
 
-/// Keeps a command and returns its handle. A new one (a constructor's) is given its sequence
+/// A command as a script cell holds it. A new one (a constructor's) is given its sequence
 /// number here (`CommandPool::New` 0x007468C0); a copy of one (a getter's, a setter's) keeps
 /// its own, as the exe's copies do, so `RemoveCommand` finds it. A null command (type 0, as a
 /// getter gives for none) has none.
-pub(crate) fn keep_command(world: &mut World, mut c: CommandData) -> Value {
+pub(crate) fn command_value(world: &mut World, mut c: CommandData) -> Value {
     if c.id == 0 && c.kind != 0 {
         c.id = world.next_command_id();
     }
-    let id = world.keep(EngineData::Command(c));
-    Value::Engine(Engine { kind: COMMAND, id })
+    Value::Engine(Engine::new(COMMAND, EngineData::Command(c)))
 }
 
-pub(crate) fn pop_location(world: &mut World, m: &mut Machine) -> Result<Location, String> {
+/// A location popped; the null location as the default one (`Location::empty`).
+pub(crate) fn pop_location(m: &mut Machine) -> Result<Location, String> {
     match m.pop()? {
-        Value::Engine(Engine { kind: LOCATION, id }) => Ok(match world.engine(id) {
+        Value::Engine(Engine { kind: LOCATION, data }) => Ok(match data.as_deref() {
             Some(EngineData::Location(l)) => *l,
             _ => Location::empty(),
         }),
@@ -92,9 +92,10 @@ pub(crate) fn pop_location(world: &mut World, m: &mut Machine) -> Result<Locatio
     }
 }
 
-pub(crate) fn pop_command(world: &mut World, m: &mut Machine) -> Result<CommandData, String> {
+/// A command popped; the null command as a type-0 one.
+pub(crate) fn pop_command(m: &mut Machine) -> Result<CommandData, String> {
     match m.pop()? {
-        Value::Engine(Engine { kind: COMMAND, id }) => Ok(match world.engine(id) {
+        Value::Engine(Engine { kind: COMMAND, data }) => Ok(match data.as_deref() {
             Some(EngineData::Command(c)) => c.clone(),
             _ => CommandData::default(),
         }),

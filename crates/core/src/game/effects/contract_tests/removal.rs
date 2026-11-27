@@ -62,14 +62,14 @@ fn a_removal_spares_the_duration_types_4_5_and_6() {
         let (mut w, c) = holder("keeper");
         apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
         let id = list_of(&w, c)[0].id;
-        let handle = Value::Engine(Engine {
-            kind: crate::game::effects::EFFECT,
-            id: w.keep(EngineData::Effect(EffectData {
+        let handle = Value::Engine(Engine::new(
+            crate::game::effects::EFFECT,
+            EngineData::Effect(EffectData {
                 id,
                 duration_type,
                 ..EffectData::default()
-            })),
-        });
+            }),
+        ));
         assert!(
             remove_handle(&mut w, c, handle).is_empty(),
             "a handle of duration type {duration_type}"

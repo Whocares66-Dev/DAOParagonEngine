@@ -1044,9 +1044,9 @@ fn placeables_teams_and_plot_actions() {
 }
 
 /// The location a handle on a stack stands for.
-fn location_of(world: &World, v: &Value) -> Location {
+fn location_of(v: &Value) -> Location {
     match v {
-        Value::Engine(Engine { id, .. }) => match world.engine(*id) {
+        Value::Engine(Engine { data: id, .. }) => match id.as_deref() {
             Some(EngineData::Location(l)) => *l,
             d => panic!("{d:?}"),
         },
@@ -1388,7 +1388,7 @@ fn get_cluster_center_pops_five_and_pushes_one_location() {
     let stack = run(&mut world, me, ops);
     assert_eq!(stack.len(), 2);
     assert_eq!(stack[0], Value::Int(7));
-    let l = location_of(&world, &stack[1]);
+    let l = location_of(&stack[1]);
     assert_eq!((l.area, l.position, l.facing), (area, Vec3::new(5.0, 5.0, 0.0), 0.0));
 }
 
@@ -1634,10 +1634,7 @@ fn a_visual_effects_location_and_the_traps() {
         ],
     );
     let e = world.get(me).unwrap().effects[0].clone();
-    let handle = Value::Engine(Engine {
-        kind: EFFECT,
-        id: world.keep(EngineData::Effect(e.clone())),
-    });
+    let handle = Value::Engine(Engine::new(EFFECT, EngineData::Effect(e.clone())));
     let at = run(
         &mut world,
         me,
@@ -1649,22 +1646,22 @@ fn a_visual_effects_location_and_the_traps() {
             },
         ],
     );
-    let l = location_of(&world, &at[0]);
+    let l = location_of(&at[0]);
     assert_eq!((l.area, l.position), (area, Vec3::new(1.0, 2.0, 0.0)));
     // Its holder's +0x130 as it is (0x006647B4), a tilt kept.
     assert_eq!(l.orientation, Some(world.get(me).unwrap().orientation));
     // Held by an area (applied at a location): vectors 0 and 1 as position and orientation (0x00664768 to 0x00664786).
-    let placed = Value::Engine(Engine {
-        kind: EFFECT,
-        id: world.keep(EngineData::Effect(crate::game::effects::EffectData {
+    let placed = Value::Engine(Engine::new(
+        EFFECT,
+        EngineData::Effect(crate::game::effects::EffectData {
             script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
                 objects: vec![area],
                 vectors: vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
                 ..crate::game::data_arrays::Lists::default()
             }),
             ..e.clone()
-        })),
-    });
+        }),
+    ));
     let at = run(
         &mut world,
         me,
@@ -1676,16 +1673,16 @@ fn a_visual_effects_location_and_the_traps() {
             },
         ],
     );
-    let l = location_of(&world, &at[0]);
+    let l = location_of(&at[0]);
     assert_eq!(
         (l.area, l.position, l.orientation),
         (area, Vec3::new(3.0, 4.0, 5.0), Some(Vec3::new(0.0, 0.6, 0.8)))
     );
     // Not a visual effect: the default location.
-    let other = Value::Engine(Engine {
-        kind: EFFECT,
-        id: world.keep(EngineData::Effect(crate::game::effects::EffectData { kind: 1013, ..e })),
-    });
+    let other = Value::Engine(Engine::new(
+        EFFECT,
+        EngineData::Effect(crate::game::effects::EffectData { kind: 1013, ..e }),
+    ));
     let at = run(
         &mut world,
         me,
@@ -1698,7 +1695,7 @@ fn a_visual_effects_location_and_the_traps() {
         ],
     );
     assert_eq!(
-        location_of(&world, &at[0]),
+        location_of(&at[0]),
         Location::empty(),
         "area none, both vectors zero (0x007ABD00)"
     );

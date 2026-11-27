@@ -98,24 +98,24 @@ fn a_constructor_gives_the_effect_its_type_creator_and_arguments() {
         ],
     )
     .0;
-    let damage = effect_of(&world, &stack[0]);
+    let damage = effect_of(&stack[0]);
     assert_eq!((damage.kind, damage.creator), (TYPE_DAMAGE, c), "damage");
     assert_eq!(
         (damage.script.floats(), damage.script.ints()),
         (&[12.5][..], &[3, 4, 5][..]),
         "damage"
     );
-    let impact = effect_of(&world, &stack[1]);
+    let impact = effect_of(&stack[1]);
     assert_eq!(impact.kind, TYPE_IMPACT, "impact");
     assert_eq!(
         (impact.script.floats(), impact.script.objects(), impact.script.ints()),
         (&[7.0][..], &[weapon][..], &[8, 9, 2][..]),
         "impact"
     );
-    let aoe = effect_of(&world, &stack[2]);
+    let aoe = effect_of(&stack[2]);
     assert_eq!((aoe.kind, aoe.script.ints()), (TYPE_AOE, &[11][..]), "area of effect");
     assert_eq!(aoe.script.strings(), ["aoe_test"], "area of effect");
-    let hostile = effect_of(&world, &stack[3]);
+    let hostile = effect_of(&stack[3]);
     assert_eq!(hostile.kind, TYPE_DECREASE_PROPERTY, "hostile property");
     assert_eq!(
         (hostile.script.ints(), hostile.script.floats()),
@@ -185,7 +185,7 @@ fn a_new_effect_takes_the_next_id_of_the_game_wide_counter() {
     let copy = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[first, I(0), I(9)])
         .0
         .remove(0);
-    assert_eq!(effect_of(&w, &copy).id, 1, "a setter's copy keeps the id");
+    assert_eq!(effect_of(&copy).id, 1, "a setter's copy keeps the id");
 }
 
 /// When a game is saved and loaded, the effect commands shall immediately give the next effect made the saved counter's
@@ -288,7 +288,7 @@ fn an_effects_integer_is_written_at_its_index_of_its_own_list() {
     let e = cmd(&mut w, None, c, SET_EFFECT_ENGINE_INTEGER, &[e, I(2), I(9)])
         .0
         .remove(0);
-    let d = effect_of(&w, &e);
+    let d = effect_of(&e);
     assert_eq!(
         (d.script.ints(), d.engine.ints()),
         (&[0, 0, 5][..], &[0, 0, 9][..]),
@@ -300,10 +300,10 @@ fn an_effects_integer_is_written_at_its_index_of_its_own_list() {
         "the script's read back"
     );
     let e = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[e, I(-2), I(1)]).0.remove(0);
-    assert_eq!(effect_of(&w, &e).script.ints(), [0, 0, 5], "index -2 writes nothing");
+    assert_eq!(effect_of(&e).script.ints(), [0, 0, 5], "index -2 writes nothing");
     let e = cmd(&mut w, None, c, SET_EFFECT_INTEGER, &[e, I(-1), I(1)]).0.remove(0);
     assert!(
-        effect_of(&w, &e).script.ints().is_empty(),
+        effect_of(&e).script.ints().is_empty(),
         "index -1 empties the list, the write lost"
     );
 }
@@ -325,10 +325,7 @@ fn an_effects_engine_vector_is_one_argument_of_three_floats() {
         Op::Retn,
     ]);
     let e = run(&mut w, None, c, ops).0.remove(0);
-    assert_eq!(
-        effect_of(&w, &e).engine.vectors(),
-        [Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)]
-    );
+    assert_eq!(effect_of(&e).engine.vectors(), [Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0)]);
 }
 
 /// When a script makes EffectImpact, the effect commands shall immediately make its caller the effect's creator when
@@ -343,7 +340,7 @@ fn an_impacts_creator_is_its_caller_when_that_is_an_object() {
     // (case, the caller, the creator)
     for (case, caller, creator) in [("a creature", c, c), ("an id of no object", NO_OBJECT, OBJECT_INVALID)] {
         let e = cmd(&mut w, None, caller, EFFECT_IMPACT, &args).0.remove(0);
-        assert_eq!(effect_of(&w, &e).creator, creator, "{case}");
+        assert_eq!(effect_of(&e).creator, creator, "{case}");
     }
 }
 
@@ -945,19 +942,15 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
     let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
     let e = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
-    let at = |w: &mut World| {
-        let l = crate::game::commands::Location {
+    let at = || {
+        crate::game::commands::script_commands::location_value(crate::game::commands::Location {
             area,
             position: Vec3::new(1.0, 2.0, 3.0),
             facing: 90.0,
             orientation: None,
-        };
-        rule(w, None, |f| {
-            crate::game::commands::script_commands::keep_location(f.game.world, l)
         })
-        .0
     };
-    let l = at(&mut w);
+    let l = at();
     cmd(
         &mut w,
         None,
@@ -966,7 +959,7 @@ fn an_effect_at_a_location_is_listed_on_its_area() {
         &[I(3), e.clone(), l, F(0.0), O(far), I(0)],
     );
     assert!(effect_on(&w, area).is_empty(), "a creator in another area: dropped");
-    let l = at(&mut w);
+    let l = at();
     cmd(
         &mut w,
         None,
@@ -1117,7 +1110,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
     )
     .0;
     assert_eq!(
-        effect_of(&world, &stack[0]).script.ints(),
+        effect_of(&stack[0]).script.ints(),
         [5],
         "the constructor keeps -1000 out: it is above 0 for none"
     );
@@ -1128,13 +1121,10 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         (2.0, 12.0),
         "one property"
     );
-    let mut all = effect_of(&world, &stack[0]);
+    let mut all = effect_of(&stack[0]);
     all.script.push_int(ALL_ATTRIBUTES);
     all.script.push_float(1.5);
-    let all = Value::Engine(Engine {
-        kind: EFFECT_KIND,
-        id: world.keep(EngineData::Effect(all)),
-    });
+    let all = Value::Engine(Engine::new(EFFECT_KIND, EngineData::Effect(all)));
     let one = |command: u16, e: Value| vec![Op::Const(e), Op::Action { command, args: 1 }, Op::Retn];
     run(&mut world, None, c, one(APPLY_EFFECT_MODIFY_PROPERTY, all.clone()));
     let p = &object_of(&world, c).properties;
@@ -1305,7 +1295,7 @@ fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
 /// of its listed upkeep effects' script float 0, ended ones counted. [the apply's sum 0x007A1114..0x007A11C9,
 /// 0x007A119C; the removal's in `RemoveEffect` 0x007A08E0, its loop 0x007A09B2 asking no validity]
 #[test]
-fn upkeep_effects_give_the_creature_the_sum_of_their_cost() {
+fn upeffect_values_give_the_creature_the_sum_of_their_cost() {
     let upkeep = |w: &mut World, c: u32, cost: f32| {
         let e = made(w, None, c, TYPE_UPKEEP);
         let e = set(w, c, SET_EFFECT_FLOAT, e, 0, Value::Float(cost));
@@ -2213,7 +2203,7 @@ fn aoe_script_kept(script: &str) -> String {
         ],
     )
     .0;
-    let e = effect_of(&world, &stack[0]);
+    let e = effect_of(&stack[0]);
     assert_eq!(e.script.strings().len(), 1);
     e.script.strings()[0].clone()
 }

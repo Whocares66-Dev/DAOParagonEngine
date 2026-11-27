@@ -70,7 +70,7 @@ fn location_orients_by_the_facing_with_y_negated() {
         let want = script_vector(facing);
         let l = location_command(&mut p.w, c, area, Vec3::ZERO, facing);
         assert_eq!(p.cmd(GET_ORIENTATION_FROM_LOCATION, &l), floats(want), "{case}");
-        let held = location_of(&p.w, &l[0]);
+        let held = location_of(&l[0]);
         assert_eq!(held.vector(), want, "{case}");
         assert_eq!(
             held.facing,
@@ -94,7 +94,7 @@ fn a_location_facing_set_reads_back() {
     let mut p = places();
     let (c, area) = (p.c, p.area);
     let made = location_command(&mut p.w, c, area, Vec3::new(1.0, 1.0, 0.0), 0.0);
-    let l = location_of(&p.w, &made[0]);
+    let l = location_of(&made[0]);
     let turned = location_with(&mut p.w, c, SET_LOCATION_FACING, l, &[F(90.0)]);
     let v = p.keep(turned);
     let read = float(&p.cmd(GET_FACING_FROM_LOCATION, &[v]));
@@ -109,7 +109,7 @@ fn an_empty_orientation_faces_minus_90() {
     let mut p = places();
     let (c, area) = (p.c, p.area);
     let made = location_command(&mut p.w, c, area, Vec3::new(1.0, 1.0, 0.0), 45.0);
-    let l = location_of(&p.w, &made[0]);
+    let l = location_of(&made[0]);
     // The cells as a script leaves them under the location: z, y, x from the top.
     let cells = |v: Vec3| [F(v.z), F(v.y), F(v.x)];
     let east = location_with(&mut p.w, c, SET_LOCATION_ORIENTATION, l, &cells(Vec3::ZERO));
@@ -219,12 +219,7 @@ fn get_facing_from_location_reads_the_script_facing_of_the_orientation() {
             row.case,
             row.facing
         );
-        assert_eq!(
-            location_of(&p.w, &v),
-            row.location,
-            "{}: the location unchanged",
-            row.case
-        );
+        assert_eq!(location_of(&v), row.location, "{}: the location unchanged", row.case);
         assert_eq!(
             p.cmd(GET_FACING_FROM_LOCATION, &[v]),
             first,

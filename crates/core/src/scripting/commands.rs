@@ -260,8 +260,8 @@ impl<'a> Functions<'a> {
     }
 
     pub(crate) fn event_value(&mut self, event: EventData) -> Value {
-        let id = self.game.world.keep(EngineData::Event(event));
-        Value::Engine(Engine { kind: EVENT, id })
+        let id = EngineData::Event(event);
+        Value::Engine(Engine::new(EVENT, id))
     }
 
     /// The event a handle on the stack stands for; an empty one for the null handle. That is the
@@ -277,7 +277,7 @@ impl<'a> Functions<'a> {
     /// As [`Self::pop_event`], with `None` for the null event, the handle that stands for nothing (the exe's null pointer).
     pub(crate) fn pop_event_or_null(&mut self, m: &mut Machine) -> Result<Option<EventData>, String> {
         match m.pop()? {
-            Value::Engine(Engine { kind: EVENT, id }) => Ok(match self.game.world.engine(id) {
+            Value::Engine(Engine { kind: EVENT, data: id }) => Ok(match id.as_deref() {
                 Some(EngineData::Event(e)) => Some(e.clone()),
                 _ => None,
             }),
@@ -707,16 +707,13 @@ mod tests {
     /// A CommandMoveToLocation made by the script function (559), with bDeactivateAtEnd or not.
     fn move_to(world: &mut World, deactivate: bool) -> crate::game::commands::CommandData {
         use crate::game::commands::Location;
-        let at = world.keep(EngineData::Location(Location::default()));
+        let at = EngineData::Location(Location::default());
         let script = Arc::new(Script::assemble(
             "test",
             vec![
                 Op::Const(Value::Int(deactivate.into())),
                 Op::Const(Value::Int(1)),
-                Op::Const(Value::Engine(Engine {
-                    kind: crate::game::commands::LOCATION,
-                    id: at,
-                })),
+                Op::Const(Value::Engine(Engine::new(crate::game::commands::LOCATION, at))),
                 Op::Action {
                     command: COMMAND_MOVE_TO_LOCATION,
                     args: 3,
@@ -728,10 +725,10 @@ mod tests {
         machine
             .run(&script, &mut crate::scripting::delivery::functions(world))
             .unwrap();
-        let Some(Value::Engine(Engine { id, .. })) = machine.stack().last().cloned() else {
+        let Some(Value::Engine(Engine { data: id, .. })) = machine.stack().last().cloned() else {
             panic!("no command made");
         };
-        match world.engine(id) {
+        match id.as_deref() {
             Some(EngineData::Command(c)) => c.clone(),
             _ => panic!("no command kept"),
         }
@@ -1271,7 +1268,7 @@ mod tests {
             let Some(Value::Engine(e)) = stack.first() else {
                 panic!("{stack:?}")
             };
-            let Some(EngineData::Effect(effect)) = w.engine(e.id) else {
+            let Some(EngineData::Effect(effect)) = e.data.as_deref() else {
                 panic!("no effect")
             };
             assert_eq!(effect.script.strings(), ["my_script"]);
@@ -1492,8 +1489,8 @@ mod script_command_tests {
         let mut w = World::default();
         let hero = w.hero();
         let party = w.add(ObjectType::Party, "p", "p", w.module(), Vec3::ZERO);
-        let before = Value::Engine(Engine { kind: 0x15, id: 0 });
-        let given = Value::Engine(Engine { kind: 0x15, id: 9 });
+        let before = Value::Engine(Engine::null(0x15));
+        let given = Value::Engine(Engine::player(9));
         for o in [hero, party] {
             w.get_mut(o).unwrap().locals.players.insert("P".into(), before.clone());
             let ops = vec![

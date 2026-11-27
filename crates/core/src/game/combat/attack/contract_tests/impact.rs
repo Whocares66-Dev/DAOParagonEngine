@@ -253,10 +253,7 @@ fn an_impact_carries_the_record_as_it_stands_at_the_event() {
     answers(&mut s, a, HIT, 0);
     attack(&mut s, a, t, 0);
     let began = until_swing(&mut s, a);
-    let (first, second) = (
-        crate::test_support::effect_cell(&mut s.w),
-        crate::test_support::effect_cell(&mut s.w),
-    );
+    let (first, second) = (crate::test_support::effect_cell(), crate::test_support::effect_cell());
     s.cmd(a, SET_ATTACK_RESULT, &[O(a), I(RESULT_MISS), first, I(0), second]);
     until(&mut s, began, IMPACT + FRAME_MS / 1000.0);
     let raised: Vec<i32> = impacts(&mut s)
@@ -374,10 +371,7 @@ fn a_failures_end_resets_the_records_inside_the_step() {
     let (mut s, a, t) = fight(FAR);
     attack(&mut s, a, t, HIT);
     s.frames(2);
-    let (first, second) = (
-        crate::test_support::effect_cell(&mut s.w),
-        crate::test_support::effect_cell(&mut s.w),
-    );
+    let (first, second) = (crate::test_support::effect_cell(), crate::test_support::effect_cell());
     s.cmd(a, SET_ATTACK_RESULT, &[O(a), I(HIT), first, I(HIT), second]);
     assert_eq!(hands(&s, a).map(|h| h.result), [HIT, HIT]);
     s.w.destroy(t);

@@ -309,6 +309,25 @@ pub const PLAYER_COMMAND_ADDED: i32 = 94;
 pub const FLAG_DEACTIVATE: usize = 10;
 
 impl CommandData {
+    /// Whether two commands are equal as the script's EQUAL finds them (`Command::operator==`, daodecomp
+    /// `src/Game/Command.cpp:80`): the same type, sequence number and static flag, then the same data as
+    /// `CDataArrays::Equals` (0x00A5A3A0) finds it, list by list ([`crate::game::data_arrays::script_lists_equal`];
+    /// a command's location and places are its data's vectors and objects there, compared here as they are held).
+    pub fn script_equals(&self, other: &Self) -> bool {
+        use crate::game::data_arrays::script_lists_equal as same;
+        self.kind == other.kind
+            && self.id == other.id
+            && self.is_static == other.is_static
+            && same(&self.flags, &other.flags)
+            && same(&self.floats, &other.floats)
+            && same(&self.ints, &other.ints)
+            && same(&self.objects, &other.objects)
+            && same(&self.strings, &other.strings)
+            && same(&self.vectors, &other.vectors)
+            && self.location == other.location
+            && self.locations == other.locations
+    }
+
     /// Its flag `index`, false where none is given.
     pub fn flag(&self, index: usize) -> bool {
         self.flags.get(index).copied().unwrap_or(false)

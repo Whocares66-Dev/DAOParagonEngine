@@ -11,7 +11,7 @@ use crate::game::effects::{
 use crate::scripting::commands::names::GET_EFFECTS_BY_CREATOR;
 
 /// The ids of the effect handles a script command answered as an array.
-fn handle_ids(w: &World, answer: &[Value]) -> Vec<i32> {
+fn handle_ids(answer: &[Value]) -> Vec<i32> {
     let [Value::Array(_, handles)] = answer else {
         panic!("{answer:?}")
     };
@@ -19,7 +19,7 @@ fn handle_ids(w: &World, answer: &[Value]) -> Vec<i32> {
         .to_vec()
         .iter()
         .map(|h| match h {
-            Value::Engine(Engine { id, .. }) => match w.engine(*id) {
+            Value::Engine(Engine { data: id, .. }) => match id.as_deref() {
                 Some(EngineData::Effect(e)) => e.id,
                 other => panic!("{other:?}"),
             },
@@ -136,7 +136,7 @@ fn the_effects_by_creator_are_the_creators_valid_ones_in_its_area() {
             &[Value::Object(c), Value::Int(ability), Value::Int(0)],
         )
         .0;
-        assert_eq!(handle_ids(&w, &v), answer, "{case}");
+        assert_eq!(handle_ids(&v), answer, "{case}");
     }
 }
 
@@ -325,5 +325,5 @@ fn collected(w: &mut World, o: u32, kind: i32, ability: i32, creator: u32, durat
     let [Value::Array(_, handles)] = &v[..] else {
         panic!("{v:?}")
     };
-    handles.to_vec().iter().map(|h| effect_of(w, h).id).collect()
+    handles.to_vec().iter().map(|h| effect_of(h).id).collect()
 }

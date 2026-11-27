@@ -47,7 +47,7 @@ impl Functions<'_> {
         let caster = m.pop_object()?;
         let target = m.pop_object()?;
         let ability = m.pop_int()?;
-        let l = script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(m)?;
         let delay = if args > 4 { m.pop_int()? } else { 0 };
         let me = m.caller;
         let delay = delay.wrapping_add(self.random(150));

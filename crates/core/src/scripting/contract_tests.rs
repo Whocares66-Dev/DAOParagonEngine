@@ -347,16 +347,13 @@ pub(crate) fn kept_event(w: &mut World, e: EventData) -> Value {
     let Value::Engine(Engine { kind, .. }) = *one(&call(w, OBJECT_INVALID, EVENT, &[I(0)])) else {
         panic!("Event pushes an engine structure");
     };
-    Value::Engine(Engine {
-        kind,
-        id: w.keep(EngineData::Event(e)),
-    })
+    Value::Engine(Engine::new(kind, EngineData::Event(e)))
 }
 
 /// The event a script value holds.
-pub(crate) fn event_of(w: &World, v: &Value) -> EventData {
+pub(crate) fn event_of(v: &Value) -> EventData {
     match v {
-        Value::Engine(Engine { id, .. }) => match w.engine(*id) {
+        Value::Engine(Engine { data: id, .. }) => match id.as_deref() {
             Some(EngineData::Event(e)) => e.clone(),
             other => panic!("no event behind {v:?}: {other:?}"),
         },
@@ -489,7 +486,7 @@ pub(crate) fn null_event(w: &mut World) -> Value {
     let Value::Engine(Engine { kind, .. }) = kept_event(w, EventData::new(0)) else {
         panic!("an event is an engine structure");
     };
-    Value::Engine(Engine { kind, id: 0 })
+    Value::Engine(Engine::null(kind))
 }
 
 /// Fixture: an id no object has, for a stage's case rows.
@@ -580,10 +577,7 @@ impl Stage {
 
     /// A location kept for a script.
     pub(crate) fn keep(&mut self, l: crate::game::commands::Location) -> Value {
-        crate::game::commands::script_commands::keep_location(
-            crate::scripting::delivery::functions(&mut self.w).game.world,
-            l,
-        )
+        crate::game::commands::script_commands::location_value(l)
     }
 }
 

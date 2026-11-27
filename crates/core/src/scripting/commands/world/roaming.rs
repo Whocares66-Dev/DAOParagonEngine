@@ -30,7 +30,7 @@ impl Functions<'_> {
     // SetRoamLocation 0x00666A10: handler (DAOLib dev/script_commands)
     pub(crate) fn set_roam_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let l = script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(m)?;
         // The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00666A5B): anything not a creature is none
         // and nothing is written (`JZ` at 0x00666A62). Only the position is read back (+0xCD0, `MOVAPS` at 0x00666A81).
         if let Some(o) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
@@ -58,7 +58,7 @@ impl Functions<'_> {
                     ..crate::game::commands::Location::empty() // the constructor's CALL at 0x00666916
                 }
             });
-        let v = script_commands::keep_location(self.game.world, l);
+        let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
     }
@@ -106,18 +106,18 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let id = w.keep(crate::world::state::engine_structures::EngineData::Location(
+        let id = crate::world::state::engine_structures::EngineData::Location(
             crate::game::commands::Location {
                 area: elsewhere,
                 position: Vec3::new(6.0, 2.0, 1.0),
                 ..crate::game::commands::Location::default()
             }
             .with_vector(Vec3::new(1.0, 0.0, 0.0)),
-        ));
-        let place = Value::Engine(crate::scripting::value::Engine {
-            kind: crate::game::commands::LOCATION,
+        );
+        let place = Value::Engine(crate::scripting::value::Engine::new(
+            crate::game::commands::LOCATION,
             id,
-        });
+        ));
         let hero = w.hero();
         call(
             &mut w,
@@ -140,7 +140,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         let d = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
-        let l = place(&mut w, area, Vec3::new(2.0, 2.0, 0.0));
+        let l = place(area, Vec3::new(2.0, 2.0, 0.0));
         let stack = crate::test_support::call_counted(
             &mut w,
             hero,

@@ -39,16 +39,16 @@ fn event_makes_a_new_event_of_the_type_from_the_scripts_object() {
         let mut w = world();
         let caller = caller.unwrap_or_else(|| w.hero());
         let made = call(&mut w, caller, EVENT, &[I(kind)]);
-        let e = event_of(&w, one(&made));
+        let e = event_of(one(&made));
         assert_eq!((e.kind, e.creator, e.target), (kind, caller, OBJECT_INVALID), "{case}");
         let mut empty = EventData::new(kind);
         empty.creator = caller;
         assert_eq!(e, empty, "{case}: every list empty");
         let other = call(&mut w, caller, EVENT, &[I(kind)]);
         let set = call(&mut w, caller, SET_EVENT_INTEGER, &[one(&made).clone(), I(0), I(9)]);
-        assert_eq!(event_of(&w, one(&set)).data.ints(), [9], "{case}");
+        assert_eq!(event_of(one(&set)).data.ints(), [9], "{case}");
         assert!(
-            event_of(&w, one(&other)).data.ints().is_empty(),
+            event_of(one(&other)).data.ints().is_empty(),
             "{case}: each call its own event"
         );
     }
@@ -134,7 +134,7 @@ fn an_events_type_creator_and_target_read_as_stored() {
             "{case}: again"
         );
         if !null {
-            assert_eq!(event_of(&w, &e), stored, "{case}: the event read is left as it was");
+            assert_eq!(event_of(&e), stored, "{case}: the event read is left as it was");
         }
     }
     // GetLocalEvent's answer for an object that is not there is the null event.
@@ -280,7 +280,7 @@ fn an_events_list_reads_the_element_or_the_lists_default() {
         // A cell under the arguments stays, the answer on top of it.
         let ran = call(&mut w, hero, list.get(), &[e.clone(), I(index), I(77)]);
         assert_eq!(ran.stack, [I(77), want], "{case}");
-        assert_eq!(event_of(&w, &e), held, "{case}: the event read is left as it was");
+        assert_eq!(event_of(&e), held, "{case}: the event read is left as it was");
     }
     // The null event's int is -1 at any index, GetInteger not asked.
     let mut w = world();
@@ -358,14 +358,14 @@ fn an_events_list_is_set_in_a_copy() {
             .map(|a| a.map_or(list.default(), |n| list.cell(n)))
             .collect();
         assert_eq!(got, want, "{case}");
-        let set = event_of(&w, one(&pushed));
+        let set = event_of(one(&pushed));
         assert_eq!(list.len(&set), after.len(), "{case}: the list's length");
         assert_eq!(
             list.without(set),
             list.without(given.clone()),
             "{case}: every other field as it was"
         );
-        assert_eq!(event_of(&w, &e), given, "{case}: the event given unchanged");
+        assert_eq!(event_of(&e), given, "{case}: the event given unchanged");
     }
     // SetEventString at -1 writes the shared default, not GetString's own empty string: a read outside is still empty.
     let mut w = world();
@@ -409,8 +409,8 @@ fn an_events_type_or_creator_is_set_in_a_copy() {
         given.data.set_ints(vec![0, 8]);
         let e = kept_event(&mut w, given.clone());
         let pushed = call(&mut w, hero, command, &[e.clone(), value]);
-        assert_eq!(event_of(&w, one(&pushed)), changed(given.clone()), "{case}");
-        assert_eq!(event_of(&w, &e), given, "{case}: the event given unchanged");
+        assert_eq!(event_of(one(&pushed)), changed(given.clone()), "{case}");
+        assert_eq!(event_of(&e), given, "{case}: the event given unchanged");
     }
 }
 
@@ -632,7 +632,7 @@ fn get_current_event_answers_a_copy_of_the_running_objects_own() {
         let got = call(&mut w, caller, GET_CURRENT_EVENT, &[]);
         match answer {
             None => assert_eq!(*one(&got), null_event(&mut w), "{case}"),
-            Some(kind) => assert_eq!(event_of(&w, one(&got)).kind, kind, "{case}"),
+            Some(kind) => assert_eq!(event_of(one(&got)).kind, kind, "{case}"),
         }
     }
     // A copy: a set on it leaves the object's own, which reads as before.
@@ -829,7 +829,7 @@ fn set_event_location_changes_only_the_vector() {
     e.data.set_objects(vec![c]);
     let ev = kept_event(&mut p.w, e.clone());
     let ev = set_event_vector(&mut p, ev, 0, Vec3::new(1.0, 2.0, 3.0));
-    let mut got = event_of(&p.w, &ev);
+    let mut got = event_of(&ev);
     let at = p.cmd(GET_EVENT_LOCATION, &[ev, I(0)]);
     assert_eq!(p.cmd(GET_POSITION_FROM_LOCATION, &at), floats(Vec3::new(1.0, 2.0, 3.0)));
     got.data.set_vectors(Vec::new());
@@ -972,11 +972,11 @@ fn set_event_resource_stores_the_name_at_the_index() {
         let ev = event_value(&mut p.w, p.c, names);
         let pushed = p.cmd(SET_EVENT_RESOURCE, &[ev.clone(), I(index), res(name)]);
         assert_eq!(pushed.len(), 1, "{case}: one event: {pushed:?}");
-        let set = event_of(&p.w, &pushed[0]);
+        let set = event_of(&pushed[0]);
         assert_eq!(set.kind, SCRIPTS_OWN, "{case}");
         assert_eq!(set.resources, after, "{case}");
         assert_eq!(
-            event_of(&p.w, &ev).resources,
+            event_of(&ev).resources,
             names,
             "{case}: the event passed keeps its names"
         );

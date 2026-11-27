@@ -16,42 +16,42 @@ impl Functions<'_> {
         // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's
         // is (0, 0, 0), a normalized one's keeps its z. A null location handle is not ported: the exe reads +0x10 of
         // the null pointer the pop copies (0x0065B7F6) and faults; `pop_location` answers the default location's.
-        let l = script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(m)?;
         m.push_vector(l.vector());
         Ok(())
     }
 
     // SetLocationPosition 0x0065B580: handler (DAOLib dev/script_commands)
     pub(crate) fn set_location_position(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut l = script_commands::pop_location(self.game.world, m)?;
+        let mut l = script_commands::pop_location(m)?;
         l.position = m.pop_vector()?;
-        let v = script_commands::keep_location(self.game.world, l);
+        let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
     }
 
     // SetLocationFacing 0x0065B6F0: handler (DAOLib dev/script_commands)
     pub(crate) fn set_location_facing(&mut self, m: &mut Machine) -> Result<(), String> {
-        let l = script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(m)?;
         let v = set_location_facing(l, m.pop_float()?);
-        let v = script_commands::keep_location(self.game.world, v);
+        let v = script_commands::location_value(v);
         m.push(v);
         Ok(())
     }
 
     // SetLocationArea 0x00651000: handler (DAOLib dev/script_commands)
     pub(crate) fn set_location_area(&mut self, m: &mut Machine) -> Result<(), String> {
-        let mut l = script_commands::pop_location(self.game.world, m)?;
+        let mut l = script_commands::pop_location(m)?;
         l.area = m.pop_object()?;
-        let v = script_commands::keep_location(self.game.world, l);
+        let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
     }
 
     pub(crate) fn set_location_orientation(&mut self, m: &mut Machine) -> Result<(), String> {
-        let l = script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(m)?;
         let v = set_location_orientation(l, m.pop_vector()?);
-        let v = script_commands::keep_location(self.game.world, v);
+        let v = script_commands::location_value(v);
         m.push(v);
         Ok(())
     }
@@ -60,7 +60,7 @@ impl Functions<'_> {
         // ISLOCATIONSAFE (0x0065AF40): takes no object. No area at the location's id: 0. Else CCArea::IsLocationSafe
         // (0x0073DE70) with creatureCheck 0: the walk grid's IsFree and one ray clear of the level and every creature's
         // controller (none excepted), the radius the literal 0.5. No test of creatures' positions.
-        let l = script_commands::pop_location(self.game.world, m)?;
+        let l = script_commands::pop_location(m)?;
         let safe = self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) && {
             let probe =
                 placement::safe_probe_at(self.game.world, self.game.tables(), l.area, LOCATION_SAFE_RADIUS, None);
@@ -82,7 +82,7 @@ impl Functions<'_> {
         // back as they went in; a point the search stopped at (answer 0, out the point on the ground) comes back
         // with its z snapped; nothing found (answer 0, out the handler's zeroed vector) comes back (0, 0, 0). No area
         // leaves the location as it came. Where the host has no walk grid to search, nothing is searched either.
-        let mut l = script_commands::pop_location(self.game.world, m)?;
+        let mut l = script_commands::pop_location(m)?;
         if self.game.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) {
             let probe =
                 placement::safe_probe_at(self.game.world, self.game.tables(), l.area, LOCATION_SAFE_RADIUS, None);
@@ -96,7 +96,7 @@ impl Functions<'_> {
                 Some(crate::world::placement::SafeSearch::Found(_)) | None => {}
             }
         }
-        let v = script_commands::keep_location(self.game.world, l);
+        let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
     }
@@ -676,17 +676,14 @@ mod set_location_position_tests {
         }
     }
 
-    fn handle(w: &mut World, l: Location) -> Value {
-        Value::Engine(Engine {
-            kind: LOCATION_KIND,
-            id: w.keep(EngineData::Location(l)),
-        })
+    fn handle(l: Location) -> Value {
+        Value::Engine(Engine::new(LOCATION_KIND, EngineData::Location(l)))
     }
 
     /// SetLocationPosition(l, v) run by the hero: the location it pushes.
     fn set_location_position(w: &mut World, l: Location, v: Vec3) -> Location {
         let hero = w.hero();
-        let l = handle(w, l);
+        let l = handle(l);
         // The vector's cells, z on top (`pop_vector` takes z, y, x in turn).
         let cells = [l, Value::Float(v.z), Value::Float(v.y), Value::Float(v.x)];
         let out = call_counted(w, hero, SET_LOCATION_POSITION, &cells, 2);
@@ -694,11 +691,11 @@ mod set_location_position_tests {
             [
                 Value::Engine(Engine {
                     kind: LOCATION_KIND,
-                    id,
+                    data: id,
                 }),
-            ] => match w.engine(*id) {
+            ] => match id.as_deref() {
                 Some(EngineData::Location(l)) => *l,
-                _ => panic!("handle {id} holds no location"),
+                _ => panic!("not a location: {id:?}"),
             },
             s => panic!("{s:?}"),
         }
@@ -749,7 +746,7 @@ mod set_location_position_tests {
     #[test]
     fn set_location_position_0x0065b580_pops_the_location_then_the_vector() {
         let (mut w, area) = world();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let f = |x: f32| Value::Float(x);
         let stack = over(&mut w, vec![l, f(3.0), f(2.0), f(9.0)]).unwrap();
         match &stack[..] {
@@ -757,11 +754,11 @@ mod set_location_position_tests {
                 Value::Int(5),
                 Value::Engine(Engine {
                     kind: LOCATION_KIND,
-                    id,
+                    data: id,
                 }),
-            ] => match w.engine(*id) {
+            ] => match id.as_deref() {
                 Some(EngineData::Location(got)) => assert_eq!(got.position, Vec3::new(9.0, 2.0, 3.0)),
-                _ => panic!("handle {id} holds no location"),
+                _ => panic!("not a location: {id:?}"),
             },
             s => panic!("{s:?}"),
         }
@@ -772,7 +769,7 @@ mod set_location_position_tests {
     #[test]
     fn set_location_position_0x0065b580_fails_without_a_location_on_top() {
         let (mut w, area) = world();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let f = |x: f32| Value::Float(x);
         assert!(over(&mut w, vec![f(3.0), f(2.0), f(9.0), l]).is_none());
         assert!(over(&mut w, vec![Value::Int(1), f(3.0), f(2.0), f(9.0)]).is_none());
@@ -782,7 +779,7 @@ mod set_location_position_tests {
     #[test]
     fn set_location_position_0x0065b580_fails_without_a_vector_under_the_location() {
         let (mut w, area) = world();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let f = |x: f32| Value::Float(x);
         assert!(over(&mut w, vec![l.clone(), Value::Int(1), f(2.0), f(9.0)]).is_none());
         assert!(over(&mut w, vec![l.clone(), f(3.0), f(2.0), Value::Int(9)]).is_none());
@@ -794,15 +791,15 @@ mod set_location_position_tests {
     fn set_location_position_0x0065b580_leaves_the_location_given_unchanged() {
         let (mut w, area) = world();
         let hero = w.hero();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let cells = [l.clone(), Value::Float(70.0), Value::Float(60.0), Value::Float(50.0)];
         call_counted(&mut w, hero, SET_LOCATION_POSITION, &cells, 2);
-        let Value::Engine(Engine { id, .. }) = l else {
+        let Value::Engine(Engine { data: id, .. }) = l else {
             unreachable!()
         };
-        match w.engine(id) {
+        match id.as_deref() {
             Some(EngineData::Location(old)) => assert_eq!(*old, given(area)),
-            _ => panic!("handle {id} holds no location"),
+            _ => panic!("not a location: {id:?}"),
         }
     }
 }
@@ -832,23 +829,20 @@ mod set_location_facing_tests {
         }
     }
 
-    fn handle(w: &mut World, l: Location) -> Value {
-        Value::Engine(Engine {
-            kind: LOCATION_KIND,
-            id: w.keep(EngineData::Location(l)),
-        })
+    fn handle(l: Location) -> Value {
+        Value::Engine(Engine::new(LOCATION_KIND, EngineData::Location(l)))
     }
 
-    fn held(w: &World, v: &Value) -> Location {
-        match *v {
+    fn held(v: &Value) -> Location {
+        match v {
             Value::Engine(Engine {
                 kind: LOCATION_KIND,
-                id,
-            }) => match w.engine(id) {
+                data: id,
+            }) => match id.as_deref() {
                 Some(EngineData::Location(l)) => *l,
-                _ => panic!("handle {id} holds no location"),
+                _ => panic!("not a location: {id:?}"),
             },
-            ref other => panic!("not a location: {other:?}"),
+            other => panic!("not a location: {other:?}"),
         }
     }
 
@@ -896,13 +890,13 @@ mod set_location_facing_tests {
     fn set_location_facing_0x0065b6f0_is_read_back_by_get_orientation_from_location() {
         let (mut w, area) = world();
         let hero = w.hero();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let out = call(&mut w, hero, SET_LOCATION_FACING, &[l, Value::Float(37.5)]);
         let v = call(&mut w, hero, GET_ORIENTATION_FROM_LOCATION, &[out[0].clone()]);
         let e = set_location_facing(given(area), 37.5).vector();
         assert_eq!(v, [Value::Float(e.x), Value::Float(e.y), Value::Float(e.z)]);
         // GetFacingFromLocation (0x0065B630) mirrors the y back: the script facing given.
-        let facing = crate::game::commands::get_facing_from_location(&held(&w, &out[0]));
+        let facing = crate::game::commands::get_facing_from_location(&held(&out[0]));
         assert!((facing - 37.5).abs() < 1e-4, "{facing}");
     }
 
@@ -927,10 +921,10 @@ mod set_location_facing_tests {
     #[test]
     fn set_location_facing_0x0065b6f0_pops_the_location_then_the_float() {
         let (mut w, area) = world();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let stack = over(&mut w, vec![l.clone(), Value::Float(90.0)]).unwrap();
         match &stack[..] {
-            [Value::Int(5), got] => assert_eq!(held(&w, got), set_location_facing(given(area), 90.0)),
+            [Value::Int(5), got] => assert_eq!(held(got), set_location_facing(given(area), 90.0)),
             s => panic!("{s:?}"),
         }
         assert!(over(&mut w, vec![Value::Float(90.0), l.clone()]).is_none());
@@ -954,17 +948,14 @@ mod get_orientation_from_location_tests {
     use crate::world::state::engine_structures::EngineData;
     use std::sync::Arc;
 
-    fn handle(w: &mut World, l: Location) -> Value {
-        Value::Engine(Engine {
-            kind: LOCATION_KIND,
-            id: w.keep(EngineData::Location(l)),
-        })
+    fn handle(l: Location) -> Value {
+        Value::Engine(Engine::new(LOCATION_KIND, EngineData::Location(l)))
     }
 
     /// GetOrientationFromLocation(l) run by the hero: the three floats it pushes.
     fn read(w: &mut World, l: Location) -> Vec<Value> {
         let hero = w.hero();
-        let l = handle(w, l);
+        let l = handle(l);
         call(w, hero, GET_ORIENTATION_FROM_LOCATION, &[l])
     }
 
@@ -1030,7 +1021,7 @@ mod get_orientation_from_location_tests {
             ..Location::default()
         }
         .with_vector(v);
-        let l = handle(&mut w, l);
+        let l = handle(l);
         let stack = over(&mut w, vec![l]).unwrap();
         let mut want = vec![Value::Int(5)];
         want.extend(floats(v));
@@ -1065,23 +1056,20 @@ mod set_location_orientation_tests {
         }
     }
 
-    fn handle(w: &mut World, l: Location) -> Value {
-        Value::Engine(Engine {
-            kind: LOCATION_KIND,
-            id: w.keep(EngineData::Location(l)),
-        })
+    fn handle(l: Location) -> Value {
+        Value::Engine(Engine::new(LOCATION_KIND, EngineData::Location(l)))
     }
 
-    fn held(w: &World, v: &Value) -> Location {
-        match *v {
+    fn held(v: &Value) -> Location {
+        match v {
             Value::Engine(Engine {
                 kind: LOCATION_KIND,
-                id,
-            }) => match w.engine(id) {
+                data: id,
+            }) => match id.as_deref() {
                 Some(EngineData::Location(l)) => *l,
-                _ => panic!("handle {id} holds no location"),
+                _ => panic!("not a location: {id:?}"),
             },
-            ref other => panic!("not a location: {other:?}"),
+            other => panic!("not a location: {other:?}"),
         }
     }
 
@@ -1129,7 +1117,7 @@ mod set_location_orientation_tests {
     fn set_location_orientation_0x0065b860_is_read_back_by_get_orientation_from_location() {
         let (mut w, area) = world();
         let hero = w.hero();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let v = Vec3::new(-7.0, 0.5, 2.0);
         // The vector's cells, z on top (`pop_vector` takes z, y, x in turn).
         let cells = [l, Value::Float(v.z), Value::Float(v.y), Value::Float(v.x)];
@@ -1161,7 +1149,7 @@ mod set_location_orientation_tests {
     #[test]
     fn set_location_orientation_0x0065b860_fails_on_a_pop_that_fails() {
         let (mut w, area) = world();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let f = Value::Float;
         assert!(over(&mut w, vec![f(0.0), f(4.0), f(3.0), l.clone()]).is_none());
         assert!(over(&mut w, vec![l.clone(), Value::Int(0), f(4.0), f(3.0)]).is_none());
@@ -1173,12 +1161,12 @@ mod set_location_orientation_tests {
     #[test]
     fn set_location_orientation_0x0065b860_pops_the_location_then_the_vector() {
         let (mut w, area) = world();
-        let l = handle(&mut w, given(area));
+        let l = handle(given(area));
         let f = Value::Float;
         let stack = over(&mut w, vec![l, f(0.0), f(4.0), f(3.0)]).unwrap();
         match &stack[..] {
             [Value::Int(5), got] => {
-                let got = held(&w, got);
+                let got = held(got);
                 assert_eq!(got.vector(), Vec3::new(3.0, 4.0, 0.0).normalized());
                 assert_eq!(got.position, given(area).position);
             }

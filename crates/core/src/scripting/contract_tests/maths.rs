@@ -463,16 +463,13 @@ fn vector_to_angle_is_the_bearing_from_plus_y() {
 }
 
 /// A location's cell, kept in `w`, in `area` at `position`.
-fn location(w: &mut World, area: u32, position: Vec3) -> Value {
+fn location(area: u32, position: Vec3) -> Value {
     let l = crate::game::commands::Location {
         area,
         position,
         ..Default::default()
     };
-    Value::Engine(Engine {
-        kind: crate::game::commands::LOCATION,
-        id: w.keep(EngineData::Location(l)),
-    })
+    Value::Engine(Engine::new(crate::game::commands::LOCATION, EngineData::Location(l)))
 }
 
 /// Two locations' areas and positions, and the distance.
@@ -499,7 +496,7 @@ fn the_distance_between_locations_is_3d_in_one_area() {
     for Apart { case, a, b, distance } in cases {
         for (first, second) in [(a, b), (b, a)] {
             let mut w = world();
-            let cells = [location(&mut w, first.0, first.1), location(&mut w, second.0, second.1)];
+            let cells = [location(first.0, first.1), location(second.0, second.1)];
             let ran = call(&mut w, OBJECT_INVALID, GET_DISTANCE_BETWEEN_LOCATIONS, &cells);
             assert_eq!(ran.stack, [F(distance)], "{case}");
         }
@@ -512,7 +509,7 @@ fn the_distance_between_locations_is_3d_in_one_area() {
         let sum = (f64::from(d.x) * f64::from(d.x) + f64::from(d.y) * f64::from(d.y) + f64::from(d.z) * f64::from(d.z))
             as f32;
         let mut w = world();
-        let cells = [location(&mut w, 1, a), location(&mut w, 1, b)];
+        let cells = [location(1, a), location(1, b)];
         let ran = call(&mut w, OBJECT_INVALID, GET_DISTANCE_BETWEEN_LOCATIONS, &cells);
         assert_eq!(ran.stack, [F(f64::from(sum).sqrt() as f32)], "{a:?} {b:?}");
     }

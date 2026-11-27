@@ -627,9 +627,12 @@ fn valid_ids(w: &World, o: u32) -> Vec<i32> {
 }
 
 /// The effect a script's handle names.
-fn effect_of(world: &World, v: &Value) -> EffectData {
+fn effect_of(v: &Value) -> EffectData {
     match v {
-        Value::Engine(Engine { kind: EFFECT_KIND, id }) => match world.engine(*id) {
+        Value::Engine(Engine {
+            kind: EFFECT_KIND,
+            data: id,
+        }) => match id.as_deref() {
             Some(EngineData::Effect(e)) => e.clone(),
             other => panic!("{other:?}"),
         },

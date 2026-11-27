@@ -79,22 +79,30 @@ pub(crate) fn call_counted(w: &mut World, caller: u32, command: u16, cells: &[Va
     machine.stack().to_vec()
 }
 
-/// A location cell as a script holds one: an empty location (no area, the origin) kept in `w`.
-pub(crate) fn location_cell(w: &mut World) -> Value {
-    crate::game::commands::script_commands::keep_location(
-        crate::scripting::delivery::functions(w).game.world,
-        crate::game::commands::Location::empty(),
-    )
+/// A location cell as a script holds one: an empty location (no area, the origin).
+pub(crate) fn location_cell() -> Value {
+    crate::game::commands::script_commands::location_value(crate::game::commands::Location::empty())
 }
 
-/// An effect cell as a script holds one: a type-0 effect, what `Effect()` makes, kept in `w`.
-pub(crate) fn effect_cell(w: &mut World) -> Value {
-    let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
-        crate::game::effects::EffectData::default(),
-    ));
-    Value::Engine(crate::scripting::value::Engine {
-        kind: crate::game::effects::EFFECT,
-        id,
+/// An effect cell as a script holds one: a type-0 effect, what `Effect()` makes.
+pub(crate) fn effect_cell() -> Value {
+    let effect =
+        crate::world::state::engine_structures::EngineData::Effect(crate::game::effects::EffectData::default());
+    Value::Engine(crate::scripting::value::Engine::new(
+        crate::game::effects::EFFECT,
+        effect,
+    ))
+}
+
+/// A structure cell of type byte `kind`, told apart from another of the same kind by `n`: a fixture for the stack and
+/// array rules, which carry a structure without reading it; 0 is the null structure.
+pub(crate) fn structure(kind: u8, n: u64) -> Value {
+    use crate::scripting::value::Engine;
+    use crate::world::state::engine_structures::EngineData;
+    Value::Engine(if n == 0 {
+        Engine::null(kind)
+    } else {
+        Engine::new(kind, EngineData::Player(n))
     })
 }
 

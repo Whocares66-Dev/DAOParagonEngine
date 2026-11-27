@@ -195,7 +195,7 @@ impl Functions<'_> {
         // AsCCObject, null at 0x006647AB: `World::object`): the default location (`CScriptLocation`
         // 0x007ABD00: area none, both vectors zero).
         let e = match m.pop()? {
-            Value::Engine(Engine { kind: EFFECT, id }) => match self.game.world.engine(id) {
+            Value::Engine(Engine { kind: EFFECT, data: id }) => match id.as_deref() {
                 Some(EngineData::Effect(e)) => e.clone(),
                 _ => crate::game::effects::EffectData::default(),
             },
@@ -216,7 +216,7 @@ impl Functions<'_> {
                 _ => none,
             },
         };
-        let v = script_commands::keep_location(self.game.world, l);
+        let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
     }

@@ -8589,7 +8589,7 @@ Game,0x00a5a250,33399,CDataArrays::GetFloat,ported,crates/core/src/camera/camera
 Game,0x00a5a280,33400,CDataArrays::GetFlag,ported,crates/core/src/ai/in_way.rs,,
 Game,0x00a5a2b0,33401,CDataArrays::GetObject,ported,crates/core/src/game/combat/tests.rs,,
 Game,0x00a5a2e0,33402,CDataArrays::GetString,replaced,crates/core/src/scripting/commands/effects/effect_values.rs,,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
-Game,0x00a5a3a0,33403,CDataArrays::Equals,replaced,,yes,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
+Game,0x00a5a3a0,33403,CDataArrays::Equals,cited,crates/core/src/game/data_arrays.rs,yes,
 Game,0x00a5a9b0,33409,CDataArrays::SetVector,cited,crates/core/src/game/commands.rs,,
 Game,0x00a5aa60,33410,CDataArrays::WriteToSave,replaced,crates/core/src/game/commands/saved.rs,yes,CDataArrays::WriteToSave writes a command's seven data arrays to a GFF4 save; Paragon saves JSON (DataArrays in save/capture.rs).
 Game,0x00a5b3b0,33413,CDataArrays::~CDataArrays,not-needed,,yes,C++ destructor: Rust drops the value. (CDataArrays::~CDataArrays)
@@ -17710,7 +17710,7 @@ Scripting,0x00652860,12966,CVirtualMachineCommands::~CVirtualMachineCommands,not
 Scripting,0x00652890,12967,CVirtualMachineCommands::ReportError,not-needed,,,Stores the script error text on the object for the debugger display; Paragon logs script errors in the VM.
 Scripting,0x00652940,12968,CVirtualMachineCommands::SaveGameDefinedStructure,not-needed,,,"CVirtualMachineCommands::SaveGameDefinedStructure: the GFF3 (CResGFF) writer of a script structure value (event, location, command, effect, itemproperty, player id) in a vtable slot nothing calls (no call through slot +0x20 in the exe, no direct xref); Dragon Age's saves are GFF4 and write the queued events (AIMaster::WriteEventQueue 0x0064A9D0, SavedScriptEvent), effects and commands (CMD1 0x007439C0) with their own writers; the VM never serialises its stack (CVirtualMachineStack::SaveStack 0x00A2FB90 is an in-memory copy for STORE_STATE)."
 Scripting,0x00652a60,12969,CVirtualMachineCommands::LoadGameDefinedStructure,not-needed,,,"CVirtualMachineCommands::LoadGameDefinedStructure: the GFF3 (CResGFF) reader paired with SaveGameDefinedStructure 0x00652940, in a vtable slot nothing calls (no call through slot +0x24); the saves Paragon reads and writes are GFF4 and carry events, effects and commands through their own readers (core's savegame), and no VM structure value is ever saved."
-Scripting,0x00652cf0,12970,CVirtualMachineCommands::CompareGameDefinedStructure,replaced,,,Engine structures are Rust values in vm/value.rs (Engine); compared by the language.
+Scripting,0x00652cf0,12970,CVirtualMachineCommands::CompareGameDefinedStructure,cited,crates/core/src/world/state/engine_structures.rs,,
 Scripting,0x00652d60,12971,CVirtualMachineCommands::CreateGameDefinedStructure,replaced,,,Engine structures are Rust values in vm/value.rs (Engine); built where a command makes one.
 Scripting,0x00652ea0,12972,CVirtualMachineCommands::DescribeObject,not-needed,,,Builds the script debugger's text for an object; Paragon has no script debugger.
 Scripting,0x00653440,12974,CVirtualMachineCommands::ConnectDebugger,not-needed,,,Starts the script debug server; Paragon has no script debugger.
@@ -18174,7 +18174,7 @@ Scripting,0x0066dc90,13447,ScriptCommand::SETWORLDMAPLOCATIONSTATUS,ported,crate
 Scripting,0x0066dd20,13448,ScriptCommand::VectorFrontOrNull<?>,replaced,,yes,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
 Scripting,0x0066dd80,13450,ScriptCommand::ISMODALABILITYACTIVE,ported,crates/core/src/game/abilities/contract_tests.rs,,
 Scripting,0x0066df50,13452,ScriptCommand::VectorBackOrDefault<?>,replaced,crates/core/src/game/items.rs,yes,ScriptCommand::VectorBackOrDefault: a std::vector accessor template; Rust slices replace it.
-Scripting,0x0066dfb0,13453,CVirtualMachineCommands::DestroyGameDefinedStructure,replaced,,,Engine structures are Rust values in vm/value.rs (Engine); Drop frees them.
+Scripting,0x0066dfb0,13453,CVirtualMachineCommands::DestroyGameDefinedStructure,replaced,,,"An engine structure is held by value in its cell (world/state/engine_structures.rs, scripting/value.rs Engine): dropped with the last cell, variable or event that holds it."
 Scripting,0x0066e040,13454,ScriptCommand::IsPerceivingOrInAOE,ported,crates/core/src/scripting/commands/combat/perception.rs,,
 Scripting,0x0066e0e0,13455,ScriptCommand::ADDCOMMAND,ported,crates/core/src/game/commands/contract_tests.rs,,
 Scripting,0x0066e1f0,13456,ScriptCommand::COMMANDSTARTCONVERSATION,ported,crates/core/src/game/carry_out.rs,,
@@ -18249,7 +18249,7 @@ Scripting,0x00693190,13987,ScriptBackend::ForScript_BeginTrainingStep,ported,cra
 Scripting,0x0069baa0,14240,CScriptEvent::InitStaticOnce,not-needed,,yes,CScriptEvent::InitStaticOnce: sets a done flag
 Scripting,0x0069bac0,14241,CScriptEvent::CScriptEvent,ported,crates/core/src/game/items.rs,,
 Scripting,0x0069bb30,14242,CScriptEvent::CScriptEvent,replaced,crates/core/src/game/carry_out.rs,,"CScriptEvent::CScriptEvent: constructor; EventData::new (type, creator and target -1) with the argument lists as Vecs."
-Scripting,0x0069bba0,14243,CScriptEvent::Equals,not-needed,,yes,CScriptEvent::Equals: only reached by EQUAL/NEQUAL on structures
+Scripting,0x0069bba0,14243,CScriptEvent::Equals,cited,crates/core/src/world/state/engine_structures.rs,yes,
 Scripting,0x0069bc60,14246,CScriptEvent::WriteToResGFF,not-needed,,yes,CScriptEvent::WriteToResGFF: GFF3 writer; Paragon's JSON save keeps EventData
 Scripting,0x0069bcd0,14247,CScriptEvent::ReadFromResGFF,replaced,,yes,CScriptEvent::ReadFromResGFF: an event's GFF3 form; DAOLib's Gff3 reader (core) reads it and EventData holds the arguments.
 Scripting,0x0069bdb0,14249,CScriptEvent::GetIntegerAt,replaced,crates/core/src/scripting/commands/effects/effect_values.rs,yes,"CScriptEvent::GetIntegerAt: element `index` of the effect list at +0x2C, 0 out of range; EventData.effects.get(index)."
@@ -18530,7 +18530,7 @@ Scripting,0x007633f0,18206,ItemPossessor::MoveItemIn,ported,crates/core/src/game
 Scripting,0x007634b0,18207,ItemPossessor::MoveItemListIn,ported,crates/core/src/game/items/inventory.rs,,
 Scripting,0x00763570,18208,ItemPossessor::MoveAllItemsIn,ported,crates/core/src/game/items/loot.rs,,
 Scripting,0x00797410,19454,Equipment::GetActiveWeaponSet,ported,crates/core/src/gui/hero_stats.rs,,
-Scripting,0x007abcb0,19898,CScriptLocation::Equals,not-needed,,yes,CScriptLocation::Equals: as CScriptEvent::Equals
+Scripting,0x007abcb0,19898,CScriptLocation::Equals,cited,crates/core/src/world/state/engine_structures.rs,yes,
 Scripting,0x007abd00,19899,CScriptLocation::CScriptLocation,ported,crates/core/src/game/commands.rs,,
 Scripting,0x007abd20,19900,CScriptLocation::ReadFromGff,not-needed,,yes,CScriptLocation::ReadFromGff: locations are never saved by locals
 Scripting,0x007abe10,19901,CScriptLocation::WriteToGff,not-needed,,yes,CScriptLocation::WriteToGff: locations are never saved by locals

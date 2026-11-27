@@ -1678,7 +1678,7 @@ mod animation_tests {
         /// `ApplyEffectOnObject` run by `attacker` on `victim` with the tables: the sync effect, its engine int 0 `int0`.
         fn apply(w: &mut World, attacker: u32, victim: u32, int0: i32) {
             use Value::{Engine as E, Float, Int, Object};
-            let id = w.keep(EngineData::Effect(EffectData {
+            let id = EngineData::Effect(EffectData {
                 kind: SCRIPTED_TYPE,
                 priority: PRIORITY,
                 animation: ANIMATION,
@@ -1687,11 +1687,8 @@ mod animation_tests {
                     ..Default::default()
                 }),
                 ..Default::default()
-            }));
-            let effect = E(Engine {
-                kind: crate::game::effects::EFFECT,
-                id,
             });
+            let effect = E(Engine::new(crate::game::effects::EFFECT, id));
             let args = [
                 Int(crate::game::effects::DURATION_TEMPORARY),
                 effect,

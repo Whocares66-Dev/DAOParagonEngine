@@ -84,7 +84,7 @@ fn failed(w: &mut World, o: u32, command: CommandData, result: i32) {
 /// The command `o`'s GetPreviousCommand answers: its type and its ints, (0, []) for none.
 fn previous_of(w: &mut World, o: u32) -> (i32, Vec<i32>) {
     match &call(w, o, crate::scripting::commands::names::GET_PREVIOUS_COMMAND, &[O(o)])[..] {
-        [Value::Engine(crate::scripting::value::Engine { id, .. })] => match w.engine(*id) {
+        [Value::Engine(crate::scripting::value::Engine { data: id, .. })] => match id.as_deref() {
             Some(crate::world::state::engine_structures::EngineData::Command(c)) => (c.kind, c.ints.clone()),
             other => panic!("{other:?}"),
         },
@@ -293,7 +293,7 @@ fn a_start_that_adds_no_sub_action_ends_with_success_at_the_next_step() {
     fn placeables_move(s: &mut Stage) -> (u32, i32) {
         let chest = s.w.add(ObjectType::Placeable, "chest", "chest", s.area, Vec3::ZERO);
         s.w.get_mut(chest).unwrap().active = true;
-        let here = crate::test_support::location_cell(&mut s.w);
+        let here = crate::test_support::location_cell();
         let walk = s.cmd(chest, COMMAND_MOVE_TO_LOCATION, &[here, I(1), I(0)]).remove(0);
         s.give(chest, &walk);
         (chest, MOVE_TO_LOCATION)
@@ -1777,7 +1777,7 @@ fn a_move_or_animation_ending_with_a_pending_deactivation_deactivates_its_owner(
     }
     // Through the stage: a creature's move with bDeactivateAtEnd, cleared, leaves it inactive to a script.
     let (mut s, c) = alone();
-    let here = crate::test_support::location_cell(&mut s.w);
+    let here = crate::test_support::location_cell();
     let walk = s.cmd(c, COMMAND_MOVE_TO_LOCATION, &[here, I(1), I(1)]).remove(0);
     s.give(c, &walk);
     s.frame(FRAME_MS);

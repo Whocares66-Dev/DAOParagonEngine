@@ -24,9 +24,12 @@ const NOT_THERE: u32 = 0x0012_3456;
 const BELOW: i32 = 7;
 
 /// The command a script holds, as the world keeps it.
-fn data_of(s: &Stage, v: &Value) -> CommandData {
+fn data_of(v: &Value) -> CommandData {
     match v {
-        Value::Engine(Engine { kind: COMMAND, id }) => match s.w.engine(*id) {
+        Value::Engine(Engine {
+            kind: COMMAND,
+            data: id,
+        }) => match id.as_deref() {
             Some(EngineData::Command(c)) => c.clone(),
             other => panic!("{other:?}"),
         },
@@ -70,7 +73,7 @@ fn queue_ids(s: &mut Stage, o: u32) -> Vec<u64> {
     (0..size)
         .map(|i| {
             let c = s.cmd(o, GET_COMMAND_BY_INDEX, &[O(o), I(i)]).remove(0);
-            data_of(s, &c).id
+            data_of(&c).id
         })
         .collect()
 }
@@ -417,8 +420,8 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
                 player_issued: true,
                 ..CommandData::default()
             };
-            let id = s.w.keep(EngineData::Command(order));
-            s.add(c, &Value::Engine(Engine { kind: COMMAND, id }), 0, 0, 0);
+            let id = EngineData::Command(order);
+            s.add(c, &Value::Engine(Engine::new(COMMAND, id)), 0, 0, 0);
         } else {
             let order = |kind, objects: Vec<u32>| CommandData {
                 kind,
@@ -884,7 +887,7 @@ fn the_queues_script_commands_change_nothing_for_an_id_get_object_by_id_does_not
     }
     let (mut s, c) = alone();
     let wait = s.wait(c, 1.0);
-    let held = data_of(&s, &wait);
+    let held = data_of(&wait);
     // A record of each id that has one, holding a wait queued, under way and ended.
     for (_, id) in not_found(&s) {
         if let Some(o) = s.w.get_mut(id) {
@@ -893,7 +896,7 @@ fn the_queues_script_commands_change_nothing_for_an_id_get_object_by_id_does_not
             o.previous = Some(held.clone());
         }
     }
-    let null = Value::Engine(Engine { kind: COMMAND, id: 0 });
+    let null = Value::Engine(Engine::null(COMMAND));
     // (case, the command, its arguments after the object, its answer)
     let commands: [(&str, u16, Vec<Value>, Answer); 10] = [
         ("ClearAllCommands", CLEAR_ALL_COMMANDS, vec![I(1)], Answer::Zero),
@@ -1065,7 +1068,7 @@ fn remove_command_ends_the_command_under_way_as_a_hard_clear_and_looks_no_furthe
                 let is_static = i32::from(matches!(named, Named::StaticWait));
                 s.add(c, &wait, 0, is_static, 0);
                 s.add(c, &wait, 0, is_static, 0);
-                vec![data_of(&s, &wait).id]
+                vec![data_of(&wait).id]
             }
             Named::Draw => {
                 s.drawing(c);
@@ -1151,7 +1154,7 @@ fn remove_command_takes_the_first_queued_match_out_silently() {
         s.queued();
         let command = match named {
             Named::Made(i) => made[i].clone(),
-            Named::Null => Value::Engine(Engine { kind: COMMAND, id: 0 }),
+            Named::Null => Value::Engine(Engine::null(COMMAND)),
         };
         assert_eq!(s.cmd(c, REMOVE_COMMAND, &[O(c), command]), [], "{case}");
         assert_eq!(queue_ms(&mut s, c), after, "{case}");
@@ -1250,7 +1253,7 @@ fn get_command_by_index_answers_the_nth_waiting_command() {
         match answer {
             None => assert_eq!(s.type_of(c, v), 0, "{case}"),
             Some(ms) => {
-                let id = data_of(&s, &v).id;
+                let id = data_of(&v).id;
                 assert!(ids.contains(&id), "{case}: the queued command's own number");
                 assert_eq!(int_0(&mut s, c, v), ms, "{case}");
             }
@@ -1307,7 +1310,7 @@ fn get_current_command_answers_the_command_under_way() {
         );
         if let Some(ms) = answer {
             let under_way = s.w.get(c).unwrap().current.as_ref().map(|q| q.id);
-            assert_eq!(Some(data_of(&s, &v).id), under_way, "{case}: its own number");
+            assert_eq!(Some(data_of(&v).id), under_way, "{case}: its own number");
             assert_eq!(int_0(&mut s, c, v), ms, "{case}");
         }
     }

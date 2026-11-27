@@ -1,5 +1,6 @@
 //! The values a script's stack holds.
 
+use crate::world::state::engine_structures::{EngineData, structures_equal};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The object no object is: -1. The script VM's CONST of an object (`CVirtualMachine::RunScriptChunk` 0x00A301B0, case 4 with
@@ -12,12 +13,62 @@ pub fn object_from_script(id: u32) -> Option<u32> {
     (id != OBJECT_INVALID).then_some(id)
 }
 
-/// A handle to one of the engine's structures (an effect, an event, a location, a command, ...),
-/// which the host keeps: its type byte as the instructions give it, and the host's own id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// One of the engine's structures (an event, a location, a command, an effect, an item property, a player) as a cell
+/// holds it: its type byte as the instructions give it, and the structure, none for the null one. A copy of the cell is
+/// a copy of the structure (`CopyGameDefinedStructure` 0x00674AF0), shared until dropped with the last cell, variable or
+/// event that holds it ([`crate::world::state::engine_structures`]). `==` is Rust's, field for field; the script's EQUAL
+/// is [`Engine::script_equals`].
+#[derive(Clone, Debug, PartialEq)]
 pub struct Engine {
     pub kind: u8,
-    pub id: u64,
+    pub data: Option<Arc<EngineData>>,
+}
+
+impl Engine {
+    /// A structure of this type byte.
+    pub fn new(kind: u8, data: EngineData) -> Self {
+        Self {
+            kind,
+            data: Some(Arc::new(data)),
+        }
+    }
+
+    /// The null structure of this type byte (a cell `RSADD` reserves, a getter's answer for none).
+    pub const fn null(kind: u8) -> Self {
+        Self { kind, data: None }
+    }
+
+    /// A player by its handle; 0 is the null player.
+    pub fn player(handle: u64) -> Self {
+        use crate::world::objects::script_commands::PLAYER;
+        if handle == 0 {
+            Self::null(PLAYER)
+        } else {
+            Self::new(PLAYER, EngineData::Player(handle))
+        }
+    }
+
+    /// The structure, none for the null one.
+    pub fn data(&self) -> Option<&EngineData> {
+        self.data.as_deref()
+    }
+
+    /// A player's handle, 0 for the null player or another structure.
+    pub fn player_handle(&self) -> u64 {
+        match self.data() {
+            Some(EngineData::Player(h)) => *h,
+            _ => 0,
+        }
+    }
+
+    /// Whether the script's EQUAL finds the two equal (`CompareGameDefinedStructure` 0x00652CF0): both not null, and
+    /// equal as their type compares them ([`structures_equal`]); a null one is equal to nothing, another null too.
+    pub fn script_equals(&self, other: &Self) -> bool {
+        match (self.data(), other.data()) {
+            (Some(a), Some(b)) => structures_equal(a, b),
+            _ => false,
+        }
+    }
 }
 
 /// One cell of the stack. A vector is three floats, a struct its fields in order.
@@ -220,7 +271,7 @@ impl Kind {
             Kind::Float => Value::Float(0.0),
             Kind::String => Value::String(Arc::from("")),
             Kind::Object => Value::Object(OBJECT_INVALID),
-            Kind::Engine(kind) => Value::Engine(Engine { kind, id: 0 }),
+            Kind::Engine(kind) => Value::Engine(Engine::null(kind)),
             Kind::Resource => Value::Resource(Arc::from("")),
             // A new array of its own each time (`StackPushNewArray` 0x00A2F140 makes a `ScriptArray` with its own
             // elements, `ScriptArray::ScriptArray` 0x00A2E920).

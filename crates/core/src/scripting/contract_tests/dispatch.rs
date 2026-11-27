@@ -884,13 +884,13 @@ fn set_object_property_pops_by_the_count_for_each_of_its_commands() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// A cell of a world reader's row, made in `w`.
-fn made(cell: Made, w: &mut World) -> Value {
+/// A cell of a world reader's row.
+fn made(cell: Made) -> Value {
     match cell {
         Plain(cell) => cell.value(),
         Resource => res(""),
-        Location => crate::test_support::location_cell(w),
-        Effect => crate::test_support::effect_cell(w),
+        Location => crate::test_support::location_cell(),
+        Effect => crate::test_support::effect_cell(),
         Objects => crate::test_support::objects_cell(),
     }
 }
@@ -905,7 +905,7 @@ fn check_in_world(r: &WorldReader, count: u8) -> Option<String> {
         .copied()
         .chain(r.above.iter().filter(|(above, _)| count > *above).map(|(_, c)| *c))
         .collect();
-    let given: Vec<Value> = popped.iter().rev().map(|cell| made(*cell, &mut w)).collect();
+    let given: Vec<Value> = popped.iter().rev().map(|cell| made(*cell)).collect();
     let ran = over_below_in(&mut w, r.command, given, count);
     let whole = ran.ok() && ran.stack.len() <= 2 && ran.stack.first() == Some(&I(BELOW));
     (!whole).then(|| {

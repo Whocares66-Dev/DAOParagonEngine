@@ -676,3 +676,176 @@ fn open_12_a_stored_state_resumes_at_its_mark_on_the_cells_taken() {
         assert_eq!(host.printed, resumed, "{case}: resumed");
     }
 }
+
+/// Two structure cells compared, and whether EQUAL finds them equal.
+struct Structures {
+    case: &'static str,
+    a: Value,
+    b: Value,
+    equal: bool,
+}
+
+/// The type bytes of an event and of a location cell.
+const EVENT_TYPE: u8 = 0x10;
+const LOCATION_TYPE: u8 = crate::game::commands::LOCATION;
+
+/// A location cell in `area` at `position`, its orientation vector `toward`.
+fn location_cell(area: u32, position: Vec3, toward: Vec3) -> Value {
+    let l = crate::game::commands::Location {
+        area,
+        position,
+        ..Default::default()
+    }
+    .with_vector(toward);
+    crate::game::commands::script_commands::location_value(l)
+}
+
+/// An event cell of `kind` from `creator` to `target`, its ints `ints`, carrying `effects` effects.
+fn event_cell(kind: i32, creator: u32, target: u32, ints: &[i32], effects: usize) -> Value {
+    let mut e = event(kind, creator, target);
+    for (i, v) in ints.iter().enumerate() {
+        e.data.set_int(i, *v);
+    }
+    e.effects = vec![crate::game::effects::EffectData::default(); effects];
+    Value::Engine(Engine::new(EVENT_TYPE, EngineData::Event(e)))
+}
+
+/// An effect cell of id `id` and effect type `kind`.
+fn effect_cell(id: i32, kind: i32) -> Value {
+    crate::game::effects::script_commands::effect_value(crate::game::effects::EffectData {
+        id,
+        kind,
+        ..Default::default()
+    })
+}
+
+/// When a script compares two engine structures with EQUAL or NEQUAL, the machine shall immediately answer by their
+/// contents as their type compares them, a null structure equal to none: an event by its type, creator, target and data
+/// (not the effects it carries; two data lists of different lengths passing as equal, a list had on one side only
+/// not), a location by its area, orientation and position, an effect by its id, a player by itself.
+/// [RunScriptChunk 0x00A301B0: the implementer's slot +0x1C at 0x00A30BE0, `CompareGameDefinedStructure` 0x00652CF0;
+/// `CScriptEvent::Equals` 0x0069BBA0; `CDataArrays::Equals` 0x00A5A3A0; `CScriptLocation::Equals` 0x007ABCB0]
+#[test]
+fn engine_structures_compare_by_their_contents() {
+    let here = Vec3::new(1.0, 2.0, 3.0);
+    let null_location = Value::Engine(Engine::null(LOCATION_TYPE));
+    let row = |case, a, b, equal| Structures { case, a, b, equal };
+    let rows = vec![
+        row(
+            "two copies of one location",
+            location_cell(7, here, Vec3::Y),
+            location_cell(7, here, Vec3::Y),
+            true,
+        ),
+        row(
+            "another area",
+            location_cell(7, here, Vec3::Y),
+            location_cell(8, here, Vec3::Y),
+            false,
+        ),
+        row(
+            "another orientation",
+            location_cell(7, here, Vec3::Y),
+            location_cell(7, here, Vec3::X),
+            false,
+        ),
+        row(
+            "another position",
+            location_cell(7, here, Vec3::Y),
+            location_cell(7, Vec3::ZERO, Vec3::Y),
+            false,
+        ),
+        row(
+            "two null locations",
+            null_location.clone(),
+            null_location.clone(),
+            false,
+        ),
+        row(
+            "a null location and a location",
+            null_location,
+            location_cell(7, here, Vec3::Y),
+            false,
+        ),
+        row(
+            "two events alike",
+            event_cell(5, 1, 2, &[3, 4], 0),
+            event_cell(5, 1, 2, &[3, 4], 0),
+            true,
+        ),
+        row(
+            "events of another type",
+            event_cell(5, 1, 2, &[3], 0),
+            event_cell(6, 1, 2, &[3], 0),
+            false,
+        ),
+        row(
+            "events of another target",
+            event_cell(5, 1, 2, &[3], 0),
+            event_cell(5, 1, 9, &[3], 0),
+            false,
+        ),
+        row(
+            "an int apart",
+            event_cell(5, 1, 2, &[3, 4], 0),
+            event_cell(5, 1, 2, &[3, 9], 0),
+            false,
+        ),
+        row(
+            "int lists of different lengths",
+            event_cell(5, 1, 2, &[3], 0),
+            event_cell(5, 1, 2, &[3, 4], 0),
+            true,
+        ),
+        row(
+            "ints on one side only",
+            event_cell(5, 1, 2, &[3], 0),
+            event_cell(5, 1, 2, &[], 0),
+            false,
+        ),
+        row(
+            "apart only in their effects",
+            event_cell(5, 1, 2, &[3], 0),
+            event_cell(5, 1, 2, &[3], 2),
+            true,
+        ),
+        row(
+            "copies of one effect, another type",
+            effect_cell(11, 1),
+            effect_cell(11, 2),
+            true,
+        ),
+        row("two effects", effect_cell(11, 1), effect_cell(12, 1), false),
+        row(
+            "one player",
+            Value::Engine(Engine::player(9)),
+            Value::Engine(Engine::player(9)),
+            true,
+        ),
+        row(
+            "two players",
+            Value::Engine(Engine::player(9)),
+            Value::Engine(Engine::player(10)),
+            false,
+        ),
+    ];
+    for row in rows {
+        let kind = match &row.a {
+            Value::Engine(e) => e.kind - 0x10,
+            other => panic!("{other:?}"),
+        };
+        let ops = vec![
+            Op::Const(row.a.clone()),
+            Op::Const(row.b.clone()),
+            Op::Equal(Pair::Engines(kind)),
+            Op::Const(row.a),
+            Op::Const(row.b),
+            Op::NotEqual(Pair::Engines(kind)),
+            Op::Retn,
+        ];
+        let ran = run(&mut world(), OBJECT_INVALID, ops);
+        assert!(ran.ok(), "{}: {ran:?}", row.case);
+        let equal = i32::from(row.equal);
+        assert_eq!(ran.stack, [I(equal), I(1 - equal)], "{}", row.case);
+    }
+}

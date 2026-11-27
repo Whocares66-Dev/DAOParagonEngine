@@ -781,9 +781,9 @@ pub(super) fn event_holding(w: &mut World, kind: i32, n: i32) -> Value {
 }
 
 /// The event an event cell stands for, `None` for the null event (the handle 0).
-pub(super) fn event_held(w: &World, cell: &Value) -> Option<crate::scripting::events::EventData> {
+pub(super) fn event_held(cell: &Value) -> Option<crate::scripting::events::EventData> {
     match cell {
-        Value::Engine(Engine { id, .. }) => match w.engine(*id) {
+        Value::Engine(Engine { data: id, .. }) => match id.as_deref() {
             Some(EngineData::Event(e)) => Some(e.clone()),
             _ => None,
         },
@@ -2228,12 +2228,12 @@ pub(super) fn objects_in_area(w: &mut World, caller: u32, area: u32, tag: Option
 
 /// A location command of (location, value) run by `caller`: the location it pushes, read back.
 pub(super) fn location_with(w: &mut World, caller: u32, command: u16, l: Location, value: &[Value]) -> Location {
-    let cell = crate::game::commands::script_commands::keep_location(functions(w).game.world, l);
+    let cell = crate::game::commands::script_commands::location_value(l);
     let mut cells = vec![cell];
     cells.extend(value.iter().cloned());
     let args = 2;
     let made = call_counted(w, caller, command, &cells, args);
-    location_of(w, &made[0])
+    location_of(&made[0])
 }
 
 /// The object table's id pools as a new world's database makes them (`WorldDatabase::CreateIdPools` 0x004D59A0).
@@ -2484,14 +2484,17 @@ impl Places {
 
     /// A location kept for a script.
     pub(super) fn keep(&mut self, l: Location) -> Value {
-        crate::game::commands::script_commands::keep_location(functions(&mut self.w).game.world, l)
+        crate::game::commands::script_commands::location_value(l)
     }
 }
 
 /// The location a script value holds.
-pub(super) fn location_of(w: &World, v: &Value) -> Location {
+pub(super) fn location_of(v: &Value) -> Location {
     match v {
-        Value::Engine(Engine { kind: LOCATION, id }) => match w.engine(*id) {
+        Value::Engine(Engine {
+            kind: LOCATION,
+            data: id,
+        }) => match id.as_deref() {
             Some(EngineData::Location(l)) => *l,
             other => panic!("{other:?}"),
         },
@@ -3723,7 +3726,7 @@ pub(super) fn placeable_health(w: &mut World, p: u32, health: i32) {
 /// the ids of the object array it answers (any other answer fails the test).
 pub(super) fn in_shape_asked(w: &mut World, among: Option<&[u32]>, shape: &Shape) -> Vec<u32> {
     use crate::scripting::commands::names::{FILTER_OBJECTS_IN_SHAPE, GET_OBJECTS_IN_SHAPE};
-    let location = crate::game::commands::script_commands::keep_location(functions(w).game.world, shape.at);
+    let location = crate::game::commands::script_commands::location_value(shape.at);
     let mut cells: Vec<Value> = Vec::new();
     if let Some(ids) = among {
         cells.push(Value::array(

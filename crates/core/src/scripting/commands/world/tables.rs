@@ -603,22 +603,17 @@ mod get_m2da_rows_tests {
     }
 
     /// A visual effect (type 4) held by `objects` with `vectors`, as its handle.
-    fn visual_effect(w: &mut World, kind: i32, objects: Vec<u32>, vectors: Vec<Vec3>) -> Value {
-        let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
-            crate::game::effects::EffectData {
-                kind,
-                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                    objects,
-                    vectors,
-                    ..crate::game::data_arrays::Lists::default()
-                }),
-                ..crate::game::effects::EffectData::default()
-            },
-        ));
-        Value::Engine(crate::scripting::value::Engine {
-            kind: crate::game::effects::EFFECT,
-            id,
-        })
+    fn visual_effect(kind: i32, objects: Vec<u32>, vectors: Vec<Vec3>) -> Value {
+        let id = crate::world::state::engine_structures::EngineData::Effect(crate::game::effects::EffectData {
+            kind,
+            script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+                objects,
+                vectors,
+                ..crate::game::data_arrays::Lists::default()
+            }),
+            ..crate::game::effects::EffectData::default()
+        });
+        Value::Engine(crate::scripting::value::Engine::new(crate::game::effects::EFFECT, id))
     }
 
     /// GetVisualEffectLocation(`arg`) run over `7` as a script calls it: whether the run succeeded, and the stack it leaves.
@@ -645,7 +640,10 @@ mod get_m2da_rows_tests {
         let (ok, stack) = get_visual_effect_location_run(w, effect);
         assert!(ok);
         match &stack[..] {
-            [Value::Int(7), Value::Engine(crate::scripting::value::Engine { id, .. })] => match w.engine(*id) {
+            [
+                Value::Int(7),
+                Value::Engine(crate::scripting::value::Engine { data: id, .. }),
+            ] => match id.as_deref() {
                 Some(crate::world::state::engine_structures::EngineData::Location(l)) => *l,
                 d => panic!("{d:?}"),
             },
@@ -659,7 +657,7 @@ mod get_m2da_rows_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
         w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
-        let e = visual_effect(&mut w, crate::game::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
+        let e = visual_effect(crate::game::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
         let l = visual_effect_location(&mut w, e);
         assert_eq!(
             (l.area, l.position, l.orientation),
@@ -672,7 +670,6 @@ mod get_m2da_rows_tests {
     fn get_visual_effect_location_0x006646b0_an_area_gives_the_effects_vectors() {
         let (mut w, area) = world();
         let e = visual_effect(
-            &mut w,
             crate::game::effects::TYPE_VISUAL_EFFECT,
             vec![area],
             vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
@@ -688,7 +685,7 @@ mod get_m2da_rows_tests {
     #[test]
     fn get_visual_effect_location_0x006646b0_an_areas_missing_vectors_are_zero() {
         let (mut w, area) = world();
-        let e = visual_effect(&mut w, TYPE_VISUAL_EFFECT, vec![area], vec![Vec3::new(3.0, 4.0, 5.0)]);
+        let e = visual_effect(TYPE_VISUAL_EFFECT, vec![area], vec![Vec3::new(3.0, 4.0, 5.0)]);
         let l = visual_effect_location(&mut w, e);
         assert_eq!(
             (l.area, l.position, l.orientation),
@@ -702,7 +699,7 @@ mod get_m2da_rows_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
         for kind in [0, 1, 3, 5, 1013] {
-            let e = visual_effect(&mut w, kind, vec![c], vec![]);
+            let e = visual_effect(kind, vec![c], vec![]);
             assert_eq!(
                 visual_effect_location(&mut w, e),
                 crate::game::commands::Location::empty(),
@@ -716,7 +713,6 @@ mod get_m2da_rows_tests {
     fn get_visual_effect_location_0x006646b0_a_holder_gone_is_the_default() {
         let (mut w, _) = world();
         let e = visual_effect(
-            &mut w,
             crate::game::effects::TYPE_VISUAL_EFFECT,
             vec![987_654],
             vec![Vec3::new(1.0, 1.0, 1.0)],
@@ -733,7 +729,6 @@ mod get_m2da_rows_tests {
         let (mut w, _) = world();
         for o in [w.module(), w.party()] {
             let e = visual_effect(
-                &mut w,
                 crate::game::effects::TYPE_VISUAL_EFFECT,
                 vec![o],
                 vec![Vec3::new(1.0, 1.0, 1.0); 2],
@@ -759,7 +754,7 @@ mod get_m2da_rows_tests {
             Vec3::new(4.0, 5.0, 6.0),
         );
         w.get_mut(o).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
-        let e = visual_effect(&mut w, crate::game::effects::TYPE_VISUAL_EFFECT, vec![o], vec![]);
+        let e = visual_effect(crate::game::effects::TYPE_VISUAL_EFFECT, vec![o], vec![]);
         let l = visual_effect_location(&mut w, e);
         assert_eq!(
             (l.area, l.position, l.orientation),
@@ -771,7 +766,7 @@ mod get_m2da_rows_tests {
     #[test]
     fn get_visual_effect_location_0x006646b0_an_effect_never_applied_is_the_default() {
         let (mut w, _) = world();
-        let e = visual_effect(&mut w, crate::game::effects::TYPE_VISUAL_EFFECT, vec![], vec![]);
+        let e = visual_effect(crate::game::effects::TYPE_VISUAL_EFFECT, vec![], vec![]);
         assert_eq!(
             visual_effect_location(&mut w, e),
             crate::game::commands::Location::empty()
@@ -784,7 +779,7 @@ mod get_m2da_rows_tests {
     fn get_visual_effect_location_0x006646b0_pops_an_effect_and_pushes_one_location() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let e = visual_effect(&mut w, crate::game::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
+        let e = visual_effect(crate::game::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
         let (ok, stack) = get_visual_effect_location_run(&mut w, e);
         assert!(ok);
         assert!(matches!(

@@ -116,11 +116,11 @@ pub(crate) mod tests {
     pub(crate) fn get_roam_location(w: &mut World, o: u32) -> crate::game::commands::Location {
         let hero = w.hero();
         let got = call(w, hero, crate::scripting::commands::names::GET_ROAM_LOCATION, &[O(o)]);
-        let [Value::Engine(crate::scripting::value::Engine { kind, id })] = &got[..] else {
+        let [Value::Engine(crate::scripting::value::Engine { kind, data: id })] = &got[..] else {
             panic!("{got:?}")
         };
         assert_eq!(*kind, crate::game::commands::LOCATION);
-        let Some(crate::world::state::engine_structures::EngineData::Location(l)) = w.engine(*id) else {
+        let Some(crate::world::state::engine_structures::EngineData::Location(l)) = id.as_deref() else {
             panic!("no location")
         };
         *l
@@ -144,19 +144,19 @@ pub(crate) mod tests {
     }
 
     /// A location value kept in `w`: in `area`, at `position`, its orientation along x.
-    pub(crate) fn place(w: &mut World, area: u32, position: Vec3) -> Value {
-        let id = w.keep(crate::world::state::engine_structures::EngineData::Location(
+    pub(crate) fn place(area: u32, position: Vec3) -> Value {
+        let id = crate::world::state::engine_structures::EngineData::Location(
             crate::game::commands::Location {
                 area,
                 position,
                 ..crate::game::commands::Location::default()
             }
             .with_vector(Vec3::new(1.0, 0.0, 0.0)),
-        ));
-        Value::Engine(crate::scripting::value::Engine {
-            kind: crate::game::commands::LOCATION,
+        );
+        Value::Engine(crate::scripting::value::Engine::new(
+            crate::game::commands::LOCATION,
             id,
-        })
+        ))
     }
 
     /// A creature in an area the controlled creature is not in: out of combat its AI level is chosen as -1, in combat 2

@@ -2078,7 +2078,7 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
         position: THERE,
         ..Location::empty()
     };
-    let place = crate::game::commands::script_commands::keep_location(s.functions().game.world, place);
+    let place = crate::game::commands::script_commands::location_value(place);
     let jump = s.cmd(c, COMMAND_JUMP_TO_LOCATION, &[place]).remove(0);
     s.give(c, &jump);
     s.frame(FRAME_MS);

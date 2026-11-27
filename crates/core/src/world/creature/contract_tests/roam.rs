@@ -9,11 +9,11 @@ use crate::scripting::commands::names::{GET_LOCATION, GET_ROAM_LOCATION, SET_ROA
 fn roam_location(w: &mut World, o: u32) -> Location {
     let hero = w.hero();
     let got = call(w, hero, GET_ROAM_LOCATION, &[O(o)]);
-    let [Value::Engine(crate::scripting::value::Engine { kind, id })] = &got[..] else {
+    let [Value::Engine(crate::scripting::value::Engine { kind, data: id })] = &got[..] else {
         panic!("{got:?}")
     };
     assert_eq!(*kind, crate::game::commands::LOCATION);
-    let Some(crate::world::state::engine_structures::EngineData::Location(l)) = w.engine(*id) else {
+    let Some(crate::world::state::engine_structures::EngineData::Location(l)) = id.as_deref() else {
         panic!("no location")
     };
     *l

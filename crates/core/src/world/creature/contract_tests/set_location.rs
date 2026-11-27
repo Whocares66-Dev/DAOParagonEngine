@@ -27,10 +27,7 @@ fn set_location_refreshes_the_triggers_only_for_a_new_place() {
     ];
     for (case, from, listed) in cases {
         let (mut w, area, trigger, c) = plate(from);
-        let l = crate::game::commands::script_commands::keep_location(
-            crate::scripting::delivery::functions(&mut w).game.world,
-            faced(area, inside, 0.0).with_vector(Vec3::X),
-        );
+        let l = crate::game::commands::script_commands::location_value(faced(area, inside, 0.0).with_vector(Vec3::X));
         call(&mut w, c, SET_LOCATION, &[O(c), l]);
         let o = w.get(c).unwrap();
         assert_eq!(

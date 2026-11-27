@@ -89,8 +89,8 @@ impl Functions<'_> {
 
     // GetDistanceBetweenLocations 0x00655B70: the 3D distance when both areas' ids are equal, else -1.0.
     pub(crate) fn get_distance_between_locations(&mut self, m: &mut Machine) -> Result<(), String> {
-        let a = script_commands::pop_location(self.game.world, m)?;
-        let b = script_commands::pop_location(self.game.world, m)?;
+        let a = script_commands::pop_location(m)?;
+        let b = script_commands::pop_location(m)?;
         let d = a.position.distance(b.position);
         m.push(Value::Float(if a.area == b.area { d } else { -1.0 }));
         Ok(())

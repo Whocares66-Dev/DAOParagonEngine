@@ -94,13 +94,11 @@ mod combat_tests {
             Vec3::new(2.0, 0.0, 0.0),
         );
         let apply = |w: &mut World, target: u32| {
-            let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
-                crate::game::effects::EffectData {
-                    kind: 1000,
-                    ..Default::default()
-                },
-            ));
-            let effect = E(crate::scripting::value::Engine { kind: 0x13, id });
+            let id = crate::world::state::engine_structures::EngineData::Effect(crate::game::effects::EffectData {
+                kind: 1000,
+                ..Default::default()
+            });
+            let effect = E(crate::scripting::value::Engine::new(0x13, id));
             // The duration type, the effect, the target, the duration, the creator, the ability.
             call(
                 w,

@@ -7305,7 +7305,6 @@ gog,decision,note
 0x00652890,not-needed,Stores the script error text on the object for the debugger display; Paragon logs script errors in the VM.
 0x00652940,not-needed,"CVirtualMachineCommands::SaveGameDefinedStructure: the GFF3 (CResGFF) writer of a script structure value (event, location, command, effect, itemproperty, player id) in a vtable slot nothing calls (no call through slot +0x20 in the exe, no direct xref); Dragon Age's saves are GFF4 and write the queued events (AIMaster::WriteEventQueue 0x0064A9D0, SavedScriptEvent), effects and commands (CMD1 0x007439C0) with their own writers; the VM never serialises its stack (CVirtualMachineStack::SaveStack 0x00A2FB90 is an in-memory copy for STORE_STATE)."
 0x00652a60,not-needed,"CVirtualMachineCommands::LoadGameDefinedStructure: the GFF3 (CResGFF) reader paired with SaveGameDefinedStructure 0x00652940, in a vtable slot nothing calls (no call through slot +0x24); the saves Paragon reads and writes are GFF4 and carry events, effects and commands through their own readers (core's savegame), and no VM structure value is ever saved."
-0x00652cf0,replaced,Engine structures are Rust values in vm/value.rs (Engine); compared by the language.
 0x00652d60,replaced,Engine structures are Rust values in vm/value.rs (Engine); built where a command makes one.
 0x00652ea0,not-needed,Builds the script debugger's text for an object; Paragon has no script debugger.
 0x006533d0,not-needed,ShowPartyPickerMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -7394,7 +7393,7 @@ gog,decision,note
 0x0066dd20,replaced,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
 0x0066de30,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x0066df50,replaced,ScriptCommand::VectorBackOrDefault: a std::vector accessor template; Rust slices replace it.
-0x0066dfb0,replaced,Engine structures are Rust values in vm/value.rs (Engine); Drop frees them.
+0x0066dfb0,replaced,"An engine structure is held by value in its cell (world/state/engine_structures.rs, scripting/value.rs Engine): dropped with the last cell, variable or event that holds it."
 0x0066e3a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x0066e860,left,"CommandDeathBlow: #1 ported (the replacing target object); #2 (0x0066E90B) left: a null command pushed when the client command pool is absent has no player, script or save that can meet it, Paragon has no pool to be absent."
 0x006703c0,not-needed,"ScriptCommand::COMMANDDOFUNCTION: NWN-style DoFunction command, in no script.ldf and called by none of the shipped .ncs"
@@ -7778,7 +7777,6 @@ gog,decision,note
 0x0069b932,left,"CCObject::AddInteractiveEffect: left: the class predicate (vtable slot 0x10 on the object) is modelled for creatures (world/creature.rs) and for placeables (placeables::shows_interactive_effect); no other class is given the effect by a caller (SetObjectInteractive 0x0069BA70, SpawnBodyBag 0x006A91E0, DecayCorpse 0x006B98E0, CCCreature::OnCreated 0x006C2010, CCPlaceable::FinishLoad 0x007528D0)."
 0x0069baa0,not-needed,CScriptEvent::InitStaticOnce: sets a done flag
 0x0069bb30,replaced,"CScriptEvent::CScriptEvent: constructor; EventData::new (type, creator and target -1) with the argument lists as Vecs."
-0x0069bba0,not-needed,CScriptEvent::Equals: only reached by EQUAL/NEQUAL on structures
 0x0069bc60,not-needed,CScriptEvent::WriteToResGFF: GFF3 writer; Paragon's JSON save keeps EventData
 0x0069bcd0,replaced,CScriptEvent::ReadFromResGFF: an event's GFF3 form; DAOLib's Gff3 reader (core) reads it and EventData holds the arguments.
 0x0069bd60,replaced,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -11649,7 +11647,6 @@ gog,decision,note
 0x007ab830,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
 0x007ab8b0,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
 0x007ab8d0,not-needed,"CSSubActionHandler's construction, destruction and initialisation, and PlayClipWithPlacement: the host's per-command state."
-0x007abcb0,not-needed,CScriptLocation::Equals: as CScriptEvent::Equals
 0x007abd20,not-needed,CScriptLocation::ReadFromGff: locations are never saved by locals
 0x007abe10,not-needed,CScriptLocation::WriteToGff: locations are never saved by locals
 0x007ac020,not-needed,DirtyPresetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
@@ -15004,7 +15001,6 @@ gog,decision,note
 0x00a5a140,not-needed,"constructor, copy or assignment: plumbing"
 0x00a5a220,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
 0x00a5a2e0,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
-0x00a5a3a0,replaced,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
 0x00a5a840,replaced,"ECBase::ECDynArray<Math::Vector4f>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a5a860,not-needed,the engine's dynamic array: Vec
 0x00a5a890,replaced,"Gff4 reading and writing of one field (a quaternion, a vector, a list element, a talk-table string): the GFF4 format is read by DAOLib core, which Paragon links; a save's fields are the save reader's (paragon-agent-2)."

@@ -203,7 +203,7 @@ impl Functions<'_> {
             .with_vector(l.orientation),
             _ => Location::empty(), // CALL 0x007ABD00 at 0x006666F6
         };
-        let v = script_commands::keep_location(self.game.world, l);
+        let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
     }
@@ -1506,7 +1506,7 @@ mod tests {
     fn get_follower_would_be_location_0x00666650_positions_at_the_slots_spot() {
         let (mut w, hero, _, a) = hero_and_follower_in_area();
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
-        let l = kept_location(&w, &got);
+        let l = kept_location(&got);
         assert_eq!(Some(l.position), would_be_of(&mut w, a, hero, None));
         let near = |p: Vec3, q: Vec3| (p - q).to_array().iter().all(|d| d.abs() < 1e-4);
         assert!(near(l.position, Vec3::new(-1.5, -1.0, 0.0)), "{:?}", l.position);
@@ -1523,7 +1523,7 @@ mod tests {
         w.put_in_area(a, elsewhere);
         w.get_mut(a).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
-        let l = kept_location(&w, &got);
+        let l = kept_location(&got);
         assert_eq!((l.area, l.orientation), (area, Some(LEADER_ORIENTATION)));
     }
 
@@ -1535,7 +1535,7 @@ mod tests {
         w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
         w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(hero)]);
-        assert_eq!(kept_location(&w, &got), Location::empty());
+        assert_eq!(kept_location(&got), Location::empty());
     }
 
     /// 0x00666650 for a creature in neither list: its slot is past the table (0x00760819) and, with no host to search,
@@ -1547,7 +1547,7 @@ mod tests {
         w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
         let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::new(9.0, 9.0, 0.0));
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(stranger)]);
-        let l = kept_location(&w, &got);
+        let l = kept_location(&got);
         assert_eq!(
             (l.area, l.position, l.orientation),
             (area, Vec3::new(3.0, 4.0, 0.0), Some(LEADER_ORIENTATION))
@@ -1589,19 +1589,19 @@ mod tests {
         w.get_mut(a).unwrap().position = Vec3::new(7.0, 2.0, 0.0);
         let before = (members(&w), pool(&w), controlled(&w));
         let first = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
-        let first = kept_location(&w, &first);
+        let first = kept_location(&first);
         let second = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
-        assert_eq!(kept_location(&w, &second), first);
+        assert_eq!(kept_location(&second), first);
         assert_eq!(w.get(a).unwrap().position, Vec3::new(7.0, 2.0, 0.0));
         assert_eq!((members(&w), pool(&w), controlled(&w)), before);
     }
 
     /// The location a GetFollowerWouldBeLocation call keeps, from the value it pushed.
-    fn kept_location(w: &World, got: &[Value]) -> Location {
-        let Value::Engine(crate::scripting::value::Engine { id, .. }) = got[0] else {
+    fn kept_location(got: &[Value]) -> Location {
+        let Value::Engine(crate::scripting::value::Engine { data: id, .. }) = &got[0] else {
             panic!("{got:?}")
         };
-        let Some(crate::world::state::engine_structures::EngineData::Location(l)) = w.engine(id) else {
+        let Some(crate::world::state::engine_structures::EngineData::Location(l)) = id.as_deref() else {
             panic!("no location")
         };
         *l
@@ -1624,15 +1624,15 @@ mod tests {
         set_selection(&mut w, a, false);
         assert_eq!(controlled(&w), a);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(b)]);
-        let l = kept_location(&w, &got);
+        let l = kept_location(&got);
         let about_a = would_be_of(&mut w, b, a, None).unwrap();
         assert_eq!((l.area, l.position), (area, about_a));
         assert_ne!(l.position, about_hero);
         // The controlled creature itself now answers false (0x00632640's `param_1 != param_2`), the hero does not.
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
-        assert_eq!(kept_location(&w, &got), Location::empty());
+        assert_eq!(kept_location(&got), Location::empty());
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(hero)]);
-        assert_ne!(kept_location(&w, &got), Location::empty());
+        assert_ne!(kept_location(&got), Location::empty());
     }
 
     /// `CCParty::GetFollowerFormationPositionForControlled` (0x00632BB0): with nobody controlled the id passed is -1
@@ -1648,7 +1648,7 @@ mod tests {
         w.party_state.selection.put(&[]);
         assert_eq!(controlled(&w), crate::scripting::value::OBJECT_INVALID);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
-        assert_eq!(kept_location(&w, &got), Location::empty());
+        assert_eq!(kept_location(&got), Location::empty());
     }
 
     #[test]

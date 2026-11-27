@@ -78,7 +78,7 @@ impl Functions<'_> {
             .and_then(|o| o.current_event.clone());
         let v = match e {
             Some(e) => self.event_value(e),
-            None => Value::Engine(Engine { kind: EVENT, id: 0 }),
+            None => Value::Engine(Engine::null(EVENT)),
         };
         m.push(v);
         Ok(())
@@ -107,7 +107,7 @@ impl Functions<'_> {
         let event = self.pop_event_or_null(m)?;
         let creator = m.pop_object()?;
         let Some(mut e) = event else {
-            m.push(Value::Engine(Engine { kind: EVENT, id: 0 }));
+            m.push(Value::Engine(Engine::null(EVENT)));
             return Ok(());
         };
         e.creator = creator;
@@ -123,7 +123,7 @@ impl Functions<'_> {
         let event = self.pop_event_or_null(m)?;
         let kind = m.pop_int()?;
         let Some(mut e) = event else {
-            m.push(Value::Engine(Engine { kind: EVENT, id: 0 }));
+            m.push(Value::Engine(Engine::null(EVENT)));
             return Ok(());
         };
         e.kind = kind;
@@ -192,7 +192,7 @@ impl Functions<'_> {
             let index = m.pop_int()?;
             let value = m.pop_int()?;
             let Some(mut e) = event else {
-                m.push(Value::Engine(Engine { kind: EVENT, id: 0 }));
+                m.push(Value::Engine(Engine::null(EVENT)));
                 return Ok(());
             };
             e.data.set_int_at(index, value);
@@ -462,17 +462,11 @@ mod tests {
                 crate::scripting::value::Value::array(
                     0x53,
                     vec![
-                        crate::scripting::value::Value::Engine(crate::scripting::value::Engine { kind: 0x13, id: 1 }),
-                        crate::scripting::value::Value::Engine(crate::scripting::value::Engine { kind: 0x13, id: 2 }),
+                        crate::test_support::structure(0x13, 1),
+                        crate::test_support::structure(0x13, 2),
                     ],
                 ),
-                crate::scripting::value::Value::array(
-                    0x59,
-                    vec![
-                        crate::scripting::value::Value::Engine(crate::scripting::value::Engine { kind: 0x19, id: 1 });
-                        2
-                    ],
-                ),
+                crate::scripting::value::Value::array(0x59, vec![crate::test_support::structure(0x19, 1); 2]),
             ];
             for a in cases {
                 assert_eq!(

@@ -30,7 +30,7 @@ impl Functions<'_> {
             Some(o) => o.aoe.as_ref().map_or(m.caller, |a| a.creator),
         };
         let e = record::new_effect(self.game.world, self.game.tables, kind, creator); // EFFECT's CGameEffect constructor call, 0x0065C4DD
-        let v = script_commands::keep_effect(self.game.world, e);
+        let v = script_commands::effect_value(e);
         m.push(v);
         Ok(())
     }
@@ -39,7 +39,7 @@ impl Functions<'_> {
     pub(crate) fn set_effect_creator(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // The setters (0x0065C360): on a null effect the value is popped, nothing written and the null pushed
         // back (effect_access.md, SetEffectCreator).
-        let e = script_commands::pop_effect_or_null(self.game.world, m)?;
+        let e = script_commands::pop_effect_or_null(m)?;
         let value = if command == SET_EFFECT_CREATOR {
             Value::Object(m.pop_object()?)
         } else {
@@ -56,7 +56,7 @@ impl Functions<'_> {
             (_, Value::Int(v)) => e.animation = v,
             _ => unreachable!("popped as the command wants"),
         }
-        let v = script_commands::keep_effect(self.game.world, e);
+        let v = script_commands::effect_value(e);
         m.push(v);
         Ok(())
     }
@@ -66,7 +66,7 @@ impl Functions<'_> {
     pub(crate) fn get_effect_integer(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetEffectInteger, Float, Object, String: a null effect gives -1, -1.0, OBJECT_INVALID and the empty
         // string (effect_access.md).
-        let e = script_commands::pop_effect_or_null(self.game.world, m)?;
+        let e = script_commands::pop_effect_or_null(m)?;
         let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         let Some(e) = e else {
             m.push(match command {
@@ -109,7 +109,7 @@ impl Functions<'_> {
             Some(e) => e,
             None => record::new_effect(self.game.world, self.game.tables, 0, OBJECT_INVALID),
         };
-        let v = script_commands::keep_effect(self.game.world, e);
+        let v = script_commands::effect_value(e);
         m.push(v);
         Ok(())
     }
@@ -128,7 +128,7 @@ impl Functions<'_> {
         // 0x007023D6): a crash under a name found. Here it is stored as an empty effect (`pop_effect`).
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let e = script_commands::pop_effect(self.game.world, m)?;
+        let e = script_commands::pop_effect(m)?;
         // ForScript_SetLocalEffect (0x007040C0): a declared name only (`FindOrCreateVariable` 0x00703BF0 with
         // create 0, `PUSH 0x0` at 0x0065792D), as the other setters; the effect stored as a copy
         // (`CGameEffect_copy` 0x00A65130 into a new one, `operator=` 0x007023D0 over one already there).
@@ -147,7 +147,7 @@ impl Functions<'_> {
         // with no event, any other, or no such object, the null effect (the `edi = 0` default pushed through
         // structure 3 at 0x00660561; effect_access.md), which GetEffectType reads as -1 and IsEffectValid as 0.
         let v = match life::current_effect(self.game.world, m.caller).cloned() {
-            Some(e) => script_commands::keep_effect(self.game.world, e),
+            Some(e) => script_commands::effect_value(e),
             None => null_effect(),
         };
         m.push(v);
@@ -195,7 +195,7 @@ impl Functions<'_> {
             }),
             ..record::new_effect(self.game.world, self.game.tables, TYPE_DAMAGE, creator) // EffectDamage 0x00662870: creator set at 0x006629A6
         };
-        let v = script_commands::keep_effect(self.game.world, e);
+        let v = script_commands::effect_value(e);
         m.push(v);
         Ok(())
     }
@@ -217,7 +217,7 @@ impl Functions<'_> {
             }),
             ..record::new_effect(self.game.world, self.game.tables, TYPE_IMPACT, creator)
         };
-        let v = script_commands::keep_effect(self.game.world, e);
+        let v = script_commands::effect_value(e);
         m.push(v);
         Ok(())
     }
@@ -245,7 +245,7 @@ impl Functions<'_> {
                 e.script.push_float(change);
             }
         }
-        let v = script_commands::keep_effect(self.game.world, e);
+        let v = script_commands::effect_value(e);
         m.push(v);
         Ok(())
     }
@@ -291,7 +291,7 @@ impl Functions<'_> {
         if vfx > 0 {
             e.engine.set_int(2, vfx);
         }
-        let v = script_commands::keep_effect(self.game.world, e);
+        let v = script_commands::effect_value(e);
         m.push(v);
         Ok(())
     }
@@ -300,7 +300,7 @@ impl Functions<'_> {
     /// (+0x24) that is not marked invalid (+0x48), 0 for one without, and for the null handle an empty effect variable
     /// holds (RSADD pushes null, effect_access.md "The factory returns null").
     pub(crate) fn is_effect_valid(&mut self, m: &mut Machine) -> Result<(), String> {
-        let e = script_commands::pop_effect_or_null(self.game.world, m)?;
+        let e = script_commands::pop_effect_or_null(m)?;
         let valid = e.is_some_and(|e| e.kind != 0 && !e.invalid);
         m.push(Value::Int(valid.into()));
         Ok(())
@@ -312,7 +312,7 @@ impl Functions<'_> {
     /// of the copy. The null handle answers the -1 the answer starts with (`or eax,-1`), OBJECT_INVALID for the
     /// creator, which alone is pushed as an object; a type-0 effect from Effect() answers its fields.
     pub(crate) fn get_effect_property(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let Some(e) = script_commands::pop_effect_or_null(self.game.world, m)? else {
+        let Some(e) = script_commands::pop_effect_or_null(m)? else {
             m.push(match command {
                 GET_EFFECT_CREATOR => Value::Object(OBJECT_INVALID),
                 _ => Value::Int(-1),
@@ -339,7 +339,7 @@ impl Functions<'_> {
     /// -1 empties it, [`DataArrays::set_int_at`](crate::game::data_arrays::DataArrays::set_int_at) and its kin) and
     /// the effect is pushed back; for a null effect nothing is written and the null is pushed back.
     pub(crate) fn set_effect_value(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut e = script_commands::pop_effect_or_null(self.game.world, m)?;
+        let mut e = script_commands::pop_effect_or_null(m)?;
         let i = m.pop_int()?;
         match command {
             SET_EFFECT_INTEGER => {
@@ -368,7 +368,7 @@ impl Functions<'_> {
             }
         }
         let v = match e {
-            Some(e) => script_commands::keep_effect(self.game.world, e),
+            Some(e) => script_commands::effect_value(e),
             None => null_effect(),
         };
         m.push(v);
@@ -383,7 +383,7 @@ impl Functions<'_> {
     /// effect_access.md), and the effect is pushed back; for a null effect nothing is written and the null is pushed
     /// back.
     pub(crate) fn set_effect_engine_value(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let mut e = script_commands::pop_effect_or_null(self.game.world, m)?;
+        let mut e = script_commands::pop_effect_or_null(m)?;
         let i = m.pop_int()?;
         match command {
             SET_EFFECT_ENGINE_INTEGER => {
@@ -412,7 +412,7 @@ impl Functions<'_> {
             }
         }
         let v = match e {
-            Some(e) => script_commands::keep_effect(self.game.world, e),
+            Some(e) => script_commands::effect_value(e),
             None => null_effect(),
         };
         m.push(v);
@@ -444,7 +444,7 @@ mod tests {
             let Value::Engine(e) = &stack[0] else {
                 panic!("{stack:?}")
             };
-            let Some(EngineData::Effect(e)) = w.engine(e.id) else {
+            let Some(EngineData::Effect(e)) = e.data.as_deref() else {
                 panic!("no effect")
             };
             e.clone()
@@ -564,7 +564,7 @@ mod tests {
             let Value::Engine(e) = &stack[0] else {
                 panic!("{stack:?}")
             };
-            let Some(EngineData::Effect(e)) = w.engine(e.id) else {
+            let Some(EngineData::Effect(e)) = e.data.as_deref() else {
                 panic!("no effect")
             };
             e.clone()
@@ -673,7 +673,7 @@ mod tests {
             let Value::Engine(e) = &stack[0] else {
                 panic!("{stack:?}")
             };
-            let Some(EngineData::Effect(e)) = w.engine(e.id) else {
+            let Some(EngineData::Effect(e)) = e.data.as_deref() else {
                 panic!("no effect")
             };
             e.clone()
@@ -807,16 +807,13 @@ mod tests {
         /// Fixture: an effect type with no engine handler of its own.
         const KIND: i32 = 1000;
 
-        fn handle(w: &mut World) -> Value {
+        fn handle() -> Value {
             let e = EffectData {
                 kind: KIND,
                 id: 77,
                 ..EffectData::default()
             };
-            Value::Engine(Engine {
-                kind: EFFECT,
-                id: w.keep(EngineData::Effect(e)),
-            })
+            Value::Engine(Engine::new(EFFECT, EngineData::Effect(e)))
         }
 
         /// A world with the hero, one more active member and one in the pool alone.
@@ -855,7 +852,7 @@ mod tests {
         fn applyeffectonparty_0x00672200_each_member_gets_a_prepared_copy() {
             let (mut w, hero, a, _) = party();
             let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
-            let e = handle(&mut w);
+            let e = handle();
             apply(&mut w, hero, e, other, 0);
             for m in [hero, a] {
                 let on = held(&w, m);
@@ -871,7 +868,7 @@ mod tests {
         #[test]
         fn applyeffectonparty_0x00672200_every_copy_has_the_same_id() {
             let (mut w, hero, a, _) = party();
-            let e = handle(&mut w);
+            let e = handle();
             apply(&mut w, hero, e, hero, 0);
             assert_eq!((held(&w, hero)[0].id, held(&w, a)[0].id), (77, 77));
         }
@@ -880,7 +877,7 @@ mod tests {
         #[test]
         fn applyeffectonparty_0x00672200_the_creator_is_left_out_only_when_asked() {
             let (mut w, hero, a, _) = party();
-            let e = handle(&mut w);
+            let e = handle();
             apply(&mut w, hero, e.clone(), hero, 1);
             assert_eq!((held(&w, hero).len(), held(&w, a).len()), (0, 1));
             apply(&mut w, hero, e, hero, 0);
@@ -897,7 +894,7 @@ mod tests {
                 creator: hero,
                 ..crate::game::combat::aoe::AoeData::default()
             });
-            let e = handle(&mut w);
+            let e = handle();
             apply(&mut w, hero, e, aoe, 1);
             let on = held(&w, hero);
             assert_eq!((on.len(), on[0].creator, held(&w, a).len()), (1, hero, 1));
@@ -908,7 +905,7 @@ mod tests {
         fn applyeffectonparty_0x00672200_only_the_active_party_is_walked() {
             let (mut w, hero, _, pooled) = party();
             let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
-            let e = handle(&mut w);
+            let e = handle();
             apply(&mut w, stranger, e, stranger, 0);
             assert!(held(&w, pooled).is_empty() && held(&w, stranger).is_empty());
             assert_eq!(held(&w, hero).len(), 1);
@@ -935,7 +932,7 @@ mod tests {
             let elsewhere = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
             w.put_in_area(hero, here);
             w.put_in_area(a, elsewhere);
-            let e = handle(&mut w);
+            let e = handle();
             apply(&mut w, hero, e, hero, 1);
             assert_eq!((held(&w, hero).len(), held(&w, a).len()), (0, 1));
         }
@@ -960,9 +957,9 @@ mod tests {
             Value::Resource(Arc::from(s))
         }
 
-        fn effect(w: &World, v: &Value) -> EffectData {
+        fn effect(v: &Value) -> EffectData {
             let Value::Engine(e) = v else { panic!("{v:?}") };
-            let Some(EngineData::Effect(e)) = w.engine(e.id) else {
+            let Some(EngineData::Effect(e)) = e.data.as_deref() else {
                 panic!("no effect")
             };
             e.clone()
@@ -972,7 +969,7 @@ mod tests {
         fn made(w: &mut World, caller: u32, script: &str, vfx: i32) -> EffectData {
             let stack = call(w, caller, EFFECT_AREA_OF_EFFECT, &[I(7), res(script), I(vfx)]);
             assert_eq!(stack.len(), 1);
-            effect(w, &stack[0])
+            effect(&stack[0])
         }
 
         /// CGameEffect(5) at 0x00662700: an area-of-effect effect, with a new id of its own each time.
@@ -1035,7 +1032,7 @@ mod tests {
             let stack = call_counted(&mut w, hero, EFFECT_AREA_OF_EFFECT, &[I(7), res("s"), I(77)], 2);
             assert_eq!(stack.len(), 2);
             assert_eq!(stack[0], I(77));
-            let e = effect(&w, &stack[1]);
+            let e = effect(&stack[1]);
             assert_eq!(e.script.ints(), [7]);
             assert!(e.engine.ints().is_empty());
         }
@@ -1112,14 +1109,14 @@ mod tests {
         use crate::world::state::engine_structures::EngineData;
         use std::sync::Arc;
 
-        fn handle(w: &mut World, e: EffectData) -> Value {
-            let id = w.keep(EngineData::Effect(e));
-            E(Engine { kind: EFFECT, id })
+        fn handle(e: EffectData) -> Value {
+            let id = EngineData::Effect(e);
+            E(Engine::new(EFFECT, id))
         }
 
-        fn read(w: &World, v: &Value) -> EffectData {
+        fn read(v: &Value) -> EffectData {
             match v {
-                E(Engine { kind: EFFECT, id }) => match w.engine(*id) {
+                E(Engine { kind: EFFECT, data: id }) => match id.as_deref() {
                     Some(EngineData::Effect(e)) => e.clone(),
                     other => panic!("{other:?}"),
                 },
@@ -1147,11 +1144,11 @@ mod tests {
         fn seteffectenginevalue_0x00660650_pops_effect_index_then_value() {
             let mut w = World::default();
             let me = w.module();
-            let e = handle(&mut w, EffectData::default());
+            let e = handle(EffectData::default());
             let out = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(1), I(42)]);
             assert_eq!(out.len(), 1);
-            assert_eq!(read(&w, &out[0]).engine.ints(), [0, 42]);
-            let e = handle(&mut w, EffectData::default());
+            assert_eq!(read(&out[0]).engine.ints(), [0, 42]);
+            let e = handle(EffectData::default());
             let out = call_counted(
                 &mut w,
                 me,
@@ -1160,7 +1157,7 @@ mod tests {
                 3,
             );
             assert_eq!(out.len(), 1);
-            assert_eq!(read(&w, &out[0]).engine.vectors(), [Vec3::new(1.0, 2.0, 3.0)]);
+            assert_eq!(read(&out[0]).engine.vectors(), [Vec3::new(1.0, 2.0, 3.0)]);
         }
 
         /// SetInteger at 0x00660776 on effect+0x54: the engine's int list, the script's left as it was.
@@ -1168,18 +1165,15 @@ mod tests {
         fn seteffectenginevalue_0x00660650_sets_the_engine_integer() {
             let mut w = World::default();
             let me = w.module();
-            let e = handle(
-                &mut w,
-                EffectData {
-                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                        ints: vec![5],
-                        ..crate::game::data_arrays::Lists::default()
-                    }),
-                    ..EffectData::default()
-                },
-            );
+            let e = handle(EffectData {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+                    ints: vec![5],
+                    ..crate::game::data_arrays::Lists::default()
+                }),
+                ..EffectData::default()
+            });
             let out = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(0), I(9)]);
-            let d = read(&w, &out[0]);
+            let d = read(&out[0]);
             assert_eq!((d.engine.ints(), d.script.ints()), (&[9][..], &[5][..]));
         }
 
@@ -1188,18 +1182,15 @@ mod tests {
         fn seteffectenginevalue_0x00660650_sets_the_engine_float() {
             let mut w = World::default();
             let me = w.module();
-            let e = handle(
-                &mut w,
-                EffectData {
-                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                        floats: vec![5.0],
-                        ..crate::game::data_arrays::Lists::default()
-                    }),
-                    ..EffectData::default()
-                },
-            );
+            let e = handle(EffectData {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+                    floats: vec![5.0],
+                    ..crate::game::data_arrays::Lists::default()
+                }),
+                ..EffectData::default()
+            });
             let out = call(&mut w, me, SET_EFFECT_ENGINE_FLOAT, &[e, I(0), F(2.5)]);
-            let d = read(&w, &out[0]);
+            let d = read(&out[0]);
             assert_eq!((d.engine.floats(), d.script.floats()), (&[2.5][..], &[5.0][..]));
         }
 
@@ -1208,18 +1199,15 @@ mod tests {
         fn seteffectenginevalue_0x00660650_sets_the_engine_object() {
             let mut w = World::default();
             let me = w.module();
-            let e = handle(
-                &mut w,
-                EffectData {
-                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                        objects: vec![7],
-                        ..crate::game::data_arrays::Lists::default()
-                    }),
-                    ..EffectData::default()
-                },
-            );
+            let e = handle(EffectData {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+                    objects: vec![7],
+                    ..crate::game::data_arrays::Lists::default()
+                }),
+                ..EffectData::default()
+            });
             let out = call(&mut w, me, SET_EFFECT_ENGINE_OBJECT, &[e, I(0), O(33)]);
-            let d = read(&w, &out[0]);
+            let d = read(&out[0]);
             assert_eq!((d.engine.objects(), d.script.objects()), (&[33][..], &[7][..]));
         }
 
@@ -1228,16 +1216,13 @@ mod tests {
         fn seteffectenginevalue_0x00660650_sets_the_engine_vector() {
             let mut w = World::default();
             let me = w.module();
-            let e = handle(
-                &mut w,
-                EffectData {
-                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                        vectors: vec![Vec3::new(9.0, 9.0, 9.0)],
-                        ..crate::game::data_arrays::Lists::default()
-                    }),
-                    ..EffectData::default()
-                },
-            );
+            let e = handle(EffectData {
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+                    vectors: vec![Vec3::new(9.0, 9.0, 9.0)],
+                    ..crate::game::data_arrays::Lists::default()
+                }),
+                ..EffectData::default()
+            });
             let out = call_counted(
                 &mut w,
                 me,
@@ -1245,7 +1230,7 @@ mod tests {
                 &[e, I(0), F(6.0), F(5.0), F(4.0)],
                 3,
             );
-            let d = read(&w, &out[0]);
+            let d = read(&out[0]);
             assert_eq!(d.engine.vectors(), [Vec3::new(4.0, 5.0, 6.0)]);
             assert_eq!(d.script.vectors(), [Vec3::new(9.0, 9.0, 9.0)]);
         }
@@ -1256,14 +1241,14 @@ mod tests {
         fn seteffectenginevalue_0x00660650_grows_the_list_to_the_index() {
             let mut w = World::default();
             let me = w.module();
-            let e = handle(&mut w, EffectData::default());
+            let e = handle(EffectData::default());
             let e = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(0), I(4)]).remove(0);
             let e = call(&mut w, me, SET_EFFECT_ENGINE_INTEGER, &[e, I(3), I(8)]).remove(0);
-            assert_eq!(read(&w, &e).engine.ints(), [4, 0, 0, 8]);
+            assert_eq!(read(&e).engine.ints(), [4, 0, 0, 8]);
             let e = call(&mut w, me, SET_EFFECT_ENGINE_OBJECT, &[e, I(2), O(5)]).remove(0);
-            assert_eq!(read(&w, &e).engine.objects(), [0, 0, 5]);
+            assert_eq!(read(&e).engine.objects(), [0, 0, 5]);
             let e = call(&mut w, me, SET_EFFECT_ENGINE_FLOAT, &[e, I(1), F(1.5)]).remove(0);
-            assert_eq!(read(&w, &e).engine.floats(), [0.0, 1.5]);
+            assert_eq!(read(&e).engine.floats(), [0.0, 1.5]);
         }
 
         /// `JZ` at 0x00660754: a null effect has its index and value popped, nothing written, and the null pushed back
@@ -1302,14 +1287,14 @@ mod tests {
                 (SET_EFFECT_ENGINE_FLOAT, I(1)),
                 (SET_EFFECT_ENGINE_OBJECT, I(1)),
             ] {
-                let e = handle(&mut w, EffectData::default());
+                let e = handle(EffectData::default());
                 assert!(run(&mut w, command, &[e, I(0), wrong.clone()], 3).is_err(), "{command}");
                 assert!(
                     run(&mut w, command, &[null_effect(), I(0), wrong], 3).is_err(),
                     "{command} null"
                 );
             }
-            let e = handle(&mut w, EffectData::default());
+            let e = handle(EffectData::default());
             assert!(run(&mut w, SET_EFFECT_ENGINE_VECTOR, &[e, I(0), I(1), I(2), I(3)], 3).is_err());
         }
 
@@ -1328,7 +1313,7 @@ mod tests {
                 (SET_EFFECT_OBJECT, I(1)),
                 (SET_EFFECT_STRING, I(1)),
             ] {
-                let e = handle(&mut w, EffectData::default());
+                let e = handle(EffectData::default());
                 assert!(run(&mut w, command, &[e, I(0), wrong.clone()], 3).is_err(), "{command}");
                 assert!(
                     run(&mut w, command, &[null_effect(), I(0), wrong], 3).is_err(),
@@ -1583,11 +1568,11 @@ mod tests {
             call(w, caller, GET_CURRENT_EFFECT, &[])
         }
 
-        fn read(w: &World, v: &Value) -> Option<EffectData> {
-            let E(Engine { kind: EFFECT, id }) = v else {
+        fn read(v: &Value) -> Option<EffectData> {
+            let E(Engine { kind: EFFECT, data: id }) = v else {
                 panic!("an effect wanted, {v:?} found")
             };
-            match w.engine(*id) {
+            match id.as_deref() {
                 Some(EngineData::Effect(e)) => Some(e.clone()),
                 _ => None,
             }
@@ -1621,7 +1606,7 @@ mod tests {
             };
             with_event(&mut w, me, EVENT_APPLY, vec![applied(), second]);
             let out = current(&mut w, me);
-            let e = read(&w, &out[0]).expect("an effect, not the null one");
+            let e = read(&out[0]).expect("an effect, not the null one");
             assert_eq!((e.kind, e.id, e.script.ints().to_vec()), (1013, 42, vec![3, 4]));
         }
 
@@ -1632,7 +1617,7 @@ mod tests {
             let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
             with_event(&mut w, me, EVENT_REMOVE, vec![applied()]);
             let out = current(&mut w, me);
-            assert_eq!(read(&w, &out[0]).map(|e| e.id), Some(42));
+            assert_eq!(read(&out[0]).map(|e| e.id), Some(42));
         }
 
         /// `JNZ` at 0x0066054D, `TEST ECX,ECX` at 0x0066053E: another event's type, or no event, the null effect.
@@ -1661,7 +1646,7 @@ mod tests {
             let out = current(&mut w, me).remove(0);
             assert!(is_null(&mut w, me, out));
             let out = current(&mut w, other);
-            assert_eq!(read(&w, &out[0]).map(|e| e.id), Some(42));
+            assert_eq!(read(&out[0]).map(|e| e.id), Some(42));
         }
 
         /// An area's event (+0x3C4) and the module's (+0x390) are read as an object's.
@@ -1672,7 +1657,7 @@ mod tests {
             for o in [area, module] {
                 with_event(&mut w, o, EVENT_APPLY, vec![applied()]);
                 let out = current(&mut w, o);
-                assert_eq!(read(&w, &out[0]).map(|e| e.id), Some(42), "{o}");
+                assert_eq!(read(&out[0]).map(|e| e.id), Some(42), "{o}");
             }
         }
 
@@ -1718,7 +1703,7 @@ mod tests {
             assert_eq!(call(&mut w, me, IS_EFFECT_VALID, &[before]), [I(1)]);
             call(&mut w, me, SET_IS_CURRENT_EFFECT_VALID, &[I(0)]);
             let after = current(&mut w, me).remove(0);
-            assert!(read(&w, &after).is_some_and(|e| e.invalid));
+            assert!(read(&after).is_some_and(|e| e.invalid));
             assert_eq!(call(&mut w, me, IS_EFFECT_VALID, &[after]), [I(0)]);
             assert_eq!(w.effect_events.valid, Some(false));
         }
@@ -1787,10 +1772,10 @@ mod tests {
             assert_eq!(invalid(&w, me), Some(true));
             assert_eq!(w.effect_events.valid, Some(false));
             let copy = call(&mut w, me, GET_CURRENT_EFFECT, &[]).remove(0);
-            let &E(Engine { kind: EFFECT, id }) = &copy else {
+            let E(Engine { kind: EFFECT, data: id }) = &copy else {
                 panic!("an effect")
             };
-            assert!(matches!(w.engine(id), Some(EngineData::Effect(e)) if e.invalid && e.id == 42));
+            assert!(matches!(id.as_deref(), Some(EngineData::Effect(e)) if e.invalid && e.id == 42));
             assert_eq!(call(&mut w, me, IS_EFFECT_VALID, &[copy]), [I(0)]);
         }
 
@@ -1923,9 +1908,9 @@ mod tests {
         use crate::world::World;
         use crate::world::state::engine_structures::EngineData;
 
-        fn handle(w: &mut World, e: EffectData) -> Value {
-            let id = w.keep(EngineData::Effect(e));
-            E(Engine { kind: EFFECT, id })
+        fn handle(e: EffectData) -> Value {
+            let id = EngineData::Effect(e);
+            E(Engine::new(EFFECT, id))
         }
 
         fn ask(w: &mut World, v: Value) -> Vec<Value> {
@@ -1937,13 +1922,10 @@ mod tests {
         #[test]
         fn geteffectvalid_0x0065d290_pops_one_effect_and_pushes_one_int() {
             let (mut w, _) = world();
-            let v = handle(
-                &mut w,
-                EffectData {
-                    kind: 1000,
-                    ..EffectData::default()
-                },
-            );
+            let v = handle(EffectData {
+                kind: 1000,
+                ..EffectData::default()
+            });
             let out = ask(&mut w, v);
             assert_eq!(out.len(), 1);
             assert!(matches!(out[0], I(_)));
@@ -1960,7 +1942,7 @@ mod tests {
         #[test]
         fn geteffectvalid_0x0065d290_answers_0_for_type_0() {
             let (mut w, _) = world();
-            let v = handle(&mut w, EffectData::default());
+            let v = handle(EffectData::default());
             assert_eq!(ask(&mut w, v), [I(0)]);
         }
 
@@ -1968,14 +1950,11 @@ mod tests {
         #[test]
         fn geteffectvalid_0x0065d290_answers_0_for_an_effect_marked_invalid() {
             let (mut w, _) = world();
-            let v = handle(
-                &mut w,
-                EffectData {
-                    kind: 1000,
-                    invalid: true,
-                    ..EffectData::default()
-                },
-            );
+            let v = handle(EffectData {
+                kind: 1000,
+                invalid: true,
+                ..EffectData::default()
+            });
             assert_eq!(ask(&mut w, v), [I(0)]);
         }
 
@@ -1984,13 +1963,10 @@ mod tests {
         fn geteffectvalid_0x0065d290_answers_1_for_a_typed_effect_not_marked_invalid() {
             for kind in [1, 1000, -1] {
                 let (mut w, _) = world();
-                let v = handle(
-                    &mut w,
-                    EffectData {
-                        kind,
-                        ..EffectData::default()
-                    },
-                );
+                let v = handle(EffectData {
+                    kind,
+                    ..EffectData::default()
+                });
                 assert_eq!(ask(&mut w, v), [I(1)], "type {kind}");
             }
         }
@@ -2008,11 +1984,11 @@ mod tests {
                 }),
                 ..EffectData::default()
             };
-            let v = handle(&mut w, e.clone());
+            let v = handle(e.clone());
             assert_eq!(ask(&mut w, v.clone()), [I(1)]);
             assert_eq!(ask(&mut w, v.clone()), [I(1)]);
-            let E(Engine { id, .. }) = v else { unreachable!() };
-            let Some(EngineData::Effect(kept)) = w.engine(id) else {
+            let E(Engine { data: id, .. }) = v else { unreachable!() };
+            let Some(EngineData::Effect(kept)) = id.as_deref() else {
                 panic!("the effect is still kept");
             };
             assert_eq!(
@@ -2040,7 +2016,7 @@ mod tests {
         use crate::world::state::engine_structures::EngineData;
 
         /// An effect holding ints [5, 6], floats [1.5, 2.5], objects [7, 8] and strings ["a", "b"], kept by the world.
-        fn effect(w: &mut World) -> Value {
+        fn effect() -> Value {
             let e = EffectData {
                 kind: 1000,
                 script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
@@ -2052,8 +2028,8 @@ mod tests {
                 }),
                 ..EffectData::default()
             };
-            let id = w.keep(EngineData::Effect(e));
-            E(Engine { kind: EFFECT, id })
+            let id = EngineData::Effect(e);
+            E(Engine::new(EFFECT, id))
         }
 
         fn get(w: &mut World, command: u16, effect: Value, index: i32) -> Vec<Value> {
@@ -2069,7 +2045,7 @@ mod tests {
         #[test]
         fn get_effect_value_0x00651270_pops_the_effect_then_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e, 1), [I(6)]);
         }
 
@@ -2107,7 +2083,7 @@ mod tests {
         #[test]
         fn get_effect_value_0x00651270_reads_the_int_at_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e.clone(), 0), [I(5)]);
             assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e, 1), [I(6)]);
         }
@@ -2116,7 +2092,7 @@ mod tests {
         #[test]
         fn get_effect_value_0x00651270_reads_the_float_at_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             assert_eq!(get(&mut w, GET_EFFECT_FLOAT, e.clone(), 0), [F(1.5)]);
             assert_eq!(get(&mut w, GET_EFFECT_FLOAT, e, 1), [F(2.5)]);
         }
@@ -2125,7 +2101,7 @@ mod tests {
         #[test]
         fn get_effect_value_0x00651270_reads_the_object_at_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             assert_eq!(get(&mut w, GET_EFFECT_OBJECT, e.clone(), 0), [O(7)]);
             assert_eq!(get(&mut w, GET_EFFECT_OBJECT, e, 1), [O(8)]);
         }
@@ -2134,7 +2110,7 @@ mod tests {
         #[test]
         fn get_effect_value_0x00651270_reads_the_string_at_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             assert_eq!(get(&mut w, GET_EFFECT_STRING, e.clone(), 0), [s("a")]);
             assert_eq!(get(&mut w, GET_EFFECT_STRING, e, 1), [s("b")]);
         }
@@ -2144,7 +2120,7 @@ mod tests {
         #[test]
         fn get_effect_value_0x00651270_past_the_end_is_the_getters_default() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e.clone(), 2), [I(0)]);
             assert_eq!(get(&mut w, GET_EFFECT_FLOAT, e.clone(), 2), [F(0.0)]);
             assert_eq!(get(&mut w, GET_EFFECT_OBJECT, e.clone(), 2), [O(OBJECT_INVALID)]);
@@ -2155,7 +2131,7 @@ mod tests {
         #[test]
         fn get_effect_value_0x00651270_a_negative_index_is_past_the_end() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             assert_eq!(get(&mut w, GET_EFFECT_INTEGER, e.clone(), -1), [I(0)]);
             assert_eq!(get(&mut w, GET_EFFECT_FLOAT, e.clone(), -1), [F(0.0)]);
             assert_eq!(get(&mut w, GET_EFFECT_OBJECT, e.clone(), -1), [O(OBJECT_INVALID)]);
@@ -2166,11 +2142,11 @@ mod tests {
         #[test]
         fn get_effect_value_0x00651270_leaves_the_effect_as_it_was() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
-            let E(Engine { id, .. }) = e.clone() else {
+            let e = effect();
+            let E(Engine { data: id, .. }) = e.clone() else {
                 unreachable!()
             };
-            let before = match w.engine(id) {
+            let before = match id.as_deref() {
                 Some(EngineData::Effect(x)) => x.clone(),
                 _ => panic!("kept"),
             };
@@ -2183,7 +2159,7 @@ mod tests {
                 get(&mut w, c, e.clone(), 0);
                 get(&mut w, c, e.clone(), 5);
             }
-            match w.engine(id) {
+            match id.as_deref() {
                 Some(EngineData::Effect(x)) => assert_eq!(*x, before),
                 _ => panic!("kept"),
             }
@@ -2207,7 +2183,7 @@ mod tests {
         use crate::world::state::engine_structures::EngineData;
 
         /// An effect holding ints [5, 6], floats [1.5, 2.5], objects [7, 8] and strings ["a", "b"], kept by the world.
-        fn effect(w: &mut World) -> Value {
+        fn effect() -> Value {
             let e = EffectData {
                 kind: 1000,
                 script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
@@ -2219,18 +2195,18 @@ mod tests {
                 }),
                 ..EffectData::default()
             };
-            let id = w.keep(EngineData::Effect(e));
-            E(Engine { kind: EFFECT, id })
+            let id = EngineData::Effect(e);
+            E(Engine::new(EFFECT, id))
         }
 
         /// The effect a handle stands for.
-        fn read(w: &World, v: &Value) -> EffectData {
-            let E(Engine { kind: EFFECT, id }) = v else {
+        fn read(v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, data: id }) = v else {
                 panic!("an effect handle wanted, {v:?} found")
             };
-            match w.engine(*id) {
+            match id.as_deref() {
                 Some(EngineData::Effect(e)) => e.clone(),
-                _ => panic!("no effect kept for {id}"),
+                _ => panic!("not an effect: {id:?}"),
             }
         }
 
@@ -2251,45 +2227,45 @@ mod tests {
         #[test]
         fn set_effect_value_0x00651430_pops_the_effect_the_index_then_the_value() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             let out = set(&mut w, SET_EFFECT_INTEGER, e, 1, I(9));
-            assert_eq!(read(&w, &out).script.ints(), [5, 9]);
+            assert_eq!(read(&out).script.ints(), [5, 9]);
         }
 
         /// 0x006514D1 (`CDataArrays::SetInteger` 0x00A5B710): the int at the index.
         #[test]
         fn set_effect_value_0x00651430_sets_the_int_at_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             let out = set(&mut w, SET_EFFECT_INTEGER, e, 0, I(-3));
-            assert_eq!(read(&w, &out).script.ints(), [-3, 6]);
+            assert_eq!(read(&out).script.ints(), [-3, 6]);
         }
 
         /// 0x00651513 (`CDataArrays::SetFloat` 0x00A5B7D0): the float at the index.
         #[test]
         fn set_effect_value_0x00651430_sets_the_float_at_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             let out = set(&mut w, SET_EFFECT_FLOAT, e, 1, F(4.25));
-            assert_eq!(read(&w, &out).script.floats(), [1.5, 4.25]);
+            assert_eq!(read(&out).script.floats(), [1.5, 4.25]);
         }
 
         /// 0x0065154A (`CDataArrays::SetObject` 0x00A5B950): the object at the index.
         #[test]
         fn set_effect_value_0x00651430_sets_the_object_at_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             let out = set(&mut w, SET_EFFECT_OBJECT, e, 0, O(42));
-            assert_eq!(read(&w, &out).script.objects(), [42, 8]);
+            assert_eq!(read(&out).script.objects(), [42, 8]);
         }
 
         /// 0x006515A7 (`CDataArrays::SetString` 0x00A5BA10): the string at the index.
         #[test]
         fn set_effect_value_0x00651430_sets_the_string_at_the_index() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             let out = set(&mut w, SET_EFFECT_STRING, e, 1, s("z"));
-            assert_eq!(read(&w, &out).script.strings(), ["a", "z"]);
+            assert_eq!(read(&out).script.strings(), ["a", "z"]);
         }
 
         /// The resize to index + 1 (0x00A5B84F): past the end the array grows, the entries between zeroed, those there kept;
@@ -2297,39 +2273,39 @@ mod tests {
         #[test]
         fn set_effect_value_0x00651430_past_the_end_grows_the_array_with_zeros() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 4, I(1));
-            assert_eq!(read(&w, &out).script.ints(), [5, 6, 0, 0, 1]);
+            assert_eq!(read(&out).script.ints(), [5, 6, 0, 0, 1]);
             let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), 3, F(1.0));
-            assert_eq!(read(&w, &out).script.floats(), [1.5, 2.5, 0.0, 1.0]);
+            assert_eq!(read(&out).script.floats(), [1.5, 2.5, 0.0, 1.0]);
             let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), 3, O(1));
-            assert_eq!(read(&w, &out).script.objects(), [7, 8, 0, 1]);
+            assert_eq!(read(&out).script.objects(), [7, 8, 0, 1]);
             let out = set(&mut w, SET_EFFECT_STRING, e, 3, s("d"));
-            assert_eq!(read(&w, &out).script.strings(), ["a", "b", "", "d"]);
+            assert_eq!(read(&out).script.strings(), ["a", "b", "", "d"]);
         }
 
         /// An index inside the array (the JC at 0x00A5B849 skips the resize) replaces that entry alone.
         #[test]
         fn set_effect_value_0x00651430_inside_replaces_one_entry_and_keeps_the_length() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             let out = set(&mut w, SET_EFFECT_OBJECT, e, 1, O(3));
-            assert_eq!(read(&w, &out).script.objects(), [7, 3]);
+            assert_eq!(read(&out).script.objects(), [7, 3]);
         }
 
         /// An index of -1: the resize to 0 empties the array; the value goes to the shared default slot (0x00A5B86F).
         #[test]
         fn set_effect_value_0x00651430_minus_one_empties_the_array() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
+            let e = effect();
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), -1, I(9));
-            assert!(read(&w, &out).script.ints().is_empty());
+            assert!(read(&out).script.ints().is_empty());
             let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), -1, F(9.0));
-            assert!(read(&w, &out).script.floats().is_empty());
+            assert!(read(&out).script.floats().is_empty());
             let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), -1, O(9));
-            assert!(read(&w, &out).script.objects().is_empty());
+            assert!(read(&out).script.objects().is_empty());
             let out = set(&mut w, SET_EFFECT_STRING, e, -1, s("x"));
-            assert!(read(&w, &out).script.strings().is_empty());
+            assert!(read(&out).script.strings().is_empty());
         }
 
         /// The null effect: the value popped, nothing written (the JZ to 0x006515BD), the null pushed back (0x006515CA).
@@ -2347,22 +2323,22 @@ mod tests {
         #[test]
         fn copy_game_defined_structure_0x00674af0_copies_an_effect_apart_from_the_original() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
-            let before = read(&w, &e);
+            let e = effect();
+            let before = read(&e);
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(42));
-            assert_eq!(read(&w, &out).script.ints(), [42, 6]);
-            assert_eq!(read(&w, &e), before);
-            assert_eq!(read(&w, &e).script.ints(), [5, 6]);
+            assert_eq!(read(&out).script.ints(), [42, 6]);
+            assert_eq!(read(&e), before);
+            assert_eq!(read(&e).script.ints(), [5, 6]);
         }
 
         /// Each command writes its own array alone.
         #[test]
         fn set_effect_value_0x00651430_writes_only_its_own_array() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
-            let before = read(&w, &e);
+            let e = effect();
+            let before = read(&e);
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(0));
-            let out = read(&w, &out);
+            let out = read(&out);
             assert_eq!(
                 (&out.script.floats(), &out.script.objects(), &out.script.strings()),
                 (
@@ -2372,7 +2348,7 @@ mod tests {
                 )
             );
             let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), 0, F(0.0));
-            let out = read(&w, &out);
+            let out = read(&out);
             assert_eq!(
                 (&out.script.ints(), &out.script.objects(), &out.script.strings()),
                 (
@@ -2382,13 +2358,13 @@ mod tests {
                 )
             );
             let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), 0, O(0));
-            let out = read(&w, &out);
+            let out = read(&out);
             assert_eq!(
                 (&out.script.ints(), &out.script.floats(), &out.script.strings()),
                 (&before.script.ints(), &before.script.floats(), &before.script.strings())
             );
             let out = set(&mut w, SET_EFFECT_STRING, e, 0, s(""));
-            let out = read(&w, &out);
+            let out = read(&out);
             assert_eq!(
                 (&out.script.ints(), &out.script.floats(), &out.script.objects()),
                 (&before.script.ints(), &before.script.floats(), &before.script.objects())
@@ -2399,11 +2375,11 @@ mod tests {
         #[test]
         fn set_effect_value_0x00651430_leaves_the_given_effect_as_it_was() {
             let (mut w, _) = world();
-            let e = effect(&mut w);
-            let before = read(&w, &e);
+            let e = effect();
+            let before = read(&e);
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(77));
-            assert_eq!(read(&w, &e), before);
-            assert_eq!(read(&w, &out).script.ints(), [77, 6]);
+            assert_eq!(read(&e), before);
+            assert_eq!(read(&out).script.ints(), [77, 6]);
         }
     }
 
@@ -2452,13 +2428,13 @@ mod tests {
             out.remove(0)
         }
 
-        fn read(w: &World, v: &Value) -> EffectData {
-            let E(Engine { kind: EFFECT, id }) = v else {
+        fn read(v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, data: id }) = v else {
                 panic!("an effect handle wanted, {v:?} found")
             };
-            match w.engine(*id) {
+            match id.as_deref() {
                 Some(EngineData::Effect(e)) => e.clone(),
-                _ => panic!("no effect kept for {id}"),
+                _ => panic!("not an effect: {id:?}"),
             }
         }
 
@@ -2474,7 +2450,7 @@ mod tests {
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             set_local(&mut w, c, "E", stored());
             let v = get(&mut w, c, "E");
-            assert_eq!(read(&w, &v), stored());
+            assert_eq!(read(&v), stored());
         }
 
         /// No object of that id (`JZ` at 0x00657721): the null effect, which reads as not valid, type -1, creator invalid.
@@ -2513,7 +2489,7 @@ mod tests {
             assert_eq!(ask(&mut w, GET_EFFECT_TYPE, v.clone()), I(1000));
             assert_eq!(ask(&mut w, GET_EFFECT_ID, v.clone()), I(7));
             assert_eq!(ask(&mut w, GET_EFFECT_CREATOR, v.clone()), O(5));
-            assert_eq!(read(&w, &v).script.ints(), [3]);
+            assert_eq!(read(&v).script.ints(), [3]);
         }
 
         /// No variable of that name: a new `CGameEffect(0)` (0x0070328B), type 0, id 0 (no id taken, `JZ` at 0x00A6531F),
@@ -2559,7 +2535,7 @@ mod tests {
             full.engine.set_ints(vec![0, 0, 8]);
             set_local(&mut w, c, "E", full.clone());
             let v = get(&mut w, c, "E");
-            assert_eq!(read(&w, &v), full);
+            assert_eq!(read(&v), full);
         }
 
         /// FindVariable asks type 10 (0x00703238): a local of the same name of another type is not an effect, so the new
@@ -2576,7 +2552,7 @@ mod tests {
             for name in ["I", "F", "S", "O"] {
                 let v = get(&mut w, c, name);
                 assert_ne!(v, null_effect(), "{name}");
-                let e = read(&w, &v);
+                let e = read(&v);
                 assert_eq!((e.kind, e.id, e.creator), (0, 0, OBJECT_INVALID), "{name}");
             }
         }
@@ -2592,7 +2568,7 @@ mod tests {
             call(&mut w, hero, SET_EFFECT_INTEGER, &[v, I(0), I(99)]);
             assert_eq!(w.get(c).unwrap().locals.effects["E"], stored());
             let again = get(&mut w, c, "E");
-            assert_eq!(read(&w, &again).script.ints(), [3]);
+            assert_eq!(read(&again).script.ints(), [3]);
         }
 
         /// Each object its own table: a name set on one is not found on another.
@@ -2603,7 +2579,7 @@ mod tests {
             let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
             set_local(&mut w, a, "E", stored());
             let v = get(&mut w, b, "E");
-            assert_eq!(read(&w, &v).kind, 0);
+            assert_eq!(read(&v).kind, 0);
         }
 
         /// An area (type 4, +0x260 at 0x00657733) and the module (type 3, +0x394 at 0x00657746) have their own tables.
@@ -2615,9 +2591,9 @@ mod tests {
             let in_module = EffectData { id: 8, ..stored() };
             set_local(&mut w, module, "E", in_module.clone());
             let v = get(&mut w, area, "E");
-            assert_eq!(read(&w, &v), stored());
+            assert_eq!(read(&v), stored());
             let v = get(&mut w, module, "E");
-            assert_eq!(read(&w, &v), in_module);
+            assert_eq!(read(&v), in_module);
         }
     }
 
@@ -2669,18 +2645,18 @@ mod tests {
             }
         }
 
-        fn handle(w: &mut World, e: EffectData) -> Value {
-            let id = w.keep(EngineData::Effect(e));
-            E(Engine { kind: EFFECT, id })
+        fn handle(e: EffectData) -> Value {
+            let id = EngineData::Effect(e);
+            E(Engine::new(EFFECT, id))
         }
 
-        fn read(w: &World, v: &Value) -> EffectData {
-            let E(Engine { kind: EFFECT, id }) = v else {
+        fn read(v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, data: id }) = v else {
                 panic!("an effect handle wanted, {v:?} found")
             };
-            match w.engine(*id) {
+            match id.as_deref() {
                 Some(EngineData::Effect(e)) => e.clone(),
-                _ => panic!("no effect kept for {id}"),
+                _ => panic!("not an effect: {id:?}"),
             }
         }
 
@@ -2715,7 +2691,7 @@ mod tests {
         fn get(w: &mut World, object: u32, name: &str) -> EffectData {
             let hero = w.hero();
             let v = call(w, hero, GET_LOCAL_EFFECT, &[O(object), Value::String(name.into())]).remove(0);
-            read(w, &v)
+            read(&v)
         }
 
         /// 0x0065784B, 0x00657876, 0x006578A7: the object, the name, then the effect popped; nothing pushed, the 7 under
@@ -2724,7 +2700,7 @@ mod tests {
         fn set_local_effect_0x00657800_pops_object_name_effect_and_pushes_nothing() {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             assert_eq!(set(&mut w, c, "E", &e, None), [I(7)]);
             assert_eq!(w.get(c).unwrap().locals.effects["E"], effect());
         }
@@ -2736,7 +2712,7 @@ mod tests {
             w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             let unknown = 0x0012_3456;
             assert!(w.get(unknown).is_none());
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             assert_eq!(set(&mut w, unknown, "E", &e, None), [I(7)]);
             assert!(w.get(unknown).is_none());
             for id in w.ids() {
@@ -2749,7 +2725,7 @@ mod tests {
         #[test]
         fn set_local_effect_0x00657800_only_objects_with_a_table_keep_it() {
             let (mut w, area) = world();
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
                 let o = w.add(kind, "o", "o", area, Vec3::ZERO);
                 w.get_mut(o)
@@ -2784,14 +2760,14 @@ mod tests {
                 .locals
                 .effects
                 .insert("KNOWN".into(), EffectData::default());
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             set(&mut w, c, "NEW", &e, Some(&Declared));
             set(&mut w, c, "KNOWN", &e, Some(&Declared));
             let locals = &w.get(c).unwrap().locals.effects;
             assert!(!locals.contains_key("NEW"));
             assert_eq!(locals["KNOWN"], effect());
             let second = EffectData { id: 8, ..effect() };
-            let e2 = handle(&mut w, second.clone());
+            let e2 = handle(second.clone());
             set(&mut w, c, "KNOWN", &e2, Some(&Declared));
             assert_eq!(w.get(c).unwrap().locals.effects["KNOWN"], second);
         }
@@ -2802,7 +2778,7 @@ mod tests {
         fn set_local_effect_0x00657800_stores_a_copy() {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             set(&mut w, c, "E", &e, None);
             let hero = w.hero();
             call(&mut w, hero, SET_EFFECT_INTEGER, &[e, I(0), I(99)]);
@@ -2834,7 +2810,7 @@ mod tests {
                 ..EffectData::default()
             };
             full.engine.set_ints(vec![0, 0, 8]);
-            let e = handle(&mut w, full.clone());
+            let e = handle(full.clone());
             set(&mut w, c, "E", &e, None);
             assert_eq!(w.get(c).unwrap().locals.effects["E"], full);
             assert_eq!(get(&mut w, c, "E"), full);
@@ -2855,14 +2831,14 @@ mod tests {
                 }),
                 ..effect()
             };
-            let first = handle(&mut w, old);
+            let first = handle(old);
             set(&mut w, c, "E", &first, None);
             let new = EffectData {
                 id: 20,
                 kind: 1001,
                 ..EffectData::default()
             };
-            let second = handle(&mut w, new.clone());
+            let second = handle(new.clone());
             set(&mut w, c, "E", &second, None);
             assert_eq!(get(&mut w, c, "E"), new);
         }
@@ -2874,7 +2850,7 @@ mod tests {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             assert!(w.get(c).unwrap().locals.effects.is_empty());
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             set(&mut w, c, "NEW", &e, None);
             assert_eq!(w.get(c).unwrap().locals.effects["NEW"], effect());
         }
@@ -2886,7 +2862,7 @@ mod tests {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             w.get_mut(c).unwrap().locals.ints.declare("E".into(), 9);
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             set(&mut w, c, "E", &e, Some(&Declared));
             let hero = w.hero();
             assert!(!w.get(c).unwrap().locals.effects.contains_key("E"));
@@ -2944,9 +2920,9 @@ mod tests {
             }
         }
 
-        fn handle(w: &mut World, e: EffectData) -> Value {
-            let id = w.keep(EngineData::Effect(e));
-            E(Engine { kind: EFFECT, id })
+        fn handle(e: EffectData) -> Value {
+            let id = EngineData::Effect(e);
+            E(Engine::new(EFFECT, id))
         }
 
         /// The getter run on `v`: the whole stack it leaves.
@@ -2960,7 +2936,7 @@ mod tests {
         fn get_effect_property_0x0065c270_pops_the_effect_and_pushes_one_value() {
             let (mut w, _) = world();
             for command in GETTERS {
-                let v = handle(&mut w, effect());
+                let v = handle(effect());
                 assert_eq!(ask(&mut w, command, v).len(), 1, "{command}");
             }
         }
@@ -2980,7 +2956,7 @@ mod tests {
                 (GET_EFFECT_ABILITY_ID, I(77)),
             ];
             for (command, value) in want {
-                let v = handle(&mut w, effect());
+                let v = handle(effect());
                 assert_eq!(ask(&mut w, command, v), [value], "{command}");
             }
         }
@@ -2990,7 +2966,7 @@ mod tests {
         fn get_effect_property_0x0065c270_only_the_creator_is_an_object() {
             let (mut w, _) = world();
             for command in GETTERS {
-                let v = handle(&mut w, effect());
+                let v = handle(effect());
                 let out = ask(&mut w, command, v);
                 if command == GET_EFFECT_CREATOR {
                     assert!(matches!(out[0], O(_)), "{command}: {out:?}");
@@ -3031,13 +3007,13 @@ mod tests {
         use crate::world::state::engine_structures::EngineData;
         use crate::world::state::object::ObjectType;
 
-        fn read(w: &World, v: &Value) -> EffectData {
-            let E(Engine { kind: EFFECT, id }) = v else {
+        fn read(v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, data: id }) = v else {
                 panic!("an effect handle wanted, {v:?} found")
             };
-            match w.engine(*id) {
+            match id.as_deref() {
                 Some(EngineData::Effect(e)) => e.clone(),
-                _ => panic!("no effect kept for {id}"),
+                _ => panic!("not an effect: {id:?}"),
             }
         }
 
@@ -3053,7 +3029,7 @@ mod tests {
             let hero = w.hero();
             let out = effect(&mut w, hero, 1013);
             assert_eq!(out.len(), 1);
-            assert_eq!(read(&w, &out[0]).kind, 1013);
+            assert_eq!(read(&out[0]).kind, 1013);
         }
 
         /// The constructor (0x00A652A0): a non-zero type takes the next id, so two in a row are consecutive; type 0 takes
@@ -3064,11 +3040,11 @@ mod tests {
             let hero = w.hero();
             let a = effect(&mut w, hero, 1).remove(0);
             let b = effect(&mut w, hero, 2).remove(0);
-            let (a, b) = (read(&w, &a).id, read(&w, &b).id);
+            let (a, b) = (read(&a).id, read(&b).id);
             assert_eq!(b, a + 1);
             let last = w.effect_events.last_id;
             let z = effect(&mut w, hero, 0).remove(0);
-            assert_eq!(read(&w, &z).id, 0);
+            assert_eq!(read(&z).id, 0);
             assert_eq!(w.effect_events.last_id, last);
         }
 
@@ -3105,7 +3081,7 @@ mod tests {
                 call(&mut w, hero, IS_EFFECT_VALID, std::slice::from_ref(&typed)),
                 [I(1)]
             );
-            let e = read(&w, &typed);
+            let e = read(&typed);
             assert_eq!((e.duration_type, e.ability), (0, 0));
             assert!(
                 e.script.ints().is_empty()
@@ -3150,18 +3126,18 @@ mod tests {
             }
         }
 
-        fn handle(w: &mut World, e: EffectData) -> Value {
-            let id = w.keep(EngineData::Effect(e));
-            E(Engine { kind: EFFECT, id })
+        fn handle(e: EffectData) -> Value {
+            let id = EngineData::Effect(e);
+            E(Engine::new(EFFECT, id))
         }
 
-        fn read(w: &World, v: &Value) -> EffectData {
-            let E(Engine { kind: EFFECT, id }) = v else {
+        fn read(v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, data: id }) = v else {
                 panic!("an effect handle wanted, {v:?} found")
             };
-            match w.engine(*id) {
+            match id.as_deref() {
                 Some(EngineData::Effect(e)) => e.clone(),
-                _ => panic!("no effect kept for {id}"),
+                _ => panic!("not an effect: {id:?}"),
             }
         }
 
@@ -3182,7 +3158,7 @@ mod tests {
                 (SET_EFFECT_CREATOR, O(3)),
                 (SET_EFFECT_ABILITY_ID, I(4)),
             ] {
-                let e = handle(&mut w, effect());
+                let e = handle(effect());
                 let out = set(&mut w, command, e, value);
                 assert_eq!(out.len(), 1, "{command}");
                 assert!(matches!(out[0], E(Engine { kind: EFFECT, .. })), "{command}: {out:?}");
@@ -3222,9 +3198,9 @@ mod tests {
                 ),
             ];
             for (command, value, want) in cases {
-                let e = handle(&mut w, effect());
+                let e = handle(effect());
                 let out = set(&mut w, command, e, value);
-                assert_eq!(read(&w, &out[0]), want, "{command}");
+                assert_eq!(read(&out[0]), want, "{command}");
             }
         }
 
@@ -3233,7 +3209,7 @@ mod tests {
         #[test]
         fn set_effect_property_0x0065c360_pushes_a_copy() {
             let (mut w, _) = world();
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             let out = set(&mut w, SET_EFFECT_CREATOR, e.clone(), O(9)).remove(0);
             let hero = w.hero();
             assert_eq!(
@@ -3241,7 +3217,7 @@ mod tests {
                 [O(55)]
             );
             assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[out]), [O(9)]);
-            assert_eq!(read(&w, &e), effect());
+            assert_eq!(read(&e), effect());
         }
 
         /// A null effect (`JZ` at 0x0065C3D8): the value popped all the same, nothing written, the null pushed back.
@@ -3264,15 +3240,15 @@ mod tests {
             let (mut w, _) = world();
             let unknown = 0x0012_3456;
             assert!(w.get(unknown).is_none());
-            let e = handle(&mut w, effect());
+            let e = handle(effect());
             let out = set(&mut w, SET_EFFECT_ABILITY_ID, e, I(-5)).remove(0);
-            assert_eq!(read(&w, &out).ability, -5);
-            let e = handle(&mut w, effect());
+            assert_eq!(read(&out).ability, -5);
+            let e = handle(effect());
             let out = set(&mut w, SET_EFFECT_FLAGS, e, I(-1)).remove(0);
-            assert_eq!(read(&w, &out).flags, -1);
-            let e = handle(&mut w, effect());
+            assert_eq!(read(&out).flags, -1);
+            let e = handle(effect());
             let out = set(&mut w, SET_EFFECT_CREATOR, e, O(unknown)).remove(0);
-            assert_eq!(read(&w, &out).creator, unknown);
+            assert_eq!(read(&out).creator, unknown);
         }
     }
 }

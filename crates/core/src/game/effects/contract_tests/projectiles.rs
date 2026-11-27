@@ -74,7 +74,12 @@ fn script_location(e: EventData, index: i32) -> Vec3 {
     let event = crate::scripting::delivery::functions(&mut w).event_value(e);
     let (answer, _) = cmd(&mut w, None, caller, GET_EVENT_LOCATION, &[event, I(index)]);
     match &answer[..] {
-        [Value::Engine(Engine { kind: LOCATION, id })] => match w.engine(*id) {
+        [
+            Value::Engine(Engine {
+                kind: LOCATION,
+                data: id,
+            }),
+        ] => match id.as_deref() {
             Some(EngineData::Location(l)) => l.position,
             other => panic!("{other:?}"),
         },
@@ -411,20 +416,14 @@ fn ended_on() -> (World, u32, u32, u32) {
     (w, creature, placeable, waypoint)
 }
 
-/// A location kept for a script, in `area` at `at`.
-fn location(w: &mut World, area: u32, at: Vec3) -> Value {
-    rule(w, None, |f| {
-        crate::game::commands::script_commands::keep_location(
-            f.game.world,
-            crate::game::commands::Location {
-                area,
-                position: at,
-                facing: 0.0,
-                orientation: None,
-            },
-        )
+/// A location as a script holds it, in `area` at `at`.
+fn location(area: u32, at: Vec3) -> Value {
+    crate::game::commands::script_commands::location_value(crate::game::commands::Location {
+        area,
+        position: at,
+        facing: 0.0,
+        orientation: None,
     })
-    .0
 }
 
 /// A world with an area and a creature in it, the caller of SetIndividualImpactAOEEvent: (world, area, caller).
@@ -1792,7 +1791,7 @@ fn a_held_projectile_hangs_along_the_nodes_z_by_its_offset() {
 #[test]
 fn set_individual_impact_aoe_event_pops_five_and_pushes_nothing() {
     let (mut w, area, me) = impact_caller();
-    let l = location(&mut w, area, Vec3::ZERO);
+    let l = location(area, Vec3::ZERO);
     let args = [O(me), O(me), I(12), l, I(0)];
     let mut ops = vec![Op::Const(I(7))];
     ops.extend(args.iter().rev().cloned().map(Op::Const));
@@ -1812,7 +1811,7 @@ fn the_individual_impact_is_queued_to_the_caller_with_its_arguments() {
     let (mut w, area, me) = impact_caller();
     let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let them = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
-    let l = location(&mut w, area, Vec3::new(1.0, 2.0, 3.0));
+    let l = location(area, Vec3::new(1.0, 2.0, 3.0));
     cmd(
         &mut w,
         None,
@@ -1847,7 +1846,7 @@ fn the_individual_impact_is_due_its_base_delay_and_one_draw_later() {
     /// The first draw below 150 of the world's stream from its launch state (`Randoms::default`), ms.
     const FIRST_DRAW_MS: i32 = 0;
     let (mut w, area, me) = impact_caller();
-    let l = location(&mut w, area, Vec3::ZERO);
+    let l = location(area, Vec3::ZERO);
     let (start, start_ms) = (w.now, w.world_ms());
     cmd(
         &mut w,
@@ -1877,7 +1876,7 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
     // (case, the clock put at the day's start, due at once)
     for (case, at_start, at_once) in [("in the day", false, true), ("at the day's start", true, false)] {
         let (mut w, area, me) = impact_caller();
-        let l = location(&mut w, area, Vec3::new(1.0, 2.0, 3.0));
+        let l = location(area, Vec3::new(1.0, 2.0, 3.0));
         if at_start {
             let (day, _) = w.world_timer();
             w.set_clocks(day, 0, 0.0);
@@ -1902,7 +1901,7 @@ fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
 #[test]
 fn the_individual_impact_is_saved_and_given_as_the_named_script_event() {
     let (mut w, area, me) = impact_caller();
-    let l = location(&mut w, area, Vec3::ZERO);
+    let l = location(area, Vec3::ZERO);
     cmd(
         &mut w,
         None,

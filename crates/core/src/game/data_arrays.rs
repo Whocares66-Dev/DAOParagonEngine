@@ -93,7 +93,28 @@ fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
     }
 }
 
+/// Two of `CDataArrays::Equals`' lists (0x00A5A3A0) equal: a list one side has and the other has not makes them unequal;
+/// two of one length are equal element by element (a string's text exactly, `ECString::operator!=`; a vector's x, y
+/// and z and a quaternion's four, each exactly, a NaN unequal); two of different lengths are passed over as equal (the
+/// length test's `JNZ` goes to the next list, 0x00A5A402, 0x00A5A4CE). A list here is had once written, so had is not
+/// empty.
+pub(crate) fn script_lists_equal<T: PartialEq>(a: &[T], b: &[T]) -> bool {
+    a.is_empty() == b.is_empty() && (a.len() != b.len() || a == b)
+}
+
 impl DataArrays {
+    /// Whether two blocks are equal as `CDataArrays::Equals` (0x00A5A3A0) finds them: list by list, the flags, floats,
+    /// integers, objects, strings, vectors, then quaternions, each by [`script_lists_equal`].
+    pub fn script_equals(&self, other: &Self) -> bool {
+        script_lists_equal(&self.flags, &other.flags)
+            && script_lists_equal(&self.floats, &other.floats)
+            && script_lists_equal(&self.ints, &other.ints)
+            && script_lists_equal(&self.objects, &other.objects)
+            && script_lists_equal(&self.strings, &other.strings)
+            && script_lists_equal(&self.vectors, &other.vectors)
+            && script_lists_equal(&self.quaternions, &other.quaternions)
+    }
+
     /// The block as a save holds it, list by list.
     pub fn to_lists(&self) -> Lists {
         self.clone().into()

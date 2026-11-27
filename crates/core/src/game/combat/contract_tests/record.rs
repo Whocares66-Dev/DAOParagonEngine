@@ -163,9 +163,8 @@ fn kept_ids(w: &World, attacker: u32) -> Vec<i32> {
 /// SetAttackResult(attacker, 1, main, `result2`, off): a hit with `main`, and `off` with `result2` (the null effect for
 /// none).
 fn set_attack_result(w: &mut World, attacker: u32, main: EffectData, result2: i32, off: Option<EffectData>) {
-    let mut handle = |e: Option<EffectData>| {
-        let id = e.map_or(0, |e| w.keep(EngineData::Effect(e)));
-        Value::Engine(Engine { kind: EFFECT, id })
+    let handle = |e: Option<EffectData>| {
+        Value::Engine(e.map_or(Engine::null(EFFECT), |e| Engine::new(EFFECT, EngineData::Effect(e))))
     };
     let (main, off) = (handle(Some(main)), handle(off));
     call(

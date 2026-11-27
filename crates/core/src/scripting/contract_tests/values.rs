@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::scripting::value::Kind;
+use crate::test_support::structure;
 
 /// The int array's tag, and the other element types' (`ScriptArray::ElementType` 0x00A2D010: 0x40 to 0x44, 0x50 and up a
 /// structure's, the tag less 0x40).
@@ -20,11 +21,6 @@ const EFFECT: u8 = 0x13;
 const EVENT: u8 = 0x10;
 /// The highest index a script may store or read (`JA` at 0x00A2EC80 and 0x00A2F8D5).
 const INDEX_MAX: i32 = 0x400;
-
-/// A structure cell of `kind` and handle `id`.
-fn structure(kind: u8, id: u64) -> Value {
-    Value::Engine(Engine { kind, id })
-}
 
 /// The instructions of `a[index] = value` on the array at the stack's top.
 fn store(value: Value, index: i32) -> Vec<Op> {

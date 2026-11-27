@@ -896,17 +896,15 @@ mod commands_tests {
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let shown = |w: &mut World, on: bool| {
             w.interface.loot_shimmer = on;
-            let id = w.keep(crate::world::state::engine_structures::EngineData::Effect(
-                crate::game::effects::EffectData {
-                    kind: 2,
-                    script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                        ints: vec![77],
-                        ..crate::game::data_arrays::Lists::default()
-                    }),
-                    ..Default::default()
-                },
-            ));
-            let effect = E(crate::scripting::value::Engine { kind: 0x13, id });
+            let id = crate::world::state::engine_structures::EngineData::Effect(crate::game::effects::EffectData {
+                kind: 2,
+                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
+                    ints: vec![77],
+                    ..crate::game::data_arrays::Lists::default()
+                }),
+                ..Default::default()
+            });
+            let effect = E(crate::scripting::value::Engine::new(0x13, id));
             call(
                 w,
                 hero,

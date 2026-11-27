@@ -155,10 +155,10 @@ pub(crate) fn impact_effect(world: &mut World, attacker: u32, id: i32) -> Effect
         GET_ATTACK_IMPACT_DAMAGE_EFFECT,
         &[Value::Object(attacker), Value::Int(id)],
     );
-    let Value::Engine(Engine { kind: EFFECT, id }) = stack[0] else {
+    let Value::Engine(Engine { kind: EFFECT, data: id }) = &stack[0] else {
         panic!("{stack:?}")
     };
-    let Some(EngineData::Effect(e)) = world.engine(id) else {
+    let Some(EngineData::Effect(e)) = id.as_deref() else {
         panic!("no effect")
     };
     e.clone()

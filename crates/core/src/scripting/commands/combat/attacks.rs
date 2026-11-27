@@ -22,9 +22,9 @@ impl Functions<'_> {
         // off hand the same at 0x0065DFAC-0x0065E008.
         let attacker = m.pop_object()?;
         let result1 = m.pop_int()?;
-        let effect1 = script_commands::pop_effect(self.game.world, m)?;
+        let effect1 = script_commands::pop_effect(m)?;
         let result2 = m.pop_int()?;
-        let effect2 = script_commands::pop_effect(self.game.world, m)?;
+        let effect2 = script_commands::pop_effect(m)?;
         let Some(o) = self.game.world.get_mut(attacker) else {
             return Ok(());
         };
@@ -83,8 +83,8 @@ impl Functions<'_> {
             .creature_mut(attacker)
             .and_then(|o| o.combat.take_impact_effect(id))
             .unwrap_or_default();
-        let kept = self.game.world.keep(EngineData::Effect(e));
-        m.push(Value::Engine(Engine { kind: EFFECT, id: kept }));
+        let kept = EngineData::Effect(e);
+        m.push(Value::Engine(Engine::new(EFFECT, kept)));
         Ok(())
     }
 }
