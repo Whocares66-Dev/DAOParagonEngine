@@ -962,22 +962,25 @@ impl Machine {
         Ok(same)
     }
 
-    /// Pops two numbers and pushes how they order by `f`.
+    /// Pops two numbers and pushes how they order by `f`. Two floats with a NaN among them are unordered, and every
+    /// ordering then pushes 0: GEQ, GT, LT and LEQ (0x0D to 0x10) test the x87 flags of `FCOMPP` (0x00A311A6,
+    /// 0x00A311E6, 0x00A31203, 0x00A311BF) so that the unordered case, C0, C2 and C3 all set, takes the push of 0
+    /// (0x00A30EDC's `JNP`, 0x00A3120A's `JNE`, 0x00A311C6's `JE` not taken), and the run goes on.
     fn compare(&mut self, pair: Pair, f: impl Fn(std::cmp::Ordering) -> bool) -> Result<(), String> {
         let order = match pair {
             Pair::IntInt => {
                 let b = self.pop_int()?;
                 let a = self.pop_int()?;
-                a.cmp(&b)
+                Some(a.cmp(&b))
             }
             Pair::FloatFloat => {
                 let b = self.pop_float()?;
                 let a = self.pop_float()?;
-                a.partial_cmp(&b).ok_or("a comparison with NaN")?
+                a.partial_cmp(&b)
             }
             other => return Err(format!("an order of {other:?}")),
         };
-        self.stack.push(Value::Int(i32::from(f(order))));
+        self.stack.push(Value::Int(i32::from(order.is_some_and(f))));
         Ok(())
     }
 

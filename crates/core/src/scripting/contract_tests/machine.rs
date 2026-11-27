@@ -181,6 +181,37 @@ fn a_division_by_a_nan_or_a_float_not_zero_goes_on() {
     assert_eq!(floats[1..], [1.0, 2.0, 3.0, 0.5, 1.0, 1.5]);
 }
 
+/// When a script orders two floats of which either is a NaN, the machine shall immediately push 0 for each of GEQ, GT,
+/// LT and LEQ and go on; two floats in order are ordered. [RunScriptChunk 0x00A301B0: `FCOMPP` at 0x00A311A6,
+/// 0x00A311E6, 0x00A31203 and 0x00A311BF, the unordered flags taking the push of 0 at 0x00A30EE2]
+#[test]
+fn an_order_with_a_nan_is_false_and_the_run_goes_on() {
+    let orders: [(&str, fn(Pair) -> Op, [i32; 2]); 4] = [
+        ("GEQ", Op::Geq, [1, 0]),
+        ("GT", Op::Gt, [1, 0]),
+        ("LT", Op::Lt, [0, 1]),
+        ("LEQ", Op::Leq, [0, 1]),
+    ];
+    for (name, order, ordered) in orders {
+        let pairs = [
+            (f32::NAN, 1.0),
+            (1.0, f32::NAN),
+            (f32::NAN, f32::NAN),
+            (2.0, 1.0),
+            (1.0, 2.0),
+        ];
+        let ops = pairs
+            .iter()
+            .flat_map(|&(a, b)| [Op::Const(F(a)), Op::Const(F(b)), order(Pair::FloatFloat)])
+            .chain([Op::Retn])
+            .collect();
+        let ran = run(&mut world(), OBJECT_INVALID, ops);
+        assert!(ran.ok(), "{name}: {ran:?}");
+        let answers: Vec<i32> = ran.stack.iter().map(|v| v.int().unwrap()).collect();
+        assert_eq!(answers, [0, 0, 0, ordered[0], ordered[1]], "{name}");
+    }
+}
+
 /// A run's instructions, and whether it reaches the limit.
 struct Counted {
     case: &'static str,
