@@ -229,15 +229,16 @@ pub fn set_selection_list(world: &mut World, ids: &[u32], clear_first: bool) -> 
 }
 
 /// One creature appended to the selection unless it is there (`CCParty::AppendToSelection` 0x006355A0): false for an id
-/// with no creature. Control stays with the first selected.
+/// with no creature. The observer runs for every creature, appended or already there (`NotifyObservers` after both
+/// pushes, daodecomp `src/Game/CCParty.cpp:1585`), so control passes to the first selected.
 pub fn append_to_selection(world: &mut World, o: u32) -> bool {
     if !is_creature(world, o) {
         return false;
     }
     if !world.party_state.selection.ids.contains(&o) {
         world.party_state.selection.ids.push(o);
-        on_selection_changed(world);
     }
+    on_selection_changed(world);
     true
 }
 

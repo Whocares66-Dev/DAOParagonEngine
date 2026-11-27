@@ -7,7 +7,7 @@ use crate::game::party::member_gui_stats::PARTY_MONEY_CHANGED;
 use crate::game::party::membership::{get_party, join_new_game, set_leader};
 use crate::game::party::party_bar::{PartyBar, party_bar};
 use crate::game::party::selection::{
-    CYCLE_NEXT, CYCLE_PREVIOUS, ON_SELECT, SELECTION_CLICK, current_area, get_controlled_area,
+    CYCLE_NEXT, CYCLE_PREVIOUS, ON_SELECT, SELECTION_CLICK, append_to_selection, current_area, get_controlled_area,
     get_controlled_creature_area, handle_message_select_party_member_index_message,
     handle_message_select_party_member_under_cursor_message, is_object_in_member_room, select_all,
     select_all_controllable, take_input_group_refreshes,
@@ -546,6 +546,22 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
     assert_eq!(selection(&w), [a], "a dead creature selected is taken out");
     assert!(on_selects(&w).is_empty());
     assert_eq!(clicks(&mut w), 0);
+}
+
+/// When a creature is appended to the selection, the party shall immediately tell the interface the selection changed,
+/// whether or not the creature was already selected; an id with no creature is not appended and tells nothing.
+/// [AppendToSelection 0x006355A0: NotifyObservers after the pushes]
+#[test]
+fn an_append_tells_the_interface_even_of_a_creature_already_selected() {
+    let (mut w, hero, a, _) = three();
+    told(&mut w);
+    assert!(append_to_selection(&mut w, a));
+    assert!(told(&mut w), "a creature appended");
+    assert!(append_to_selection(&mut w, a));
+    assert!(told(&mut w), "a creature already selected");
+    assert_eq!(selection(&w), [hero, a], "the second append adds nothing");
+    assert!(!append_to_selection(&mut w, GONE));
+    assert!(!told(&mut w), "an id with no creature");
 }
 
 /// When the player presses bar slot k's key, the party shall immediately select the bar's k-th member as a click does,
