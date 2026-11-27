@@ -263,7 +263,6 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         .map(|i| i.0.clone());
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let played;
-    let mut swap_paused = None;
     {
         let mut script = world.resource_mut::<ScriptWorld>();
         let (at, turn) = start;
@@ -307,17 +306,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         if same_list {
             script.0.set_loading_lod();
         } else {
-            swap_paused = Some(script.0.update_area_list_swap_end());
-        }
-    }
-    // The clock follows the swap's unpause, or the pause a training mode kept.
-    if let Some(paused) = swap_paused
-        && let Some(mut clock) = world.get_resource_mut::<Time<Virtual>>()
-    {
-        if paused {
-            clock.pause();
-        } else {
-            clock.unpause();
+            script.0.update_area_list_swap_end();
         }
     }
     // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty 0x006C7511).

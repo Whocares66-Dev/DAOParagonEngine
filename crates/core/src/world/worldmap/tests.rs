@@ -429,8 +429,9 @@ fn the_load_waits_on_the_movies_route() {
     }
 }
 
-/// The step's pause (0x006C922E, 0x006C9242): a drain that takes nothing while the load waits on a travelling movie asks
-/// the pause; taking POSTLOADEXIT lets it go; another event asks nothing.
+/// While an area load waits at step 7 on the world map's travelling movie, the game shall be paused from the drain that
+/// takes nothing; as the drain takes the area's POSTLOADEXIT it shall be unpaused, whoever paused it; another event
+/// changes nothing. [AreaLoadSteps 0x006C8EF0: `SetPaused(1, 0)` at 0x006C922E, `SetPaused(0, 0)` at 0x006C9242]
 #[test]
 fn the_held_load_pauses_and_its_release_unpauses() {
     let mut w = World::default();
@@ -445,11 +446,11 @@ fn the_held_load_pauses_and_its_release_unpauses() {
     w.set_world_map_load_screen(true);
     w.set_world_map_movie_travelling(true);
     w.load_step_pause(None);
-    assert_eq!(w.take_load_step_pause(), Some(true));
+    assert!(w.paused(), "held on the movie");
     w.load_step_pause(Some(40));
-    assert_eq!(w.take_load_step_pause(), None);
+    assert!(w.paused(), "another event");
     w.load_step_pause(Some(39));
-    assert_eq!(w.take_load_step_pause(), Some(false));
+    assert!(!w.paused(), "POSTLOADEXIT taken");
     assert!(w.world_map_holds(39) && w.world_map_holds(43) && !w.world_map_holds(38));
 }
 

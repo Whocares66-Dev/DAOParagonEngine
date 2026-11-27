@@ -30,14 +30,22 @@ pub(crate) const MOST_STEP: f32 = 0.1;
 
 /// An object's frame delta (core's `scene_object::frame_delta`, `Object::GetFrameDelta` 0x005502D0) from the animation
 /// manager's two (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340): the real delta clamped to the most,
-/// then scaled; the game clock's is 0 while paused, the real one's goes on. The object's own speed (+0x2E8) is the one its
-/// constructor gives, which nothing changes.
-pub(crate) fn object_delta(game: &Time<Virtual>, real: &Time<Real>, real_clock: bool) -> f32 {
+/// then scaled; the game clock's is 0 while the manager is paused (`paused`, its byte +0x94: core's
+/// `Interface::animation_pause`, which the world clocks' changes set), the real one's goes on. The object's own speed
+/// (+0x2E8) is the one its constructor gives, which nothing changes.
+pub(crate) fn object_delta(game: &Time<Virtual>, paused: bool, real: &Time<Real>, real_clock: bool) -> f32 {
     use paragon_core::rendering::scene_object::{ANIMATION_SPEED, PAUSE_ANIMATE, frame_delta};
     let real_delta = real.delta_secs().min(MOST_STEP) * game.relative_speed();
-    let game_delta = if game.is_paused() { 0.0 } else { real_delta };
+    let game_delta = if paused { 0.0 } else { real_delta };
     let flags = if real_clock { PAUSE_ANIMATE } else { 0 };
     frame_delta(flags, game_delta, real_delta, ANIMATION_SPEED)
+}
+
+/// The animation manager's pause byte (+0x94) as the world holds it (core's `Interface::animation_pause`), which
+/// `AnimationManager::Update` (0x0080E280) tests in the frame it is set; not paused where there is no world (an app of the
+/// effects alone).
+pub(crate) fn animation_paused(world: Option<&crate::scripting::ScriptWorld>) -> bool {
+    world.is_some_and(|w| w.0.interface.animation_pause.paused())
 }
 
 /// An effect playing: its asset, its phase and the time in it, the object it is on, its nodes.
@@ -370,6 +378,7 @@ pub(crate) fn advance_effects(
     mut commands: Commands,
     time: Res<Time<Virtual>>,
     real: Res<Time<Real>>,
+    world: Option<Res<crate::scripting::ScriptWorld>>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     mut transforms: Query<&mut Transform>,
     drawn: Query<&MeshMaterial3d<DaoVfxMesh>>,
@@ -385,7 +394,7 @@ pub(crate) fn advance_effects(
         // 0x005502D0) or a model given the flag (the paperdoll's copies, 0x007B8BD2), else the game's.
         let real_clock = effect.asset.row.pause_animate
             || effect.object_flags & paragon_core::rendering::scene_object::PAUSE_ANIMATE != 0;
-        let step = object_delta(&time, &real, real_clock);
+        let step = object_delta(&time, animation_paused(world.as_deref()), &real, real_clock);
         effect.step = step;
         match effect.life.phase() {
             Phase::Done => {

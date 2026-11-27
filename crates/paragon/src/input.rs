@@ -112,7 +112,6 @@ mod game_mode_explore {
     pub(super) fn update(
         clock: crate::frame::ModeClock,
         inputs: Res<Inputs>,
-        mut time: ResMut<Time<Virtual>>,
         mut world: ResMut<crate::scripting::ScriptWorld>,
         install: Option<Res<crate::world::level::Install>>,
         mut cache: ResMut<crate::scripting::ScriptCache>,
@@ -136,20 +135,19 @@ mod game_mode_explore {
                 data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
             );
         }
-        if paragon_core::input::target_mode_down(|input| inputs.is_down(input)) && world.0.set_paused(true) {
-            time.pause();
+        if paragon_core::input::target_mode_down(|input| inputs.is_down(input)) {
+            world.0.set_paused(true);
         }
     }
 }
 
 /// `UserTogglePauseMessage` (`GameModeController::HandleMessage` 0x006403C0): `CClientExoApp::SetPaused(!paused, user)`
-/// (0x005D6740), one flag for the game whoever paused, so the game's clock stops or goes on (the pause's sound event,
-/// `OnGamePause`, is ducking.rs's). The gate lets it through in the modes that take it.
+/// (0x005D6740), one flag for the game whoever paused, which the game's clock follows at the next frame's head (the pause's
+/// sound event, `OnGamePause`, is ducking.rs's). The gate lets it through in the modes that take it.
 /// It is the one caller that passes byPlayer (0x006403C7): the world takes the unpause (or refuses it, in a training mode
-/// whose step does not wait for event 1069; the popup is refreshed from the world's list, not here), and the clock follows.
+/// whose step does not wait for event 1069; the popup is refreshed from the world's list, not here).
 fn user_pause(
     mut messages: MessageReader<KeyMessage>,
-    mut time: ResMut<Time<Virtual>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
@@ -157,18 +155,11 @@ fn user_pause(
 ) {
     for m in messages.read() {
         if *m == KeyMessage::UserTogglePause {
-            let pause = !time.is_paused();
-            let taken = crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+            let pause = !world.0.paused();
+            crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                 f.user_set_paused(pause)
             });
-            if taken {
-                if pause {
-                    time.pause();
-                } else {
-                    time.unpause();
-                }
-            }
-            info!("user pause: {}", time.is_paused());
+            info!("user pause: {}", world.0.paused());
         }
     }
 }

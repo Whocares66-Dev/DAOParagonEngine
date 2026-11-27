@@ -125,8 +125,6 @@ pub struct TutorialControl {
     /// script command BeginTrainingStep stores them (`ForScript_BeginTrainingStep` 0x00693190: +0x9C at 0x00693198, +0xA0 at
     /// 0x006931A7, the step through the attribute's setter at 0x006931B8), and the copy (0x00693D10) carries them.
     pub waiting: Option<Waiting>,
-    /// A consume asked the game unpaused (`SetPaused(0)`, [`Self::consume_in`]'s answer): the host's to do, and to clear.
-    pub unpause: bool,
 }
 
 /// What `TutorialControl::SendEvent` waits for.
@@ -175,12 +173,21 @@ impl Default for TutorialControl {
             paused: false,
             show: true,
             waiting: None,
-            unpause: false,
         }
     }
 }
 
 impl World {
+    /// `TutorialControl::ConsumeTutorial` (the handler 0x00693630) in the game mode of now: the list consumed
+    /// ([`TutorialControl::consume_in`]) and, where that empties a list this control had paused the game for in explore or
+    /// combat, the game unpaused (`SetPaused(0, 0)` at 0x006936FA, [`World::set_paused`], refused in a training mode as every unpause is).
+    pub fn consume_tutorial(&mut self, what: Consume) {
+        let mode = self.game_mode_controller.mode();
+        if self.interface.tutorials.consume_in(what, mode) {
+            self.set_paused(false);
+        }
+    }
+
     /// `GUI::GUIMainMenu::OnShow` (0x0072E130), the Escape menu's show, its part in the world: the module's tutorial control
     /// (+0x498) has `Tutorials.Enabled` turned off (`SetEnabled(0)`, 0x0072E169), whatever the game mode. With no module
     /// (`GetModule` 0x005D4FC0 null, the jump at 0x0072E140) the flag is left as it was. The control's own null test
@@ -235,8 +242,9 @@ impl TutorialControl {
 
     /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else last
     /// (`0x006F1340`); then the change notice and the popup's open (the host shows `entries` while `enabled`), and only then
-    /// the pause test: the entry allows it and `mode` is explore or combat.
-    pub fn add_tutorial(&mut self, entry: Tutorial, mode: GameMode) {
+    /// the pause test: the entry allows it and `mode` is explore or combat. The answer is whether it pauses the game
+    /// (`SetPaused(1, 0)` after +0x84 is set, at 0x006940EC), which the world's caller makes ([`World::set_paused`]).
+    pub fn add_tutorial(&mut self, entry: Tutorial, mode: GameMode) -> bool {
         let allows = entry.allow_pausing;
         let at = self
             .entries
@@ -245,9 +253,11 @@ impl TutorialControl {
             .unwrap_or(self.entries.len());
         self.entries.insert(at, entry);
         // The notice and the popup's open come here, in the host's drawing of `entries`; then the pause test.
-        if allows && mode.is_explore_or_combat() {
+        let pauses = allows && mode.is_explore_or_combat();
+        if pauses {
             self.paused = true;
         }
+        pauses
     }
 
     /// `ConsumeTutorial` in a game mode that is not explore or combat: see [`Self::consume_in`].
@@ -410,6 +420,20 @@ mod tests {
         assert!(world.interface.tutorials.entries.is_empty());
         assert!(!world.interface.tutorials.paused);
         assert!((0..=2).all(|flag| world.plots.stored_flag("AA", flag)));
+    }
+
+    /// When a tutorial page that allows pausing is added in explore or combat, the game shall be paused at once; when a
+    /// consume empties the list the control had paused it for, it shall be unpaused at once. [AddTutorial 0x00693F10:
+    /// `SetPaused(1, 0)` at 0x006940EC; ConsumeTutorial 0x00693630: `SetPaused(0, 0)` at 0x006936FA]
+    #[test]
+    fn a_pausing_tutorial_pauses_the_game_and_its_consume_unpauses_it() {
+        let mut world = World::default();
+        set(&mut world, "tut", 0);
+        assert!(world.paused(), "the page added");
+        world.consume_tutorial(Consume::Head);
+        assert!(world.paused(), "pages left");
+        world.consume_tutorial(Consume::All);
+        assert!(!world.paused(), "the list emptied");
     }
 
     #[test]
@@ -629,7 +653,7 @@ mod tests {
             t.paused = true;
             t.waiting = waiting;
         }
-        let (show, unpause) = (world.interface.tutorials.show, world.interface.tutorials.unpause);
+        let show = world.interface.tutorials.show;
         for _ in 0..2 {
             world.gui_main_menu_on_show();
             let t = &world.interface.tutorials;
@@ -637,7 +661,7 @@ mod tests {
             assert_eq!(titles(t), [1, 2]);
             assert!(t.paused);
             assert_eq!(t.waiting, waiting);
-            assert_eq!((t.show, t.unpause), (show, unpause));
+            assert_eq!(t.show, show);
         }
         assert_eq!(world.game_mode_controller.mode(), GameMode::Combat);
     }
@@ -894,7 +918,6 @@ mod tests {
         assert!(!t.paused);
         t.entries = vec![page(1, "a")];
         assert!(!t.consume_in(Consume::All, GameMode::Explore));
-        assert!(!t.unpause);
     }
 
     /// +0x88, +0x8C, +0x9C and +0xA0 from 0 (0x00693A7A..0x00693A9D): no step, no event waited for, so SendEvent sends nothing.
@@ -1074,7 +1097,6 @@ mod tests {
             (t.enabled, t.show, t.waiting),
             (before.enabled, before.show, before.waiting)
         );
-        assert!(!t.unpause, "the answer is the host's to file");
     }
 
     /// Leaving explore into the GUI mode does nothing; into loading, nothing only if the controller call answers 3.
@@ -1253,7 +1275,6 @@ mod send_event_tests {
         assert_eq!(after.paused, before.paused);
         assert_eq!(after.waiting, before.waiting);
         assert_eq!(after.enabled, before.enabled);
-        assert_eq!(after.unpause, before.unpause);
         assert_eq!(w.interface.movie_calls.len(), 1);
     }
 

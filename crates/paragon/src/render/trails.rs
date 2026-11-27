@@ -114,6 +114,7 @@ fn update_trails(
     mut commands: Commands,
     time: Res<Time<Virtual>>,
     real: Res<Time<Real>>,
+    world: Option<Res<crate::scripting::ScriptWorld>>,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
     look: Res<AreaLook>,
@@ -130,7 +131,12 @@ fn update_trails(
     };
     let to_level = root_at.affine().inverse();
     // The animation manager's game clock (0x005B1082, 0x00810340; the owner's flag 0x2000 and double +0x2E8 unset).
-    let dt = crate::render::vfx::object_delta(&time, &real, false);
+    let dt = crate::render::vfx::object_delta(
+        &time,
+        crate::render::vfx::playing::animation_paused(world.as_deref()),
+        &real,
+        false,
+    );
     for (entity, mut trail, at) in &mut trails {
         if !trail.drawn_now() {
             if let Some((ribbon, _)) = trail.drawn

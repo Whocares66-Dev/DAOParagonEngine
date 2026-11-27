@@ -22,7 +22,7 @@ const POSTLOADEXIT: [i32; 2] = [39, 43];
 /// `AREALOADSAVE_SPECIAL` 41, `AREALOADSAVE_PRELOADEXIT` 42): the load has come to step 7 once they have run.
 const BEFORE_STEP_7: [[i32; 2]; 2] = [[40, 38], [41, 42]];
 
-/// What the host tells of the movie, and the pause the step asks of the host.
+/// What the host tells of the movie.
 #[derive(Clone, Debug, Default)]
 pub(super) struct LoadHold {
     /// The world map is the area load's screen and is up (`GameModeLoading` +0x14C is 0x10 and `GUIWorldMap` +0xBC is
@@ -30,8 +30,6 @@ pub(super) struct LoadHold {
     load_screen: bool,
     /// The movie's last answer to `GetTravelling`.
     movie_travelling: bool,
-    /// The pause asked of the host, taken once: `Some(true)` while the step holds, `Some(false)` as it lets the load go.
-    pause: Option<bool>,
 }
 
 impl LoadHold {
@@ -75,23 +73,21 @@ impl World {
             .any(|(&exit, before)| self.has_queued(exit) && !before.iter().any(|&kind| self.has_queued(kind)))
     }
 
-    /// The pause step 7 asks for, as the queue's drain takes an event (`released`, none where none was due): taking
-    /// POSTLOADEXIT is the step letting the load go, which unpauses; a drain that took nothing while the load waits on a
-    /// travelling movie pauses. Step 7's first test, the area's resources still loading (0x006C91D6), never holds here:
-    /// the host has loaded them before the steps begin.
+    /// The pause step 7 makes as the queue's drain takes an event (`released`, none where none was due): taking
+    /// POSTLOADEXIT is the step letting the load go, which unpauses (`SetPaused(0, 0)` at 0x006C9242); a drain that took
+    /// nothing while the load waits on a travelling movie pauses (`SetPaused(1, 0)` at 0x006C922E). Both are the game's
+    /// pause ([`World::set_paused`]), whoever paused before. Step 7's first test, the area's resources still loading
+    /// (0x006C91D6), never holds here: the host has loaded them before the steps begin.
     pub(crate) fn load_step_pause(&mut self, released: Option<i32>) {
         let hold = &self.world_map.load_hold;
         match released {
-            Some(kind) if POSTLOADEXIT.contains(&kind) => self.world_map.load_hold.pause = Some(false),
+            Some(kind) if POSTLOADEXIT.contains(&kind) => {
+                self.set_paused(false);
+            }
             None if hold.load_screen && hold.movie_travelling && self.world_map_load_waits() => {
-                self.world_map.load_hold.pause = Some(true);
+                self.set_paused(true);
             }
             _ => {}
         }
-    }
-
-    /// The pause step 7 last asked for, for the host to apply.
-    pub fn take_load_step_pause(&mut self) -> Option<bool> {
-        self.world_map.load_hold.pause.take()
     }
 }

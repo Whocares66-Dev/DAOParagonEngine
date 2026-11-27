@@ -259,16 +259,13 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     Ok(json!({ "object": object }))
 }
 
-/// Pauses or goes on (the virtual clock: scripts, commands and animation stop with it).
+/// Pauses or goes on as the game's own toggle does (`CClientExoApp::SetPaused` 0x005D6740, byPlayer 0: a training mode
+/// refuses an unpause); the clock follows at the next frame's head. Answers the pause as it now stands.
 pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let paused = param(&params, "paused").and_then(Value::as_bool).unwrap_or(true);
-    let mut time = world.resource_mut::<Time<Virtual>>();
-    if paused {
-        time.pause();
-    } else {
-        time.unpause();
-    }
-    Ok(json!({ "paused": paused }))
+    let asked = param(&params, "paused").and_then(Value::as_bool).unwrap_or(true);
+    let mut script = world.resource_mut::<crate::scripting::ScriptWorld>();
+    script.0.set_paused(asked);
+    Ok(json!({ "paused": script.0.paused() }))
 }
 
 /// Makes the hero as character creation does: `race` (1 dwarf, 2 elf, 3 human), `gender` (1 male, 2

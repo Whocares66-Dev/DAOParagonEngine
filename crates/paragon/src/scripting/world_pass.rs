@@ -85,8 +85,6 @@ fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl Schedul
 #[derive(SystemParam)]
 pub(crate) struct Head<'w, 's> {
     time: Res<'w, Time>,
-    clock: ResMut<'w, Time<Virtual>>,
-    agreed: ResMut<'w, super::AgreedPause>,
     world: ResMut<'w, ScriptWorld>,
     install: Res<'w, crate::world::level::Install>,
     cache: ResMut<'w, ScriptCache>,
@@ -95,30 +93,25 @@ pub(crate) struct Head<'w, 's> {
 }
 
 impl Head<'_, '_> {
-    /// The frame's head (the clock advanced, the switch, the gate), the game's pause agreed with the clock before it and
-    /// after it ([`super::agree_on_pause`]).
+    /// The frame's head (the clock advanced, the switch, the gate). A pause the switch's enters and leaves make is the
+    /// world's, which the clock follows at the next frame's head ([`crate::frame::follow_pause`]).
     fn begin(&mut self) -> FrameRun {
         let Head {
             time,
-            clock,
-            agreed,
             world,
             install,
             cache,
             talks,
             modes,
         } = self;
-        super::agree_on_pause(&mut world.0, clock, &mut agreed.0);
-        let run = modes.begin_frame(
+        modes.begin_frame(
             &mut world.0,
             &install.0,
             cache,
             talks.as_deref(),
             time.elapsed_secs_f64(),
             time.delta_secs(),
-        );
-        super::agree_on_pause(&mut world.0, clock, &mut agreed.0);
-        run
+        )
     }
 }
 
@@ -138,8 +131,6 @@ type Bodies<'w, 's> = Query<
 #[derive(SystemParam)]
 pub(crate) struct Core<'w, 's> {
     time: Res<'w, Time>,
-    clock: ResMut<'w, Time<Virtual>>,
-    agreed: ResMut<'w, super::AgreedPause>,
     world: ResMut<'w, ScriptWorld>,
     install: Res<'w, crate::world::level::Install>,
     cache: ResMut<'w, ScriptCache>,
@@ -204,8 +195,8 @@ impl Core<'_, '_> {
     }
 
     /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
-    /// and the level's rooms and sight; what they ran logged and traced, a death they finished traced as the queued events
-    /// are, and the game's pause agreed with the clock after them.
+    /// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
+    /// events are.
     fn next(&mut self, run: &mut FrameRun, entities: &HashMap<u32, Vec<Entity>>) -> Option<HostPart> {
         let doors = self.doors();
         let dying: Vec<u32> = self.world.0.dying.iter().map(|d| d.creature).collect();
@@ -244,9 +235,6 @@ impl Core<'_, '_> {
             info!("script: {line}");
         }
         trace_ran(&mut self.trace, now, done.ran);
-        // A pause a script set or lifted (`CClientExoApp::SetPaused` 0x005D6740 from ToggleGamePause 0x0066A7A0 or
-        // ShowStartMenu's unpause) is the clock's at once.
-        super::agree_on_pause(&mut self.world.0, &mut self.clock, &mut self.agreed.0);
         part
     }
 

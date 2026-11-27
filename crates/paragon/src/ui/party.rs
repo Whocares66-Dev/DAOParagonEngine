@@ -369,15 +369,14 @@ fn close(world: &mut ScriptWorld) {
 
 /// GameModePartyPicker has no world pass (its slot 18 is the false stub 0x005C5E80, where explore's and GUI's answer true),
 /// so the area stands while it is up. core's `GameMode::runs_world` holds the AI pass the same way; the app's other systems
-/// have no such gate, so the virtual clock is held for them, and given back at its close unless it was held already (the
-/// ledger's row for 0x005C5E80).
-pub(crate) fn hold(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
+/// have no such gate, so the virtual clock is held for them while the picker is up (the ledger's row for 0x005C5E80). It is
+/// no pause of the game's: the exe's picker calls no `SetPaused`, so the world's flag is left as it is.
+pub(crate) fn hold(tree: Res<SharedTree>, holds: Option<ResMut<crate::frame::ClockHolds>>) {
     let up = tree.0.lock().unwrap().picker.is_some();
-    if up && !*ours && !time.is_paused() {
-        time.pause();
-        *ours = true;
-    } else if !up && std::mem::take(&mut *ours) {
-        time.unpause();
+    if let Some(mut holds) = holds
+        && holds.picker != up
+    {
+        holds.picker = up;
     }
 }
 

@@ -42,10 +42,9 @@ struct CollisionState {
 /// for PhysX's trigger reports (INFERRED), and the rule on the overlaps is `paragon_core::game::traps::PlaceableCollisions`'.
 /// The event is delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
 /// runs after the world's frame. The creature's movement state is `World::moving` (the host keeps it as the walkers move).
-/// Unpaused is the game's clock running and the world not held by a cutscene (INFERRED for the cutscene: no creature is
+/// Unpaused is the game not paused and the world not held by a cutscene (INFERRED for the cutscene: no creature is
 /// updated while it is).
 fn placeable_collisions(
-    time: Res<Time<Virtual>>,
     install: Option<Res<crate::world::level::Install>>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut script: ResMut<ScriptWorld>,
@@ -54,7 +53,7 @@ fn placeable_collisions(
     let (Some(install), Some(ground)) = (install, ground) else {
         return;
     };
-    let paused = time.is_paused() || script.0.world_held();
+    let paused = script.0.paused() || script.0.world_held();
     let who = paragon_core::game::party::selection::controlled(&script.0);
     let moving = script.0.moving.contains(&who);
     let mut overlapping = std::collections::HashSet::new();

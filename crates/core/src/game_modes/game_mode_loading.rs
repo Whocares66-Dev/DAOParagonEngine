@@ -193,6 +193,9 @@ impl World {
             LoadingRequest::Save(asked) => {
                 self.save_marks.save_accepted();
                 self.loading_mode.save = Some(SaveWorker::new(asked));
+                // The worker's step 1 pauses the game (`SetPaused(1, 0)` at the head of `GameModeLoading::Worker`
+                // 0x006C6520, made each frame of its wait: the first makes the change), in the frame it is accepted.
+                self.set_paused(true);
             }
             LoadingRequest::AreaTransition(arrival) => self.loading_mode.arrival = Some(arrival),
         }
@@ -222,9 +225,12 @@ impl World {
         self.loading_mode.save.as_mut()
     }
 
-    /// The save written ([`SaveWorker::finish`]): the worker let go and the game handed back.
+    /// The save written ([`SaveWorker::finish`]): the game unpaused, whatever the pause was before (step 11's
+    /// `SetPaused(0, 0)` of `GameModeLoading::Worker` 0x006C6520, before its `SetLoadKind(1)`), the worker let go and the
+    /// game handed back.
     pub fn finish_save(&mut self) {
         if let Some(worker) = self.loading_mode.save.take() {
+            self.set_paused(false);
             worker.finish(self);
         }
     }
@@ -382,8 +388,7 @@ impl World {
     /// 0x006C8E18) has placed the party: step 0xD goes straight on to 0xE (0x006C8E1D), so unlike the light loading
     /// (0x006C8650) the swap leaves the loading mode's LOD gate as the mode's enter cleared it, until the area's load steps
     /// set it (0x006C9199); step 0xE unpauses the game (`SetPaused(0, 0)`, the CALL at 0x006C8E30), which a training mode
-    /// refuses as it refuses every unpause ([`Self::set_paused`]). Answers whether the game is paused after it, for the host's
-    /// clock. The kind then becomes the area's load steps (`SetLoadKind(6)` through slot +0x38 at 0x006C8E57), which the host
+    /// refuses as it refuses every unpause ([`Self::set_paused`]). Answers whether the game is paused after it. The kind then becomes the area's load steps (`SetLoadKind(6)` through slot +0x38 at 0x006C8E57), which the host
     /// sets as it queues those steps ([`Self::begin_area_load_steps`]); the resource tree's name cleared (0x006C8E40) is the
     /// host's.
     pub fn update_area_list_swap_end(&mut self) -> bool {

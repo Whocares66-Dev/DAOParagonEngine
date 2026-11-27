@@ -414,8 +414,10 @@ impl World {
     /// popup is refreshed instead, 0x005D68F1: [`crate::gui::tutorials::refresh_popup`]). The one exception is the player's own
     /// unpause for a step that waits for it, [`crate::scripting::commands::Functions::user_set_paused`]: every other caller (`ToggleGamePause`, the
     /// dialogue, the GUI and loading) passes byPlayer 0, the case here. A call that changes nothing is dropped first
-    /// (0x005D6757) and answers true. The answer is whether the game is now as asked, so a host whose clock went on first puts
-    /// it back where the world stays paused.
+    /// (0x005D6757) and answers true. The answer is whether the game is now as asked.
+    ///
+    /// This flag is the game's one pause: every caller of the exe's `SetPaused` calls this, and the host's world clock
+    /// follows it at the head of each frame, never the other way.
     pub fn set_paused(&mut self, paused: bool) -> bool {
         if self.paused == paused {
             return true;

@@ -519,8 +519,9 @@ fn cache_frame_parameters(cameras: Query<&Projection, With<GameFrameEffects>>, m
     }
 }
 
-fn tick(real: Res<Time<Real>>, game: Res<Time<Virtual>>, mut world: ResMut<ScriptWorld>) {
-    world.0.frame_effects.begin_frame(real.delta_secs(), game.is_paused());
+fn tick(real: Res<Time<Real>>, mut world: ResMut<ScriptWorld>) {
+    let paused = world.0.paused();
+    world.0.frame_effects.begin_frame(real.delta_secs(), paused);
 }
 
 #[cfg(test)]

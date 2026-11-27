@@ -652,9 +652,10 @@ impl Plugin for ScriptPlugin {
         app.init_resource::<ScriptWorld>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
-            .init_resource::<AgreedPause>()
+            .init_resource::<crate::frame::ClockHolds>()
             .add_systems(PreStartup, ensure_script_host)
             .add_systems(First, ensure_script_host)
+            .add_systems(First, crate::frame::follow_pause.before(bevy::time::TimeSystems))
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
             .add_message::<crate::audio::creature_sound::StopAllSounds>()
             .add_message::<PlayRow>()
@@ -758,8 +759,6 @@ impl Plugin for ScriptPlugin {
                     (body_overlay::attach, body_overlay::overlay).chain(),
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     fade_corpses,
-                    tutorial_pause,
-                    load_step_pause,
                     // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are read
                     // first: the scale of the frame; and `LodManager::Update` (0x00619060) after the camera's update.
                     game_time_scale.after(crate::frame::ModeUpdateSet),
@@ -780,21 +779,6 @@ impl Plugin for ScriptPlugin {
     }
 }
 
-/// The pause the area load's step 7 asks for (`World::load_step_pause`, 0x006C91A0..0x006C9247): paused while the load holds
-/// on the world map's movie, let go as the load goes on to its POSTLOADEXIT, whoever paused (`CClientExoApp::SetPaused`
-/// 0x005D6740 keeps one flag). Without it a travel's pause, taken when the map came up and kept through the load the map
-/// was the screen of, outlived the journey.
-fn load_step_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>>) {
-    match world.0.take_load_step_pause() {
-        Some(true) if !time.is_paused() => time.pause(),
-        Some(false) if time.is_paused() => {
-            info!("area load: step 7 lets the pause go");
-            time.unpause();
-        }
-        _ => {}
-    }
-}
-
 /// The game's time scale (`CClientExoApp::FrameUpdate` 0x005D7560): its fade advances by the frame's real seconds, none while
 /// the game is paused (the world timer's speed 0), and a value of 0 or more is the game clock's speed (the world timer's +0x54;
 /// the animation manager and the effects take it from the same clock). Only a deathblow's slow motion moves it from 1.0
@@ -805,28 +789,15 @@ fn game_time_scale(
     real: Res<Time<Real>>,
     mut step: ResMut<crate::frame::AnimationStep>,
 ) {
+    let paused = world.0.paused();
     let ui = &mut world.0.interface;
-    step.0 = crate::frame::step_time_scale(&mut ui.time_scale, &ui.animation_pause, &mut time, real.delta_secs());
-}
-
-/// The game is paused when the tutorials' control pauses it (`TutorialControl::paused`, set by a tutorial that allows pausing),
-/// as Paragon pauses for a screen (gui.rs `screen_pause`): the game's clock stops. It is unpaused only where a consume asks
-/// (`TutorialControl::unpause`: the list emptied in explore or combat, `ConsumeTutorial` 0x00693630's `SetPaused(0)`); an
-/// emptied list in another mode leaves the game paused.
-fn tutorial_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
-    let control = &world.0.interface.tutorials;
-    if control.paused && !*ours && !time.is_paused() {
-        time.pause();
-        *ours = true;
-    } else if !control.paused {
-        *ours = false;
-    }
-    if control.unpause {
-        world.0.interface.tutorials.unpause = false;
-        if time.is_paused() {
-            time.unpause();
-        }
-    }
+    step.0 = crate::frame::step_time_scale(
+        &mut ui.time_scale,
+        &ui.animation_pause,
+        paused,
+        &mut time,
+        real.delta_secs(),
+    );
 }
 
 /// The client option `ShowTutorials` (DragonAge.ini [GameOptions], gui_options.rs's `apply` loads the options) handed to the
@@ -963,27 +934,6 @@ pub(crate) fn exit_area(
             }
         }
     }
-}
-
-/// The game's pause as it and the host's clock last agreed ([`agree_on_pause`]), kept across the frame's systems.
-#[derive(Resource, Default)]
-pub(crate) struct AgreedPause(pub(crate) bool);
-
-/// The game's pause and the host's clock kept in step, `agreed` the pause both stood at when last agreed. The game's flag
-/// is the world's (`CClientExoApp::SetPaused` 0x005D6740, which the modes' enters and leaves, the scripts and the player's
-/// own toggle call): a change of it since is the clock's to follow. Otherwise a change of the clock (a host's own pause)
-/// is asked of the world, whose training mode refuses an unpause, and the clock goes back.
-pub(crate) fn agree_on_pause(world: &mut paragon_core::world::World, clock: &mut Time<Virtual>, agreed: &mut bool) {
-    if world.paused() != *agreed {
-        if world.paused() {
-            clock.pause();
-        } else {
-            clock.unpause();
-        }
-    } else if clock.is_paused() != *agreed && !world.set_paused(clock.is_paused()) {
-        clock.pause();
-    }
-    *agreed = world.paused();
 }
 
 /// The scripts a dispatch ran, traced (PARAGON_SCRIPT_TRACE's lines) and their failures logged.

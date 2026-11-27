@@ -58,7 +58,6 @@ pub(crate) fn drive_leader(
     ),
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time>,
-    clock: Res<Time<Virtual>>,
     mut game: ResMut<crate::camera::GameCamera>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
@@ -109,7 +108,7 @@ pub(crate) fn drive_leader(
         return;
     }
     // The explore mode updates no steering in a pause; the game going on again, `StopIfNoInput` (0x00763C90).
-    let paused = clock.is_paused();
+    let paused = world.0.paused();
     if paused {
         *was_paused = true;
         return;

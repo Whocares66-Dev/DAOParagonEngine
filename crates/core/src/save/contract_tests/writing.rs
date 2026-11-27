@@ -96,6 +96,29 @@ fn a_finished_save_hands_the_game_back_at_the_next_update() {
     assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
 }
 
+/// From the frame the loading mode takes a save until the save is finished, the game shall be paused, and unpaused at the
+/// finish whoever paused it before. [Worker 0x006C6520: `SetPaused(1, 0)` in step 1, `SetPaused(0, 0)` in step 11]
+#[test]
+fn a_save_pauses_the_game_from_its_taking_to_its_finish() {
+    let mut w = world();
+    let asked = ask(&mut w, SaveKind::Manual, 1, 1).expect("begun");
+    w.ask_save(asked);
+    assert!(!w.paused(), "asked, not taken");
+    update(&mut w, 1.0);
+    assert!(w.paused(), "taken");
+    update(&mut w, 2.0);
+    assert!(w.paused(), "written over frames");
+    w.finish_save();
+    assert!(!w.paused(), "finished");
+    let mut w = world();
+    w.set_paused(true);
+    let asked = ask(&mut w, SaveKind::Manual, 1, 1).expect("begun");
+    w.ask_save(asked);
+    update(&mut w, 1.0);
+    w.finish_save();
+    assert!(!w.paused(), "a pause the player had taken before the save");
+}
+
 /// After the loading mode takes a save until the save is finished, the loading mode shall mark a save as being written,
 /// and never under a load of another kind. [GameModeLoadingState +0x70: SetLoadKind 0x006C63F0 sets 1; Begin 0x006C50B0
 /// zeroes; Worker 0x006C6520]

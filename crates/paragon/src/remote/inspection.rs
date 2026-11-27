@@ -288,7 +288,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     use paragon_core::scripting::value::OBJECT_INVALID;
     use paragon_core::world::state::object::ObjectType;
     use std::collections::HashMap;
-    let paused = world.resource::<Time<Virtual>>().is_paused();
+    let paused = world.resource::<crate::scripting::ScriptWorld>().0.paused();
     let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
     // The plots first: a defined flag's read runs its script, which needs the world mutable.
     let plots = match param(&params, "plots") {

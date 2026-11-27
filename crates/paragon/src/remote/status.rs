@@ -16,7 +16,7 @@ pub(super) fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// What `paragon/status` answers; `loading` while an area load holds the main thread (#207, [`LoadGate`]).
 fn status_of(world: &World, loading: bool) -> Value {
     let time = world.resource::<Time<Virtual>>();
-    let (elapsed, paused) = (time.elapsed_secs_f64(), time.is_paused());
+    let (elapsed, paused) = (time.elapsed_secs_f64(), world.resource::<ScriptWorld>().0.paused());
     let area = world
         .resource::<crate::world::level::AreaToShow>()
         .0

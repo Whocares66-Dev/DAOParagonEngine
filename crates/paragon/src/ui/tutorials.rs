@@ -50,12 +50,7 @@ pub fn consume(world: &mut ScriptWorld, mode: i32) {
     consume_what(world, paragon_core::gui::tutorials::Consume::of(mode));
 }
 
-/// `ConsumeTutorial` in the game mode of now: an emptied list that this control paused unpauses the game in explore or combat
-/// alone (`TutorialControl::consume_in`); scripting.rs's `tutorial_pause` does the unpause.
+/// `ConsumeTutorial` in the game mode of now (core's `World::consume_tutorial`, its unpause included).
 pub fn consume_what(world: &mut ScriptWorld, what: paragon_core::gui::tutorials::Consume) {
-    let mode = world.0.game_mode_controller.mode();
-    let control = &mut world.0.interface.tutorials;
-    if control.consume_in(what, mode) {
-        control.unpause = true;
-    }
+    world.0.consume_tutorial(what);
 }

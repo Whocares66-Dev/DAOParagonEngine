@@ -505,13 +505,15 @@ mod tests {
     }
 
     /// The head of the world's frame as `world_pass::world_frame` makes it, for an app of the interface's systems alone: the
-    /// controller's update, the game's pause agreed with the clock around it.
-    fn frame_head(mut world: ResMut<ScriptWorld>, mut clock: ResMut<Time<Virtual>>, mut agreed: Local<bool>) {
-        crate::scripting::agree_on_pause(&mut world.0, &mut clock, &mut agreed);
+    /// controller's update.
+    fn frame_head(mut world: ResMut<ScriptWorld>) {
         world
             .0
             .update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-        crate::scripting::agree_on_pause(&mut world.0, &mut clock, &mut agreed);
+    }
+
+    fn paused(app: &App) -> bool {
+        app.world().resource::<ScriptWorld>().0.paused()
     }
 
     fn mode(app: &App) -> GameMode {
@@ -523,15 +525,12 @@ mod tests {
     #[test]
     fn game_mode_gui_enter_0x007187d0_pauses_a_running_game() {
         let (tree, mut app) = screens_up(Screen::Inventory, &[]);
-        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+        assert!(paused(&app));
         assert!(!app.world().resource::<ScriptWorld>().0.interface.gui_was_paused);
         tree.0.lock().unwrap().full_screens.pop_all();
         app.update();
         assert_ne!(mode(&app), GameMode::Gui);
-        assert!(
-            !app.world().resource::<Time<Virtual>>().is_paused(),
-            "the leave unpauses"
-        );
+        assert!(!paused(&app), "the leave unpauses");
     }
 
     /// Entered with the game paused already, the enter's pause changes nothing and +0x94 is set (0x00718870), so the leave
@@ -549,15 +548,15 @@ mod tests {
             .insert_resource(ScriptWorld::default())
             .init_resource::<Time<Virtual>>()
             .add_systems(Update, (screen_pause, frame_head).chain());
-        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        app.world_mut().resource_mut::<ScriptWorld>().0.set_paused(true);
         app.update();
         assert_eq!(mode(&app), GameMode::Gui);
-        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+        assert!(paused(&app));
         assert!(app.world().resource::<ScriptWorld>().0.interface.gui_was_paused);
         tree.0.lock().unwrap().full_screens.pop_all();
         app.update();
         assert_ne!(mode(&app), GameMode::Gui);
-        assert!(app.world().resource::<Time<Virtual>>().is_paused(), "the pause stays");
+        assert!(paused(&app), "the pause stays");
     }
 
     /// The enter's `SelectDefaultCharacter` (0x0060C890 at 0x00718895): the follower asked for is selected and the request

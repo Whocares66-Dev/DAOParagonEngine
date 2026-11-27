@@ -175,7 +175,6 @@ pub fn run(world: &mut World) {
         return;
     };
     write(world, &run);
-    world.resource_mut::<Time<Virtual>>().unpause();
     world.resource_mut::<ScriptWorld>().0.finish_save();
     let mut saving = world.resource_mut::<Saving>();
     saving.screen.outro = true;
@@ -201,7 +200,6 @@ fn take(world: &mut World) {
         return;
     }
     world.resource_mut::<Saving>().asked = None;
-    world.resource_mut::<Time<Virtual>>().pause();
     let picture = Arc::new(Mutex::new(None));
     #[cfg(feature = "gui")]
     if what.asked.kind.takes_picture() {
@@ -375,7 +373,7 @@ mod tests {
                 world.resource::<ScriptWorld>().0.game_mode_controller.mode(),
                 GameMode::Explore
             );
-            assert!(!world.resource::<Time<Virtual>>().is_paused());
+            assert!(!world.resource::<ScriptWorld>().0.paused());
             world
                 .resource_mut::<ScriptWorld>()
                 .0
@@ -386,7 +384,7 @@ mod tests {
             assert!(w.save_marks.writing(), "{kind:?}: a save is being written");
             let saving = world.resource::<Saving>();
             assert_eq!(saving.run.as_ref().map(|r| &r.asked), Some(&what(kind).asked));
-            assert!(world.resource::<Time<Virtual>>().is_paused());
+            assert!(w.paused(), "{kind:?}: the take pauses the game");
         }
     }
 }

@@ -166,7 +166,7 @@ impl Functions<'_> {
         }
         if self.game.world.interface.tutorials.show {
             let mode = self.game.world.game_mode_controller.mode();
-            self.game.world.interface.tutorials.add_tutorial(
+            let pauses = self.game.world.interface.tutorials.add_tutorial(
                 crate::gui::tutorials::Tutorial {
                     title: plot.name,
                     text: flag.journal,
@@ -175,6 +175,9 @@ impl Functions<'_> {
                 },
                 mode,
             );
+            if pauses {
+                self.game.world.set_paused(true); // AddTutorial 0x00693F10: `SetPaused(1, 0)` at 0x006940EC
+            }
         }
         if plot.flag(flag.id + 1).is_some() {
             self.set_plot_flag(key, flag.id + 1, true, crate::scripting::value::OBJECT_INVALID, false);
