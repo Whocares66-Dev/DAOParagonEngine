@@ -10,10 +10,10 @@ use crate::scripting::commands::names::{
     STRING_TO_INT, STRING_TO_VECTOR, TO_STRING, VECTOR_TO_STRING, YARDS_TO_METERS,
 };
 
-/// FeetToMeters' factor, the double at 0x00B07D98, and YardsToMeters', the double at 0x00B07DA0 (0.9114 where a yard is
-/// 0.9144 m: the exe's own).
-const FEET: f64 = 0.3048;
-const YARDS: f64 = 0.9114;
+/// FeetToMeters' factor, the double at 0x00B07D98, and YardsToMeters', the double at 0x00B07DA0, as the exe's bytes
+/// hold them: the floats 0.3048 and 0.9114 widened (0.9114 where a yard is 0.9144 m: the exe's own).
+const FEET: f64 = 0.304_800_003_767_013_55;
+const YARDS: f64 = 0.911_400_020_122_528_1;
 /// The x87's default NaN, the "indefinite" (0xFFC00000), and FloatToString's widest field and most decimals
 /// (0x006691B4..0x006691C6, 0x006691CE..0x006691E0).
 const INDEFINITE: u32 = 0xFFC0_0000;

@@ -8,6 +8,12 @@ use crate::scripting::commands::names::{ACOS, ASIN, ATAN, COS, FABS, FEET_TO_MET
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
+/// FeetToMeters' factor (FEETTOMETERS 0x0064FD70): the double at 0x00B07D98, the float 0.3048 widened.
+const FEET_TO_METERS_FACTOR: f64 = 0.304_800_003_767_013_55;
+/// YardsToMeters' factor (YARDSTOMETERS 0x0064FDD0): the double at 0x00B07DA0, the float 0.9114 widened (a yard is
+/// 0.9144 m: the exe's own error, as script.ldf's).
+const YARDS_TO_METERS_FACTOR: f64 = 0.911_400_020_122_528_1;
+
 impl Functions<'_> {
     // abs 0x0064EB80: (x ^ x>>31) - x>>31, so abs(i32::MIN) wraps.
     pub(crate) fn abs(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -58,13 +64,9 @@ impl Functions<'_> {
                     0.0
                 }
             }
-            // FeetToMeters 0x0064FD70 (0.3048 as a float) and YardsToMeters 0x0064FDD0, whose factor is 0.9114: the
-            // exe's error, as script.ldf's.
             // The product is made in double (`FMUL qword ptr` at 0x0064FD95 and 0x0064FDF5) and rounded once to a float.
-            // FeetToMeters 0x0064FD70.
-            FEET_TO_METERS => (d * 0.3048) as f32,
-            // YardsToMeters 0x0064FDD0.
-            _ => (d * 0.9114) as f32,
+            FEET_TO_METERS => (d * FEET_TO_METERS_FACTOR) as f32,
+            _ => (d * YARDS_TO_METERS_FACTOR) as f32,
         }));
         Ok(())
     }
