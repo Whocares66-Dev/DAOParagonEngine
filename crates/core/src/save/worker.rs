@@ -74,14 +74,14 @@ impl SaveWorker {
         false
     }
 
-    /// Step 11, once the host has written the save: no save is being written any more, the loading mode is finished and the
-    /// controller goes back to its base mode, the mode the save was asked from (`SetLoadKind(0)`, `SetGameMode` with the
-    /// controller's base request, 0x005D5E90), which the controller's next update enters. The game's unpause
-    /// (`SetPaused(0, 0)`, whatever the pause was before) comes before it ([`World::finish_save`]).
+    /// Step 11, once the host has written the save: no save is being written any more and the loading mode is finished
+    /// (`SetLoadKind(1)`, which clears the state's `begun`, 0x006C63F0, so `IsFinished` 0x006C51E0 answers true). Nothing is
+    /// filed: the controller's next update takes a request queued meanwhile, else its standing base request, the mode the
+    /// save was asked from (`TakeRequest` 0x00640C60). The game's unpause (`SetPaused(0, 0)`, whatever the pause was
+    /// before) comes before it ([`World::finish_save`]). The worker's `default` case alone (a step of 0 or past 11, which
+    /// no save reaches) files the mode the request came from (`SetGameMode` at 0x006C6520's end).
     pub fn finish(self, world: &mut World) {
         world.save_marks.save_written();
-        let base = world.game_mode_controller.base_request_mode();
-        world.set_game_mode(base, true);
         world.mark_loading_finished();
     }
 }

@@ -96,6 +96,27 @@ fn a_finished_save_hands_the_game_back_at_the_next_update() {
     assert_eq!(w.game_mode_controller.mode(), GameMode::Explore);
 }
 
+/// When a save finishes, the controller shall take at its next update a request filed during the save before its base
+/// mode, and leave its base request as the save found it. [Worker 0x006C6520 step 11: `SetLoadKind(1)` alone;
+/// `TakeRequest` 0x00640C60 takes the queue's back, else the base request]
+#[test]
+fn a_saves_finish_files_nothing_and_a_request_made_meanwhile_comes_first() {
+    let mut w = world();
+    let base = (w.game_mode_controller.base_request_mode(), w.game_mode_controller.base_request_force());
+    let asked = ask(&mut w, SaveKind::Manual, 1, 1).expect("begun");
+    w.ask_save(asked);
+    update(&mut w, 1.0);
+    w.ask_gui_mode();
+    w.finish_save();
+    assert_eq!(
+        (w.game_mode_controller.base_request_mode(), w.game_mode_controller.base_request_force()),
+        base,
+        "the base request as it was"
+    );
+    update(&mut w, 2.0);
+    assert_eq!(w.game_mode_controller.mode(), GameMode::Gui, "the request filed meanwhile");
+}
+
 /// From the frame the loading mode takes a save until the save is finished, the game shall be paused, and unpaused at the
 /// finish whoever paused it before. [Worker 0x006C6520: `SetPaused(1, 0)` in step 1, `SetPaused(0, 0)` in step 11]
 #[test]
