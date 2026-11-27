@@ -31,7 +31,7 @@ const LOCALES: [(&str, &str); 9] = [
     ("de", "de-de"),
     ("it", "it-it"),
     ("es", "es-es"),
-    ("cs", "cs-cz"),
+    ("cz", "cs-cz"),
     ("hu", "hu-hu"),
     ("pl", "pl-pl"),
     ("ru", "ru-ru"),
@@ -63,7 +63,7 @@ mod tests {
         assert_eq!(locale_name("de"), Some("de-de"));
         assert_eq!(locale_name("it"), Some("it-it"));
         assert_eq!(locale_name("es"), Some("es-es"));
-        assert_eq!(locale_name("cs"), Some("cs-cz"));
+        assert_eq!(locale_name("cz"), Some("cs-cz"));
         assert_eq!(locale_name("hu"), Some("hu-hu"));
         assert_eq!(locale_name("pl"), Some("pl-pl"));
         assert_eq!(locale_name("ru"), Some("ru-ru"));
@@ -74,7 +74,7 @@ mod tests {
     fn code_to_locale_name_0x00402390_ignores_case() {
         assert_eq!(locale_name("DE"), Some("de-de"));
         assert_eq!(locale_name("De"), Some("de-de"));
-        assert_eq!(locale_name("CS"), Some("cs-cz"));
+        assert_eq!(locale_name("CZ"), Some("cs-cz"));
     }
 
     /// EqualsNoCase compares lengths first (0x004C0AC6): only the whole code matches.
@@ -83,6 +83,8 @@ mod tests {
         assert_eq!(locale_name("eng"), None);
         assert_eq!(locale_name("e"), None);
         assert_eq!(locale_name("en-us"), None);
+        // The Czech code is "cz" (0x00ADE1B8), not the locale's "cs".
+        assert_eq!(locale_name("cs"), None);
         assert_eq!(locale_name(" en"), None);
     }
 
