@@ -298,9 +298,17 @@ impl Collision {
 
     /// Whether a creature's capsule stood at `feet` overlaps a shape that `mask` meets (OverlapCapsule 0x0082EC20, DAOLib
     /// #233): vertical, of `radius`, its cylinder `height` long, its centre `centre_above` over the feet. A box, sphere
-    /// or capsule is solid (a capsule wholly inside overlaps), a mesh is met by its triangles.
+    /// or capsule is solid (a capsule wholly inside overlaps), a mesh is met by its triangles where one also meets the
+    /// box OverlapCapsule asks of it (centred between the caps' centres, half sizes radius, radius and the length between
+    /// them, 0x0082EDE5-0x0082EF3C; DAOLib #345).
     pub fn overlaps_capsule(&self, feet: [f32; 3], radius: f32, height: f32, centre_above: f32, mask: u32) -> bool {
         unsafe { ffi::dl_collision_overlap_capsule(self.0, feet.as_ptr(), radius, height, centre_above, mask) != 0 }
+    }
+
+    /// Whether a sphere at `centre` of `radius` overlaps a shape that `mask` meets (OverlapSphere 0x0082E980): shapes as
+    /// [`Self::overlaps_capsule`] takes them, a mesh by its triangles alone, with no box test.
+    pub fn overlaps_sphere(&self, centre: [f32; 3], radius: f32, mask: u32) -> bool {
+        unsafe { ffi::dl_collision_overlap_sphere(self.0, centre.as_ptr(), radius, mask) != 0 }
     }
 
     /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes `mask`

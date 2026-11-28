@@ -2642,6 +2642,10 @@ extern "C"
     // while it is enabled. 1 for an overlap, else 0.
     int dl_collision_overlap_capsule(const dl_collision *collision, const float feet[3], float radius, float height,
                                      float centre_above, uint32_t mask);
+    // Whether a sphere at `centre` of `radius` overlaps a shape the mask meets (Physics::PhysicsScene::OverlapSphere
+    // 0x0082E980, as World::OverlapSphereNearest 0x006493E0 asks it): shapes as dl_collision_overlap_capsule's, a mesh
+    // by its triangles alone (the capsule query's box test is not the sphere's). 1 for an overlap, else 0.
+    int dl_collision_overlap_sphere(const dl_collision *collision, const float centre[3], float radius, uint32_t mask);
     // A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes the mask
     // meets (Physics::PhysicsScene::SweepCapsule 0x0082F600, as the explore camera casts it through 0x006490B0 with a
     // height of 0.1 m; DAOLib dev/COLLISION.md section 6): 1 with `centre` the swept segment's point that touched first,

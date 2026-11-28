@@ -418,7 +418,7 @@ fn camera_sweeps_stop_at_contact_and_hold_the_start_for_initial_overlap() {
 }
 
 #[test]
-fn mesh_rays_preserve_winding_and_capsule_overlap_tests_the_surface() {
+fn mesh_rays_preserve_winding_and_a_mesh_overlaps_a_capsule_only_within_its_box() {
     let scene = level(
         r#"<NxTriangleMeshDesc id="floor"><NxSimpleTriangleMesh>
         <points>-2 -2 0 2 -2 0 2 2 0 -2 2 0</points>
@@ -437,8 +437,24 @@ fn mesh_rays_preserve_winding_and_capsule_overlap_tests_the_surface() {
         .cast([0.0, 0.0, -2.0], [0.0, 0.0, 2.0], 32)
         .expect("back face for ground ray");
     assert!(hit.normal[2] > 0.99);
-    assert!(scene.overlaps_capsule([0.0, 0.0, -0.2], 0.3, 0.1, 0.0, 32));
+    // OverlapCapsule (0x0082EC20) counts a mesh only where a triangle also meets the box between the caps' centres, half
+    // sizes (radius, radius, p1.z - p0.z) (0x0082EDE5-0x0082EF3C, DAOLib #345): a squat capsule whose cap alone reaches
+    // the floor does not overlap it, the box spanning -0.3 to -0.1; one whose box reaches it does.
+    assert!(
+        !scene.overlaps_capsule([0.0, 0.0, -0.2], 0.3, 0.1, 0.0, 32),
+        "the cap alone"
+    );
+    assert!(
+        scene.overlaps_capsule([0.0, 0.0, -0.2], 0.3, 0.5, 0.0, 32),
+        "the box reaching the floor"
+    );
     assert!(!scene.overlaps_capsule([0.0, 0.0, 1.0], 0.3, 0.1, 0.0, 32));
+    // OverlapSphere (0x0082E980) has no such test: a sphere that touches the floor overlaps it.
+    assert!(scene.overlaps_sphere([0.0, 0.0, -0.2], 0.3, 32), "a sphere touching");
+    assert!(
+        !scene.overlaps_sphere([0.0, 0.0, -0.4], 0.3, 32),
+        "a sphere short of it"
+    );
 }
 
 /// A tree's collision objects as `SpeedTreeInstance::CreatePhysicsActor` (0x005313E0) makes them: scaled by the instance,

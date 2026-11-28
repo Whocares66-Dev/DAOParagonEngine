@@ -660,15 +660,33 @@ struct dl_collision
 
 namespace
 {
+// The box `PhysicsScene::OverlapCapsule` (0x0082EC20) asks each mesh it is reported to meet a triangle of: centred
+// between the caps' centres, half sizes (radius, radius, p1.z - p0.z), made at 0x0082EDE5-0x0082EEC9 (DAOLib #345).
+struct CapsuleBox
+{
+    core::Point centre;
+    core::Point half;
+};
+
+CapsuleBox BoxOf(const core::Capsule &capsule)
+{
+    return {{(capsule.p0[0] + capsule.p1[0]) * 0.5F, (capsule.p0[1] + capsule.p1[1]) * 0.5F,
+             (capsule.p0[2] + capsule.p1[2]) * 0.5F},
+            {capsule.radius, capsule.radius, capsule.p1[2] - capsule.p0[2]}};
+}
+
 // Whether a capsule overlaps a shape the mask meets: the level's and the enabled placeables', a sphere, box or capsule
-// as a solid, a mesh by its triangles (DAOLib #233).
-bool CapsuleMeets(const dl_collision &c, const core::Capsule &capsule, std::uint32_t mask)
+// as a solid, a mesh by its triangles (DAOLib #233), and where `box` is given a mesh only where a triangle also meets
+// that box (OverlapCapsule's second test, 0x0082EF16-0x0082EF3C; the sweep's start and the sphere query have none).
+bool CapsuleMeets(const dl_collision &c, const core::Capsule &capsule, std::uint32_t mask,
+                  const std::optional<CapsuleBox> &box = std::nullopt)
 {
     auto meets = [&](const MaskedMeshes &trees, const std::vector<Solid> &solids, const paragon::physics::Bounds &index,
                      std::uint32_t over) {
         auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
         for (const auto &tree : trees.entries)
-            if (core::collision::Meets(bits(tree.bits0), mask) && tree.mesh->Overlaps(capsule, tree.pose))
+            if (core::collision::Meets(bits(tree.bits0), mask) && tree.mesh->Overlaps(capsule, tree.pose) &&
+                (!box || tree.mesh->MeetsBox(box->centre, box->half, tree.pose)))
                 return true;
         for (const auto at : index.Overlap(capsule))
         {
@@ -8082,10 +8100,18 @@ extern "C"
                                      float centre_above, uint32_t mask)
     {
         // OverlapCapsule (0x0082EC20) as the snap asks it (0x006B1600): the creature's vertical capsule against every
-        // shape the mask meets, a sphere, box or capsule as a solid, a mesh by its triangles (DAOLib #233).
+        // shape the mask meets, a sphere, box or capsule as a solid, a mesh by its triangles where one also meets the
+        // capsule's box (DAOLib #233, #345).
         const auto capsule =
             core::collision::CreatureCapsule({feet[0], feet[1], feet[2]}, radius, height, centre_above);
-        return CapsuleMeets(*c, capsule, mask) ? 1 : 0;
+        return CapsuleMeets(*c, capsule, mask, BoxOf(capsule)) ? 1 : 0;
+    }
+
+    int dl_collision_overlap_sphere(const dl_collision *c, const float centre[3], float radius, uint32_t mask)
+    {
+        // OverlapSphere (0x0082E980, the scene's slot +0x1C4): PhysX's answer alone, with no second mesh test.
+        const auto sphere = core::collision::SphereAt({centre[0], centre[1], centre[2]}, radius);
+        return CapsuleMeets(*c, sphere, mask) ? 1 : 0;
     }
 
     int dl_collision_sweep_capsule(const dl_collision *c, const float from[3], const float to[3], float radius,

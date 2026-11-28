@@ -685,6 +685,20 @@ bool Mesh::Overlaps(const core::Capsule &capsule, const core::collision::Pose &p
     return Overlap(capsule, geometry, Transform(pose));
 }
 
+bool Mesh::MeetsBox(const core::Point &centre, const core::Point &halfExtents, const core::collision::Pose &pose) const
+{
+    const auto runtime = GetRuntime();
+    // PhysX 5's box takes positive half sizes; 2.8's AABB test takes a flat one too. A half size of 0 (a capsule of no
+    // length) is made the least positive float, a box as flat as the SDK holds.
+    const auto positive = [](float h) { return std::max(h, std::numeric_limits<float>::min()); };
+    const physx::PxBoxGeometry box(positive(halfExtents[0]), positive(halfExtents[1]), positive(halfExtents[2]));
+    const physx::PxTransform at(Vector(centre));
+    const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
+    const physx::PxTransform placed = Transform(pose);
+    return box.isValid() && at.isValid() && placed.isValid() &&
+           physx::PxGeometryQuery::overlap(box, at, geometry, placed);
+}
+
 std::optional<RayHit> Mesh::Ray(const core::Point &from, const core::Point &unit, float least, float most,
                               const core::collision::Pose &pose) const
 {

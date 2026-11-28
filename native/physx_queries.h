@@ -68,6 +68,11 @@ class Mesh
     std::optional<dao::core::SweepHit> Sweep(const dao::core::Capsule &capsule, const dao::core::Point &motion,
                                              const dao::core::collision::Pose &pose = {}) const;
     bool Overlaps(const dao::core::Capsule &capsule, const dao::core::collision::Pose &pose = {}) const;
+    // Whether a triangle of the mesh meets an axis-aligned box of the level, given by its centre and half sizes
+    // (NxTriangleMeshShape::overlapAABBTriangles with world space and first contact, the second test of
+    // PhysicsScene::OverlapCapsule 0x0082EC20; DAOLib #345).
+    bool MeetsBox(const dao::core::Point &centre, const dao::core::Point &halfExtents,
+                  const dao::core::collision::Pose &pose = {}) const;
     std::optional<RayHit> Ray(const dao::core::Point &from, const dao::core::Point &unit, float least,
                               float most, const dao::core::collision::Pose &pose = {}) const;
 

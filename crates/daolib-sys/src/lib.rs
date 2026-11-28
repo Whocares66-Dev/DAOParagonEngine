@@ -1748,6 +1748,12 @@ pub mod ffi {
             centre_above: f32,
             mask: u32,
         ) -> i32;
+        pub fn dl_collision_overlap_sphere(
+            collision: *const Collision,
+            centre: *const f32,
+            radius: f32,
+            mask: u32,
+        ) -> i32;
         pub fn dl_collision_sweep_capsule(
             collision: *const Collision,
             from: *const f32,
