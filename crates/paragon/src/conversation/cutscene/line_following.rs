@@ -25,6 +25,7 @@ pub(super) fn follow_dialogue(
     mut cutscenes: ResMut<Cutscenes>,
     shown: Res<crate::world::level::AreaToShow>,
     creatures: Query<(Entity, &ScriptObject, &Transform)>,
+    objects: crate::scripting::Objects,
     mut started: Local<Option<LineKey>>,
     mut shown_line: Local<Option<LineKey>>,
 ) {
@@ -138,6 +139,7 @@ pub(super) fn follow_dialogue(
                     &mut scripts,
                     &owner_tag,
                     &creatures,
+                    &objects,
                     dialogue.participants_mut(),
                 );
                 // `ShowLine` has the box walkers are kept out of set from the stage as the cut starts (`CutscenePlayer::GetStageBounds`

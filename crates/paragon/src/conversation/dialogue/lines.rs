@@ -41,6 +41,7 @@ pub(super) fn choose(
     mut barks: ResMut<Barks>,
     held: Res<RepliesHeld>,
     faces: Query<(&ScriptObject, &crate::creature::face::FacePlay)>,
+    objects: crate::scripting::Objects,
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     tree: InterfaceTree,
 ) {
@@ -85,7 +86,8 @@ pub(super) fn choose(
     let voice = VoiceNow {
         face_playing: mode
             .speaker()
-            .is_some_and(|s| faces.iter().any(|(o, p)| o.0 == s && p.plays_conversation_voice())),
+            .and_then(|s| faces.get(objects.entity(s)?).ok())
+            .is_some_and(|(_, p)| p.plays_conversation_voice()),
         line_cut: mode.plays_cut(),
     };
     talk.talk(|talk| mode.update(talk, ambient, dt, now, voice, false));

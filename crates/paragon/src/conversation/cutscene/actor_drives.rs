@@ -1,7 +1,7 @@
 //! What a playing cutscene drives on its actors each frame: gore, cloth, links to other actors, weapons.
 
 use crate::conversation::cutscene::{Cutscenes, SET_GORE};
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{Objects, ScriptWorld};
 use crate::vector::ToGlam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -204,7 +204,7 @@ pub(super) fn drive_weapons(
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
     world: Res<ScriptWorld>,
     mut commands: Commands,
-    objects: Query<(Entity, &ScriptObject)>,
+    objects: Objects,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
     mut driven: Local<HashMap<u32, (Entity, (bool, bool))>>,
 ) {
@@ -233,11 +233,7 @@ pub(super) fn drive_weapons(
         false
     });
     for (object, ask) in wanted {
-        let Some(entity) = entities
-            .get(&object)
-            .copied()
-            .or_else(|| objects.iter().find(|(_, o)| o.0 == object).map(|(e, _)| e))
-        else {
+        let Some(entity) = entities.get(&object).copied().or_else(|| objects.entity(object)) else {
             continue;
         };
         if driven.get(&object).is_some_and(|(_, last)| *last == ask) {

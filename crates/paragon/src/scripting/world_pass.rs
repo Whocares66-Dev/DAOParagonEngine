@@ -18,26 +18,22 @@
 //! camera, the steering, the dialogue's update, the loading mode's routine) follows the system in `Update`
 //! (`crate::frame::ModeUpdateSet`), as the mode's slot +0x20 follows World_Update.
 
-use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, log_slice, trace_ran, with_functions};
+use super::{Objects, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, log_slice, trace_ran, with_functions};
 use crate::scripting::performer::Performer;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::{SystemParam, SystemState};
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
 
-/// The creature whose turn it is in the world pass, its entities (none for a creature with no body; more than one while an
-/// area's stale drawing is kept beside the walked one), and its turn: what of its update runs, which the systems of its
-/// schedules take as decided and do not test again.
+/// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what of its
+/// update runs, which the systems of its schedules take as decided and do not test again. A step that acts on another
+/// creature (an interaction's partner) finds its entity by id ([`Objects`]).
 #[derive(Resource, Default, Debug)]
 pub(crate) struct PassCreature {
     pub id: u32,
-    pub entities: Vec<Entity>,
+    pub entity: Option<Entity>,
     pub turn: paragon_core::frame::Turn,
-    /// Every creature's bodies this frame, by id: a step that acts on another creature (an interaction's partner) finds its
-    /// entities here, not by a search.
-    pub bodies: std::sync::Arc<HashMap<u32, Vec<Entity>>>,
 }
 
 /// What the frame's switch asked of the bodies ([`HostPart::Switched`]), right after it.
@@ -139,6 +135,7 @@ pub(crate) struct Core<'w, 's> {
     ground: Option<Res<'w, crate::movement::ground::Ground>>,
     placeables: Option<Res<'w, crate::movement::ground::PlaceablesOnly>>,
     bodies: Bodies<'w, 's>,
+    objects: Objects<'w>,
 }
 
 /// The level's rooms and sight, and the creatures' playing rows, as core's parts ask them.
@@ -148,7 +145,7 @@ struct Host<'a, 'w, 's> {
     placeables: Option<&'a crate::movement::ground::Ground>,
     doors: &'a [paragon_core::world::rooms::Door],
     bodies: &'a Bodies<'w, 's>,
-    entities: &'a HashMap<u32, Vec<Entity>>,
+    objects: &'a Objects<'w>,
 }
 
 impl CreatureHost for Host<'_, '_, '_> {
@@ -175,9 +172,9 @@ impl CreatureHost for Host<'_, '_, '_> {
             None => self.placeables.is_none_or(|p| p.sees(world, a, b)),
         }
     }
-    // The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), from its first body.
+    // The creature's playing animation row (`CCObject::GetPlayingAnimation` 0x006956B0), from its body.
     fn playing(&self, id: u32) -> Option<i32> {
-        let (_, _, performer, clips) = self.bodies.get(*self.entities.get(&id)?.first()?).ok()?;
+        let (_, _, performer, clips) = self.bodies.get(self.objects.entity(id)?).ok()?;
         performer.and(Some(clips?.row())) // the recorded +0x13C, 0x006956B8
     }
 }
@@ -197,7 +194,7 @@ impl Core<'_, '_> {
     /// Core's steps of the frame up to its next host part ([`FrameRun::next`]), over the game with the install's scripts
     /// and the level's rooms and sight; what they ran logged and traced, and a death they finished traced as the queued
     /// events are.
-    fn next(&mut self, run: &mut FrameRun, entities: &HashMap<u32, Vec<Entity>>) -> Option<HostPart> {
+    fn next(&mut self, run: &mut FrameRun) -> Option<HostPart> {
         let doors = self.doors();
         let dying: Vec<u32> = self.world.0.dying.iter().map(|d| d.creature).collect();
         let mut done = Dispatched::default();
@@ -210,6 +207,7 @@ impl Core<'_, '_> {
                 ground,
                 placeables,
                 bodies,
+                objects,
                 ..
             } = self;
             let host = Host {
@@ -217,7 +215,7 @@ impl Core<'_, '_> {
                 placeables: placeables.as_deref().map(|p| &p.0),
                 doors: &doors,
                 bodies,
-                entities,
+                objects,
             };
             with_functions(world, &install.0, cache, talks.as_deref(), |f| {
                 run.next(f, &host, &mut done)
@@ -256,19 +254,22 @@ impl Core<'_, '_> {
     }
 }
 
-/// A host part run as its schedule: a creature's with [`PassCreature`] made the creature whose turn it is.
-fn host_part(world: &mut World, part: HostPart, entities: &std::sync::Arc<HashMap<u32, Vec<Entity>>>) {
+/// A host part run as its schedule: a creature's with [`PassCreature`] made the creature whose turn it is, its entity the
+/// one the index has for it now.
+fn host_part(world: &mut World, part: HostPart) {
     let turn = match part {
         HostPart::Switched => return world.run_schedule(FrameSwitched),
         HostPart::Client => return world.run_schedule(ClientPass),
         HostPart::Projectiles => return world.run_schedule(ClientProjectiles),
         HostPart::Twitch(turn) | HostPart::Statue(turn) | HostPart::Step(turn) => turn,
     };
+    let entity = world
+        .get_resource::<super::objects::ObjectEntities>()
+        .and_then(|index| index.get(turn.id));
     world.insert_resource(PassCreature {
         id: turn.id,
-        entities: entities.get(&turn.id).cloned().unwrap_or_default(),
+        entity,
         turn,
-        bodies: entities.clone(),
     });
     match part {
         HostPart::Twitch(_) => run_timed(world, turn.id, "twitch", CreatureTwitch),
@@ -285,7 +286,7 @@ pub(crate) fn world_frame(world: &mut World, head: &mut SystemState<Head>, core:
     }
     let mut run = head.get_mut(world).expect("the frame head's resources").begin();
     head.apply(world);
-    let entities = {
+    {
         let mut c = core.get_mut(world).expect("the world pass's resources");
         // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as measured against the budgets.
         static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -293,22 +294,17 @@ pub(crate) fn world_frame(world: &mut World, head: &mut SystemState<Head>, core:
             c.world.0.slice.set_profiling(true);
         }
         c.spawn_dead();
-        let mut entities: HashMap<u32, Vec<Entity>> = HashMap::new();
-        for (entity, object, ..) in c.bodies.iter() {
-            entities.entry(object.0).or_default().push(entity);
-        }
-        std::sync::Arc::new(entities)
-    };
+    }
     core.apply(world);
     world.init_resource::<PassCreature>();
     loop {
         let part = core
             .get_mut(world)
             .expect("the world pass's resources")
-            .next(&mut run, &entities);
+            .next(&mut run);
         core.apply(world);
         let Some(part) = part else { break };
-        host_part(world, part, &entities);
+        host_part(world, part);
     }
     let c = core.get_mut(world).expect("the world pass's resources");
     if let Some(report) = c.world.0.slice.report() {

@@ -55,7 +55,7 @@ pub(super) fn tick_approach(
     pass: Res<super::world_pass::PassCreature>,
     mut creatures: Query<(&ScriptObject, Option<&mut Performer>)>,
 ) {
-    let mut turn = creatures.iter_many_mut(&pass.entities);
+    let mut turn = creatures.iter_many_mut(&pass.entity);
     while let Some(Ok((object, performer))) = turn.fetch_next() {
         let update_ms = world
             .0
@@ -1374,7 +1374,7 @@ mod approach_timer_tests {
             .carrying
             .approach_timer = timer;
         app.insert_resource(super::super::world_pass::PassCreature {
-            entities: vec![walker],
+            entity: Some(walker),
             ..Default::default()
         });
         let timer_of = |app: &mut App, e: Entity| {

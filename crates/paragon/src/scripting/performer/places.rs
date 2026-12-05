@@ -143,9 +143,9 @@ pub(in crate::scripting) fn place_early(
     if !world.0.placed.contains(&pass.id) {
         return;
     }
-    let mut turn = creatures.iter_many_mut(&pass.entities);
+    let mut turn = creatures.iter_many_mut(&pass.entity);
     while let Some(item) = turn.fetch_next() {
-        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        // The creature's entity where it is not of this query (no performer) is passed by.
         let Ok((entity, object, mut at, walker)) = item else {
             continue;
         };

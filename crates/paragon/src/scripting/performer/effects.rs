@@ -216,6 +216,7 @@ pub(in crate::scripting) fn effect_poses(
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
     bodies: Query<(&ScriptObject, &crate::world::level::ClipTree), With<Performer>>,
+    objects: crate::scripting::Objects,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
 ) {
     use paragon_core::world::game::Data;
@@ -425,7 +426,7 @@ pub(in crate::scripting) fn effect_poses(
                 // took stays lent until another pose lends another.
                 let lent = (creator != object.0)
                     .then(|| {
-                        bodies.iter().find(|(o, _)| o.0 == creator).and_then(|(_, t)| {
+                        bodies.get(objects.entity(creator)?).ok().and_then(|(_, t)| {
                             data.m2da_string(TABLE_APPEARANCE_ROWS, "OverrideTree", t.appearance, "")
                         })
                     })

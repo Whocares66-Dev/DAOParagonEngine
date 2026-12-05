@@ -93,9 +93,9 @@ pub(super) fn stance(
     mut replays: MessageWriter<super::performer::play_rows::ReplayRow>,
 ) {
     let now = creature_clock(&world);
-    let mut turn = creatures.iter_many_mut(&pass.entities);
+    let mut turn = creatures.iter_many_mut(&pass.entity);
     while let Some(item) = turn.fetch_next() {
-        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        // The creature's entity where it is not of this query (no performer) is passed by.
         let Ok((object, mut performer, mut walker, mut player, mut transitions, clip_tree)) = item else {
             continue;
         };
@@ -335,6 +335,7 @@ pub(crate) fn carry_out(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
     mut making: super::abilities::ProjectileMaking,
+    objects: super::Objects,
 ) {
     let now = creature_clock(&world);
     let log = super::script_trace();
@@ -354,16 +355,16 @@ pub(crate) fn carry_out(
         .filter(|c| c.kind == paragon_core::game::commands::DEATHBLOW)
         .and_then(|c| c.objects.first().copied())
         .and_then(|target| {
-            let found = creatures.iter().find(|c| c.1.0 == target)?;
+            let found = creatures.get(objects.entity(target)?).ok()?;
             Some(TargetFigure {
                 object: target,
                 look: found.8.map(|tree| tree.appearance),
                 playing: found.4.row(),
             })
         });
-    let mut turn = creatures.iter_many_mut(&pass.entities);
+    let mut turn = creatures.iter_many_mut(&pass.entity);
     while let Some(item) = turn.fetch_next() {
-        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        // The creature's entity where it is not of this query (no performer) is passed by.
         let Ok((
             entity,
             object,
@@ -433,7 +434,7 @@ pub(crate) fn carry_out(
         } = ask
         {
             if let Some((entity, _, performer, mut player, mut transitions, at, walker, _, tree, ..)) =
-                creatures.iter_mut().find(|(_, o, ..)| o.0 == object)
+                objects.entity(object).and_then(|e| creatures.get_mut(e).ok())
                 && let Some((node, length)) = performer.clips.get(&row).copied()
             {
                 let fade = std::time::Duration::from_secs_f32(blend.seconds(length));
@@ -459,7 +460,7 @@ pub(crate) fn carry_out(
             continue;
         }
         let Some((entity, _, performer, _, _, at, walker, _, tree, ..)) =
-            creatures.iter().find(|(_, o, ..)| o.0 == object)
+            objects.entity(object).and_then(|e| creatures.get(e).ok())
         else {
             continue;
         };

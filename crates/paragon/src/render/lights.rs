@@ -85,6 +85,7 @@ pub(crate) fn prepare_lights(
     script: Option<Res<crate::scripting::ScriptWorld>>,
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     creatures: Query<(&Transform, &crate::scripting::ScriptObject)>,
+    objects: crate::scripting::Objects,
     time: Res<Time>,
 ) {
     let Some(mut lights) = lights else { return };
@@ -92,7 +93,7 @@ pub(crate) fn prepare_lights(
     let controlled = script
         .as_ref()
         .map(|s| paragon_core::game::party::selection::controlled(&s.0))
-        .and_then(|id| creatures.iter().find(|(_, o)| o.0 == id))
+        .and_then(|id| creatures.get(objects.entity(id)?).ok())
         .map(|(t, _)| t.translation);
     let ground = crate::movement::ground::current();
     let camera = cutscenes

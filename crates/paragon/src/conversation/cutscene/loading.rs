@@ -69,6 +69,7 @@ pub(crate) fn load(
     mut cutscenes: ResMut<Cutscenes>,
     shown: Res<crate::world::level::AreaToShow>,
     creatures: Query<(Entity, &ScriptObject, &Transform)>,
+    objects: crate::scripting::Objects,
     mut controlled: Query<(
         Entity,
         &ScriptObject,
@@ -111,10 +112,8 @@ pub(crate) fn load(
     // through it. HardStop stops the controller alone: its move command stays current (the world held through the cut,
     // its sub-action next runs at the creature's first update after it).
     let hero = paragon_core::game::party::selection::controlled(&world.0);
-    for (entity, object, _, mut walker) in &mut controlled {
-        if object.0 == hero {
-            crate::scripting::performer::stops::hard_stop(&mut commands, entity, &mut walker);
-        }
+    if let Some((entity, _, _, mut walker)) = objects.entity(hero).and_then(|e| controlled.get_mut(e).ok()) {
+        crate::scripting::performer::stops::hard_stop(&mut commands, entity, &mut walker);
     }
     let mut playing = Playing::new(stem.clone(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
     // LoadCutscene's pairs, each bound to the actor named by its tag (`BindObjectIdToActorByTag` 0x007E3390, the CALL at
@@ -137,6 +136,7 @@ pub(crate) fn load(
         &mut scripts,
         &[],
         &creatures,
+        &objects,
         None,
     );
     cutscenes.playing = Some(playing);
@@ -237,6 +237,7 @@ pub(super) fn prepare(
     mut dialogue: ResMut<crate::conversation::dialogue::open_conversation::Dialogue>,
     mut hacks: Local<Option<AniHacks>>,
     figures: Query<(&ScriptObject, &crate::world::level::ClipTree)>,
+    objects: crate::scripting::Objects,
     mut actors: Query<(
         Option<&AnimationGraphHandle>,
         Option<&crate::world::level::ClipRest>,
@@ -256,7 +257,8 @@ pub(super) fn prepare(
     // AutoAdjustHeight's constructor reads the leader's height, once for the cut.
     if playing.auto_lift.is_none() {
         let leader = paragon_core::game::party::membership::leader(&world.0);
-        playing.auto_lift = Some(figures.iter().find(|(o, _)| o.0 == leader).map_or(0.0, |(_, t)| {
+        let figure = objects.entity(leader).and_then(|e| figures.get(e).ok());
+        playing.auto_lift = Some(figure.map_or(0.0, |(_, t)| {
             crate::world::level::appearance_height(&install.0, t.appearance, t.gender) - DEFAULT_HEIGHT
         }));
     }

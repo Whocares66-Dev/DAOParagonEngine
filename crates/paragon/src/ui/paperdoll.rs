@@ -36,7 +36,6 @@
 //! with nothing in it was not read).
 
 use crate::render::material::character::DaoCharacter;
-use crate::scripting::ScriptObject;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{Rig, aim, copy_of, light};
 use crate::vector::ToGlam;
@@ -199,7 +198,7 @@ struct Copied {
 /// What the view reads of the figures (a system takes sixteen parameters).
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Figures<'w, 's> {
-    objects: Query<'w, 's, (Entity, &'static ScriptObject)>,
+    objects: crate::scripting::Objects<'w>,
     children: Query<'w, 's, &'static Children>,
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
@@ -325,7 +324,7 @@ fn paperdoll(
     // The figure of the member, and whether it is built (every mesh has its material). With no member selected (nobody
     // controlled) or no figure, the window is the camera's clear, not the green of the movie's picture (inferred: the
     // engine's paperdoll target with nothing in it was not read).
-    let Some((member, root)) = member.and_then(|m| objects.iter().find(|(_, o)| o.0 == m).map(|(e, _)| (m, e))) else {
+    let Some((member, root)) = member.and_then(|m| objects.entity(m).map(|e| (m, e))) else {
         if let Some(c) = view.clone.take() {
             commands.entity(c.entity).despawn();
         }

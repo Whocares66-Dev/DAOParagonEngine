@@ -166,6 +166,7 @@ pub(in crate::scripting) fn evade(
     mut world: ResMut<ScriptWorld>,
     install: Option<Res<crate::world::level::Install>>,
     mut creatures: Query<(&ScriptObject, &mut Performer)>,
+    objects: crate::scripting::Objects,
 ) {
     let now = creature_clock(&world);
     // The tables the target's ranged weapon and the attacker's reach are read from.
@@ -175,24 +176,25 @@ pub(in crate::scripting) fn evade(
         .filter_map(|(object, mut performer, ..)| performer.evade_for.take().map(|t| (object.0, t)))
         .collect();
     for (attacker, target) in asked {
-        for (object, mut performer) in &mut creatures {
-            if object.0 != target || world.0.creature_dead(target) || world.0.update_held(target) {
-                continue;
-            }
-            // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its pause.
-            let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
-            let Performer { rng, .. } = &mut *performer;
-            let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
-            functions.game.tables = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
-            if let Some(row) = paragon_core::game::performing::play_miss_evade_reaction(
-                &mut functions,
-                attacker,
-                target,
-                has_clip,
-                || paragon_core::game::performing::xorshift(rng),
-            ) {
-                info!("{now:.2} s: object {target} evades {attacker} (row {row})");
-            }
+        if world.0.creature_dead(target) || world.0.update_held(target) {
+            continue;
+        }
+        let Some((_, mut performer)) = objects.entity(target).and_then(|e| creatures.get_mut(e).ok()) else {
+            continue;
+        };
+        // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its pause.
+        let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
+        let Performer { rng, .. } = &mut *performer;
+        let mut functions = paragon_core::scripting::delivery::functions(&mut world.0);
+        functions.game.tables = data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data);
+        if let Some(row) = paragon_core::game::performing::play_miss_evade_reaction(
+            &mut functions,
+            attacker,
+            target,
+            has_clip,
+            || paragon_core::game::performing::xorshift(rng),
+        ) {
+            info!("{now:.2} s: object {target} evades {attacker} (row {row})");
         }
     }
 }

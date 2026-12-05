@@ -342,6 +342,7 @@ pub struct FaceTiming {
 pub struct FaceLookup<'w, 's> {
     install: Res<'w, crate::world::level::Install>,
     speakers: Query<'w, 's, (&'static ScriptObject, &'static HasFigure)>,
+    objects: crate::scripting::Objects<'w>,
     rigs: Query<'w, 's, (), With<FaceRig>>,
 }
 
@@ -349,9 +350,10 @@ impl FaceLookup<'_, '_> {
     /// The face a voice clip of this speaker gets, as `begin` would start it: none for a speaker with no face rig or a line with
     /// no `.fxe` animation of its exact name (the voice then sounds at once and is the line's length).
     pub fn timing(&self, speaker: u32, clip_name: &str) -> Option<FaceTiming> {
-        self.speakers
-            .iter()
-            .find(|(o, figure)| o.0 == speaker && self.rigs.contains(figure.entity()))?;
+        let (_, figure) = self.speakers.get(self.objects.entity(speaker)?).ok()?;
+        if !self.rigs.contains(figure.entity()) {
+            return None;
+        }
         let line = line_of(clip_name);
         let set = set_of(&self.install.0, line)?;
         let anim = set.find(line)?;
@@ -395,6 +397,7 @@ fn begin(
     mut cancels: MessageReader<CancelFadeOut>,
     mut starts: MessageWriter<StartVoice>,
     speakers: Query<(Entity, &ScriptObject, &HasFigure)>,
+    objects: crate::scripting::Objects,
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
 ) {
@@ -424,9 +427,10 @@ fn begin(
         // A speaker with no face to play starts its voice at once (`PlayVoice` 0x00A5DCFB, in the same call: its five face tests each fall to `Start(0, 0)` at 0x00A5DCF1, so no jaw motion and no generic talk clip; `ShowLine` still plays the line's `ConversationLineAnimation` 0x0068E96E and the look-at).
         let Some(speaker) = s.speaker else { continue };
         let line = line_of(&s.clip.name);
-        let face = speakers
-            .iter()
-            .find(|(_, o, figure)| o.0 == speaker && rigs.contains(figure.entity()))
+        let face = objects
+            .entity(speaker)
+            .and_then(|e| speakers.get(e).ok())
+            .filter(|(_, _, figure)| rigs.contains(figure.entity()))
             .and_then(|(entity, ..)| {
                 let set = set_of(&install.0, line)?;
                 let Some(anim) = set.find(line) else {

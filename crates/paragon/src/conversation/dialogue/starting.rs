@@ -29,6 +29,7 @@ pub(super) fn entry_acts(
         &mut crate::scripting::performer::Performer,
         &mut crate::world::level::Walker,
     )>,
+    objects: crate::scripting::Objects,
 ) {
     use paragon_core::game_modes::staging::EntryStep;
     for act in acts.read() {
@@ -40,7 +41,9 @@ pub(super) fn entry_acts(
                 });
             }
             EntryStep::StopControlled | EntryStep::HardStop | EntryStep::Face(_) => {
-                let Some((entity, _, _, mut walker)) = creatures.iter_mut().find(|c| c.1.0 == act.object) else {
+                let Some((entity, _, _, mut walker)) =
+                    objects.entity(act.object).and_then(|e| creatures.get_mut(e).ok())
+                else {
                     continue;
                 };
                 match act.step {

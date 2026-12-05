@@ -33,36 +33,35 @@ pub(in crate::scripting) fn fetch_clips(
         &crate::world::level::ClipTree,
     )>,
     pass: Res<crate::scripting::world_pass::PassCreature>,
+    objects: crate::scripting::Objects,
 ) {
     // An interaction's creature partner plays its clip of the other side in the actor's step (`InteractWithObject` 0x007A6EA0),
-    // whether or not it has a command of its own: this step, the actor's, readies the partner's rows, found by its id among
-    // the frame's bodies.
+    // whether or not it has a command of its own: this step, the actor's, readies the partner's rows, its entity found by
+    // its id.
     let rows = InstallData::new(&install.0, None);
     let partner = paragon_core::game::commands::interact::partner_rows(&world.0, pass.id, &rows); // CALL 0x007A7206
-    if let Some((partner, owed)) = partner {
-        for &entity in pass.bodies.get(&partner).into_iter().flatten() {
-            let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity) else {
-                continue;
-            };
-            for &row in &owed {
-                if !performer.clips.contains_key(&row) {
-                    load_row(
-                        &install.0,
-                        &mut graphs,
-                        &mut clip_assets,
-                        graph,
-                        rest,
-                        tree,
-                        &mut performer,
-                        row,
-                    );
-                }
+    if let Some((partner, owed)) = partner
+        && let Some(entity) = objects.entity(partner)
+        && let Ok((_, mut performer, graph, rest, tree)) = creatures.get_mut(entity)
+    {
+        for &row in &owed {
+            if !performer.clips.contains_key(&row) {
+                load_row(
+                    &install.0,
+                    &mut graphs,
+                    &mut clip_assets,
+                    graph,
+                    rest,
+                    tree,
+                    &mut performer,
+                    row,
+                );
             }
         }
     }
-    let mut turn = creatures.iter_many_mut(&pass.entities);
+    let mut turn = creatures.iter_many_mut(&pass.entity);
     while let Some(item) = turn.fetch_next() {
-        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+        // The creature's entity where it is not of this query (no performer) is passed by.
         let Ok((object, mut performer, graph, rest, tree)) = item else {
             continue;
         };

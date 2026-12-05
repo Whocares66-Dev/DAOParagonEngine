@@ -560,7 +560,7 @@ fn make(
     world: Res<crate::scripting::ScriptWorld>,
     registered: Res<Registered>,
     mut names: ResMut<PortraitNames>,
-    objects: Query<(Entity, &ScriptObject)>,
+    objects: crate::scripting::Objects,
     paper: Query<(Entity, &Paperdoll)>,
     figures: Figures,
     mut rigs: Query<&mut Transform, With<Rig>>,
@@ -572,7 +572,7 @@ fn make(
         if member == PAPERDOLL {
             paper.iter().next().is_some()
         } else {
-            objects.iter().any(|(_, o)| o.0 == member)
+            objects.entity(member).is_some()
         }
     };
     let who = |member: u32| -> (String, i32, i32) {

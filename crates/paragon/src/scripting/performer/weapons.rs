@@ -259,7 +259,7 @@ mod figure_tests {
         // The stance is the creature's turn's (its step's head, world_pass.rs): its turn every frame here.
         app.insert_resource(crate::scripting::world_pass::PassCreature {
             id,
-            entities: vec![entity],
+            entity: Some(entity),
             ..Default::default()
         });
         let drawn = draw(app.world_mut(), entity, true);
@@ -301,7 +301,7 @@ mod figure_tests {
         let (entity, id) = creature(&mut app);
         app.insert_resource(crate::scripting::world_pass::PassCreature {
             id,
-            entities: vec![entity],
+            entity: Some(entity),
             ..Default::default()
         });
         let stance_of = |speed: f32| crate::scripting::performer::Stance {
@@ -391,7 +391,7 @@ mod figure_tests {
             let (entity, id) = creature(&mut app);
             app.insert_resource(crate::scripting::world_pass::PassCreature {
                 id,
-                entities: vec![entity],
+                entity: Some(entity),
                 ..Default::default()
             });
             set(&mut app, id, "combat_state", combat);

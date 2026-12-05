@@ -13,7 +13,7 @@
 //! are drawn by [`draw_fired`]: the model at the object's place, turned along its flight, and its crust effect (+0x4AC)
 //! placed on it (0x007E6F70).
 
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{Objects, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -120,7 +120,7 @@ fn draw_arrows(
     mut seen: MessageReader<ArrowSeen>,
     world: Res<ScriptWorld>,
     install: Res<Install>,
-    objects: Query<(Entity, &ScriptObject)>,
+    objects: Objects,
     mut drawn: Query<(Entity, &mut Drawn, &mut Transform)>,
     (children, names, hooks, globals, roots): (
         Query<&Children>,
@@ -137,7 +137,6 @@ fn draw_arrows(
     let mut events = creatures_projectiles(&world.0);
     events.extend(seen.read().cloned());
     if !events.is_empty() {
-        let entities: HashMap<u32, Entity> = objects.iter().map(|(e, o)| (o.0, e)).collect();
         let mut made: HashMap<(u32, u32), Entity> = HashMap::default();
         for ev in events {
             let found = drawn
@@ -153,9 +152,9 @@ fn draw_arrows(
                     .and_then(|c| c.text().map(|t| t.trim().to_owned()))
                     .filter(|t| !t.is_empty())
             };
-            let shooter_at = entities
-                .get(&ev.shooter)
-                .and_then(|e| globals.get(*e).ok())
+            let shooter_at = objects
+                .entity(ev.shooter)
+                .and_then(|e| globals.get(e).ok())
                 .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()));
             match ev.phase {
                 ArrowPhase::Held { at, crust } => {
@@ -176,9 +175,9 @@ fn draw_arrows(
                     // Held at Prop01 at (0, 0, ProjectileOffset) in the node's frame (core's `attach_to_hold_node`).
                     let (Some(model), Some(hand)) = (
                         model(),
-                        entities
-                            .get(&ev.shooter)
-                            .and_then(|e| node_named(*e, "Prop01", &children, &names)),
+                        objects
+                            .entity(ev.shooter)
+                            .and_then(|e| node_named(e, "Prop01", &children, &names)),
                     ) else {
                         continue;
                     };
@@ -271,11 +270,11 @@ fn draw_arrows(
                     // `projectile_manager::start_hook`); a model without that hook gives hook 1, CrustHook1 (0x007E6F4A); none,
                     // and it is not attached: 0x007E7A12.
                     let Some(hook) = target
-                        .and_then(|t| entities.get(&t))
+                        .and_then(|t| objects.entity(t))
                         .and_then(|e| {
                             let of = |id: u32| {
                                 children
-                                    .iter_descendants(*e)
+                                    .iter_descendants(e)
                                     .find(|n| hooks.get(*n).is_ok_and(|h| u32::from(h.0) == id))
                             };
                             of(hook).or_else(|| of(1))

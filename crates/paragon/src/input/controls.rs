@@ -903,6 +903,7 @@ pub(crate) fn drag_box(
     pointer: Pointer,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform)>,
+    objects: crate::scripting::Objects,
     mut outline: Query<(&mut Node, &mut Visibility), With<DragOutline>>,
     mut world: ResMut<ScriptWorld>,
 ) {
@@ -946,7 +947,7 @@ pub(crate) fn drag_box(
     // ints); none behind the camera.
     let project = |m: u32| {
         let (camera, eye) = camera?;
-        let (_, place) = creatures.iter().find(|(o, _)| o.0 == m)?;
+        let (_, place) = creatures.get(objects.entity(m)?).ok()?;
         let p = camera.world_to_viewport(eye, place.translation()).ok()?;
         Some(pointer.pixel(p).as_ivec2().to_array())
     };

@@ -401,6 +401,7 @@ pub(crate) fn speak(
     mut mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
     listener: Option<Res<crate::audio::mixer::Listener>>,
     speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
+    objects: crate::scripting::Objects,
     (world, paper): (
         Option<Res<crate::scripting::ScriptWorld>>,
         Query<(), With<crate::world::level::figures::Paperdoll>>,
@@ -496,7 +497,7 @@ pub(crate) fn speak(
             );
             let position = s
                 .speaker
-                .and_then(|o| speakers.iter().find(|(so, _)| so.0 == o))
+                .and_then(|o| speakers.get(objects.entity(o)?).ok())
                 .map_or(Vec3::ZERO, |(_, g)| crate::audio::mixer::to_game(g.translation()));
             let at =
                 paragon_core::audio::voice_play::play_voice_emitter(position.core(), at_listener, listener.at.core())
@@ -545,6 +546,7 @@ fn emitter_at(position: Vec3) -> Vec3 {
 fn follow_speakers(
     voices: Query<&MixerVoice>,
     speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
+    objects: crate::scripting::Objects,
     mixer: Option<ResMut<crate::audio::mixer::Mixer>>,
 ) {
     let Some(mut mixer) = mixer else { return };
@@ -554,7 +556,7 @@ fn follow_speakers(
             continue;
         }
         let Some(object) = voice.speaker else { continue };
-        let Some((_, g)) = speakers.iter().find(|(so, _)| so.0 == object) else {
+        let Some((_, g)) = objects.entity(object).and_then(|e| speakers.get(e).ok()) else {
             continue;
         };
         let at = emitter_at(crate::audio::mixer::to_game(g.translation()));

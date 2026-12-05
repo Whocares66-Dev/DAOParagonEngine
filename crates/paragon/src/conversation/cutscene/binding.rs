@@ -31,6 +31,7 @@ pub(super) fn bind(
     scripts: &mut dyn paragon_core::conversation::Scripts,
     owner: &[(String, u32)],
     creatures: &Query<(Entity, &ScriptObject, &Transform)>,
+    objects: &crate::scripting::Objects,
     mut participants: Option<&mut Participants>,
 ) {
     // In the list's order as state 1 binds (0x007E3E20, after the moves at 0x007E3DD8): a `HENCHMAN` actor takes the party's
@@ -49,7 +50,7 @@ pub(super) fn bind(
         }
         let object = pair.object();
         if let Some(object) = object
-            && let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == object)
+            && let Some((entity, _, at)) = objects.entity(object).and_then(|e| creatures.get(e).ok())
         {
             let mut henchman_bound = false;
             acted.entity = Some(entity);
@@ -1474,7 +1475,9 @@ mod tests {
         playing.paired = paired;
         let entities: Vec<Option<Entity>> = ecs
             .run_system_once(
-                move |mut commands: Commands, creatures: Query<(Entity, &ScriptObject, &Transform)>| {
+                move |mut commands: Commands,
+                      creatures: Query<(Entity, &ScriptObject, &Transform)>,
+                      objects: crate::scripting::Objects| {
                     bind(
                         &mut commands,
                         &mut playing,
@@ -1482,6 +1485,7 @@ mod tests {
                         &mut NoScripts,
                         &[],
                         &creatures,
+                        &objects,
                         None,
                     );
                     playing.actors.iter().map(|a| a.entity).collect::<Vec<_>>()
@@ -1545,7 +1549,9 @@ mod tests {
         }
         let (playing, world) = ecs
             .run_system_once(
-                move |mut commands: Commands, creatures: Query<(Entity, &ScriptObject, &Transform)>| {
+                move |mut commands: Commands,
+                      creatures: Query<(Entity, &ScriptObject, &Transform)>,
+                      objects: crate::scripting::Objects| {
                     bind(
                         &mut commands,
                         &mut playing,
@@ -1553,6 +1559,7 @@ mod tests {
                         &mut NoScripts,
                         &[],
                         &creatures,
+                        &objects,
                         None,
                     );
                     let empty = Playing::new(String::new(), Cutscene::default(), (Vec3::ZERO, Quat::IDENTITY), None);

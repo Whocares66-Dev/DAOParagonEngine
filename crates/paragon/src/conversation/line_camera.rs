@@ -38,6 +38,7 @@ pub(crate) fn dialogue_view(
         (Entity, &crate::scripting::ScriptObject, &Transform),
         Without<crate::render::render_path::PathCamera>,
     >,
+    index: crate::scripting::Objects,
     binds: Query<&crate::world::level::EyeBind>,
     driver: Res<crate::camera::CameraDriver>,
     mut game: ResMut<crate::camera::GameCamera>,
@@ -47,8 +48,8 @@ pub(crate) fn dialogue_view(
 ) {
     let place = |id: u32| {
         objects
-            .iter()
-            .find(|(_, o, _)| o.0 == id)
+            .get(index.entity(id)?)
+            .ok()
             .map(|(e, _, t)| (e, t.translation, t.rotation * Vec3::Y))
     };
     let partner_place = |id: u32| place(id).map(|(e, at, _)| (e, at));

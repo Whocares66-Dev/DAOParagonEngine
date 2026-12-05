@@ -343,6 +343,7 @@ pub(crate) fn start_effects(
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     objects: Query<(Entity, &ScriptObject)>,
+    index: crate::scripting::Objects,
     children: Query<&Children>,
     hooks: Query<&CrustHook>,
     physics: OwnerParts,
@@ -532,7 +533,7 @@ pub(crate) fn start_effects(
     {
         return;
     }
-    let mut drawn: HashMap<u32, Entity> = objects.iter().map(|(e, o)| (o.0, e)).collect();
+    let mut held: HashMap<u32, Entity> = HashMap::new();
     // A weapon, shield or ammunition its wielder has equipped is an owner of its own for the effects added to the item
     // (AddItemVisualEffect): the weapon model `get_model_object` gives it (`CCItem::GetModelObject` 0x00753E70), drawn by
     // its appearance slot. By item: its wearer, whose id the weapon model answers for the item's crust rows
@@ -549,7 +550,7 @@ pub(crate) fn start_effects(
                 continue;
             };
             if let Some(w) = wielded.0.iter().find(|w| w.slot == i32::from(slot)) {
-                drawn.insert(item, w.holder);
+                held.insert(item, w.holder);
                 items.insert(item, object.0);
                 if rewielded.contains(&entity) {
                     wielded_now.push(item);
@@ -557,6 +558,8 @@ pub(crate) fn start_effects(
             }
         }
     }
+    // The entity an object is drawn by: a wielded item's holder, else the object's own entity.
+    let drawn = |id: u32| held.get(&id).copied().or_else(|| index.entity(id));
     // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)`
     // 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C passes false:
     // `World::vfx_removals`); an effect's picture stopped plays its cessation (0x007A0150); an object made
@@ -565,7 +568,7 @@ pub(crate) fn start_effects(
     // Instant ability's, issue #137) waits a frame for the entity, then plays its cessation as the engine's effect object does.
     let removed_owners: Vec<(Entity, bool)> = removals
         .iter()
-        .filter_map(|&(id, gracefully)| drawn.get(&id).map(|&owner| (owner, gracefully)))
+        .filter_map(|&(id, gracefully)| drawn(id).map(|owner| (owner, gracefully)))
         .collect();
     // Each stop by its effect, with whether it is immediate (the holder's keep byte, 0x007A0169: destroyed, no cessation).
     let mut endings = Endings::new(
@@ -625,7 +628,7 @@ pub(crate) fn start_effects(
             // slot +0x14 answers; its activation makes them (`Pictures::activity`). An owner with no area makes none
             // (0x0069786C: `SEffectsHolder_CreateVisual`, slot 0xA0 null), nor one whose graphics are not placed (0x00697879).
             let located = object == area;
-            let graphics_placed = drawn.contains_key(&object);
+            let graphics_placed = drawn(object).is_some();
             if !located
                 && (!o.active || !paragon_core::game::effects::draws_its_visuals(&world.0, object, graphics_placed))
             {
@@ -723,7 +726,7 @@ pub(crate) fn start_effects(
         .collect();
     for (object, id, row, place, look_of) in starts {
         let at_location = object == area && place.is_some();
-        if !at_location && !drawn.contains_key(&object) {
+        if !at_location && drawn(object).is_none() {
             continue;
         }
         // Only a creature has a size (slot 39; every other kind's is 0).
@@ -760,7 +763,7 @@ pub(crate) fn start_effects(
         // drawn, so the scene shown and the scene of any model drawn are its root; an area is no game object, so an
         // effect at a location has no owner here; a crust row's target is its owner's drawn model (the maker
         // 0x0079E8A0 asks the owner's slot 0x10C for it).
-        let owner_scene = drawn.get(&object).map(|_| level_root);
+        let owner_scene = drawn(object).map(|_| level_root);
         let scene = paragon_core::rendering::visual_effect::placement::add_effect_to_scene(
             Some(level_root),
             asset.row.crust.then_some(owner_scene),
@@ -787,7 +790,7 @@ pub(crate) fn start_effects(
                 ))
                 .id()
         });
-        let Some(owner) = anchor.or_else(|| drawn.get(&object).copied()) else {
+        let Some(owner) = anchor.or_else(|| drawn(object)) else {
             continue;
         };
         let owner_hooks: Vec<(u8, Entity)> = children

@@ -369,6 +369,7 @@ fn script_requests(
         Option<Res<crate::audio::creature_sound::Voices>>,
     ),
     creatures: Query<(Entity, &crate::scripting::ScriptObject, &GlobalTransform)>,
+    objects: crate::scripting::Objects,
     #[cfg(feature = "gui")] stage: Query<(&crate::ui::picker_stage::PickerClone, &GlobalTransform)>,
     barking: Query<&crate::audio::Speaking>,
     mut ambience: ResMut<crate::audio::ambience::Ambience>,
@@ -476,7 +477,7 @@ fn script_requests(
                 debug!("sound set: object {creature} entry {entry} probability {probability}");
                 // The object is the backend's own `this`, so the line is drawn whether or not it is in the scene or
                 // within earshot; what follows the draw (0x006B58BB bag draw, 0x006B5A78 roll) is playback alone.
-                let found = creatures.iter().find(|(_, o, _)| o.0 == creature);
+                let found = objects.entity(creature).and_then(|e| creatures.get(e).ok());
                 // The creature's model's voice (0x006B579D, `IsVoicePlaying` 0x00A5C9E0): none tested where it has no
                 // model in the scene. A forced line replaces the slot's voice, as a new one always does.
                 let voice_playing = found.is_some_and(|(entity, _, _)| {

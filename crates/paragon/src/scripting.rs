@@ -17,6 +17,7 @@ pub(crate) mod chargen;
 pub(crate) mod commands;
 pub(crate) mod death;
 pub(crate) mod install_data;
+pub(crate) mod objects;
 pub(crate) mod performer;
 pub(crate) mod plots;
 pub(crate) mod route;
@@ -25,6 +26,8 @@ pub(crate) mod world_pass;
 // The remote control's paragon/use_item and paragon/levelup call these (the interface will too).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub mod spending;
+
+pub use objects::{Objects, ScriptObject};
 
 use abilities::abilities_frame;
 use ambient::hero_at_camera;
@@ -659,15 +662,12 @@ pub(crate) fn creature_clock(world: &ScriptWorld) -> f32 {
     world.0.now as f32
 }
 
-/// The object an entity is in the script world.
-#[derive(Component, Clone, Copy)]
-pub struct ScriptObject(pub u32);
-
 pub struct ScriptPlugin;
 
 impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ScriptWorld>()
+            .init_resource::<objects::ObjectEntities>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
             .init_resource::<crate::frame::ClockHolds>()

@@ -270,6 +270,7 @@ pub(super) fn bark_place(
     world: Res<ScriptWorld>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     speakers: Query<(&ScriptObject, &GlobalTransform)>,
+    objects: crate::scripting::Objects,
     mut barks: Query<(&Bark, &mut Node, &mut Visibility, &ComputedNode)>,
 ) {
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
@@ -282,9 +283,9 @@ pub(super) fn bark_place(
         }
         let near = paragon_core::conversation::ambient::near_hero(&world.0, bark.speaker);
         // Over the head: the speaker's place two metres up, in Bevy's axes.
-        let head = speakers
-            .iter()
-            .find(|(o, _)| o.0 == bark.speaker)
+        let head = objects
+            .entity(bark.speaker)
+            .and_then(|e| speakers.get(e).ok())
             .map(|(_, at)| at.translation() + Vec3::Y * 2.1);
         let shown = near
             .then_some(head)

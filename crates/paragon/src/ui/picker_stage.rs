@@ -212,6 +212,7 @@ fn clones(
     mut stage: ResMut<PickerStage>,
     root: Query<Entity, With<LevelRoot>>,
     sources: Query<&ScriptObject, (Without<PickerClone>, With<Children>)>,
+    objects: crate::scripting::Objects,
     existing: Query<Entity, With<PickerClone>>,
     mut commands: Commands,
 ) {
@@ -295,7 +296,7 @@ fn clones(
         // The source's looks (the hero's own head for the hero: the load runs with the source's player byte, 0x007663DA)
         // and its visual effects where it has a model (0x007664B7).
         let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, &world.0, id, None);
-        let held: Option<Vec<i64>> = sources.iter().any(|o| o.0 == id).then(|| {
+        let held: Option<Vec<i64>> = objects.entity(id).is_some_and(|e| sources.contains(e)).then(|| {
             paragon_core::game::effects::held_pictures(&world.0, id)
                 .into_iter()
                 .map(|(_, row)| row)

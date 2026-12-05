@@ -96,12 +96,13 @@ pub(in crate::scripting) fn statues(
     mut commands: Commands,
     mut rows: MessageWriter<PlayRow>,
     mut creatures: Query<(Entity, &ScriptObject, &ClipSet, &mut AnimationPlayer)>,
+    objects: crate::scripting::Objects,
 ) {
     if world.0.statues.is_empty() {
         return;
     }
     for (object, statue) in std::mem::take(&mut world.0.statues) {
-        let Some((entity, _, set, mut player)) = creatures.iter_mut().find(|c| c.1.0 == object) else {
+        let Some((entity, _, set, mut player)) = objects.entity(object).and_then(|e| creatures.get_mut(e).ok()) else {
             continue;
         };
         if statue {
@@ -431,8 +432,8 @@ pub(in crate::scripting) fn idle_twitch(
         world.0.twitch_resets.retain(|o| *o != pass.id);
     }
     let data = InstallData::new(&install.0, None);
-    for item in pass.entities.iter().map(|&e| creatures.get(e)) {
-        // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
+    for item in pass.entity.iter().map(|&e| creatures.get(e)) {
+        // The creature's entity where it is not of this query (no performer) is passed by.
         let Ok((object, performer, transitions)) = item else {
             continue;
         };
