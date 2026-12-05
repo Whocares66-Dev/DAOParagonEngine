@@ -195,8 +195,13 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::g
             direction,
         });
     }
-    let (destination, direction) = if walker.path.len() > 1 && walker.next < walker.path.len() {
-        let way = (walker.path[walker.next].glam() - at).truncate().normalize_or_zero();
+    // The path's end while the path has its waypoints (`waypoints.size() > 1` at 0x00760A06, whatever the follower's index):
+    // a leader stopping at its last waypoint is still measured from there until the stop clears the path.
+    let (destination, direction) = if walker.path.len() > 1 {
+        let way = walker
+            .path
+            .get(walker.next)
+            .map_or(Vec2::ZERO, |next| (next.glam() - at).truncate().normalize_or_zero());
         (walker.path[walker.path.len() - 1].glam(), way)
     } else {
         (at, Vec2::ZERO)
@@ -342,6 +347,14 @@ mod tests {
         assert_eq!(
             (m.destination, m.direction),
             (Vec3::new(9.0, 2.0, 0.0).core(), Vec2::X.core())
+        );
+        // Stopping past its last waypoint with the path still held, it is measured from the path's end yet.
+        walker.next = 2;
+        walker.motion = State::Stopping;
+        let m = leader_motion(&walker, at).unwrap();
+        assert_eq!(
+            (m.destination, m.direction),
+            (Vec3::new(9.0, 2.0, 0.0).core(), Vec2::ZERO.core())
         );
         // Stopping with its path done is still moving to the follow (state 3), standing (0 or 4) is not.
         walker.path.clear();

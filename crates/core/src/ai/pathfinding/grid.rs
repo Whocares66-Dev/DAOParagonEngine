@@ -290,10 +290,13 @@ impl WalkGrid {
         self.centre_of(row, column).extend(self.height(row, column))
     }
 
-    /// The ground's height at a point: its cell's.
+    /// The ground's height at a point: its cell's, the cell being the one the exe's own lookup by point gives
+    /// ([`Self::cell_height`], `Pathfinding::World::GetCellHeight` 0x00A473A0 over `RowOfPoint` 0x00A49410 and
+    /// `ColumnOfPoint` 0x00A49440). The exe has no other height by point: with the grid's default padding of half a
+    /// cell that is the cell the point lies over, a point below the grid's base reads the first row or column, and a
+    /// grid whose file gives another padding is read shifted, as its search is.
     pub fn ground(&self, p: Vec2) -> f32 {
-        let (row, column) = self.cell_of(p);
-        self.height(row, column)
+        self.cell_height(p)
     }
 
     /// Sets a cell's kind, the low four bits of its byte, keeping the high four; nothing off the grid.

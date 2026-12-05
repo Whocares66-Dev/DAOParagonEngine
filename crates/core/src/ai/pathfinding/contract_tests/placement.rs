@@ -46,8 +46,8 @@ fn the_grid_height_is_the_cells_clamped_only_below_the_base() {
     );
     assert_eq!(
         g.ground(Vec2::new(-3.0, -3.0)),
-        0.0,
-        "the plain floor falls off the grid"
+        2.0,
+        "the ground by point is the same lookup"
     );
     let g = placed_counted();
     assert_eq!(g.grid_height_at(Vec2::new(101.3, 10.0)), 3.0, "the last column");
