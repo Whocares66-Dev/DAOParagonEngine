@@ -30,7 +30,10 @@ fn install() -> Option<Index> {
 fn names(index: &Index, extension: &str) -> BTreeSet<String> {
     index
         .names()
-        .filter(|n| n.rsplit_once('.').is_some_and(|(_, e)| e.eq_ignore_ascii_case(extension)))
+        .filter(|n| {
+            n.rsplit_once('.')
+                .is_some_and(|(_, e)| e.eq_ignore_ascii_case(extension))
+        })
         .collect()
 }
 

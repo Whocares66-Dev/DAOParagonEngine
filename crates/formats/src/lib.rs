@@ -17,8 +17,11 @@
 //!   saves: structs by template, fields by numeric label.
 //! - [`gff3`]: GFF version 3.2, the container of the toolset's templates: structs whose fields carry their own labels.
 //! - [`plot`]: a plot (`.plo`): its GUID, script, stored state and flags with their journal texts and map assists.
+//! - [`conversation`]: a conversation (`.dlg`): its lines with their speakers, checks, actions, cuts and children, its
+//!   starts, its end action and its voice bank.
 
 pub mod bytes;
+pub mod conversation;
 pub mod erf;
 pub mod fev;
 pub mod fsb;

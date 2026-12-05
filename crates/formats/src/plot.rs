@@ -359,7 +359,11 @@ pub(crate) mod tests {
         }
 
         fn slot(&self, at: At, label: u32) -> usize {
-            let field = self.templates[at.template].1.iter().find(|f| f.0 == label).expect("a field");
+            let field = self.templates[at.template]
+                .1
+                .iter()
+                .find(|f| f.0 == label)
+                .expect("a field");
             (at.offset + field.3) as usize
         }
 
@@ -542,12 +546,23 @@ pub(crate) mod tests {
         assert_eq!(p.guid.as_deref(), Some("7F0D8B7B630644D3BB8DC50023550AB7"));
         assert_eq!(p.name.as_ref().map(|n| (n.strref, n.text.as_str())), Some((1234, "")));
         assert_eq!(
-            (p.script.as_deref(), p.priority, p.parent.as_deref(), p.entry_type, p.allow_pausing),
+            (
+                p.script.as_deref(),
+                p.priority,
+                p.parent.as_deref(),
+                p.entry_type,
+                p.allow_pausing
+            ),
             (Some("plot_core"), Some(3), Some(""), Some(2), Some(1))
         );
         let flag = p.flag(5).unwrap();
         assert_eq!(
-            (flag.name.as_deref(), flag.reward, flag.ends_plot, flag.journal.as_ref().map(|j| j.strref)),
+            (
+                flag.name.as_deref(),
+                flag.reward,
+                flag.ends_plot,
+                flag.journal.as_ref().map(|j| j.strref)
+            ),
             (Some("AOA_GENS_STARTED"), Some(7), Some(0), Some(99))
         );
         assert_eq!(
