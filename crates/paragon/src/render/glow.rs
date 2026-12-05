@@ -42,7 +42,7 @@
 
 use crate::input::controls::UnderCursor;
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::scripting::{ScriptObject, rules};
 use bevy::prelude::*;
 
 /// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
@@ -76,7 +76,10 @@ pub struct GlowPlugin;
 impl Plugin for GlowPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ObjectGlow>()
-            .add_systems(Update, (highlight_key, hover, draw).chain())
+            .add_systems(
+                Update,
+                (highlight_key, hover.pipe(set_hover), glow_colours.pipe(draw)).chain(),
+            )
             .add_systems(OnEnter(crate::modes::ExploreOrCombat), enter_explore)
             .add_systems(OnExit(crate::modes::ExploreOrCombat), leave_explore);
     }
@@ -114,23 +117,23 @@ fn highlight_key(mut messages: MessageReader<crate::input::KeyMessage>, mut glow
 /// `SelectTarget`'s `SetHoverObject(id)` (0x0070D154) is made here too, a change of the selected target being a call of
 /// it (as creature/lookat.rs takes its look-at): the hover becomes the new target, none included, before the update. The
 /// mode's leave ([`ObjectGlow::leave_explore`]) clears the hover and not the selected target, so a target still selected
-/// when the mode comes back is not lit until it changes.
+/// when the mode comes back is not lit until it changes. Read over the rules; the hover is kept by [`set_hover`].
 fn hover(
+    world: &World,
     under: Res<UnderCursor>,
     over: Res<crate::ui::hud::PointerOverGui>,
-    world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     mut last_selected: Local<Option<u32>>,
-    mut glow: ResMut<ObjectGlow>,
-) {
-    let w = &world.0;
+    glow: Res<ObjectGlow>,
+) -> Option<u32> {
+    let w = rules::rules(world);
     let selected = w.input.explore.selected_target;
     let before = if std::mem::replace(&mut *last_selected, selected) != selected {
         selected
     } else {
         glow.hover
     };
-    let now = if w.game_mode_controller.mode().is_explore_or_combat() {
+    if w.game_mode_controller.mode().is_explore_or_combat() {
         let cursor = match *under {
             UnderCursor::Object(id) => Some(id),
             _ => None,
@@ -139,7 +142,11 @@ fn hover(
         paragon_core::world::interact::update_hover_object(w, Some(&data), selected, before, cursor, over.over)
     } else {
         None
-    };
+    }
+}
+
+/// The object under the cursor that glows, as [`hover`] found it, written where it changed.
+fn set_hover(In(now): In<Option<u32>>, mut glow: ResMut<ObjectGlow>) {
     if glow.hover != now {
         glow.hover = now;
     }
@@ -270,27 +277,37 @@ pub(crate) fn tint_meshes(
     }
 }
 
-/// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.
-fn draw(
-    mut commands: Commands,
+/// Each drawn object's glow colour (`UpdateGlow` 0x006965E0, read over the rules), where it has one or had one: the object's
+/// entity, its colour and the colour it was given last; [`draw`] gives it to the meshes.
+fn glow_colours(
+    world: &World,
     glow: Res<ObjectGlow>,
     drag: Res<crate::input::controls::DragBox>,
     aimed: Res<crate::input::aim::AimArea>,
-    world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     objects: Query<(Entity, &ScriptObject, Option<&Glowing>)>,
+) -> Vec<(Entity, Vec3, Option<Vec3>)> {
+    let w = rules::rules(world);
+    // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
+    objects
+        .iter()
+        .filter_map(|(entity, object, glowing)| {
+            let colour = colour_of(w, &install.0, &glow, drag.inside(), &aimed.inside, object.0);
+            (colour != Vec3::ZERO || glowing.is_some()).then_some((entity, colour, glowing.map(|g| g.0)))
+        })
+        .collect()
+}
+
+/// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.
+fn draw(
+    In(colours): In<Vec<(Entity, Vec3, Option<Vec3>)>>,
+    mut commands: Commands,
     children: Query<&Children>,
     mut meshes: Query<(&mut PathMaterials, Has<GlowOwn>)>,
     mut statics: ResMut<Assets<crate::render::material::static_mesh::DaoStatic>>,
     mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
 ) {
-    let w = &world.0;
-    // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
-    for (entity, object, glowing) in &objects {
-        let colour = colour_of(w, &install.0, &glow, drag.inside(), &aimed.inside, object.0);
-        if colour == Vec3::ZERO && glowing.is_none() {
-            continue;
-        }
+    for (entity, colour, glowing) in colours {
         tint_meshes(
             &mut commands,
             entity,
@@ -302,7 +319,7 @@ fn draw(
         );
         if colour == Vec3::ZERO {
             commands.entity(entity).remove::<Glowing>();
-        } else if glowing.is_none_or(|g| g.0 != colour) {
+        } else if glowing.is_none_or(|g| g != colour) {
             commands.entity(entity).insert(Glowing(colour));
         }
     }
@@ -324,8 +341,8 @@ mod tests {
             inputs.hold(NumberedInput::ObjectGlowEnabled);
         }
         let mut app = App::new();
-        app.insert_resource(ScriptWorld(world))
-            .insert_resource(inputs)
+        rules::rules_into(app.world_mut(), world);
+        app.insert_resource(inputs)
             .init_resource::<ObjectGlow>()
             .add_message::<crate::input::KeyMessage>()
             .add_plugins(crate::modes::ModesPlugin)
