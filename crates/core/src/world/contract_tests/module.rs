@@ -107,7 +107,9 @@ fn the_modules_load_queues_load_then_start_and_runs_getcharstage_at_once() {
             switch_event(&mut w, module, kind, true);
         }
         let stage = module_loads(&mut w, row.from_save);
-        let want: Vec<(u32, i32, u32, u32)> = row.queued.iter().map(|&k| (module, k, module, module)).collect();
+        // The queued two name no creator and no target of their own: the module is the queue entry's.
+        let none = crate::scripting::value::OBJECT_INVALID;
+        let want: Vec<(u32, i32, u32, u32)> = row.queued.iter().map(|&k| (module, k, none, none)).collect();
         assert_eq!(due_with_targets(&mut w), want, "{}", row.name);
         assert_eq!(
             (stage.kind, stage.creator, stage.target),

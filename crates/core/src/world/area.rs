@@ -606,6 +606,12 @@ pub const MODULE_GETCHARSTAGE: i32 = 63;
 /// module object's `disabled_events`). Then MODULE_GETCHARSTAGE (63), not queued but run at once on the module's script
 /// (`RunEventScripts` 0x005FEB00, called at 0x0060576E), the module its creator and target: the event is answered for the caller
 /// to run at once, after the two are queued.
+///
+/// MODULE_LOAD and MODULE_START carry their type alone: `CCModule::Load` writes no creator and no target into them (both
+/// stay the -1 `CScriptEvent`'s constructor gives), the module being the queue entry's caller and target
+/// (`AddEventDeltaTime(0, 0, module, module, 10, event)`), and the module's handler runs its script with the event as it
+/// came (`CCModule::EventHandler` 0x005FF850). GetEventCreator and GetEventTarget answer OBJECT_INVALID in them; only
+/// MODULE_GETCHARSTAGE has the two set (0x0060576A's block).
 pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
     let module = world.module();
     let kinds: &[i32] = if from_save {
@@ -618,16 +624,9 @@ pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
         if off(world, kind) {
             continue;
         }
-        let mut e = EventData::new(kind);
-        e.target = module;
-        e.creator = module;
-        let at = world.world_ms();
+        let e = EventData::new(kind);
         // AddEventDeltaTime(0, 0, module, module, 10, event): CALL 0x0064ACE0 at 0x00605653 (20) and 0x0060574D (19).
-        world.queue_delayed(Queued {
-            at,
-            event: e,
-            script: None,
-        });
+        world.add_event_delta_time_by(module, module, 0, 0, e, None);
     }
     let mut stage = EventData::new(MODULE_GETCHARSTAGE);
     (stage.creator, stage.target) = (module, module);
@@ -896,8 +895,9 @@ mod tests {
         }
     }
 
-    /// `CCTrigger::SetLocation` (0x0079B6B0, 0x0079B71B-0x0079B78D): the first entry's SPAWN, its creator and target the
-    /// trigger itself, due at once.
+    /// When a trigger first enters an area, it shall queue SPAWN to itself, due at once, the event naming no creator and
+    /// no target of its own (the trigger is the queue entry's caller and target, not the event's). [`CCTrigger::SetLocation`
+    /// 0x0079B6B0: 0x0079B71B-0x0079B78D]
     #[test]
     fn set_location_0x0079b6b0_the_first_entry_queues_spawn_from_and_to_the_trigger_now() {
         let mut w = World::default();
@@ -907,7 +907,8 @@ mod tests {
             .collect();
         assert_eq!(spawns.len(), 1);
         let (to, q) = &spawns[0];
-        assert_eq!((*to, q.event.target, q.event.creator), (t, t, t));
+        let none = crate::scripting::value::OBJECT_INVALID;
+        assert_eq!((*to, q.event.target, q.event.creator), (t, none, none));
         assert_eq!(q.at, w.world_ms());
     }
 

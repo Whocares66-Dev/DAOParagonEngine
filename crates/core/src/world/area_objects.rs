@@ -40,7 +40,6 @@ use crate::ai::ai_level;
 use crate::game::party::selection;
 use crate::scripting::events;
 use crate::scripting::events::EventData;
-use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::area::creature_tree::CreatureTree;
@@ -386,18 +385,20 @@ impl World {
         queued
     }
 
-    /// ENTER or EXIT queued to `area` from `creature`, due now, as `CCArea::AddObject` and `RemoveObject` make them: the type
-    /// and the creator written, the event queued with no delay (`AIMaster::AddEventDeltaTime(0, 0, creature, area, ..)`), so
-    /// the area's script hears it at the next drain, never inside the call that moved the creature.
+    /// ENTER or EXIT queued to `area` from `creature`, due now, as `CCArea::AddObject` (0x0068BF90) and `RemoveObject`
+    /// (0x0068B050) make them: the type and the creator written and nothing else, the event queued with no delay
+    /// (`AIMaster::AddEventDeltaTime(0, 0, creature, area, 10, event)`), so the area's script hears it at the next drain,
+    /// never inside the call that moved the creature.
+    ///
+    /// The area is the queue entry's target, not the event's: the event's own target is left as its constructor made it
+    /// (`CScriptEvent::CScriptEvent` sets creator and target to -1), `AddEventDeltaTime` (0x0064ACE0) writes neither field,
+    /// and an area's handler runs its script with the event as it came (`CCArea::EventHandler` 0x0067F180; only
+    /// `CCObject::DeliverEventScript` 0x006985F0 gives an untargeted event its object). So GetEventTarget answers
+    /// OBJECT_INVALID in an area's ENTER and EXIT.
     fn queue_area_event(&mut self, area: u32, kind: i32, creature: u32) {
         let mut event = EventData::new(kind);
-        (event.creator, event.target) = (creature, area);
-        let at = self.world_ms();
-        self.queue_delayed(Queued {
-            at,
-            event,
-            script: None,
-        });
+        event.creator = creature;
+        self.add_event_delta_time_by(creature, area, 0, 0, event, None);
     }
 
     /// An object's team (+0x3C4, [`team_id`]), [`NO_TEAM`] for no object.
@@ -446,26 +447,25 @@ impl World {
 
     /// An object added to its area (the class's add-to-area, vtable +0xF8: a creature's 0x006B6BC0, a placeable's
     /// 0x00750B10, a trigger's 0x0079B6B0; DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry"): EVENT_TYPE_SPAWN (3)
-    /// queued, its creator and target the object itself and no ints, when its first-entry flag
+    /// queued to the object by the object (the queue entry's two ids), the event itself with its type alone, when its
+    /// first-entry flag
     /// ([`Lifecycle::spawned`](crate::world::state::object::Lifecycle::spawned): +0xC54, +0x6D0, +0x500) is 0 and the
     /// event is not in its disabled set (0x00698490(3), +0x28C); the flag then set to 1 either way (0x006B6C87), before the
     /// object's SetLocation. Any other kind has no such flag and gets none
     /// ([`Object::lifecycle`](crate::world::state::object::Object::lifecycle)).
+    ///
+    /// The event's creator and target are not written (the three senders set `type` only; `CScriptEvent`'s constructor
+    /// leaves both -1, and `AddEventDeltaTime` 0x0064ACE0 keeps its caller and target in the queue's entry): the script
+    /// reads OBJECT_INVALID from GetEventCreator, and from GetEventTarget the object, which the delivery gives an
+    /// untargeted event (`CCObject::DeliverEventScript` 0x006985F0).
     pub fn add_to_area(&mut self, object: u32) {
         let Some(o) = self.objects.get_mut(&object) else { return };
         let Some(lifecycle) = o.lifecycle_mut() else { return };
         let first = !std::mem::replace(&mut lifecycle.spawned, true);
         if first && !o.disabled_events.contains(&crate::scripting::events::SPAWN) {
-            let mut spawn = EventData::new(crate::scripting::events::SPAWN);
-            spawn.target = object;
-            spawn.creator = object;
-            let at = self.world_ms();
+            let spawn = EventData::new(crate::scripting::events::SPAWN);
             // AIMaster::AddEventDeltaTime(0, 0, self, self, 10, event): CALL 0x006B6C7F, 0x00750BB1, 0x0079B78D.
-            self.queue_delayed(Queued {
-                at,
-                event: spawn,
-                script: None,
-            });
+            self.add_event_delta_time_by(object, object, 0, 0, spawn, None);
         }
     }
 
@@ -559,19 +559,21 @@ mod tests {
     use crate::math::Vec3;
     use crate::scripting::events::SPAWN;
 
-    /// The SPAWN events queued, each as (creator, target).
-    fn spawns(w: &mut World) -> Vec<(u32, u32)> {
-        std::iter::from_fn(|| w.next_given())
-            .filter(|q| q.event.kind == SPAWN)
-            .map(|q| (q.event.creator, q.event.target))
+    /// The SPAWN events queued, each as (the object it is queued to, the event's creator, the event's target).
+    fn spawns(w: &mut World) -> Vec<(u32, u32, u32)> {
+        std::iter::from_fn(|| w.next_given_to())
+            .filter(|(_, q)| q.event.kind == SPAWN)
+            .map(|(to, q)| (to, q.event.creator, q.event.target))
             .collect()
     }
 
     /// When a creature, a placeable or a trigger is added to an area for the first time, it shall queue one SPAWN to
-    /// itself and mark its first entry; a later add, or one after a save's restore marked it, shall queue none; an object
-    /// of any other class shall queue none and has no first-entry flag. [`CCCreature::SetLocation` 0x006B6BC0 (+0xC54 at
-    /// 0x006B6C0D, set at 0x006B6C87), `CCPlaceable::SetLocation` 0x00750B10 (+0x6D0), `CCTrigger::SetLocation` 0x0079B6B0
-    /// (+0x500); `CCTrigger::LoadFromStruct` 0x0079A7E0 sets +0x500]
+    /// itself, the event naming no creator and no target of its own, and mark its first entry; a later add, or one after
+    /// a save's restore marked it, shall queue none; an object of any other class shall queue none and has no first-entry
+    /// flag. [`CCCreature::SetLocation` 0x006B6BC0 (+0xC54 at 0x006B6C0D, set at 0x006B6C87; the event's type alone
+    /// written before `AddEventDeltaTime(0, 0, self, self, 10, event)`), `CCPlaceable::SetLocation` 0x00750B10 (+0x6D0),
+    /// `CCTrigger::SetLocation` 0x0079B6B0 (+0x500); `CCTrigger::LoadFromStruct` 0x0079A7E0 sets +0x500;
+    /// `CScriptEvent::CScriptEvent` leaves creator and target -1]
     #[test]
     fn a_first_entry_spawns_once_for_the_three_classes_alone() {
         use ObjectType::*;
@@ -596,7 +598,7 @@ mod tests {
             w.add_to_area(o);
             assert_eq!(
                 spawns(&mut w),
-                if flagged { vec![(o, o)] } else { vec![] },
+                if flagged { vec![(o, OBJECT_INVALID, OBJECT_INVALID)] } else { vec![] },
                 "{kind:?} first"
             );
             assert_eq!(flag(&w, o), flagged.then_some(true), "{kind:?} marked");

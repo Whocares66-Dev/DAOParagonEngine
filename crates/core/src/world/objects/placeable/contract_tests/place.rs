@@ -75,17 +75,17 @@ fn a_placeables_first_placing_queues_spawn_once() {
     place(&mut w, p, OBJECT_INVALID);
     assert_eq!((spawns(&w), spawned(&w, p)), (vec![], Some(false)), "no area");
     place(&mut w, p, area);
-    assert_eq!(spawns(&w), [(p, p)], "into the area it is in already");
+    assert_eq!(spawns(&w), [p], "into the area it is in already");
     assert_eq!(spawned(&w, p), Some(true));
     place(&mut w, p, other);
-    assert_eq!(spawns(&w), [(p, p)], "one SPAWN for two entries");
+    assert_eq!(spawns(&w), [p], "one SPAWN for two entries");
     let off = made_in(&mut w, area);
     object(&mut w, off).disabled_events.insert(3);
     place(&mut w, off, other);
     assert_eq!(spawned(&w, off), Some(true), "marked though nothing was queued");
     object(&mut w, off).disabled_events.clear();
     place(&mut w, off, area);
-    assert_eq!(spawns(&w), [(p, p)], "the one switched off never spawns");
+    assert_eq!(spawns(&w), [p], "the one switched off never spawns");
 }
 
 /// Whenever the pick asks a placeable, the placeable shall answer pickable exactly when it is interactive and its rooms'

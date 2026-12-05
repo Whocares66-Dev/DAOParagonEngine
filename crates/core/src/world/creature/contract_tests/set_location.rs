@@ -255,12 +255,8 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
             }
             class_set_location(&mut w, c, area, Vec3::new(i as f32, 0.0, 0.0), SET_LOCATION_MODE_MOVE);
         }
-        let spawn = std::iter::from_fn(|| w.next_given()).find(|q| q.event.kind == SPAWN);
-        assert_eq!(
-            spawn.as_ref().map(|q| (q.event.creator, q.event.target)),
-            spawned.then_some((c, c)),
-            "{case}"
-        );
+        let spawn = std::iter::from_fn(|| w.next_given_to()).find(|(_, q)| q.event.kind == SPAWN);
+        assert_eq!(spawn.as_ref().map(|(to, _)| *to), spawned.then_some(c), "{case}");
         let got = i32::from(crate::test_support::creature_data(w.get(c).unwrap()).lifecycle.spawned);
         assert_eq!(got, flag, "{case}");
     }

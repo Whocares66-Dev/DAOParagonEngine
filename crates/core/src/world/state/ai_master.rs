@@ -492,8 +492,10 @@ impl World {
     /// and the next save writes it again ([`World::write_event_queue`]); the world timer is the save's already
     /// ([`World::set_clocks`]).
     ///
-    /// An event that names no target of its own takes the object it is delivered to, which `CCObject::DeliverEventScript`
-    /// (0x006985F0) gives it when it runs.
+    /// An event that names no target of its own is kept so: `CScriptEvent::ReadFromSave` reads the event's own fields and
+    /// the record's target is the queue entry's alone. It takes the object it is delivered to only when it runs, and only
+    /// on a `CCObject` (`CCObject::DeliverEventScript` 0x006985F0; [`crate::scripting::events`]' delivery): an area's or
+    /// the module's script still reads OBJECT_INVALID from it, and the next save writes it back as it was read.
     ///
     /// The caller of a record (field 0x40F9, the node's +0xC, which `ReadBaseFromSave` reads for ids 10 and 0x18 as for
     /// the rest) is kept with its entry, apart from the event's creator, and the next save writes it back
@@ -513,13 +515,10 @@ impl World {
             if !SAVED_DATA_EVENTS.contains(&record.id) {
                 continue; // CAIEvent::ReadFromSave answers false: deleted at 0x0064ABCD
             }
-            let ReadScriptEvent { mut event, script } = record.data.unwrap_or(ReadScriptEvent {
+            let ReadScriptEvent { event, script } = record.data.unwrap_or(ReadScriptEvent {
                 event: crate::scripting::events::EventData::new(0),
                 script: None,
             });
-            if event.target == crate::scripting::value::OBJECT_INVALID {
-                event.target = record.target;
-            }
             let mut queued = Queued { at, event, script };
             if record.id == LOCATION_EVENT {
                 queued.event.plain = Some(LOCATION_EVENT); // as `restore_location_event` marks it

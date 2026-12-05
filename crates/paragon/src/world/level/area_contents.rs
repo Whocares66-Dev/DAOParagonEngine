@@ -747,9 +747,9 @@ fn make_area_contents(
                 crate::save::savegame::saved_objects::apply_saved(f, object, saved)
             });
         } else {
-            // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it) queues its SPAWN,
-            // creator and target itself, when the area's waiting list is entered (DAOLib dev/LOAD_EVENTS.md "SPAWN at the
-            // first entry"; `World::enter_waiting_objects`).
+            // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it) queues its SPAWN
+            // to itself, the event naming no creator, when the area's waiting list is entered (DAOLib dev/LOAD_EVENTS.md
+            // "SPAWN at the first entry"; `World::enter_waiting_objects`).
             {
                 let _phase = daolib_sys::profile::phase("give_template_items");
                 // With the scripts: an equipped item's property effects (a weapon's -1 Dexterity, its armour

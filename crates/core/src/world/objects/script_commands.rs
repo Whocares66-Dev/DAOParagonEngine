@@ -331,6 +331,14 @@ impl World {
 
     /// [`World::set_active`] with the effects' tables where the caller has them (`data`): the object's own `SetActive`
     /// (0x00698CD0), then a placeable's walk patch stamped or lifted (`CCPlaceable::SetActive` 0x0074F200).
+    ///
+    /// Left: a sound object's slot 0x140 is not `CCObject::SetActive` but `CCSoundObject::SetActive(unsigned char)`
+    /// (0x007C2090), which stores the in-world flag (+0x4A2) alone, stops the object and deletes its event instance for
+    /// 0, makes the instance for 1, and never calls the base: the active byte (+0x2C5) stays as made, so the script's
+    /// SetObjectActive (0x006618B0, which asks `IsActive` first) can switch a sound object off once and never on again.
+    /// Here a sound object takes the base's path like any other. Porting it needs the in-world flag and the instance on
+    /// the audio host's object ([`crate::audio::sound_object::SoundObjectState::set_in_world`] has the rule), which now
+    /// holds every object of a shown area in the world with an instance.
     pub(crate) fn set_active_with(&mut self, data: Option<&dyn Data>, o: u32, active: bool) {
         self.object_set_active(data, o, active);
         if self.get(o).is_some_and(|x| x.kind == ObjectType::Placeable) {

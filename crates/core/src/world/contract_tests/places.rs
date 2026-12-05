@@ -537,6 +537,24 @@ fn setting_the_controlled_creature_in_or_out_of_an_area_queues_exit_and_enter() 
     }
 }
 
+/// When the controlled creature leaves an area for another, the EXIT and the ENTER the areas are queued shall each name
+/// the creature as the event's creator and no target: a script's GetEventTarget answers OBJECT_INVALID in an area's ENTER
+/// and EXIT. [`CCArea::RemoveObject` 0x0068B050 and `CCArea::AddObject` 0x0068BF90 write the event's type and creator
+/// alone before `AddEventDeltaTime(0, 0, creature, area, 10, event)`; `CScriptEvent::CScriptEvent` leaves the target -1;
+/// `CCArea::EventHandler` 0x0067F180 runs the script with the event as it came]
+#[test]
+fn an_areas_enter_and_exit_name_the_creature_as_creator_and_no_target() {
+    let (mut w, hero, here, there) = controlled_in_area();
+    due(&mut w);
+    class_set_location(&mut w, hero, there, GIVEN, SET_LOCATION_MODE_MOVE);
+    let told: Vec<(u32, i32, u32, u32)> = due_with_targets(&mut w)
+        .into_iter()
+        .filter(|(_, k, ..)| matches!(*k, ENTER | EXIT))
+        .collect();
+    let none = crate::scripting::value::OBJECT_INVALID;
+    assert_eq!(told, [(here, EXIT, hero, none), (there, ENTER, hero, none)]);
+}
+
 /// Where a row expects its object in its area's list against a creature `later` of the area.
 #[derive(Clone, Copy, Debug)]
 enum Listed {

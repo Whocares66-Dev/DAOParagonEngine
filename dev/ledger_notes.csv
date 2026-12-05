@@ -8839,9 +8839,9 @@ gog,decision,note
 0x00706de0,replaced,the registry of a creature's loaded appearance objects by key (AnimBase::LoadAppearanceModels 0x006A1180): level/creature_spawn.rs spawn_creature owns its parts as entities
 0x00706e70,replaced,FormPackage::AcquireForAbility: refcounts the spell's rim package and loads it at the first reference (ResMan::LoadRim); the resource manager is replaced by DAOLib's readers.
 0x00706eb0,replaced,FormPackage::ReleaseForAbility: drops one reference of the spell's rim package (RimRefCount::Release); the resource manager is replaced by DAOLib's readers.
-0x00706ef0,not-needed,SpellRimSlots::ReleaseById: Rim-light slots released on a script event (GPU rim glow reference counts); the renderer here has no slot pool.
+0x00706ef0,not-needed,"SpellRimSlots::ReleaseById: releases the RIM resource archive of the form-package slot (FormPackage::s_slots, nine of them: ability id, template name, RIM name) that holds this ability id with no template name and is loaded (RimRefCount::Release on its RIM name); resource-archive reference counting, not rendering: the install's resources are read through DAOLib's resource manager on demand, so there is no archive slot to release."
 0x00706f30,replaced,FormPackage::ReleaseForCreatureTemplate: drops one reference of the rim package named by the creature's template (RimRefCount::Release); the resource manager is replaced by DAOLib's readers.
-0x00707000,not-needed,SpellRimSlots::OnScriptEvent: Rim-light slots released on a script event (GPU rim glow reference counts); the renderer here has no slot pool.
+0x00707000,not-needed,"SpellRimSlots::OnScriptEvent: after an object's event script has run (CCObject::DeliverEventScript 0x006985F0 and the area's), an event of type 0x3F0 releases the RIM resource archive slot of the ability id in its integer 0 (ReleaseById 0x00706EF0); resource-archive reference counting, not rendering: the install's resources are read through DAOLib's resource manager on demand, so there is no archive slot to release."
 0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow; at the party picker's close the area played has its frame effects and grade back (ui/picker_stage.rs make_current)
 0x007070f0,not-needed,SharedCharacterStage::~SharedCharacterStage: Destructor: Rust drops it.
 0x007071e0,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
@@ -12631,7 +12631,7 @@ gog,decision,note
 0x008133e0,not-needed,Animation::AnimationTree::AnimationTree: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
 0x008134b0,not-needed,"Animation::ModelAnimationTree::ResizeEntries: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x008134e0,not-needed,"Animation::AnimationTree::ScalarDeletingDestructor: scalar or vector deleting destructor: delete plumbing, Rust drops"
-0x00813510,replaced,"Animation::AnimationTree::CreateInstance: makes a tree's per-creature instance, an entry per node starting active (weight 1) where the node's StartWeight is set: creature/tree_set.rs builds each creature's graph whole from the .anb"
+0x00813510,replaced,"Animation::AnimationTree::CreateInstance: makes a tree's per-creature instance, an entry per node; an entry starts alive at weight 1 only where its node has children (CMP dword [node+0x14], 0 at 0x008135CF: +0x14 is the child count, field 0xFBD of AnimationTreeBuilder::FillGff 0x00817EB0), a leaf starting dead at weight 0; the node's StartWeight (+0xC, 0xFBA) is written by the builder and never read: creature/tree_set.rs builds each creature's graph whole from the .anb"
 0x00813630,replaced,"Animation::ModelAnimationTree::GetWeightByName: a node's weight by name: ClipSet and the movement tweens hold the weights (clipset.rs, core clip_set.rs)"
 0x00813650,replaced,Animation::ModelAnimationTree::HasNode: whether a tree has a node of that name: creature/tree_set.rs's name index
 0x00813670,replaced,Animation::ModelAnimationTree::Entry::SetTime: sets a node's playhead from seconds (to the 16-bit fraction): Bevy's ActiveAnimation::seek_to

@@ -844,12 +844,12 @@ pub(crate) fn place(w: &mut World, p: u32, area: u32) {
     );
 }
 
-/// The SPAWN events queued, each as (creator, target).
-pub(crate) fn spawns(w: &World) -> Vec<(u32, u32)> {
+/// The objects the SPAWN events queued go to.
+pub(crate) fn spawns(w: &World) -> Vec<u32> {
     w.pending_events()
         .iter()
         .filter(|(_, q)| q.event.kind == 3)
-        .map(|(_, q)| (q.event.creator, q.event.target))
+        .map(|(to, _)| *to)
         .collect()
 }
 
