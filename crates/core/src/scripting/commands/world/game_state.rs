@@ -6,6 +6,9 @@ use crate::scripting::value::Value;
 use crate::world::game::SCRIPT_LOG_CHANNEL;
 use std::sync::Arc;
 
+/// The microseconds of a millisecond, by which the real clock's reading is made `GetTickCount`'s unit.
+const MICROSECONDS_PER_MS: i64 = 1000;
+
 impl Functions<'_> {
     pub(crate) fn command_to_string(&mut self, m: &mut Machine) -> Result<(), String> {
         // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters; `ForScript_FloatToString` 0x004C2B80), an object as
@@ -91,10 +94,14 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetLowResTimer: the game's clock in milliseconds.
-    // GetLowResTimer 0x0064E960 pushes GetTickCount() (ms since Windows started); the world clock stands in.
+    // GetLowResTimer (0x0064E960) pushes `GetTickCount()`: real milliseconds, a 32-bit count pushed as an int (so it
+    // wraps), which neither a pause nor the world's speed touches. Here the real clock the AI slice reads
+    // ([`crate::ai::ai_slice::SliceState::now_us`]) in whole milliseconds, wrapped the same way. Scripts take the
+    // difference of two readings. Left: the count's origin, Windows' start in the exe and the clock's first reading
+    // here, so a first reading is small where the exe's is the machine's uptime.
     pub(crate) fn get_low_res_timer(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int((self.game.world.now * 1000.0) as i32));
+        let ms = self.game.world.slice.now_us().div_euclid(MICROSECONDS_PER_MS);
+        m.push(Value::Int(ms as u32 as i32));
         Ok(())
     }
 }

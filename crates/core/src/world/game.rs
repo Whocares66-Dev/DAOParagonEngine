@@ -1522,13 +1522,15 @@ mod tests {
         }
     }
 
-    /// A script that pushes the int 7, then calls GetLowResTimer with no arguments, run on a world whose clock reads
-    /// `now` seconds: whether the run ended without an error, and the stack it leaves.
-    fn low_res_timer(now: f64) -> (bool, Vec<Value>) {
+    /// A script that pushes the int 7, then calls GetLowResTimer with no arguments, run on a world whose real clock
+    /// reads `us` microseconds and whose world clock reads an hour: whether the run ended without an error, and the
+    /// stack it leaves.
+    fn low_res_timer(us: i64) -> (bool, Vec<Value>) {
         let mut world = crate::world::World {
-            now,
+            now: 3600.0,
             ..Default::default()
         };
+        world.slice.set_clock(move || us);
         let script = Arc::new(crate::scripting::machine::Script::assemble(
             "test",
             vec![
@@ -1547,41 +1549,14 @@ mod tests {
         (run, machine.stack().to_vec())
     }
 
-    /// GetLowResTimer 0x0064E960 takes no arguments: it pops nothing and pushes one int (StackPushInteger at 0x0064E96C),
-    /// so the cell beneath stays where it was.
+    /// When a script calls GetLowResTimer, the script command shall immediately push the real clock's whole
+    /// milliseconds as a 32-bit count read as an int, popping nothing, whatever the world's clock reads.
+    /// [GETLOWRESTIMER 0x0064E960: `GetTickCount`, its DWORD pushed by StackPushInteger at 0x0064E96C]
     #[test]
-    fn get_low_res_timer_0x0064e960_pops_nothing_and_pushes_one_int() {
-        let (_, stack) = low_res_timer(1.0);
-        assert_eq!(stack.len(), 2, "{stack:?}");
-        assert_eq!(stack[0], Value::Int(7));
-        assert!(matches!(stack[1], Value::Int(_)), "{stack:?}");
-    }
-
-    /// 0x0064E960 pushes a millisecond clock (GetTickCount); the world's clock in seconds stands in, read as ms, and the
-    /// reading goes up as the clock moves on.
-    #[test]
-    fn get_low_res_timer_0x0064e960_pushes_the_clock_in_milliseconds() {
-        assert_eq!(low_res_timer(0.0).1[1], Value::Int(0));
-        assert_eq!(low_res_timer(2.5).1[1], Value::Int(2500));
-        assert_eq!(low_res_timer(60.0).1[1], Value::Int(60000));
-        let (Value::Int(a), Value::Int(b)) = (low_res_timer(3.0).1[1].clone(), low_res_timer(4.0).1[1].clone()) else {
-            panic!("GetLowResTimer pushed no int");
-        };
-        assert!(b > a);
-    }
-
-    /// 0x0064E971-0x0064E97A: the command answers 0, success, once the int is pushed; the script runs on to its end.
-    #[test]
-    fn get_low_res_timer_0x0064e960_answers_success_after_the_push() {
-        let mut world = crate::world::World {
-            now: 1.0,
-            ..Default::default()
-        };
-        let mut machine = Machine::default();
-        let answer = crate::scripting::delivery::functions(&mut world).call(&mut machine, GET_LOW_RES_TIMER, 0);
-        assert_eq!(answer, Ok(()));
-        assert_eq!(machine.stack(), &[Value::Int(1000)]);
-        assert!(low_res_timer(1.0).0);
+    fn get_low_res_timer_0x0064e960_pushes_the_real_clock_in_milliseconds() {
+        assert_eq!(low_res_timer(2_500_999), (true, vec![Value::Int(7), Value::Int(2500)]));
+        // The count is 32 bits: past 2^32 ms it begins again.
+        assert_eq!(low_res_timer((0x1_0000_0000 + 5) * 1000).1[1], Value::Int(5));
     }
 
     /// GetParty run straight on a stack holding `stack`: the command's answer and the stack it leaves.
