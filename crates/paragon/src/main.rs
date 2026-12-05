@@ -375,6 +375,8 @@ fn main() -> AppExit {
             .build()
             // audio_device.rs plays in its place and survives the output going (#221).
             .disable::<bevy::audio::AudioPlugin>()
+            // The game's devices are the keyboard and the mouse (`RawInputWin32::Poll` 0x008804F0): no gamepad is polled.
+            .disable::<bevy::gilrs::GilrsPlugin>()
             .set(bevy::log::LogPlugin {
                 // Bevy warns once that a 3D camera's request for the sRGB compositing space resolves to linear;
                 // frame_space.rs sets it right after.
@@ -407,6 +409,17 @@ fn main() -> AppExit {
             }),
     )
     .add_plugins(GpuDiagnostics)
+    // Bevy's picking (input.rs says why the cursor's pick is not one of its backends) is left with nothing to do: no
+    // pointer input, no hover map, and the interface's nodes asked only under a marker no camera carries.
+    .insert_resource(bevy::picking::PickingSettings {
+        is_enabled: false,
+        ..default()
+    })
+    .insert_resource(bevy::picking::input::PointerInputSettings {
+        is_mouse_enabled: false,
+        is_touch_enabled: false,
+    })
+    .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true })
     .insert_resource(Platform::from_options(&ui::options::load()))
     .add_systems(First, (on_window_message, pump_messages).chain())
     .add_plugins(render::distortion_mask::DistortionMaskPlugin)

@@ -16,6 +16,9 @@
 //!    slot 0x74, comes after the explore update's own work).
 //!
 //! Systems read [`Inputs`] and [`KeyMessage`] in place of the keyboard and mouse.
+//!
+//! Bevy's picking is switched off (main.rs): the cursor's pick is the exe's walk over the ray's hits with verdicts made
+//! per pick (core's `input::pick`), not a hover over entities, and its clicks would come past the gate.
 
 pub(crate) mod aim;
 pub(crate) mod bindings;
